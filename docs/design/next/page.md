@@ -813,7 +813,15 @@ conversation stays the one that was open.
 - **New messages** arrive at the bottom; at the bottom the list follows; otherwise "N new"
   jumps down. A page read on below a list that does not reach the newest is not new
   messages: the list does not follow it (following would draw its last rows and read on
-  again, down to the newest, without the reader).
+  again, down to the newest, without the reader). The list holds the place it was put, its
+  bottom or the message jumped to, whatever the virtual list estimated: whenever its rows or
+  its view change size (rows that came, rows measured however late) it is put there again;
+  no time ends it. A list opened at the newest holds its bottom; one opened at a message,
+  that message in the middle. The reader moving the view lets go, and that is read from the
+  reader's input alone (a turn of the wheel, a touch moving, a key in the list, a pointer
+  held on it or its bar): a move of the view that follows none of these is the page's or the
+  virtual list's and lets go of nothing. The view back at the bottom of a list that reaches
+  the newest takes its bottom again.
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
@@ -964,7 +972,8 @@ still answerable.
   that holds it has come, [services.md](services.md) 8.1).
 - **Options**: exactly those the harness offered, in its order, with the page's words for
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
-  amend the network rule, grant for this turn, grant for this session, deny); an
+  allow this host from now on, deny this host from now on, grant for this turn, grant for
+  this session, deny; sidecar.md 5.5: an id says what its payload does); an
   `other:<n>` with the harness's own label. An amendment's payload under its button, as it
   came.
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is
@@ -1227,7 +1236,7 @@ not designs of this file.
 | `GET /api/agents/{id}/output?before=\|after=&limit=&raw=`, `…?row=<seq>` | R13 | A page of output rows and the position read up to (the file and its `seq`, [services.md](services.md) 8.1); `raw` on request. **As built (A4)**: rule 4's one protocol, as a conversation's: no position is the last rows; `older`, `newer` and `upto` are positions the service gave (tagged; the file and `seq` inside, the reader works nothing out of them), `older` and `newer` only when more remains that way, `upto` always; `limit=` as every list's; `file_changed` when the position named another file than the present one; a row too large for a page is `large`, its header and the sizes of its body and its frame, one that cannot be read is `unreadable`. One row's frame is asked by the `seq` its item carries (`row=`, the row with its frame; none there is `output.no_row`); a row whose body and frame together are over the bound is answered there too as `large`, its header and sizes, and no bytes of it: they are read in pieces at step 6 (`part`), not before. No file yet is an empty page; the file the agent comes to have is read from its start. The file is read only as a regular file of the agent's directory, after the store's view is closed | 500 rows or 4 MiB | The rows: the data service's output file. `raw`: the agent's machine, while it can be reached, else "the machine is cut off" ([services.md](services.md) 6.4) |
 | `GET /api/agents/{id}/processes` | R19 | Its live processes, when its output view opens. **As built (A4)**: `items` (each entry whole, as a sweep takes it), `complete` (whether the read could read all it looked at) and, for the user alone, `incomplete` (what it could not, line by line: a line names any agent of the machine and pids, so another reader is told only that the list is not complete) | One agent | The agent's machine, while it can be reached ([services.md](services.md) 6.4) |
 | `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `files` as `{ items, next }`, each file with its texts, or `omitted` (no texts, no counts) when a side is over the size limit of a text (512 KiB) or is neither UTF-8 nor binary (a text is shown as it is or not at all); a commit's own change is against its first parent, a root commit's as git reads a root. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files and 4 MiB of text a page (one file at least), each blob's size asked before it is read and only a page's own texts read; the files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
-| `GET /api/attachments/{id}` | R16 | Row and bytes | — | The data service ([services.md](services.md) 6.4, U22) |
+| `GET /api/attachments/{id}` | R16 | **As built (A5b)**: the bytes, with the row's `mime` as `Content-Type`, its size as `Content-Length`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; no name (the page has the row from the message's page, and makes a download from the bytes and the row's name: it fetches with its credential, so it never opens the route as a link). The row's message is read through the caller's chat scope first (R14), and a message the caller may not read refuses as that read does; an id of no row is not here (`files.not_here`). **For P2b**: the route never runs a stored file with the page's session (no credential the browser sends by itself), so the page, which fetches the bytes with its token and holds them, keeps them from running: a `blob:` URL has the page's origin and none of the route's headers. A picture is shown only in `<img>` (an SVG there runs nothing); the text kinds are shown as text the page renders itself; anything opened or downloaded is a blob of type `application/octet-stream` with `download`; never a document from a blob of the stored type | — | The data service ([services.md](services.md) 6.4, U22) |
 | `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`unusable_reason` `sign_in`), since when | Whole | `projects`, `agents` |
 | `GET /api/machines/{id}/processes` | R19 | The machine's agents' processes and leftovers, its output files' sizes, and its sweeps that are not final with their five states. **As built (A4)**: an entry of an agent the reader may not read under R19 is left out, a file's size under R13 likewise (`files`: agent and bytes, its journal counted; `total`), `sweeps` only for the user (R24); `complete` and `incomplete` as for `agents/{id}/processes` | One machine | The machine, while it can be reached ([services.md](services.md) 6.4); sweeps: **requirement**, `sweep` by machine |
 | `GET /api/machines/{id}/load` | R20 | Samples. **As built (A4)**: `step_seconds` (5), `samples` oldest first (`at` in ms, `cpu` in percent of the whole machine since the reading before, none on the first, `mem_used`, `mem_total`, `swap_used`, `swap_total`, in bytes, and `disks`: the home folder's filesystem, then `/`'s when it is another, each `path`, `free` and `total`), `error`: why the last reading failed, or null; a failed reading keeps no sample. The service reads its own machine in its own process, no child spawned (sysinfo for CPU, memory and swap, `statvfs` for the filesystems), and keeps the hour in memory, as its last 720 samples (a ring: no clock time decides what is kept, `at` is only shown, so a clock set back keeps nothing longer): no file, no alert, no threshold (the user, 2026-12-10) | The last hour | The machine, while it can be reached. **In N4** each machine's service answers for itself: another machine's is `machine.elsewhere` (422), here and for `processes`, `raw` and `request`; asking it (O6) and "the machine is cut off" are N5's |
@@ -1240,6 +1249,20 @@ each entry whole ([inputs.md](inputs.md) 2.4); an approval answer the request an
 option id or the form's answer; a gate answer pass or fail with text; a post its place, at
 most one recipient, and the page's draft id **[one-way]**; a take-back the input's id.
 Each answers at once with the row written or the refusal with its code.
+
+**A post with files (as built, A5b).** Without files a post is the JSON body it was. With
+files it is `multipart/form-data`: a part `post` holding that same JSON, then one part per
+file, its `filename` the file's name. A post has a text, files or not (chat's one rule:
+until a step gives agents a message's files, a post of files alone would reach an agent as
+nothing; the user is asked about such a post when that step is built).
+**The post's route has its own budget, 32 MiB in 60 s for the whole body** (the user is
+asked; until answered, one constant), given only to a request whose bearer token names
+someone, checked at its head before any of the body is read (a token that names nobody is
+refused there); every other request, a post without a token included, keeps 21.2 rule 2's.
+A post has **at most 20 files, each named in at most 255 bytes** (two constants, provisional
+until the user says the numbers): a message's files are read whole with it in every page,
+so they are bounded where they come in (`http.too_many_files`, `http.name_too_long`). Each message
+in a page carries `attachments`, each `{id, name, mime, size}`, in the order posted.
 
 ### 14.3 Pushed and read
 
@@ -1506,7 +1529,8 @@ handler:
   one function here** (P3), tested against section 9's tables row by row; the answer
   carries the word and the reason as codes, and the dictionaries hold the text.
 - **`files`** (new, a row for code.md 4.3): the `attachment` table and the bytes on disk;
-  material `server/files/{store,target}.rs`.
+  material `server/files/store.rs` (`target.rs` is the old attachment rule's, moving
+  files, and is not carried over: no rule removes or moves an attachment).
 
 **Four rules, each said once here.** Sections 21.3 to 21.8 apply them and add no case of
 their own.
@@ -1590,7 +1614,7 @@ way.** The user has no token.
   type, and a name the build does not hold is not here (404). Before the build exists the
   shell says that the page is not built.
 - **The listener's budgets**: a request's head within 10 s, its body within 10 s and at
-  most 1 MiB, at most 512 connections at once, each counted for its whole life, at most 8
+  most 1 MiB (a post's: 14.2), at most 512 connections at once, each counted for its whole life, at most 8
   open streams per session and 64 in all; a subscriber is removed when its stream ends.
   **Every refusal leaves in the API's shape**, the framework's own too (a method not
   allowed, a path that does not decode, a body too large).

@@ -45,7 +45,7 @@ order number, and gives the form it is given to the agent in.
 | `text` | Markdown |
 | `record_kind?`, `record_id?` | A system message's record (section 7) |
 | `recipient?` | **At most one**: `human`, `agent:<id>`, `manager`, `teamlead`; or none |
-| `pos` INTEGER | Its place in its channel, given when it is written (section 3.1) |
+| `pos` INTEGER | Its place in its channel, given when it is written; one message per channel and `pos` (section 3.1) |
 | `order_no?` INTEGER | The order number of a message that has an agent or a role as its recipient: 1000 when the author is the user or the system, 2000 a manager, 3000 a teamlead, 4000 a worker ([delivery.md](delivery.md) section 5). **A post computes it from the scope's `who`, once; nobody passes it and nothing changes it** |
 | `draft?` | The page's draft id of the user's post (page.md P5): **one message per author and draft**. The one write every post goes through finds its author's message under that draft and returns it, writing nothing, whatever routes the post (with a delivery or quiet); only the page sends one |
 | `void_at?` | The user's request to take it back ([inputs.md](inputs.md) section 1.5). The one column that says so: a `give` reads its `void` here, and the delivery row has none |
@@ -96,7 +96,11 @@ Two orders, each its own. **[one-way]**
 **A message's `pos` is given when it is written**, in the unit that writes it: one above
 the highest `pos` of its channel. `pos` counts within a channel, its threads included, and
 only grows. Needs: serial with every other post in the channel (the data service's writes
-are). A message is in its channel from the moment it is written; there is no other order.
+are). **A channel holds one message at a `pos`**: the channel and `pos` are a unique key,
+the index `message_pos` on (`project_id`, the intent as text, empty when absent, `pos`), so
+that a project's channel, whose messages have no intent, is held as an intent's is; the
+next post's `pos` is one seek of it. A message is in its channel from the moment it is
+written; there is no other order.
 
 - An intent's channel cannot be used before the intent is delegated. After the intent ends,
   its channel can be read.
@@ -181,7 +185,9 @@ pub enum Places {
     Thread { intent: IntentId, root: MessageId },    // a blind worker
 }
 /// The one fact of others chat needs: an intent channel's project, once the intent is
-/// delegated; None before. After the intent ends or is abandoned, `work` still answers.
+/// delegated; None before, and None for an id that names no intent (a channel nobody may
+/// reach: its read is refused as out of scope, its post as not delegated). After the intent
+/// ends or is abandoned, `work` still answers.
 /// `node` supplies the function.
 pub type TeamOf<B> = fn(&B, &<B as Backend>::View<'_>, &IntentId)
     -> Result<Option<ProjectId>, Fault>;

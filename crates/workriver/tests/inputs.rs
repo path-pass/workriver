@@ -137,7 +137,6 @@ fn x9_a_blind_reviewer_s_card_is_in_its_review_s_thread_before_its_task_starts()
     let card = read(w, &w.user, &id).unwrap().approval.card;
     let review = w.n.b.read(|v| workriver::agents::agent(w.n.b, v, &c.blind.id)).unwrap().unwrap().blind.unwrap();
     let task = w.n.b.read(|v| workriver::work::blind_review(w.n.b, v, &review)).unwrap();
-    let workriver_unit::Read::Here(task) = task else { panic!("the review is here") };
     let m = w
         .n
         .b
@@ -473,7 +472,7 @@ fn channel(intent: &workriver::ids::IntentId) -> workriver_chat::Place {
 }
 
 fn post(w: &World, c: &Calling, place: workriver_chat::Place, to: Option<workriver_chat::Recipient>, text: &str, draft: Option<&workriver::ids::DraftId>) -> Result<workriver::ids::MessageId, Error> {
-    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned() })
+    inputs::post(w.n.b, w.n.chat, c, &inputs::Post { place, to, text: text.into(), draft: draft.cloned(), files: Vec::new() })
 }
 
 /// (messages, deliveries) of `text`.

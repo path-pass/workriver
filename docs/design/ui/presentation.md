@@ -46,6 +46,10 @@ never name a raw colour.
 
 - One sans family, the system's. Monospace only for ids, paths, commit hashes and code.
 - Fixed sizes, about 1.15 apart: 11, 12, 13, 14, 15, 20 px.
+- Line heights are whole pixels: 16, 18, 20, 21, 20, 26 px for those sizes. A box made of
+  lines is then whole pixels high. A box of half a pixel cannot be scrolled to its last
+  pixel (the browser's scroll range rounds the scroller's height), and a virtual list,
+  which rounds what it measures, would place its rows off by the fractions.
 - Tabular numerals, so columns and line numbers align.
 
 ## Space and shape

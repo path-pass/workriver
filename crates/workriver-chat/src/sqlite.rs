@@ -48,7 +48,9 @@ pub fn part() -> Part {
 /// - `message_place`: a place's messages by `pos`, for every page (chat.md 4: a seek and the
 ///   page's rows) and a thread's reply counts.
 /// - `message_unread`: the same key, of the messages to the user only (chat.md 3.3).
-/// - `message_channel`: a channel's highest `pos`, for the next post.
+/// - `message_pos`: a channel's one message at a `pos` (chat.md 3.1), and its highest `pos`
+///   for the next post. A project's channel has no intent, and a unique index takes NULLs as
+///   distinct: the key is the intent as text, empty when absent.
 /// - `message_draft`: one message per author and draft (page.md P5), and the read of it.
 fn create(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
@@ -61,7 +63,7 @@ fn create(c: &Connection) -> rusqlite::Result<()> {
              order_no INTEGER, pos INTEGER NOT NULL, draft TEXT);
          CREATE INDEX message_place ON message(project_id, intent_id, thread_root, pos);
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
-         CREATE INDEX message_channel ON message(project_id, intent_id, pos);
+         CREATE UNIQUE INDEX message_pos ON message(project_id, ifnull(intent_id, ''), pos);
          CREATE UNIQUE INDEX message_draft ON message(author, draft) WHERE draft IS NOT NULL;
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
@@ -292,7 +294,7 @@ impl Port for Sqlite {
             "INSERT INTO message(id, created_at, project_id, intent_id, thread_root, author,
                                  kind, text, record_kind, record_id, recipient, void_at, order_no, pos, draft)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12,
-                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?3 AND intent_id IS ?4), ?13)",
+                     (SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_pos WHERE project_id = ?3 AND ifnull(intent_id, '') = ifnull(?4, '')), ?13)",
         )
         .and_then(|mut st| {
             st.execute(params![
@@ -590,21 +592,50 @@ mod tests {
         assert!(seen[1] - seen[0] < 20, "steps at 60 and 60,000 messages: {seen:?}");
     }
 
+    /// A channel holds one message at a `pos` (chat.md 3.1): a project's channel, whose
+    /// messages have no intent, as well as an intent's; the same `pos` in another channel is
+    /// another key.
+    #[test]
+    fn a_channel_holds_one_message_at_a_pos() {
+        let c = db();
+        let other = "0193a000-0000-7000-8000-0000000000e2";
+        let put = |k: i64, intent: Option<&str>, root: Option<&str>, pos: i64| {
+            c.execute(
+                "INSERT INTO message(id, created_at, project_id, intent_id, thread_root, author, kind, text, pos)
+                 VALUES (printf('0193a000-0000-7000-8000-%012x', ?1), 'now', ?2, ?3, ?4, 'human', 'text', 'hi', ?5)",
+                params![k, P, intent, root, pos],
+            )
+        };
+        let root = "0193a000-0000-7000-8000-000000000001";
+        for (k, intent) in [(1, None), (2, Some(I)), (3, Some(other))] {
+            put(k, intent, None, 1).unwrap();
+        }
+        for (k, intent) in [(4, None), (5, Some(I))] {
+            // A thread's reply counts in its channel: its root's `pos` is taken.
+            for r in [None, Some(root)] {
+                let e = put(k, intent, r, 1).unwrap_err().to_string();
+                assert!(e.contains("UNIQUE constraint failed: index 'message_pos'"), "{intent:?} {r:?}: {e}");
+            }
+        }
+    }
+
     /// The next post's `pos` is one seek of the channel index, however long the channel.
     #[test]
     fn the_next_pos_is_one_seek() {
-        let sql = "SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_channel WHERE project_id = ?1 AND intent_id IS ?2";
+        let sql = "SELECT coalesce(max(pos), 0) + 1 FROM message INDEXED BY message_pos WHERE project_id = ?1 AND ifnull(intent_id, '') = ifnull(?2, '')";
         let mut seen = Vec::new();
         for n in [60, 60_000] {
             let c = db();
             channel(&c, n, true);
             let next: i64 = c.query_row(sql, params![P, I], |r| r.get(0)).unwrap();
             assert_eq!(next, n + 1);
+            let project: i64 = c.query_row(sql, params![P, None::<&str>], |r| r.get(0)).unwrap();
+            assert_eq!(project, 1, "the project's own channel is another");
             seen.push(steps(&c, sql, &[text(P), text(I)]));
         }
         assert!(seen[1] - seen[0] < 10, "steps at 60 and 60,000 messages: {seen:?}");
         let p = plan(&db(), sql);
-        assert!(p.contains("SEARCH message USING COVERING INDEX message_channel (project_id=? AND intent_id=?)"), "{p}");
+        assert!(p.contains("SEARCH message USING COVERING INDEX message_pos (project_id=? AND <expr>=?)"), "{p}");
     }
 
     #[test]

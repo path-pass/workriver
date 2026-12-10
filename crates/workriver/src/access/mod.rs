@@ -24,7 +24,7 @@ mod store;
 use std::fmt;
 use std::marker::PhantomData;
 
-use workriver_unit::{Backend, Fault, FaultKind, Read};
+use workriver_unit::{Backend, Fault, FaultKind};
 
 pub use inventory::{Action, AgentRef, Reaction, Row, Scope, Section, TaskRef, Target, authorize, rows};
 /// An agent's role, as its row says: chat's, one type for both.
@@ -221,6 +221,8 @@ impl Credential {
 pub struct AgentRow {
     pub agent: AgentRef,
     pub closed: bool,
+    /// The blind review the row was made for, for its whole life; none for an ordinary agent.
+    pub blind: Option<TaskId>,
 }
 
 /// The undelivered blind review a worker holds (at most one), read through `work`.
@@ -401,16 +403,13 @@ fn live<'a>(agent: &AgentId, generation: u32, row: Option<&'a AgentRow>) -> Resu
 }
 
 /// The facts a binding needs of records `access` does not own, read in the operation's
-/// view. `agents` and `work` provide them where the backend is put together (`node`). Each
-/// read of a record another stream writes has three answers ([`Read`]): here, not here yet,
-/// or a fault when it is here and wrong.
+/// view. `agents` and `work` provide them where the backend is put together (`node`).
 pub trait Facts<B: Backend>: Send + Sync {
-    /// The agent's row.
-    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Read<AgentRow>, Fault>;
-    /// The blind review the agent's row was made for, for its whole life: none when the row
-    /// names none; not here when the row or that task is not; a fault when the task is here
-    /// and is not a blind review.
-    fn blind(&self, view: &B::View<'_>, agent: &AgentId) -> Result<Read<Option<BlindTask>>, Fault>;
+    /// The agent's row; none when the id names no agent.
+    fn agent(&self, view: &B::View<'_>, id: &AgentId) -> Result<Option<AgentRow>, Fault>;
+    /// The blind review an agent's row names ([`AgentRow::blind`]); a task that is not there,
+    /// or is not a blind review, is a fault.
+    fn blind(&self, view: &B::View<'_>, task: &TaskId) -> Result<BlindTask, Fault>;
     /// The token with this secret is here and has not ended: the user's standing, read in
     /// the operation's own view (page.md 21.2 rule 2: standing is read in the unit that acts).
     fn live_token(&self, view: &B::View<'_>, secret: &str) -> Result<bool, Fault>;
@@ -478,21 +477,21 @@ impl<'a, B: Backend> Caller<'a, B> {
                 principal(c, Binding::User)
             }
             Bound::Agent { agent, .. } => {
-                let row = facts.agent(view, agent)?.here_or(not_here)?;
-                let blind = facts.blind(view, agent)?.here_or(not_here)?;
+                let row = facts.agent(view, agent)?.ok_or_else(|| no_such_agent(agent))?;
+                let blind = row.blind.as_ref().map(|t| facts.blind(view, t)).transpose()?;
                 principal(c, Binding::Agent { row: Some(&row), blind })
             }
             Bound::Sidecar { agent, .. } => {
-                let row = facts.agent(view, agent)?.here_or(not_here)?;
+                let row = facts.agent(view, agent)?.ok_or_else(|| no_such_agent(agent))?;
                 principal(c, Binding::Sidecar { row: Some(&row), on_hello_connection: connection.on_hello })
             }
         }
     }
 }
 
-/// A binding to a record that is not here yet: no principal, until it is.
-fn not_here(what: String) -> Error {
-    Error::NotAuthenticated(Why::new("access.not_here_yet", format!("{what} is not here yet")))
+/// A credential that names an agent with no row: no principal.
+fn no_such_agent(agent: &AgentId) -> Error {
+    Error::NotAuthenticated(Why::new("access.no_such_agent", format!("agent {agent} does not exist")))
 }
 
 fn kind(bound: &Bound) -> &'static str {

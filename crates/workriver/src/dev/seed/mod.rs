@@ -31,8 +31,10 @@
 //! written at the setup, before any agent, since a blind review's worker is claimed only with a
 //! harness installed (T6a): their own stream keeps that order from moving the run's rows.
 //! The receipts (`receipts` below) are the third, after the to-dos; the inputs (`inputs.rs`)
-//! the fourth, after the receipts.
+//! the fourth, after the receipts; the attachments (`attachments.rs`) the fifth, after the
+//! inputs.
 
+mod attachments;
 mod inputs;
 mod output;
 pub mod profile;
@@ -115,7 +117,7 @@ impl Mach {
     fn open(shared: &std::sync::Arc<Sqlite>, data: &Path, me: MachineId, name: &'static str, first: bool) -> anyhow::Result<Mach> {
         let shared = std::sync::Arc::clone(shared);
         let b: &'static Sqlite = leak::<std::sync::Arc<Sqlite>>(std::sync::Arc::clone(&shared));
-        let team_of: workriver_chat::TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|r| r.map(|t| t.map(|(project, _)| project)));
+        let team_of: workriver_chat::TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|t| t.map(|(project, _)| project));
         // The first machine's agents' places are under its data directory, where `serve` starts
         // them; another machine's are under a made-up one, the same in every run and nobody's
         // path (nothing starts them here).
@@ -316,6 +318,7 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     g.todos()?;
     g.receipts()?;
     g.inputs()?;
+    g.attachments()?;
     met(g.page().b, &g.p)?;
     let counted = count(g.page().b)?;
     Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
@@ -332,6 +335,9 @@ pub const NOT_A_RECEIPT: &str = "id NOT IN (SELECT thing_id FROM delivery WHERE 
 /// waiting (every gate of the kinds before waits). The notices of what did not get through
 /// are [`NOT_A_RECEIPT`]'s.
 pub const NOT_AN_INPUT: &str = "record_kind IS NOT 'approval' AND coalesce(record_id, '') NOT IN (SELECT id FROM task WHERE kind = 'gate' AND state <> 'waiting')";
+
+/// The posts of the attachments' kind (`attachments.rs`) are beside the profile's messages.
+pub const NOT_WITH_FILES: &str = "id NOT IN (SELECT message_id FROM attachment)";
 
 /// The ends the receipts' kind gives a message, one message each: what the kinds before it
 /// never reach (page.md section 9).
@@ -359,7 +365,8 @@ fn met(b: &Sqlite, p: &Profile) -> anyhow::Result<()> {
         // profile's tasks.
         ("tasks", "SELECT COUNT(*) FROM task WHERE NOT (kind = 'gate' AND state <> 'waiting')".to_string(), p.tasks),
         ("findings", "SELECT COUNT(*) FROM finding".to_string(), p.findings),
-        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT}"), p.messages),
+        ("messages", format!("SELECT COUNT(*) FROM message WHERE record_kind IS NOT 'todo' AND {NOT_A_RECEIPT} AND {NOT_AN_INPUT} AND {NOT_WITH_FILES}"), p.messages),
+        ("posts with files", "SELECT COUNT(DISTINCT message_id) FROM attachment".to_string(), p.file_posts),
         // The agents ever started: a role's row never started (start 0) is not one.
         // The receipts' kind's workers, whose harness cannot be used, are beside the profile's.
         ("agents", "SELECT COUNT(*) FROM agent WHERE generation > 0 AND unusable_reason IS NULL".to_string(), p.agents),

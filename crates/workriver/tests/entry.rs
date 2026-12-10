@@ -22,7 +22,7 @@ use node::*;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workriver::access::Role;
-use workriver::ids::{AgentId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
+use workriver::ids::{AgentId, ApprovalId, Fresh, IntentId, LineId, MergeRequestId, MessageId, ProjectId, TaskId, TodoId};
 use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
@@ -990,6 +990,51 @@ fn store(fx: &Fx) -> workriver_store::rusqlite::Connection {
     c
 }
 
+/// Posts through the entry give each channel's messages the next `pos`, a project's channel
+/// as well as an intent's, and the store holds one message at a channel's `pos` (chat.md 3.1).
+#[test]
+fn a_channel_has_one_message_at_each_pos() {
+    let (fx, s, user) = served();
+    let c = store(&fx);
+    let pos = |id: &Value| -> i64 { c.query_row("SELECT pos FROM message WHERE id = ?1", [id.as_str().unwrap()], |r| r.get(0)).unwrap() };
+    for place in [format!("project:{}", fx.w.project), format!("intent:{}", fx.team.intent)] {
+        let say = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": text})))["message"]["id"].clone();
+        let (one, two) = (say("one"), say("two"));
+        assert_eq!(pos(&two), pos(&one) + 1, "{place}");
+        let again = c.execute(
+            "INSERT INTO message(id, created_at, project_id, intent_id, author, kind, text, pos)
+             SELECT '0193ffff-0000-7000-8000-000000000001', created_at, project_id, intent_id, author, kind, 'again', pos FROM message WHERE id = ?1",
+            [two.as_str().unwrap()],
+        );
+        let e = again.unwrap_err().to_string();
+        assert!(e.contains("UNIQUE constraint failed: index 'message_pos'"), "{place}: {e}");
+    }
+}
+
+/// An intent id that names no intent is a channel nobody may reach: a page of it and a read
+/// position in it are refused as out of scope, as an intent not yet delegated is.
+#[test]
+fn a_channel_of_no_intent_is_out_of_scope() {
+    let (_fx, s, user) = served();
+    let place = format!("intent:{}", IntentId::new());
+    let page = get(s.port, &format!("/api/chat?place={place}"), &user);
+    let mark = post(s.port, "/api/chat/read", &user, &json!({"place": place, "upto": 1}));
+    for a in [page, mark] {
+        assert_eq!((a.status, a.code().as_str()), (403, "chat.out_of_scope"), "{}", a.body);
+    }
+}
+
+/// An agent's credential that names an agent with no row binds nobody: 401, `access.no_such_agent`.
+#[test]
+fn a_credential_of_an_agent_with_no_row_is_nobody() {
+    let (fx, s, _) = served();
+    let path = format!("/api/chat?place=intent:{}", fx.team.intent);
+    assert_eq!(get(s.port, &path, &fx.worker).status, 200);
+    assert_eq!(store(&fx).execute("DELETE FROM agent WHERE id = ?1", [fx.worker_id.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &fx.worker);
+    assert_eq!((a.status, a.code().as_str()), (401, "access.no_such_agent"), "{}", a.body);
+}
+
 #[test]
 fn a_passing_fault_is_503_and_a_broken_store_500() {
     let (fx, s, user) = served();
@@ -1378,6 +1423,34 @@ fn each_part_by_its_row_for_four_callers() {
     // The blind reviewer's own card carries its own task (R8), and no other.
     let own = ok(get(s.port, &format!("/api/messages/{}", card_of(&fx, &fx.blind_task)), &fx.blind));
     assert_eq!(own["message"]["record"]["task"]["id"], json!(fx.blind_task.as_str()));
+}
+
+/// A card whose message names a task that is not there is a broken store: the read fails
+/// (500), it never shows the message as if it had no card.
+#[test]
+fn a_card_that_names_no_task_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let card = card_of(&fx, &fx.gate);
+    let path = format!("/api/messages/{card}");
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let gone = TaskId::new();
+    assert_eq!(store(&fx).execute("UPDATE message SET record_id = ?1 WHERE id = ?2", [gone.as_str(), card.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &user);
+    assert_eq!(a.status, 500, "{}", a.body);
+}
+
+/// A card whose record id does not parse is a broken store (500), for a task and for a to-do:
+/// never the message with no card.
+#[test]
+fn a_card_whose_record_id_does_not_parse_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let card = card_of(&fx, &fx.gate);
+    let path = format!("/api/messages/{card}");
+    for kind in ["task", "todo"] {
+        assert_eq!(store(&fx).execute("UPDATE message SET record_kind = ?1, record_id = 'bad' WHERE id = ?2", [kind, card.as_str()]).unwrap(), 1);
+        let a = get(s.port, &path, &user);
+        assert_eq!(a.status, 500, "{kind}: {}", a.body);
+    }
 }
 
 /// The card of task `t` in its thread, as chat holds it.
@@ -2863,6 +2936,21 @@ fn the_request(fx: &Fx) -> (String, String) {
     store(fx).query_row("SELECT id, card FROM approval", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
 }
 
+/// A card whose message names an approval that is not there is a broken store (500), as a task
+/// card's is; the approval's own route still answers such an id as not found (404).
+#[test]
+fn an_approval_card_that_names_no_approval_is_a_broken_store() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (_, card) = the_request(&fx);
+    let path = format!("/api/messages/{card}");
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let gone = ApprovalId::new();
+    assert_eq!(store(&fx).execute("UPDATE message SET record_id = ?1 WHERE id = ?2", [gone.as_str(), card.as_str()]).unwrap(), 1);
+    let a = get(s.port, &path, &user);
+    assert_eq!(a.status, 500, "{}", a.body);
+    assert_eq!(get(s.port, &format!("/api/approvals/{gone}"), &user).status, 404);
+}
+
 #[test]
 fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_the_stream() {
     let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
@@ -4008,4 +4096,291 @@ fn this_machines_load_of_the_last_hour_is_the_users_and_a_managers() {
     let other = "0193a000-0000-7000-8000-0000000000fe";
     ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));
     assert_eq!(get(s.port, &format!("/api/machines/{other}/load"), &user).code(), "machine.elsewhere");
+}
+
+// --- files (A5b) ---
+
+/// The start removes the bytes no row names (page.md 21.2: a post refused or lost), before
+/// it listens: a file of a post that was never written, and a temporary file a stop left.
+#[test]
+fn the_start_removes_the_attachments_no_row_names() {
+    let fx = Fx::new();
+    let dir = workriver::files::dir(&fx.data);
+    let lost = workriver::files::store(&dir, b"a post refused").unwrap();
+    std::fs::write(dir.join(".tmpLeft1"), b"half").unwrap();
+    let (_fx, s, _user) = serve_fx(fx);
+    assert!(!dir.join(lost.sha256()).exists(), "{}", s.log());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+/// One request with `body` as it is, of type `content_type`, as a page's script sends it.
+fn send(port: u16, path: &str, token: &str, content_type: &str, body: &[u8]) -> Answer {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let head = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    s.write_all(head.as_bytes()).unwrap();
+    s.write_all(body).unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    parse(&raw)
+}
+
+const BOUNDARY: &str = "wrPartBoundary7MA4YWxk";
+
+/// A post with files as the page sends it (page.md 14.2): the part `post`, then a part
+/// `file` per file.
+fn multipart(post: Option<&Value>, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut b = Vec::new();
+    if let Some(p) = post {
+        write!(b, "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"post\"\r\nContent-Type: application/json\r\n\r\n{p}\r\n").unwrap();
+    }
+    for (name, bytes) in files {
+        write!(b, "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/x-claimed-by-the-browser\r\n\r\n").unwrap();
+        b.extend_from_slice(bytes);
+        b.extend_from_slice(b"\r\n");
+    }
+    write!(b, "--{BOUNDARY}--\r\n").unwrap();
+    b
+}
+
+fn post_files(port: u16, token: &str, post: &Value, files: &[(&str, &[u8])]) -> Answer {
+    send(port, "/api/chat/post", token, &format!("multipart/form-data; boundary={BOUNDARY}"), &multipart(Some(post), files))
+}
+
+/// The attachment rows of `message`, as the store holds them: id, name, mime, size, sha256.
+fn rows_of(fx: &Fx, message: &str) -> Vec<(String, String, String, i64, String)> {
+    store(fx)
+        .prepare("SELECT id, name, mime, size, sha256 FROM attachment WHERE message_id = ?1 ORDER BY no")
+        .unwrap()
+        .query_map([message], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn files_on_disk(fx: &Fx) -> BTreeSet<String> {
+    std::fs::read_dir(workriver::files::dir(&fx.data)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
+}
+
+/// W22, W23, T18, T19 with files (W32, T20, page.md 21.2 "Writes"): each post's files are its
+/// rows, in the order sent, typed by their names; R16 reads each by its message's right
+/// alone, for the user, a worker of that intent, a worker of another intent and a blind
+/// reviewer (rule 1), and a row of the same bytes under another message needs that message's
+/// right (permissions.md 8, substitution).
+#[test]
+fn a_posts_files_are_read_by_whoever_reads_its_message() {
+    let (fx, s, user) = served();
+    let i = fx.team.intent.as_str();
+    let text = |m: &Value| m["message"]["id"].as_str().unwrap().to_string();
+    // The user's, in the intent's channel: the type is the name's, never the browser's.
+    let mine = text(&ok(post_files(s.port, &user, &json!({"place": format!("intent:{i}"), "text": "see these"}), &[("shot.png", b"PNG-ish bytes"), ("notes.md", b"# notes")])));
+    let rows = rows_of(&fx, &mine);
+    assert_eq!(rows.iter().map(|r| (r.1.as_str(), r.2.as_str(), r.3)).collect::<Vec<_>>(), vec![("shot.png", "image/png", 13), ("notes.md", "text/markdown", 7)]);
+    // The blind reviewer's, in its thread (T19, T20).
+    let root: String = store(&fx).query_row("SELECT thread_root FROM task WHERE id = ?1", [fx.blind_task.as_str()], |r| r.get(0)).unwrap();
+    let blind = text(&ok(post_files(s.port, &fx.blind, &json!({"place": format!("intent:{i}"), "root": root, "to": "teamlead", "text": "my log"}), &[("review.log", b"blind's log")])));
+    // A worker of the other intent, in its own channel, with the bytes of the user's picture:
+    // a row of its own, the one file.
+    let o = fx.other.intent.as_str();
+    let theirs = text(&ok(post_files(s.port, &fx.other_worker, &json!({"place": format!("intent:{o}"), "to": "teamlead", "text": "same picture"}), &[("copy.png", b"PNG-ish bytes")])));
+    let (pic, md, log, copy) = (&rows[0], &rows[1], &rows_of(&fx, &blind)[0], &rows_of(&fx, &theirs)[0]);
+    assert_eq!(copy.4, pic.4, "the same bytes");
+    assert_ne!(copy.0, pic.0, "two rows");
+    assert_eq!(files_on_disk(&fx), [pic.4.clone(), md.4.clone(), log.4.clone()].into_iter().collect(), "one file each");
+
+    let read = |token: &str, id: &str| get(s.port, &format!("/api/attachments/{id}"), token);
+    let a = read(&user, &pic.0);
+    assert_eq!((a.status, a.body.as_str()), (200, "PNG-ish bytes"));
+    assert_eq!((a.header("content-type"), a.header("content-length"), a.header("x-content-type-options"), a.header("content-security-policy")), (Some("image/png"), Some("13"), Some("nosniff"), Some("sandbox")));
+    assert_eq!(read(&user, &md.0).header("content-type"), Some("text/markdown"));
+    // Who reads which, by its message's right (R14): the user all; the intent's worker its
+    // intent's, threads too; the blind reviewer its thread alone; the other intent's worker
+    // its own row, never the user's of the same bytes.
+    let cases: [(&str, &str, &String, u16); 12] = [
+        ("user", &user, &log.0, 200),
+        ("user", &user, &copy.0, 200),
+        ("worker", &fx.worker, &pic.0, 200),
+        ("worker", &fx.worker, &log.0, 200),
+        ("worker", &fx.worker, &copy.0, 403),
+        ("blind", &fx.blind, &log.0, 200),
+        ("blind", &fx.blind, &pic.0, 403),
+        ("blind", &fx.blind, &copy.0, 403),
+        ("other", &fx.other_worker, &copy.0, 200),
+        ("other", &fx.other_worker, &pic.0, 403),
+        ("other", &fx.other_worker, &log.0, 403),
+        ("manager", &fx.manager, &pic.0, 200),
+    ];
+    for (who, token, id, status) in cases {
+        let a = read(token, id);
+        assert_eq!(a.status, status, "{who} reading {id}: {}", a.body);
+        if status == 403 {
+            assert_eq!((a.code(), a.json()["refused"]["params"]["row"].clone()), ("chat.out_of_scope".to_string(), json!("R14")), "{who}: {}", a.body);
+        }
+    }
+    let nobody = read(&user, workriver::ids::AttachmentId::new().as_str());
+    assert_eq!((nobody.status, nobody.code()), (404, "files.not_here".to_string()));
+    // The hash names nothing.
+    assert_eq!(read(&user, &pic.4).status, 422);
+}
+
+/// A post has at most `MOST_FILES` files, each named in at most `MOST_NAME` bytes (page.md
+/// 14.2): a message's files are read whole with it in every page, so they are bounded where
+/// they come in; nothing of a post refused so is written.
+#[test]
+fn a_posts_files_are_bounded_in_number_and_name() {
+    use workriver::http::answer::{MOST_FILES, MOST_NAME};
+    let (fx, s, _user) = served();
+    let place = format!("intent:{}", fx.team.intent.as_str());
+    let post = json!({"place": place, "to": "human", "text": "files"});
+    let names: Vec<String> = (0..=MOST_FILES).map(|i| format!("f{i}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+    let a = post_files(s.port, &fx.worker, &post, &files);
+    assert_eq!((a.status, a.code()), (422, "http.too_many_files".to_string()), "{}", a.body);
+    let long = format!("{}.txt", "n".repeat(MOST_NAME - 3));
+    let a = post_files(s.port, &fx.worker, &post, &[(long.as_str(), b"x")]);
+    assert_eq!((a.status, a.code()), (422, "http.name_too_long".to_string()), "{}", a.body);
+    let rows: i64 = store(&fx).query_row("SELECT COUNT(*) FROM attachment", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 0, "nothing of either is written");
+    // At the bounds: taken.
+    let m = ok(post_files(s.port, &fx.worker, &post, &files[..MOST_FILES]));
+    assert_eq!(m["message"]["attachments"].as_array().unwrap().len(), MOST_FILES);
+    let fits = format!("{}.txt", "n".repeat(MOST_NAME - 4));
+    let m = ok(post_files(s.port, &fx.worker, &post, &[(fits.as_str(), b"x")]));
+    assert_eq!(m["message"]["attachments"][0]["name"], json!(fits));
+}
+
+/// The same draft again is the same message, its files once (page.md 21.2); a post has a
+/// text, files or not (chat's one rule: until a step gives agents a message's files, a post
+/// of files alone would reach an agent as nothing), and nothing of a post refused so is
+/// written; a post's parts are `post` and `file`, each file named.
+#[test]
+fn a_draft_posts_its_files_once_and_a_post_of_files_has_a_text() {
+    let (fx, s, user) = served();
+    let place = format!("project:{}", fx.w.project.as_str());
+    let draft = workriver::ids::DraftId::new();
+    let body = json!({"place": place, "text": "twice", "draft": draft.as_str()});
+    let first = ok(post_files(s.port, &user, &body, &[("a.txt", b"first")]))["message"]["id"].clone();
+    let again = ok(post_files(s.port, &user, &body, &[("b.txt", b"second"), ("c.txt", b"third")]))["message"]["id"].clone();
+    assert_eq!(first, again);
+    let rows = rows_of(&fx, first.as_str().unwrap());
+    assert_eq!(rows.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), vec!["a.txt"], "its files once");
+    for to in [json!(null), json!("manager")] {
+        let only = post_files(s.port, &user, &json!({"place": place, "to": to, "text": " "}), &[("only.png", b"picture")]);
+        assert_eq!((only.status, only.code()), (422, "chat.empty_text".to_string()), "to {to}");
+    }
+    let rows: i64 = store(&fx).query_row("SELECT COUNT(*) FROM attachment", [], |r| r.get(0)).unwrap();
+    assert_eq!(rows, 1, "the first post's file alone");
+    let none = post(s.port, "/api/chat/post", &user, &json!({"place": place, "text": " "}));
+    assert_eq!((none.status, none.code()), (422, "chat.empty_text".to_string()));
+    let ct = format!("multipart/form-data; boundary={BOUNDARY}");
+    let refused = |body: Vec<u8>| send(s.port, "/api/chat/post", &user, &ct, &body).code();
+    assert_eq!(refused(multipart(None, &[("x.txt", b"x")])), "http.no_post");
+    assert_eq!(refused(multipart(Some(&json!({"place": place, "text": "t"})), &[("", b"x")])), "http.file_without_name");
+    let one = multipart(Some(&json!({"place": place, "text": "t"})), &[]);
+    let end = format!("--{BOUNDARY}--\r\n").len();
+    let two = [&one[..one.len() - end], &one[..]].concat();
+    assert_eq!(refused(two), "http.two_posts");
+    let other = format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nx\r\n--{BOUNDARY}--\r\n");
+    assert_eq!(refused(other.into_bytes()), "http.bad_part");
+}
+
+/// A post with files is told by its media type, `multipart/form-data`, compared whole and in
+/// any case (RFC 9110 8.3.1); the boundary is the multipart reader's.
+#[test]
+fn a_post_with_files_is_told_by_its_media_type_in_any_case() {
+    let (fx, s, user) = served();
+    let place = format!("project:{}", fx.w.project.as_str());
+    let body = multipart(Some(&json!({"place": place, "text": "cased"})), &[("a.txt", b"a")]);
+    for ct in [format!("Multipart/Form-Data; boundary={BOUNDARY}"), format!("MULTIPART/form-DATA;boundary={BOUNDARY}")] {
+        let a = send(s.port, "/api/chat/post", &user, &ct, &body);
+        assert_eq!(a.status, 200, "{ct}: {}", a.body);
+        assert_eq!(a.json()["message"]["attachments"].as_array().unwrap().len(), 1, "{ct}");
+    }
+    // A type that only begins so is not it: the body is read as the JSON post it is not.
+    let a = send(s.port, "/api/chat/post", &user, &format!("multipart/form-datax; boundary={BOUNDARY}"), &body);
+    assert_eq!((a.status, a.code()), (422, "http.bad_body".to_string()), "{}", a.body);
+}
+
+/// A post refused leaves its bytes, which no row names, nobody reads, and the next start
+/// removes (page.md 21.2).
+#[test]
+fn a_refused_posts_bytes_are_gone_at_the_next_start() {
+    let (fx, s, _user) = served();
+    let o = fx.other.intent.as_str();
+    let r = post_files(s.port, &fx.worker, &json!({"place": format!("intent:{o}"), "to": "teamlead", "text": "not my intent"}), &[("x.txt", b"refused bytes")]);
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(store(&fx).query_row("SELECT COUNT(*) FROM attachment", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert_eq!(files_on_disk(&fx).len(), 1, "written before the unit");
+    drop(s);
+    let s = Serve::start(&fx.data);
+    assert!(files_on_disk(&fx).is_empty(), "{}", s.log());
+}
+
+/// The post's route has its own budget (`POST_BUDGET`), every other route keeps 1 MiB: a post
+/// of 2 MiB of files is taken, a project of 2 MiB is not, and a post declared past the
+/// budget is refused before its body is read, in the API's shape.
+#[test]
+fn a_post_has_its_own_budget() {
+    let (fx, s, user) = served();
+    let place = format!("project:{}", fx.w.project.as_str());
+    let big = vec![b'x'; 2 << 20];
+    let m = ok(post_files(s.port, &user, &json!({"place": place, "text": "a large log"}), &[("big.log", &big)]));
+    assert_eq!(rows_of(&fx, m["message"]["id"].as_str().unwrap())[0].3, 2 << 20);
+    // A body declared larger than its route takes is refused at its head, before it is sent:
+    // nothing of it is awaited (the read gives up long before a body's time is out).
+    let declared = |path: &str, bearer: Option<&str>, len: usize| {
+        let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let auth = bearer.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
+        write!(c, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{auth}Content-Type: multipart/form-data; boundary={BOUNDARY}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n", s.port).unwrap();
+        let mut raw = Vec::new();
+        c.read_to_end(&mut raw).unwrap_or_else(|e| panic!("{path} {len}: no answer at the head: {e}"));
+        let a = parse(&raw);
+        (a.status, a.code())
+    };
+    assert_eq!(declared("/api/projects", Some(&user), big.len()), (413, "http.body_too_large".to_string()), "every other route keeps 1 MiB");
+    let (most, _) = workriver::http::answer::POST_BUDGET;
+    assert_eq!(declared("/api/chat/post", Some(&user), most + 1), (413, "http.body_too_large".to_string()));
+    // The post's budget is given only to a caller its token names: without one, the route keeps
+    // every route's 1 MiB; a token that names nobody is refused before any of the body.
+    assert_eq!(declared("/api/chat/post", None, big.len()), (413, "http.body_too_large".to_string()), "no bearer");
+    assert_eq!(declared("/api/chat/post", Some("not-a-token"), big.len()).0, 401, "a token of nobody");
+}
+
+/// Every read of messages carries each message's files' rows, in the order posted (page.md
+/// 14.1, rule 1's `chat` row): a page back and around, one message, several, the
+/// unread rows and a post's answer; for a blind reviewer its thread's, as it reads them. A
+/// message with no file has an empty list.
+#[test]
+fn every_read_of_messages_carries_their_files() {
+    let (fx, s, user) = served();
+    let i = fx.team.intent.as_str();
+    let posted = ok(post_files(s.port, &fx.worker, &json!({"place": format!("intent:{i}"), "to": "human", "text": "two files"}), &[("b.txt", b"bee"), ("a.png", b"ay")]));
+    let id = posted["message"]["id"].as_str().unwrap().to_string();
+    let rows = rows_of(&fx, &id);
+    let want = json!([
+        {"id": rows[0].0, "name": "b.txt", "mime": "text/plain", "size": 3},
+        {"id": rows[1].0, "name": "a.png", "mime": "image/png", "size": 2},
+    ]);
+    assert_eq!(posted["message"]["attachments"], want, "the post's answer");
+    let plain = ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "text": "no file"})))["message"].clone();
+    assert_eq!(plain["attachments"], json!([]));
+    let find = |list: &Value| list.as_array().unwrap().iter().find(|m| m["id"] == json!(id)).cloned().unwrap_or_else(|| panic!("{list}"));
+    let chat = format!("/api/chat?place=intent:{i}");
+    let page = ok(get(s.port, &chat, &user));
+    assert_eq!(find(&page["messages"])["attachments"], want, "a page back");
+    assert_eq!(find(&ok(get(s.port, &format!("{chat}&around={id}"), &user))["messages"])["attachments"], want, "around");
+    assert_eq!(ok(get(s.port, &format!("/api/messages/{id}"), &user))["message"]["attachments"], want, "one");
+    let twice = ok(get(s.port, &format!("/api/messages?ids={id},{id}"), &user))["items"].clone();
+    assert_eq!((twice[0]["attachments"].clone(), twice[1]["attachments"].clone()), (want.clone(), want.clone()), "named twice, each whole");
+    assert_eq!(find(&ok(get(s.port, &format!("/api/unread?place=intent:{i}"), &user))["items"])["attachments"], want, "unread");
+    assert_eq!(find(&ok(get(s.port, &chat, &fx.teamlead))["messages"])["attachments"], want, "a teamlead of the intent");
+    // A blind reviewer reads its thread's files and no other message.
+    let root: String = store(&fx).query_row("SELECT thread_root FROM task WHERE id = ?1", [fx.blind_task.as_str()], |r| r.get(0)).unwrap();
+    let blind = ok(post_files(s.port, &fx.blind, &json!({"place": format!("intent:{i}"), "root": root, "to": "teamlead", "text": "in my thread"}), &[("r.log", b"log")]))["message"]["id"].as_str().unwrap().to_string();
+    let thread = ok(get(s.port, &format!("{chat}&root={root}"), &fx.blind));
+    let mine = thread["messages"].as_array().unwrap().iter().find(|m| m["id"] == json!(blind)).cloned().unwrap();
+    assert_eq!(mine["attachments"][0]["name"], json!("r.log"));
+    let other = get(s.port, &format!("/api/messages/{id}"), &fx.blind);
+    assert_eq!(other.status, 403, "{}", other.body);
 }

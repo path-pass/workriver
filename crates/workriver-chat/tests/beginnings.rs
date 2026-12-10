@@ -46,7 +46,7 @@ fn each_message_is_given_as_a_page_gives_it_in_the_order_asked() {
 }
 
 #[test]
-fn what_the_scope_may_not_read_and_what_is_not_here_are_left_out_alike() {
+fn what_the_scope_may_not_read_and_an_id_of_no_message_are_left_out_alike() {
     let x = node(X);
     let root = x.make_task("review", false).unwrap();
     let inside = say(&x, in_thread(&root), "in the thread");

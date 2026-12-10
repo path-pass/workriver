@@ -179,32 +179,59 @@ pub fn loopback(host: &str) -> bool {
     name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
 }
 
-/// The largest body a request carries: the API's are small JSON (A5b's files change it).
+/// The largest body a request carries: the API's are small JSON, but a post's ([`POST_BUDGET`]).
 pub const BODY_MOST: usize = 1 << 20;
 /// How long a request's body may take to arrive, from its head.
 pub const BODY_WITHIN: Duration = Duration::from_secs(10);
+/// The route of a post, which carries its files (page.md 14.2).
+pub const POST_ROUTE: &str = "/api/chat/post";
+/// A post's budget, files and all: its most bytes and how long its body may take (page.md
+/// 14.2). The user is asked; until answered, this one constant.
+pub const POST_BUDGET: (usize, Duration) = (32 << 20, Duration::from_secs(60));
+/// The most files a post has, and the most bytes of a file's name (page.md 14.2): a message's
+/// files are read whole with it in every page. Provisional until the user says the numbers.
+pub const MOST_FILES: usize = 20;
+pub const MOST_NAME: usize = 255;
+
+/// The budget of a request's body: a post's for a post whose bearer token names someone (the
+/// check [`Called`] makes, made here before any of the body is read), every route's for any
+/// other request, a post without a token included. A token that names nobody is refused as
+/// [`Called`] refuses it.
+async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap) -> Result<(usize, Duration), Refusal> {
+    let Some(token) = bearer(headers).filter(|_| path == POST_ROUTE).map(str::to_string) else {
+        return Ok((BODY_MOST, BODY_WITHIN));
+    };
+    let b = e.parts.b;
+    blocking(move || access::authenticate(b, &token).map_err(Refusal::from)).await?;
+    Ok(POST_BUDGET)
+}
 
 /// The guard every request passes: its `Host` is this machine's loopback, or it is refused
 /// (the page is then never served under a name someone else controls). Its body arrives
-/// within [`BODY_WITHIN`] and holds at most [`BODY_MOST`] bytes, read here before any handler.
+/// within its budget ([`budget`]: [`BODY_WITHIN`] and [`BODY_MOST`], a known caller's post
+/// [`POST_BUDGET`]), read here before any handler.
 /// What goes out is never cross-origin and sets no cookie: no `Access-Control-*` header is
 /// ever written, and any `Set-Cookie` a layer might add is taken off; and every refusal of an
 /// API route, the framework's own included (a method, a path or a query it cannot take), has
 /// the one shape.
-pub async fn guard(State(_): State<Arc<Entry>>, request: Request, next: Next) -> Response {
+pub async fn guard(State(e): State<Arc<Entry>>, request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|v| v.to_str().ok()).or_else(|| request.uri().authority().map(|a| a.as_str()));
     if !host.is_some_and(loopback) {
         return Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.host_not_loopback", "this service answers only to 127.0.0.1, localhost or [::1]").into_response();
     }
     let api = request.uri().path().starts_with("/api/");
-    let too_large = || Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, "invalid", "http.body_too_large", format!("a body holds at most {BODY_MOST} bytes")).into_response();
+    let (most, within) = match budget(&e, request.uri().path(), request.headers()).await {
+        Ok(b) => b,
+        Err(refused) => return refused.into_response(),
+    };
+    let too_large = || Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, "invalid", "http.body_too_large", format!("a body holds at most {most} bytes")).into_response();
     let declared = request.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > BODY_MOST as u64) {
+    if declared.is_some_and(|n| n > most as u64) {
         return too_large();
     }
     let (head, body) = request.into_parts();
-    let bytes = match tokio::time::timeout(BODY_WITHIN, axum::body::to_bytes(body, BODY_MOST)).await {
-        Err(_) => return Refusal::new(StatusCode::REQUEST_TIMEOUT, "invalid", "http.body_too_slow", format!("the body did not arrive within {} s", BODY_WITHIN.as_secs())).into_response(),
+    let bytes = match tokio::time::timeout(within, axum::body::to_bytes(body, most)).await {
+        Err(_) => return Refusal::new(StatusCode::REQUEST_TIMEOUT, "invalid", "http.body_too_slow", format!("the body did not arrive within {} s", within.as_secs())).into_response(),
         Ok(Err(e)) if is_limit(&e) => return too_large(),
         Ok(Err(_)) => return Refusal::new(StatusCode::BAD_REQUEST, "invalid", "http.bad_body", "the body could not be read").into_response(),
         Ok(Ok(b)) => b,

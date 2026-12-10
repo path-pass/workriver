@@ -325,8 +325,6 @@ pub trait Port: Backend {
     fn line(&self, own: Own, view: &Self::View<'_>, id: &LineId) -> Result<Option<Line>, Fault>;
     /// An intent's lines by number, then id.
     fn lines(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault>;
-    /// Which of `lines` are here.
-    fn lines_here(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<LineId>, Fault>;
     /// The first open line of an intent, by number, if one.
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).

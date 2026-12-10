@@ -29,12 +29,9 @@ fn shown(w: &World, c: &Calling, id: &MergeRequestId) -> MergeView {
     w.n.b.read(|v| merges::show(w.n.b, v, c, id)).unwrap()
 }
 
-/// What the request shows; its line must be here.
+/// What the request shows.
 fn shows(v: MergeView) -> Shows {
-    match v.shows {
-        Showing::Available(s) => s,
-        Showing::NotAvailable => panic!("reviews not available"),
-    }
+    v.shows
 }
 
 /// A closed line of the team in `repository`, ready for a request.
@@ -218,21 +215,6 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
 }
 
 // --- the fix round: the reviews' findings and README 9.1's new cases ---
-
-#[test]
-fn a_request_whose_line_is_not_here_shows_reviews_not_available() {
-    // Robustness P2-7.
-    let w = World::new();
-    let t = w.team("one");
-    let line = w.line(&t, Some(&w.remote));
-    w.delivered(&t, Kind::Review, Some(&line), &t.lead.id, &t.tl, Some("head"));
-    let _ = w.work().close_line(&t.tl, &line, "ready").unwrap();
-    let r = w.merges().request(&t.tl, &line, "topic", "head").unwrap();
-    assert_eq!(shows(shown(&w, &w.user, &r)).reviews.len(), 1);
-    w.n.raw().execute("DELETE FROM line WHERE id = ?1", [line.as_str()]).unwrap();
-    let v = shown(&w, &w.user, &r);
-    assert_eq!((v.shows, v.request.state), (Showing::NotAvailable, RequestState::Requested));
-}
 
 #[test]
 fn an_accepted_finding_is_handled_when_any_of_its_fixes_is_delivered() {

@@ -21,10 +21,11 @@ use sha2::Sha256;
 use super::answer::Refusal;
 use crate::agents::{Agent, By};
 use crate::ids;
-use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Showing, Way};
+use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Way};
 use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::delivery::{Answer, Delivery};
+use crate::files::Attachment;
 use crate::inputs::{ApprovalState, ApprovalView, Offer};
 use crate::views::names::{Named, Resolved};
 use crate::views::said::{self, Beside, Said};
@@ -309,7 +310,7 @@ pub fn merge_request(v: &MergeView) -> Value {
         "branch": r.branch, "head_sha": r.head_sha, "machine": r.machine.as_str(),
         "state": match r.state { RequestState::Requested => "requested", RequestState::Withdrawn => "withdrawn" },
         "result": v.result.as_ref().map(result),
-        "shows": match &v.shows { Showing::Available(s) => shows(s), Showing::NotAvailable => Value::Null },
+        "shows": shows(&v.shows),
     })
 }
 
@@ -395,6 +396,7 @@ pub fn agent_parts(a: &AgentParts) -> Value {
 /// only when that row allows the caller.
 pub fn message(m: &MessageParts) -> Value {
     let mut out = super::chat::message(&m.message);
+    out["attachments"] = m.attachments.iter().map(attachment).collect();
     if let Some(t) = &m.task {
         out["record"]["task"] = task_parts(t);
     }
@@ -408,6 +410,12 @@ pub fn message(m: &MessageParts) -> Value {
         out["delivery"] = said(d);
     }
     out
+}
+
+/// A file of a message, its row (R16 by its message's): what the page shows and asks
+/// `attachments/{id}` for.
+pub fn attachment(a: &Attachment) -> Value {
+    json!({"id": a.id.as_str(), "name": a.name, "mime": a.mime, "size": a.size})
 }
 
 /// A delivery's state as its codes (inputs.md 1.2): the page's words are `views`' (A3b).

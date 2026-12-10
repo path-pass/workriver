@@ -12,21 +12,24 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::multipart::MultipartError;
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
+use axum::http::header;
 use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use workriver_chat::{self as wc, Author, Channel, Cursor, Message, Place};
-use workriver_unit::Backend;
+use workriver_unit::{Backend, Fault, FaultKind};
 
 use super::Entry;
-use super::answer::{Answer, Called, Refusal, blocking};
+use super::answer::{Answer, Called, MOST_FILES, MOST_NAME, POST_ROUTE, Refusal, blocking};
 use super::projects::{Params, body, limit};
 use super::wire::{self, id};
 use crate::access::chat;
 use crate::access::{self, Action, Target};
 use crate::views;
 use crate::ids::{DraftId, IntentId, MessageId, ProjectId};
+use crate::files;
 use crate::inputs;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
@@ -36,7 +39,8 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/unread", get(unread))
         .route("/api/messages", get(beginnings))
         .route("/api/messages/{id}", get(full))
-        .route("/api/chat/post", post(write))
+        // The guard bounds the post's body (`answer::POST_BUDGET`), not the framework.
+        .route(POST_ROUTE, post(write).layer(DefaultBodyLimit::disable()))
         .route("/api/messages/{id}/take-back", post(take_back))
 }
 
@@ -290,15 +294,61 @@ fn message_now(e: &Entry, called: &Called, m: &MessageId) -> Answer {
     super::answer::receipt(json!({"message": m.as_str()}), read)
 }
 
-/// `POST /api/chat/post` (W22, W23, T18, T19): the one post function; answers the message as
-/// the caller reads it.
-async fn write(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
-    let p: PostIn = body(&b)?;
+/// A post's files as they came, each its name and its bytes, in the order sent.
+type Sent = Vec<(String, Bytes)>;
+
+/// A post with files (page.md 14.2): a part `post`, the JSON a post without files is, and a
+/// part `file` per file, named by its `filename`.
+async fn with_files(mut m: Multipart) -> Result<(PostIn, Sent), Refusal> {
+    let bad = |e: MultipartError| Refusal::invalid("http.bad_body", format!("the post's parts cannot be read: {e}"));
+    let (mut post, mut files) = (None, Vec::new());
+    while let Some(f) = m.next_field().await.map_err(bad)? {
+        match f.name() {
+            Some("post") if post.is_none() => post = Some(body::<PostIn>(&f.bytes().await.map_err(bad)?)?),
+            Some("post") => return Err(Refusal::invalid("http.two_posts", "a post has one part `post`")),
+            Some("file") if files.len() == MOST_FILES => return Err(Refusal::invalid("http.too_many_files", format!("a post has at most {MOST_FILES} files"))),
+            Some("file") => {
+                let name = f.file_name().filter(|n| !n.trim().is_empty()).map(str::to_string).ok_or_else(|| Refusal::invalid("http.file_without_name", "a part `file` names its file (`filename`)"))?;
+                if name.len() > MOST_NAME {
+                    return Err(Refusal::invalid("http.name_too_long", format!("a file's name has at most {MOST_NAME} bytes")));
+                }
+                files.push((name, f.bytes().await.map_err(bad)?));
+            }
+            other => return Err(Refusal::invalid("http.bad_part", format!("{other:?} is not a part of a post: `post` or `file`"))),
+        }
+    }
+    let post = post.ok_or_else(|| Refusal::invalid("http.no_post", "a post with files has a part `post`"))?;
+    Ok((post, files))
+}
+
+/// `POST /api/chat/post` (W22, W23, T18, T19; W32, T20 as its files): the one post function,
+/// the post as JSON, or with files as `multipart/form-data` (page.md 14.2), under the post's
+/// own budget (`answer::POST_BUDGET`). The files' bytes are stored before the post's unit;
+/// answers the message as the caller reads it.
+async fn write(State(e): State<Arc<Entry>>, called: Called, request: Request) -> Answer {
+    // The media type alone, whole and in any case (RFC 9110 8.3.1); its boundary is the
+    // multipart reader's.
+    let multipart = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("multipart/form-data")));
+    let (p, sent) = if multipart {
+        let m = Multipart::from_request(request, &()).await.map_err(|r| Refusal::invalid("http.bad_body", format!("the post's parts cannot be read: {r}")))?;
+        with_files(m).await?
+    } else {
+        let b = Bytes::from_request(request, &()).await.map_err(|r| Refusal::invalid("http.bad_body", format!("the body could not be read: {r}")))?;
+        (body::<PostIn>(&b)?, Vec::new())
+    };
     let place = place(Some(&p.place), p.root.as_ref())?;
     let to = p.to.map(|t| wc::Recipient::from_code(&t).ok_or_else(|| Refusal::invalid("http.bad_recipient", format!("{t:?} is not human, manager, teamlead or agent:<id>")))).transpose()?;
     let draft = p.draft.map(|d| id(&d, DraftId::parse, "draft id")).transpose()?;
-    let post = inputs::Post { place, to, text: p.text, draft };
     blocking(move || {
+        let dir = files::dir(e.parts.data);
+        let files = sent
+            .iter()
+            .map(|(name, bytes)| {
+                let stored = files::store(&dir, bytes).map_err(|err| Fault::new(FaultKind::Unavailable, format!("a file of the post cannot be stored in {}: {err}", dir.display())))?;
+                Ok(files::Posted { name: name.clone(), stored })
+            })
+            .collect::<Result<Vec<_>, Fault>>()?;
+        let post = inputs::Post { place, to, text: p.text, draft, files };
         let m = inputs::post(e.parts.b, e.parts.chat, &called.caller, &post)?;
         message_now(&e, &called, &m)
     })
