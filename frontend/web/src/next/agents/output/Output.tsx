@@ -103,7 +103,6 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         initialTopMostItemIndex={{ index: drawn.length - 1, align: 'end' }}
         alignToBottom
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
-        defaultItemHeight={32}
         computeItemKey={(_, b) => b.from}
         rangeChanged={r => {
           if (r.startIndex - first < NEAR) older(held.items[0]!.seq)
