@@ -1451,3 +1451,19 @@ fn the_look_runs_no_configured_filter() {
     assert_eq!(words("hash-object"), script.matches("hash-object --no-filters").count());
     assert!(!script.contains(" -w"));
 }
+
+/// A file named `-` over the text bound is over it with GNU's stat too, which takes a bare `-`
+/// for its stdin: stat is given `./-`.
+#[test]
+fn a_file_named_dash_over_the_bound_is_over_it_with_gnu_stat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    std::fs::File::create(repo.join("-")).unwrap().set_len(512 * 1024 + 1).unwrap();
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v stat"]).output().unwrap().stdout).unwrap();
+    // GNU's stat as it answers for `-c %s`: a bare `-` is its stdin (from xargs: empty).
+    let gnu = format!("[ \"$1\" = -c ] || exit 1\nshift 2\n[ \"$1\" = -- ] && shift\nfor a do if [ \"$a\" = - ]; then echo 0; else {} -f %z -- \"$a\" || exit 1; fi; done", real.trim());
+    let at = with_tool(&tmp.path().join("gnu stat"), tmp.path(), "stat", &gnu);
+    let seen = look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    assert!(seen.agrees(&live_in(&at, &repo).unwrap()), "named only by the read, over the bound by the look");
+}

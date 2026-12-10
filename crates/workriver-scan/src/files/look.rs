@@ -18,7 +18,7 @@ use crate::*;
 /// code and its output's length in bytes on a line, then the output; then `end`.
 /// `ids` gives, in git's order, for each changed or untracked file a mark, a line break, its
 /// path and a NUL: the mark `F` for a regular file, `S` for one over the text bound (its size,
-/// from `stat`, says so: a read names it only, whatever it holds, so it is not hashed), `L` and
+/// from `stat` given `./` and the name, as GNU's takes a bare `-` for its stdin, says so: a read names it only, whatever it holds, so it is not hashed), `L` and
 /// the id git gives where a symlink points, `-` for a folder (a submodule's); a file it cannot read (gone since the listing, a
 /// readlink that fails) fails the section; then the regular files' ids, from git, given
 /// their paths once as a list in batches, in order: the ids of their bytes as they are, which
@@ -46,7 +46,7 @@ ids() (
   [ -s "$n" ] || exit 0
   cd "$d" && : >"$r" || exit 1
   if stat -c %s -- . >/dev/null 2>&1; then z='stat -c %s --'; else z='stat -f %z --'; fi
-  xargs -0 $z <"$n" | xargs -0 sh -c 'g() { git --no-optional-locks "$@"; }; r=$1; shift; for f do read -r s <&3 || exit 1; if [ -L "$f" ]; then l=$(readlink -- "$f" && echo x) || exit 1; printf "L "; printf "%s" "${l%?x}" | g hash-object --no-filters --stdin || exit 1; elif [ -f "$f" ] && [ "$s" -gt MAX_TEXT ]; then printf "S\n"; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; elif [ -d "$f" ]; then printf "%s\n" -; else exit 1; fi; printf "%s\000" "$f"; done' sh "$r" 3<&0 <"$n" || exit 1
+  xargs -0 sh -c 'for f do printf "%s\000" "./$f"; done' sh <"$n" | xargs -0 $z | xargs -0 sh -c 'g() { git --no-optional-locks "$@"; }; r=$1; shift; for f do read -r s <&3 || exit 1; if [ -L "$f" ]; then l=$(readlink -- "$f" && echo x) || exit 1; printf "L "; printf "%s" "${l%?x}" | g hash-object --no-filters --stdin || exit 1; elif [ -f "$f" ] && [ "$s" -gt MAX_TEXT ]; then printf "S\n"; elif [ -f "$f" ]; then printf "F\n"; printf "%s\000" "$f" >>"$r"; elif [ -d "$f" ]; then printf "%s\n" -; else exit 1; fi; printf "%s\000" "$f"; done' sh "$r" 3<&0 <"$n" || exit 1
   [ ! -s "$r" ] || xargs -0 sh -c 'g() { git --no-optional-locks "$@"; }; g hash-object --no-filters -- "$@"' sh <"$r"
 )
 printf 'workriver-look 1\n'
