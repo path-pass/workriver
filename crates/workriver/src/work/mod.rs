@@ -30,7 +30,7 @@
 mod posts;
 pub(crate) mod store;
 
-pub use posts::ChatPosts;
+pub use posts::{ChatPosts, TaskPost};
 pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap};

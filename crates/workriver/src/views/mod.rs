@@ -24,7 +24,7 @@ use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment};
-use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
+use crate::ids::{AgentId, ApprovalId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
@@ -258,6 +258,8 @@ pub struct MessageParts {
     /// part of what the message holds (rule 1's table, `chat`).
     pub attachments: Vec<Attachment>,
     pub task: Option<TaskParts>,
+    /// A finding's card: the finding by R7 (its task's row).
+    pub finding: Option<work::Finding>,
     pub todo: Option<Todo>,
     pub approval: Option<ApprovalParts>,
     pub delivery: Option<said::Said>,
@@ -308,8 +310,12 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             // store, as one that names no record is (`card`).
             let of = |kind: &str| message.record.as_ref().filter(|r| r.kind == kind);
             let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
-            let task = match of("task") {
+            let task = match message.record.as_ref().filter(|r| work::TaskPost::of(&r.kind).is_some()) {
                 Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
+            };
+            let finding = match of("finding") {
+                Some(r) => card(&message.id, work::show_finding(b, view, c, &FindingId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
             let todo = match of("todo") {
@@ -328,7 +334,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             let failed = failed.get(message.id.as_str()).cloned();
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
-            Ok(MessageParts { message, attachments, task, todo, approval, delivery, failed })
+            Ok(MessageParts { message, attachments, task, finding, todo, approval, delivery, failed })
         })
         .collect::<Result<_, Error>>()?;
     Ok(Messages { items, names })

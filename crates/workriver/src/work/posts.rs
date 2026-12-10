@@ -13,6 +13,40 @@ use crate::access::{AgentRef, Error};
 use crate::ids::{IntentId, LineId, MessageId, TaskId, TeamId, TodoId};
 use crate::projects::ProjectsStore;
 
+/// Which event of a task a message shows (page.md 8.1), as its record's kind: the card names
+/// the event, not only the task, so the page draws it without reading who sent it to whom.
+/// Each carries the task (R7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskPost {
+    /// The task made: its thread's root.
+    Made,
+    Assigned,
+    Delivered,
+    /// A gate waits for the user.
+    Gate,
+    /// A gate answered, to the teamlead.
+    GateAnswered,
+}
+
+impl TaskPost {
+    pub const ALL: [TaskPost; 5] = [TaskPost::Made, TaskPost::Assigned, TaskPost::Delivered, TaskPost::Gate, TaskPost::GateAnswered];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            TaskPost::Made => "task",
+            TaskPost::Assigned => "assigned",
+            TaskPost::Delivered => "delivered",
+            TaskPost::Gate => "gate",
+            TaskPost::GateAnswered => "gate_answered",
+        }
+    }
+
+    /// The event a record's kind names, if it is a task's.
+    pub fn of(kind: &str) -> Option<TaskPost> {
+        TaskPost::ALL.into_iter().find(|p| p.code() == kind)
+    }
+}
+
 /// `work`'s posts written through `chat`. `node` puts it together.
 pub struct ChatPosts<'a, B: ChatStore> {
     pub b: &'a B,
@@ -50,15 +84,15 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text: title, kind: "task", id: task.to_string() })
+        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text: title, kind: TaskPost::Made.code(), id: task.to_string() })
     }
 
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text: "Assigned to you.", kind: "task", id: task.to_string() })
+        self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text: "Assigned to you.", kind: TaskPost::Assigned.code(), id: task.to_string() })
     }
 
     fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text: note, kind: "task", id: task.to_string() })
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text: note, kind: TaskPost::Delivered.code(), id: task.to_string() })
     }
 
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, _: &TaskId, finding: &Finding) -> Result<MessageId, Error> {
@@ -74,11 +108,11 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     }
 
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Human, Post { place: thread, agent: None, text: "A gate waits for you.", kind: "task", id: task.to_string() })
+        self.card(unit, by, Quiet::Human, Post { place: thread, agent: None, text: "A gate waits for you.", kind: TaskPost::Gate.code(), id: task.to_string() })
     }
 
     fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: "task", id: task.to_string() })
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: TaskPost::GateAnswered.code(), id: task.to_string() })
     }
 
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error> {

@@ -313,8 +313,8 @@ fn gate_written(w: &World, gate: &TaskId) -> (i64, i64, i64) {
     let n = |sql: &str| raw.query_row(sql, [gate.as_str()], |r| r.get::<_, i64>(0)).unwrap();
     (
         n("SELECT count(*) FROM gate_answer WHERE task_id = ?1"),
-        n("SELECT count(*) FROM message WHERE record_kind = 'task' AND record_id = ?1 AND thread_root IS NOT NULL AND text LIKE 'The user answered%'"),
-        n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_kind = 'task' AND m.record_id = ?1 AND m.text LIKE 'The user answered%'"),
+        n("SELECT count(*) FROM message WHERE record_kind = 'gate_answered' AND record_id = ?1 AND thread_root IS NOT NULL AND text LIKE 'The user answered%'"),
+        n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_kind = 'gate_answered' AND m.record_id = ?1 AND m.text LIKE 'The user answered%'"),
     )
 }
 
@@ -439,7 +439,7 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
         let p = parts(by);
         assert_eq!((p.detail.task.id.clone(), p.answers), (gate.clone(), None), "{who}: the task, without its answers");
     }
-    let card: String = w.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [gate.as_str()], |r| r.get(0)).unwrap();
+    let card: String = w.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1 AND text = 'A gate waits for you.'", [gate.as_str()], |r| r.get(0)).unwrap();
     let card = workriver::ids::MessageId::parse(&card).unwrap();
     let on_card = |by: &Calling| {
         w.n.b

@@ -860,7 +860,11 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     ("store/machine_harness", "0 83665d68d527edc24e61a0fa6772ebedd64f81b1b21e3831fa2a7b671c282c76"),
     ("store/merge_request", "4 56205a4f388a339686f87852b7c36943cc97fdaa8a1335eb2f04a7868e0ecc9f"),
     ("store/merge_result", "4 a37cd44b5cd7a6b63460d2ae806f04cf16b09e2b36dd6dceb259c568562b7f7c"),
-    ("store/message", "400 0059e4c1319411f5359a3b644bcef1b3ea74da6ee5ee4458d0eb4894a7157ae8"),
+    // A task's cards name their event since the page's cards (page.md 8.1): 82 of these rows
+    // changed `record_kind` from `task` to `assigned`, `delivered`, `gate` or `gate_answered`,
+    // and nothing else; with those mapped back to `task` the digest was the one pinned before
+    // (0059e4c1…).
+    ("store/message", "400 60de60d83e337756c107261dccdb7e14fcd5b69c3362d508482eea66482628cf"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),

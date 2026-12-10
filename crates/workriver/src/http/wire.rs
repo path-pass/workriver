@@ -400,6 +400,9 @@ pub fn message(m: &MessageParts) -> Value {
     if let Some(t) = &m.task {
         out["record"]["task"] = task_parts(t);
     }
+    if let Some(f) = &m.finding {
+        out["record"]["finding"] = finding(f);
+    }
     if let Some(t) = &m.todo {
         out["record"]["todo"] = todo(t);
     }

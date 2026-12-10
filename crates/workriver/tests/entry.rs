@@ -3067,7 +3067,7 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
     assert_eq!(whole["task"]["answers"].as_array().unwrap().len(), 2);
     // R24 on each route that carries the part: the task, its card on one message, a batch and
     // its thread's page.
-    let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
+    let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
     let (place, root): (String, String) = store(&fx).query_row("SELECT intent_id, thread_root FROM message WHERE id = ?1", [&card], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     let shown = |token: &str| {
         let one = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["task"].clone();
@@ -3589,6 +3589,53 @@ fn an_approval_pending_needs_the_user_and_counts_where_its_agent_is() {
     let needs = ok(get(s.port, "/api/needs", &user));
     let rows = needs["approvals"].as_array().unwrap();
     assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), [manager], "{needs}");
+}
+
+/// A task's card names the event it shows, not only the task (page.md 8.1): the task made
+/// (its thread's root), assigned, delivered, a gate waiting, a gate answered; each carries the
+/// task by R7. A finding's card carries the finding by R7: its level, text, state and decision.
+#[test]
+fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
+    let w = World::new();
+    let team = w.team("first");
+    let (worker, worker_caller) = w.worker(&team, &model("codex", None));
+    let done = w.delivered(&team, Kind::Implement, None, &worker.id, &worker_caller, None);
+    let review = w.task(&team, Kind::Review, None);
+    let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
+    let _ = w.work().start_task(&worker_caller, &review).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some("a1".into()) }).unwrap();
+    let gate = w.task(&team, Kind::Gate, None);
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
+    let kinds = |task: &TaskId| -> Vec<(String, Option<String>)> {
+        let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, task)).unwrap().detail.task.thread_root;
+        let channel = workriver_chat::Channel::Intent(team.intent.clone());
+        let read = |place: workriver_chat::Place| {
+            w.n.b
+                .read(|v| {
+                    let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
+                    let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
+                    views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
+                })
+                .unwrap()
+                .items
+        };
+        read(workriver_chat::Place::thread(channel, root))
+            .into_iter()
+            .filter_map(|m| {
+                let r = m.message.record.clone()?;
+                let carried = match r.kind.as_str() {
+                    "finding" => m.finding.as_ref().map(|f| f.text.clone()),
+                    _ => m.task.as_ref().map(|t| t.detail.task.id.to_string()),
+                };
+                Some((r.kind, carried))
+            })
+            .collect()
+    };
+    let id = |t: &TaskId| Some(t.to_string());
+    assert_eq!(kinds(&done), [("task".into(), id(&done)), ("assigned".into(), id(&done)), ("delivered".into(), id(&done))]);
+    assert_eq!(kinds(&review), [("task".into(), id(&review)), ("assigned".into(), id(&review)), ("delivered".into(), id(&review)), ("finding".into(), Some("it breaks".into()))]);
+    assert_eq!(kinds(&gate), [("task".into(), id(&gate)), ("gate".into(), id(&gate)), ("gate_answered".into(), id(&gate))]);
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
