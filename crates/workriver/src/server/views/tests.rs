@@ -1407,3 +1407,29 @@ fn a_crlf_file_is_kept_by_its_bytes() {
     assert!(warm[0].contains("one\\r\\ntwo"), "{warm:?}");
     assert_eq!((ssh, anew(&b)), (1, warm), "kept, as read anew");
 }
+
+/// A repository with a replacement of the blob a changed file was committed as (`git replace`)
+/// shows the replacement as that file's before side: its work trees are read as before every
+/// round, each equal to a fresh read, and kept again once the replacement is gone.
+#[test]
+fn a_repository_with_replacements_is_read_every_round() {
+    let mut b = on_box(1);
+    let (ssh, warm) = { b.round(); b.round(); let x = b.round(); (x.0, x.3) };
+    assert_eq!((ssh, anew(&b)), (1, warm), "kept before the replacement");
+    let old = git_in(&b.tree(1), &["rev-parse", "HEAD:root.txt"]).trim().to_string();
+    std::fs::write(b.repo.with_file_name("other"), "base B is longer\n").unwrap();
+    let new = git_in(&b.repo, &["hash-object", "-w", b.repo.with_file_name("other").to_str().unwrap()]).trim().to_string();
+    git_in(&b.repo, &["replace", &old, &new]);
+    for round in 0..2 {
+        let (ssh, _, _, now) = b.round();
+        assert!(now[0].contains("base B is longer"), "round {round}: {now:?}");
+        assert!(ssh > 1, "round {round}: read, not kept");
+        assert_eq!(anew(&b), now, "round {round}");
+    }
+    git_in(&b.repo, &["replace", "-d", &old]);
+    b.round();
+    b.round();
+    let (ssh, _, _, now) = b.round();
+    assert!(!now[0].contains("base B is longer"), "{now:?}");
+    assert_eq!((ssh, anew(&b)), (1, now), "kept again");
+}

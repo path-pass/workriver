@@ -1522,3 +1522,15 @@ fn a_script_cut_short_is_not_run() {
     let whole = run(script.as_bytes());
     assert!(whole.status.success() && whole.stdout.starts_with(b"workriver-look 1\n"), "{whole:?}");
 }
+
+/// Where the machine's environment moves replace refs elsewhere (`GIT_REPLACE_REF_BASE`), which
+/// the service's look at `refs/replace/` does not see, no work tree has a look.
+#[test]
+fn a_replace_ref_base_of_the_environment_gives_no_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    let at = stand_in_shell(tmp.path(), tmp.path(), None, "GIT_REPLACE_REF_BASE=refs/elsewhere/ /bin/sh -c");
+    assert_eq!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0], None);
+}

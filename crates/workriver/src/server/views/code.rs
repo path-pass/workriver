@@ -223,13 +223,22 @@ pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) 
         let trees: Vec<std::path::PathBuf> = on.iter().filter_map(|u| cache.kept_work.get(&u.id).map(|((_, d), _)| d.clone())).collect::<BTreeSet<_>>().into_iter().collect();
         match scan::look(&at, &repos, &trees) {
             Ok(look) => {
+                // A repository with replace refs (`git replace`) may show a blob as another, which
+                // no look of its work trees sees; one whose refs were not read may have them: its
+                // work trees get no look, so they are read as before every round.
+                let mut replaced = BTreeSet::new();
                 for (r, l) in repos.iter().zip(look.repos) {
+                    if l.refs.as_ref().is_none_or(|refs| refs.keys().any(|k| k.starts_with("refs/replace/"))) {
+                        replaced.insert(r.to_string_lossy().into_owned());
+                    }
                     let key = format!("{m}\0{}", r.display());
                     cache.keep_refs(key.clone(), l.refs);
                     cache.worktrees.insert(key.clone(), l.worktrees);
                     cache.heads.insert(key, l.head);
                 }
-                cache.looks.extend(trees.into_iter().map(|d| (m.to_string(), d)).zip(look.trees));
+                let plain: BTreeSet<&std::path::PathBuf> = on.iter().filter(|u| !replaced.contains(&u.repo)).filter_map(|u| cache.kept_work.get(&u.id).map(|((_, d), _)| d)).collect();
+                let looks: Vec<_> = trees.iter().zip(look.trees).map(|(d, l)| ((m.to_string(), d.clone()), l.filter(|_| plain.contains(d)))).collect();
+                cache.looks.extend(looks);
             }
             Err(e) => {
                 tracing::warn!("machine {m}: {e}");

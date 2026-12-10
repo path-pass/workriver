@@ -24,7 +24,8 @@ use crate::*;
 /// path and a NUL: the mark `F` for a regular file, `S` for one over the text bound (its size,
 /// from `stat` given `./` and the name, as GNU's takes a bare `-` for its stdin, says so: a read names it only, whatever it holds, so it is not hashed), `L` and
 /// the id git gives where a symlink points, `-` for a folder (a submodule's); a file it cannot read (gone since the listing, a
-/// readlink that fails) fails the section; then the regular files' ids, from git, given
+/// readlink that fails) fails the section, as does an environment that moves replace refs
+/// out of `refs/replace/` (`GIT_REPLACE_REF_BASE`), where the service does not look for them; then the regular files' ids, from git, given
 /// their paths once as a list in batches, in order: the ids of their bytes as they are, which
 /// tell a file's content, whatever its size or times. No filter the repository configures runs
 /// for them; every git goes through the wrapper `g`, which takes no lock, and writes nothing.
@@ -49,7 +50,7 @@ put() { o=$1; shift; "$@" >"$o" 2>/dev/null </dev/null; c=$?; printf '%d %d\n' "
 sec() { put "$t" "$@"; }
 at() { case $1 in /*) d=$1 ;; *) d=./$1 ;; esac; }
 ids() (
-  [ "$2" -eq 0 ] || exit 1
+  [ "$2" -eq 0 ] && [ -z "${GIT_REPLACE_REF_BASE-}" ] || exit 1
   at "$1"
   xargs -0 -n 200 sh -c '[ $(($# % 2)) -eq 0 ] || exit 1; while [ $# -gt 1 ]; do case $1 in *D) ;; *) printf "%s\000" "$2" ;; esac; shift 2; done' sh <"$u" >>"$n" || exit 1
   [ -s "$n" ] || exit 0
