@@ -320,7 +320,8 @@ fn reply_counts_are_right_at_zero_and_at_800() {
     assert!(thread.messages.iter().all(|m| m.replies.is_none()), "the newest 50 are replies");
     let top = around(&n, &user(), in_thread(&busy), &busy, 5).unwrap();
     assert_eq!(top.messages.iter().map(|m| m.replies).collect::<Vec<_>>(), [Some(801), None, None, None, None]);
-    // Not by `full` or `beginnings`.
+    // By `beginnings` as by a page (the page reads the rows it shows again by id); not by `full`.
     assert_eq!(n.full(&busy).replies, None);
-    assert_eq!(n.read(|v| n.chat.beginnings(v, &user(), std::slice::from_ref(&busy))).unwrap()[0].replies, None);
+    let again = n.read(|v| n.chat.beginnings(v, &user(), &[lonely.clone(), busy.clone()])).unwrap();
+    assert_eq!(again.iter().map(|m| m.replies).collect::<Vec<_>>(), [Some(0), Some(801)]);
 }

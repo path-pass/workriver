@@ -18,7 +18,7 @@ const holes = (texts: string[]) => [...new Set(texts.flatMap(s => [...s.matchAll
 
 describe("the new page's dictionaries", () => {
   it('has the namespaces of src/next/', () => {
-    expect(Object.keys(NAMESPACES).sort()).toEqual(['api', 'app', 'chat', 'intents', 'projects'])
+    expect(Object.keys(NAMESPACES).sort()).toEqual(['api', 'app', 'attachments', 'chat', 'intents', 'projects'])
   })
   for (const [ns, langs] of Object.entries(NAMESPACES)) {
     it(`${ns}: en, zh-CN and ja are in step (keys, no empty text, the same placeholders)`, () => {

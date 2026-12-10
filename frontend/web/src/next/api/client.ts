@@ -51,7 +51,11 @@ export interface Deps extends SessionDeps {
 
 export interface Client {
   get<T>(path: string): Promise<T>
+  /** A route's bytes, read with the session's header (never by opening the route). */
+  bytes(path: string): Promise<ArrayBuffer>
   post<T>(path: string, body?: unknown): Promise<Receipt<T>>
+  /** A post as `multipart/form-data` (its boundary set by the browser). */
+  postForm<T>(path: string, form: FormData): Promise<Receipt<T>>
   /** Signs out: the session ends at the daemon, then in this origin's storage; then the sign-in path. */
   signOut(): Promise<void>
 }
@@ -68,7 +72,7 @@ function refusalOf(status: number, body: unknown): Refusal {
 
 /** A client over `d`. */
 export function client(d: Deps): Client {
-  async function request<T>(path: string, init: RequestInit, again = true): Promise<T> {
+  async function request<T>(path: string, init: RequestInit, again = true, read: (r: Response) => Promise<unknown> = r => r.json()): Promise<T> {
     let answer: { r: Response; sent: string | null }
     try {
       answer = await api(d, path, init)
@@ -83,7 +87,7 @@ export function client(d: Deps): Client {
       }
       // Another sign-in kept a newer session while this was on its way: a read goes on under
       // it, once; a write is never sent twice.
-      if (init.method === 'GET' && again) return request<T>(path, init, false)
+      if (init.method === 'GET' && again) return request<T>(path, init, false, read)
       throw new SessionMoved(path)
     }
     if (!r.ok) {
@@ -91,15 +95,17 @@ export function client(d: Deps): Client {
       throw new Refused(r.status, refusalOf(r.status, body))
     }
     try {
-      return (await r.json()) as T
+      return (await read(r)) as T
     } catch {
       throw new Unreachable(path)
     }
   }
   return {
     get: path => request(path, { method: 'GET' }),
+    bytes: path => request(path, { method: 'GET' }, true, r => r.arrayBuffer()),
     post: (path, body) =>
       request(path, body === undefined ? { method: 'POST' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    postForm: (path, form) => request(path, { method: 'POST', body: form }),
     signOut: async () => {
       // A session that already ended is signed out too: the 401 has gone to the sign-in path.
       const { r, sent } = await api(d, '/api/sign-out', { method: 'POST' }).catch(() => {

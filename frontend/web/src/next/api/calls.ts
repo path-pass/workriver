@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, Project, Repository, SessionInfo, Source, Task } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, Names, Project, Repository, Resolved, SessionInfo, Source, Task, TaskDetail } from './types'
 
 const enc = encodeURIComponent
 
@@ -27,6 +27,26 @@ export const tasks = (intent: string) => http().get<{ items: Task[] }>(`/api/int
 
 /** A project's live agents (or an intent's). */
 export const liveAgents = (project: string, intent?: string) => http().get<{ items: Agent[] }>(withQuery('/api/agents', { project, intent, state: 'live' })).then(r => r.items)
+
+/** A project's closed agents (or an intent's). */
+export const closedAgents = (project: string, intent?: string) => http().get<{ items: Agent[] }>(withQuery('/api/agents', { project, intent, state: 'closed' })).then(r => r.items)
+
+/** A thread's head: a task's facts (R7). */
+export const task = (id: string) => http().get<{ task: TaskDetail }>(`/api/tasks/${enc(id)}`).then(r => r.task)
+
+/** The names typed in the input box (`i14`, `i14#5`), each as it resolves now in the project. */
+export const names = (project: string, typed: string[]) =>
+  http().get<{ items: Resolved[] }>(withQuery('/api/names', { project, names: typed.join(',') })).then(r => r.items)
+
+/** One message whole (R14): a long message's rest, read when asked. */
+export const message = (id: string) => http().get<{ message: Message; names?: Names }>(`/api/messages/${enc(id)}`)
+
+/** A file's bytes (R16), read with the session's header: never the route opened as a link. */
+export const attachment = (id: string) => http().bytes(`/api/attachments/${enc(id)}`)
+
+/** The user's unread messages of one conversation (R15 which, R14 each), a page from `after`. */
+export const unread = (c: Conversation, after?: string) =>
+  http().get<{ items: Message[]; next?: string }>(withQuery('/api/unread', { place: `${c.channel}:${c.id}`, root: c.root, after }))
 
 export const agent = (id: string) => http().get<{ agent: Agent }>(`/api/agents/${enc(id)}`).then(r => r.agent)
 
@@ -96,6 +116,11 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
   http().post(`/api/intents/${enc(id)}/supersede`, i)
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
+
+// --- writes: W25 (a message) ---
+
+/** W25: the user's own waiting message taken back; the message as the user reads it now. */
+export const takeBack = (message: string): Promise<Receipt<{ message: Message; names?: Names }>> => http().post(`/api/messages/${enc(message)}/take-back`)
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()

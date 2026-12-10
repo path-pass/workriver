@@ -1,12 +1,18 @@
 // A conversation's reads (page.md 21.2 rule 4; chat.md 4). Three ways, each one request in
 // flight:
 //
-// - **The reader's read** (the view opens, a notice, the stream's first event, the tab shown
-//   again): with no list, the first page, back from the newest or around the message jumped to;
-//   with a list that reaches the newest, **catching up**: page after page from the forward
-//   position held until a page has no `newer`. A list that does not reach the newest (after a
-//   jump) goes on from its bottom instead; a notice for it is kept, and read once a page of
-//   going on reaches the newest.
+// - **The reader's read** (the view opens, a notice of chat, deliveries or agents, the stream's
+//   first event, the tab shown again): with no list, the first page, back from the newest or
+//   around the message jumped to; with a list that reaches the newest, **catching up**: page
+//   after page from the forward position held until a page has no `newer`. A list that does
+//   not reach the newest (after a jump) goes on from its bottom instead; a notice for it is
+//   kept, and read once a page of going on reaches the newest. Then, with any list, **the rows
+//   it draws are read again by id, in one request**: what changes with no new message (a
+//   delivery's word, a place in the line, a root's count of replies) is read so. Until the
+//   list says which rows it draws, those of its first page.
+// - **A held message is replaced whole by a later reading of it**, whichever way it came
+//   (list.ts). **A notice that comes while a read is in flight makes that read stale**: the
+//   view reads once more when it returns (live.ts, the reader's rule for every view).
 // - **Up**: one page back from `older`, when the list draws a row near its top.
 // - **On**: one page forward, when a list that does not reach the newest draws a row near its
 //   bottom.
@@ -27,11 +33,13 @@
 import { Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
-import type { ChatPage } from '../api/types'
-import { after, before, forward, start, type Held } from './list'
+import type { ChatPage, Message } from '../api/types'
+import { after, before, forward, reread, start, type Held } from './list'
 
 export interface Deps {
   read(way: Way): Promise<ChatPage>
+  /** Messages by id, as a page gives them. */
+  byId(ids: string[]): Promise<Message[]>
   /** Asks for the reader's read (once more, after the one in flight). */
   again(): void
 }
@@ -47,6 +55,8 @@ class Gen {
   on = false
   /** A notice came while the list did not reach the newest: read once it does. */
   heard = false
+  /** The ids of the rows the list draws (`drawn`). */
+  drawn: readonly string[] = []
   constructor(readonly n: number) {}
 }
 
@@ -67,26 +77,41 @@ export class Reads {
     const g = this.gen
     if (g === null) return
     if (g.held === undefined) {
-      await this.ask(g, this.at === undefined ? {} : { around: this.at }, p => {
+      const way = this.at === undefined ? {} : { around: this.at }
+      await this.ask(g, () => this.deps.read(way), p => {
         this.at = undefined
+        g.drawn = p.messages.map(m => m.id)
         this.set(g, start(p))
       })
       return
     }
     // A list that does not reach the newest goes on from its bottom (`onward`), not here.
-    if (!g.held.end) {
-      g.heard = true
-      return
+    if (!g.held.end) g.heard = true
+    else {
+      g.heard = false
+      for (let more = true; more; ) {
+        going(life)
+        more = false
+        await this.ask(g, () => this.deps.read({ after: forward(g.held!) }), p => {
+          this.set(g, after(g.held!, p))
+          more = p.newer !== undefined
+        })
+      }
     }
-    g.heard = false
-    for (let first = true, more = true; more; first = false) {
-      if (!first) going(life)
-      more = false
-      await this.ask(g, { after: forward(g.held) }, p => {
-        this.set(g, after(g.held!, p))
-        more = p.newer !== undefined
-      })
-    }
+    if (g !== this.gen || g.held === undefined) return
+    const held = new Set(g.held.items.map(m => m.id))
+    const ids = g.drawn.filter(id => held.has(id))
+    if (ids.length === 0) return
+    going(life)
+    await this.ask(g, () => this.deps.byId(ids), now => {
+      const h = reread(g.held!, now)
+      if (h !== g.held) this.set(g, h)
+    })
+  }
+
+  /** The rows the list draws now, by id: those the reader's read reads again. */
+  drawn(ids: readonly string[]): void {
+    if (this.gen !== null) this.gen.drawn = ids
   }
 
   /** One page back from the top of the list that starts at `first`, when there is one and none is on its way. */
@@ -95,7 +120,7 @@ export class Reads {
     const h = g?.held
     if (g == null || h?.older === undefined || g.up || h.items[0]?.id !== first) return
     g.up = true
-    await this.ask(g, { before: h.older }, p => this.set(g, before(g.held!, p)))
+    await this.ask(g, () => this.deps.read({ before: h.older! }), p => this.set(g, before(g.held!, p)))
     g.up = false
   }
 
@@ -105,7 +130,7 @@ export class Reads {
     const h = g?.held
     if (g == null || h === undefined || h.end || g.on || h.items[h.items.length - 1]?.id !== last) return
     g.on = true
-    await this.ask(g, { after: forward(h) }, p => {
+    await this.ask(g, () => this.deps.read({ after: forward(h) }), p => {
       this.set(g, after(g.held!, p))
       // What was heard on the way is read now that the list reaches the newest.
       if (g.held!.end && g.heard) this.deps.again()
@@ -123,10 +148,10 @@ export class Reads {
    * `g` is the list shown, checked in the same step. A failure that is not the list's to handle
    * (a read stopped because its view closed or hid) goes on up.
    */
-  private async ask(g: Gen, way: Way, use: (p: ChatPage) => void): Promise<void> {
-    let p: ChatPage
+  private async ask<T>(g: Gen, request: () => Promise<T>, use: (answer: T) => void): Promise<void> {
+    let p: T
     try {
-      p = await this.deps.read(way)
+      p = await request()
     } catch (e) {
       if (g !== this.gen) return
       if (!this.failed(g, e)) throw e

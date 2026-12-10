@@ -4,7 +4,7 @@
 
 /** Which slice builds each view of the middle and the right. */
 export const VIEWS = {
-  // Built: the flow (intents/Flow.tsx); its counts line is P2b's.
+  // Built: the flow (intents/Flow.tsx); its counts on the title line (app/Middle.tsx) P2b's.
   'intent.flow': 'P3',
   'intent.code': 'P4',
   'intent.agents': 'P5',
@@ -12,8 +12,8 @@ export const VIEWS = {
   'project.todos': 'P7',
   'project.manager': 'P7',
   machines: 'P7',
-  // The channel's list is P2a's; the rest of the conversation (state lines, threads, the box) P2b's.
-  conversation: 'P2a',
+  // Built: the channel's list (P2a), its messages, threads and box (P2b).
+  conversation: 'P2b',
   needs: 'P6',
 } as const
 

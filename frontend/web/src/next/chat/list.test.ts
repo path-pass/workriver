@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatPage, Message } from '../api/types'
-import { after, before, forward, start } from './list'
+import { after, before, forward, reread, start } from './list'
 
 /** A message `id` at `pos`. */
 function m(id: string, pos: number): Message {
@@ -17,6 +17,7 @@ function m(id: string, pos: number): Message {
     created_at: '2026-12-05T00:00:00Z',
     pos,
     draft: null,
+    attachments: [],
   }
 }
 const page = (messages: Message[], p: Partial<ChatPage> = {}): ChatPage => ({ messages, upto: 'u', ...p })
@@ -74,5 +75,33 @@ describe('the list of a conversation', () => {
     const g = after(h, page([again, m('c', 3)]))
     expect(ids(g.items)).toEqual(['a', 'b', 'c'])
     expect(g.items[1]!.text).toBe('edited')
+  })
+})
+
+describe('the names of the ids in the held texts (page.md 3.4)', () => {
+  it('every page brings its map, joined into one; a later page wins', () => {
+    const at = (n: number) => m(`m${n}`, n)
+    let h = start(page([at(5), at(6)], { older: 'o', names: { a: { kind: 'agent', name: 'w1' } } }))
+    h = before(h, page([at(3), at(4)], { names: { b: { kind: 'not_here' } } }))
+    h = after(h, page([at(7)], { names: { a: { kind: 'agent', name: 'w2' } } }))
+    expect(h.names).toEqual({ a: { kind: 'agent', name: 'w2' }, b: { kind: 'not_here' } })
+    expect(start(page([at(1)])).names).toBeUndefined()
+  })
+})
+
+describe('a held message read again', () => {
+  const said = (word: NonNullable<Message['delivery']>['word']) => ({ kind: 'message', agent: 'a', word, reason: null, beside: null, since: null, take_back: null }) as const
+  it('is replaced whole by the later reading of it; the order and positions stay; nothing changed is the same list', () => {
+    const a = { ...m('a', 1), delivery: said('not_delivered') }
+    const h = start(page([a, m('b', 2), m('c', 3)]))
+    const now = reread(h, [{ ...a, delivery: said('in_progress') }, { ...m('c', 3), replies: 2 }])
+    expect(now.items.map(x => [x.id, x.delivery?.word, x.replies])).toEqual([
+      ['a', 'in_progress', undefined],
+      ['b', undefined, undefined],
+      ['c', undefined, 2],
+    ])
+    expect(now.first).toBe(h.first)
+    expect(now.items[1]).toBe(h.items[1])
+    expect(reread(h, [m('b', 2)])).toBe(h)
   })
 })

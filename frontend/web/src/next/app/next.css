@@ -72,3 +72,25 @@
 .next-page .rail .row:hover {
   background: var(--rail-2);
 }
+
+/* A delivery's dot (page.md section 9): hollow while it waits, crossed when it ended undelivered,
+   moving while in progress (opacity only, and still under "reduce motion"), full otherwise. */
+.said-dot { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; flex: none; background: currentColor; }
+.said-dot-waiting { background: none; border: 1.5px solid currentColor; }
+.said-dot-ended { background: linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%); border: 1.5px solid currentColor; }
+.said-dot-taken { background: none; border: 1.5px solid currentColor; }
+.said-dot-progress { animation: said-pulse 1.6s ease-in-out infinite; }
+@keyframes said-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .said-dot-progress { animation: none; } }
+
+/* An id drawn as its chip (page.md 3.4), and an id in code with its hint. */
+.ref-chip { background: var(--sunken); color: var(--ink); font-size: 0.92em; line-height: 1.4; }
+.ref-chip .who { transform: scale(0.8); }
+.id-hint { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.id-hint:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 2px; }
+
+/* A message's text in lines of whole pixels (presentation.md, Type): the shared compact Markdown
+   has 1.5 at the row's 13 px, half a pixel a line, and the list could not be scrolled to its
+   last pixel. A system message's line is 12 px. */
+[data-message] [data-text] .md.md-sm { line-height: 20px; }
+[data-message][data-author='system'] [data-text] .md.md-sm { line-height: 18px; }
