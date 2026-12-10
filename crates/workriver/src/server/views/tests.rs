@@ -924,3 +924,55 @@ fn an_unreadable_repository_costs_no_git_per_unit() {
     let (five, again5) = unchanged_build(5, units_in, gone);
     assert_eq!((five, again5, again), (one, 0, 0), "git calls and units worked out again, 5 units against 1");
 }
+
+/// `units_in`, the units based on a branch `release` made from `main`.
+fn units_on_release(repo: &std::path::Path, n: usize) -> Vec<(core::Unit, bool)> {
+    let units = units_in(repo, 0);
+    git_in(repo, &["branch", "release"]);
+    let made: Vec<_> = (1..=n)
+        .map(|k| {
+            git_in(repo, &["switch", "-qc", &format!("feat/{k}"), "release"]);
+            add_file(repo, &format!("{k}.txt"), &format!("Task: u{k}#1"));
+            git_in(repo, &["switch", "-q", "main"]);
+            (core::Unit { id: format!("u{k}"), branch: format!("feat/{k}"), base: "release".into(), ..unit_in(repo) }, false)
+        })
+        .collect();
+    assert!(units.is_empty());
+    made
+}
+
+/// Units whose base branch was deleted (merged and removed, say), their own branches there or
+/// gone too: a build when nothing changed asks git nothing for each, works none out again, and
+/// each shows what it showed.
+#[test]
+fn a_deleted_base_costs_no_git_per_unit() {
+    let base_gone = |repo: &std::path::Path| git_in(repo, &["branch", "-qD", "release"]).truncate(0);
+    let both_gone = |repo: &std::path::Path| {
+        git_in(repo, &["branch", "-qD", "release"]);
+        for b in git_in(repo, &["branch", "--format=%(refname:short)", "--list", "feat/*"]).lines() {
+            git_in(repo, &["branch", "-qD", b]);
+        }
+    };
+    for (what, changed) in [("base gone", &base_gone as &dyn Fn(&std::path::Path)), ("base and branch gone", &both_gone)] {
+        let (one, again) = unchanged_build(1, units_on_release, changed);
+        let (five, again5) = unchanged_build(5, units_on_release, changed);
+        assert_eq!((five, again5, again), (one, 0, 0), "{what}: git calls and units worked out again, 5 units against 1");
+    }
+}
+
+/// A unit whose base is a symbolic name no ref has (`HEAD`) is worked out again at every build:
+/// what it names moves with no ref moving, and what the unit is follows it.
+#[test]
+fn a_symbolic_base_follows_what_it_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let units: Vec<_> = units_in(&repo, 1).into_iter().map(|(u, r)| (core::Unit { base: "HEAD".into(), ..u }, r)).collect();
+    let mut cache = Cache::default();
+    let (_, again, _) = build_of(&units, &mut cache);
+    assert!(cache.merged_now.is_empty() && again == 1);
+    // Merged into HEAD, detached: no ref moved.
+    git_in(&repo, &["switch", "-q", "--detach", "main"]);
+    git_in(&repo, &["merge", "-q", "--no-ff", "-m", "Merge it", "feat/1"]);
+    let (_, again, _) = build_of(&units, &mut cache);
+    assert_eq!((again, cache.merged_now.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>()), (1, vec!["u1"]), "found merged into what HEAD names now");
+}

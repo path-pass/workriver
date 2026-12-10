@@ -62,20 +62,22 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
     if u.merged.is_some() && !u.merged_commits.is_empty() {
         return Ok((u.merged_commits.clone(), false, met_before(at, u, cache)));
     }
-    // Its repository cannot be read: as when git cannot find its branch, what was seen last.
-    let Some(refs) = cache.refs(at, u) else {
-        let place = format!("{}|{}|{}", u.repo, u.branch, u.base);
-        let mut stored = cache.stored.lock().unwrap();
-        let list = stored.seen.get(&u.id).filter(|s| s.place == place).map(|s| s.commits.clone()).unwrap_or_default();
-        let hashes = list.iter().map(|c| c.hash.clone()).collect();
-        for c in list {
-            stored.dirty |= stored.meta.insert(c.hash.clone(), c).is_none();
-        }
-        return Ok((hashes, false, stored.seen.get(&u.id).and_then(|s| s.base_at.clone())));
-    };
+    // Its repository cannot be read: as when git cannot find its branch.
+    let Some(refs) = cache.refs(at, u) else { return Ok(last_seen(u, cache)) };
+    // A base no ref names: a commit's hash never moves; a branch or tag name is gone, and git's
+    // answer known: what was seen last without its branch, else that the base is not there; a
+    // symbolic rev (HEAD, main~2) follows what it names, which moves with no ref: worked out
+    // again every time.
+    let base = scan::tip(&refs, &u.base).map(str::to_string).or_else(|| hash_like(&u.base).then(|| u.base.clone()));
+    if base.is_none() && !symbolic(&u.base) {
+        return match scan::tip(&refs, &u.branch) {
+            None => Ok(last_seen(u, cache)),
+            Some(_) => Err(scan::Error::Git(format!("base {} is not in {}", u.base, u.repo))),
+        };
+    }
     let fork = cache.stored.lock().unwrap().seen.get(&u.id).and_then(|s| s.fork.clone()).unwrap_or_default();
     let key = (|| {
-        let base = scan::tip(&refs, &u.base)?.to_string();
+        let base = base?;
         let tip = scan::tip(&refs, &u.branch).unwrap_or("-").to_string();
         // The base's remote copies too: a fetch can merge the branch upstream (`scan::since`).
         let mut up: Vec<&str> = refs.iter().filter(|(r, _)| r.strip_prefix("refs/remotes/").and_then(|r| r.split_once('/')).is_some_and(|(_, b)| b == u.base)).map(|(_, h)| h.as_str()).collect();
@@ -111,6 +113,30 @@ fn unit_hashes(at: &scan::Runner, u: &core::Unit, cache: &mut Cache) -> scan::Re
     }
     stored.dirty = true;
     Ok((hashes, merged, base_at))
+}
+
+/// What a unit's branch held when it was last seen, as `unit_commits` answers when git cannot
+/// find the branch: its commits, not merged, and where it met its base then.
+fn last_seen(u: &core::Unit, cache: &mut Cache) -> (Vec<String>, bool, Option<String>) {
+    let place = format!("{}|{}|{}", u.repo, u.branch, u.base);
+    let mut stored = cache.stored.lock().unwrap();
+    let list = stored.seen.get(&u.id).filter(|s| s.place == place).map(|s| s.commits.clone()).unwrap_or_default();
+    let hashes = list.iter().map(|c| c.hash.clone()).collect();
+    for c in list {
+        stored.dirty |= stored.meta.insert(c.hash.clone(), c).is_none();
+    }
+    (hashes, false, stored.seen.get(&u.id).and_then(|s| s.base_at.clone()))
+}
+
+/// Whether `rev` may be a commit's hash, whole or abbreviated.
+fn hash_like(rev: &str) -> bool {
+    (4..=40).contains(&rev.len()) && rev.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether `rev` names a commit by something other than a ref: rev syntax (`main~2`,
+/// `@{upstream}`, `:/text`) or one of git's own names (`HEAD`, `FETCH_HEAD`).
+fn symbolic(rev: &str) -> bool {
+    rev.contains(['~', '^', '@', '{', '}', ':']) || (rev.ends_with("HEAD") && rev.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
 }
 
 /// Where a unit recorded merged met its base before it merged: as the base (or its upstream)
