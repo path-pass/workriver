@@ -8,6 +8,7 @@ import * as calls from '../api/calls'
 import type { Post } from '../api/conversation'
 import { MOST_FILES, MOST_NAME_BYTES, MOST_POST_BYTES } from '../api/limits'
 import type { Resolved } from '../api/types'
+import { readAgents } from './agents'
 
 export interface Found {
   start: number
@@ -60,20 +61,27 @@ export function outgoing(text: string, prose: Prose, resolved: ReadonlyMap<strin
 /** What the box knows when Enter hands its text over; the post is made from it when it is sent. */
 export interface Handed extends Post {
   project: string
-  /** The project's agents, as the box had them. */
-  agents: readonly { id: string; name: string }[]
+  /** The project's agents, as the box had them; undefined: it had not read them, the post reads them. */
+  agents: readonly { id: string; name: string }[] | undefined
   /** The names the box has already resolved. */
   known: ReadonlyMap<string, Resolved>
 }
 
-/** The post: its prose's names resolved now (those the box had not), its agents named by reference. */
+/**
+ * The post: its prose's names resolved now (those the box had not), its agents named by
+ * reference (read now when the box had not read them). A read that fails fails the post: it is
+ * not sent with its names as typed, and is made again when it is sent again (outbox.ts).
+ */
 export async function made(h: Handed): Promise<Post> {
   const { proseSpans } = await import('@/content/proseSpans')
   const prose = proseSpans(h.text)
   const missing = [...new Set(typedNames(h.text, prose).map(f => f.written))].filter(n => !h.known.has(n))
-  const got = missing.length === 0 ? [] : await calls.names(h.project, missing)
+  const [got, agents] = await Promise.all([
+    missing.length === 0 ? [] : calls.names(h.project, missing),
+    h.agents ?? readAgents(h.project, h.to.channel === 'intent' ? h.to.id : undefined).then(m => [...m.values()]),
+  ])
   const names = new Map([...h.known, ...got.map(g => [g.name, g] as const)])
-  return { to: h.to, recipient: h.recipient, draft: h.draft, files: h.files, text: outgoing(h.text, prose, names, h.agents) }
+  return { to: h.to, recipient: h.recipient, draft: h.draft, files: h.files, text: outgoing(h.text, prose, names, agents) }
 }
 
 /** Why a post cannot be sent as it is, or null (14.2; the service checks again). */

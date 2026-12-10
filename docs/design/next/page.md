@@ -847,7 +847,9 @@ conversation stays the one that was open.
   «ok».) The draft is kept per
   place across a reload. **Enter hands the text over and the box is empty at once**: the
   message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
-  before it is posted; a second Enter finds only what was typed since, and nothing clears
+  before it is posted (the agents too, when the box has not read them: a list not read is
+  not an empty one, and a post whose names cannot be read is not posted with them as typed,
+  but held, and made again when sent again); a second Enter finds only what was typed since, and nothing clears
   the box later. **What is sent and not written yet is the page's**, not the channel's shown:
   leaving a place loses none of it, and it is sent again when the stream is back. A post
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers

@@ -83,7 +83,7 @@ function Head({ m }: { m: Message }) {
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-ink-2">
       {m.author.kind === 'user' && <b className="font-[600] text-ink">{t('you')}</b>}
       {m.author.kind === 'system' && <span>{t('workriver')}</span>}
-      {m.author.kind === 'agent' && <AgentName id={m.author.agent} agent={lookup.agents.get(m.author.agent)} />}
+      {m.author.kind === 'agent' && <AgentName id={m.author.agent} agent={lookup.agents?.get(m.author.agent)} />}
       <When at={m.created_at} />
       {m.recipient !== null && <span data-recipient={m.recipient}>→ {recipient(m.recipient, lookup, t)}</span>}
     </div>
@@ -107,7 +107,7 @@ function AgentName({ id, agent }: { id: string; agent: Agent | undefined }) {
 function recipient(code: string, l: Lookup, t: ReturnType<typeof useChatText>['t']): string {
   if (code === 'human') return t('you')
   if (code === 'manager' || code === 'teamlead') return t(`role.${code}`)
-  const a = l.agents.get(code.replace(/^agent:/, ''))
+  const a = l.agents?.get(code.replace(/^agent:/, ''))
   return a ? a.name : code.replace(/^agent:/, '').slice(0, 8)
 }
 

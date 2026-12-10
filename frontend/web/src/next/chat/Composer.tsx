@@ -87,8 +87,9 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
 
   useEffect(() => remember(key, JSON.stringify(text === '' && to === null ? null : { text, to })), [key, text, to])
 
-  // The project's agents by name, for the names in the text (an agent named is a reference).
-  const named = useMemo(() => [...agents.byId.values()].filter(a => a.project === place.project), [agents.byId, place.project])
+  // The project's agents by name, for the names in the text (an agent named is a reference);
+  // undefined until read: the post reads them then (compose.ts `made`).
+  const named = useMemo(() => agents.byId && [...agents.byId.values()].filter(a => a.project === place.project), [agents.byId, place.project])
 
   // The names in the text's prose, for the line under the box, as the user types: the agents
   // named, and the names typed, looked up (one read for those not looked up yet). A failed
@@ -98,7 +99,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     const timer = setTimeout(async () => {
       const { proseSpans } = await import('@/content/proseSpans')
       const prose = proseSpans(text)
-      const now: Seen = { mentioned: namedAgents(text, prose, named), typed: [...new Set(typedNames(text, prose).map(f => f.written))] }
+      const now: Seen = { mentioned: named === undefined ? [] : namedAgents(text, prose, named), typed: [...new Set(typedNames(text, prose).map(f => f.written))] }
       if (gone) return
       setSeen(now)
       const missing = now.typed.filter(n => !resolved.has(n))
@@ -111,7 +112,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     // eslint-disable-next-line react-hooks/exhaustive-deps -- by the text, not by what was resolved
   }, [text, named, place.project])
 
-  const recipient = to === null ? undefined : to.startsWith('agent:') ? agents.byId.get(to.slice(6)) : undefined
+  const recipient = to === null ? undefined : to.startsWith('agent:') ? agents.byId?.get(to.slice(6)) : undefined
   // Who gets it: the role or the agent picked, or the channel's owner.
   const who = to === null ? t(`role.${owner}`) : to === 'manager' || to === 'teamlead' ? t(`role.${to}`) : (recipient?.name ?? to.slice(6, 14))
   const stop = problem(text, files)
@@ -280,7 +281,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
             <Picker
               place={place}
               owner={owner}
-              agents={[...agents.byId.values()]}
+              agents={agents.byId === undefined ? [] : [...agents.byId.values()]}
               to={to}
               onPick={r => {
                 setTo(r)

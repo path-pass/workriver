@@ -16,8 +16,14 @@ import { Outbox } from './outbox'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
-const asked = vi.hoisted(() => ({ names: [] as string[][], late: null as Promise<void> | null, intents: null as Promise<void> | null, sidebar: 0 }))
-vi.mock('../api/calls', () => ({
+const asked = vi.hoisted(() => ({ agents: 0, agentsDown: false, names: [] as string[][], late: null as Promise<void> | null, intents: null as Promise<void> | null, sidebar: 0 }))
+vi.mock('../api/calls', async () => ({
+  liveAgents: async () => {
+    asked.agents++
+    if (asked.agentsDown) throw new (await import('../api/client')).Unreachable('down')
+    return [agent('w3', 'worker-3')]
+  },
+  closedAgents: async () => [agent('w4', 'worker-4', { state: 'closed' })],
   names: async (_: string, typed: string[]) => {
     asked.names.push(typed)
     await asked.late
@@ -62,11 +68,11 @@ afterEach(() => {
 })
 
 const live = new Live({ hidden: () => false }, () => 0)
-const draw = (p: Place = place) =>
+const draw = (p: Place = place, read = true) =>
   act(async () =>
     root.render(
       <LiveContext.Provider value={live}>
-        <Composer place={p} agents={{ byId, error: undefined, retry: () => void retried++ }} outbox={outbox} />
+        <Composer place={p} agents={{ byId: read ? byId : undefined, error: undefined, retry: () => void retried++ }} outbox={outbox} />
       </LiveContext.Provider>,
     ),
   )
@@ -116,6 +122,22 @@ describe('the input box', () => {
     expect(sent.map(p => [p.draft, p.text])).toEqual([['d0', `see <#task:${T}>`]])
     expect(box().value).toBe('next one')
     asked.late = null
+  })
+
+  it('agents the box could not read are not none: the post reads them when it is made, and is held, not sent, while they cannot be read', async () => {
+    asked.agentsDown = true
+    asked.agents = 0
+    await draw(place, false)
+    await type('ask @worker-3')
+    await key('Enter')
+    await flush()
+    expect(sent).toEqual([])
+    expect(outbox.snapshot().map(i => i.state)).toEqual(['held'])
+    asked.agentsDown = false
+    await act(async () => outbox.again('d0'))
+    await flush()
+    expect(sent.map(p => p.text)).toEqual(['ask <@agent:w3>'])
+    expect(asked.agents).toBe(2)
   })
 
   it('says who gets the message, that an agent named in the text does not, and that a name it cannot resolve is sent as written', async () => {

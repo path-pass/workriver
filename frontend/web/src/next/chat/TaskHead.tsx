@@ -12,7 +12,7 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
   const { t } = useChatText()
   const lookup = useContext(RefsContext)!
   const byId = new Map(tasks.map(x => [x.id, x]))
-  const agent = task.agent === null ? undefined : lookup.agents.get(task.agent)
+  const agent = task.agent === null ? undefined : lookup.agents?.get(task.agent)
   const row = (label: string, value: ReactNode, key: string) => (
     <div className="contents" data-head={key}>
       <dt className="text-ink-2">{label}</dt>

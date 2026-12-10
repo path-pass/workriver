@@ -26,7 +26,8 @@ const IN_CODE = new RegExp(BARE, 'g')
 export interface Lookup {
   project: string
   names: Names | undefined
-  agents: ReadonlyMap<string, Agent>
+  /** Undefined until read: an agent not read yet is drawn by its id. */
+  agents: ReadonlyMap<string, Agent> | undefined
 }
 
 export const RefsContext = createContext<Lookup | null>(null)
@@ -88,7 +89,7 @@ function target(n: Named, id: string, l: Lookup): Address | undefined {
     case 'intent':
       return { kind: 'intent', project: l.project, intent: id }
     case 'agent': {
-      const a = l.agents.get(id)
+      const a = l.agents?.get(id)
       if (a?.intent) return { kind: 'intent', project: a.project, intent: a.intent, view: 'agents', agent: id }
       return a?.role === 'manager' ? { kind: 'project', project: a.project, view: 'manager' } : undefined
     }
