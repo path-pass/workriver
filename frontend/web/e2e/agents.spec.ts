@@ -30,7 +30,8 @@ async function openAgents(page: Page, d: Daemon, i: { project: string; id: strin
   await signIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${i.project}/i/${i.id}?view=agents${agent ? `&agent=${agent}` : ''}`)
   await expect(page.locator('[data-agents] section').first()).toBeVisible()
-  await expect(page.locator('[data-agents] [data-placeholder]')).toHaveCount(0)
+  // The list read (the output beside it reads on its own).
+  await expect(page.locator('[data-agents] > section').first().locator('[data-placeholder]')).toHaveCount(0)
 }
 
 const line = (page: Page, id: string) => page.locator(`li[data-agent="${id}"]`)
@@ -297,4 +298,82 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
   await hi.hover()
   await hi.locator('[data-raw-ask]').click()
   await expect(hi.locator('[data-raw] [data-plain]')).toContainText('"hi"')
+})
+
+test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  // The teamlead in its "hold" turn, which runs until stopped: what is posted to it waits, and its sidecar takes a message back.
+  const lead = await until(i, 'teamlead', a => a.situation.row === 14)
+  const before = (await d.api.get<{ items: { first_line: string }[] }>(`/api/agents/${lead.id}/waiting`)).items.length
+  for (const text of ['first of mine', 'second of mine']) expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text })).status).toBe(200)
+  await openAgents(page, d, i)
+  // "N waiting", or, while it is held, "N wait behind it".
+  await line(page, lead.id).locator('[data-waiting] button, [data-held] button').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${lead.id}`))
+  const list = page.locator('[data-waiting-list]')
+  await expect(list.locator('li')).toHaveCount(before + 2)
+  const mine = list.locator('li').filter({ hasText: 'of mine' })
+  await expect(mine.nth(0)).toContainText('message')
+  await expect(mine.nth(0)).toContainText('you')
+  await expect(mine.nth(0)).toContainText('first of mine')
+  await expect(mine.nth(1)).toContainText('second of mine')
+  await expect(list).not.toContainText(/1st|#1/)
+  await mine.nth(0).locator('[data-act="takeBack"]').click()
+  await expect(list.locator('li')).toHaveCount(before + 1, { timeout: 30_000 })
+  await expect(mine).toHaveCount(1)
+  await expect(mine).toContainText('second of mine')
+})
+
+test('processes: read when the output opens and by "read again"; one with no marker is ended by hand; the rest asked once and swept, each with its word', async ({ page, d }) => {
+  const i = await intentOf(d, 14)
+  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+  const listed = (await d.api.get<{ items: { pid: number; found: unknown }[] }>(`/api/agents/${lead.id}/processes`)).items
+  expect(listed.length).toBeGreaterThan(0)
+  // One more the read found with no readable marker (the tool shell on macOS, 5.3).
+  const reads: string[] = []
+  await page.route(u => u.pathname === `/api/agents/${lead.id}/processes`, async r => {
+    reads.push(r.request().url())
+    await rewrite(r, body => body.items.push({ ...body.items[0], pid: 4_000_000, found: 'record', command: 'sh' }))
+  })
+  await openAgents(page, d, i, lead.id)
+  const procs = page.locator('[data-processes]')
+  await expect(procs.locator('li')).toHaveCount(listed.length + 1)
+  await expect(procs.locator('li[data-pid="4000000"]')).toContainText('workriver cannot end this one: end it by hand (pid 4000000)')
+  expect(reads).toHaveLength(1)
+  await procs.locator('[data-read-again]').click()
+  await expect.poll(() => reads.length).toBe(2)
+  await procs.locator('[data-act="sweep"]').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('li')).toHaveCount(listed.length)
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/sweep'))
+  await dialog.getByRole('button', { name: 'End them' }).click()
+  const body = (await sent).postDataJSON() as { processes: { pid: number }[] }
+  expect(body.processes.map(p => p.pid).sort()).toEqual(listed.map(p => p.pid).sort())
+  await expect(dialog).toHaveCount(0)
+  for (const p of listed) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/, { timeout: 30_000 })
+  await expect(procs.locator('li[data-pid="4000000"] [data-said]')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where its processes are", async ({ page, d }) => {
+  const i = await intentOf(d, 13)
+  const [a, b, c] = (await i.live()).filter(x => x.role === 'worker')
+  await page.route('**/api/agents?*', r =>
+    rewrite(r, body => {
+      for (const x of body.items) {
+        if (x.id === a!.id) Object.assign(x, { state: 'closed', situation: { row: 5, running: 2 } })
+        if (x.id === b!.id) Object.assign(x, { state: 'closing', situation: { row: 1 } })
+        if (x.id === c!.id) x.leftovers = 3
+      }
+    }),
+  )
+  await openAgents(page, d, i)
+  await line(page, a!.id).locator('[data-act="endThese"]').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${a!.id}`))
+  await line(page, b!.id).locator('[data-act="endIts"]').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${b!.id}`))
+  await line(page, c!.id).locator('[data-leftovers]').click()
+  await expect(page).toHaveURL(new RegExp(`agent=${c!.id}`))
+  await expect(page.locator(`[data-output="${c!.id}"]`)).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

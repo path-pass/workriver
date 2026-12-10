@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, Machine, Message, Model, OutputItem, OutputPage, Processes, Project, Repository, SessionInfo, Source, Sweep, Task, WaitingItem } from './types'
+import type { Agent, ChatPage, Intent, IntentParts, Listed, Machine, Message, Model, OutputItem, OutputPage, Processes, Project, Repository, SessionInfo, Source, Sweep, Task, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -115,15 +115,19 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
 
-// --- writes: W28, W29 (an agent) ---
+// --- writes: W28 to W30 (an agent) ---
 
 type AgentReceipt = Receipt<{ agent: Agent }>
 /** W28: stop the turn the line showed. */
 export const stopTurn = (agent: string, generation: number, turn: number): Promise<AgentReceipt> => http().post(`/api/agents/${enc(agent)}/stop`, { generation, turn })
 /** W29: close the start the line showed. */
 export const closeAgent = (agent: string, generation: number): Promise<AgentReceipt> => http().post(`/api/agents/${enc(agent)}/close`, { generation })
+/** W30: end the processes as the list gave them, each whole. Answered with the sweep as written: no read after its commit can fail. */
+export const sweep = (machine: string, processes: Listed[]) => http().post<{ sweep: Sweep }>(`/api/machines/${enc(machine)}/sweep`, { processes }) as Promise<{ sweep: Sweep }>
 /** One input with its state (R24): a sweep's receipt. */
 export const sweepState = (id: string) => http().get<{ input: { kind: 'sweep'; sweep: Sweep } }>(`/api/inputs/${enc(id)}`).then(r => r.input.sweep)
+/** W25: take back a waiting message of the user's. */
+export const takeBack = (message: string) => http().post<{ message: Message }>(`/api/messages/${enc(message)}/take-back`)
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()

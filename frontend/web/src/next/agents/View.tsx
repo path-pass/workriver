@@ -1,7 +1,7 @@
 // The middle's "agents" of an intent (page.md 5.3): the list on the left, the picked agent's
 // output beside it. The live agents always; the closed ones under them, folded, read when
 // unfolded (the manager's decision: the closed list is the slow read).
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import * as calls from '../api/calls'
 import type { Agent, IntentParts, Task } from '../api/types'
@@ -23,16 +23,22 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
     return { agents, tasks }
   })
   const [open, setOpen] = useState(false)
+  // The agent whose "N waiting" was clicked: its output opens with the waiting list unfolded.
+  const [waitingOf, setWaitingOf] = useState<string | null>(null)
   const closed = useLive(open ? `agents-closed:${address.intent}` : null, ['agents', 'deliveries'], () => calls.closedAgents(address.project, address.intent))
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
   const all = [...live.data.agents, ...(closed.data ?? [])]
   const nameOf = (id: string) => all.find(a => a.id === id)?.name ?? id.slice(0, 8)
-  const picked = all.find(a => a.id === address.agent)
   const pick = (a: Agent) => go({ ...address, view: 'agents', agent: a.id })
   const lines = (agents: Agent[], tasks: Task[]) =>
     listed(agents).map(a => (
-      <AgentLine key={a.id} agent={a} team={parts.team?.state} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)} onWaiting={() => pick(a)} />
+      <AgentLine key={a.id} agent={a} team={parts.team?.state} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)}
+        onWaiting={() => {
+          setWaitingOf(a.id)
+          pick(a)
+        }}
+      />
     ))
   return (
     <div className="flex min-h-0 flex-1" data-agents="">
@@ -54,12 +60,29 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
           ))}
       </section>
       <section className="min-w-0 flex-1" data-output-pane="">
-        {picked ? (
-          <Output key={picked.id} agent={picked} tasks={live.data.tasks} intentNo={parts.intent.no} onMessage={m => go({ ...address, right: 'conversation', message: m })} />
+        {address.agent === undefined ? (
+          <p className="px-6 py-8 text-sm text-ink-2">{t('pick')}</p>
         ) : (
-          <p className="px-6 py-8 text-sm text-ink-2">{address.agent === undefined ? t('pick') : t('notListed')}</p>
+          <Picked key={address.agent} id={address.agent} listed={all} tasks={live.data.tasks} intentNo={parts.intent.no} nameOf={nameOf} waiting={waitingOf === address.agent} onMessage={m => go({ ...address, right: 'conversation', message: m })} />
         )}
       </section>
     </div>
   )
+}
+
+/**
+ * The agent the address names, as the lists hold it; one they do not hold (closed while its
+ * output was open, or the closed list folded) is read alone. Its output stays open meanwhile,
+ * with the agent as last known.
+ */
+function Picked({ id, listed, ...rest }: { id: string; listed: Agent[] } & Omit<Parameters<typeof Output>[0], 'agent'>) {
+  const here = listed.find(a => a.id === id)
+  const one = useLive(here ? null : `agent:${id}`, ['agents', 'deliveries'], () => calls.agent(id))
+  const last = useRef<Agent | undefined>(undefined)
+  const agent = here ?? one.data ?? last.current
+  useEffect(() => {
+    last.current = agent
+  })
+  if (agent === undefined) return one.error !== undefined ? <FailedRead error={one.error} retry={one.retry} /> : <Placeholder />
+  return <Output key={String(rest.waiting)} agent={agent} {...rest} />
 }

@@ -1,5 +1,5 @@
 // An agent's output (page.md 5.3, R13), beside the list: at its top the agent's task or "no
-// task"; then its rows, windowed, opened at the end, older pages read as the list nears its
+// task", what waits for it, its processes; then its rows, windowed, opened at the end, older pages read as the list nears its
 // top, new rows read on the output notice (reads.ts) and followed while the view is at the
 // bottom. The rows are the harness's text, drawn as text (Rows.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -9,17 +9,27 @@ import type { Reader } from '../../api/live'
 import type { Agent, Task } from '../../api/types'
 import { useLiveContext } from '../../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../../app/frames'
-import { itsTask } from '../line'
+import { itsTask, type NameOf } from '../line'
 import { useAgentsText } from '../text'
 import { blocks, type Block } from './blocks'
 import type { Held } from './held'
 import { OutputReads } from './reads'
+import { Processes } from './Processes'
 import { BlockRow } from './Rows'
+import { Waiting } from './Waiting'
 
 /** How near the top of the list a drawn block reads the next older page. */
 const NEAR = 10
 
-export function Output({ agent, tasks, intentNo, onMessage }: { agent: Agent; tasks: Task[]; intentNo: number; onMessage: (message: string) => void }) {
+export function Output({ agent, tasks, intentNo, nameOf, waiting, onMessage }: {
+  agent: Agent
+  tasks: Task[]
+  intentNo: number
+  nameOf: NameOf
+  /** Whether its waiting list opens unfolded ("3 waiting" on its line). */
+  waiting: boolean
+  onMessage: (message: string) => void
+}) {
   const { t } = useAgentsText()
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown }>({})
@@ -51,6 +61,8 @@ export function Output({ agent, tasks, intentNo, onMessage }: { agent: Agent; ta
           t('out.noTask')
         )}
       </p>
+      <Waiting agent={agent} open={waiting} nameOf={nameOf} onMessage={onMessage} />
+      <Processes agent={agent} />
       {held === undefined ? (
         error === undefined ? (
           <Placeholder />

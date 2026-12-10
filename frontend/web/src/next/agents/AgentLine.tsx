@@ -14,7 +14,7 @@ import { shortTime } from '../projects/ManagerLine'
 import { useMinute } from '../lib/clock'
 import { held, line, orderWords, roleKey, STUCK_AFTER_MS, unusable, waitingCount, type NameOf, type Words } from './line'
 import { LineActs } from './acts'
-import { useAgentsText } from './text'
+import { useAgentsText, useSince } from './text'
 
 export interface LineProps {
   agent: Agent
@@ -30,7 +30,8 @@ export interface LineProps {
 }
 
 export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onPick, onWaiting }: LineProps) {
-  const { t, lang, waited, when } = useAgentsText()
+  const { t, lang, when } = useAgentsText()
+  const since = useSince()
   const l = line(a, team, nameOf)
   const fact = unusable(a)
   const h = held(a)
@@ -66,7 +67,7 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
       </p>
       {h && (
         <p className="mt-0.5 text-xs text-ink" data-held="">
-          {t('held', { time: waited(h.since) })}
+          {t('held', { time: since(h.since) })}
           {h.behind > 0 && (
             <>
               {'; '}
@@ -97,9 +98,10 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
           </p>
         ))}
       {a.leftovers !== undefined && a.leftovers > 0 && (
-        <p className={cn('mt-0.5 text-xs', TONE.hold)} data-leftovers="">
+        // Its leftovers are listed, with their end, in its output (5.3).
+        <button type="button" className={cn('mt-0.5 block text-left text-xs underline decoration-dotted underline-offset-2', TONE.hold)} onClick={onPick} data-leftovers="">
           {t('leftovers', { count: a.leftovers })}
-        </p>
+        </button>
       )}
       {l.note && <p className="mt-0.5 text-xs text-ink-2">{say(l.note)}</p>}
       {a.blind && (
@@ -108,7 +110,7 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
           {blindTask?.state === 'delivered' ? t('blind.delivered') : t('blind.madeFor', { task: blindTask ? `i${intentNo}#${blindTask.no}` : a.blind })}
         </p>
       )}
-      <LineActs agent={a} acts={l.acts} />
+      <LineActs agent={a} acts={l.acts} onPick={onPick} />
     </li>
   )
 }

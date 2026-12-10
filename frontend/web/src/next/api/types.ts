@@ -217,7 +217,7 @@ export interface Sweep {
   machine: string
   processes: Listed[]
   progress: 'accepted' | 'confirmed'
-  report: unknown
+  report: CloseOutcome | null
   word: Word
 }
 

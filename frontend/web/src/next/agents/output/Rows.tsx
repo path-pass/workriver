@@ -7,7 +7,7 @@ import type { OutputItem } from '../../api/types'
 import { useRefusalWords } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { useMinute } from '../../lib/clock'
-import { useAgentsText } from '../text'
+import { useAgentsText, useSince } from '../text'
 import { promptMessage, type Block, type OwnRow } from './blocks'
 import { Diff } from './Diff'
 import { Folded, Plain, Prose } from './text'
@@ -175,9 +175,10 @@ function Tool({ started, last }: { started: Read | null; last: Read }) {
 
 /** A running command's time, counted on the page in minutes (the manager's decision: the page's one clock). */
 function Running({ since }: { since: number }) {
-  const { t, waited } = useAgentsText()
-  const now = useMinute(true)
-  return <span className={TONE.amber}>{now - since < 60_000 ? t('out.runningNow') : t('out.running', { time: waited(since) })}</span>
+  const { t } = useAgentsText()
+  const time = useSince()
+  useMinute(true)
+  return <span className={TONE.amber}>{t('out.running', { time: time(since) })}</span>
 }
 
 /** A row too large for a page: its kind and its sizes. */
