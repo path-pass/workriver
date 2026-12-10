@@ -48,3 +48,12 @@ describe('the reads and writes of a conversation', () => {
     expect(sent).toEqual([{ how: 'post', path: '/api/chat/read', body: { place: 'intent:i1', root: 'm1', upto: 7 } }])
   })
 })
+
+describe('a line’s diff (R17)', () => {
+  it('is read by the line, the whole line or one commit, and on from a page’s position', async () => {
+    await calls.lineDiff('l1')
+    await calls.lineDiff('l1', { commit: 'c'.repeat(40) })
+    await calls.lineDiff('l1', { after: 'pos' })
+    expect(sent.map(s => s.path)).toEqual(['/api/lines/l1/diff', `/api/lines/l1/diff?commit=${'c'.repeat(40)}`, '/api/lines/l1/diff?after=pos'])
+  })
+})

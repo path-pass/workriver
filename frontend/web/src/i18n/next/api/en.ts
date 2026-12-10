@@ -24,6 +24,12 @@ const en = {
     projects_bad_source: 'That is not a source a repository can have.',
     projects_machine_removed: 'That machine was removed.',
     projects_machine_not_registered: 'That machine is not registered.',
+    diff_no_code: 'This line produces no code.',
+    diff_not_in_line: 'That commit is not one of this line’s.',
+    diff_no_base: 'This line’s branch never meets its base.',
+    diff_unreadable: 'This line’s code cannot be read here: its repository, its branch or its base is not there.',
+    diff_elsewhere: 'This line’s code is on another machine, and is not read from here.',
+    position_invalid: 'The list changed meanwhile; read it again from its start.',
     http_bad_body: 'The request was not understood.',
   },
 }

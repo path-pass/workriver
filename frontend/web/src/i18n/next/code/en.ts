@@ -1,0 +1,37 @@
+// An intent's code (src/next/code/): the line picker, the commit picker, the tree, the diff,
+// picked lines (page.md 5.2).
+const en = {
+  noCode: 'No line of this intent produces code.',
+  line: 'Line',
+  lineState: { closed: 'closed', dropped: 'dropped' },
+  commit: 'Commit',
+  wholeLine: 'the whole line',
+  moreCommits: 'Older commits are not listed.',
+  readAt: 'read {{time}}',
+  readAgain: 'read again',
+  files_one: '{{count}} file',
+  files_other: '{{count}} files',
+  noFiles: 'Nothing changed.',
+  tree: {
+    label: 'Changed files',
+    filter: 'Filter files',
+    noMatch: 'No file matches.',
+    show: 'Show the files',
+    hide: 'Hide the files',
+    menu: 'Actions on {{path}}',
+  },
+  status: { A: 'added', M: 'changed', D: 'deleted', T: 'type changed' },
+  note: {
+    binary: 'A binary file: not shown.',
+    omitted: 'Too large to show, or not text: not read.',
+    noText: 'No text to show.',
+    noLines: 'No line changed.',
+  },
+  reading: 'Reading the next files…',
+  addToMessage: 'Add to message',
+  copy: 'Copy',
+  copied: 'Copied',
+  removed: 'removed',
+  picked: 'Picked lines',
+}
+export default en

@@ -400,3 +400,48 @@ export interface ChatPage {
   older?: string
   newer?: string
 }
+
+/** A commit of a line as its diff names it: never its content. */
+export interface LineCommit {
+  hash: string
+  subject: string
+  author: string
+  /** ISO 8601 with offset: the author's date. */
+  date: string
+  /** The value of a `Task:` trailer. */
+  task: string | null
+}
+
+/**
+ * A changed file of a line's diff with its texts. A side that does not exist, is binary, is a
+ * submodule's pointer or was not read has no text; `omitted`: a side was over the size limit
+ * of a text, or neither UTF-8 nor binary, and neither text nor counts were read.
+ */
+export interface FileChange {
+  path: string
+  /** git's state of the change: "A", "M", "D", or another of git's letters. */
+  status: string
+  add: number
+  del: number
+  before?: string
+  after?: string
+  before_binary?: boolean
+  after_binary?: boolean
+  omitted: boolean
+}
+
+/**
+ * `GET /api/lines/{id}/diff` (R17): a page of a line's change, read between `from` and `to`.
+ * The first page also lists the line's commits and every changed file by its path and state;
+ * a page read on from `files.next` gives its files alone.
+ */
+export interface LineDiff {
+  line: string
+  from: string
+  to: string
+  commit?: string
+  commits?: LineCommit[]
+  more_commits?: boolean
+  paths?: { path: string; status: string }[]
+  files: { items: FileChange[]; next?: string }
+}
