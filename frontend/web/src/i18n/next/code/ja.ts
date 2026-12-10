@@ -44,7 +44,6 @@ const ja: OneForm<typeof en> = {
   nextFile: '次のファイル',
   allFiles: 'すべてのファイル',
   fileOf: '{{count}} 件中 {{n}} 件目',
-  mode: 'モード {{from}} → {{to}}',
   reading: '次のファイルを読み込み中…',
   addToMessage: 'メッセージに追加',
   copy: 'コピー',

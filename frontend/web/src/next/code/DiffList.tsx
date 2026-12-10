@@ -1,6 +1,7 @@
 // The diff of a reading (page.md 5.2), as one windowed list of rows (react-virtuoso, as the
-// conversation and an output are): each file's head, a mode it changed or why it has no lines,
-// its hunks' heads and lines with both numbers, and between them the lines not shown, which
+// conversation and an output are): each file's head, git's lines about it (a mode, a binary
+// file) as written or why it has no lines, or its whole patch as plain lines when the reader
+// does not account for it (lib/patch.ts), its hunks' heads and lines with both numbers, and between them the lines not shown, which
 // "show" reveals (expand.ts). **Every row is one line of text of one height
 // (`ROW_PX`), never wrapped**: a long line scrolls the list sideways, the list as wide as its
 // widest line. So the height is known, not guessed: `fixedItemHeight`, no measuring and no
@@ -177,8 +178,10 @@ function RowView({ row, files, code, words, picking, shown }: { row: Row; files:
           <GapRow row={row} code={code} shown={shown} />
         </div>
       )
-    case 'mode':
-      return <p className="sticky left-0 w-fit px-2 text-xs text-ink-2">{t('mode', { from: row.from, to: row.to })}</p>
+    case 'head':
+      return <p className="sticky left-0 w-fit px-2 font-mono text-xs whitespace-pre text-ink-2" data-head="">{visible(row.text)}</p>
+    case 'plain':
+      return <p className="px-2 font-mono text-xs whitespace-pre" data-plain="">{visible(row.text)}</p>
     case 'note':
       return <p className="sticky left-0 w-fit px-2 text-xs text-ink-2 italic" data-note={row.note}>{t(`note.${row.note}`)}</p>
     case 'hunk':

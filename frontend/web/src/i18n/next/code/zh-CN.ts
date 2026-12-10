@@ -44,7 +44,6 @@ const zhCN: OneForm<typeof en> = {
   nextFile: '下一个文件',
   allFiles: '全部文件',
   fileOf: '第 {{n}} 个，共 {{count}} 个',
-  mode: '权限 {{from}} → {{to}}',
   reading: '正在读后面的文件…',
   addToMessage: '加入消息',
   copy: '复制',

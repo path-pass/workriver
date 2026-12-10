@@ -2,9 +2,10 @@
 // drawn, the user's decision of 2026-11-29). lib/patch.ts reads the text into files, hunks and
 // lines, cut at its line breaks alone (a file's text never becomes the diff's structure); the
 // page draws each as a text node (the harness's text is text, and the page writes no markup of
-// its own: attachments/files.test.tsx): each file's name above its hunks, each hunk's header,
-// each line with its mark and its tint. Read again only when its text changed; one over `LARGE`
-// is shown folded as plain text, and so is a text that is no diff.
+// its own: attachments/files.test.tsx): each file's name, git's lines about it (a mode, a rename,
+// a binary file) as written, then its hunks, each hunk's header, each line with its mark and its
+// tint. Read again only when its text changed; one over `LARGE` is shown folded as plain text,
+// and so is a text the reader does not account for whole (lib/patch.ts: its one rule).
 import { memo, useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
@@ -28,6 +29,11 @@ export const Diff = memo(function Diff({ text }: { text: string }) {
           <p className="font-mono text-xs text-ink-2" data-diff-file="">
             {visible(nameOf(f))}
           </p>
+          {f.heads.map((h, n) => (
+            <p key={n} className="font-mono text-xs whitespace-pre text-ink-2" data-diff-head="">
+              {visible(h)}
+            </p>
+          ))}
           <div className="overflow-x-auto font-mono text-xs leading-5">
             {f.hunks.map((h, n) => (
               <div key={n}>

@@ -46,7 +46,6 @@ const en = {
   nextFile: 'Next file',
   allFiles: 'all files',
   fileOf: '{{n}} of {{count}}',
-  mode: 'mode {{from}} → {{to}}',
   reading: 'Reading the next files…',
   addToMessage: 'Add to message',
   copy: 'Copy',

@@ -4,7 +4,7 @@ import { fileRows, viewOf, wholeOf, widest, type Row, type Shown } from './rows'
 
 const shown = (rows: Row[]) =>
   rows.slice(1).map(r =>
-    r.kind === 'line' ? `${r.type} ${r.text} ${r.old} ${r.new}` : r.kind === 'hunk' ? r.text : r.kind === 'mode' ? `mode ${r.from} ${r.to}` : r.kind === 'note' ? r.note : r.kind === 'gap' ? `gap ${r.gap} ${r.hidden}` : r.kind,
+    r.kind === 'line' ? `${r.type} ${r.text} ${r.old} ${r.new}` : r.kind === 'hunk' ? r.text : r.kind === 'head' || r.kind === 'plain' ? `${r.kind} ${r.text}` : r.kind === 'note' ? r.note : r.kind === 'gap' ? `gap ${r.gap} ${r.hidden}` : r.kind,
   )
 const rowsOf = (path: string, s?: Shown, whole: ReturnType<typeof wholeOf> = null) => fileRows(viewOf(file(path)), 0, s, whole)
 
@@ -15,27 +15,27 @@ describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2
   })
 
   it('an added, a deleted and a moved file (no renames: a delete and an add) have no gaps', () => {
-    expect(shown(rowsOf('new.txt'))).toEqual(['@@ -0,0 +1 @@', 'insert same null 1'])
-    expect(shown(rowsOf('old.txt'))).toEqual(['@@ -1 +0,0 @@', 'delete same 1 null'])
-    expect(shown(rowsOf('gone.txt'))).toEqual(['@@ -1 +0,0 @@', 'delete bye 1 null'])
-    expect(shown(rowsOf('now.txt'))).toEqual(['@@ -0,0 +1,2 @@', 'insert a null 1', 'insert c null 2'])
+    expect(shown(rowsOf('new.txt'))).toEqual(['head new file mode 100644', '@@ -0,0 +1 @@', 'insert same null 1'])
+    expect(shown(rowsOf('old.txt'))).toEqual(['head deleted file mode 100644', '@@ -1 +0,0 @@', 'delete same 1 null'])
+    expect(shown(rowsOf('gone.txt'))).toEqual(['head deleted file mode 100644', '@@ -1 +0,0 @@', 'delete bye 1 null'])
+    expect(shown(rowsOf('now.txt'))).toEqual(['head new file mode 100644', '@@ -0,0 +1,2 @@', 'insert a null 1', 'insert c null 2'])
   })
 
-  it('a mode changed alone, a binary file, an empty file, one not read: no lines, and why', () => {
-    expect(shown(rowsOf('run.sh'))).toEqual(['mode 100644 100755', 'noLines'])
-    expect(shown(rowsOf('bin.dat'))).toEqual(['binary'])
-    expect(shown(rowsOf('empty.txt'))).toEqual(['noLines'])
+  it('a mode changed alone, a binary file, an empty file, one not read: no lines, and why; git’s lines about each as written', () => {
+    expect(shown(rowsOf('run.sh'))).toEqual(['head old mode 100644', 'head new mode 100755', 'noLines'])
+    expect(shown(rowsOf('bin.dat'))).toEqual(['head Binary files a/bin.dat and b/bin.dat differ', 'binary'])
+    expect(shown(rowsOf('empty.txt'))).toEqual(['head new file mode 100644', 'noLines'])
     expect(shown(rowsOf('big.txt'))).toEqual(['omitted'])
   })
 
   it('no newline at the end: the lines, without git’s line about it; a submodule’s pointer as its line', () => {
     expect(shown(rowsOf('n.txt'))).toEqual(['@@ -1 +1 @@', 'delete x 1 null', 'insert y null 1', 'gap 1 null'])
-    expect(shown(rowsOf('sub'))).toEqual(['@@ -0,0 +1 @@', `insert Subproject commit ${'1'.repeat(40)} null 1`])
+    expect(shown(rowsOf('sub'))).toEqual(['head new file mode 160000', '@@ -0,0 +1 @@', `insert Subproject commit ${'1'.repeat(40)} null 1`])
   })
 
   it('a quoted name and a direction mark are the patch’s text, kept as they are for drawing', () => {
-    expect(shown(rowsOf('名 "q".txt'))).toEqual(['@@ -0,0 +1 @@', 'insert q null 1'])
-    expect(shown(rowsOf('bidi.txt'))).toEqual(['@@ -0,0 +1 @@', 'insert x‮y null 1'])
+    expect(shown(rowsOf('名 "q".txt'))).toEqual(['head new file mode 100644', '@@ -0,0 +1 @@', 'insert q null 1'])
+    expect(shown(rowsOf('bidi.txt'))).toEqual(['head new file mode 100644', '@@ -0,0 +1 @@', 'insert x‮y null 1'])
   })
 
   it('a file’s text never becomes the patch’s structure: a CR, git’s words and a head inside a line are the line’s', () => {
@@ -54,10 +54,15 @@ describe('a file’s rows, from git’s patch as the route gives it (page.md 5.2
     expect(shown(patched('@@ -1,3 +1,3 @@\n l1\n\n-l3\n+l3x\n'))).toEqual(['@@ -1,3 +1,3 @@', 'context l1 1 1', 'context  2 2', 'delete l3 3 null', 'insert l3x null 3', 'gap 1 null'])
   })
 
-  it('a type change: the old kind deleted and the new added, from its two sections, the modes on one row, no gaps', () => {
-    expect(shown(rowsOf('link.txt'))).toEqual(['mode 100644 120000', '@@ -1 +0,0 @@', 'delete was a file 1 null', '@@ -0,0 +1 @@', 'insert a.txt null 1'])
-    expect(shown(rowsOf('file.txt'))).toEqual(['mode 120000 100644', '@@ -1 +0,0 @@', 'delete a.txt 1 null', '@@ -0,0 +1 @@', 'insert now a file null 1'])
-    expect(shown(rowsOf('mod.txt'))).toEqual(['mode 100644 160000', '@@ -1 +0,0 @@', 'delete was a file 1 null', '@@ -0,0 +1 @@', `insert Subproject commit ${'2'.repeat(40)} null 1`])
+  it('a patch the reader does not account for whole: its lines as plain rows, nothing else', () => {
+    const patch = 'diff --git a/x.rs b/x.rs\nindex 1..2 100644\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-a\n+b\n+hidden\n'
+    expect(shown(fileRows(viewOf({ path: 'x.rs', status: 'M', add: 0, del: 0, omitted: false, patch }), 0, undefined, null))).toEqual(patch.trimEnd().split('\n').map(l => `plain ${l}`))
+  })
+
+  it('a type change: the old kind deleted and the new added, from its two sections, each with git’s line of its mode, no gaps', () => {
+    expect(shown(rowsOf('link.txt'))).toEqual(['head deleted file mode 100644', 'head new file mode 120000', '@@ -1 +0,0 @@', 'delete was a file 1 null', '@@ -0,0 +1 @@', 'insert a.txt null 1'])
+    expect(shown(rowsOf('file.txt'))).toEqual(['head deleted file mode 120000', 'head new file mode 100644', '@@ -1 +0,0 @@', 'delete a.txt 1 null', '@@ -0,0 +1 @@', 'insert now a file null 1'])
+    expect(shown(rowsOf('mod.txt'))).toEqual(['head deleted file mode 100644', 'head new file mode 160000', '@@ -1 +0,0 @@', 'delete was a file 1 null', '@@ -0,0 +1 @@', `insert Subproject commit ${'2'.repeat(40)} null 1`])
   })
 
   it('every file of the route has rows', () => {

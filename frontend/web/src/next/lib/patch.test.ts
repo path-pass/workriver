@@ -107,3 +107,68 @@ describe('a patch is read at its line breaks alone, each hunk line by its first 
     expect(readPatch(head + '@@ -1 +1 @@\n-a\n-b\n+c\n')).toBeNull()
   })
 })
+
+// git's own patch of the review's probe (git diff --cached -M): a pure rename, a binary edit, a
+// mode change, and an edit of a file whose name holds a tab and a non-ASCII character, which
+// git writes C-quoted (core.quotePath on, git's default).
+const METADATA =
+  'diff --git a/before b/after\nsimilarity index 100%\nrename from before\nrename to after\n' +
+  'diff --git a/bin b/bin\nindex 20b5be9..97cc663 100644\nBinary files a/bin and b/bin differ\n' +
+  'diff --git a/m b/m\nold mode 100644\nnew mode 100755\n' +
+  'diff --git "a/tab\\t\\346\\227\\245" "b/tab\\t\\346\\227\\245"\nindex 489ce0f..3e5126c 100644\n--- "a/tab\\t\\346\\227\\245"\n+++ "b/tab\\t\\346\\227\\245"\n' +
+  '@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n'
+
+describe('the reader accounts for every line of the patch, or reads none of it', () => {
+  it('a signed row beyond the lines a hunk counts: not read', () => {
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\n+c\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\n-c\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\n context\n')).toBeNull()
+  })
+
+  it('a backslash record that is not git’s, or not right after a line of the hunk: not read', () => {
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n\\ hidden text\n+b\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\n\\ hidden text\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n\\ No newline at end of file\n-a\n+b\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n\\ No newline at end of file\n\\ No newline at end of file\n+b\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\n\\ No newline at end of file\n')).toBeNull()
+  })
+
+  it('a line of no kind between files or after a hunk, a head after a hunk, a +++ not after its ---: not read', () => {
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\nhello\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\n\n')).toBeNull()
+    expect(readPatch(head + '@@ -1 +1 @@\n-a\n+b\nold mode 100644\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/x\nsome words\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/x\nold mode 100644\nold mode 100755\nnew mode 100755\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/x\n+++ b/x\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/x\n--- a/x\n@@ -1 +1 @@\n-a\n+b\n')).toBeNull()
+  })
+
+  it('names that disagree between git’s head and the file’s other lines: not read', () => {
+    expect(readPatch('diff --git a/x b/x\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/y\nrename from x\nrename to z\n')).toBeNull()
+    expect(readPatch('diff --git a/x b/y\nold mode 100644\nnew mode 100755\n')).toBeNull()
+  })
+
+  it('a binary patch’s data is not read: the whole patch is shown as it is', () => {
+    expect(readPatch('diff --git a/b b/b\nindex 1..2 100644\nGIT binary patch\nliteral 3\nKcmZ?l00000\n\nliteral 3\nKcmZ?l00000\n\n')).toBeNull()
+  })
+
+  it('a rename, a binary file and a mode change keep the lines git writes of them; a quoted name is decoded (git’s own patch)', () => {
+    const files = readPatch(METADATA)!
+    expect(files.map(f => [f.from, f.to, f.oldMode, f.newMode, f.binary, f.heads, f.hunks.length])).toEqual([
+      ['before', 'after', undefined, undefined, false, ['similarity index 100%', 'rename from before', 'rename to after'], 0],
+      ['bin', 'bin', undefined, undefined, true, ['Binary files a/bin and b/bin differ'], 0],
+      ['m', 'm', '100644', '100755', false, ['old mode 100644', 'new mode 100755'], 0],
+      ['tab\t日', 'tab\t日', undefined, undefined, false, [], 1],
+    ])
+  })
+
+  it('git’s C-quoting: every escape it writes, a name with a space and " b/" in it', () => {
+    const [f] = readPatch('diff --git "a/q\\"\\\\\\a\\b\\f\\n\\r\\t\\v\\001\\177" "b/q\\"\\\\\\a\\b\\f\\n\\r\\t\\v\\001\\177"\nnew file mode 100644\nindex 0000000..e69de29\n')!
+    expect([f!.from, f!.to]).toEqual(['q"\\\x07\b\f\n\r\t\v\x01\x7f', 'q"\\\x07\b\f\n\r\t\v\x01\x7f'])
+    const [g] = readPatch('diff --git a/x b/y b/x b/y\nold mode 100644\nnew mode 100755\n')!
+    expect([g!.from, g!.to]).toEqual(['x b/y', 'x b/y'])
+    expect(readPatch('diff --git "a/x\\q" "b/x\\q"\nold mode 100644\nnew mode 100755\n')).toBeNull()
+    expect(readPatch('diff --git "a/x "b/x"\nold mode 100644\nnew mode 100755\n')).toBeNull()
+  })
+})

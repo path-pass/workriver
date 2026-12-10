@@ -127,7 +127,11 @@ describe('a reading', () => {
     expect(head('big.txt')).toBe('addedbig.txt')
     expect(head('名 "q".txt')).toBe('added名 "q".txt+1 −0')
     expect($$('[data-note]').map(n => n.getAttribute('data-note'))).toEqual(['omitted', 'binary', 'noLines', 'noLines'])
-    expect(host.textContent).toContain('mode 100644 → 100755')
+    // git's lines about a file, as written: a mode, a type change's two kinds, a binary file.
+    expect($$('[data-head]').map(n => n.textContent)).toContain('old mode 100644')
+    expect(host.textContent).toContain('old mode 100644new mode 100755')
+    expect(host.textContent).toContain('deleted file mode 100644new file mode 120000')
+    expect(host.textContent).toContain('Binary files a/bin.dat and b/bin.dat differ')
     // A direction mark is drawn as its code point, never acting on the text around it.
     expect(host.textContent).toContain('x⟨U+202E⟩y')
     expect(host.textContent).not.toContain('‮')

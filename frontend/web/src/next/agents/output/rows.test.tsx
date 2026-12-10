@@ -228,6 +228,36 @@ describe('the harness text drawn as text', () => {
     ])
   })
 
+  it("a rename, a binary file and a mode change are drawn as git's lines of them; a quoted name decoded (git's own patch of the review's probe)", async () => {
+    const diff =
+      'diff --git a/before b/after\nsimilarity index 100%\nrename from before\nrename to after\n' +
+      'diff --git a/bin b/bin\nindex 20b5be9..97cc663 100644\nBinary files a/bin and b/bin differ\n' +
+      'diff --git a/m b/m\nold mode 100644\nnew mode 100755\n' +
+      'diff --git "a/tab\\t\\346\\227\\245" "b/tab\\t\\346\\227\\245"\nindex 489ce0f..3e5126c 100644\n--- "a/tab\\t\\346\\227\\245"\n+++ "b/tab\\t\\346\\227\\245"\n' +
+      '@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n'
+    await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect([...host.querySelectorAll('[data-diff-file]')].map(x => x.textContent)).toEqual(['before → after', 'bin', 'm', 'tab\t日'])
+    expect([...host.querySelectorAll('[data-diff-head]')].map(x => x.textContent)).toEqual([
+      'similarity index 100%',
+      'rename from before',
+      'rename to after',
+      'Binary files a/bin and b/bin differ',
+      'old mode 100644',
+      'new mode 100755',
+    ])
+    expect([...host.querySelectorAll('[data-line]')].map(x => x.textContent)).toEqual(['-old', '+new'])
+  })
+
+  it('a row beyond what a hunk counts, or a backslash record not git’s: the whole patch as plain text, nothing left out', async () => {
+    for (const diff of ['--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+hidden\n', '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n\\ hidden\n+b\n']) {
+      await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+      await act(() => new Promise(r => setTimeout(r, 50)))
+      expect(host.querySelector('[data-diff]')).toBeNull()
+      expect(host.querySelector('[data-plain]')!.textContent).toBe(diff)
+    }
+  })
+
   it("a text that is no diff is shown as it is", async () => {
     await act(async () => root.render(<>{blocks([row('tool', { item: 'f', tool: 'file', phase: 'completed', title: 'x', diff: 'not a diff\n' })]).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
     await act(() => new Promise(r => setTimeout(r, 50)))
