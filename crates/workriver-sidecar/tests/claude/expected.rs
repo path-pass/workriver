@@ -920,6 +920,36 @@ const V2_1_340: &[Entry] = &[
         Found,
     ),
     (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's last stream frame is read, before its result: A ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's last stream frame is read, before its result, B written after A's result: B ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's result is read: A ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "S14 an interrupt written as A's result is read, B written after A's result: B ends success",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "every request: a key sent is the made-up one",
+        Found,
+    ),
+    (
+        "s14_interrupt_meets_next",
+        "every request: no Authorization header",
+        Found,
+    ),
+    (
         "f4_inherited",
         "started with another session's added names: the handshake is answered and a turn completes",
         Found,

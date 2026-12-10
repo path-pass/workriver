@@ -6085,6 +6085,81 @@ fn counter_l4() -> Vec<Counter> {
     )
 }
 
+// ---- S14: an interrupt that meets a turn's end ---------------------------------------------
+
+/// S14 (5A.4 item 2: "an interrupt written for one turn that meets the next: not measured").
+/// Given, each in a process of its own, in the order the product writes: a prompt A (`later`),
+/// its reply streamed whole; the interrupt written (a) as soon as A's last stream frame
+/// (`message_stop`) is read, before A's `result`, or (b) as soon as A's `result` is read; in
+/// both, the next prompt B (`later`) written as soon as A's `result` is read, after the
+/// interrupt, B's reply held 2 s at the stand-in. What A and B end as is the finding.
+fn s14_interrupt_meets_next(case: &Case) {
+    let (mut runs, mut calls) = (Vec::new(), Vec::new());
+    for after_result in [false, true] {
+        let q = Queue::new();
+        q.push(says("A DONE"));
+        let g = stream::Gate::new();
+        q.push(Reply::Held(g.clone(), Box::new(says("B DONE"))));
+        let r = rig(case, &q);
+        let mut c = r.up(case, &product(&new_session()));
+        let later = json!({"priority": "later"});
+        let from = c.mark();
+        c.prompt_as(&new_session(), "Prompt A.", later.clone());
+        if !after_result {
+            c.wait(from, STEP, |f| ty(f) == "stream_event" && s_at(f, "/event/type") == "message_stop")
+                .unwrap_or_else(|| claude::point::broken("no message_stop of A"));
+            c.interrupt();
+        }
+        let (a, _) = c.wait(from, STEP, |f| ty(f) == "result").unwrap_or_else(|| claude::point::broken("no result of A"));
+        if after_result {
+            c.interrupt();
+        }
+        c.prompt_as(&new_session(), "Prompt B.", later);
+        // B's model request may never come (an interrupted B asks nothing): the gate is
+        // released either way.
+        g.wait_held(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(2));
+        g.release();
+        let b = c.wait(a + 1, Duration::from_secs(20), |f| ty(f) == "result").map(|(_, f)| f);
+        c.close(Duration::from_secs(10));
+        keep_calls(&r.stream);
+        calls.extend(r.stream.calls().iter().map(|c| (c.key_is_made_up, c.has_authorization)));
+        runs.push((c.frames()[a].clone(), b));
+    }
+    let mut points = judge_s14(&runs);
+    points.extend(judge_common(&calls));
+    case.points(points);
+}
+
+const S14: [&str; 2] = ["written as A's last stream frame is read, before its result", "written as A's result is read"];
+
+fn judge_s14(runs: &[(Value, Option<Value>)]) -> Vec<Point> {
+    let mut out = Vec::new();
+    for (label, (a, b)) in S14.iter().zip(runs) {
+        out.push(Point::new(format!("S14 an interrupt {label}: A ends success")).part("A's subtype", Seen::eq(Some(sub(a)), "success")));
+        out.push(
+            Point::new(format!("S14 an interrupt {label}, B written after A's result: B ends success"))
+                .trigger("B's result", Seen::is(b.as_ref().map(|_| true), ""))
+                .part("B's subtype", Seen::eq(b.as_ref().map(sub), "success")),
+        );
+    }
+    out
+}
+
+fn counter_s14() -> Vec<Counter> {
+    type B = Vec<(Value, Option<Value>)>;
+    let base = || -> B { vec![(fr_result("success", false, json!([]), None, (1, 1)), Some(fr_result("success", false, json!([]), None, (1, 1)))); 2] };
+    let mut changes: Vec<Change<B>> = Vec::new();
+    for (k, label) in S14.iter().enumerate() {
+        let a: &'static str = Box::leak(format!("S14 an interrupt {label}: A ends success").into_boxed_str());
+        let b: &'static str = Box::leak(format!("S14 an interrupt {label}, B written after A's result: B ends success").into_boxed_str());
+        changes.push(ch(a, "A interrupted", NotFound, move |b: &mut B| b[k].0 = fr_result("error_during_execution", true, json!([]), None, (1, 1))));
+        changes.push(ch(b, "B interrupted", NotFound, move |b: &mut B| b[k].1 = Some(fr_result("error_during_execution", true, json!([]), None, (1, 1)))));
+        changes.push(ch(b, "no result of B", Unknown, move |b: &mut B| b[k].1 = None));
+    }
+    rows_of("s14", base, |b: &B| judge_s14(b), changes)
+}
+
 // ---- the cases, by name -----------------------------------------------------------------
 
 macro_rules! cases {
@@ -6123,6 +6198,7 @@ mod run {
         s10_tool_environment,
         s11_host_close,
         s13_compact,
+        s14_interrupt_meets_next,
         f4_inherited,
         s12_mcp_form,
         p1_message,
@@ -6604,6 +6680,7 @@ fn counters() -> Vec<Counter> {
         counter_s10(),
         counter_s11(),
         counter_s13(),
+        counter_s14(),
         counter_f4(),
         counter_s12(),
         counter_l0(),

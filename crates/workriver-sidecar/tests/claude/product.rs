@@ -178,7 +178,7 @@ pub fn judge_p1(g: &Got) -> Vec<Point> {
         (Some(st), Some(res)) => {
             let end = end_of(g, res);
             turn.trigger("the prompt started and a result", Seen::Yes(st["command_uuid"].to_string()))
-                .part("ended finished", Seen::eq(end.and_then(|e| e["how"].as_str()), "finished"))
+                .part("ended finished, not failed", Seen::eq(end.map(|e| (e["how"].clone(), e.get("why").cloned())), (json!("finished"), None)))
                 .part("with the usage", Seen::eq(end.map(|e| &e["usage"]["usage"]), &res["usage"]))
         }
         _ => none(turn, "the prompt started and a result"),
@@ -349,9 +349,11 @@ pub fn judge_p4(session: &str, g: &Got) -> Point {
     let a = args(g);
     let p = Point::new(P4).trigger("a second command", Seen::is(g.command.as_ref().map(|_| true), ""));
     let l = launch_row(g);
+    let given = flag(&a, "--session-id");
     p.part("no --resume", Seen::is(Some(flag(&a, "--resume").is_none()), format!("{a:?}")))
+        .part("a session id given", Seen::is(Some(given.is_some_and(|s| !s.is_empty())), format!("{a:?}")))
         .part("up", Seen::is(Some(l.is_some()), "a launch row"))
-        .part("on another session, not resumed", Seen::is(l.map(|l| l["session"].as_str() != Some(session) && l["session"].as_str() == flag(&a, "--session-id") && l["resumed"] == false), format!("{l:?}")))
+        .part("on the session given, another, not resumed", Seen::is(l.map(|l| matches!((l["session"].as_str(), given), (Some(up), Some(given)) if up == given && up != session) && l["resumed"] == false), format!("{l:?}")))
 }
 
 // ---- P5: a failed call ------------------------------------------------------------------
@@ -484,6 +486,7 @@ pub fn counters() -> Vec<crate::Counter> {
     changed(P1_UP, "up on a session of its own", p1(json!({"session": "s-2", "version": "2.1.340", "model": "m-1", "guide": "g-product", "resumed": false}), end_ok.clone(), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
     changed(P1_UP, "the model alias, not resolved", p1(json!({"session": "s-1", "version": "2.1.340", "model": "default", "guide": "g-product", "resumed": false}), end_ok.clone(), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
     changed(P1_TURN, "the usage lost", p1(launch_ok.clone(), json!({"phase": "ended", "how": "finished"}), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
+    changed(P1_TURN, "the end taken for a failure", p1(launch_ok.clone(), json!({"phase": "ended", "how": "finished", "why": "failed", "usage": {"usage": {"input_tokens": 3}}}), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
     changed(P1_TURN, "the end taken for an interruption", p1(launch_ok.clone(), json!({"phase": "ended", "how": "interrupted", "usage": {"usage": {"input_tokens": 3}}}), deltas_ok(), items_ok(), &["begun", "effect"]), NotFound);
     changed(P1_EFFECT, "effect twice", p1(launch_ok.clone(), end_ok.clone(), deltas_ok(), items_ok(), &["begun", "effect", "effect"]), NotFound);
     changed(P1_EFFECT, "no statement", p1(launch_ok.clone(), end_ok.clone(), deltas_ok(), items_ok(), &[]), Unknown);
@@ -546,6 +549,8 @@ pub fn counters() -> Vec<crate::Counter> {
     down.rows.clear();
     c("p4", P4, "resumed: the binary exits before its handshake", m, v(&down), NotFound);
     c("p4", P4, "up on the old session", m, v(&p3(&["--session-id", "s-1"], json!({"session": "s-1", "resumed": false}))), NotFound);
+    c("p4", P4, "no session id given, none up", m, v(&p3(&[], json!({"resumed": false}))), NotFound);
+    c("p4", P4, "up on a session other than the one given", m, v(&p3(&["--session-id", "s-2"], json!({"session": "s-3", "resumed": false}))), NotFound);
     let mut never = made(vec![], vec![], vec![], vec![]);
     never.command = None;
     c("p4", P4, "no second command", m, v(&never), Unknown);
