@@ -6,8 +6,10 @@ use serde::Serialize;
 
 use crate::*;
 
+mod look;
 mod tree;
 
+pub use look::*;
 pub use tree::*;
 
 /// ponytail: a text file version larger than this is left out of the diff; stream or page when needed.
@@ -100,15 +102,18 @@ pub fn live(at: &Runner, repo: &Path, branch: &str) -> Result<Vec<FileChange>> {
 
 /// Every work tree of a repository, by the branch checked out there: one call.
 pub fn worktrees(at: &Runner, repo: &Path) -> Result<HashMap<String, PathBuf>> {
-    let list = git(at, repo, &["worktree", "list", "--porcelain"])?;
-    Ok(list
-        .split("\n\n")
+    Ok(worktrees_in(&git(at, repo, &["worktree", "list", "--porcelain"])?))
+}
+
+/// The work trees in `worktree list --porcelain`'s output, by branch.
+pub(crate) fn worktrees_in(list: &str) -> HashMap<String, PathBuf> {
+    list.split("\n\n")
         .filter_map(|b| {
             let dir = b.lines().next()?.strip_prefix("worktree ")?;
             let branch = b.lines().find_map(|l| l.strip_prefix("branch refs/heads/"))?;
             Some((branch.to_string(), PathBuf::from(dir)))
         })
-        .collect())
+        .collect()
 }
 
 /// Uncommitted changes in the work tree `dir`, against its last commit.
@@ -124,6 +129,10 @@ pub struct Known {
     files: HashMap<String, (Stamp, bool, FileChange)>,
     /// Work-tree files read so far (the timing log's, and what tests count).
     pub reads: u64,
+    /// Whether the last read met a committed text git could not give (an object store it
+    /// borrows from away, a partial clone): drawn empty there, which no look of the work tree
+    /// tells, so a read kept by its look alone is not to be kept.
+    pub lacked: bool,
 }
 
 impl Known {
@@ -193,6 +202,7 @@ pub enum Want {
 /// hashed: its name and entries only, uncounted, in both kinds of read. `known` keeps the texts
 /// it holds until `Known::drop_texts`.
 pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Result<Vec<FileChange>> {
+    known.lacked = false;
     let dir = dir.to_path_buf();
     let texts = matches!(want, Want::Texts);
     let id_wanted = |path: &str| matches!(want, Want::Names(ids) if ids.contains(path));
@@ -292,7 +302,13 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
     for &k in &to_read {
         let mut r = Raw { status: listed[k].status.clone(), path: listed[k].path.clone(), modes: listed[k].modes.clone(), ids: listed[k].ids.clone() };
         let path = dir.join(&r.path);
-        let before = if r.texted(0) { Some(before.next().flatten().unwrap_or_default()) } else { None };
+        let before = if r.texted(0) {
+            let text = before.next().flatten();
+            known.lacked |= text.is_none();
+            Some(text.unwrap_or_default())
+        } else {
+            None
+        };
         let after = if k >= tracked {
             // Untracked: whether it is a symlink, from the read itself.
             known.reads += 1;

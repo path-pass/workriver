@@ -250,7 +250,9 @@ and gives the `workriver` CLI over there a way back to this service.
 Requirements: the runtime running on the other machine (for Herdr, which version:
 [runtimes/herdr.md](runtimes/herdr.md#other-machines)); `ssh -o BatchMode=yes <target>
 true` works from here without a prompt (a key in ssh-agent, or your own ControlMaster in
-`~/.ssh/config`); the other machine's sshd allows forwarding (the default); `git` there.
+`~/.ssh/config`); the other machine's sshd allows forwarding (the default); `git` there,
+and a POSIX `sh` with `xargs`, `stat` (GNU's or BSD's), `readlink`, `dd` and `mktemp`
+(any Linux or macOS has them), whatever the login shell is.
 
 ```sh
 workriver machine add box --ssh me@box        # a name of yours, and what ssh takes
@@ -289,7 +291,8 @@ unit, its tasks and findings stay, its commits are read from the new branch, the
 made without its `Task:` trailer is linked to its task afterwards, by its agent, the
 manager or you: `workriver commit link <hash> u1#3`, or the "It belongs to task" select on
 the unregistered node; the link follows the commit through a rebase. For a unit over there,
-workriver reads its commits with git over ssh, every 15 seconds. Screenshots attached
+workriver reads its commits with git over ssh, every 15 seconds: one ssh call to each machine
+looks at all of them, and only a unit that changed is read further. Screenshots attached
 there are uploaded through the connection; messages to agents there give the command that
 fetches each one into the folder the agent is in (`workriver attach fetch <id>.<ext>`; a
 `curl` to the service is refused). The terminal button focuses the agent's terminal in that

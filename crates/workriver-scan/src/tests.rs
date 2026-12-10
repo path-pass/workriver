@@ -1102,3 +1102,470 @@ fn ignored_paths_are_what_gitignore_says() {
     assert_eq!(got, ["build/out.o", "run.log"]);
     assert!(ignored(&Runner::Local, &repo, &[repo.join("src/a.rs")]).unwrap().is_empty());
 }
+
+/// An ssh stand-in in `dir` that drops the options and the target, as ssh would, and runs the
+/// rest in a shell in `cwd` (where a relative path is taken from); `then`, if given, is what
+/// the output goes through on its way back (a line cut short, say).
+fn stand_in(dir: &Path, cwd: &Path, then: Option<&str>) -> Runner {
+    stand_in_shell(dir, cwd, then, "sh -c")
+}
+
+/// The same, the command line taken by `shell` (`/bin/csh -f -c`: a login shell of csh's).
+fn stand_in_shell(dir: &Path, cwd: &Path, then: Option<&str>, shell: &str) -> Runner {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = dir.join("fake-ssh");
+    let pipe = then.map(|t| format!(" | {t}")).unwrap_or_default();
+    let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
+    std::fs::write(&fake, format!("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\ncd {} && {shell} \"$1\"{pipe}\n", q(cwd))).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Runner::Ssh { program: fake.to_string_lossy().into_owned(), options: vec![], target: "box".into() }
+}
+
+/// A repository at `repo` with a commit on main and the branch `f` checked out.
+fn repo_on_f(repo: &Path) {
+    std::fs::create_dir_all(repo).unwrap();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "a.txt", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    sh(repo, &["switch", "-q", "-c", "f"]);
+}
+
+/// One look over the stand-in reads each repository as `refs`, `worktrees` and `head` do, the
+/// paths given as data: a space, quotes, a line break, a leading '-'.
+#[test]
+fn a_look_reads_repositories_as_their_own_reads_do() {
+    let tmp = tempfile::tempdir().unwrap();
+    let odd = tmp.path().join("it's a \"repo\" $(x) `y`");
+    let broken = tmp.path().join("line\nbreak");
+    let dash = tmp.path().join("-dash");
+    for r in [&odd, &broken, &dash] {
+        repo_on_f(r);
+    }
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    let asked = [odd.clone(), broken.clone(), "-dash".into(), tmp.path().join("no repo")];
+    for r in [&broken, &dash] {
+        write(r, "changed", "x");
+    }
+    let look = look(&at, &asked, &[broken.clone(), "-dash".into()]).unwrap();
+    assert!(look.trees.iter().all(Option::is_some), "work trees read: {:?}", look.trees);
+    for (k, r) in [&odd, &broken, &dash].into_iter().enumerate() {
+        assert_eq!(look.repos[k].refs.as_ref(), Some(&refs(&Runner::Local, r).unwrap()), "{r:?}");
+        assert_eq!(look.repos[k].head, head(&Runner::Local, r).unwrap());
+    }
+    assert_eq!(look.repos[0].worktrees, worktrees(&Runner::Local, &odd).unwrap());
+    assert_eq!(look.repos[0].worktrees.get("f"), Some(&odd));
+    let none = &look.repos[3];
+    assert!(none.refs.is_none() && none.worktrees.is_empty() && none.head.is_empty(), "{none:?}");
+}
+
+/// A work tree's look changes with what is in it, and only then: content rewritten in the same
+/// size with its times put back, a file added, a symlink pointed elsewhere. One with a changed
+/// submodule, or that git cannot read, has none (it is read as before).
+#[test]
+fn a_work_trees_look_changes_with_its_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    std::os::unix::fs::symlink("a.txt", repo.join("to a")).unwrap();
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    let of = |p: &Path| look(&at, &[], &[p.to_path_buf()]).unwrap().trees.remove(0);
+    let first = of(&repo).expect("a look");
+    assert_eq!(of(&repo).as_ref(), Some(&first), "the same while nothing changed");
+    // Same size, its times as they were.
+    let times = std::fs::metadata(repo.join("a.txt")).unwrap();
+    write(&repo, "a.txt", "six\n");
+    std::fs::File::options().write(true).open(repo.join("a.txt")).unwrap().set_times(std::fs::FileTimes::new().set_modified(times.modified().unwrap()).set_accessed(times.accessed().unwrap())).unwrap();
+    let rewritten = of(&repo).expect("a look");
+    assert_ne!(rewritten, first, "content rewritten in place");
+    std::fs::remove_file(repo.join("to a")).unwrap();
+    std::os::unix::fs::symlink("b.txt", repo.join("to a")).unwrap();
+    let pointed = of(&repo).expect("a look");
+    assert_ne!(pointed, rewritten, "a symlink pointed elsewhere");
+    write(&repo, "new file", "x");
+    assert_ne!(of(&repo).expect("a look"), pointed, "an untracked file");
+    assert_eq!(of(&tmp.path().join("no repo")), None);
+    // A submodule whose checkout moved: never taken as unchanged.
+    let sub = tmp.path().join("sub");
+    repo_on_f(&sub);
+    sh(&repo, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.to_str().unwrap(), "sub"]);
+    sh(&repo, &["commit", "-qm", "sub"]);
+    sh(&repo.join("sub"), &["commit", "-q", "--allow-empty", "-m", "moved"]);
+    assert_eq!(of(&repo), None, "a submodule moved");
+}
+
+/// What is not the script's whole output fails the look, as a machine that cannot be reached
+/// does: something else answering, an answer cut short.
+#[test]
+fn a_look_not_in_its_form_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("r");
+    repo_on_f(&repo);
+    let whole = look(&stand_in(tmp.path(), tmp.path(), None), std::slice::from_ref(&repo), std::slice::from_ref(&repo)).unwrap();
+    assert!(whole.repos[0].refs.is_some() && whole.trees[0].is_some());
+    for then in ["sed 's/^end$/more/'", "head -c 40", "sed 's/^0 /0 9/'", "(cat; echo extra)"] {
+        assert!(look(&stand_in(tmp.path(), tmp.path(), Some(then)), std::slice::from_ref(&repo), std::slice::from_ref(&repo)).is_err(), "{then}");
+    }
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let wrong = stand_in(&other, tmp.path(), None);
+    let Runner::Ssh { program, .. } = &wrong else { unreachable!() };
+    std::fs::write(program, "#!/bin/sh\necho 'Welcome to the box'\n").unwrap();
+    assert!(look(&wrong, std::slice::from_ref(&repo), &[]).is_err());
+}
+
+/// A machine whose login shell is csh, which parses the command line again its own way: the
+/// look crosses it, odd paths and all.
+#[test]
+fn a_look_crosses_a_csh_login_shell() {
+    let tmp = tempfile::tempdir().unwrap();
+    let odd = tmp.path().join("it's a \"repo\" $(x) `y` !1");
+    let broken = tmp.path().join("line\nbreak");
+    for r in [&odd, &broken] {
+        repo_on_f(r);
+        write(r, "changed", "x");
+    }
+    let at = stand_in_shell(tmp.path(), tmp.path(), None, "/bin/csh -f -c");
+    let seen = look(&at, &[odd.clone(), broken.clone()], &[odd.clone(), broken.clone()]).unwrap();
+    for (k, r) in [&odd, &broken].into_iter().enumerate() {
+        assert_eq!(seen.repos[k].refs.as_ref(), Some(&refs(&Runner::Local, r).unwrap()), "{r:?}");
+        assert_eq!(seen.repos[k].head, head(&Runner::Local, r).unwrap());
+    }
+    assert!(seen.trees.iter().all(Option::is_some), "{:?}", seen.trees);
+    let here = look(&stand_in(tmp.path(), tmp.path(), None), std::slice::from_ref(&odd), &[odd.clone(), broken.clone()]).unwrap();
+    assert_eq!(here.trees, seen.trees, "the same as through sh");
+}
+
+/// A read of a work tree agrees with the look that saw the same files (a changed text, a deleted
+/// one, untracked ones), and not with one of another state of it, nor with one with a binary
+/// file.
+#[test]
+fn a_look_agrees_with_a_read_of_what_it_saw() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "gone.txt", "g\n");
+    sh(&repo, &["add", "."]);
+    sh(&repo, &["commit", "-q", "-m", "more"]);
+    write(&repo, "a.txt", "two\n");
+    std::fs::remove_file(repo.join("gone.txt")).unwrap();
+    write(&repo, "new\nline", "x");
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    let of = |p: &Path| look(&at, &[], &[p.to_path_buf()]).unwrap().trees.remove(0).expect("a look");
+    let seen = of(&repo);
+    let read = live_in(&at, &repo).unwrap();
+    assert!(seen.agrees(&read), "{read:?}");
+    write(&repo, "a.txt", "six\n");
+    assert!(!of(&repo).agrees(&read), "the text changed since the read");
+    assert!(!seen.agrees(&live_in(&at, &repo).unwrap()), "read after it changed");
+    write(&repo, "a.txt", "two\n");
+    std::fs::write(repo.join("data.bin"), b"a\0b\r\n").unwrap();
+    assert!(!of(&repo).agrees(&live_in(&at, &repo).unwrap()), "a binary file");
+}
+
+/// Untracked files cost the look's shell steps in proportion to their number: twice the files,
+/// about twice the steps (the length of the trace of the shell that goes over them), not four
+/// times.
+#[test]
+fn a_looks_steps_grow_with_its_files_not_their_square() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let trace = tmp.path().join("trace");
+    std::fs::write(bin.join("sh"), format!("#!/bin/sh\nexec /bin/sh -x \"$@\" 2>>'{}'\n", trace.display())).unwrap();
+    std::fs::set_permissions(bin.join("sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let at = stand_in_shell(tmp.path(), tmp.path(), None, &format!("PATH='{}':\"$PATH\" /bin/sh -c", bin.display()));
+    let steps = |n: usize| {
+        let repo = tmp.path().join(format!("r{n}"));
+        repo_on_f(&repo);
+        for k in 0..n {
+            write(&repo, &format!("many/f{k:05}"), "");
+        }
+        let _ = std::fs::remove_file(&trace);
+        assert!(look(&at, &[], &[repo]).unwrap().trees[0].is_some());
+        std::fs::metadata(&trace).unwrap().len()
+    };
+    let (half, whole) = (steps(500), steps(1000));
+    assert!(whole < 3 * half, "trace bytes of 500 and 1000 files: {half}, {whole}");
+}
+
+/// What the look gives a file does not depend on where `xargs` cuts its list: cut every seven
+/// paths, it is the look as given whole.
+#[test]
+fn a_looks_ids_do_not_depend_on_its_batches() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    for k in 0..50 {
+        write(&repo, &format!("many/f{k:02}"), &format!("{k}\n"));
+        if k % 9 == 0 {
+            std::os::unix::fs::symlink(format!("f{k:02}"), repo.join(format!("many/l{k:02}"))).unwrap();
+        }
+    }
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let xargs = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v xargs"]).output().unwrap().stdout).unwrap();
+    std::fs::write(bin.join("xargs"), format!("#!/bin/sh\nexec {} -n 7 \"$@\"\n", xargs.trim())).unwrap();
+    std::fs::set_permissions(bin.join("xargs"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cut = stand_in_shell(tmp.path(), tmp.path(), None, &format!("PATH='{}':\"$PATH\" /bin/sh -c", bin.display()));
+    std::fs::create_dir(tmp.path().join("whole")).unwrap();
+    let whole = stand_in(&tmp.path().join("whole"), tmp.path(), None);
+    let of = |at: &Runner| look(at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    assert_eq!(of(&cut), of(&whole));
+}
+
+/// A stand-in whose `PATH` starts with a folder holding `tool`, a script of `body`.
+fn with_tool(dir: &Path, cwd: &Path, tool: &str, body: &str) -> Runner {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join(tool), format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(bin.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+    stand_in_shell(dir, cwd, None, &format!("PATH='{}':\"$PATH\" /bin/sh -c", bin.display()))
+}
+
+/// A symlink's id in the look is git's (where it points, exactly); a readlink that fails, or a
+/// file gone between the listing and the reading, fails the work tree's look.
+#[test]
+fn a_look_that_cannot_read_a_file_fails_its_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    std::os::unix::fs::symlink("a.txt\n", repo.join("to a")).unwrap();
+    write(&repo, "soon gone", "x");
+    let of = |at: &Runner| look(at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0);
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    assert!(of(&at).expect("a look").agrees(&live_in(&at, &repo).unwrap()), "a symlink's id is git's");
+    let failing = tmp.path().join("readlink fails");
+    let at = with_tool(&failing, tmp.path(), "readlink", "exit 1");
+    assert_eq!(of(&at), None, "readlink failed");
+    let gone = tmp.path().join("file gone");
+    let xargs = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v xargs"]).output().unwrap().stdout).unwrap();
+    let at = with_tool(&gone, tmp.path(), "xargs", &format!("rm -f '{}'\nexec {} \"$@\"", repo.join("soon gone").display(), xargs.trim()));
+    assert_eq!(of(&at), None, "a file gone after the listing");
+}
+
+/// The look leaves no temporary file behind, also when making the second of them fails.
+#[test]
+fn a_look_leaves_no_temporary_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    let (count, made) = (tmp.path().join("count"), tmp.path().join("made"));
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v mktemp"]).output().unwrap().stdout).unwrap();
+    let body = format!("n=$(($(cat '{c}' 2>/dev/null || echo 0) + 1)); echo $n >'{c}'; [ $n -lt 2 ] || exit 1; out=$({} \"$@\") || exit 1; echo \"$out\" >>'{m}'; echo \"$out\"", real.trim(), c = count.display(), m = made.display());
+    let at = with_tool(&tmp.path().join("second fails"), tmp.path(), "mktemp", &body);
+    let _ = look(&at, &[], std::slice::from_ref(&repo));
+    let made = std::fs::read_to_string(&made).unwrap();
+    assert!(!made.is_empty());
+    for path in made.lines() {
+        assert!(!Path::new(path).exists(), "{path} left");
+    }
+}
+
+/// The look runs every round among the work trees of the user's machines: it removes nothing
+/// but its own temporary files, by their names, which the shell keeps from being set again.
+#[test]
+fn the_look_removes_only_its_own_files() {
+    let script = crate::files::LOOK;
+    for never in ["rm -r", "rm -fr", "rm -rf", "rm -R", "rmdir", "-delete", "unlink"] {
+        assert!(!script.contains(never), "{never}");
+    }
+    let readonly: Vec<&str> = script.lines().filter_map(|l| l.strip_prefix("readonly ")).collect();
+    let mut removals = 0;
+    for (k, _) in script.match_indices("rm") {
+        let before = script[..k].chars().next_back();
+        let after = script[k + 2..].chars().next();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') || after.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let line = script[k..].split(['\'', '\n']).next().unwrap();
+        let names = line.strip_prefix("rm -f -- ").unwrap_or_else(|| panic!("{line}"));
+        assert!(names.split(' ').all(|n| n.strip_prefix("\"$").and_then(|n| n.strip_suffix('"')).is_some_and(|n| readonly.contains(&n))), "{line}");
+        removals += 1;
+    }
+    assert!(removals > 0);
+}
+
+/// A file over the text bound, which a read names only whatever it holds, is not hashed: the
+/// look says it is over the bound, and changes when it goes under it or away; it agrees with a
+/// read that named it only.
+#[test]
+fn a_file_over_the_text_bound_is_not_hashed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    let big = repo.join("big.log");
+    let size = |n: u64| std::fs::File::options().create(true).write(true).truncate(false).open(&big).unwrap().set_len(n).unwrap();
+    let bound = 512 * 1024;
+    size(bound + 1);
+    let hashed = tmp.path().join("hashed");
+    let at = with_tool(&tmp.path().join("git logs"), tmp.path(), "git", &format!("case \" $* \" in *\" hash-object \"*) printf '%s\\n' \"$*\" >>'{}' ;; esac\nexec {} \"$@\"", hashed.display(), String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap().trim()));
+    let of = |at: &Runner| look(at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    let over = of(&at);
+    assert!(!std::fs::read_to_string(&hashed).unwrap_or_default().contains("big.log"), "big.log hashed");
+    // A GNU stat (`-c %s`), made here of the BSD one this machine may have.
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v stat"]).output().unwrap().stdout).unwrap();
+    let gnu = format!("[ \"$1\" = -c ] || exit 1\nshift 2\nexec {} -f %z \"$@\" 2>/dev/null || exec {} -c %s \"$@\"", real.trim(), real.trim());
+    assert_eq!(of(&with_tool(&tmp.path().join("gnu stat"), tmp.path(), "stat", &gnu)), over, "with GNU's stat");
+    assert!(over.agrees(&live_in(&at, &repo).unwrap()), "named only by the read");
+    size(2 * bound);
+    assert_eq!(of(&at), over, "grown, still over the bound");
+    size(bound);
+    assert_ne!(of(&at), over, "under the bound");
+    std::fs::remove_file(&big).unwrap();
+    assert_ne!(of(&at), over, "removed");
+}
+
+/// The look runs no filter the repository configures for what it hashes (a clean filter here,
+/// which counts its runs, on an untracked file), and every git it runs goes through its wrapper,
+/// which takes no lock, and hashes the bytes as they are, writing nothing. (git's own `diff`
+/// cleans a tracked file whose stat changed and size did not, to compare it, as a read's does.)
+#[test]
+fn the_look_runs_no_configured_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    let count = tmp.path().join("count");
+    sh(&repo, &["config", "filter.count.clean", &format!("echo run >>'{}'; cat", count.display())]);
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=count\n").unwrap();
+    write(&repo, "x.txt", "one\n");
+    // The committed file older than the index, so git's diff need not clean it to compare.
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(repo.join("a.txt")).unwrap().set_times(std::fs::FileTimes::new().set_modified(past)).unwrap();
+    sh(&repo, &["update-index", "--refresh"]);
+    let _ = std::fs::remove_file(&count);
+    let at = stand_in(tmp.path(), tmp.path(), None);
+    for _ in 0..2 {
+        assert!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0].is_some());
+    }
+    assert!(!count.exists(), "the clean filter ran: {:?}", std::fs::read_to_string(&count));
+    let script = crate::files::LOOK;
+    let wrapper = "git --no-optional-locks \"$@\"";
+    let words = |w: &str| script.match_indices(w).filter(|(k, _)| !script[..*k].ends_with(|c: char| c.is_alphanumeric() || c == '-') && !script[k + w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-')).count();
+    assert_eq!(words("git"), script.matches(wrapper).count(), "a git call not through g");
+    assert_eq!(words("hash-object"), script.matches("hash-object --no-filters").count());
+    assert!(!script.contains(" -w"));
+}
+
+/// A file named `-` over the text bound is over it with GNU's stat too, which takes a bare `-`
+/// for its stdin: stat is given `./-`.
+#[test]
+fn a_file_named_dash_over_the_bound_is_over_it_with_gnu_stat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    std::fs::File::create(repo.join("-")).unwrap().set_len(512 * 1024 + 1).unwrap();
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v stat"]).output().unwrap().stdout).unwrap();
+    // GNU's stat as it answers for `-c %s`: a bare `-` is its stdin (from xargs: empty).
+    let gnu = format!("[ \"$1\" = -c ] || exit 1\nshift 2\n[ \"$1\" = -- ] && shift\nfor a do if [ \"$a\" = - ]; then echo 0; else {} -f %z -- \"$a\" || exit 1; fi; done", real.trim());
+    let at = with_tool(&tmp.path().join("gnu stat"), tmp.path(), "stat", &gnu);
+    let seen = look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    assert!(seen.agrees(&live_in(&at, &repo).unwrap()), "named only by the read, over the bound by the look");
+}
+
+/// The look lists a work tree's changes once and its untracked files once, as a read does: one
+/// `git diff`, which may clean a file to compare it, no more often than the read's.
+#[test]
+fn the_look_lists_a_work_tree_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    write(&repo, ":odd D", "x");
+    std::fs::remove_file(repo.join("a.txt")).unwrap();
+    write(&repo, "b.txt", "b\n");
+    sh(&repo, &["add", "b.txt"]);
+    write(&repo, "b.txt", "bb\n");
+    let calls = tmp.path().join("calls");
+    let git = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap();
+    let at = with_tool(&tmp.path().join("git logs"), tmp.path(), "git", &format!("printf '%s\\n' \"$*\" >>'{}'\nexec {} \"$@\"", calls.display(), git.trim()));
+    let seen = look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees.remove(0).expect("a look");
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    let count = |w: &str| calls.lines().filter(|l| l.contains(w)).count();
+    assert_eq!((count(" diff "), count(" ls-files ")), (1, 1), "{calls}");
+    assert!(seen.agrees(&live_in(&Runner::Local, &repo).unwrap()));
+    // A batch of the changes' listing cut inside a pair (here every 3 items, where long paths
+    // would cut it): no look of the work tree.
+    let xargs = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v xargs"]).output().unwrap().stdout).unwrap();
+    let at = with_tool(&tmp.path().join("cut"), tmp.path(), "xargs", &format!("for a do shift; [ \"$a\" = 200 ] && a=3; set -- \"$@\" \"$a\"; done\nexec {} \"$@\"", xargs.trim()));
+    assert_eq!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0], None);
+}
+
+/// A script that did not come whole (55 bytes, then the end of the input) is not run: nothing
+/// made, nothing left. The length is counted in bytes, which the script's being ASCII makes
+/// the shell's count too.
+#[test]
+fn a_script_cut_short_is_not_run() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::files::script();
+    assert!(script.is_ascii());
+    let made = tmp.path().join("made");
+    let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v mktemp"]).output().unwrap().stdout).unwrap();
+    std::fs::write(tmp.path().join("mktemp"), format!("#!/bin/sh\necho made >>'{}'\nexec {} \"$@\"\n", made.display(), real.trim())).unwrap();
+    std::fs::set_permissions(tmp.path().join("mktemp"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", tmp.path().display(), std::env::var("PATH").unwrap());
+    let run = |input: &[u8]| {
+        let mut child = std::process::Command::new("sh").args(["-c", &crate::files::launcher(&script)]).env("PATH", &path).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let cut = run(&script.as_bytes()[..55]);
+    assert!(!cut.status.success() && cut.stdout.is_empty(), "{cut:?}");
+    assert!(!made.exists(), "the cut script ran");
+    let whole = run(script.as_bytes());
+    assert!(whole.status.success() && whole.stdout.starts_with(b"workriver-look 1\n"), "{whole:?}");
+}
+
+/// Where the machine's environment moves replace refs elsewhere (`GIT_REPLACE_REF_BASE`), which
+/// the service's look at `refs/replace/` does not see, no work tree has a look.
+#[test]
+fn a_replace_ref_base_of_the_environment_gives_no_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "a.txt", "two\n");
+    let at = stand_in_shell(tmp.path(), tmp.path(), None, "GIT_REPLACE_REF_BASE=refs/elsewhere/ /bin/sh -c");
+    assert_eq!(look(&at, &[], std::slice::from_ref(&repo)).unwrap().trees[0], None);
+}
+
+/// A deleted file whose committed blob git cannot give (an object store it borrows from away)
+/// is drawn empty, as git gives no other text, and the read says it met one (`Known::lacked`);
+/// back, the read lacks nothing. A committed empty file, deleted, is drawn empty and lacks
+/// nothing.
+#[test]
+fn a_read_says_whether_it_met_a_missing_blob() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("w t");
+    repo_on_f(&repo);
+    write(&repo, "empty", "");
+    sh(&repo, &["add", "empty"]);
+    sh(&repo, &["commit", "-q", "-m", "empty"]);
+    std::fs::remove_file(repo.join("empty")).unwrap();
+    let alt = tmp.path().join("alt");
+    std::fs::create_dir_all(&alt).unwrap();
+    write(tmp.path(), "alt.text", "original baseline\n");
+    let out = Command::new("git").arg("-C").arg(&repo).args(["hash-object", "-w"]).arg(tmp.path().join("alt.text")).env("GIT_OBJECT_DIRECTORY", &alt).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let alternates = repo.join(".git/objects/info/alternates");
+    std::fs::create_dir_all(alternates.parent().unwrap()).unwrap();
+    std::fs::write(&alternates, format!("{}\n", alt.display())).unwrap();
+    sh(&repo, &["update-index", "--add", "--cacheinfo", &format!("100644,{id},f")]);
+    sh(&repo, &["commit", "-q", "-m", "borrowed"]);
+    assert!(!repo.join("f").exists());
+    let before = |files: &[FileChange], p: &str| files.iter().find(|c| c.path == p).and_then(|c| c.before.clone());
+    let read = |known: &mut Known| live_with(&Runner::Local, &repo, known, &Want::Texts).unwrap();
+    let mut known = Known::default();
+    let away = { std::fs::write(&alternates, "").unwrap(); read(&mut known) };
+    assert_eq!((before(&away, "f").as_deref(), before(&away, "empty").as_deref(), known.lacked), (Some(""), Some(""), true));
+    std::fs::write(&alternates, format!("{}\n", alt.display())).unwrap();
+    let mut known = Known::default();
+    let back = read(&mut known);
+    assert_eq!((before(&back, "f").as_deref(), before(&back, "empty").as_deref(), known.lacked), (Some("original baseline\n"), Some(""), false));
+}

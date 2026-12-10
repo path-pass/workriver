@@ -586,7 +586,11 @@ fn repo(machine: Option<&str>, path: &str, cache: &mut Cache) -> Repo {
         _ if machine.is_some() && !cache.remote_reads => cache.shared.lock().unwrap().trees.get(&key).cloned().unwrap_or_else(empty),
         None => cache.trees.get(&key).map(|(_, m)| m.clone()).unwrap_or_else(empty),
         Some(at) => {
-            let head = scan::head(&at, p).unwrap_or_default();
+            // Another machine's, as this read's look of it found it.
+            let head = match cache.heads.get(&key) {
+                Some(h) => h.clone(),
+                None => scan::head(&at, p).unwrap_or_default(),
+            };
             match cache.trees.get(&key) {
                 Some((h, m)) if *h == head => m.clone(),
                 _ => match scan::tree(&at, p) {

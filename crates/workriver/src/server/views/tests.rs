@@ -1089,3 +1089,414 @@ fn a_unit_with_some_commits_pruned_reads_the_others() {
     let files: Vec<Vec<String>> = shown[0].0.iter().map(|c| c.2.clone()).collect();
     assert_eq!(files, [vec!["1.txt".to_string()], vec![]], "the first with its file, the pruned one named");
 }
+
+/// `n` units of a repository on the machine "box", each with a work tree of its own holding an
+/// uncommitted change, read through an ssh stand-in that writes a line to `calls` for each call:
+/// the units' state, the background reads' cache, the calls file and the repository.
+struct OnBox {
+    _tmp: tempfile::TempDir,
+    state: core::State,
+    cache: Cache,
+    calls: std::path::PathBuf,
+    repo: std::path::PathBuf,
+    program: String,
+}
+
+fn on_box(n: usize) -> OnBox {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("box repo");
+    let units: Vec<core::Unit> = units_in(&repo, n)
+        .into_iter()
+        .map(|(u, _)| {
+            let dir = tmp.path().join(format!("tree {}", u.id));
+            git_in(&repo, &["worktree", "add", "-q", dir.to_str().unwrap(), &u.branch]);
+            std::fs::write(dir.join("root.txt"), format!("Changed in {}\n", u.id)).unwrap();
+            core::Unit { machine: Some("box".into()), ..u }
+        })
+        .collect();
+    let calls = tmp.path().join("calls");
+    let fake = tmp.path().join("fake-ssh");
+    // A file `hook` beside it, when there, is run first with the command as `$1`.
+    let hook = tmp.path().join("hook");
+    std::fs::write(&fake, format!("#!/bin/sh\necho call >> '{}'\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\n[ -f '{h}' ] && . '{h}'\nexec sh -c \"$1\"\n", calls.display(), h = hook.display())).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    let fake_runtime = || std::sync::Arc::new(crate::server::tests::support::Fake::default()) as std::sync::Arc<dyn workriver_core::runtime::Runtime>;
+    let all = crate::runtime::follow::Machines::with(fake_runtime(), vec![("box", fake_runtime())]);
+    all.set_runner("box", scan::Runner::Ssh { program: program.clone(), options: vec![], target: "box".into() });
+    let mut cache = Cache::default();
+    (cache.machines, cache.remote_reads) = (Some(all), true);
+    OnBox { _tmp: tmp, state: core::State { units, ..Default::default() }, cache, calls, repo, program }
+}
+
+impl OnBox {
+    /// One background read: its ssh calls, its git calls (a look counts one), whether a machine
+    /// was skipped, and what is shared after it, unit by unit.
+    fn round(&mut self) -> (usize, u64, bool, Vec<String>) {
+        let lines = || std::fs::read_to_string(&self.calls).map(|s| s.lines().count()).unwrap_or(0);
+        let (ssh, git) = (lines(), scan::calls());
+        let (_, skipped) = super::code::refresh_remote(&self.state, &mut self.cache);
+        let shared = self.cache.shared.lock().unwrap();
+        let mut units: Vec<String> = shared.units.iter().map(|(id, x)| format!("{id}: {x:?}")).collect();
+        units.sort();
+        (lines() - ssh, scan::calls() - git, skipped, units)
+    }
+
+    /// The work tree of unit `k` (from 1).
+    fn tree(&self, k: usize) -> std::path::PathBuf {
+        self.repo.with_file_name(format!("tree u{k}"))
+    }
+}
+
+/// The ssh and git calls of a read of `n` unchanged units after two reads, and of the read
+/// after `then` changed something.
+fn remote_rounds(n: usize, then: impl Fn(&OnBox)) -> ((usize, u64), (usize, u64)) {
+    let mut b = on_box(n);
+    b.round();
+    let (_, _, _, before) = b.round();
+    let (ssh, git, skipped, now) = b.round();
+    assert!(!skipped);
+    assert_eq!(now, before, "each unit as the read before had it");
+    then(&b);
+    let (ssh2, git2, _, _) = b.round();
+    ((ssh, git), (ssh2, git2))
+}
+
+/// Unchanged units on another machine, with work trees: a read is one ssh call to the machine,
+/// whatever the number of units, and asks git nothing for any of them.
+#[test]
+fn unchanged_remote_units_cost_one_ssh_call_a_machine() {
+    let ((one, git1), _) = remote_rounds(1, |_| ());
+    let ((five, git5), _) = remote_rounds(5, |_| ());
+    assert_eq!((one, five, git1, git5), (1, 1, 1, 1), "ssh calls of 1 and 5 units, git calls of each");
+}
+
+/// A file changed in one unit's work tree, or a commit on one unit's branch: only that unit is
+/// read again, as before, and shows it; the others cost nothing more.
+#[test]
+fn only_a_remote_unit_that_changed_is_read_again() {
+    let edit = |b: &OnBox| std::fs::write(b.tree(1).join("root.txt"), "Edited again\n").unwrap();
+    let commit = |b: &OnBox| {
+        std::fs::write(b.tree(1).join("new.txt"), "New\n").unwrap();
+        git_in(&b.tree(1), &["add", "new.txt"]);
+        git_in(&b.tree(1), &["commit", "-qm", "new", "-m", "Task: u1#2"]);
+    };
+    for (what, then) in [("an edit", &edit as &dyn Fn(&OnBox)), ("a commit", &commit)] {
+        let (_, one) = remote_rounds(1, then);
+        let (_, five) = remote_rounds(5, then);
+        assert_eq!(five, one, "{what}: ssh and git calls, 5 units against 1");
+        assert!(one.0 > 1, "{what}: the unit read again ({one:?})");
+    }
+    let mut b = on_box(3);
+    b.round();
+    let (_, _, _, before) = b.round();
+    edit(&b);
+    let (_, _, _, now) = b.round();
+    assert!(now[0].contains("Edited again") && now[1..] == before[1..], "{now:?}");
+}
+
+/// After reads that reused what they kept, what is shared is what a read of everything anew
+/// gives, byte for byte.
+#[test]
+fn remote_units_reused_read_as_anew() {
+    let mut b = on_box(3);
+    b.round();
+    b.round();
+    std::fs::write(b.tree(2).join("root.txt"), "Edited again\n").unwrap();
+    let anew = |b: &OnBox| {
+        let mut fresh = Cache::default();
+        (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+        shared_after(&b.state, &mut fresh)
+    };
+    let (_, _, _, edited) = b.round();
+    assert!(edited.iter().any(|u| u.contains("Edited again")), "{edited:?}");
+    assert_eq!(anew(&b), edited, "the round after the edit");
+    let (ssh, _, _, reused) = b.round();
+    assert_eq!(ssh, 1, "a round that reused all");
+    assert_eq!(anew(&b), reused, "the round that reused it");
+}
+
+/// A machine whose answer is not the look's own is not read, as one that cannot be reached:
+/// what was read before stays and it is tried again; once it answers, it is read again.
+#[test]
+fn a_remote_answer_not_in_its_form_is_a_machine_not_read() {
+    let mut b = on_box(2);
+    let (_, _, _, before) = b.round();
+    std::fs::write(b.tree(1).join("root.txt"), "Edited again\n").unwrap();
+    let bad = b.repo.with_file_name("bad-ssh");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&bad, "#!/bin/sh\necho 'Welcome to the box'\n").unwrap();
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let all = b.cache.machines.clone().unwrap();
+    all.set_runner("box", scan::Runner::Ssh { program: bad.to_string_lossy().into_owned(), options: vec![], target: "box".into() });
+    let (ssh, git, skipped, during) = b.round();
+    assert!(skipped && during == before, "kept as it was, tried again");
+    assert_eq!((ssh, git), (0, 1), "nothing asked after the look (the stand-in that answered counts none)");
+    all.set_runner("box", scan::Runner::Ssh { program: b.program.clone(), options: vec![], target: "box".into() });
+    let (_, _, skipped, after) = b.round();
+    assert!(!skipped && after[0].contains("Edited again"), "{after:?}");
+}
+
+/// Two machines, "box" and "far", whose repositories and work trees have the same paths (the
+/// user's machines do): one repository with a unit's work tree on each, an uncommitted change
+/// in each that differs. "far" is a stand-in that maps the paths it is given to its own folder
+/// and back in what it answers, so both answer with the same paths. The units: u1 on "box", u2
+/// on "far", the same repository path and branch; the cache; each machine's work tree.
+fn same_paths() -> (tempfile::TempDir, core::State, Cache, [std::path::PathBuf; 2]) {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("rootAAAA"), tmp.path().join("rootBBBB"));
+    for (root, text) in [(&a, "Changed on box\n"), (&b, "Changed on far\n")] {
+        std::fs::create_dir(root).unwrap();
+        units_in(&root.join("repo"), 1);
+        git_in(&root.join("repo"), &["worktree", "add", "-q", root.join("tree").to_str().unwrap(), "feat/1"]);
+        std::fs::write(root.join("tree/root.txt"), text).unwrap();
+    }
+    let stand_in = |name: &str, map: Option<(&str, &str)>| {
+        let fake = tmp.path().join(name);
+        let run = match map {
+            None => "exec sh -c \"$1\"".to_string(),
+            Some((from, to)) => format!("c=$(printf %s \"$1\" | perl -pe 's/{from}/{to}/g')\nperl -0777 -pe 's/{from}/{to}/g' | sh -c \"$c\" | perl -0777 -pe 's/{to}/{from}/g'"),
+        };
+        std::fs::write(&fake, format!("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\n{run}\n")).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        scan::Runner::Ssh { program: fake.to_string_lossy().into_owned(), options: vec![], target: name.into() }
+    };
+    let fake_runtime = || std::sync::Arc::new(crate::server::tests::support::Fake::default()) as std::sync::Arc<dyn workriver_core::runtime::Runtime>;
+    let all = crate::runtime::follow::Machines::with(fake_runtime(), vec![("box", fake_runtime()), ("far", fake_runtime())]);
+    all.set_runner("box", stand_in("box-ssh", None));
+    all.set_runner("far", stand_in("far-ssh", Some(("rootAAAA", "rootBBBB"))));
+    let unit = |id: &str, machine: &str| core::Unit { id: id.into(), branch: "feat/1".into(), machine: Some(machine.into()), ..unit_in(&a.join("repo")) };
+    let mut cache = Cache::default();
+    (cache.machines, cache.remote_reads) = (Some(all), true);
+    let state = core::State { units: vec![unit("u1", "box"), unit("u2", "far")], ..Default::default() };
+    (tmp, state, cache, [a.join("tree"), b.join("tree")])
+}
+
+/// What is shared of each unit after a background read of `state` with `cache`.
+fn shared_after(state: &core::State, cache: &mut Cache) -> Vec<String> {
+    super::code::refresh_remote(state, cache);
+    let shared = cache.shared.lock().unwrap();
+    let mut units: Vec<String> = shared.units.iter().map(|(id, x)| format!("{id}: {x:?}")).collect();
+    units.sort();
+    units
+}
+
+/// Two machines with the same paths are read apart: an edit on one shows on its unit, and
+/// what is shared is what a read of everything anew gives.
+#[test]
+fn two_machines_with_the_same_paths_are_read_apart() {
+    let (_tmp, state, mut cache, [on_box, _]) = same_paths();
+    shared_after(&state, &mut cache);
+    let first = shared_after(&state, &mut cache);
+    assert!(first[0].contains("Changed on box") && first[1].contains("Changed on far"), "{first:?}");
+    std::fs::write(on_box.join("root.txt"), "Edited on box\n").unwrap();
+    for round in 0..2 {
+        let now = shared_after(&state, &mut cache);
+        assert!(now[0].contains("Edited on box") && now[1] == first[1], "round {round}: {now:?}");
+        let mut fresh = Cache::default();
+        (fresh.machines, fresh.remote_reads) = (cache.machines.clone(), true);
+        assert_eq!(shared_after(&state, &mut fresh), now, "round {round}: as read anew");
+    }
+}
+
+/// A file that changes while it is read and changes back before the next look (A, B, A): what
+/// was read is not taken for what the look saw, and the next round shows the file as it is.
+#[test]
+fn a_file_read_between_two_equal_looks_is_not_kept_for_them() {
+    let mut b = on_box(1);
+    // The first read has no look of the work tree yet.
+    b.round();
+    let file = b.tree(1).join("root.txt");
+    let q = |p: &std::path::Path| format!("'{}'", p.display());
+    std::fs::write(b.calls.with_file_name("hook"), format!("case $1 in *cat*root.txt*) printf 'Brief\\n' >{f}; sh -c \"$1\"; s=$?; printf 'Changed in u1\\n' >{f}; rm -f {h}; exit $s ;; esac\n", f = q(&file), h = q(&b.calls.with_file_name("hook")))).unwrap();
+    let (_, _, _, first) = b.round();
+    assert!(first[0].contains("Brief"), "the read saw B: {first:?}");
+    let (_, _, _, now) = b.round();
+    let mut fresh = Cache::default();
+    (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+    assert!(now[0].contains("Changed in u1"), "{now:?}");
+    assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
+}
+
+/// A work tree whose read holds a binary changed or untracked file is read every round: what
+/// it shows of that file is what a fresh read gives, also once the attributes that filter it
+/// change while its bytes do not.
+#[test]
+fn a_work_tree_with_a_binary_file_is_read_every_round() {
+    let mut b = on_box(1);
+    std::fs::write(b.tree(1).join("data.bin"), b"a\0b\r\n").unwrap();
+    let anew = |b: &OnBox| {
+        let mut fresh = Cache::default();
+        (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+        shared_after(&b.state, &mut fresh)
+    };
+    for round in 0..3 {
+        let (ssh, _, _, now) = b.round();
+        assert!(ssh > 1, "round {round}: read, not kept");
+        assert_eq!(anew(&b), now, "round {round}");
+    }
+    std::fs::create_dir_all(b.repo.join(".git/info")).unwrap();
+    std::fs::write(b.repo.join(".git/info/attributes"), "data.bin text\n").unwrap();
+    let (_, _, _, now) = b.round();
+    assert_eq!(anew(&b), now, "after the attributes changed");
+}
+
+/// A work tree with a file over the text bound is kept from round to round like any other: the
+/// file is named only, whatever it holds.
+#[test]
+fn a_file_over_the_text_bound_is_kept_by_its_size() {
+    let mut b = on_box(1);
+    std::fs::File::create(b.tree(1).join("big.log")).unwrap().set_len(600 * 1024).unwrap();
+    b.round();
+    b.round();
+    let (ssh, _, _, kept) = b.round();
+    assert_eq!(ssh, 1, "kept");
+    std::fs::File::options().write(true).open(b.tree(1).join("big.log")).unwrap().set_len(100).unwrap();
+    let (_, _, _, now) = b.round();
+    assert_ne!(now, kept, "under the bound: read");
+    let mut fresh = Cache::default();
+    (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+    assert_eq!(shared_after(&b.state, &mut fresh), now, "as read anew");
+}
+
+/// Unit 1 of `on_box` with `* text=auto` committed on its branch.
+fn on_box_text_auto() -> OnBox {
+    let b = on_box(1);
+    std::fs::write(b.tree(1).join(".gitattributes"), "* text=auto\n").unwrap();
+    git_in(&b.tree(1), &["add", ".gitattributes"]);
+    git_in(&b.tree(1), &["commit", "-qm", "attributes"]);
+    b
+}
+
+/// What a read of everything anew shares of `b`'s units.
+fn anew(b: &OnBox) -> Vec<String> {
+    let mut fresh = Cache::default();
+    (fresh.machines, fresh.remote_reads) = (b.cache.machines.clone(), true);
+    shared_after(&b.state, &mut fresh)
+}
+
+/// Under `* text=auto`, an untracked file with LF line ends is kept once read, and rewritten
+/// with CRLF it shows its CR bytes the next round, as a fresh read does.
+#[test]
+fn a_file_rewritten_with_crlf_shows_its_cr_bytes() {
+    let mut b = on_box_text_auto();
+    std::fs::write(b.tree(1).join("x"), "one\ntwo\n").unwrap();
+    b.round();
+    b.round();
+    let (ssh, _, _, warm) = b.round();
+    assert_eq!((ssh, anew(&b)), (1, warm), "LF, kept");
+    std::fs::write(b.tree(1).join("x"), "one\r\ntwo\r\n").unwrap();
+    let (_, _, _, now) = b.round();
+    assert!(now[0].contains("one\\r\\ntwo"), "{now:?}");
+    assert_eq!(anew(&b), now);
+}
+
+/// Under `* text=auto`, an untracked file with CRLF line ends read cold is kept and reused: the
+/// look's id is its bytes'.
+#[test]
+fn a_crlf_file_is_kept_by_its_bytes() {
+    let mut b = on_box_text_auto();
+    std::fs::write(b.tree(1).join("x"), "one\r\ntwo\r\n").unwrap();
+    b.round();
+    b.round();
+    let (ssh, _, _, warm) = b.round();
+    assert!(warm[0].contains("one\\r\\ntwo"), "{warm:?}");
+    assert_eq!((ssh, anew(&b)), (1, warm), "kept, as read anew");
+}
+
+/// A repository with a replacement of the blob a changed file was committed as (`git replace`)
+/// shows the replacement as that file's before side: its work trees are read as before every
+/// round, each equal to a fresh read, and kept again once the replacement is gone.
+#[test]
+fn a_repository_with_replacements_is_read_every_round() {
+    let mut b = on_box(1);
+    let (ssh, warm) = { b.round(); b.round(); let x = b.round(); (x.0, x.3) };
+    assert_eq!((ssh, anew(&b)), (1, warm), "kept before the replacement");
+    let old = git_in(&b.tree(1), &["rev-parse", "HEAD:root.txt"]).trim().to_string();
+    std::fs::write(b.repo.with_file_name("other"), "base B is longer\n").unwrap();
+    let new = git_in(&b.repo, &["hash-object", "-w", b.repo.with_file_name("other").to_str().unwrap()]).trim().to_string();
+    git_in(&b.repo, &["replace", &old, &new]);
+    for round in 0..2 {
+        let (ssh, _, _, now) = b.round();
+        assert!(now[0].contains("base B is longer"), "round {round}: {now:?}");
+        assert!(ssh > 1, "round {round}: read, not kept");
+        assert_eq!(anew(&b), now, "round {round}");
+    }
+    git_in(&b.repo, &["replace", "-d", &old]);
+    b.round();
+    b.round();
+    let (ssh, _, _, now) = b.round();
+    assert!(!now[0].contains("base B is longer"), "{now:?}");
+    assert_eq!((ssh, anew(&b)), (1, now), "kept again");
+}
+
+/// Commits in the work tree `tree` a file `f` whose blob ("original baseline\n") is only in an
+/// object store the repository `repo` borrows from (`objects/info/alternates`), and never in
+/// the work tree, where it is deleted. The alternates file and its line, to take that store
+/// away (an empty file) and back.
+fn borrowed(repo: &std::path::Path, tree: &std::path::Path) -> (std::path::PathBuf, String) {
+    let alt = repo.with_file_name("alt");
+    std::fs::create_dir_all(&alt).unwrap();
+    std::fs::write(alt.with_extension("text"), "original baseline\n").unwrap();
+    let out = std::process::Command::new("git").arg("-C").arg(repo).args(["hash-object", "-w"]).arg(alt.with_extension("text")).env("GIT_OBJECT_DIRECTORY", &alt).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let alternates = repo.join(".git/objects/info/alternates");
+    std::fs::create_dir_all(alternates.parent().unwrap()).unwrap();
+    let line = format!("{}\n", alt.display());
+    std::fs::write(&alternates, &line).unwrap();
+    git_in(tree, &["update-index", "--add", "--cacheinfo", &format!("100644,{id},f")]);
+    git_in(tree, &["commit", "-qm", "borrowed"]);
+    assert!(!tree.join("f").exists(), "never written to the work tree: deleted there");
+    (alternates, line)
+}
+
+/// The deleted file of a work tree, as `round` shows it, drawn empty: its committed text was not
+/// to be had.
+const DRAWN_EMPTY: &str = r#"path: "f", status: "D", add: 0, del: 0, before: Some("")"#;
+
+/// The fourth review's case: a deleted file whose committed blob is only in an object store the
+/// repository borrows from. A read made while that store is away draws its side empty, as it
+/// always did, and is not kept: read again every round. Once the store is back the next read is
+/// what a fresh read gives, and that one is kept.
+#[test]
+fn a_read_that_met_a_missing_blob_is_not_kept() {
+    let mut b = on_box(1);
+    let (alternates, there) = borrowed(&b.repo, &b.tree(1));
+    b.round();
+    b.round();
+    std::fs::write(&alternates, "").unwrap();
+    std::fs::write(b.tree(1).join("root.txt"), "Changed again\n").unwrap();
+    for round in 0..3 {
+        let (ssh, _, _, now) = b.round();
+        assert!(now[0].contains("Changed again") && now[0].contains(DRAWN_EMPTY), "round {round}: {now:?}");
+        assert!(round == 0 || ssh > 1, "round {round}: read again, not kept");
+    }
+    std::fs::write(&alternates, there).unwrap();
+    b.round();
+    let (ssh, _, _, now) = b.round();
+    assert!(!now[0].contains(DRAWN_EMPTY), "{now:?}");
+    assert_eq!((ssh, anew(&b)), (1, now), "kept, as read anew");
+}
+
+/// A blob absent for good (as a partial clone's never fetched) beside a file edited: every read
+/// draws the absent side empty, as it always did, shows the edit, is what a fresh read gives and
+/// is never kept.
+#[test]
+fn a_work_tree_with_a_blob_absent_for_good_is_read_every_round() {
+    let mut b = on_box(1);
+    let (alternates, _) = borrowed(&b.repo, &b.tree(1));
+    std::fs::write(&alternates, "").unwrap();
+    for round in 0..4 {
+        if round == 2 {
+            std::fs::write(b.tree(1).join("root.txt"), "Edited later\n").unwrap();
+        }
+        let (ssh, _, _, now) = b.round();
+        assert!(ssh > 1, "round {round}: read, not kept");
+        assert!(now[0].contains(DRAWN_EMPTY) && now[0].contains(if round < 2 { "Changed in u1" } else { "Edited later" }), "round {round}: {now:?}");
+        assert_eq!(anew(&b), now, "round {round}");
+    }
+}

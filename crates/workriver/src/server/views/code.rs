@@ -208,10 +208,46 @@ fn net(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, hashes: &[String], 
 pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) -> (bool, bool) {
     cache.refs.clear();
     cache.worktrees.clear();
+    cache.heads.clear();
+    cache.looks.clear();
     (cache.recomputed, cache.reused) = (0, 0);
     let (mut changed, mut skipped) = (false, false);
-    for u in state.units.iter().filter(|u| u.machine.is_some() && u.has_code()) {
-        let Some(at) = cache.runner(u.machine.as_deref()) else {
+    let remote: Vec<&core::Unit> = state.units.iter().filter(|u| u.machine.is_some() && u.has_code()).collect();
+    // Each machine looked at once: its repositories' refs, work trees and HEADs, and the work
+    // trees its units were read in; one whose look fails is not read, as one not reached.
+    let mut unread = BTreeSet::new();
+    for m in remote.iter().filter_map(|u| u.machine.as_deref()).collect::<BTreeSet<_>>() {
+        let Some(at) = cache.runner(Some(m)) else { continue };
+        let on: Vec<&&core::Unit> = remote.iter().filter(|u| u.machine.as_deref() == Some(m)).collect();
+        let repos: Vec<std::path::PathBuf> = on.iter().map(|u| u.repo.as_str()).collect::<BTreeSet<_>>().into_iter().map(Into::into).collect();
+        let trees: Vec<std::path::PathBuf> = on.iter().filter_map(|u| cache.kept_work.get(&u.id).map(|((_, d), _)| d.clone())).collect::<BTreeSet<_>>().into_iter().collect();
+        match scan::look(&at, &repos, &trees) {
+            Ok(look) => {
+                // A repository with replace refs (`git replace`) may show a blob as another, which
+                // no look of its work trees sees; one whose refs were not read may have them: its
+                // work trees get no look, so they are read as before every round.
+                let mut replaced = BTreeSet::new();
+                for (r, l) in repos.iter().zip(look.repos) {
+                    if l.refs.as_ref().is_none_or(|refs| refs.keys().any(|k| k.starts_with("refs/replace/"))) {
+                        replaced.insert(r.to_string_lossy().into_owned());
+                    }
+                    let key = format!("{m}\0{}", r.display());
+                    cache.keep_refs(key.clone(), l.refs);
+                    cache.worktrees.insert(key.clone(), l.worktrees);
+                    cache.heads.insert(key, l.head);
+                }
+                let plain: BTreeSet<&std::path::PathBuf> = on.iter().filter(|u| !replaced.contains(&u.repo)).filter_map(|u| cache.kept_work.get(&u.id).map(|((_, d), _)| d)).collect();
+                let looks: Vec<_> = trees.iter().zip(look.trees).map(|(d, l)| ((m.to_string(), d.clone()), l.filter(|_| plain.contains(d)))).collect();
+                cache.looks.extend(looks);
+            }
+            Err(e) => {
+                tracing::warn!("machine {m}: {e}");
+                unread.insert(m);
+            }
+        }
+    }
+    for u in remote {
+        let Some(at) = cache.runner(u.machine.as_deref()).filter(|_| !unread.contains(u.machine.as_deref().unwrap_or_default())) else {
             skipped = true;
             // Not reachable (yet): what was read before the last restart, without texts.
             let stored = cache.stored.lock().unwrap();
@@ -238,7 +274,7 @@ pub(in crate::server) fn refresh_remote(state: &core::State, cache: &mut Cache) 
             changed = true;
         }
     }
-    let repos: BTreeSet<(&str, &str)> = state.units.iter().filter(|u| u.has_code()).filter_map(|u| Some((u.machine.as_deref()?, u.repo.as_str()))).collect();
+    let repos: BTreeSet<(&str, &str)> = state.units.iter().filter(|u| u.has_code()).filter_map(|u| Some((u.machine.as_deref()?, u.repo.as_str()))).filter(|(m, _)| !unread.contains(m)).collect();
     for (m, r) in repos {
         let key = format!("{m}\0{r}");
         let before = cache.trees.get(&key).map(|(h, _)| h.clone());
@@ -340,6 +376,9 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
     if u.merged.is_some() && cache.live.remove(&u.id).is_some() {
         cache.release(&u.id);
     }
+    if u.merged.is_some() {
+        cache.kept_work.remove(&u.id);
+    }
     let files = if u.merged.is_some() || cache.light {
         vec![]
     } else {
@@ -351,13 +390,10 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
         match cache.worktrees.get(&key).and_then(|w| w.get(&u.branch)).cloned() {
             None => {
                 cache.live.remove(&u.id);
+                cache.kept_work.remove(&u.id);
                 vec![]
             }
-            // Another machine's work tree cannot be watched: read every time, as it is.
-            Some(dir) if u.machine.is_some() => scan::live_in(at, &dir).unwrap_or_else(|e| {
-                tracing::warn!("unit {}: {e}", u.id);
-                vec![]
-            }),
+            Some(dir) if u.machine.is_some() => remote_work(at, u, &dir, cache),
             Some(dir) => {
                 // The files its commits changed: whether the work tree put one back is told by
                 // its id where its text is not read (`changed_paths`).
@@ -372,6 +408,35 @@ pub(super) fn read_unit(at: &scan::Runner, u: &core::Unit, cache: &mut Cache, re
     let ms = started.elapsed().as_millis() as u64;
     tracing::info!(target: "perf", kind = "unit", unit = %u.id, machine = u.machine.as_deref().unwrap_or("local"), ms, git = scan::calls() - calls, commits = commits.len(), light = cache.light, slow = ms >= crate::common::config::defaults::SLOW_MS);
     (commits, files, net)
+}
+
+/// Another machine's uncommitted work in its work tree `dir`, which cannot be watched: what was
+/// read last when this read's look of it (`scan::look`) is the one that read was made under,
+/// else read again, whole. Unchanged rests on the look alone: the work tree's HEAD, its
+/// `diff HEAD --raw`, its untracked files and git's id of what each of those files holds.
+fn remote_work(at: &scan::Runner, u: &core::Unit, dir: &Path, cache: &mut Cache) -> Vec<scan::FileChange> {
+    let at_dir = (u.machine.clone().unwrap_or_default(), dir.to_path_buf());
+    let now = cache.looks.get(&at_dir).cloned().flatten();
+    if let Some(now) = &now
+        && cache.kept_work.get(&u.id).is_some_and(|(d, then)| *d == at_dir && then.as_ref() == Some(now))
+        && let Some((_, files, _, _)) = cache.shared.lock().unwrap().units.get(&u.id)
+    {
+        return files.clone();
+    }
+    let mut known = scan::Known::default();
+    match scan::live_with(at, dir, &mut known, &scan::Want::Texts) {
+        Ok(files) => {
+            // Kept for the look only where what was read is what it saw, and git gave every
+            // committed text asked for.
+            cache.kept_work.insert(u.id.clone(), (at_dir, now.filter(|l| !known.lacked && l.agrees(&files))));
+            files
+        }
+        Err(e) => {
+            tracing::warn!("unit {}: {e}", u.id);
+            cache.kept_work.insert(u.id.clone(), (at_dir, None));
+            vec![]
+        }
+    }
 }
 
 /// A local unit's uncommitted work in its work tree `dir`: as read last while the watcher

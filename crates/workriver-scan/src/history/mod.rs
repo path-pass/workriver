@@ -76,7 +76,14 @@ pub fn resolve(at: &Runner, repo: &Path, rev: &str) -> Result<String> {
 /// naming that upstream's ref (`upstream`): which one is configured changes what a branch is
 /// measured against, its commits the same.
 pub fn refs(at: &Runner, repo: &Path) -> Result<HashMap<String, String>> {
-    let out = git(at, repo, &["for-each-ref", "--format=%(objectname) %(refname) %(upstream)"])?;
+    Ok(refs_in(&git(at, repo, &["for-each-ref", REFS_FORMAT])?))
+}
+
+/// How `refs` asks for them, which `refs_in` reads.
+pub(crate) const REFS_FORMAT: &str = "--format=%(objectname) %(refname) %(upstream)";
+
+/// The refs in `for-each-ref`'s output as `refs` asks for it.
+pub(crate) fn refs_in(out: &str) -> HashMap<String, String> {
     let mut refs = HashMap::new();
     for l in out.lines() {
         let mut f = l.split(' ');
@@ -86,7 +93,7 @@ pub fn refs(at: &Runner, repo: &Path) -> Result<HashMap<String, String>> {
         }
         refs.insert(r.to_string(), h.to_string());
     }
-    Ok(refs)
+    refs
 }
 
 /// The ref branch `name` has as its upstream in `refs`, if any.

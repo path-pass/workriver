@@ -208,7 +208,9 @@ workriver task deliver u1#4 --evidence 'npm test => passed: 6 passed'
 
 要求：那台机器上的运行时正在运行（Herdr 要什么版本：[runtimes/herdr.zh-CN.md](runtimes/herdr.zh-CN.md#其他机器)）；
 在这边 `ssh -o BatchMode=yes <目标> true` 不用任何输入就能成功（密钥在 ssh-agent 里，或者你自己
-在 `~/.ssh/config` 里配了 ControlMaster）；那台机器的 sshd 允许转发（默认允许）；那边有 `git`。
+在 `~/.ssh/config` 里配了 ControlMaster）；那台机器的 sshd 允许转发（默认允许）；那边有 `git`，
+以及 POSIX `sh` 和 `xargs`、`stat`（GNU 或 BSD 的都行）、`readlink`、`dd`、`mktemp`
+（Linux 和 macOS 都自带），登录 shell 是什么都可以。
 
 ```sh
 workriver machine add box --ssh me@box        # 你起的名字，加上 ssh 能用的目标
@@ -239,7 +241,7 @@ worker 通过拿到的任务在某个工作区里工作；那边的 agent 也可
 任务和发现都留着，提交从新分支读，页面上写"之前在 feat/queue"，提交留在旧分支上的任务会如实标出来。
 没写 `Task:` 尾注的提交可以事后关联到任务，由做这个任务的 agent、管理者或你来做：
 `workriver commit link <hash> u1#3`，或者在未登记节点上的"它属于任务"里选；变基之后关联仍然有效。对那边的单元，workriver 通过 ssh 跑 git 读它的提交，
-每 15 秒一次。那边附上的截图通过这条连接上传；发给那边 agent 的消息里给的是把每个文件取到
+每 15 秒一次：每台机器只用一次 ssh 调用看一遍所有单元，只有变了的单元才会再读。那边附上的截图通过这条连接上传；发给那边 agent 的消息里给的是把每个文件取到
 agent 当前文件夹的命令（`workriver attach fetch <id>.<ext>`；用 `curl` 访问服务会被拒绝）。终端按钮会在那台机器的运行时里聚焦到 agent 的终端；
 还要你自己做什么，见 [runtimes/herdr.zh-CN.md](runtimes/herdr.zh-CN.md#其他机器)。
 
