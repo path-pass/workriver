@@ -39,3 +39,26 @@ test('the page left idle (level two, an intent picked)', async ({ page }) => {
     await t.stop()
   }
 })
+
+test('"needs you" left open with the sound and the notification on (its read runs hidden too)', async ({ page }) => {
+  const t = await target()
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('workriver.sound', '1')
+      localStorage.setItem('workriver.notify', '1')
+    })
+    await page.goto(t.d.code())
+    await expect(page.locator('[data-level="one"]')).toBeVisible()
+    await page.goto(`${new URL(page.url()).origin}/?right=needs`)
+    await expect(page.locator('[data-needs]')).toBeVisible()
+    await settledPage(page)
+    let requests = 0
+    page.on('request', () => requests++)
+    const r = await idleShare(page)
+    report({ item: 'idle CPU (decision 148): "needs you" open, sound and notification on', browser: 'webkit', data: t.data, percent_of_one_core: r.share, requests_while_idle: requests, ...r })
+    test.skip(!yearData(), yearRequired)
+    expect(r.share).toBeLessThanOrEqual(1)
+  } finally {
+    await t.stop()
+  }
+})

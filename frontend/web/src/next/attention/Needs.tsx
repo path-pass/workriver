@@ -69,10 +69,10 @@ function Group({ kind, count, children }: { kind: 'gates' | 'approvals' | 'messa
 }
 
 /** A row: its head opens it where it is; under it, what it says and its action. */
-function Row({ kind, to, head, children }: { kind: string; to: () => void; head: ReactNode; children?: ReactNode }) {
+function Row({ kind, id, to, head, children }: { kind: string; id: string; to: () => void; head: ReactNode; children?: ReactNode }) {
   const { t } = useAttentionText()
   return (
-    <li className="flex flex-col gap-1.5 rounded-sm border border-line px-3 py-2" data-row={kind}>
+    <li className="flex flex-col gap-1.5 rounded-sm border border-line px-3 py-2" data-row={kind} data-id={id}>
       <button type="button" className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-left text-xs text-ink-2 hover:text-ink" title={t('open')} onClick={to}>
         {head}
       </button>
@@ -92,6 +92,7 @@ function GateRow({ g }: { g: Answer['gates'][number] }) {
   return (
     <Row
       kind="gate"
+      id={g.task}
       to={() => go({ kind: 'intent', project: g.project, intent: g.intent, task: g.task, message: g.card })}
       head={
         <>
@@ -121,6 +122,7 @@ function ApprovalRow({ a }: { a: Answer['approvals'][number] }) {
   return (
     <Row
       kind="approval"
+      id={request.id}
       to={open}
       head={
         <>
@@ -150,6 +152,7 @@ function MessageRow({ m, names }: { m: Message; names: AllNeeds['names'] }) {
   return (
     <Row
       kind="message"
+      id={m.id}
       to={() => goTo(m)}
       head={
         <>
@@ -187,6 +190,7 @@ function SignIns({ rows }: { rows: Answer['sign_in'] }) {
         <Row
           key={`${r.machine}:${r.harness}`}
           kind="sign_in"
+      id={`${r.machine}:${r.harness}`}
           to={() => go({ kind: 'machines', machine: r.machine })}
           head={
             <>

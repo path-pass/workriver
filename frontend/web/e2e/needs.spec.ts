@@ -1,0 +1,140 @@
+// "Needs you" (page.md 7.2) in real browsers against the daemon of made-up data: its groups
+// as the service counts them, each row's action going to the service and the row leaving,
+// a head opening its row where it is, and a new row's sound and notification (a request the
+// fake harness raises, as the Codex adapter writes it, while the page is open).
+import type { Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import { project, signIn, type Daemon } from './daemon'
+
+interface Needs {
+  gates: { task: string; name: string; intent: string }[]
+  approvals: { approval: { id: string; summary: string } }[]
+  messages: { items: { id: string; text: string }[]; next?: string }
+  sign_in: unknown[]
+}
+const needs = (d: Daemon) => d.api.get<Needs>('/api/needs')
+/** Every unread message to the user, over every page. */
+async function unread(d: Daemon): Promise<string[]> {
+  const first = await needs(d)
+  const ids = first.messages.items.map(m => m.id)
+  for (let after = first.messages.next; after; ) {
+    const p = await d.api.get<{ items: { id: string }[]; next?: string }>(`/api/unread?after=${after}`)
+    ids.push(...p.items.map(m => m.id))
+    after = p.next
+  }
+  return ids
+}
+
+async function open(page: Page, d: Daemon) {
+  await signIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/?right=needs`)
+}
+const rows = (page: Page, k: string) => page.locator(`[data-row="${k}"]`)
+
+test('the groups count what the service holds, in their order', async ({ page, d }) => {
+  const n = await needs(d)
+  const messages = await unread(d)
+  expect(n.gates.length, 'small has a gate waiting').toBeGreaterThan(0)
+  expect(messages.length, 'small has unread messages to the user').toBeGreaterThan(0)
+  await open(page, d)
+  await expect(rows(page, 'gate')).toHaveCount(n.gates.length)
+  await expect(rows(page, 'approval')).toHaveCount(n.approvals.length)
+  await expect(rows(page, 'message')).toHaveCount(messages.length)
+  await expect(rows(page, 'sign_in')).toHaveCount(n.sign_in.length)
+  const order = await page.locator('[data-group]').evaluateAll(gs => gs.map(g => g.getAttribute('data-group')))
+  expect(order).toEqual(['gates', 'approvals', 'messages', 'signIn'].filter(k => order.includes(k)))
+})
+
+test('"mark read" marks the message read and its row leaves', async ({ page, d }) => {
+  const [first] = await unread(d)
+  await open(page, d)
+  const row = page.locator(`[data-row="message"][data-id="${first}"]`)
+  await row.getByRole('button', { name: 'mark read' }).click()
+  await expect(row).toHaveCount(0)
+  expect(await unread(d)).not.toContain(first)
+})
+
+test("a gate's pass answers it and its row leaves", async ({ page, d }) => {
+  const [g] = (await needs(d)).gates
+  await open(page, d)
+  const row = page.locator(`[data-row="gate"][data-id="${g!.task}"]`)
+  await row.getByRole('button', { name: 'pass' }).click()
+  await expect(row).toHaveCount(0)
+  expect((await needs(d)).gates.map(x => x.task)).not.toContain(g!.task)
+})
+
+test("a message's head opens its conversation at it", async ({ page, d }) => {
+  const [first] = await unread(d)
+  await open(page, d)
+  await page.locator(`[data-row="message"][data-id="${first}"] button`).first().click()
+  await expect(page).toHaveURL(new RegExp(`#m-${first}$`))
+  await expect(page.locator(`[data-message="${first}"]`).first()).toBeVisible()
+})
+
+test('a request that comes while the page is open sounds and notifies once; one of its options answers it', async ({ page, d }) => {
+  // The sound and the notification are seen through stand-ins of the browser's own.
+  await page.addInitScript(() => {
+    const w = window as unknown as { told: string[] }
+    w.told = []
+    localStorage.setItem('workriver.sound', '1')
+    localStorage.setItem('workriver.notify', '1')
+    class Audio {
+      state = 'running'
+      currentTime = 0
+      destination = {}
+      resume = async () => {}
+      createGain = () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (x: unknown) => x })
+      createOscillator = () => ({ frequency: {}, connect: (x: unknown) => x, start: () => w.told.push('sound'), stop() {} })
+    }
+    class Note {
+      static permission = 'granted'
+      onclick: (() => void) | null = null
+      constructor(title: string, o: { tag: string }) {
+        w.told.push(`notification ${o.tag} ${title}`)
+      }
+      close() {}
+    }
+    Object.assign(window, { AudioContext: Audio, Notification: Note })
+  })
+  const harbor = await project(d, 'harbor')
+  // An intent whose lead runs and is idle, as the service judges it (it can take a message).
+  let lead: { id: string; intent: string } | undefined
+  await expect
+    .poll(async () => {
+      const agents = await d.api.get<{ items: { id: string; role: string; intent: string | null; situation: { row: number }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 15 && x.unusable_reason === null)
+      lead = a && { id: a.id, intent: a.intent! }
+      return lead !== undefined
+    }, { timeout: 30_000 })
+    .toBe(true)
+  await open(page, d)
+  await expect(page.locator('[data-group]').first()).toBeVisible()
+  const at = await needs(d)
+  const before = at.approvals.map(a => a.approval.id)
+  const there = new Set([...at.gates.map(g => `gate:${g.task}`), ...before.map(x => `approval:${x}`), ...(await unread(d)).map(x => `message:${x}`)])
+  const told = () => page.evaluate(() => (window as unknown as { told: string[] }).told)
+  // What was there at load is no news.
+  expect(await told()).toEqual([])
+  const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_file' })
+  expect(sent.status).toBe(200)
+  let id = ''
+  await expect
+    .poll(async () => {
+      id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
+      return id
+    }, { timeout: 60_000 })
+    .not.toBe('')
+  const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
+  await expect(row).toBeVisible()
+  const agent = await row.locator('b').first().textContent()
+  // Its notification, once; a sound (two notes); nothing for a row that was there at load
+  // (the lead may also write to the user meanwhile: that is a new row too).
+  await expect.poll(async () => (await told()).filter(x => x.startsWith(`notification workriver:approval:${id} `))).toEqual([`notification workriver:approval:${id} ${agent} asks you`])
+  const all = await told()
+  expect(all.filter(x => x === 'sound').length).toBeGreaterThanOrEqual(2)
+  expect(all.filter(x => x.startsWith('notification ')).map(x => x.split(' ')[1]!.slice('workriver:'.length)).filter(k => there.has(k))).toEqual([])
+  await row.getByRole('button', { name: 'decline' }).click()
+  await expect(row.locator('[data-options]')).toHaveCount(0)
+  const answered = await d.api.get<{ approval: { answers: { option: string }[] } }>(`/api/approvals/${id}`)
+  expect(answered.approval.answers.map(a => a.option)).toEqual(['decline'])
+})
