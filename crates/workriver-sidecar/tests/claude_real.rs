@@ -44,6 +44,7 @@ use claude::client::{self, Claude, Exit, allow, new_session, product, product_re
 use claude::home::{GUIDE, Home};
 use claude::point::{Point, Seen};
 use claude::stream::{self, Call, Queue, Reply, Stream, bash, says, text, tool};
+use claude::product::{p1_message, p2_stop, p3_resume, p4_never_given, p5_failed_call, p6_unchecked};
 use claude::{Case, STEP, Verdict};
 use serde_json::{Value, json};
 
@@ -6124,6 +6125,12 @@ mod run {
         s13_compact,
         f4_inherited,
         s12_mcp_form,
+        p1_message,
+        p2_stop,
+        p3_resume,
+        p4_never_given,
+        p5_failed_call,
+        p6_unchecked,
     );
 }
 
@@ -6604,12 +6611,14 @@ fn counters() -> Vec<Counter> {
         counter_l2(),
         counter_l4(),
         counter_l4b(),
+        claude::product::counters(),
     ]
     .into_iter()
     .flatten()
     .collect();
     for c in run::CASES {
-        if !c.starts_with("c0") && !c.starts_with("f1") {
+        // Cases no call of the binary reaches have no common points.
+        if !["c0", "f1", "p4"].iter().any(|n| c.starts_with(n)) {
             v.extend(counter_common(Box::leak(
                 c.split('_').next().unwrap().to_string().into_boxed_str(),
             )));
