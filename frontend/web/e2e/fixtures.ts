@@ -71,24 +71,38 @@ export async function rewrite(r: Route, change: (body: any) => void) {
  * Watches for the virtual list inside `scope` to measure its first row while it is still hidden:
  * the library has then taken the row it puts itself at, scrolls there a few frames later, and
  * again while its rows change; it shows the list once there. `measured` resolves then. In the
- * page in the same moment, so that no trip to the test comes between: `enter` presses Enter on
- * that element (a synthetic key); `release` lets the page have the answers of its reads whose
- * address contains it, held until then. Set before the page is opened.
+ * page in the same moment, so that no trip to the test comes between:
+ * - `enter` presses Enter on that element (a synthetic key);
+ * - `answer`: the page's first read whose address contains it is answered by the body the test
+ *   gives (`give`, on the page as it is then) instead of the service, held until that moment.
+ *   One handler does both, so the answer comes only once the read has come and the row is
+ *   measured; `measured` says whether the read was already waiting then (`held`).
+ * Set before the page is opened.
  */
-export async function atFirstMeasured(page: Page, scope: string, act: { enter: string } | { release: string }): Promise<{ measured: Promise<void> }> {
-  let told!: () => void
-  const measured = new Promise<void>(ok => (told = ok))
-  await page.exposeBinding('__firstMeasured', () => told())
+export async function atFirstMeasured(
+  page: Page,
+  scope: string,
+  act: { enter: string } | { answer: string },
+): Promise<{ measured: Promise<{ held: boolean }>; give(body: unknown): Promise<void> }> {
+  let told!: (held: boolean) => void
+  const measured = new Promise<{ held: boolean }>(ok => (told = held => ok({ held })))
+  await page.exposeBinding('__firstMeasured', (_, held: boolean) => told(held))
   await page.addInitScript(
-    ([scope, enter, release]) => {
+    ([scope, enter, answer]) => {
+      const w = window as unknown as { __firstMeasured(held: boolean): void; __give(body: unknown): void }
       let open!: () => void
       const gate = new Promise<void>(ok => (open = ok))
-      if (release !== null) {
+      let given: { body: unknown } | undefined
+      let held = false
+      w.__give = body => (given = { body })
+      if (answer !== null) {
         const fetch = window.fetch
         window.fetch = async (...a: Parameters<typeof fetch>) => {
-          const answer = await fetch(...a)
-          if (String(a[0] instanceof Request ? a[0].url : a[0]).includes(release)) await gate
-          return answer
+          const at = a[0] instanceof Request ? a[0].url : String(a[0])
+          if (held || given === undefined || !at.includes(answer)) return fetch(...a)
+          held = true
+          await gate
+          return new Response(JSON.stringify(given.body), { headers: { 'content-type': 'application/json' } })
         }
       }
       const seen = new MutationObserver(() => {
@@ -96,12 +110,14 @@ export async function atFirstMeasured(page: Page, scope: string, act: { enter: s
         if (rows === null || rows.style.visibility !== 'hidden' || rows.querySelector('[data-known-size]:not([data-known-size="0"])') === null) return
         seen.disconnect()
         if (enter !== null) document.querySelector(enter)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        const waiting = held
         open()
-        ;(window as unknown as { __firstMeasured(): void }).__firstMeasured()
+        w.__firstMeasured(waiting)
       })
       seen.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'data-known-size'] })
     },
-    [scope, 'enter' in act ? act.enter : null, 'release' in act ? act.release : null] as const,
+    [scope, 'enter' in act ? act.enter : null, 'answer' in act ? act.answer : null] as const,
   )
-  return { measured }
+  return { measured, give: body => page.evaluate(b => (window as unknown as { __give(body: unknown): void }).__give(b), body) }
 }
+

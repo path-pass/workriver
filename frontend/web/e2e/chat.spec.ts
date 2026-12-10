@@ -203,19 +203,10 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   await signedIn(page, d)
   // The jump's page is cut to a few messages, so the list draws rows near its top at once and
   // asks for the page above. The test reads that page before it gives the jump's page, and the
-  // page answers its own read of it from that copy, held until the list measures its first row:
-  // it comes above while the list is putting itself at the message.
-  await page.addInitScript(() => {
-    const fetch = window.fetch
-    window.fetch = async (...a: Parameters<typeof fetch>) => {
-      const w = window as unknown as { above?: unknown }
-      if (w.above === undefined || !String(a[0]).includes('before=')) return fetch(...a)
-      // Once: a later read above is the service's.
-      const above = w.above
-      w.above = undefined
-      return new Response(JSON.stringify(above), { headers: { 'content-type': 'application/json' } })
-    }
-  })
+  // page's read of it is answered by that copy once the list measures its first row: it comes
+  // above while the list is putting itself at the message.
+  const on = await atFirstMeasured(page, '[data-conversation-list]', { answer: 'before=' })
+  let above: ChatPage | undefined
   await page.route(
     u => u.pathname === '/api/chat' && u.searchParams.has('around'),
     async r => {
@@ -223,21 +214,20 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
       u.searchParams.set('limit', '6')
       const res = await r.fetch({ url: u.toString() })
       const body = (await res.json()) as ChatPage
-      const above = await d.api.get(`/api/chat?${new URLSearchParams({ place: u.searchParams.get('place')!, before: body.older! })}`)
-      await page.evaluate(x => ((window as unknown as { above?: unknown }).above = x), above)
+      above = await d.api.get<ChatPage>(`/api/chat?${new URLSearchParams({ place: u.searchParams.get('place')!, before: body.older! })}`)
+      await on.give(above)
       return r.fulfill({ response: res, json: body })
     },
   )
-  const { measured } = await atFirstMeasured(page, '[data-conversation-list]', { release: 'before=' })
   const m = messages[Math.floor(messages.length / 2)]!
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${m.id}`)
-  await measured
-  // The page above came under the jump: the list holds more than the jump's page.
-  await expect.poll(() => count(page)).toBeGreaterThan(6)
-  const row = page.locator(`[data-message="${m.id}"]`)
-  await expect(row).toHaveAttribute('data-at', '')
+  // The read above had come when the list measured its first row, and its page is the list's top.
+  expect((await on.measured).held).toBe(true)
+  await expect(list(page)).toHaveAttribute('data-first', above!.messages[0]!.id)
+  const at = `[data-message="${m.id}"]`
+  await expect(page.locator(at)).toHaveAttribute('data-at', '')
   await settled(page)
-  await expect(row).toBeInViewport()
+  await expect(page.locator(at)).toBeInViewport()
 })
 
 test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {

@@ -120,7 +120,6 @@ test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_dra
   const scroller = page.locator('[data-conversation-list] [data-virtuoso-scroller]')
   await expect(row(page, 'sent while the list opens')).toBeInViewport()
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(1)
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('W32_files_go_with_their_message_and_open_without_running', async ({ page, d }) => {

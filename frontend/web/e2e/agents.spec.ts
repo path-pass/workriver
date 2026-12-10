@@ -344,36 +344,39 @@ test('a reply that comes while the output puts itself at its end is drawn there,
   // A view lower than the output, so that its end is below its top.
   await page.setViewportSize({ width: 1280, height: 520 })
   // The output's first page is read before the reply is asked for, and given to the page once
-  // the reply's turn is over (no row comes after it to move the list again); the answer of the
-  // read that brings the reply is held in the page until the list measures its first row, while
-  // it is putting itself at its end.
-  const { measured } = await atFirstMeasured(page, '[data-output-list]', { release: `/api/agents/${lead.id}/output?after=` })
-  let asked!: (last: number) => void
-  const firstAsked = new Promise<number>(ok => (asked = ok))
+  // the reply's turn is over (no row comes after it to move the list again), as a page that is
+  // not the end: so the page reads on from it at once, in the same read. That read is answered by
+  // the rows the test read since, held until the list measures its first row: the reply comes
+  // while the list is putting itself at its end.
+  const on = await atFirstMeasured(page, '[data-output-list]', { answer: `/api/agents/${lead.id}/output?after=` })
+  type Row = { seq: number; kind?: string; body?: { text?: unknown; of?: unknown } }
+  type Rows = { items: Row[]; upto: string; newer?: string }
+  let asked!: (page: Rows) => void
+  const firstAsked = new Promise<Rows>(ok => (asked = ok))
   let giveFirst!: () => void
   const first = new Promise<void>(ok => (giveFirst = ok))
-  await page.route(u => u.pathname === `/api/agents/${lead.id}/output` && !u.searchParams.has('row'), async r => {
-    const u = new URL(r.request().url())
-    if (u.searchParams.has('after') || u.searchParams.has('before')) return r.continue().catch(() => {})
-    const res = await r.fetch()
-    const body = (await res.json()) as { items: { seq: number }[] }
-    asked(body.items[body.items.length - 1]!.seq)
-    await first
-    return r.fulfill({ response: res, json: body }).catch(() => {})
-  })
+  await page.route(
+    u => u.pathname === `/api/agents/${lead.id}/output` && !u.searchParams.has('row') && !u.searchParams.has('after') && !u.searchParams.has('before'),
+    async r => {
+      const res = await r.fetch()
+      const body = (await res.json()) as Rows
+      asked(body)
+      await first
+      return r.fulfill({ response: res, json: { ...body, newer: body.upto } }).catch(() => {})
+    },
+  )
   await openAgents(page, d, i, lead.id)
-  const last = await firstAsked
+  const opened = await firstAsked
+  const last = opened.items[opened.items.length - 1]!.seq
   const posted = await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })
   expect(posted.status).toBe(200)
-  await expect
-    .poll(async () => {
-      const p = await d.api.get<{ items: { seq: number; kind?: string; body?: { text?: unknown } }[] }>(`/api/agents/${lead.id}/output`)
-      return p.items.some(x => x.seq > last && (x.kind === 'message' || x.kind === 'delta') && String(x.body?.text ?? '').includes('hi'))
-    }, { timeout: 30_000 })
-    .toBe(true)
+  const said = (x: Row) => x.seq > last && (x.kind === 'message' || (x.kind === 'delta' && x.body?.of === 'message'))
+  await expect.poll(async () => (await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output`)).items.some(said), { timeout: 30_000 }).toBe(true)
   await until(i, 'teamlead', a => a.state === 'idle')
+  const after = await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output?after=${encodeURIComponent(opened.upto)}`)
+  await on.give(after)
   giveFirst()
-  await measured
+  expect((await on.measured).held).toBe(true)
   const scroller = output(page).locator('[data-virtuoso-scroller]')
   // At the end, with the reply drawn there, last, in view.
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
@@ -383,7 +386,6 @@ test('a reply that comes while the output puts itself at its end is drawn there,
   await expect(hi).toBeInViewport()
   // The output is longer than its view: its end is a place to be put at.
   expect(await scroller.evaluate(e => e.scrollHeight - e.clientHeight)).toBeGreaterThan(100)
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
