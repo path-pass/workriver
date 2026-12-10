@@ -110,12 +110,19 @@ async fn approval(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
 }
 
 /// `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
-/// read on the agent's machine.
+/// read on the agent's machine; a file request's `item` too (R13), null while not recorded.
 async fn request(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = approval_id(&id)?;
     blocking(move || {
-        let (id, row) = views::approval_request(e.parts.b, &called.caller, e.parts.data, e.parts.me, &id)?;
-        Ok(axum::Json(json!({"request": {"approval": id.as_str(), "seq": row.seq, "generation": row.generation, "turn": row.turn, "at": row.at, "body": row.body}})))
+        let p = views::approval_request(e.parts.b, &called.caller, e.parts.data, e.parts.me, &id)?;
+        let row = |r: &workriver_sidecar::file::Row| json!({"seq": r.seq, "generation": r.generation, "turn": r.turn, "at": r.at, "body": r.body});
+        let mut request = row(&p.request);
+        request["approval"] = json!(p.approval.as_str());
+        let mut out = json!({"request": request});
+        if let Some(item) = &p.item {
+            out["item"] = item.as_ref().map_or(Value::Null, row);
+        }
+        Ok(axum::Json(out))
     })
     .await
 }

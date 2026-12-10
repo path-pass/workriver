@@ -4137,9 +4137,11 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
         std::thread::sleep(Duration::from_millis(100));
     };
     let path = format!("/api/approvals/{id}/request");
-    let got = ok(get(s.port, &path, &user))["request"].clone();
+    let whole = ok(get(s.port, &path, &user));
+    let got = whole["request"].clone();
     assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
     assert!(got["body"].is_object() && got["at"].is_string(), "the row's body whole: {got}");
+    assert!(whole.get("item").is_none(), "a command's request has no item part: {whole}");
     // R11: the user's; R10's readers are refused it by its row.
     for (who, token, row) in [("the manager", &fx.manager, "R11"), ("the teamlead that raised it", &fx.teamlead, "R11"), ("another intent's worker", &fx.other_worker, "R10")] {
         let r = get(s.port, &path, token);
@@ -4153,6 +4155,45 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
     set("UPDATE approval SET request = request + 1, generation = generation + 1 WHERE id = ?1");
     assert_eq!(get(s.port, &path, &user).code(), "inputs.request_not_here", "another start");
     assert_eq!(get(s.port, &format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new()), &user).status, 404);
+}
+
+/// A file request's R11 carries the change it asks for: its item's `tool` row, whole, found by
+/// the item the request names (sidecar.md 5.5; page.md 8.3). With no row of that item in the
+/// agent's file, `item` is null (the card says the change is not recorded yet and reads again
+/// at the output's notice). The fake harness asks as the Codex adapter writes a file request.
+/// Red: no item part; another row; a guess when the row is not there.
+#[test]
+fn a_file_request_is_read_with_the_change_it_asks_for() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "please ask_file"})));
+    let until = Instant::now() + Duration::from_secs(60);
+    let id = loop {
+        if let Ok(id) = store(&fx).query_row("SELECT id FROM approval WHERE agent_id = ?1 AND kind = 'file'", [lead], |r| r.get::<_, String>(0)) {
+            break id;
+        }
+        assert!(Instant::now() < until, "the teamlead never asked");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let path = format!("/api/approvals/{id}/request");
+    let got = ok(get(s.port, &path, &user));
+    let (request, item) = (&got["request"], &got["item"]);
+    assert_eq!((request["body"]["kind"].as_str(), request["body"]["item"].as_str()), (Some("file"), Some("call_file")), "{got}");
+    assert_eq!((item["body"]["item"].as_str(), item["body"]["tool"].as_str(), item["generation"].clone()), (Some("call_file"), Some("file"), request["generation"].clone()), "{got}");
+    assert_eq!(item["body"]["diff"].as_str(), Some("--- /dev/null\n+++ b/approved.txt\n@@ -0,0 +1,1 @@\n+approved\n"), "{got}");
+    assert!(item["seq"].as_u64().unwrap() < request["seq"].as_u64().unwrap() && item["at"].is_string(), "{got}");
+    // R11 stays the user's: the readers of the approval are refused the whole of it.
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead that raised it", &fx.teamlead)] {
+        assert_eq!(get(s.port, &path, token).status, 403, "{who}");
+    }
+    // The item's row not (yet) in the file: null, never another row.
+    let file = fx.data.join("agents").join(lead).join(workriver_sidecar::launch::OUTPUT_FILE);
+    let out = rusqlite::Connection::open(&file).unwrap();
+    out.busy_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(out.execute("UPDATE event SET body = json_set(body, '$.item', 'call_other') WHERE kind = 'tool' AND json_extract(body, '$.item') = 'call_file'", []).unwrap(), 1);
+    let got = ok(get(s.port, &path, &user));
+    assert_eq!((got["item"].clone(), got["request"]["body"]["item"].as_str()), (Value::Null, Some("call_file")), "{got}");
+    assert!(got.as_object().unwrap().contains_key("item"), "{got}");
 }
 
 // --- A4: a machine's load (R20) ---

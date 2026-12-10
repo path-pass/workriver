@@ -213,19 +213,38 @@ pub fn approval_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, reque
     Ok(ApprovalParts { request, said: Some(said) })
 }
 
-/// `approvals/{id}/request`: R11 (the user), the request whole, as its agent's file holds it.
-/// `data`, `me`: where this machine keeps its agents' files, and which machine it is.
-pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Path, me: &MachineId, id: &ApprovalId) -> Result<(ApprovalId, workriver_sidecar::file::Row), Error> {
-    let (approval, agent) = b.read(|view| {
+/// `approvals/{id}/request`: R11 (the user), the request whole, as its agent's file holds it;
+/// for a file request (sidecar.md 5.5), the change it asks for, its item's `tool` row, by R13
+/// (page.md 8.3). `item`: absent for another kind or a caller R13 refuses; `Some(None)` when
+/// the file holds no row of the item yet. `data`, `me`: where this machine keeps its agents'
+/// files, and which machine it is.
+pub struct RequestParts {
+    pub approval: ApprovalId,
+    pub request: workriver_sidecar::file::Row,
+    pub item: Option<Option<workriver_sidecar::file::Row>>,
+}
+
+pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Path, me: &MachineId, id: &ApprovalId) -> Result<RequestParts, Error> {
+    let (approval, agent, output) = b.read(|view| {
         let approval = inputs::show_approval(b, view, c, id)?.approval;
         authorize(&c.principal(view)?, Action::ReadApprovalRequest, &Target::none())?;
         let agent = agents::agent(b, view, &approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
-        Ok::<_, Error>((approval, agent))
+        let output = match agents::output::readable(b, view, c, me, &agent.id) {
+            Ok(()) => true,
+            Err(Error::NotAllowed(_)) => false,
+            Err(e) => return Err(e),
+        };
+        Ok::<_, Error>((approval, agent, output))
     })?;
     agents::output::here(&agent, me)?;
-    let row = agents::output::request(data, &agent.id, approval.generation, approval.request)?
+    let request = agents::output::request(data, &agent.id, approval.generation, approval.request)?
         .ok_or_else(|| Error::Missing(Why::new("inputs.request_not_here", format!("the request of approval {id} is not in its agent's output file")).with("approval", id)))?;
-    Ok((approval.id, row))
+    let item = match request.body["item"].as_str() {
+        _ if approval.kind != "file" || !output => None,
+        Some(item) => Some(agents::output::item(data, &agent.id, approval.generation, item)?),
+        None => Some(None),
+    };
+    Ok(RequestParts { approval: approval.id, request, item })
 }
 
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)

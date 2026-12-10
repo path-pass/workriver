@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use serde_json::json;
-use workriver_sidecar::core::Input;
+use workriver_sidecar::core::{Input, Timer};
 use workriver_sidecar::file::{Entry, EntryKind, EntryResult, EntryState, EntryWrite, Item, NotDone, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Read, Reader, Row, Tx, What, Writer};
 use workriver_sidecar::notice::notice_of;
 use workriver_sidecar::protocol::ToDaemon;
@@ -464,6 +464,45 @@ fn a_damaged_tool_row_is_incomplete_never_skipped() {
     assert!(got.ran.is_empty());
     assert_eq!(got.incomplete.len(), 2, "{got:?}");
     assert!(got.incomplete[0].contains(&cut.to_string()) && got.incomplete[1].contains(&wrong.to_string()), "{got:?}");
+}
+
+/// A file request's card reads the change from its item's `tool` row (sidecar.md 5.5; page.md
+/// 8.3): the latest row of that item in that generation, none of another generation, none for
+/// an item with no row; a body that is not JSON is stored and names no item. Red: the first
+/// row of the item; a row of another generation; an insert refused by the index.
+#[test]
+fn an_item_s_latest_tool_row_is_found_in_its_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.sqlite");
+    let tool = |item: &str, phase: &str| json!({"t": "tool", "item": item, "phase": phase, "title": "t"});
+    {
+        let mut r = Rig::on(&path, 1);
+        r.up();
+        r.harness(tool("c1", "started"));
+        r.harness(tool("c2", "started"));
+        r.harness(tool("c1", "completed"));
+        r.step(Input::Timer(Timer::Flush));
+    }
+    {
+        let mut r = Rig::on(&path, 2);
+        r.up();
+        r.harness(tool("c2", "started"));
+        r.step(Input::Timer(Timer::Flush));
+    }
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute("INSERT INTO event (generation, turn, kind, at, body) VALUES (1, 0, 'tool', 't', '{\"item\": \"c1\"')", []).unwrap();
+    drop(c);
+    let reader = Reader::open(&path).unwrap();
+    let found = |g: u32, item: &str| {
+        reader.item(g, item).unwrap().map(|seq| {
+            let row = reader.page(Page::After(seq - 1), 1).unwrap().items.into_iter().next().unwrap().row().cloned().unwrap();
+            (row.generation, row.body["item"].as_str().unwrap().to_owned(), row.body["phase"].as_str().unwrap().to_owned())
+        })
+    };
+    assert_eq!(found(1, "c1"), Some((1, "c1".into(), "completed".into())));
+    assert_eq!(found(1, "c2"), Some((1, "c2".into(), "started".into())));
+    assert_eq!(found(2, "c2"), Some((2, "c2".into(), "started".into())));
+    assert_eq!((found(2, "c1"), found(1, "c9")), (None, None));
 }
 
 /// B3 at the open of a later generation: an earlier generation's `launch` or `prompt` row

@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
     raw TEXT);
 CREATE INDEX IF NOT EXISTS event_turn ON event(turn, seq);
 CREATE INDEX IF NOT EXISTS event_kind ON event(kind, seq);
+CREATE INDEX IF NOT EXISTS event_item ON event(iif(json_valid(body), json_extract(body, '$.item'), NULL), generation, seq) WHERE kind = 'tool';
 CREATE TABLE IF NOT EXISTS entry(id TEXT PRIMARY KEY, kind TEXT NOT NULL, what TEXT,
     order_no INTEGER NOT NULL, no INTEGER NOT NULL, void INTEGER NOT NULL,
     state TEXT NOT NULL, result TEXT, reason TEXT, generation INTEGER, turn INTEGER,
@@ -504,6 +505,10 @@ fn fresh(conn: &Connection, session: &str) -> rusqlite::Result<bool> {
     Ok(created)
 }
 
+/// [`Reader::item`]'s read: its expression is `event_item`'s, so that the index answers it.
+const ITEM_ROW: &str = "SELECT seq FROM event WHERE kind = 'tool' \
+    AND iif(json_valid(body), json_extract(body, '$.item'), NULL) = ?1 AND generation = ?2 ORDER BY seq DESC LIMIT 1";
+
 /// The rows [`guide`] reads, newest first: one arm a kind, each searched on `event_kind` and
 /// merged, never a sort of every row of these kinds.
 const GUIDE_ROWS: &str = "SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'launch' \
@@ -803,6 +808,14 @@ impl Reader {
         Ok(Some(Launched { harness: text("harness").unwrap_or_default(), version: text("version"), session: text("session").unwrap_or_default(), boot: text("boot") }))
     }
 
+    /// The `seq` of the latest `tool` row of `item` in `generation`: one row by `event_item`
+    /// (a file request names its item, whose row holds the change, 5.5; page.md 8.3). None
+    /// when it has none. A body that is not JSON names no item (it is still stored: the index
+    /// asks `json_valid` first).
+    pub fn item(&self, generation: u32, item: &str) -> rusqlite::Result<Option<u64>> {
+        self.conn.query_row(ITEM_ROW, params![item, generation], |r| r.get::<_, i64>(0)).optional().map(|s| s.map(|s| s as u64))
+    }
+
     /// Whether `generation` has a `stopped` row (6.4: with no `launch` row, it ended before it
     /// came up, ran no command, and its marker is all it left).
     pub fn stopped(&self, generation: u32) -> rusqlite::Result<bool> {
@@ -1018,5 +1031,15 @@ mod tests {
         conn.execute_batch(SCHEMA).unwrap();
         let plan: Vec<String> = conn.prepare(&format!("EXPLAIN QUERY PLAN {GUIDE_ROWS}")).unwrap().query_map([], |r| r.get(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
         assert!(plan.iter().any(|p| p.contains("USING INDEX event_kind")) && plan.iter().all(|p| !p.contains("TEMP B-TREE") && !p.starts_with("SCAN")), "{plan:?}");
+    }
+
+    /// An item's `tool` row is one search of `event_item`: no scan, no sort. Red: an
+    /// expression in the read that is not the index's, or an index the schema lacks.
+    #[test]
+    fn an_item_s_row_is_one_search_of_its_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        let plan: Vec<String> = conn.prepare(&format!("EXPLAIN QUERY PLAN {ITEM_ROW}")).unwrap().query_map(params!["c1", 1], |r| r.get(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert!(plan.iter().any(|p| p.contains("SEARCH event USING INDEX event_item")) && plan.iter().all(|p| !p.contains("TEMP B-TREE") && !p.starts_with("SCAN")), "{plan:?}");
     }
 }

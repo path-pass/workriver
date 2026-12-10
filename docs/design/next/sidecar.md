@@ -735,6 +735,8 @@ event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON
       raw TEXT)                      -- the harness's frame as received, or NULL (below)
   index (turn, seq); index (kind, seq)
+  index (item, generation, seq) of the `tool` rows -- item: body's `item`, NULL for a body
+                                     -- that is not JSON; a file request's change (5.5)
 entry(id TEXT PRIMARY KEY,           -- the delivery's id
       kind TEXT NOT NULL,            -- prompt / stop / answer / close
       what TEXT,                     -- JSON: the content as given; NULL once ended
@@ -1292,7 +1294,7 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
 | Codex's request | `kind` | Options offered | The answer written |
 |---|---|---|---|
 | `item/commandExecution/requestApproval` | `command` | The request's `availableDecisions`, as it lists them. The list comes with `experimentalApi` set and without it (M1). 0.174.0, for a command the sandbox sends for approval: `accept`, an exec-policy amendment object, `cancel`, and **neither `decline` nor `acceptForSession`** (M13). Absent or null (not seen on 0.174.0; the schema's word alone): the four of a file; there and not a list: refused (below) | `{decision: <the option's payload, as it came>}` |
-| `item/fileChange/requestApproval` | `file` | `accept`, `acceptForSession`, `decline`, `cancel` (each answered once, M14). The diff is stored once, in the `tool` row of the `fileChange` item the request names (its `item`); nothing of it is added to the `request` row or to `pending_added`. Reading it for the card is the page's (N4: A4, P6) | `{decision: …}` |
+| `item/fileChange/requestApproval` | `file` | `accept`, `acceptForSession`, `decline`, `cancel` (each answered once, M14). The diff is stored once, in the `tool` row of the `fileChange` item the request names (its `item`); nothing of it is added to the `request` row or to `pending_added`. The card reads it with the request (R11, page.md 8.3): the latest `tool` row of that item in the request's start, one row by the file's item index | `{decision: …}` |
 | `item/permissions/requestApproval` | `permissions` | `grant_turn`, `grant_session` (the permissions asked, with that scope), `deny` (M15). It comes only with Codex's `features.request_permissions_tool` set, which workriver does not set: a user's own configuration may | `{permissions: <asked>, scope}`; deny is `{permissions: {}, scope: "turn"}` |
 | Claude's `can_use_tool` (5B.7) | `tool` | `accept`, `decline`, `cancel` (s4) | Claude's own `PermissionResult` (5B.7) |
 
