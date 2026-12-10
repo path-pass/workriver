@@ -2,8 +2,9 @@
 // to its count, read while open. Everything that waits for the agent, in the order its sidecar
 // takes it in; each row its kind, who sent it, its first line (a message's opens it in the
 // conversation) and how long it has waited; no place number (the user, 2026-12-09). Its one
-// action: "take back", on a waiting message the user wrote (W25).
-import { useState } from 'react'
+// action: "take back", on a waiting message the user wrote (W25), as the service says of each
+// row: offered, asked, or come too late. The list scrolls within a bounded height, so the
+// output keeps its room.
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Button } from '@/ui/primitives/button'
 import { useAct } from '../../api/act'
@@ -15,9 +16,8 @@ import { useMinute } from '../../lib/clock'
 import { waitingCount, type NameOf } from '../line'
 import { useAgentsText, useSince } from '../text'
 
-export function Waiting({ agent, open: opened, nameOf, onMessage }: { agent: Agent; open: boolean; nameOf: NameOf; onMessage: (m: string) => void }) {
+export function Waiting({ agent, open, onOpen, nameOf, onMessage }: { agent: Agent; open: boolean; onOpen: (open: boolean) => void; nameOf: NameOf; onMessage: (m: string) => void }) {
   const { t } = useAgentsText()
-  const [open, setOpen] = useState(opened)
   const count = waitingCount(agent)
   const list = useLive(open ? `waiting:${agent.id}` : null, ['deliveries'], () => calls.waiting(agent.id))
   // How long each has waited is counted on the page's one clock, while the list is open.
@@ -25,7 +25,7 @@ export function Waiting({ agent, open: opened, nameOf, onMessage }: { agent: Age
   if (count === 0 && !open) return null
   return (
     <div className="flex-none border-b border-line px-4 py-1.5" data-waiting-list="">
-      <button type="button" className="flex items-center gap-1 text-xs text-ink-2 hover:text-ink" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button type="button" className="flex items-center gap-1 text-xs text-ink-2 hover:text-ink" aria-expanded={open} onClick={() => onOpen(!open)}>
         {open ? <ChevronDown aria-hidden size={12} /> : <ChevronRight aria-hidden size={12} />}
         {t('waiting', { count })}
       </button>
@@ -35,7 +35,7 @@ export function Waiting({ agent, open: opened, nameOf, onMessage }: { agent: Age
         ) : list.data === undefined ? (
           <Placeholder rows={1} />
         ) : (
-          <ul className="mt-1 flex flex-col gap-0.5">
+          <ul className="mt-1 flex max-h-[30vh] flex-col gap-0.5 overflow-y-auto">
             {list.data.map(w => (
               <Row key={`${w.kind}:${w.id}`} w={w} nameOf={nameOf} onMessage={onMessage} />
             ))}
@@ -52,7 +52,7 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
   const who = w.sender === 'human' ? t('wait.you') : w.sender === 'workriver' ? t('wait.workriver') : nameOf(w.sender)
   const text = w.first_line ?? ''
   return (
-    <li className="flex flex-col text-xs" data-wait={w.kind} data-state={w.state}>
+    <li className="flex flex-col text-xs" data-wait={w.kind} data-wait-of={w.id} data-state={w.state}>
       <span className="flex items-baseline gap-2">
         <span className="text-ink-2">{t(`wait.kind.${w.kind}` as never)}</span>
         <span className="font-[600]">{who}</span>
@@ -64,11 +64,15 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
           <span className="min-w-0 truncate">{text}</span>
         )}
         <span className="ml-auto flex-none text-ink-2">{t('wait.for', { time: since(Date.parse(w.created_at)) })}</span>
-        {w.kind === 'message' && w.sender === 'human' && w.state === 'waiting' && (
-          <Button variant="outline" size="xs" disabled={act.busy} onClick={() => void act.run(() => calls.takeBack(w.message!))} data-act="takeBack">
+        {w.take_back === 'offered' ? (
+          <Button variant="outline" size="xs" disabled={act.busy} onClick={() => void act.run(() => calls.takeBack(w.id))} data-act="takeBack">
             {t('acts.takeBack')}
           </Button>
-        )}
+        ) : w.take_back ? (
+          <span className="flex-none text-ink-2" data-take-back={w.take_back}>
+            {t(`wait.takeBack.${w.take_back}`)}
+          </span>
+        ) : null}
       </span>
       {act.error !== null && <RefusalLine error={act.error} />}
     </li>

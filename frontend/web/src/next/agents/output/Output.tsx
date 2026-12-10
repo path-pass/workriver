@@ -21,13 +21,14 @@ import { Waiting } from './Waiting'
 /** How near the top of the list a drawn block reads the next older page. */
 const NEAR = 10
 
-export function Output({ agent, tasks, intentNo, nameOf, waiting, onMessage }: {
+export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onMessage }: {
   agent: Agent
   tasks: Task[]
   intentNo: number
   nameOf: NameOf
-  /** Whether its waiting list opens unfolded ("3 waiting" on its line). */
+  /** Whether its waiting list is open, as the view holds it ("3 waiting" on its line opens it). */
   waiting: boolean
+  onWaiting: (open: boolean) => void
   onMessage: (message: string) => void
 }) {
   const { t } = useAgentsText()
@@ -61,7 +62,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onMessage }: {
           t('out.noTask')
         )}
       </p>
-      <Waiting agent={agent} open={waiting} nameOf={nameOf} onMessage={onMessage} />
+      <Waiting agent={agent} open={waiting} onOpen={onWaiting} nameOf={nameOf} onMessage={onMessage} />
       <Processes agent={agent} />
       {held === undefined ? (
         error === undefined ? (

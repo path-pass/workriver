@@ -101,6 +101,7 @@ const ja: OneForm<typeof en> = {
     workriver: 'workriver',
     kind: { message: 'メッセージ', answer: '回答', stop: '停止', close: '終了' },
     for: '{{time}} 待機中',
+    takeBack: { asked: '取り消しを依頼済み', too_late: '取り消しが間に合いませんでした' },
   },
   proc: {
     title_other: 'プロセス {{count}} 個',

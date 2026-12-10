@@ -104,6 +104,7 @@ const en = {
     workriver: 'workriver',
     kind: { message: 'message', answer: 'answer', stop: 'stop', close: 'close' },
     for: 'waiting {{time}}',
+    takeBack: { asked: 'take-back asked', too_late: 'came too late' },
   },
   proc: {
     title_one: '{{count}} process',

@@ -101,6 +101,7 @@ const zhCN: OneForm<typeof en> = {
     workriver: 'workriver',
     kind: { message: '消息', answer: '回答', stop: '停止', close: '关闭' },
     for: '已等 {{time}}',
+    takeBack: { asked: '已请求撤回', too_late: '撤回晚了一步' },
   },
   proc: {
     title_other: '{{count}} 个进程',

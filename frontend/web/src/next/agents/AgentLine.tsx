@@ -27,9 +27,11 @@ export interface LineProps {
   onPick: () => void
   /** Opens what waits for it (the waiting list, in the output view). */
   onWaiting?: () => void
+  /** Opens a message in the conversation (the one it is held at). */
+  onMessage?: (message: string) => void
 }
 
-export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onPick, onWaiting }: LineProps) {
+export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onPick, onWaiting, onMessage }: LineProps) {
   const { t, lang, when } = useAgentsText()
   const since = useSince()
   const l = line(a, team, nameOf)
@@ -67,7 +69,10 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
       </p>
       {h && (
         <p className="mt-0.5 text-xs text-ink" data-held="">
-          {t('held', { time: since(h.since) })}
+          {/* The message a link (5.3): to it in the conversation, as a waiting row's. */}
+          <button type="button" className="text-left underline decoration-dotted underline-offset-2" onClick={() => onMessage?.(h.message)} data-message-link={h.message}>
+            {t('held', { time: since(h.since) })}
+          </button>
           {h.behind > 0 && (
             <>
               {'; '}

@@ -24,7 +24,7 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
     return { agents, tasks }
   })
   const [open, setOpen] = useState(false)
-  // The agent whose "N waiting" was clicked: its output opens with the waiting list unfolded.
+  // The agent whose waiting list is open: "N waiting" on its line opens it, its own fold folds it (one owner).
   const [waitingOf, setWaitingOf] = useState<string | null>(null)
   const closed = useLive(open ? `agents-closed:${address.intent}` : null, ['agents', 'deliveries'], () => calls.closedAgents(address.project, address.intent))
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
@@ -32,9 +32,10 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
   const all = [...live.data.agents, ...(closed.data ?? [])]
   const nameOf = (id: string) => all.find(a => a.id === id)?.name ?? id.slice(0, 8)
   const pick = (a: Agent) => go({ ...address, view: 'agents', agent: a.id })
+  const toMessage = (m: string) => go({ ...address, right: 'conversation', message: m })
   const lines = (agents: Agent[], tasks: Task[]) =>
     listed(agents).map(a => (
-      <AgentLine key={a.id} agent={a} team={parts.team?.state} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)}
+      <AgentLine key={a.id} agent={a} team={parts.team?.state} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)} onMessage={toMessage}
         onWaiting={() => {
           setWaitingOf(a.id)
           pick(a)
@@ -64,7 +65,7 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
         {address.agent === undefined ? (
           <p className="px-6 py-8 text-sm text-ink-2">{t('pick')}</p>
         ) : (
-          <Picked key={address.agent} id={address.agent} listed={all} tasks={live.data.tasks} intentNo={parts.intent.no} nameOf={nameOf} waiting={waitingOf === address.agent} onMessage={m => go({ ...address, right: 'conversation', message: m })} />
+          <Picked key={address.agent} id={address.agent} listed={all} tasks={live.data.tasks} intentNo={parts.intent.no} nameOf={nameOf} waiting={waitingOf === address.agent} onWaiting={o => setWaitingOf(o ? address.agent! : null)} onMessage={toMessage} />
         )}
       </section>
     </div>
@@ -88,5 +89,5 @@ export function Picked({ id, listed, ...rest }: { id: string; listed: Agent[] } 
   })
   if (refused && isNotHere(one.error)) return <NotHere />
   if (agent === undefined) return one.error !== undefined ? <FailedRead error={one.error} retry={one.retry} /> : <Placeholder />
-  return <Output key={String(rest.waiting)} agent={agent} {...rest} />
+  return <Output agent={agent} {...rest} />
 }

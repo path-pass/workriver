@@ -188,6 +188,8 @@ export interface WaitingItem {
   turn: number | null
   created_at: string
   begun_at: string | null
+  /** "Take back" on the user's own message, by the rule of its state (page.md 7.1): none for anything else. */
+  take_back: 'offered' | 'asked' | 'too_late' | null
 }
 
 /** A process as a list gives it, whole: a sweep takes it back as it came (inputs.md 2.4). */

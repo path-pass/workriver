@@ -3892,6 +3892,12 @@ fn what_waits_for_an_agent_is_listed_in_its_sidecars_order_for_the_user_alone() 
         "{list}"
     );
     assert!(list.as_array().unwrap().iter().all(|r| r["state"] == json!("waiting") && r["created_at"].is_string() && r["message"] == r["id"] && r.get("place").is_none()), "{list}");
+    // "Take back" by the rule of a message's state (said's): the user's own waiting message
+    // offers it, and says "asked" once asked; another's has none.
+    let take_back = |list: &Value| list.as_array().unwrap().iter().map(|r| r["take_back"].clone()).collect::<Vec<_>>();
+    assert_eq!(take_back(&list), vec![json!("offered"), Value::Null, Value::Null], "{list}");
+    ok(post(s.port, &format!("/api/messages/{mine}/take-back"), &user, &json!({})));
+    assert_eq!(take_back(&ok(get(s.port, &path, &user))["items"]), vec![json!("asked"), Value::Null, Value::Null]);
     let a = ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"].clone();
     assert_eq!(a["waits"], json!({"held": null, "waiting": 3}), "{a}");
     // R24 widened is the user's: the list refused, the part absent, for every agent.

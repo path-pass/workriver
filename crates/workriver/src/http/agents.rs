@@ -130,6 +130,7 @@ async fn waiting(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<
                     "id": d.thing.as_str(), "kind": d.kind.code(), "sender": w.sender, "state": d.state.code(),
                     "message": w.message.as_ref().map(|m| m.as_str()), "first_line": w.first_line,
                     "generation": d.generation, "turn": d.turn, "created_at": w.row.created_at, "begun_at": w.row.begun_at,
+                    "take_back": w.take_back.map(|t| wire::word(&t)),
                 })
             })
             .collect();
