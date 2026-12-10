@@ -1167,8 +1167,17 @@ still answerable.
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
   allow this host from now on, deny this host from now on, grant for this turn, grant for
   this session, deny; sidecar.md 5.5: an id says what its payload does); an
-  `other:<n>` with the harness's own label. An amendment's payload under the options, by
-  its option's words, as it came (R11's `request` row: the wire's options carry no payload).
+  `other:<n>` with the harness's own label. **An option that accepts is enabled only when
+  everything that decides what accepting does is on the card, whole; one that refuses or
+  cancels (decline, cancel, deny) always is** (the manager, 2026-12-11, from the code review
+  of P6). Whole is: the terms of each option whose effect is its own payload (an
+  amendment, a grant's permission set and scope, an `other:<n>`), drawn under the options
+  by its option's words as it came (R11's `request` row: the wire's options carry no
+  payload), such an option drawn only with them; a file's change drawn whole (not while it
+  is read, failed, not recorded, without a diff, or folded past the drawing bound); a
+  Claude tool's name and its whole input (what its allow sends; R11's frame), drawn open.
+  A command's line and where it runs, a question and a denial are the card's own fields.
+  While it is not whole, the card says that accepting waits for it.
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is
   listed**, oldest first, each with its state line. While an answer of the user's waits or
   is in progress the buttons are hidden, so a second is not sent by a double click. The

@@ -3,11 +3,14 @@
 // pending, one line once it is settled (inputs.md 2.3: the card is open or closed by its
 // request's own state). Every answer written is listed with its state line; while one of them
 // waits or is in progress the controls are hidden. The write names the request the card shows.
+// An option that accepts waits until the card shows what accepting does, whole (shownWhole);
+// one that refuses or cancels never waits.
 import { useRef, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { Diff } from '../../agents/output/Diff'
+import { LARGE } from '../../agents/output/text'
 import { useAct } from '../../api/act'
 import { notRead } from '../../api/client'
 import * as calls from '../../api/calls'
@@ -68,23 +71,60 @@ function Settled({ a }: { a: Approval }) {
 
 const OPEN: ApprovalAnswer['delivery']['state'][] = ['waiting', 'begun']
 
+/** An option whose effect is its own payload (an amendment, a grant, a decision workriver has no word for): drawn with it (R11). */
+const withTerms = (o: Option) => o.id.startsWith('amend_') || o.id.startsWith('grant_') || o.id.startsWith('other:')
+/** The options that refuse or cancel. */
+const REFUSING: Option['id'][] = ['decline', 'cancel', 'deny']
+
+/** A Claude tool's use as its frame names it (R11's request row): the tool and its whole input; null when the frame does not. */
+function toolOf(r: RequestWhole): { name: string; input: unknown } | null {
+  const asked = (r.request.body.native as { request?: { tool_name?: unknown; input?: unknown } } | undefined)?.request
+  return typeof asked?.tool_name === 'string' && asked.input !== null && typeof asked.input === 'object' ? { name: asked.tool_name, input: asked.input } : null
+}
+
+/**
+ * Whether everything that decides what accepting does is on the card, whole (page.md 8.3): the
+ * terms of each option that has them; a file's change, drawn whole (a diff over the drawing bound
+ * is folded); a Claude tool's name and whole input, which its allow sends. A command's line and
+ * where it runs, a question and a denial are the card's own fields, always whole. Only then is an
+ * option that accepts enabled; one that refuses or cancels always is.
+ */
+function shownWhole(a: Approval, read: LiveRead<RequestWhole>): boolean {
+  const r = read.data
+  if (a.options?.some(withTerms) && r === undefined) return false
+  switch (a.kind) {
+    case 'file': {
+      const diff = r?.item?.body.diff
+      return typeof diff === 'string' && diff.length <= LARGE
+    }
+    case 'tool':
+      return r !== undefined && toolOf(r) !== null
+    case 'command':
+    case 'permissions':
+    case 'question':
+    case 'denied':
+      return true
+  }
+}
+
 function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) {
   const { t, when } = useChatText()
-  const [whole, setWhole] = useState(false)
+  const [open, setOpen] = useState(false)
   const kind: ApprovalKind = a.kind
   // R11 is read once for the card: a file's change, an amendment's payload, and the whole
   // request when asked for (14.3: never polled). Read again on an output notice only while a
   // file's change is not recorded yet (8.3), which that notice may bring; once it is, the
   // request and its change are what they are, and a notice reads nothing.
-  const amends = a.options?.some(o => o.id.startsWith('amend_')) === true
+  const terms = a.options?.some(withTerms) === true
   const recorded = useRef<RequestWhole | null>(null)
-  const request = useLive(kind === 'file' || amends || whole ? `request:${a.id}` : null, kind === 'file' ? ['output'] : [], async () => {
+  const request = useLive(kind === 'file' || kind === 'tool' || terms || open ? `request:${a.id}` : null, kind === 'file' ? ['output'] : [], async () => {
     if (recorded.current?.request.approval === a.id) return recorded.current
     const r = await calls.approvalRequest(a.id)
     if (kind === 'file' && r.item !== null) recorded.current = r
     return r
   })
   const answering = a.answers.some(x => OPEN.includes(x.delivery.state))
+  const whole = shownWhole(a, request)
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-ask={kind}>
@@ -97,13 +137,14 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
       <Body a={a} kind={kind} request={request} />
       {a.why !== null && kind !== 'denied' && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('ask.why', { why: visible(a.why) })}</p>}
       {kind === 'question' && <p className="text-xs text-ink-2">{t('ask.stored')}</p>}
-      <button type="button" className="self-start text-xs text-ink-2 underline underline-offset-2" aria-expanded={whole} onClick={() => setWhole(!whole)}>
+      <button type="button" className="self-start text-xs text-ink-2 underline underline-offset-2" aria-expanded={open} onClick={() => setOpen(!open)}>
         {t('ask.whole')}
       </button>
-      {whole && <Whole read={request} />}
+      {open && <Whole read={request} />}
       {a.answers.length > 0 && <Answers m={m} a={a} />}
-      {!answering && <Controls a={a} w={w} />}
-      {!answering && amends && <Amendments a={a} read={request} />}
+      {!answering && <Controls a={a} w={w} whole={whole} />}
+      {!answering && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
+      {!answering && terms && <Terms a={a} read={request} />}
     </>
   )
 }
@@ -112,11 +153,18 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind; request: 
   const { t } = useChatText()
   switch (kind) {
     case 'command':
+      return (
+        <>
+          <Code text={a.summary} />
+          <Where a={a} />
+        </>
+      )
     case 'tool':
       return (
         <>
           <Code text={a.summary} />
           <Where a={a} />
+          <Tool read={request} />
         </>
       )
     case 'file':
@@ -182,15 +230,30 @@ function Whole({ read }: { read: LiveRead<RequestWhole> }) {
   return <Code text={JSON.stringify(read.data.request.body, null, 2)} />
 }
 
-/** An amendment's payload, as the harness offered it (R11's request row), under the options. */
-function Amendments({ a, read }: { a: Approval; read: LiveRead<RequestWhole> }) {
+/** A Claude tool's name and its whole input (R11), open: what its allow sends. */
+function Tool({ read }: { read: LiveRead<RequestWhole> }) {
+  const { t } = useChatText()
+  if (read.error !== undefined && read.data === undefined) return isNotHere(read.error) ? <p className="text-xs text-ink-2">{t('ask.notArrived')}</p> : <FailedRead error={read.error} retry={read.retry} />
+  if (read.data === undefined) return <Placeholder rows={2} />
+  const tool = toolOf(read.data)
+  if (tool === null) return null
+  return (
+    <div className="flex flex-col gap-1 text-xs" data-tool="">
+      <p className="text-ink-2">{t('ask.toolInput', { tool: visible(tool.name) })}</p>
+      <Code text={JSON.stringify(tool.input, null, 2)} />
+    </div>
+  )
+}
+
+/** The terms of each option that has them, as the harness offered them (R11's request row), under the options. */
+function Terms({ a, read }: { a: Approval; read: LiveRead<RequestWhole> }) {
   const words = useOptionWords()
   if (read.data === undefined) return null
   const offered = read.data.request.body.options as { id: string; payload: unknown }[]
   return (
-    <dl className="flex flex-col gap-1 text-xs" data-amendments="">
+    <dl className="flex flex-col gap-1 text-xs" data-terms="">
       {a.options!
-        .filter(o => o.id.startsWith('amend_'))
+        .filter(withTerms)
         .map(o => (
           <div key={o.id}>
             <dt className="text-ink-2">{words(o)}</dt>
@@ -218,8 +281,12 @@ function Answers({ m, a }: { m: Carded; a: Approval }) {
   )
 }
 
-/** The options the harness offered, in its order, or the question's form. */
-function Controls({ a, w }: { a: Approval; w: Written<Approval> }) {
+/**
+ * The options the harness offered, in its order, or the question's form. One that accepts is
+ * enabled only when the card is whole (shownWhole); one with terms is drawn with them, so not
+ * before; one that refuses or cancels is always there.
+ */
+function Controls({ a, w, whole }: { a: Approval; w: Written<Approval>; whole: boolean }) {
   const act = useAct()
   const words = useOptionWords()
   const off = act.busy || w.wrote
@@ -232,8 +299,8 @@ function Controls({ a, w }: { a: Approval; w: Written<Approval> }) {
   else
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
-        {a.options!.map((o, k) => (
-          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off} className={cn(o.id.startsWith('other:') && 'font-mono')} onClick={() => send({ option: o.id })}>
+        {a.options!.filter(o => whole || !withTerms(o)).map((o, k) => (
+          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(o.id.startsWith('other:') && 'font-mono')} onClick={() => send({ option: o.id })}>
             {words(o)}
           </Button>
         ))}

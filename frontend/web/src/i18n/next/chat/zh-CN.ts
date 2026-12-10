@@ -114,6 +114,8 @@ const zhCN: OneForm<typeof en> = {
     stored: '你的回答会保存在 workriver 里。',
     cwd: '运行目录：',
     whole: '查看完整请求',
+    notWhole: '要接受，需等这里完整显示它会做什么。',
+    toolInput: '{{tool}}，输入如下：',
     notArrived: '尚未到达',
     notRecorded: '这个改动还没有记录下来。',
     noDiff: '这个改动没有可显示的 diff。',

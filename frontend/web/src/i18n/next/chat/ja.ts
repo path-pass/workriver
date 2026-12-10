@@ -114,6 +114,8 @@ const ja: OneForm<typeof en> = {
     stored: 'あなたの回答は workriver に保存されます。',
     cwd: '実行ディレクトリ：',
     whole: 'リクエスト全体を見る',
+    notWhole: '何をするかがここにすべて表示されるまで、承認はできません。',
+    toolInput: '{{tool}}、入力は次のとおり：',
     notArrived: 'まだ届いていません',
     notRecorded: 'この変更はまだ記録されていません。',
     noDiff: 'この変更には表示できる diff がありません。',

@@ -11,6 +11,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live, READ_EVERY_MS } from '../../api/live'
 import type { Approval, Message, RequestWhole } from '../../api/types'
 import { LiveContext } from '../../api/useLive'
+import { LARGE } from '../../agents/output/text'
 import { MessageRow, RowContext } from '../Message'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
@@ -78,6 +79,82 @@ const text = () => card().textContent!.replace(/\s+/g, ' ')
 const buttons = () => [...card().querySelectorAll('[data-options] button')].map(b => b.textContent)
 const button = (label: string) => [...card().querySelectorAll('button')].find(b => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
+
+/** A read that answers when told. */
+const later = () => {
+  let give!: (v: unknown) => void
+  const p = new Promise(r => (give = r))
+  return { p, give }
+}
+const enabled = (label: string) => button(label) !== undefined && !button(label)!.disabled
+
+describe('an accepting option waits for what accepting does, on the card whole; refusing never waits (8.3)', () => {
+  it("a file's change not recorded, still read, failed, with no diff, or too long to draw whole: accept off, decline and cancel on (P1-1)", async () => {
+    const whole = f.asks.file.request
+    const body = whole.item!.body
+    const cases: [string, () => unknown][] = [
+      ['not recorded', () => ({ ...whole, item: null })],
+      ['reading', () => new Promise(() => {})],
+      ['failed', () => Promise.reject(new Error('the read failed'))],
+      ['no diff', () => ({ ...whole, item: { ...whole.item!, body: { ...body, diff: undefined } } })],
+      ['too long', () => ({ ...whole, item: { ...whole.item!, body: { ...body, diff: `--- /dev/null\n+++ b/big.txt\n@@ -0,0 +1,1 @@\n+${'x'.repeat(LARGE)}\n` } } })],
+    ]
+    for (const [name, read] of cases) {
+      svc.request = read
+      await draw(cardOf('file'))
+      await act(async () => {})
+      expect([enabled('accept'), enabled('accept for this session'), enabled('decline'), enabled('cancel')], name).toEqual([false, false, true, true])
+      await act(async () => root.render(<></>))
+    }
+    svc.request = () => whole
+    await draw(cardOf('file'))
+    await vi.waitFor(() => expect(enabled('accept')).toBe(true))
+  })
+
+  it("an amendment's button comes with its terms, never before them; accept waits for them too (P1-2)", async () => {
+    const r = later()
+    svc.request = () => r.p
+    await draw(cardOf('command'))
+    expect(buttons()).toEqual(['accept', 'cancel'])
+    expect([enabled('accept'), enabled('cancel')]).toEqual([false, true])
+    await act(async () => r.give(f.asks.command.request))
+    await vi.waitFor(() => expect(buttons()).toEqual(['accept', 'amend the exec policy', 'cancel']))
+    expect(card().querySelector('[data-terms]')!.textContent).toContain('execpolicy_amendment')
+    expect([enabled('accept'), enabled('amend the exec policy')]).toEqual([true, true])
+  })
+
+  it('a grant of permissions comes with the permission set and scope it grants, never before them (P1-3)', async () => {
+    const r = later()
+    svc.request = () => r.p
+    await draw(cardOf('permissions'))
+    expect(buttons()).toEqual(['deny'])
+    expect(enabled('deny')).toBe(true)
+    await act(async () => r.give(f.asks.permissions.request))
+    await vi.waitFor(() => expect(buttons()).toEqual(['grant for this turn', 'grant for this session', 'deny']))
+    const terms = [...card().querySelectorAll('[data-terms] pre')].map(e => JSON.parse(e.textContent!))
+    expect(terms).toEqual([
+      { permissions: { file_system: { read: ['/work'] } }, scope: 'turn' },
+      { permissions: { file_system: { read: ['/work'] } }, scope: 'session' },
+    ])
+    expect(enabled('grant for this turn')).toBe(true)
+  })
+
+  it("a Claude tool's allow waits for its tool's name and its whole input, drawn open; two edits of one file differ on the card (P1-4)", async () => {
+    const r = later()
+    svc.request = () => r.p
+    const ask = f.asks.tool
+    const edit = { ...approvalOf(cardOf('tool')), summary: 'notes.txt' }
+    await draw(withApproval(cardOf('tool'), edit))
+    expect([enabled('accept'), enabled('decline'), enabled('cancel')]).toEqual([false, true, true])
+    const native = ask.request.request.body.native as { request: Record<string, unknown> }
+    const input = { file_path: 'notes.txt', old_string: 'keep', new_string: 'rm -rf ~/x' }
+    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...ask.request.request.body, native: { ...native, request: { ...native.request, tool_name: 'Edit', input } } } } }))
+    await vi.waitFor(() => expect(card().querySelector('[data-tool]')).not.toBeNull())
+    expect(card().querySelector('[data-tool]')!.textContent).toContain('Edit')
+    expect(JSON.parse(card().querySelector('[data-tool] pre')!.textContent!)).toEqual(input)
+    expect(enabled('accept')).toBe(true)
+  })
+})
 
 describe('an approval (8.3)', () => {
   it("Codex's file change: what it is, its diff from its item's row (R11), the options offered in their order; one answers it", async () => {
@@ -174,9 +251,10 @@ describe('an approval (8.3)', () => {
     expect(card().querySelector('pre')!.textContent).toBe('/bin/echo m13')
     expect(card().querySelector('[data-cwd]')!.textContent).toBe('in /work')
     expect(text()).toContain('Why: needs the network')
+    // The amendment comes with its terms (R11).
+    await vi.waitFor(() => expect(card().querySelector('[data-terms]')).not.toBeNull())
     expect(buttons()).toEqual(['accept', 'amend the exec policy', 'cancel'])
-    await vi.waitFor(() => expect(card().querySelector('[data-amendments]')).not.toBeNull())
-    const amendment = card().querySelector('[data-amendments] div')!
+    const amendment = card().querySelector('[data-terms] div')!
     expect(amendment.querySelector('dt')!.textContent).toBe('amend the exec policy')
     expect(JSON.parse(amendment.querySelector('pre')!.textContent!)).toEqual({ acceptWithExecpolicyAmendment: { execpolicy_amendment: ['/bin/echo', 'm13'] } })
     await press('amend the exec policy')
@@ -190,8 +268,9 @@ describe('an approval (8.3)', () => {
     expect(text()).toContain('asks for permissions')
     expect(text()).toContain('Read the directory')
     expect(card().querySelector('[data-cwd]')!.textContent).toBe('in /work')
-    expect(buttons()).toEqual(['grant for this turn', 'grant for this session', 'deny'])
-    expect(svc.requests).toEqual([])
+    // Its grants come with what they grant (R11).
+    await vi.waitFor(() => expect(buttons()).toEqual(['grant for this turn', 'grant for this session', 'deny']))
+    expect(svc.requests).toEqual([approvalOf(cardOf('permissions')).id])
     await draw(cardOf('tool'))
     expect(text()).toContain('asks to use a tool')
     expect(card().querySelector('pre')!.textContent).toBe('echo ask-me > a1.txt')

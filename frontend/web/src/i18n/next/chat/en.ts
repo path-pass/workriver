@@ -119,6 +119,8 @@ const en = {
     stored: 'Your answer is stored in workriver.',
     cwd: 'in',
     whole: 'show the whole request',
+    notWhole: 'Accepting waits until what it does is shown here whole.',
+    toolInput: '{{tool}}, with this input:',
     notArrived: 'not arrived yet',
     notRecorded: 'The change is not recorded yet.',
     noDiff: 'The change has no diff to show.',
