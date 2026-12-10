@@ -116,7 +116,6 @@ const en = {
     endAsk_other: 'End these {{count}} processes? They are signalled to end; what they were doing is lost.',
     endSubmit: 'End them',
     incomplete: 'This list is not complete: some of what was looked at could not be read.',
-    byHand: 'workriver cannot end this one: end it by hand (pid {{pid}})',
     listed: { generation: 'its run', leftover: 'left from a run before', harness_left: 'left by its harness' },
     word: { in_progress: 'in progress', ended: 'ended', alive: 'still running', unverifiable: 'could not be checked: not signalled' },
   },

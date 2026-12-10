@@ -110,7 +110,6 @@ const zhCN: OneForm<typeof en> = {
     endAsk_other: '结束这 {{count}} 个进程？会给它们发结束信号，它们正在做的事会丢失。',
     endSubmit: '结束',
     incomplete: '这个列表不完整：查看的内容有一部分读不出来。',
-    byHand: 'workriver 结束不了这个：请手动结束（pid {{pid}}）',
     listed: { generation: '本次运行', leftover: '之前运行留下的', harness_left: 'harness 留下的' },
     word: { in_progress: '进行中', ended: '已结束', alive: '仍在运行', unverifiable: '无法核对：未发信号' },
   },

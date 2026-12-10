@@ -110,7 +110,6 @@ const ja: OneForm<typeof en> = {
     endAsk_other: 'この {{count}} 個のプロセスを終了しますか？終了の信号を送ります。実行中の作業は失われます。',
     endSubmit: '終了する',
     incomplete: 'この一覧は完全ではありません：調べたものの一部が読めませんでした。',
-    byHand: 'workriver はこれを終了できません：手動で終了してください（pid {{pid}}）',
     listed: { generation: '今回の実行', leftover: '前の実行の残り', harness_left: 'harness の残り' },
     word: { in_progress: '進行中', ended: '終了済み', alive: 'まだ実行中', unverifiable: '確認できません：信号は送っていません' },
   },

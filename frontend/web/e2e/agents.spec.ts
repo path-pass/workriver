@@ -329,35 +329,38 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
-test('processes: read when the output opens and by "read again"; one with no marker is ended by hand; the rest asked once and swept, each with its word', async ({ page, d }) => {
+test('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d }) => {
   const i = await intentOf(d, 14)
   const lead = (await i.live()).find(a => a.role === 'teamlead')!
-  const listed = (await d.api.get<{ items: { pid: number; found: unknown }[] }>(`/api/agents/${lead.id}/processes`)).items
-  expect(listed.length).toBeGreaterThan(0)
-  // One more the read found with no readable marker (the tool shell on macOS, 5.3).
-  const reads: string[] = []
-  await page.route(u => u.pathname === `/api/agents/${lead.id}/processes`, async r => {
-    reads.push(r.request().url())
-    await rewrite(r, body => body.items.push({ ...body.items[0], pid: 4_000_000, found: 'record', command: 'sh' }))
-  })
+  // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
+  type Listed = { pid: number; start: number }
+  const answer = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/agents/${lead.id}/processes`)
+  const json = async (r: Promise<import('@playwright/test').Response>) => {
+    const got = await r
+    expect(got.status()).toBe(200)
+    return ((await got.json()) as { items: Listed[] }).items
+  }
+  const opened = answer()
   await openAgents(page, d, i, lead.id)
+  const first = await json(opened)
+  expect(first.length).toBeGreaterThan(0)
   const procs = page.locator('[data-processes]')
-  await expect(procs.locator('li')).toHaveCount(listed.length + 1)
-  await expect(procs.locator('li[data-pid="4000000"]')).toContainText('workriver cannot end this one: end it by hand (pid 4000000)')
-  expect(reads).toHaveLength(1)
+  await expect(procs.locator('li')).toHaveCount(first.length)
+  const read = answer()
   await procs.locator('[data-read-again]').click()
-  await expect.poll(() => reads.length).toBe(2)
+  const shown = await json(read)
+  await expect(procs.locator('li')).toHaveCount(shown.length)
+  for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"]`)).toHaveCount(1)
+  await expect(procs.locator('[data-act="sweep"]')).toHaveText(shown.length === 1 ? 'End this one' : `End these ${shown.length}`)
   await procs.locator('[data-act="sweep"]').click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.locator('li')).toHaveCount(listed.length)
+  await expect(dialog.locator('li')).toHaveCount(shown.length)
   const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/sweep'))
   await dialog.getByRole('button', { name: 'End them' }).click()
-  const body = (await sent).postDataJSON() as { processes: { pid: number }[] }
-  expect(body.processes.map(p => p.pid).sort()).toEqual(listed.map(p => p.pid).sort())
+  const body = (await sent).postDataJSON() as { processes: Listed[] }
+  expect(body.processes.map(p => [p.pid, p.start])).toEqual(shown.map(p => [p.pid, p.start]))
   await expect(dialog).toHaveCount(0)
-  for (const p of listed) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/, { timeout: 30_000 })
-  await expect(procs.locator('li[data-pid="4000000"] [data-said]')).toHaveCount(0)
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/, { timeout: 30_000 })
 })
 
 test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where its processes are", async ({ page, d }) => {

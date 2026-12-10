@@ -601,14 +601,15 @@ the message's own place are how it shows.
   processes"), and its previous run's leftovers under any row ("end these processes", in
   the output view where the live list is read). The machine's leftovers (6.2) follow the
   same rule. The button lists the processes the read found (pid, started, command, how
-  tied) and asks once; it is a sweep of those that carry a marker. After it on rows 1 to
+  tied) and asks once; it is a sweep of the list it was opened on. After it on rows 1 to
   3, the agent is `closed` and stays so; row 6 applies. **As built (P5)**: the button on the
   line, and the leftovers' sentence, open the agent's output, where the list is read and
   "end these N" asks once with it; each process then says its word from the sweep's receipt.
-- **Processes without a readable marker** (sidecar.md 6.1 step 7: after decision 93 the
-  ordinary case on macOS, the tool shell): listed with "workriver cannot end this one: end
-  it by hand (pid 48230)", and not part of any sweep. The button counts only those it can
-  name ("end these 2"); when none carries a marker there is no button, only the sentence.
+- **Every process listed can be ended**: the read lists only what workriver can name, by
+  its marker or by the record its maker wrote (`found: record`, the harness a sidecar that
+  is gone left: rows 2 and 9), and the service ends both alike (sidecar.md 6.4); the page
+  does not decide again which it can end. A process without a readable marker and no record
+  (sidecar.md 6.1 step 7) is not listed. The button counts them all ("end these 2").
 - **A stop's and a close's state**: they are deliveries (decision 106). The line shows the
   user's own stop or close that has not ended, and the last that ended, each with its
   words (section 9; read with the agent, section 14.1). No "take back" for them (decision
