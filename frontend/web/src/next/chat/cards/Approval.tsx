@@ -79,7 +79,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
   const amends = a.options?.some(o => o.id.startsWith('amend_')) === true
   const recorded = useRef<RequestWhole | null>(null)
   const request = useLive(kind === 'file' || amends || whole ? `request:${a.id}` : null, kind === 'file' ? ['output'] : [], async () => {
-    if (recorded.current !== null) return recorded.current
+    if (recorded.current?.request.approval === a.id) return recorded.current
     const r = await calls.approvalRequest(a.id)
     if (kind === 'file' && r.item !== null) recorded.current = r
     return r

