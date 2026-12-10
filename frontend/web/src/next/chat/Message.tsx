@@ -1,7 +1,8 @@
 // A message in a conversation (page.md 7.1): the author's mark and name (an agent: its name and
 // role; the user: "you"; the system: no mark, a quieter line), its time, its recipient as a
-// chip, its text as Markdown with its references drawn as chips (refs.tsx), its state line
-// (section 9), and on a channel's message "reply in thread" with the reply count. A long
+// chip, its text as Markdown with its references drawn as chips (refs.tsx), its files
+// (attachments/), its state line (section 9), and on a channel's message "reply in thread"
+// with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. System messages are one
 // quiet line until their cards (section 8, P6).
 import { createContext, lazy, Suspense, useContext, useState } from 'react'
@@ -9,6 +10,7 @@ import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
+import { Files } from '../attachments/Files'
 import type { Agent, Message, Names } from '../api/types'
 import { FailedRead } from '../app/frames'
 import { PICKED } from '../app/roles'
@@ -31,6 +33,7 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
     <div className={cn('px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind}>
       <Head m={m} />
       <Body m={m} />
+      <Files list={m.attachments} />
       <StateLine m={m} />
       {openThread && m.place.root === null && <Reply m={m} open={openThread} />}
     </div>
