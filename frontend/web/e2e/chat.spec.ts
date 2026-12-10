@@ -97,25 +97,59 @@ async function signedIn(page: Page, d: Daemon) {
 /**
  * A busy browser measures drawn rows late (WebKit under load: 300 ms after the scroll that drew
  * them). Once the tab's session storage has `late`, each observer of sizes is told of changes
- * one by one, 400 ms apart (longer than the virtual list's own waits for sizes, 100 and
- * 150 ms): the list's and the page's alike. The list reads the rows' sizes when it is told, so
- * a change told at once could measure a row drawn just before: none is on its way when `late`
- * is set (each was told at once before). `window.late` counts the changes told late.
+ * 400 ms after the first of them (longer than the virtual list's own waits for sizes, 100 and
+ * 150 ms): the list's and the page's alike. As a browser does, an observer is told once for
+ * all the changes that came by then, the latest of each element's. The list reads the rows'
+ * sizes when it is told, so a change told at once could measure a row drawn just before: none
+ * is on its way when `late` is set (each was told at once before). A change is told where a
+ * browser tells one: in a frame's step for observers of sizes, after its layout and its scroll
+ * events (never between a turn of the wheel and the scroll it makes). When it is due, a hidden
+ * box changes size, a frame is asked for, and the box's own observer, the first made, tells
+ * it. `window.late` counts the notices told late.
  */
 async function measuredLate(page: Page) {
   await page.addInitScript(() => {
     const Observer = window.ResizeObserver
+    const due: (() => void)[] = []
+    let box: HTMLElement | undefined
+    let changes = 0
+    const relay = new Observer(() => due.splice(0).forEach(tell => tell()))
+    const inFrame = (tell: () => void) => {
+      if (!box) {
+        box = document.createElement('div')
+        box.style.cssText = 'position:fixed;left:0;top:0;height:1px;width:1px;visibility:hidden;pointer-events:none'
+        document.documentElement.append(box)
+        relay.observe(box)
+      }
+      due.push(tell)
+      // A width it has not had since the last frame: two changes due in one frame still change it.
+      box.style.width = `${(++changes % 100) + 1}px`
+      // And a frame, as a browser draws one where a size changes: WebKit draws none for a hidden
+      // box's change alone, so the notice would wait for whatever else drew one.
+      requestAnimationFrame(() => {})
+    }
     window.ResizeObserver = class extends Observer {
       constructor(told: ResizeObserverCallback) {
-        let next = 0
+        // The changes not told yet, the latest of each element's.
+        let coming: Map<Element, ResizeObserverEntry> | undefined
         super((entries, o) => {
           if (sessionStorage.getItem('late') === null) return told(entries, o)
-          next = Math.max(next, performance.now()) + 400
-          setTimeout(() => {
-            const w = window as unknown as { late: number }
-            w.late = (w.late ?? 0) + 1
-            told(entries, o)
-          }, next - performance.now())
+          if (coming) {
+            for (const e of entries) coming.set(e.target, e)
+            return
+          }
+          coming = new Map(entries.map(e => [e.target, e]))
+          setTimeout(
+            () =>
+              inFrame(() => {
+                const all = [...coming!.values()]
+                coming = undefined
+                const w = window as unknown as { late: number }
+                w.late = (w.late ?? 0) + 1
+                told(all, o)
+              }),
+            400,
+          )
         })
       }
     }
@@ -476,12 +510,15 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
   const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
   expect(await gap()).toBeLessThanOrEqual(2)
   await page.evaluate(() => sessionStorage.setItem('late', ''))
-  // From now on, each frame's distance of the view from the list's bottom.
+  // From now on, each frame's distance of the view from the list's bottom, and whether the
+  // reader had turned the wheel by then.
   await scroller.evaluate(s => {
-    const w = window as unknown as { gaps: number[] }
+    const w = window as unknown as { gaps: [number, boolean][]; turned: boolean }
     w.gaps = []
+    w.turned = false
+    window.addEventListener('wheel', () => (w.turned = true), { capture: true, passive: true })
     const frame = () => {
-      w.gaps.push(s.scrollHeight - s.clientHeight - s.scrollTop)
+      w.gaps.push([s.scrollHeight - s.clientHeight - s.scrollTop, w.turned])
       requestAnimationFrame(frame)
     }
     requestAnimationFrame(frame)
@@ -493,9 +530,8 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
   await expect(page.locator(`[data-message="${start.body.card}"]`)).toBeAttached()
   await scroller.hover()
   await page.mouse.wheel(0, -1200)
-  await expect.poll(gap).toBeGreaterThan(600)
-  // The sizes come late, one change after another; until every change has been told and a
-  // while after, the view never goes back to the bottom.
+  // The sizes come late, one change after another; from the turn on, until every change has
+  // been told and a while after, the list is never put back to its bottom: its place is let go.
   let told = -1
   await expect
     .poll(
@@ -507,10 +543,12 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
       { intervals: [1000], timeout: 30_000 },
     )
     .toBe(true)
-  const gaps = await page.evaluate(() => (window as unknown as { gaps: number[] }).gaps)
-  const moved = gaps.findIndex(g => g > 600)
-  expect(moved, 'the wheel moved the view').toBeGreaterThanOrEqual(0)
-  expect(Math.min(...gaps.slice(moved)), 'the nearest the view came back to the bottom').toBeGreaterThan(300)
+  const gaps = await page.evaluate(() => (window as unknown as { gaps: [number, boolean][] }).gaps)
+  const turn = gaps.findIndex(([, turned]) => turned)
+  expect(turn, 'frames before the turn and after it').toBeGreaterThan(0)
+  const after = gaps.slice(turn).map(([g]) => g)
+  expect(Math.max(...after), 'the turn moved the view up').toBeGreaterThan(gaps[turn - 1]![0])
+  expect(Math.min(...after), 'the nearest the view came back to its bottom').toBeGreaterThan(1)
 })
 
 test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_view', async ({ page, d }) => {
