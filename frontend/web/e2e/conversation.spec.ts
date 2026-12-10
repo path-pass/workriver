@@ -238,7 +238,10 @@ test.describe('a row taller than the list', () => {
 test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
   const b = await busy(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
-  await box(page).fill('a root for a thread')
+  // Each message ends in "reply": the fake harness's turn says something, so its delivery takes
+  // effect whenever it comes. One that did not take effect would bring the system's message where
+  // it was sent (page.md 7.1): a second reply in the thread, at a time no step here waits for.
+  await box(page).fill('a root for a thread: reply')
   await box(page).press('Enter')
   const root = row(page, 'a root for a thread')
   await expect(root).not.toHaveAttribute('data-message', /^draft:/)
@@ -247,13 +250,13 @@ test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
   await expect(page).toHaveURL(new RegExp(`thread=${id}`))
   await expect(page.locator('[data-back]')).toHaveText(/^← i\d+ channel$/)
   await expect(page.locator('[data-conversation-list] [data-message]').first()).toHaveAttribute('data-message', id)
-  await box(page).fill('a reply in it')
+  await box(page).fill('a reply in it: reply')
   await box(page).press('Enter')
   await expect(row(page, 'a reply in it')).not.toHaveAttribute('data-message', /^draft:/)
   const replies = await newest(d, `intent:${b.intent}`, id)
   expect(replies.map(m => [m.text, m.place.root])).toEqual([
-    ['a root for a thread', null],
-    ['a reply in it', id],
+    ['a root for a thread: reply', null],
+    ['a reply in it: reply', id],
   ])
   // Esc outside a field goes back to the channel, where the root counts its reply.
   await page.locator('[data-back]').focus()

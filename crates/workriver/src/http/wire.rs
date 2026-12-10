@@ -513,10 +513,13 @@ pub fn resolved(name: &str, r: Option<&Resolved>) -> Value {
     }
 }
 
-/// A changed file of a diff with its texts: a side that does not exist or is binary has none;
-/// a change with a side over the size limit of a text is `omitted`, with no texts or counts.
-pub fn file_change(f: &workriver_scan::FileChange) -> Value {
-    json!({"path": f.path, "status": f.status, "add": f.add, "del": f.del, "before": f.before, "after": f.after, "before_binary": f.before_binary, "after_binary": f.after_binary, "omitted": f.uncounted})
+/// A changed file of a line's diff with git's patch of it, or `omitted` with none (R17).
+pub fn file_patch(f: &workriver_scan::FilePatch) -> Value {
+    let mut v = json!({"path": f.path, "status": f.status, "add": f.add, "del": f.del, "omitted": f.omitted});
+    if let Some(p) = &f.patch {
+        v["patch"] = json!(p);
+    }
+    v
 }
 
 /// A commit as it is named, without its content.

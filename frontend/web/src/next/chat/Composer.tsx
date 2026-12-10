@@ -8,7 +8,7 @@
 // as written, and the line says so. The draft is kept per place across a reload. Enter hands
 // the text over and the box is empty at once: the message is drawn at once, and the names in it
 // are resolved when it is sent (outbox.ts, compose.ts `made`).
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { ChipName } from '@/content/Chips'
 import { cn } from '@/lib/utils'
@@ -25,6 +25,7 @@ import type { ChannelOf } from './Channel'
 import { made, namedAgents, problem, typedNames } from './compose'
 import { pendingId, type Outbox } from './outbox'
 import { useChatText } from './text'
+import { appended, OpenBoxContext } from './openBox'
 
 /** Where the box writes: its place, the name of its intent (`i14`), the task whose thread it is. */
 export interface Place extends ChannelOf {
@@ -86,6 +87,23 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => remember(key, JSON.stringify(text === '' && to === null ? null : { text, to })), [key, text, to])
+
+  // This box is the open one while it is drawn: what another part adds (the code view's
+  // picked lines, 5.2) goes after its text, and the box takes the focus, its caret at the end.
+  const openBox = useContext(OpenBoxContext)
+  useEffect(
+    () =>
+      openBox.open(added => {
+        setText(now => appended(now, added))
+        requestAnimationFrame(() => {
+          const el = box.current
+          if (!el) return
+          el.focus()
+          el.setSelectionRange(el.value.length, el.value.length)
+        })
+      }),
+    [openBox],
+  )
 
   // The project's agents by name, for the names in the text (an agent named is a reference);
   // undefined until read: the post reads them then (compose.ts `made`).

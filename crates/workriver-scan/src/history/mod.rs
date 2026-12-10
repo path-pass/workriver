@@ -1,6 +1,6 @@
 // A repository's history as workriver reads it: which repository and commit a path is in,
 // its refs, and (branches.rs) what a unit's branch holds; (commits.rs) commits with their
-// files' texts.
+// files' texts; (patch.rs) git's own patch of a part of a change.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -10,9 +10,11 @@ use crate::*;
 
 mod branches;
 mod commits;
+mod patch;
 
 pub use branches::*;
 pub use commits::*;
+pub use patch::*;
 
 /// The top folder of the work tree `path` is in; an error if it is not in one. The one call
 /// that is not bound to its place (`BOUND`): it finds the place, which every read then is.

@@ -221,9 +221,6 @@ function List({ held, at, older, onward, drawn: drew }: { held: Held; at?: strin
         context={{ of: held, coming: known ? [] : coming, at, took }}
         initialTopMostItemIndex={jumped >= 0 ? { index: jumped, align: 'center' } : { index: items.length - 1, align: 'end' }}
         alignToBottom
-        // A row's height before it is measured: given, the list skips its probe drawing (measured
-        // on `small`: data to aligned at the bottom about 116 ms without it, 66 ms with it).
-        defaultItemHeight={64}
         computeItemKey={(_, m) => m.id}
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
         itemsRendered={rendered}

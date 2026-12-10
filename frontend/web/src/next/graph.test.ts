@@ -52,8 +52,6 @@ const SHARED = [
   /^attachments\//,
   /^theme\.ts$/,
   /^index\.css$/,
-  /^code\/(files|load|select)\.ts$/,
-  /^code\/FileDiff\.tsx$/,
   /^agents\/Mark\.tsx$/,
   /^attention\/(sound|notice)\.ts$/,
   /^machines\/format\.tsx$/,

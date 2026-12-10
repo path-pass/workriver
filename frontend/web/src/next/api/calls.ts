@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, Listed, Machine, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -65,6 +65,10 @@ export const outputRow = (agent: string, seq: number) => http().get<{ item: Outp
 
 /** An agent's live processes, read from its machine now (R19). */
 export const agentProcesses = (agent: string) => http().get<Processes>(`/api/agents/${enc(agent)}/processes`)
+
+/** A line's diff (R17): its change against its base, or one `commit`'s; on from a page's `after` (`files.next`). */
+export const lineDiff = (line: string, way: { commit?: string; after?: string } = {}) => http().get<LineDiff>(withQuery(`/api/lines/${enc(line)}/diff`, way))
+export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<LineWhole>(withQuery(`/api/lines/${enc(line)}/whole`, way))
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
 

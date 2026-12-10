@@ -1,6 +1,6 @@
 // The middle (page.md 1, 3.1, 11): what the left has picked. An intent's title line says where
-// it runs; under it its flow (intents/); its code and agents, a project's merges, to-dos and
-// manager, and the machines are later slices' (views.ts), drawn as their frames. The switch is remembered per browser,
+// it runs; under it its flow (intents/), its code (code/) or its agents (agents/); a project's
+// merges, to-dos and manager, and the machines are later slices' (views.ts), drawn as their frames. The switch is remembered per browser,
 // not per intent.
 import { useState } from 'react'
 import { Monitor } from 'lucide-react'
@@ -13,6 +13,7 @@ import { Steps } from '@/ui/Steps'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
 import { AgentsView } from '../agents/View'
+import { CodeView } from '../code/View'
 import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
 import { useProjects } from '../projects/shared'
@@ -201,7 +202,7 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
       ) : view === 'agents' ? (
         <AgentsView key={address.intent} address={address} parts={d.parts} />
       ) : (
-        <Later what={`intent.${view}`} />
+        <CodeView key={address.intent} address={address} parts={d.parts} />
       )}
     </>
   )

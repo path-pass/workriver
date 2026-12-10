@@ -259,3 +259,32 @@ describe('the input box', () => {
     expect(box().value).toBe('')
   })
 })
+
+describe('the open box, as the code view reaches it (5.2)', () => {
+  it('while drawn it is the open one: a text added goes after a blank line, takes the focus and is kept as the draft; gone, there is none', async () => {
+    const { OpenBox, OpenBoxContext } = await import('./openBox')
+    const open = new OpenBox()
+    const drawIn = () =>
+      act(async () =>
+        root.render(
+          <LiveContext.Provider value={live}>
+            <OpenBoxContext.Provider value={open}>
+              <Composer place={place} agents={{ byId, error: undefined, retry: () => {} }} outbox={outbox} />
+            </OpenBoxContext.Provider>
+          </LiveContext.Provider>,
+        ),
+      )
+    await drawIn()
+    await act(async () => open.now()!('`a.txt` L2\n```txt\ntwo\n```'))
+    expect(box().value).toBe('`a.txt` L2\n```txt\ntwo\n```')
+    await type('see this\n')
+    await act(async () => open.now()!('`b.txt`'))
+    await act(async () => new Promise(r => requestAnimationFrame(() => r(undefined))))
+    expect(box().value).toBe('see this\n\n`b.txt`')
+    expect(document.activeElement).toBe(box())
+    expect(box().selectionStart).toBe(box().value.length)
+    expect(localStorage.getItem(Object.keys(localStorage).find(k => k.includes('draft'))!)).toContain('`b.txt`')
+    await act(async () => root.render(<></>))
+    expect(open.now()).toBeNull()
+  })
+})

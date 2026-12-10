@@ -4,6 +4,7 @@
 // with `ps`, over the wall time between. Two controls beside it, in the same way: a blank page
 // (the floor of the method) and a page that runs an animation (that the method sees work).
 import { expect, test } from '@playwright/test'
+import { codeLine, makeRepository } from '../e2e/code'
 import { idleShare, report, settledPage, target, yearData, yearRequired } from './measure'
 
 test.skip(({ browserName }) => browserName !== 'webkit', 'decision 148 is WebKit’s')
@@ -56,6 +57,34 @@ test('"needs you" left open with the sound and the notification on (its read run
     page.on('request', () => requests++)
     const r = await idleShare(page)
     report({ item: 'idle CPU (decision 148): "needs you" open, sound and notification on', browser: 'webkit', data: t.data, percent_of_one_core: r.share, requests_while_idle: requests, ...r })
+    test.skip(!yearData(), yearRequired)
+    expect(r.share).toBeLessThanOrEqual(1)
+  } finally {
+    await t.stop()
+  }
+})
+
+test("the code view left idle (a file alone, shown whole and coloured, lines picked)", async ({ page }) => {
+  const t = await target()
+  try {
+    // A repository made for one line at its place in the run's data (e2e/code.ts); kept for the next run.
+    const c = await codeLine(t.d, t.dir)
+    makeRepository(c)
+    await page.goto(t.d.code())
+    await expect(page.locator('[data-level="one"]')).toBeVisible()
+    await page.goto(`${new URL(page.url()).origin}/p/${c.project}/i/${c.intent}?view=code`)
+    await expect(page.locator('[data-diff-file]').first()).toBeVisible()
+    await page.locator('[data-file-row="src/mid.ts"] button').first().click()
+    await page.locator('[data-alone="src/mid.ts"] [data-whole="true"]').click()
+    await expect(page.locator('[data-alone="src/mid.ts"] .tok-keyword').first()).toBeVisible()
+    await page.locator('[data-line] [data-gutter]').nth(2).click()
+    await expect(page.locator('[data-pick-actions]')).toBeVisible()
+    await settledPage(page)
+    let requests = 0
+    page.on('request', () => requests++)
+    const r = await idleShare(page)
+    report({ item: 'idle CPU (decision 148): the code view', browser: 'webkit', data: t.data, percent_of_one_core: r.share, requests_while_idle: requests, ...r })
+    expect(requests).toBe(0)
     test.skip(!yearData(), yearRequired)
     expect(r.share).toBeLessThanOrEqual(1)
   } finally {

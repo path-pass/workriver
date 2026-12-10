@@ -6,6 +6,7 @@
 export const VIEWS = {
   // Built: the flow (intents/Flow.tsx); its counts on the title line (app/Middle.tsx) P2b's.
   'intent.flow': 'P3',
+  // Built: the code view (code/View.tsx).
   'intent.code': 'P4',
   // Built: the agents and their output (agents/View.tsx).
   'intent.agents': 'P5',

@@ -358,8 +358,9 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
   // The older page is read and held, to choose the width before it is put above.
   let release!: () => void
   const held = new Promise<void>(ok => (release = ok))
-  let older!: (m: { id: string; text: string }[]) => void
-  const read = new Promise<{ id: string; text: string }[]>(ok => (older = ok))
+  type Row = { id: string; text: string; author: { kind: string } }
+  let older!: (m: Row[]) => void
+  const read = new Promise<Row[]>(ok => (older = ok))
   let asked = false
   await page.route('**/api/chat?*before=*', async r => {
     asked = true
@@ -372,8 +373,9 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
   const scroller = list(page).locator('[data-virtuoso-scroller]')
   // The reader turns the wheel up until the older page is asked for.
   await wheelUntil(page, -2000, () => asked)
-  // Nearest the view first.
-  const coming = (await read).slice().reverse()
+  // Nearest the view first; those drawn as their one paragraph (a sentence, not a system line's
+  // smaller text nor a note in Markdown's lines), as the model row below is.
+  const coming = (await read).filter(m => m.author.kind !== 'system' && !m.text.includes('\n')).reverse()
   // A width with a fraction at which one of the rows coming breaks a line otherwise than at that
   // width rounded (as a box given a copied clientWidth would), the list set to it, and that
   // row's sizes watched.
@@ -383,7 +385,10 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
     const probe = document.createElement('div')
     probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0'
     outer.append(probe)
-    const model = s.querySelector<HTMLElement>('[data-message]')!.cloneNode(true) as HTMLElement
+    // A row drawn as one paragraph: which rows are drawn first depends on how far the wheel went.
+    const like = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(r => r.dataset.author !== 'system' && r.querySelector('[data-text] p:only-child'))
+    if (!like) throw new Error('no row drawn as one paragraph to measure the rows coming by')
+    const model = like.cloneNode(true) as HTMLElement
     probe.append(model)
     const high = (text: string, w: number) => {
       probe.style.width = `${w}px`
@@ -480,21 +485,41 @@ test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, 
   await expect.poll(bottom).toBeLessThanOrEqual(2)
 })
 
-test('a_jump_measured_late_lands_on_its_message', async ({ page, d }) => {
+test('a_jump_measured_late_draws_its_message_first_and_lands_on_it', async ({ page, d }) => {
   await measuredLate(page)
+  // The places in the list of its first drawing's rows (the list's indexes: a row it draws only
+  // to measure one holds its first message at the place it is going to).
+  await page.addInitScript(() => {
+    new MutationObserver((_, o) => {
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-conversation-list] [data-index]')]
+      if (rows.length === 0) return
+      ;(window as unknown as { first: string[] }).first = rows.map(r => r.dataset.index!)
+      o.disconnect()
+    }).observe(document, { subtree: true, childList: true })
+  })
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   const messages = await whole(d, `intent:${i1.id}`)
   await signedIn(page, d)
   await page.evaluate(() => sessionStorage.setItem('late', ''))
+  const older: string[] = []
+  page.on('request', r => {
+    const u = new URL(r.url())
+    if (u.pathname === '/api/chat' && u.searchParams.get('place') === `intent:${i1.id}` && u.searchParams.has('before')) older.push(r.url())
+  })
   const m = messages[Math.floor(messages.length / 2)]!
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${m.id}`)
   const row = page.locator(`[data-message="${m.id}"]`)
   await expect(row).toHaveAttribute('data-at', '')
-  // Once every late size has come, the message is still in view.
+  // The list is first drawn at the message's place, not at its top: so no page above is asked
+  // for, and the message's place in the list does not change under the jump.
+  const place = await page.locator('[data-conversation-list] [data-index]', { has: row }).getAttribute('data-index')
+  expect(await page.evaluate(() => (window as unknown as { first: string[] }).first)).toContain(place)
+  // Once every late size has come, the message is still in view, and nothing was read above it.
   await settled(page)
   await expect(row).toBeInViewport()
+  expect(older).toEqual([])
 })
 
 test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measured_late', async ({ page, d }) => {
