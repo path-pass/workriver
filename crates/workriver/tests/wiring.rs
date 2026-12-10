@@ -158,7 +158,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert_eq!(to_reviewer.len(), 1);
     let root = task(w, &review).thread_root;
     let m = replies(w, &intent, &root).into_iter().find(|m| m.id == to_reviewer[0].0).expect("handed from the review's thread");
-    assert_eq!((card(w, &m).0, card(w, &m).1), ("task", review.as_str()));
+    assert_eq!((card(w, &m).0, card(w, &m).1), ("assigned", review.as_str()));
     let _ = w.work().start_task(&rc, &review).unwrap();
     let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
     let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().remove(0);
@@ -204,8 +204,8 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let implement_thread = replies(w, &intent, &t_impl.thread_root);
     let shown: Vec<_> = implement_thread.iter().map(|m| card(w, m)).collect();
     assert_eq!(shown, vec![
-        ("task", implement.as_str(), lead_author.clone(), Some(Recipient::Agent(worker.id.clone())), true),
-        ("task", implement.as_str(), Author::Agent(worker.id.clone()), Some(Recipient::Teamlead), true),
+        ("assigned", implement.as_str(), lead_author.clone(), Some(Recipient::Agent(worker.id.clone())), true),
+        ("delivered", implement.as_str(), Author::Agent(worker.id.clone()), Some(Recipient::Teamlead), true),
     ]);
     assert_eq!(implement_thread[1].text, "built");
     assert_eq!(t_impl.delivery.as_ref(), Some(&implement_thread[1].id));
@@ -215,13 +215,13 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let shown: Vec<_> = review_thread.iter().map(|m| card(w, m)).collect();
     let reviewer_author = Author::Agent(reviewer.id.clone());
     assert_eq!(shown, vec![
-        ("task", review.as_str(), lead_author.clone(), Some(Recipient::Agent(reviewer.id.clone())), true),
-        ("task", review.as_str(), reviewer_author.clone(), Some(Recipient::Teamlead), true),
+        ("assigned", review.as_str(), lead_author.clone(), Some(Recipient::Agent(reviewer.id.clone())), true),
+        ("delivered", review.as_str(), reviewer_author.clone(), Some(Recipient::Teamlead), true),
         ("finding", finding.as_str(), reviewer_author.clone(), None, false),
     ]);
     // The gate's thread: it waits for the user, who is not prompted but has it unread.
     let gate_thread = replies(w, &intent, &t_gate.thread_root);
-    assert_eq!(gate_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("task", gate.as_str(), system.clone(), Some(Recipient::Human), false)]);
+    assert_eq!(gate_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("gate", gate.as_str(), system.clone(), Some(Recipient::Human), false)]);
     let user = user_scope(w);
     let unread = w.n.b.read(|v| w.n.chat.unread(v, &user, &std::collections::BTreeSet::from([w.project.clone()]))).unwrap();
     assert_eq!(unread.iter().map(|u| (u.place.clone(), u.count)).collect::<Vec<_>>(), vec![(thread(&intent, &t_gate.thread_root), 1)]);
@@ -362,7 +362,7 @@ fn a_teamlead_taking_an_unassigned_task_gets_the_assignment_reply_through_chat()
     let _ = w.work().start_task(&t.tl, &id).unwrap();
     let in_thread = replies(w, &t.intent, &task(w, &id).thread_root);
     let lead = Author::Agent(t.lead.id.clone());
-    assert_eq!(in_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("task", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), true)]);
+    assert_eq!(in_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("assigned", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), true)]);
     let to_lead: Vec<_> = handed(&k, &t.lead.id).into_iter().map(|(m, _)| m).collect();
     assert_eq!(to_lead, vec![in_thread[0].id.clone()]);
 }
