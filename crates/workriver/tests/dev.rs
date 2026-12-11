@@ -369,6 +369,74 @@ fn a_fake_agent_starts_and_its_sidecar_connects() {
     assert!(left(&data).is_empty());
 }
 
+/// `serve --harness claude=<path>`: an agent of that harness is started with the program at
+/// `path` and the adapters' table's adapter (here Claude's command line, which the fake never
+/// writes), not with the fake. The program stands in for a real harness: it writes the
+/// arguments it was given and exits.
+#[test]
+fn a_harness_given_by_path_is_started_with_its_own_adapter() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    Serve::start(&data).unwrap().end();
+    add_project(&data);
+    let args = tmp.path().join("args");
+    let program = tmp.path().join("harness");
+    std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}.part' && mv '{0}.part' '{0}'\nexit 1\n", args.display())).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let given = format!("claude={}", program.display());
+    let mut cmd = Command::new(EXE);
+    let port = free_port();
+    cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string(), "--harness", &given]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
+    let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !args.exists() {
+        assert!(Instant::now() < deadline, "the program was not started\n{}", serve.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let given: Vec<String> = std::fs::read_to_string(&args).unwrap().lines().map(str::to_owned).collect();
+    for want in ["-p", "--input-format", "stream-json", "--permission-mode", "auto"] {
+        assert!(given.iter().any(|a| a == want), "{want} not among {given:?}");
+    }
+    assert!(!given.iter().any(|a| a == "--fake-harness"), "the fake's command: {given:?}");
+    serve.end();
+}
+
+/// A `--harness` that names no adapter, a path that is not absolute or not there, or one
+/// harness twice: refused before anything is started, with one line.
+#[test]
+fn a_harness_given_wrongly_is_refused_before_anything_starts() {
+    let tmp = TempDir::new().unwrap();
+    let data = private(tmp.path());
+    // A folder, and a file that is not executable: neither is a program to start.
+    let folder = tmp.path().join("a-folder");
+    std::fs::create_dir(&folder).unwrap();
+    let plain = tmp.path().join("not-executable");
+    std::fs::write(&plain, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&plain, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let (folder, plain) = (format!("claude={}", folder.display()), format!("codex={}", plain.display()));
+    for (given, says) in [
+        (vec![folder.as_str()], "not a regular file"),
+        (vec![plain.as_str()], "not executable"),
+        (vec!["gemini=/bin/sh"], "no adapter"),
+        (vec!["claude=sh"], "absolute"),
+        (vec!["claude=/nonexistent/claude"], "cannot be read"),
+        (vec!["claude"], "NAME=PATH"),
+        (vec!["claude=/bin/sh", "claude=/bin/ls"], "twice"),
+    ] {
+        let mut cmd = Command::new(EXE);
+        cmd.args(["serve", "--data"]).arg(&data).args(["--port", &free_port().to_string()]);
+        for g in &given {
+            cmd.args(["--harness", g]);
+        }
+        let out = cmd.env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{given:?} was taken");
+        assert!(err.contains(says), "{given:?}: {err}");
+        assert!(!data.exists(), "{given:?} made the data directory");
+    }
+}
+
 #[test]
 fn serve_on_port_0_tells_its_sidecars_the_port_it_took() {
     let tmp = TempDir::new().unwrap();

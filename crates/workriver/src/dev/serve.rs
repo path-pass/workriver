@@ -1,6 +1,7 @@
 //! `workriver-next serve --data <dir> --port <n>` (page.md 21.3, A0): `node` put together with
 //! the real runtime, whose sidecars run this executable with the fake adapter and the fake
-//! harness, the only harness this machine has.
+//! harness, the only harness this machine has; or, for a harness given by path (`--harness
+//! NAME=PATH`, the real-model acceptance), that program under its own adapter.
 //!
 //! Rule 2's order (page.md 21.2): the executable checks its environment first (the user's
 //! marker, no agent's token: [`super::user::here`]); then the directory and its lock, the
@@ -40,6 +41,35 @@ pub unsafe fn the_users_marker_consumed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The harnesses `serve` was given by path (`--harness NAME=PATH`): each names an adapter of
+/// the table (`codex`, `claude`) once, with an absolute path to a file that can be read. Checked
+/// before anything is touched; a wrong one is refused with one line.
+pub fn harnesses(given: &[String]) -> anyhow::Result<Vec<(String, std::path::PathBuf)>> {
+    let mut out: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for g in given {
+        let Some((name, path)) = g.split_once('=') else { anyhow::bail!("--harness {g}: give it as NAME=PATH") };
+        if !["codex", "claude"].contains(&name) {
+            anyhow::bail!("--harness {g}: no adapter for the harness {name:?} (codex, claude)");
+        }
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() {
+            anyhow::bail!("--harness {g}: the path must be absolute");
+        }
+        let meta = std::fs::metadata(&path).with_context(|| format!("--harness {g}: {} cannot be read", path.display()))?;
+        if !meta.is_file() {
+            anyhow::bail!("--harness {g}: {} is not a regular file", path.display());
+        }
+        if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 == 0 {
+            anyhow::bail!("--harness {g}: {} is not executable", path.display());
+        }
+        if out.iter().any(|(n, _)| n == name) {
+            anyhow::bail!("--harness {g}: {name} is given twice");
+        }
+        out.push((name.to_owned(), path));
+    }
+    Ok(out)
+}
+
 /// A daemon of the development build, started.
 pub struct Served {
     pub node: Node,
@@ -50,7 +80,7 @@ pub struct Served {
 /// The daemon put together on `data`, not started: [`start`] is this and its start. A seeded
 /// directory that is not where it was made is refused first. The directory stays marked held
 /// (for `status`) while the second value lives.
-pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
+pub fn open(data: &Path, port: u16, given: &[(String, std::path::PathBuf)]) -> anyhow::Result<(Opened, super::Held)> {
     // The directory, made private if it is not there, and its machine, under its lock.
     let data = &std::path::absolute(data).with_context(|| format!("{} cannot be made absolute", data.display()))?;
     super::where_seeded(data)?;
@@ -66,9 +96,16 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
         |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe, tag), h.clone())),
     )?;
     let b = opened.parts().b;
-    // The fake harness under both names the agents are started with.
+    // The fake harness under both names the agents are started with, but a harness given by
+    // path, whose version is not read (its handshake says it).
     let path = exe.display().to_string();
-    let detected: Vec<Detected> = ["codex", "claude"].iter().map(|h| Detected { harness: (*h).into(), path: path.clone(), version: Some("fake".into()), models: None }).collect();
+    let detected: Vec<Detected> = ["codex", "claude"]
+        .iter()
+        .map(|h| match given.iter().find(|(n, _)| n == h) {
+            Some((_, p)) => Detected { harness: (*h).into(), path: p.display().to_string(), version: None, models: None },
+            None => Detected { harness: (*h).into(), path: path.clone(), version: Some("fake".into()), models: None },
+        })
+        .collect();
     agents::record_harnesses(b, &me, &detected).map_err(|e| anyhow!("the harnesses cannot be recorded: {e}"))?;
     // The places its agents start in: nothing of the next model makes them yet (a start
     // runs its harness in the agent's directory, which must be there), so the daemon makes
@@ -85,8 +122,8 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
 /// listened; client.md 3: until then `status` says it is starting), with a tag
 /// of this start beside it: 16 random bytes, public, which prove nothing and tell one start
 /// from another on the same port (client.md 3: the sign-in path's limit is per start).
-pub fn start(data: &Path, port: u16) -> anyhow::Result<Served> {
-    let (opened, held) = open(data, port)?;
+pub fn start(data: &Path, port: u16, given: &[(String, std::path::PathBuf)]) -> anyhow::Result<Served> {
+    let (opened, held) = open(data, port, given)?;
     let node = opened.start()?;
     let mut tag = [0u8; 16];
     crate::ids::random(&mut tag);

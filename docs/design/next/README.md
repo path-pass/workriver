@@ -17,6 +17,7 @@ the user's decisions hold over both.
 | [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and entries, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
 | [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the API, performance; a static mock in `page-mock/`. **Its section 21 is N4's plan**: the slices, the API by slice, the acceptance | A design for confirmation, with three questions open for the user (its 21.9) |
 | [client.md](client.md) | The desktop client: a window that loads the page service's URL from its settings ([services.md](services.md) U20) | A design for confirmation |
+| [accept.md](accept.md) | Acceptance with real models: the cases (what each sends and must see, its cost, what only a real model shows), the first batch, the rig that runs them through the page's API; [accept-ec2.md](accept-ec2.md) is the throwaway machine's runbook | The cases and the rig proven against the stand-ins; no paid run yet |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
 | [changes.md](changes.md) | The history of revisions | |

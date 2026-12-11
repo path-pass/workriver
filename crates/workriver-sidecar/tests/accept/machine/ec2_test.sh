@@ -1,0 +1,206 @@
+#!/bin/bash
+# ec2.sh against a stand-in AWS CLI (__fixtures__/aws): no AWS call, no machine. Run by the
+# test accept_machine (cargo test -p workriver-sidecar --test accept_machine), or by hand:
+#
+#   bash crates/workriver-sidecar/tests/accept/machine/ec2_test.sh
+#
+# It walks one whole run (bundle files made here, create, every step in order, destroy, verify)
+# and the refusals: a paid step out of order or twice, Claude's half, another account's role,
+# an AWS refusal, a create that lost its answer.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d "${TMPDIR:-/tmp}/ec2_test.XXXXXX")
+trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin"
+cp "$here/__fixtures__/aws" "$t/bin/aws"
+chmod +x "$t/bin/aws"
+export PATH="$t/bin:$PATH" EC2_NAP=0 FAKE_AWS_LOG="$t/log"
+unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+
+fail() { echo "ec2_test: FAIL: $*" >&2; exit 1; }
+ok() { echo "ec2_test: ok: $*"; }
+ec2() { bash "$here/ec2.sh" "$@"; }
+refused() {  # refused WHAT ARGS...: ec2.sh must exit nonzero and say WHAT
+  local what=$1; shift
+  local out; if out=$(ec2 "$@" 2>&1); then fail "not refused: $*"; fi
+  grep -q -- "$what" <<<"$out" || fail "refused without '$what': $out"
+}
+bundle() {  # a bundle of made-up bytes, where `bundle` would put one
+  mkdir -p "$1/bundle"
+  echo "made-up bundle" > "$1/bundle/accept-bundle-arm64.tar.gz"
+  (cd "$1/bundle" && { command -v sha256sum >/dev/null && sha256sum accept-bundle-arm64.tar.gz || shasum -a 256 accept-bundle-arm64.tar.gz; } | cut -d' ' -f1 > accept-bundle-arm64.sha256)
+  # As container.sh leaves it when the proof passed (unproved: give a second argument).
+  [ -n "${2:-}" ] || cp "$1/bundle/accept-bundle-arm64.sha256" "$1/bundle/accept-bundle-arm64.proved"
+}
+
+# 1. A whole run.
+W=$t/run0; export FAKE_AWS_STATE=$t/state0.json
+bundle "$W" unproved
+refused "has not passed its proof" "$W" create codex
+[ ! -s "$t/log" ] || fail "an unproved bundle reached AWS"
+ok "an unproved bundle is refused before any AWS call"
+
+W=$t/run1; export FAKE_AWS_STATE=$t/state1.json
+bundle "$W"
+refused "waits for its key broker" "$W" create claude
+ec2 "$W" create codex >/dev/null
+grep -q '^created=1$' "$W/manifest" || fail "no created mark"
+grep -q '^instance=i-' "$W/manifest" && grep -q '^volume=vol-' "$W/manifest" && grep -q '^eni=eni-' "$W/manifest" || fail "the instance's parts are not recorded"
+grep -q -- '--client-token' "$t/log" || fail "run-instances without a client token"
+python3 -I - "$FAKE_AWS_STATE" <<'PY' || fail "the policy is not the decided one"
+import json, sys
+p = json.load(open(sys.argv[1]))["policy"]
+acts = sorted(a for s in p["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))
+assert acts == ["bedrock-mantle:CallWithBearerToken", "bedrock-mantle:CreateInference", "s3:GetObject", "s3:PutObject"], acts
+inf = [s for s in p["Statement"] if s["Action"] == "bedrock-mantle:CreateInference"][0]
+assert inf["Condition"] == {"StringEquals": {"bedrock-mantle:Model": ["openai.gpt-6-luna", "openai.gpt-5.6-luna"]}}, inf
+assert "secretsmanager" not in json.dumps(p) and "anthropic" not in json.dumps(p).lower()
+get = [s for s in p["Statement"] if s["Action"] == "s3:GetObject"][0]
+assert get["Resource"].endswith("/bundle/accept-bundle-arm64.tar.gz")
+PY
+ok "create: everything recorded, the client token, the policy (the run's model and its review's, no secret, no Get*/List*)"
+
+refused "may not run" "$W" run paid-1
+refused "may not run" "$W" run dry-codex
+ec2 "$W" run setup >/dev/null
+ec2 "$W" run dry-codex >/dev/null
+ec2 "$W" run dry-claude >/dev/null
+out=$(ec2 "$W" run paid-1)
+grep -q "paid-1: passed" <<<"$out" || fail "paid-1 did not pass: $out"
+grep -q "may run next: paid-2" <<<"$out" || fail "paid-2 is not offered next: $out"
+refused "runs once" "$W" run paid-1
+# open: the one way an archive is opened here; a link or a parent path is refused, nothing is
+# extracted then.
+a1="$W/out/accept-codex-live-$(sed -n 's/^run=//p' "$W/manifest")-paid-1.tar.gz"
+python3 -I - "$a1" good <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    for n, b in (("accept-codex-live/summary.json", b"{}"),):
+        i = tarfile.TarInfo(n); i.size = len(b); t.addfile(i, io.BytesIO(b))
+PY
+ec2 "$W" open paid-1 | grep -q "open: 1 members" || fail "a plain archive did not open"
+[ -f "$W/open/paid-1/accept-codex-live/summary.json" ] || fail "nothing extracted"
+refused "exists already" "$W" open paid-1
+for bad in link parent; do
+  rm -rf "$W/open/paid-1"
+  python3 -I - "$a1" "$bad" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    i = tarfile.TarInfo("accept-codex-live/a.json"); i.size = 2; t.addfile(i, io.BytesIO(b"{}"))
+    if sys.argv[2] == "link":
+        i = tarfile.TarInfo("accept-codex-live/l"); i.type = tarfile.SYMTYPE; i.linkname = "/etc/passwd"; t.addfile(i)
+    else:
+        i = tarfile.TarInfo("../outside.txt"); i.size = 1; t.addfile(i, io.BytesIO(b"x"))
+PY
+  refused "refused" "$W" open paid-1
+  [ ! -e "$W/open/paid-1" ] && [ ! -e "$W/outside.txt" ] && [ ! -e "$W/open/outside.txt" ] || fail "a refused archive left something ($bad)"
+done
+refused "no step" "$W" open ../x
+ok "open extracts a plain archive; a link or a parent path is refused and nothing is left"
+[ -f "$W/out/accept-codex-live-$(sed -n 's/^run=//p' "$W/manifest")-paid-1.tar.gz" ] || fail "paid-1's archive is not collected under its own name"
+ok "steps: order enforced, a paid step once, its archive collected under its own name"
+
+# The machine's output is not trusted: a forged evidence line (another name, a path) or a
+# verdict of a case not asked marks the step broken, and nothing of it reaches a command.
+W=$t/run7; export FAKE_AWS_STATE=$t/state7.json
+bundle "$W"
+ec2 "$W" create codex >/dev/null
+ec2 "$W" run setup >/dev/null
+FAKE_EXTRA='run: evidence ../../x;touch$IFS/tmp/p.tar.gz sha256 0000000000000000000000000000000000000000000000000000000000000000|run: verdict escalate PASS' \
+  ec2 "$W" run dry-codex >/dev/null 2>&1 || true
+grep -q '^broken=' "$W/steps/dry-codex.rec" || fail "a forged line did not mark the step broken"
+grep -q 'touch' "$t/log" && fail "a forged value reached a command"
+refused "may not run" "$W" run paid-1
+refused "no step" "$W" collect ../x
+refused "setup has no archive" "$W" collect setup
+ok "forged lines mark the step broken and reach no command; collect takes known steps only"
+W=$t/run1; export FAKE_AWS_STATE=$t/state1.json
+
+FAKE_VERDICTS=own_cli=FAIL ec2 "$W" run paid-2 >/dev/null || true
+grep -q '^verdict.own_cli=FAIL$' "$W/steps/paid-2.rec" || fail "paid-2's FAIL is not recorded"
+grep -q '^collected=yes$' "$W/steps/paid-2.rec" || fail "a failed step's archive is not collected"
+ec2 "$W" run paid-3 >/dev/null
+ec2 "$W" run paid-4 >/dev/null
+ok "a FAIL in own_cli is a finding: collected, and paid-3 follows"
+
+ec2 "$W" status | grep -q "paid-4: Success" || fail "status"
+grep -q '^command=c' "$W/steps/paid-1.rec" || fail "the command id is not in the step's record"
+n=$(wc -l < "$t/log")
+ec2 "$W" destroy >/dev/null
+first=$(tail -n +"$((n + 1))" "$t/log" | grep -v -e '^sts ' -e ' list-' -e ' get-' -e ' describe-' -e ' head-' | head -n 1)
+case "$first" in "iam delete-role-policy "*) ;; *) fail "destroy's first change is not the role's policy: $first" ;; esac
+ec2 "$W" verify >/dev/null
+grep -q '^verified=' "$W/manifest" || fail "not verified"
+ec2 "$W" destroy >/dev/null
+ok "destroy, verify, and destroy again over what is gone"
+
+# 2. Nothing of another run is touched: a role of the same name, another run's tag.
+W=$t/run2; export FAKE_AWS_STATE=$t/state2.json
+bundle "$W"
+ec2 "$W" create codex >/dev/null
+run=$(sed -n 's/^run=//p' "$W/manifest")
+python3 -I - "$FAKE_AWS_STATE" "wr-accept-$run" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1])); s["roles"][sys.argv[2]]["tag"] = "another-run"; json.dump(s, open(sys.argv[1], "w"))
+PY
+refused "does not carry wr-accept=$run: not touched" "$W" destroy
+python3 -I - "$FAKE_AWS_STATE" "wr-accept-$run" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1])); assert sys.argv[2] in s["roles"], "the role was deleted"
+PY
+ok "a role without the run's tag is not touched"
+
+# 3. An AWS refusal stops the script; a lost answer of run-instances is recovered by the token.
+W=$t/run3; export FAKE_AWS_STATE=$t/state3.json
+bundle "$W"
+FAKE_FAIL="iam create-role=AccessDenied" refused "refused by AWS" "$W" create codex
+ec2 "$W" create codex >/dev/null
+grep -q '^created=1$' "$W/manifest" || fail "the create did not resume"
+W=$t/run4; export FAKE_AWS_STATE=$t/state4.json
+bundle "$W"
+FAKE_FAIL="ec2 run-instances=InvalidParameterValue) Invalid IAM Instance Profile name" ec2 "$W" create codex >/dev/null
+[ "$(grep -c '^ec2 run-instances' "$t/log")" -ge 3 ] || fail "run-instances was not tried again"
+ok "a refusal stops; a create resumes from its manifest; the profile's delay is waited out"
+
+# 5. The review's control: a manifest with the run's identity and no flags (a create that died
+# after its first calls), a tagged role and a named bucket left: verify must not pass, and
+# destroy deletes them by name, after the tag. An untagged bucket of the name stops both.
+W=$t/run5; export FAKE_AWS_STATE=$t/state5.json
+mkdir -p "$W"
+printf '%s\n' "account=111122223333" "region=us-east-1" "run=20261211-c0ffee" "mode=codex" \
+  "name=wr-accept-20261211-c0ffee" "bucket=wr-accept-20261211-c0ffee" > "$W/manifest"
+python3 -I - "$FAKE_AWS_STATE" <<'PY'
+import json, sys
+s = {"buckets": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee", "objects": {}}},
+     "roles": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee", "inline": True, "ssm": False}},
+     "profiles": {}, "groups": {}, "instances": {}, "commands": {}, "archives": {}, "failed": [], "n": 0}
+json.dump(s, open(sys.argv[1], "w"))
+PY
+refused "LEFT" "$W" verify
+grep -q '^verified=' "$W/manifest" && fail "a run with a role and a bucket left was verified"
+ec2 "$W" destroy >/dev/null
+ec2 "$W" verify >/dev/null
+python3 -I - "$FAKE_AWS_STATE" <<'PY' || fail "destroy left the role or the bucket"
+import json, sys
+s = json.load(open(sys.argv[1])); assert not s["roles"] and not s["buckets"], s
+PY
+W=$t/run6; export FAKE_AWS_STATE=$t/state6.json
+mkdir -p "$W"
+printf '%s\n' "account=111122223333" "region=us-east-1" "run=20261211-c0ffe1" "mode=codex" \
+  "name=wr-accept-20261211-c0ffe1" "bucket=wr-accept-20261211-c0ffe1" > "$W/manifest"
+python3 -I - "$FAKE_AWS_STATE" <<'PY'
+import json, sys
+s = {"buckets": {"wr-accept-20261211-c0ffe1": {"tag": None, "objects": {}}}, "roles": {}, "profiles": {},
+     "groups": {}, "instances": {}, "commands": {}, "archives": {}, "failed": [], "n": 0}
+json.dump(s, open(sys.argv[1], "w"))
+PY
+refused "not touched" "$W" destroy
+refused "LEFT" "$W" verify
+ok "the control: names probed whatever the flags; a left tagged role and bucket fail verify and are destroyed; an untagged one stops both"
+
+# 4. Another account's credentials: refused before anything.
+W=$t/run1
+sed -i.bak 's/^account=.*/account=444455556666/' "$W/manifest"
+refused "another account" "$W" status
+ok "another account is refused"
+echo "ec2_test: all passed"
