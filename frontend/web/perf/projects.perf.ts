@@ -1,8 +1,9 @@
 // A project's pages and the machines (page.md 6, P7): the merges and the to-dos are drawn whole
 // as plain DOM; on the data's largest of each, the time from the address to every row drawn
-// and item 12 (10 s of scrolling, no frame over 100 ms). The manager view's extra read, the
-// project's closed agents, timed from the API. The machines page left idle with this machine's
-// card open (decision 148, WebKit): its load is read every 15 s.
+// and item 12 (10 s of scrolling, no frame over 100 ms). The merges' reads for 1 and for 5
+// intents under way, which must be as many; the manager view of a closed manager, from the
+// address to its line. The closed agents' read, timed from the API. The machines page left idle
+// with this machine's card open (decision 148, WebKit): its load is read every 15 s.
 import { expect, test, type Page } from '@playwright/test'
 import { idleShare, report, samples, settledPage, stats, target, yearData, yearRequired } from './measure'
 
@@ -105,6 +106,48 @@ test('the to-dos: address → every to-do drawn; item 12', async ({ page, browse
   report({ item: '12 on the to-dos (10 s of scrolling), drawn whole', browser: browserName, data: t.data, todos: todos.count, first_drawn_ms: ms, ...r })
   test.skip(!fullYear, yearRequired)
   expect(r.over100).toBe(0)
+})
+
+/** The page's reads after the address, each as path and start+duration. */
+const reads = (page: Page) =>
+  page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .filter(e => e.name.includes('/api/'))
+      .map(e => `${new URL(e.name).pathname}${new URL(e.name).search} ${Math.round(e.startTime)}+${Math.round(e.duration)}`),
+  )
+
+// The merges of a project with 1 and with 5 intents under way: the page's reads after the
+// address, which must not grow with the intents (#5 P2-3). Its projects are the ones the data
+// has with exactly those counts; the run says so when it has none.
+for (const under of [1, 5]) {
+  test(`the merges' reads with ${under} intent(s) under way (no tier)`, async ({ page, browserName }) => {
+    const ps = (await t.d.api.get('/api/projects')).items as { id: string; under_way: number }[]
+    const p = ps.find(x => x.under_way === under)
+    test.skip(p === undefined, `no project with ${under} intent(s) under way in this data`)
+    const count = ((await t.d.api.get(`/api/projects/${p!.id}/merges`)).items as unknown[]).length
+    const ms = await open(page, `/p/${p!.id}?view=merges`, '[data-merge]')
+    await expect(page.locator('[data-merge]')).toHaveCount(count)
+    await page.waitForTimeout(1_000)
+    const all = await reads(page)
+    const own = all.filter(r => /\/merges|\/intents|\/sidebar/.test(r))
+    report({ item: `the merges' reads with ${under} intent(s) under way`, browser: browserName, data: t.data, requests: count, first_drawn_ms: ms, page_reads: all.length, merges_view_reads: own.length, reads: all })
+  })
+}
+
+// The manager view of a project whose manager is closed: from the address to its line drawn,
+// and the reads it made.
+test('the manager view, its manager closed (no tier)', async ({ page, browserName }) => {
+  const ps = (await t.d.api.get('/api/projects')).items as { id: string }[]
+  let closed: string | undefined
+  for (const p of ps) {
+    const shut = (await t.d.api.get(`/api/agents?project=${p.id}&state=closed`)).items as { role: string; intent: string | null }[]
+    if (shut.some(a => a.role === 'manager' && a.intent === null)) closed = p.id
+  }
+  test.skip(closed === undefined, 'no project whose manager is closed in this data')
+  const ms = await open(page, `/p/${closed}?view=manager`, '[data-manager=""]')
+  await page.waitForTimeout(1_000)
+  report({ item: 'the manager view, its manager closed', browser: browserName, data: t.data, first_drawn_ms: ms, reads: await reads(page) })
 })
 
 test("the manager view's read of the project's closed agents (no tier)", async ({ browserName }) => {

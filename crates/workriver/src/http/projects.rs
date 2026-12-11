@@ -21,7 +21,6 @@ use super::wire::{self, id};
 use crate::agents::{self, AgentState};
 use crate::ids::{MachineId, ProjectId, RepositoryId};
 use crate::access::Role;
-use crate::merges;
 use crate::projects::{self, Model, NewProject, ProjectEdit, Source};
 use crate::views;
 use crate::work::{self, Phase};

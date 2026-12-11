@@ -1,6 +1,6 @@
 // A project's manager view (page.md 6.1): the manager's line by 5.3's table and its output, as
-// for an agent of an intent, with "start again" (W6) while it is stopped or closed, a closed one
-// read from the project's closed agents; a project with no intent under way and none ended
+// for an agent of an intent, with "start again" (W6) while it is stopped or closed, running or
+// closed as the project's read carries it; a project with no intent under way and none ended
 // says how one starts.
 import { expect, test } from './fixtures'
 import { project, signIn } from './daemon'
@@ -25,7 +25,7 @@ test.describe('closed', () => {
     },
   })
 
-  test("the closed manager's line, read from the closed agents, carries W6; started, it shows idle and no W6", async ({ page, d }) => {
+  test("the closed manager's line, which the project's read carries, has W6; started, it shows idle and no W6", async ({ page, d }) => {
     const harbor = await project(d, 'harbor')
     await signIn(page, d)
     await page.goto(`${d.origin}/p/${harbor.id}?view=manager`)
