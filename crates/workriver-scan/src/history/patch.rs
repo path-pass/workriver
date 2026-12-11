@@ -162,7 +162,14 @@ fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, asked: &[&Raw], listed: &[
     Ok(asked.iter().map(|f| got.remove(f.path.as_str()).expect("each asked path is read in one call")).collect())
 }
 
-/// One git call of [`patch_of`]: `files`, none under another.
+/// The most bytes of paths one git call of [`git_patch`] is given: workriver's own bound, under
+/// every system's bound for a process's arguments (macOS's 1 MiB in all; over ssh, the whole
+/// command is one argument, which Linux bounds at 128 KiB), so a read too wide for it fails the
+/// same everywhere.
+const MAX_SPEC_BYTES: usize = 64 << 10;
+
+/// One git call of [`patch_of`]: `files`, none under another. Its paths over
+/// [`MAX_SPEC_BYTES`] fail the read before git runs.
 fn git_patch(at: &Runner, repo: &Path, of: Diffed<'_>, files: &[&Raw], listed: &[Raw], context: Option<u64>) -> Result<Vec<u8>> {
     let mut specs: Vec<String> = files.iter().map(|f| format!(":(literal){}", f.path)).collect();
     let mut out = std::collections::BTreeSet::new();
@@ -173,6 +180,10 @@ fn git_patch(at: &Runner, repo: &Path, of: Diffed<'_>, files: &[&Raw], listed: &
         }));
     }
     specs.extend(out.iter().map(|p| format!(":(exclude,literal){p}")));
+    let bytes: usize = specs.iter().map(String::len).sum();
+    if bytes > MAX_SPEC_BYTES {
+        return Err(Error::Git(format!("git would be given {bytes} bytes of paths, over {MAX_SPEC_BYTES}")));
+    }
     let unified = context.map(|n| format!("-U{n}"));
     let mut args = vec!["-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
     args.extend(unified.as_deref());
