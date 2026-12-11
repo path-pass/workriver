@@ -17,12 +17,18 @@
 // no move of the reader's falls between): rows dropped above shorten the scroll range, and the
 // browser would have clamped the view to its new end first.
 //
-// The reader lets go of the message at once by a turn of the wheel, a touch moving, a scrolling
-// key, or a scroll while a pointer is held on the list (its bar); of the bottom by any of these
-// that can move the view from it (up: a turn down or a key down at the bottom moves nothing,
-// and the wheel's last turns after it has come back must not let go again). The list
-// takes its bottom again when a scroll brings the view to the bottom of rows that reach the
-// newest from a place that was not it: the reader came back.
+// **Letting go is liberal, taking the bottom again is strict.** The reader lets go of the
+// message at once by a turn of the wheel, a touch moving, a scrolling key, or a scroll while a
+// pointer is held on the list (its bar); of the bottom by any of these that can move the view
+// from it (up: a turn down or a key down at the bottom moves nothing, and the wheel's last turns
+// after it has come back must not let go again). The list takes its bottom again only inside the
+// reader's own move toward the newest: the reader's last input is one that can move the view
+// that way (a turn of the wheel down, a key down, a touch, the pointer held on the list:
+// `toward`), and a scroll then moves the view toward the newest beyond the list's own writes
+// (`seen`) and ends at the real bottom of rows that reach the newest. Nothing else takes it: an
+// input toward the older, or the view seen moving toward the older, ends the reader's move; a
+// range that shrinks under the view (the browser clamps it to its new end) moves it toward the
+// older; the list's own corrections are not the reader's.
 
 /** The keys that scroll a list that has the focus, up (toward the older) or down. */
 const UP = new Set(['ArrowUp', 'PageUp', 'Home'])
@@ -42,7 +48,10 @@ export class Holder {
   /** The reader's row and its top in the box. */
   private anchor: { row: Element; y: number } | null = null
   private held = false
-  private wasBottom = false
+  /** The reader's last input can move the view toward the newest (a move that may take the bottom again). */
+  private toward = false
+  /** The view's scrollTop at the last scroll, moved by the list's own writes since. */
+  private seen: number
   private readonly sized = new ResizeObserver(() => this.put())
   private readonly changed = new MutationObserver(() => this.put())
   private readonly watched = new Set<Element>()
@@ -58,6 +67,7 @@ export class Holder {
     public reaches: boolean,
     private readonly meets: (m: Meets) => void,
   ) {
+    this.seen = scroller.scrollTop
     scroller.addEventListener('scroll', this.scrolled, { passive: true })
     scroller.addEventListener('wheel', this.wheel, { passive: true })
     scroller.addEventListener('touchmove', this.touch, { passive: true })
@@ -114,7 +124,7 @@ export class Holder {
   put() {
     const s = this.scroller
     // As far as the scroller goes: it stops at its own end.
-    if (this.place.at === 'bottom') s.scrollTop = s.scrollHeight
+    if (this.place.at === 'bottom') this.write(s.scrollHeight)
     else if (this.place.at === 'centre') {
       const row = this.row(this.place.id)
       if (row) {
@@ -134,7 +144,18 @@ export class Holder {
   }
 
   private to(top: number) {
-    if (Math.abs(this.scroller.scrollTop - top) >= 0.5) this.scroller.scrollTop = top
+    if (Math.abs(this.scroller.scrollTop - top) >= 0.5) this.write(top)
+  }
+
+  /**
+   * The list's own write of the view's place, from where it was before the list's commit (or
+   * now): `seen` moves by as much, so a move of the reader's whose scroll has not come yet is
+   * still told apart, and a clamp the write did not undo still reads as a move toward the older.
+   */
+  private write(top: number) {
+    const from = this.base ?? this.scroller.scrollTop
+    this.scroller.scrollTop = top
+    this.seen += this.scroller.scrollTop - from
   }
 
   /** The reader's row back where it was in the view: the view moved by what moved it in the box. */
@@ -144,7 +165,7 @@ export class Holder {
     const d = this.y(a.row) - a.y
     if (Math.abs(d) < 0.5) return
     const before = this.base ?? this.scroller.scrollTop
-    this.scroller.scrollTop = before + d
+    this.write(before + d)
     // What the scroller took (it rounds, or stops at an end): the rest is put at the next time.
     a.y += this.scroller.scrollTop - before
   }
@@ -180,7 +201,6 @@ export class Holder {
   private release() {
     this.place = { at: 'free' }
     this.choose()
-    this.wasBottom = this.gap() <= 1
   }
 
   /** Input that moves the view (`up`: toward the older; none: either way). */
@@ -189,27 +209,39 @@ export class Holder {
   }
 
   private readonly wheel = (e: WheelEvent) => {
-    if (e.deltaY !== 0) this.moved(e.deltaY < 0)
+    if (e.deltaY === 0) return
+    this.toward = e.deltaY > 0
+    this.moved(e.deltaY < 0)
   }
 
-  private readonly touch = () => this.moved()
+  private readonly touch = () => {
+    this.toward = true
+    this.moved()
+  }
 
   private readonly key = (e: KeyboardEvent) => {
     const up = UP.has(e.key) || (e.key === ' ' && e.shiftKey)
-    if (up || DOWN.has(e.key) || e.key === ' ') this.moved(up)
+    if (!up && !DOWN.has(e.key) && e.key !== ' ') return
+    this.toward = !up
+    this.moved(up)
   }
 
-  private readonly down = () => (this.held = true)
+  private readonly down = () => {
+    this.held = true
+    this.toward = true
+  }
   private readonly up = () => (this.held = false)
 
   private readonly scrolled = () => {
+    const s = this.scroller
+    const moved = s.scrollTop - this.seen
+    this.seen = s.scrollTop
+    if (moved < 0) this.toward = false
     if (this.held) this.moved()
     if (this.place.at === 'free') {
       this.settle()
       this.choose()
-      const bottom = this.gap() <= 1
-      if (bottom && !this.wasBottom && this.reaches) this.place = { at: 'bottom' }
-      this.wasBottom = bottom
+      if (moved > 0 && this.toward && this.reaches && this.gap() <= 1) this.place = { at: 'bottom' }
     }
     this.tell()
   }

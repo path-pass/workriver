@@ -964,16 +964,21 @@ conversation stays the one that was open.
   (the user's own message, an agent's reply, a card taller than the rows) is drawn there, in
   view; once the view has been at the bottom it is at the bottom in every frame after. One
   opened at a message holds that message in the middle. A pixel below the last row keeps the
-  bottom row whole where its height is fractional. The reader moving the view lets go, and
-  that is read from the reader's input alone (a turn of the wheel, a touch moving, a
-  scrolling key in the list, a scroll while a pointer is held on it or its bar): of the
-  message jumped to, any of these; of the bottom, only those that can move the view from it
-  (up: a turn down at the bottom moves nothing, and the wheel's last turns after the view has
-  come back must not let go again). A move of the view that follows none of these is the
-  page's and lets go of nothing. A scroll that brings the view to the bottom of a list that
-  reaches the newest, from a place that was not the bottom, takes its bottom again (one case
-  is not the reader's: a row below a free view that shrinks so that the browser clamps the
-  view to the bottom).
+  bottom row whole where its height is fractional. **Letting go is liberal, taking the bottom
+  again is strict.** The reader moving the view lets go, and that is read from the reader's
+  input alone (a turn of the wheel, a touch moving, a scrolling key in the list, a scroll
+  while a pointer is held on it or its bar): of the message jumped to, any of these; of the
+  bottom, only those that can move the view from it (up: a turn down at the bottom moves
+  nothing, and the wheel's last turns after the view has come back must not let go again). A
+  move of the view that follows none of these is the page's and lets go of nothing. The bottom
+  is taken again only inside the reader's own move toward the newest: the reader's last input
+  is one that can move the view that way (a turn of the wheel down, a key down, a touch, a
+  pointer held on the list), and a scroll then moves the view toward the newest, beyond what
+  the list's own corrections moved it, to the real bottom of a list that reaches the newest.
+  Nothing else takes it: an input toward the older, or the view seen moving toward the older,
+  ends the reader's move; a range that shrinks under a free view (the browser clamps the view
+  to its new end) moves it toward the older; the list's own corrections are not the
+  reader's.
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
