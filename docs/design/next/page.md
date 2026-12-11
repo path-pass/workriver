@@ -904,7 +904,8 @@ conversation stays the one that was open.
   positions the service gave it, to read the page before it and the one after it (`newer`
   while more remained, else `upto`): a page dropped is read again on the way back from the
   position its neighbour gave, never one worked out, and a list whose page at the newest
-  was dropped no longer reaches the newest. The focus and the ends of a selection keep their
+  was dropped no longer reaches the newest. The scrollbar stands for the pages kept, not
+  for the whole conversation. The focus and the ends of a selection keep their
   pages, and those between them and the view, so they are never taken out of the DOM; while
   they keep more than the view's pages and one each side, no page is read either way. What
   a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
