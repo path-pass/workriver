@@ -86,7 +86,7 @@ test("a message's head opens its conversation at it", async ({ page, d }) => {
   await expect(page.locator(`[data-message="${first}"]`).first()).toBeVisible()
 })
 
-test('a request that comes while the page is open sounds and notifies once; its head opens its card, where one of its options answers it', async ({ page, d }) => {
+test("a request that comes while the page is open sounds and notifies once; it waits behind the open list's \"N new\", its head opens its card, where one of its options answers it", async ({ page, d }) => {
   // The sound and the notification are seen through stand-ins of the browser's own.
   await page.addInitScript(() => {
     const w = window as unknown as { told: string[] }
@@ -140,6 +140,10 @@ test('a request that comes while the page is open sounds and notifies once; its 
     }, { timeout: 60_000 })
     .not.toBe('')
   const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
+  // The list is open: the row waits behind "N new" and comes in by the reader's click.
+  await expect(page.locator('[data-fresh]')).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await page.locator('[data-fresh]').click()
   await expect(row).toBeVisible()
   const agent = await row.locator('b').first().textContent()
   // Its notification, once; a sound (two notes); nothing for a row that was there at load

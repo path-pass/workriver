@@ -3,6 +3,7 @@ import type en from './en'
 
 const zhCN: OneForm<typeof en> = {
   nothing: '没有需要你处理的事。',
+  fresh_other: '新到 {{count}} 条',
   groups: {
     gates_other: '关卡 {{count}} 条',
     approvals_other: '请求 {{count}} 条',

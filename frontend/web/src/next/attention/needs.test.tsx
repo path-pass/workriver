@@ -134,6 +134,8 @@ describe('the groups and their rows (7.2)', () => {
     expect(group('messages')!.querySelector('h3')!.textContent).toBe(`${n.messages.length} messages to you`)
     expect(group('signIn')!.querySelector('h3')!.textContent).toBe('1 expired sign-in')
     expect(rows('message').map(r => r.querySelector('p')!.textContent)).toEqual(n.messages.map(m => m.text.split('\n')[0]))
+    // Opened again (while open, what arrives waits behind "N new").
+    await act(async () => root.render(<></>))
     await draw(asks(), f.asks.projects)
     expect(group('approvals')!.querySelector('h3')!.textContent).toBe('1 request')
   })
@@ -263,6 +265,50 @@ describe('a row answered here stays in its place until the list is opened again 
     await draw(n)
     await draw({ ...n, messages: n.messages.slice(1) })
     expect(rows('message').map(r => r.getAttribute('data-id'))).toEqual(n.messages.slice(1).map(m => m.id))
+  })
+})
+
+describe('while open, the list changes only by the reader\'s act: what arrives waits behind "N new" (P2-3)', () => {
+  const fresh = () => host.querySelector<HTMLButtonElement>('[data-fresh]')
+  const order = () => [...host.querySelectorAll('[data-row]')].map(r => r.getAttribute('data-id'))
+
+  it('two messages on screen, the first gate arrives: no group comes above them; one line says it; a click puts it in', async () => {
+    const n = waits()
+    const two = { ...n, gates: [], sign_in: [], messages: n.messages.slice(0, 2) }
+    await draw(two)
+    const before = order()
+    expect(fresh()).toBeNull()
+    await draw({ ...two, gates: n.gates })
+    expect(order()).toEqual(before)
+    expect(group('gates')).toBeNull()
+    expect(fresh()!.textContent).toBe('1 new')
+    await act(async () => fresh()!.click())
+    expect(fresh()).toBeNull()
+    expect(rows('gate').map(r => r.getAttribute('data-id'))).toEqual(n.gates.map(g => g.task))
+    expect(order()).toEqual([...n.gates.map(g => g.task), ...before])
+  })
+
+  it('a request and a message that arrive are counted together; opening the list again puts them in too', async () => {
+    const n = waits()
+    const one = { ...n, messages: n.messages.slice(0, 1) }
+    await draw(one)
+    const a = asks().approvals
+    await draw({ ...one, approvals: a, messages: n.messages.slice(0, 2) })
+    expect(fresh()!.textContent).toBe('2 new')
+    expect(group('approvals')).toBeNull()
+    expect(rows('message')).toHaveLength(1)
+    await act(async () => root.render(<></>))
+    await draw({ ...one, approvals: a, messages: n.messages.slice(0, 2) })
+    expect(fresh()).toBeNull()
+    expect([rows('approval').length, rows('message').length]).toEqual([1, 2])
+  })
+
+  it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
+    const none = { gates: [], approvals: [], messages: [], sign_in: [], names: {} }
+    await draw(none)
+    await draw({ ...none, gates: waits().gates })
+    expect(fresh()!.textContent).toBe('1 new')
+    expect(host.textContent).not.toContain('Nothing needs you.')
   })
 })
 

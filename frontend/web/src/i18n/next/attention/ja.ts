@@ -3,6 +3,7 @@ import type en from './en'
 
 const ja: OneForm<typeof en> = {
   nothing: '対応が必要なものはありません。',
+  fresh_other: '新着 {{count}} 件',
   groups: {
     gates_other: 'ゲート {{count}} 件',
     approvals_other: 'リクエスト {{count}} 件',

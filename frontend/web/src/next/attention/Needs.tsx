@@ -3,7 +3,8 @@
 // counts its rows in words; the label carries no number. The rows are in the service's order.
 // A row's action is the card's own (one component, one write: W26, W24); a click on its head
 // opens it where it is. A request has no action here: it is answered on its card, where it is
-// shown whole (page.md 17 P4). A plain list: bounded by what waits, it holds no place.
+// shown whole (page.md 17 P4). A plain list: bounded by what waits, it holds no place. While
+// open it changes only by the reader's act (useKept): what arrives waits behind "N new".
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
@@ -21,42 +22,56 @@ import { Button } from '@/ui/primitives/button'
 import { goTo, useNeeds, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
 
-const NONE: AllNeeds = { gates: [], approvals: [], messages: [], sign_in: [], names: {} }
 
 export function Needs() {
   const read = useNeeds()
-  const { t } = useAttentionText()
-  const n = read.data ?? NONE
-  const gates = useKept(n.gates, g => g.task)
-  const messages = useKept(n.messages, m => m.id)
+  // Each opening of the list, the first when it is shown, another by its "N new".
+  const [opened, setOpened] = useState(0)
   if (read.data === undefined) return read.error !== undefined ? <FailedRead error={read.error} retry={read.retry} /> : <Placeholder />
-  if (gates.shown.length + n.approvals.length + messages.shown.length + n.sign_in.length === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
+  return <Opened key={opened} n={read.data} again={() => setOpened(o => o + 1)} />
+}
+
+/** The list as it was opened (useKept): a new opening (`again`) is a new one, from the read as it is. */
+function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
+  const { t } = useAttentionText()
+  const gates = useKept(n.gates, g => g.task)
+  const approvals = useKept(n.approvals, a => a.approval.id)
+  const messages = useKept(n.messages, m => m.id)
+  const signIns = useKept(n.sign_in, s => `${s.machine}:${s.harness}`)
+  const held = gates.held + approvals.held + messages.held + signIns.held
+  const waiting = (g: { shown: { settled: boolean }[] }) => g.shown.filter(s => !s.settled).length
+  if (gates.shown.length + approvals.shown.length + messages.shown.length + signIns.shown.length + held === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3" data-needs="">
+      {held > 0 && (
+        <button type="button" className="self-start text-xs text-ink underline underline-offset-2" data-fresh="" onClick={again}>
+          {t('fresh', { count: held })}
+        </button>
+      )}
       {gates.shown.length > 0 && (
-        <Group kind="gates" count={n.gates.length}>
+        <Group kind="gates" count={waiting(gates)}>
           {gates.shown.map(({ row: g, settled }) => (
             <GateRow key={g.task} g={g} settled={settled} answered={() => gates.settle(g)} />
           ))}
         </Group>
       )}
-      {n.approvals.length > 0 && (
-        <Group kind="approvals" count={n.approvals.length}>
-          {n.approvals.map(a => (
+      {approvals.shown.length > 0 && (
+        <Group kind="approvals" count={waiting(approvals)}>
+          {approvals.shown.map(({ row: a }) => (
             <ApprovalRow key={a.approval.id} a={a} />
           ))}
         </Group>
       )}
       {messages.shown.length > 0 && (
-        <Group kind="messages" count={n.messages.length}>
+        <Group kind="messages" count={waiting(messages)}>
           {messages.shown.map(({ row: m, settled }) => (
             <MessageRow key={m.id} m={m} names={n.names} settled={settled} read={() => messages.settle(m)} />
           ))}
         </Group>
       )}
-      {n.sign_in.length > 0 && (
-        <Group kind="signIn" count={n.sign_in.length}>
-          <SignIns rows={n.sign_in} />
+      {signIns.shown.length > 0 && (
+        <Group kind="signIn" count={waiting(signIns)}>
+          <SignIns rows={signIns.shown.map(s => s.row)} />
         </Group>
       )}
     </div>
@@ -102,15 +117,19 @@ function Since({ at }: { at: number }) {
 }
 
 /**
- * A group's rows as the service gives them, and in their places the rows answered here that
- * left since: each stays where it was last drawn, settled, until the list is opened again (so
- * the next row's action does not come under the pointer within a read of the click).
+ * A group's rows as the list was opened: while it is open it changes only by the reader's act,
+ * so no row's action comes under the pointer by itself (page.md 7.2). The rows of the read that
+ * were there when it was opened, in the read's order, and in their places the rows answered
+ * here that left since, each where it was last drawn, settled; a row that came since is held,
+ * counted (`held`), until the list is opened again (its "N new", or reopening it).
  */
 function useKept<T>(rows: T[], key: (r: T) => string) {
+  const [opened] = useState(() => new Set(rows.map(key)))
   const [kept, setKept] = useState<ReadonlyMap<string, T>>(new Map())
   const last = useRef<string[]>([])
   const present = new Set(rows.map(key))
-  const shown = rows.map(row => ({ row, settled: false }))
+  const admitted = rows.filter(row => opened.has(key(row)))
+  const shown = admitted.map(row => ({ row, settled: false }))
   const gone = [...kept]
     .filter(([k]) => !present.has(k))
     .map(([k, row]) => ({ row, at: last.current.indexOf(k) }))
@@ -120,7 +139,7 @@ function useKept<T>(rows: T[], key: (r: T) => string) {
   useLayoutEffect(() => {
     last.current = order
   })
-  return { shown, settle: (row: T) => setKept(m => new Map(m).set(key(row), row)) }
+  return { shown, held: rows.length - admitted.length, settle: (row: T) => setKept(m => new Map(m).set(key(row), row)) }
 }
 
 function GateRow({ g, settled, answered }: { g: Answer['gates'][number]; settled: boolean; answered: () => void }) {

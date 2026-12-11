@@ -1,6 +1,9 @@
 // "Needs you" (src/next/attention/, page.md 7.2): its groups, its rows, the notification.
 const en = {
   nothing: 'Nothing needs you.',
+  // Rows that came while the list is open: a click puts them in.
+  fresh_one: '{{count}} new',
+  fresh_other: '{{count}} new',
   // Each group's head counts its rows in words.
   groups: {
     gates_one: '{{count}} gate',
