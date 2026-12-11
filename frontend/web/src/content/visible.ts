@@ -40,6 +40,23 @@ export function visibleStrict(s: string): string {
   return s.replace(EVERY, symbol)
 }
 
+/** What visible() draws, in the pieces a shortening keeps or leaves out whole: a `⟨U+…⟩` mark, any other code point. */
+export function pieces(s: string): string[] {
+  return s.match(/\u27e8U\+[0-9A-F]{4,6}\u27e9|[^]/gu) ?? []
+}
+
+/** The first of `ps` that together hold at most `n` code points: a mark is never cut. */
+export function fit(ps: readonly string[], n: number): string[] {
+  const out: string[] = []
+  let used = 0
+  for (const p of ps) {
+    used += [...p].length
+    if (used > n) break
+    out.push(p)
+  }
+  return out
+}
+
 /** One character as it is shown: a control as its symbol, any other as its code point. */
 function symbol(c: string): string {
   const n = c.codePointAt(0)!

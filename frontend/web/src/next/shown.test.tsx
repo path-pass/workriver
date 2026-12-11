@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { ChipName, Content } from '@/content/Chips'
+import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Tip } from '@/ui/Tip'
@@ -78,9 +79,20 @@ describe('the shared components draw a name visible', () => {
     page()
   })
 
-  it("Who: an agent's mark, its initials", async () => {
-    await draw(<Who name={`${RLO}worker-3`} />)
-    expect(host.querySelector('.who')!.textContent).toBe('⟨3')
+  it("Who: an agent's mark, its initials: a mark of the name is whole, never its bracket alone", async () => {
+    await draw(<><Who name={`${RLO}worker-3`} /><Who name={`${RLO}ab cd`} /></>)
+    expect([...host.querySelectorAll('.who')].map(w => w.textContent)).toEqual([`${SHOWN}3`, `${SHOWN}C`])
+    page()
+  })
+
+  it('ChipName: shortened in the middle, a mark at either end of the cut is whole or left out', async () => {
+    const atHead = `${'a'.repeat(15)}${RLO}${'b'.repeat(20)}.md`
+    const atTail = `${'a'.repeat(30)}${RLO}bbbb.md`
+    await draw(<><ChipName name={atHead} /><ChipName name={atTail} /></>)
+    const shown = [...host.querySelectorAll('.chip-name [aria-hidden]')].map(s => s.textContent)
+    expect(shown).toEqual([`${'a'.repeat(15)}…bbbbbbb.md`, `${'a'.repeat(22)}…bbbb.md`])
+    // The whole name, visible, is still read out.
+    expect([...host.querySelectorAll('.chip-name .sr-only')].map(s => s.textContent)).toEqual([visible(atHead), visible(atTail)])
     page()
   })
 

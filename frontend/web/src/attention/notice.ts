@@ -1,6 +1,8 @@
 // A desktop notification of the browser, for both pages: off until the user turns it on in
 // settings, which asks the browser's permission then.
 
+import { fit, pieces } from '@/content/visible'
+
 const NOTIFY = 'workriver.notify'
 /** Whether the user asked to be notified (off until they turn it on in Settings). */
 export function notifyWanted() { try { return localStorage.getItem(NOTIFY) === '1' } catch { return false } }
@@ -14,10 +16,12 @@ export async function wantNotify(on: boolean): Promise<boolean> {
 /** The most characters (code points) a notification's title or body has: what is past it is cut to "…". */
 export const NOTICE_CHARS = 200
 
-/** `s` cut to NOTICE_CHARS code points, "…" the last when it is cut: never a character split. */
+/**
+ * `s` cut to NOTICE_CHARS code points, "…" the last when it is cut: never a character split, nor
+ * a mark of visible() (`⟨U+202E⟩`), which is kept whole or left out.
+ */
 function bounded(s: string): string {
-  const all = [...s]
-  return all.length <= NOTICE_CHARS ? s : all.slice(0, NOTICE_CHARS - 1).join('') + '…'
+  return [...s].length <= NOTICE_CHARS ? s : fit(pieces(s), NOTICE_CHARS - 1).join('') + '…'
 }
 
 /**

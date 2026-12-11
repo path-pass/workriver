@@ -2,7 +2,7 @@
 // with its name (a file, a link elsewhere).
 import { Fragment, type ReactNode } from 'react'
 import { contentLang } from '@/i18n'
-import { visible } from './visible'
+import { fit, pieces, visible } from './visible'
 import { Tip } from '@/ui/Tip'
 import { Icon } from '@/ui/Icon'
 
@@ -48,10 +48,11 @@ const CHIP_CHARS = 30
  */
 export function ChipName({ name: given }: { name: string }) {
   const name = visible(given)
-  if (name.length <= CHIP_CHARS) return <span className="chip-name" lang={contentLang(name)}>{name}</span>
+  const all = pieces(name)
+  if (fit(all, CHIP_CHARS).length === all.length) return <span className="chip-name" lang={contentLang(name)}>{name}</span>
   const ext = /\.[A-Za-z0-9]{1,8}$/.exec(name)?.[0] ?? ''
-  const tail = name.slice(-Math.max(ext.length + 6, 10))
-  const shown = `${name.slice(0, CHIP_CHARS - tail.length - 1)}…${tail}`
+  const tail = fit(all.toReversed(), Math.max(ext.length + 6, 10)).reverse().join('')
+  const shown = `${fit(all, CHIP_CHARS - [...tail].length - 1).join('')}…${tail}`
   return (
     <Tip text={<Content text={name} />}>
       <span className="chip-name" lang={contentLang(name)}>
