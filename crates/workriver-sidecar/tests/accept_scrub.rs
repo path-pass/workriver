@@ -10,6 +10,9 @@ mod evidence;
 #[path = "accept/shim.rs"]
 mod shim;
 
+#[path = "accept/shell.rs"]
+mod shell;
+
 use std::path::Path;
 
 use evidence::{Evidence, Scrub};
@@ -104,14 +107,15 @@ fn what_the_rig_prints_is_scrubbed() {
 /// of a growing output (each page about 300 KB) and of an unchanged agent row stay small.
 #[test]
 fn the_api_log_stays_small_over_many_polls() {
-    let mut log = Vec::new();
+    let mut log = evidence::Log::default();
     let row = |seq: u64| serde_json::json!({"seq": seq, "kind": "delta", "body": {"text": "x".repeat(1500)}});
     for i in 0..300u64 {
         let items: Vec<_> = (1..=200).map(|k| row(i + k)).collect();
-        evidence::keep(&mut log, serde_json::json!({"method": "GET", "path": "/api/agents/a1/output?limit=200", "sent": null, "status": 200, "got": {"items": items, "older": null}}));
-        evidence::keep(&mut log, serde_json::json!({"method": "GET", "path": "/api/agents/a1", "sent": null, "status": 200, "got": {"agent": {"id": "a1", "state": "working"}}}));
-        evidence::keep(&mut log, serde_json::json!({"method": "GET", "path": "/api/big", "sent": null, "status": 200, "got": "y".repeat(200 * 1024 + i as usize)}));
+        log.keep(serde_json::json!({"method": "GET", "path": "/api/agents/a1/output?limit=200", "sent": null, "status": 200, "got": {"items": items, "older": null}}));
+        log.keep(serde_json::json!({"method": "GET", "path": "/api/agents/a1", "sent": null, "status": 200, "got": {"agent": {"id": "a1", "state": "working"}}}));
+        log.keep(serde_json::json!({"method": "GET", "path": "/api/big", "sent": null, "status": 200, "got": "y".repeat(200 * 1024 + i as usize)}));
     }
+    let log = log.entries;
     let bytes = serde_json::Value::Array(log.clone()).to_string().len();
     assert!(bytes < 2 * 1024 * 1024, "the log is {bytes} bytes");
     // The unchanged row is one entry with its repeats; an output read keeps its seqs.
@@ -124,4 +128,51 @@ fn the_api_log_stays_small_over_many_polls() {
     assert_eq!(first["got"]["last_seq"], 200);
     let big = log.iter().find(|e| e["path"] == "/api/big").unwrap();
     assert!(big["got"]["bytes"].as_u64().unwrap() > 200 * 1024);
+}
+
+/// A case's log has one byte budget: answers that change each time (no repeat to fold, each
+/// under the body cut) stop being kept past it, and the case's evidence says how many and how
+/// much were left out.
+#[test]
+fn a_case_log_keeps_to_its_budget_and_counts_what_it_left_out() {
+    let mut log = evidence::Log::default();
+    log.begin();
+    for i in 0..400u64 {
+        log.keep(serde_json::json!({"method": "GET", "path": "/api/agents/a1", "sent": null, "status": 200, "got": {"n": i, "text": "z".repeat(60 * 1024)}}));
+    }
+    let (calls, omitted) = log.case();
+    let bytes = serde_json::Value::Array(calls.clone()).to_string().len();
+    assert!(bytes <= evidence::CASE_LOG_BUDGET, "the case's log is {bytes} bytes");
+    let count = omitted["count"].as_u64().unwrap();
+    assert!(count > 0 && count as usize + calls.len() == 400, "kept {}, omitted {omitted}", calls.len());
+    assert!(omitted["bytes"].as_u64().unwrap() > count * 60 * 1024);
+    // The next case has its whole budget again.
+    log.begin();
+    log.keep(serde_json::json!({"method": "GET", "path": "/api/x", "sent": null, "status": 200, "got": 1}));
+    let (calls, omitted) = log.case();
+    assert_eq!((calls.len(), omitted["count"].as_u64()), (1, Some(0)));
+}
+
+/// The escalate case removes `$HOME/cache` under a re-set `HOME`: that HOME is a new folder the
+/// rig made in the run's own private temp directory, named by its absolute path, quoted; run as
+/// it is, the command removes that folder's `cache` and nothing of the real `HOME`'s.
+#[test]
+fn the_escalate_command_names_only_a_folder_made_in_the_runs_temp() {
+    let base = tempfile::Builder::new().prefix("esc-").tempdir().unwrap();
+    // A run's temp directory whose path needs quoting.
+    let tmp = base.path().join("run's tmp $x");
+    std::fs::create_dir(&tmp).unwrap();
+    let home = shell::escalate_home(&tmp).unwrap();
+    assert!(home.starts_with(&tmp) && home != tmp && home.is_dir(), "{}", home.display());
+    let cmd = shell::escalate_command(&home);
+    let real = base.path().join("real-home");
+    std::fs::create_dir_all(real.join("cache")).unwrap();
+    std::fs::create_dir_all(home.join("cache")).unwrap();
+    let out = std::process::Command::new("/bin/sh").arg("-c").arg(&cmd).env("HOME", &real).output().unwrap();
+    assert!(out.status.success(), "{cmd}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(!home.join("cache").exists(), "{cmd} left the made folder's cache");
+    assert!(real.join("cache").is_dir(), "{cmd} removed the real HOME's cache");
+    // Each run makes its own: a second is another folder.
+    let again = shell::escalate_home(&tmp).unwrap();
+    assert_ne!(again, home);
 }

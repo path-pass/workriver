@@ -15,7 +15,7 @@ pub struct Api {
     token: String,
     agent: ureq::Agent,
     /// Every call and its answer, in order, for the evidence.
-    pub log: Arc<Mutex<Vec<Value>>>,
+    pub log: Arc<Mutex<crate::evidence::Log>>,
 }
 
 impl Api {
@@ -42,7 +42,7 @@ impl Api {
     }
 
     fn keep(&self, method: &str, path: &str, sent: Option<&Value>, status: u16, got: &Value) {
-        crate::evidence::keep(&mut self.log.lock().unwrap(), json!({"method": method, "path": path, "sent": sent, "status": status, "got": got}));
+        self.log.lock().unwrap().keep(json!({"method": method, "path": path, "sent": sent, "status": status, "got": got}));
     }
 
     /// `GET path`: the answer's status and body (JSON, or the text as a string).

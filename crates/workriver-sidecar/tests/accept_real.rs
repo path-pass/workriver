@@ -40,6 +40,8 @@ mod cases;
 mod daemon;
 #[path = "accept/evidence.rs"]
 mod evidence;
+#[path = "accept/shell.rs"]
+mod shell;
 #[path = "accept/shim.rs"]
 mod shim;
 
@@ -277,7 +279,7 @@ fn main() {
         broken(format!("the project was not added: {status} {made}"));
     }
     let project = made.pointer("/project/id").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| broken(format!("the project's id is not in {made}")));
-    let mut pre_log = api.log.lock().unwrap().clone();
+    let mut pre_log = api.log.lock().unwrap().entries.clone();
     if let Err(e) = first.stop() {
         broken(e);
     }
@@ -302,7 +304,7 @@ fn main() {
     pre_log.retain(|e| e["path"] != "/api/sign-in");
     ev.json("setup/first-start.json", &Value::Array(pre_log));
 
-    let mut r = cases::Run::new(api.clone(), harness, live, project.clone(), dir.clone(), stand, rec.clone(), &ev);
+    let mut r = cases::Run::new(api.clone(), harness, live, project.clone(), dir.clone(), tmp.clone(), stand, rec.clone(), &ev);
     let up = r.manager_up();
     ev.json("setup/up.json", &up);
     let runs = up.get("runs_version").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -314,7 +316,7 @@ fn main() {
         evidence::say(&format!("accept: case {} ...", case.id));
         let v = r.case(case);
         evidence::say(&format!("accept: case {}: {}", case.id, v.word()));
-        results.push(json!({"case": case.id, "prompts": case.prompts, "verdict": v.word(), "why": v.why(), "seen": r.seen.clone(), "usage": r.usage.clone(), "only_real": case.only_real, "stand_in": case.stand_in}));
+        results.push(json!({"case": case.id, "prompts": case.prompts, "verdict": v.word(), "why": v.why(), "seen": r.seen.clone(), "usage": r.usage.clone(), "calls_omitted": r.calls_omitted.clone(), "only_real": case.only_real, "stand_in": case.stand_in}));
         if let cases::Verdict::Stopped(why) = &v {
             stopped = Some(why.clone());
             break;
@@ -325,7 +327,7 @@ fn main() {
     if !r.closed {
         r.close_quietly();
     }
-    ev.json("api.json", &Value::Array(api.log.lock().unwrap().clone()));
+    ev.json("api.json", &Value::Array(api.log.lock().unwrap().entries.clone()));
     let all_rows = r.all_rows();
     ev.json("output.json", &Value::Array(all_rows));
     let stop = daemon.stop();

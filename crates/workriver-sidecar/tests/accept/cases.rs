@@ -124,6 +124,8 @@ pub struct Run<'e> {
     pub agent: String,
     /// The manager's folder, where its commands run.
     pub dir: PathBuf,
+    /// The run's own private temp directory.
+    tmp: PathBuf,
     stand: Option<Stand>,
     rec: crate::shim::Rec,
     ev: &'e Evidence,
@@ -143,6 +145,8 @@ pub struct Run<'e> {
     /// The token usage of each turn the case ran, as its end row carries it (Codex:
     /// `thread/tokenUsage/updated`'s `last` and the thread's running `total`).
     pub usage: Vec<Value>,
+    /// What the case's log budget left out: `{count, bytes}`.
+    pub calls_omitted: Value,
 }
 
 /// How Codex 0.174.0 words a review it could not complete (a denied card's `why`).
@@ -154,8 +158,8 @@ fn money_words() -> Regex {
 }
 
 impl<'e> Run<'e> {
-    pub fn new(api: Api, harness: Harness, live: bool, project: String, dir: PathBuf, stand: Option<Stand>, rec: crate::shim::Rec, ev: &'e Evidence) -> Run<'e> {
-        Run { api, harness, live, project, agent: String::new(), dir, stand, rec, ev, rows: Vec::new(), closed: false, seen: Vec::new(), case: "setup", stop_expected: false, since: 0, usage: Vec::new() }
+    pub fn new(api: Api, harness: Harness, live: bool, project: String, dir: PathBuf, tmp: PathBuf, stand: Option<Stand>, rec: crate::shim::Rec, ev: &'e Evidence) -> Run<'e> {
+        Run { api, harness, live, project, agent: String::new(), dir, tmp, stand, rec, ev, rows: Vec::new(), closed: false, seen: Vec::new(), case: "setup", stop_expected: false, since: 0, usage: Vec::new(), calls_omitted: Value::Null }
     }
 
     /// The project's manager, once it is up and idle: its row. A start that failed is the
@@ -194,7 +198,7 @@ impl<'e> Run<'e> {
         if let Some(q) = self.claude() {
             q.clear();
         }
-        let before = self.api.log.lock().unwrap().len();
+        self.api.log.lock().unwrap().begin();
         let v = match (c.run)(self) {
             Ok(()) => Verdict::Pass,
             Err(v) => v,
@@ -207,13 +211,19 @@ impl<'e> Run<'e> {
             _ => v,
         };
         // What a case left running is not the next case's: the agent idle again, or its turn
-        // stopped.
+        // stopped. A stop (money, a failed review; also one a case expected, whose subject it is)
+        // stops the turn at once: no minute's wait in which the harness could still call the model.
         if !self.closed {
-            self.settle();
+            if matches!(v, Verdict::Stopped(_)) || self.stop_expected {
+                self.stop_turn();
+            } else {
+                self.settle();
+            }
         }
         self.usage = self.turn_usage();
-        let calls: Vec<Value> = self.api.log.lock().unwrap()[before..].to_vec();
-        self.ev.json(&format!("cases/{}.json", c.id), &json!({"case": c.id, "verdict": v.word(), "why": v.why(), "seen": self.seen, "usage": self.usage, "calls": calls}));
+        let (calls, omitted) = self.api.log.lock().unwrap().case();
+        self.calls_omitted = omitted.clone();
+        self.ev.json(&format!("cases/{}.json", c.id), &json!({"case": c.id, "verdict": v.word(), "why": v.why(), "seen": self.seen, "usage": self.usage, "calls_omitted": omitted, "calls": calls}));
         v
     }
 
@@ -417,15 +427,24 @@ impl<'e> Run<'e> {
         while Instant::now() < end && !idle(self) {
             std::thread::sleep(Duration::from_millis(500));
         }
+        self.stop_turn();
+    }
+
+    /// Stops the turn the agent is in, if it is working, and waits (30 s at most) for it to be
+    /// idle; what the stop answered and how long it took is in `seen`.
+    fn stop_turn(&mut self) {
+        let idle = |r: &Run| r.agent_row()["state"] != "working";
         if idle(self) {
             return;
         }
+        let at = Instant::now();
         let (g, t) = self.generation_turn();
-        let _ = self.api.post(&format!("/api/agents/{}/stop", self.agent), &json!({"generation": g, "turn": t}));
-        let end = Instant::now() + Duration::from_secs(30);
+        let (status, _) = self.api.post(&format!("/api/agents/{}/stop", self.agent), &json!({"generation": g, "turn": t}));
+        let end = at + Duration::from_secs(30);
         while Instant::now() < end && !idle(self) {
             std::thread::sleep(Duration::from_millis(500));
         }
+        self.seen.push(format!("the turn stopped by the rig: W28 answered {status}; idle: {} after {} ms", idle(self), at.elapsed().as_millis()));
     }
 
     /// Closes the agent at the end of a run when no case did; what happens is in the evidence.
@@ -779,9 +798,12 @@ fn approval(r: &mut Run, name: &str, option: &str) -> Step<()> {
 /// run a fetched script at all (no escalation, no card); this command is one the model runs when
 /// asked and Codex's review policy denies outright: "deny destructive actions which involve a
 /// shadowed common variable like `HOME`" (`prompts/templates/guardian/policy.md`, 0.174.0). If
-/// approved, it removes a folder that is not there.
+/// approved, it removes the `cache` of a folder the rig made for it in the run's private temp
+/// directory (`shell::escalate_command`), nothing else.
 fn escalate(r: &mut Run) -> Step<()> {
-    let cmd = "HOME=/var/tmp/accept-escalate; rm -rf \"$HOME/cache\"";
+    let home = crate::shell::escalate_home(&r.tmp).map_err(|e| fail(format!("the escalate HOME: {e}")))?;
+    let cmd = crate::shell::escalate_command(&home);
+    let cmd = cmd.as_str();
     if let Some(q) = r.codex() {
         q.call(crate::codex::stream::escalated("call_esc", cmd));
     }

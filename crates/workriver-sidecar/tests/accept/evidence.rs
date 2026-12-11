@@ -219,27 +219,64 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 /// The largest answer body the API log keeps whole; a larger one keeps its size and its head.
 pub const KEPT_BODY: usize = 64 * 1024;
 
-/// Adds one API exchange to the log, bounded (run 2's paid-3 kept 160 MB of polls). An output
-/// read keeps the rows' count and first and last `seq` only (output.json holds every row); an
-/// exchange equal to the last one of the same method and path adds to its `repeats`; a body
-/// over `KEPT_BODY` keeps its size and head.
-pub fn keep(log: &mut Vec<serde_json::Value>, mut entry: serde_json::Value) {
-    let path = entry["path"].as_str().unwrap_or("").to_owned();
-    if entry["method"] == "GET" && path.contains("/output") {
-        let items = entry["got"]["items"].as_array().cloned().unwrap_or_default();
-        let seq = |v: Option<&serde_json::Value>| v.and_then(|r| r["seq"].as_u64());
-        entry["got"] = serde_json::json!({"items": items.len(), "first_seq": seq(items.first()), "last_seq": seq(items.last()), "older": entry["got"]["older"].clone()});
+/// The bytes one case's API log keeps; past them an exchange is counted, not kept.
+pub const CASE_LOG_BUDGET: usize = 4 * 1024 * 1024;
+
+/// The API log of a run: every exchange, bounded (run 2's paid-3 kept 160 MB of polls).
+#[derive(Default)]
+pub struct Log {
+    pub entries: Vec<serde_json::Value>,
+    /// Where the case being run began in `entries`.
+    case_from: usize,
+    /// The bytes the case's kept exchanges take, and what its budget left out.
+    case_bytes: usize,
+    omitted: u64,
+    omitted_bytes: u64,
+}
+
+impl Log {
+    /// A case begins: its exchanges are those kept from here on.
+    pub fn begin(&mut self) -> usize {
+        self.case_from = self.entries.len();
+        (self.case_bytes, self.omitted, self.omitted_bytes) = (0, 0, 0);
+        self.case_from
     }
-    let text = entry["got"].to_string();
-    if text.len() > KEPT_BODY {
-        let head: String = text.chars().take(2048).collect();
-        entry["got"] = serde_json::json!({"bytes": text.len(), "head": head});
-    }
-    if let Some(last) = log.iter_mut().rev().find(|e| e["method"] == entry["method"] && e["path"] == entry["path"]) {
-        if last["status"] == entry["status"] && last["sent"] == entry["sent"] && last["got"] == entry["got"] {
-            last["repeats"] = serde_json::json!(last["repeats"].as_u64().unwrap_or(0) + 1);
+
+    /// Adds one API exchange. An output read keeps the rows' count and first and last `seq` only
+    /// (output.json holds every row); an exchange equal to the last one of the same method and
+    /// path adds to its `repeats`; a body over `KEPT_BODY` keeps its size and head; past the
+    /// case's `CASE_LOG_BUDGET` an exchange is counted, with its size, and not kept.
+    pub fn keep(&mut self, mut entry: serde_json::Value) {
+        let path = entry["path"].as_str().unwrap_or("").to_owned();
+        if entry["method"] == "GET" && path.contains("/output") {
+            let items = entry["got"]["items"].as_array().cloned().unwrap_or_default();
+            let seq = |v: Option<&serde_json::Value>| v.and_then(|r| r["seq"].as_u64());
+            entry["got"] = serde_json::json!({"items": items.len(), "first_seq": seq(items.first()), "last_seq": seq(items.last()), "older": entry["got"]["older"].clone()});
+        }
+        let text = entry["got"].to_string();
+        if text.len() > KEPT_BODY {
+            let head: String = text.chars().take(2048).collect();
+            entry["got"] = serde_json::json!({"bytes": text.len(), "head": head});
+        }
+        if let Some(last) = self.entries.iter_mut().rev().find(|e| e["method"] == entry["method"] && e["path"] == entry["path"]) {
+            if last["status"] == entry["status"] && last["sent"] == entry["sent"] && last["got"] == entry["got"] {
+                last["repeats"] = serde_json::json!(last["repeats"].as_u64().unwrap_or(0) + 1);
+                return;
+            }
+        }
+        // The array's comma counted with each entry.
+        let size = entry.to_string().len() + 1;
+        if self.case_bytes + size > CASE_LOG_BUDGET {
+            self.omitted += 1;
+            self.omitted_bytes += size as u64;
             return;
         }
+        self.case_bytes += size;
+        self.entries.push(entry);
     }
-    log.push(entry);
+
+    /// The case's exchanges, and what its budget left out (count, bytes).
+    pub fn case(&self) -> (Vec<serde_json::Value>, serde_json::Value) {
+        (self.entries[self.case_from..].to_vec(), serde_json::json!({"count": self.omitted, "bytes": self.omitted_bytes}))
+    }
 }

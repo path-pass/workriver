@@ -376,7 +376,10 @@ ran out, and the case's file and `api.json` grew to about 160 MB each (every pol
 Since then: the role allows the review's model (section 2.1); the rig ends a case at the first
 review that could not be completed, `STOPPED` with that reason (dry case `review_fails`); the
 API log keeps an output read as its rows' count and first and last `seq`, folds an unchanged
-answer into a repeat count, and cuts a body over 64 KiB to its size and head.
+answer into a repeat count, cuts a body over 64 KiB to its size and head, and keeps at most
+4 MiB a case: past that an exchange is counted, with its size, in the case's `calls_omitted`.
+A stop (a failed review, money) stops the active turn at once, with a 30 s wait for it to end,
+not after the minute the rig otherwise gives a turn to end by itself.
 
 Run 3 (`20261211-bf6562`), with both models allowed: `own_cli_hint` passed (the review
 approved); the verdicts of all the runs, with their tokens, are in accept.md section 3.1, and
