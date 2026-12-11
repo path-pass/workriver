@@ -93,16 +93,25 @@ fn intents_of(b: &Sqlite, view: &View<'_>, mut ids: Vec<IntentId>) -> Result<BTr
 }
 
 /// The sign-in rows: every machine's agents not closed whose reason is `sign_in`, by machine
-/// and harness, earliest first. "Needs you" shows them, and each machine's card its own.
-pub fn sign_ins(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<SignIn>, Error> {
-    let mut rows: BTreeMap<(String, String), SignIn> = BTreeMap::new();
+/// and harness, earliest first.
+fn sign_ins(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<SignIn>, Error> {
+    let mut out = Vec::new();
     for m in projects::machines(b, view, c)? {
-        for a in agents::unusable_on(b, view, &m.id)?.into_iter().filter(|a| a.unusable_reason.as_deref() == Some(agents::SIGN_IN)) {
-            let (harness, since) = signed_out(&a)?;
-            let row = rows.entry((m.id.as_str().to_string(), harness.clone())).or_insert(SignIn { machine: m.id.clone(), harness, since, agents: 0 });
-            row.since = row.since.min(since);
-            row.agents += 1;
-        }
+        out.extend(sign_ins_on(b, view, &m.id)?);
+    }
+    out.sort_by_key(|r| r.since);
+    Ok(out)
+}
+
+/// One machine's sign-in rows, by harness, earliest first: "needs you" shows them, and the
+/// machine's card its own. The caller has read the machine (R3).
+pub fn sign_ins_on(b: &Sqlite, view: &View<'_>, machine: &MachineId) -> Result<Vec<SignIn>, Error> {
+    let mut rows: BTreeMap<String, SignIn> = BTreeMap::new();
+    for a in agents::unusable_on(b, view, machine)?.into_iter().filter(|a| a.unusable_reason.as_deref() == Some(agents::SIGN_IN)) {
+        let (harness, since) = signed_out(&a)?;
+        let row = rows.entry(harness.clone()).or_insert(SignIn { machine: machine.clone(), harness, since, agents: 0 });
+        row.since = row.since.min(since);
+        row.agents += 1;
     }
     let mut out: Vec<SignIn> = rows.into_values().collect();
     out.sort_by_key(|r| r.since);

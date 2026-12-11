@@ -258,20 +258,17 @@ pub struct MachineParts {
 }
 
 pub fn machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<MachineParts>, Error> {
-    let all = projects::machines(b, view, c)?;
-    let sign_in = needs::sign_ins(b, view, c)?;
-    all.into_iter().map(|m| parts(b, view, c, m, &sign_in)).collect()
+    projects::machines(b, view, c)?.into_iter().map(|m| parts(b, view, c, m)).collect()
 }
 
-/// One machine as [`machines`] has it: a write's receipt.
+/// One machine as [`machines`] has it: a write's receipt, which reads only that machine.
 pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &MachineId) -> Result<MachineParts, Error> {
     let machine = projects::show_machine(b, view, c, id)?;
-    let sign_in = needs::sign_ins(b, view, c)?;
-    parts(b, view, c, machine, &sign_in)
+    parts(b, view, c, machine)
 }
 
-fn parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, machine: Machine, sign_in: &[needs::SignIn]) -> Result<MachineParts, Error> {
-    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &machine.id)?, sign_in: sign_in.iter().filter(|r| r.machine == machine.id).cloned().collect(), machine })
+fn parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, machine: Machine) -> Result<MachineParts, Error> {
+    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &machine.id)?, sign_in: needs::sign_ins_on(b, view, &machine.id)?, machine })
 }
 
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
