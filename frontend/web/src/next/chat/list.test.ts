@@ -35,11 +35,10 @@ describe('the list of a conversation', () => {
     expect(h.end).toBe(false)
   })
 
-  it('an older page goes above, and the first index moves by what was added there', () => {
+  it('an older page goes above', () => {
     const h = start(page([m('c', 3), m('d', 4)], { older: 'o1', upto: 'u1' }))
     const g = before(h, page([m('a', 1), m('b', 2)], { older: 'o0', upto: 'x' }))
     expect(ids(g.items)).toEqual(['a', 'b', 'c', 'd'])
-    expect(g.first).toBe(h.first - 2)
     // Going back changes neither the forward position nor the end.
     expect([older(g), forward(g), g.end]).toEqual(['o0', 'u1', true])
   })
@@ -53,7 +52,7 @@ describe('the list of a conversation', () => {
     const h = start(page([m('a', 1)], { newer: 'n1', upto: 'n1' }))
     const g = after(h, page([m('b', 2), m('c', 3)], { newer: 'n2', upto: 'n2' }))
     expect(ids(g.items)).toEqual(['a', 'b', 'c'])
-    expect([forward(g), g.end, g.first]).toEqual(['n2', false, h.first])
+    expect([forward(g), g.end]).toEqual(['n2', false])
     const k = after(g, page([m('d', 4)], { upto: 'u3' }))
     expect([forward(k), k.end]).toEqual(['u3', true])
     // Once it reached the newest it stays there: a catching up that stopped between pages goes on.
@@ -93,7 +92,6 @@ describe('pages kept and dropped', () => {
     const t = keep(h, 1, 2)
     expect(ids(t.items)).toEqual(['c', 'd', 'e', 'f'])
     expect([older(t), forward(t), t.end]).toEqual(['b3', 'f6', true])
-    expect(t.first).toBe(h.first + 2)
   })
 
   it('a page dropped below means the list no longer reaches the newest; it goes on from the position the page now last gave', () => {
@@ -155,7 +153,6 @@ describe('a held message read again', () => {
       ['b', undefined, undefined],
       ['c', undefined, 2],
     ])
-    expect(now.first).toBe(h.first)
     expect(now.items[1]).toBe(h.items[1])
     expect(reread(h, [m('b', 2)])).toBe(h)
   })

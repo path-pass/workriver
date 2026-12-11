@@ -5,7 +5,7 @@
 // with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. System messages are one
 // quiet line until their cards (section 8, P6).
-import { createContext, lazy, Suspense, useCallback, useContext, useState } from 'react'
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useState } from 'react'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -22,7 +22,9 @@ import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
 
-const MarkdownView = lazy(() => import('@/content/Markdown'))
+// Parsed again only when its text changes: the chips in it read the names themselves, so a page
+// that brings names draws the chips again, not every row's Markdown.
+const MarkdownView = lazy(() => import('@/content/Markdown').then(m => ({ default: memo(m.default) })))
 
 const DAY = 24 * 60 * 60_000
 

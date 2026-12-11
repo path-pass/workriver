@@ -49,7 +49,7 @@ const list = (page: Page) => page.locator('[data-conversation-list]')
  * nothing (page.md 3.4).
  */
 async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<boolean>) {
-  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const scroller = list(page).locator('[data-scroller]')
   await scroller.hover()
   // The wheel events the page has had, counted from the first turn on.
   const had = () =>
@@ -227,14 +227,14 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   await expect(list(page)).toHaveAttribute('data-first', above!.messages[0]!.id)
   const at = `[data-message="${m.id}"]`
   await expect(page.locator(at)).toHaveAttribute('data-at', '')
-  // Once every row has come and the list has put itself in place: the message whole in view.
-  // Not centred: a page put above meanwhile can leave it off the middle (the list's known drift
-  // when it corrects for rows measured above the view, left open for a unit of its own).
+  // Once every row has come and the list has put itself in place: the message whole in view, at
+  // the view's middle (rows put above move it in the rows' box, and the view by as much).
   await settled(page)
   await positioned(page, '[data-conversation-list]', at)
   const p = await placeOf(page, '[data-conversation-list]', at)
   expect(p.above).toBeGreaterThanOrEqual(-0.5)
   expect(p.below).toBeGreaterThanOrEqual(-0.5)
+  expect(Math.abs(p.middle)).toBeLessThanOrEqual(1)
 })
 
 test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
@@ -304,7 +304,7 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
     await r.continue()
   })
   const asked = page.waitForRequest(r => r.url().includes('/api/chat?') && r.url().includes('before='))
-  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const scroller = list(page).locator('[data-scroller]')
   // The reader holds the pointer on the list, as on its bar to drag it: from here on the view
   // moves with no other input event (each move below is the bar's).
   await scroller.hover()
@@ -360,33 +360,70 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
   expect(r.worst, 'the most a row moved in a frame by anything but the reader').toBeLessThanOrEqual(1)
 })
 
-test('a_page_put_above_is_drawn_hidden_and_measured_once', async ({ page, d }) => {
+/**
+ * From now on, in every frame of the list in `page`: how many messages are in it twice, how many
+ * are hidden, how far the row at the top of the view now has moved from where it is now, and the
+ * height of the row `watch` when it is there. Ended by `stop`.
+ */
+async function everyFrame(page: Page, watch?: string) {
+  await list(page).locator('[data-scroller]').evaluate((s, watch) => {
+    const w = window as unknown as { frames: { twice: number; hidden: number; moved: number; height?: number }[]; stop?: boolean }
+    w.frames = []
+    w.stop = false
+    const box = () => s.getBoundingClientRect().top
+    const first = [...s.querySelectorAll<HTMLElement>('[data-row]')].find(x => x.getBoundingClientRect().bottom > box())!
+    const kept = { id: first.dataset.row!, at: first.getBoundingClientRect().top - box() }
+    const frame = () => {
+      const rows = [...s.querySelectorAll<HTMLElement>('[data-message]')]
+      const ids = rows.map(r => r.dataset.message!)
+      const row = s.querySelector<HTMLElement>(`[data-row="${kept.id}"]`)
+      w.frames.push({
+        twice: ids.length - new Set(ids).size,
+        hidden: rows.filter(r => r.closest('[aria-hidden="true"]') !== null || getComputedStyle(r).visibility === 'hidden').length,
+        moved: row ? Math.abs(row.getBoundingClientRect().top - box() - kept.at) : Infinity,
+        height: watch ? s.querySelector(`[data-row="${watch}"]`)?.getBoundingClientRect().height : undefined,
+      })
+      if (!w.stop) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }, watch)
+}
+
+/** Ten more frames, then the frames `everyFrame` saw. */
+async function framesSeen(page: Page) {
+  return page.evaluate(async () => {
+    for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))
+    const w = window as unknown as { frames: { twice: number; hidden: number; moved: number; height?: number }[]; stop: boolean }
+    w.stop = true
+    return w.frames
+  })
+}
+
+test('a_page_put_above_is_drawn_once_where_it_stays_and_moves_nothing', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   await signedIn(page, d)
-  // Every measurement of a row drawn hidden (a message outside the list's own rows), counted.
-  await page.addInitScript(() => {
-    const w = window as unknown as { hidden: number }
-    w.hidden = 0
-    const own = Element.prototype.getBoundingClientRect
-    Element.prototype.getBoundingClientRect = function (this: Element) {
-      if (this.hasAttribute('data-message') && this.closest('[aria-hidden="true"]') && !this.closest('[data-index]')) w.hidden++
-      return own.call(this)
-    }
-  })
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-count', '50')
   await settled(page)
-  expect(await page.evaluate(() => (window as unknown as { hidden: number }).hidden)).toBe(0)
-  // The reader turns the wheel up until the older page is put above.
-  await wheelUntil(page, -2000, async () => (await count(page)) > 50)
-  await expect(list(page)).toHaveAttribute('data-count', '100')
-  await page.evaluate(async () => {
-    for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))
+  // The older page is held until the reader has stopped, so that it comes while the view is still.
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  let asked = false
+  await page.route('**/api/chat?*before=*', async r => {
+    asked = true
+    await held
+    await r.continue()
   })
-  // Its 50 rows, each once: not again while its heights are given before it is put above.
-  expect(await page.evaluate(() => (window as unknown as { hidden: number }).hidden)).toBe(50)
+  await wheelUntil(page, -2000, () => asked)
+  await everyFrame(page)
+  release()
+  await expect(list(page)).toHaveAttribute('data-count', '100')
+  // In every frame: each message drawn once, in the list, never hidden; the row at the top of the
+  // view where it was.
+  const frames = await framesSeen(page)
+  expect(frames.filter(f => f.twice > 0 || f.hidden > 0 || f.moved > 1)).toEqual([])
 })
 
 test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', async ({ page, d }) => {
@@ -412,7 +449,7 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
     await held
     await r.fulfill({ response: res, json: body })
   })
-  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const scroller = list(page).locator('[data-scroller]')
   // The reader turns the wheel up until the older page is asked for.
   await wheelUntil(page, -2000, () => asked)
   // Nearest the view first; those drawn as their one paragraph (a sentence, not a system line's
@@ -422,7 +459,7 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
   // width rounded (as a box given a copied clientWidth would), the list set to it, and that
   // row's sizes watched.
   const chosen = await scroller.evaluate((s, coming) => {
-    const rows = s.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')!
+    const rows = s.querySelector<HTMLElement>('[data-rows]')!
     const outer = s.closest<HTMLElement>('[data-conversation-list]')!
     const probe = document.createElement('div')
     probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0'
@@ -454,28 +491,21 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
     outer.style.height = `${outer.getBoundingClientRect().height}px`
     outer.style.width = `${outer.getBoundingClientRect().width - (full - found.w)}px`
     outer.style.flex = 'none'
-    const sizes: number[] = []
-    new MutationObserver(() => {
-      const row = s.querySelector<HTMLElement>(`[data-index] [data-message="${found.id}"]`)?.closest<HTMLElement>('[data-known-size]')
-      if (row && sizes[sizes.length - 1] !== Number(row.dataset.knownSize)) sizes.push(Number(row.dataset.knownSize))
-    }).observe(s, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-known-size'] })
-    ;(window as unknown as { sizes: number[] }).sizes = sizes
     return { ...found, width: rows.getBoundingClientRect().width }
   }, coming)
   expect(chosen, 'a width at a line break of a row coming').toBeDefined()
   expect(chosen!.width).toBeCloseTo(chosen!.w, 2)
+  // The page is let go: its rows come in at that width, the reader still.
+  await everyFrame(page, chosen!.id)
   release()
   await expect(list(page)).toHaveAttribute('data-count', '100')
-  // The reader turns the wheel up until the row is drawn, and the page draws a while after.
-  const row = page.locator(`[data-index] [data-message="${chosen!.id}"]`)
-  await scroller.hover()
-  for (let f = 0; f < 400 && (await row.count()) === 0; f++) await page.mouse.wheel(0, -20)
-  await page.evaluate(async () => {
-    for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))
-  })
-  const real = await row.evaluate(r => Math.round(r.closest('[data-known-size]')!.getBoundingClientRect().height))
-  // The size the list had for it before it was drawn is the size it is drawn at: never corrected.
-  expect(await page.evaluate(() => (window as unknown as { sizes: number[] }).sizes)).toEqual([real])
+  const frames = await framesSeen(page)
+  // In every frame the row at the top of the view stays where it was, and the chosen row, from
+  // the frame it is first drawn in, has one height: the one it is drawn at, never corrected.
+  expect(frames.filter(f => f.moved > 1)).toEqual([])
+  const heights = frames.flatMap(f => (f.height === undefined ? [] : [f.height]))
+  expect(heights.length).toBeGreaterThan(0)
+  expect(new Set(heights).size).toBe(1)
 })
 
 test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async ({ page, d }) => {
@@ -488,7 +518,7 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
   const held = Number(await list(page).getAttribute('data-count'))
-  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const scroller = list(page).locator('[data-scroller]')
   // The reader turns the wheel up until the older page is asked for: it comes above (a while
   // after, the reader still by then), and the reader turns it straight back down to the bottom
   // as soon as it is drawn; the new message comes right after.
@@ -508,16 +538,15 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })
 
-// Open defect: waits for one writer of the list's place (lib/place.ts writes the real bottom, the list scrolls by its estimates).
-test.fixme('a_list_opened_at_its_bottom_is_never_short_of_it_once_it_has_been_there', async ({ page, d }) => {
+test('a_list_opened_at_its_bottom_is_never_short_of_it_once_it_has_been_there', async ({ page, d }) => {
   // Each frame from the page's start, once the list's rows are taller than its view: how far the
   // view is from the list's bottom. Nobody moves it: no reader input in this test.
   await page.addInitScript(() => {
     const w = window as unknown as { gaps: [number, boolean][] }
     w.gaps = []
     const frame = () => {
-      const s = document.querySelector<HTMLElement>('[data-conversation-list] [data-virtuoso-scroller]')
-      const rows = s?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
+      const s = document.querySelector<HTMLElement>('[data-conversation-list] [data-scroller]')
+      const rows = s?.querySelector<HTMLElement>('[data-rows]')
       if (s && rows && s.scrollHeight > s.clientHeight + 1) w.gaps.push([s.scrollHeight - s.clientHeight - s.scrollTop, getComputedStyle(rows).visibility !== 'hidden'])
       requestAnimationFrame(frame)
     }
@@ -528,7 +557,7 @@ test.fixme('a_list_opened_at_its_bottom_is_never_short_of_it_once_it_has_been_th
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  // Rows measured taller than estimated while it puts itself there move nothing it shows: once
+  // Rows that grow while it puts itself there (Markdown drawn late) move nothing it shows: once
   // the view has been at the bottom, it is at the bottom in every frame after.
   const gaps = await page.evaluate(() => (window as unknown as { gaps: [number, boolean][] }).gaps)
   const there = gaps.findIndex(([g]) => g <= 1)
@@ -545,7 +574,7 @@ test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, 
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const scroller = list(page).locator('[data-scroller]')
   const bottom = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
   expect(await bottom()).toBeLessThanOrEqual(2)
   await page.evaluate(() => sessionStorage.setItem('late', ''))
@@ -558,15 +587,19 @@ test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, 
 
 test('a_jump_measured_late_draws_its_message_first_and_lands_on_it', async ({ page, d }) => {
   await measuredLate(page)
-  // The places in the list of its first drawing's rows (the list's indexes: a row it draws only
-  // to measure one holds its first message at the place it is going to).
+  // In the first frame the list has rows: whether the message the address names is whole in view.
   await page.addInitScript(() => {
-    new MutationObserver((_, o) => {
-      const rows = [...document.querySelectorAll<HTMLElement>('[data-conversation-list] [data-index]')]
-      if (rows.length === 0) return
-      ;(window as unknown as { first: string[] }).first = rows.map(r => r.dataset.index!)
-      o.disconnect()
-    }).observe(document, { subtree: true, childList: true })
+    const frame = () => {
+      const s = document.querySelector<HTMLElement>('[data-conversation-list] [data-scroller]')
+      if (s?.querySelector('[data-row]')) {
+        const r = s.querySelector(`[data-message="${location.hash.slice(3)}"]`)?.getBoundingClientRect()
+        const v = s.getBoundingClientRect()
+        ;(window as unknown as { first: boolean }).first = r !== undefined && r.top >= v.top - 0.5 && r.bottom <= v.bottom + 0.5
+        return
+      }
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
   })
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
@@ -583,10 +616,9 @@ test('a_jump_measured_late_draws_its_message_first_and_lands_on_it', async ({ pa
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${m.id}`)
   const row = page.locator(`[data-message="${m.id}"]`)
   await expect(row).toHaveAttribute('data-at', '')
-  // The list is first drawn at the message's place, not at its top: so no page above is asked
-  // for, and the message's place in the list does not change under the jump.
-  const place = await page.locator('[data-conversation-list] [data-index]', { has: row }).getAttribute('data-index')
-  expect(await page.evaluate(() => (window as unknown as { first: string[] }).first)).toContain(place)
+  // The list is first drawn with the message in view, not at its top: so no page above is asked
+  // for, and the view does not move under the jump.
+  expect(await page.evaluate(() => (window as unknown as { first?: boolean }).first)).toBe(true)
   // Once every late size has come, the message is still in view, and nothing was read above it.
   await settled(page)
   await expect(row).toBeInViewport()
@@ -602,7 +634,7 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const scroller = list(page).locator('[data-scroller]')
   const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
   expect(await gap()).toBeLessThanOrEqual(2)
   await page.evaluate(() => sessionStorage.setItem('late', ''))
@@ -654,7 +686,7 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  const scroller = list(page).locator('[data-virtuoso-scroller]')
+  const scroller = list(page).locator('[data-scroller]')
   const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
   expect(await gap()).toBeLessThanOrEqual(2)
   // The list has the focus and the reader pages up by the key.

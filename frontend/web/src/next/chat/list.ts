@@ -23,9 +23,6 @@ export interface Page {
   read: number
 }
 
-/** The list's first index when it is made: the virtual list's indexes go down from it as older pages come above. */
-const FIRST = 1_000_000_000
-
 export interface Held {
   /** Oldest first; never empty. */
   pages: Page[]
@@ -40,13 +37,11 @@ export interface Held {
   end: boolean
   /** Every held page's map in one, the one read later winning; none when no page has one. */
   names?: Names
-  /** The virtual list's index of `items[0]`; it moves by what came above, so the rows stay where they are. */
-  first: number
 }
 
 /** A list made of one page: back from the newest, or around a message. */
 export function start(p: ChatPage): Held {
-  return held([page(p, 0)], p.newer === undefined, FIRST)
+  return held([page(p, 0)], p.newer === undefined)
 }
 
 /** Where the next older page starts; none when nothing older remains. */
@@ -61,11 +56,8 @@ export function forward(h: Held): string {
 
 /** An older page, read back from `older(h)`, above the list. */
 export function before(h: Held, p: ChatPage): Held {
-  if (p.messages.length === 0) return held([{ ...h.pages[0]!, older: p.older }, ...h.pages.slice(1)], h.end, h.first)
-  const pages = put([page(p, next(h))], h.pages)
-  // The rows that came above the row that was first.
-  const above = pages.length > h.pages.length ? pages[0]!.items.length : 0
-  return held(pages, h.end, h.first - above)
+  if (p.messages.length === 0) return held([{ ...h.pages[0]!, older: p.older }, ...h.pages.slice(1)], h.end)
+  return held(put([page(p, next(h))], h.pages), h.end)
 }
 
 /** A forward page, read on from `forward(h)`, below the list. */
@@ -73,16 +65,15 @@ export function after(h: Held, p: ChatPage): Held {
   const end = h.end || p.newer === undefined
   if (p.messages.length === 0) {
     const last = h.pages[h.pages.length - 1]!
-    return held([...h.pages.slice(0, -1), { ...last, forward: p.newer ?? p.upto }], end, h.first)
+    return held([...h.pages.slice(0, -1), { ...last, forward: p.newer ?? p.upto }], end)
   }
-  return held(put(h.pages, [page(p, next(h))]), end, h.first)
+  return held(put(h.pages, [page(p, next(h))]), end)
 }
 
 /** The pages `from` to `to` (indexes in `h.pages`) kept, the others dropped; a page dropped below means the list no longer reaches the newest. */
 export function keep(h: Held, from: number, to: number): Held {
   if (from <= 0 && to >= h.pages.length - 1) return h
-  const gone = h.pages.slice(0, Math.max(from, 0)).reduce((n, p) => n + p.items.length, 0)
-  return held(h.pages.slice(Math.max(from, 0), to + 1), h.end && to >= h.pages.length - 1, h.first + gone)
+  return held(h.pages.slice(Math.max(from, 0), to + 1), h.end && to >= h.pages.length - 1)
 }
 
 /** Held messages read again by id: each replaced whole by `now`'s reading; the order and positions stay; nothing changed, the same list. */
@@ -100,7 +91,7 @@ export function reread(h: Held, now: readonly Message[]): Held {
     changed ||= mine
     return mine ? { ...p, items } : p
   })
-  return changed ? held(pages, h.end, h.first) : h
+  return changed ? held(pages, h.end) : h
 }
 
 function page(p: ChatPage, read: number): Page {
@@ -118,7 +109,7 @@ function put(a: Page[], b: Page[]): Page[] {
   return [...kept, ...b]
 }
 
-function held(pages: Page[], end: boolean, first: number): Held {
+function held(pages: Page[], end: boolean): Held {
   const maps = [...pages].sort((a, b) => a.read - b.read).flatMap(p => (p.names === undefined ? [] : [p.names]))
-  return { pages, items: pages.flatMap(p => p.items), end, names: maps.length === 0 ? undefined : Object.assign({}, ...maps), first }
+  return { pages, items: pages.flatMap(p => p.items), end, names: maps.length === 0 ? undefined : Object.assign({}, ...maps) }
 }
