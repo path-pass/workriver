@@ -5,8 +5,8 @@
 // worked out: so a page dropped (`keep`) is read again, on the way back to it, from the
 // position its neighbour gave. One rule puts every page in: the messages held and the page's
 // are one list by id, in the conversation's order, by `pos`; a message given again is held
-// once, in the page that gave it last, as it was given last (a later reading replaces it
-// whole: reads.ts).
+// once, where the order puts it (in the later of the two pages), as the page read last gave
+// it, whichever end that page was put at (a later reading by id replaces it whole: reads.ts).
 import type { ChatPage, Message, Names } from '../api/types'
 
 /** A page as the service gave it, less the messages a later page gave again. */
@@ -102,11 +102,18 @@ function next(h: Held): number {
   return Math.max(...h.pages.map(p => p.read)) + 1
 }
 
-/** `a` then `b`: a message in both is held in `b`'s page alone; a page left with none is dropped. */
+/**
+ * `a` then `b`: a message in both is held in `b`'s page alone, as the page read last gave it; a
+ * page left with none is dropped.
+ */
 function put(a: Page[], b: Page[]): Page[] {
   const again = new Set(b.flatMap(p => p.items.map(m => m.id)))
   const kept = a.map(p => (p.items.some(m => again.has(m.id)) ? { ...p, items: p.items.filter(m => !again.has(m.id)) } : p)).filter(p => p.items.length > 0)
-  return [...kept, ...b]
+  // The copy of each message given in both, from the page read last.
+  const last = new Map<string, { m: Message; read: number }>()
+  for (const p of [...a, ...b]) for (const m of p.items) if (again.has(m.id) && (last.get(m.id)?.read ?? -1) < p.read) last.set(m.id, { m, read: p.read })
+  const now = b.map(p => (p.items.some(m => last.get(m.id)!.m !== m) ? { ...p, items: p.items.map(m => last.get(m.id)!.m) } : p))
+  return [...kept, ...now]
 }
 
 function held(pages: Page[], end: boolean): Held {

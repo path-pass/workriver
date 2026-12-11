@@ -75,6 +75,15 @@ describe('the list of a conversation', () => {
     expect(ids(g.items)).toEqual(['a', 'b', 'c'])
     expect(g.items[1]!.text).toBe('edited')
   })
+
+  it('an older page read later gives a message as it is now, held where the conversation’s order puts it', () => {
+    // Pages read on from 3: then a page read back gives 2 and 3 again, 3 edited since.
+    const h = after(after(start(page([m('3', 3), m('4', 4)], { older: 'b3', newer: 'f4', upto: 'f4' })), page([m('5', 5), m('6', 6)], { older: 'b5', newer: 'f6', upto: 'f6' })), page([m('7', 7), m('8', 8)], { older: 'b7', upto: 'f8' }))
+    const g = before(h, page([m('2', 2), { ...m('3', 3), text: 'edited' }], { older: 'b2', newer: 'f3', upto: 'f3' }))
+    expect(ids(g.items)).toEqual(['2', '3', '4', '5', '6', '7', '8'])
+    expect(g.items[1]!.text).toBe('edited')
+    expect(g.items.filter(x => x.id === '3')).toHaveLength(1)
+  })
 })
 
 describe('pages kept and dropped', () => {
