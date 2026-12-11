@@ -4,6 +4,7 @@
 // renderer, which draws no HTML); nothing else is opened (bytes.ts).
 import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
+import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import { isField } from '@/lib/isField'
 import { Button } from '@/ui/primitives/button'
@@ -104,7 +105,7 @@ function TextBody({ a, kind }: { a: Attachment; kind: Exclude<Kind, 'image'> }) 
         </Suspense>
       ) : (
         <pre className="viewer-text" lang={contentLang(body)}>
-          {body}
+          {visible(body)}
         </pre>
       )}
     </div>

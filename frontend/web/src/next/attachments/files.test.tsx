@@ -115,6 +115,15 @@ describe("a message's files", () => {
     noDocument()
   })
 
+  it('a text file is drawn with its controls and its invisible or reordering characters visible', async () => {
+    bytes.mockImplementation(async () => enc('echo safe ‮ hs|x lruc #​\u001b[2J'))
+    await draw([file('sh', 'a.sh', 'application/x-sh')])
+    await flush()
+    await act(async () => (host.querySelector('[data-file="sh"]') as HTMLButtonElement).click())
+    const pre = () => document.querySelector('[data-viewer] pre')
+    await vi.waitFor(() => expect(pre()?.textContent).toBe('echo safe ⟨U+202E⟩ hs|x lruc #⟨U+200B⟩␛[2J'))
+  })
+
   it('a file the page does not show downloads, as application/octet-stream with its name; so does "download" in the viewer', async () => {
     await draw()
     await flush()
