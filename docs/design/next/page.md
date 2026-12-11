@@ -1099,7 +1099,9 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   action gone, as one line: what was done when the reader did it here ("answered here" for a
   gate's "pass" or "fail", "marked read here"; the manager, 2026-12-10, from the review of
   P6), "no longer waits" when it was settled elsewhere (the manager, 2026-12-11); a row
-  that arrives is not put in: one line at the top says "N new", and a click on it, or opening
+  that arrives is not put in: one line at the top says "N new" (its place is there from the
+  opening, at zero too, so its coming and going moves no row below it; the manager,
+  2026-12-11, from the check of P6), and a click on it, or opening
   the list again, opens the list anew from the read as it is (the user, 2026-12-11, from the
   code review of P6). The number on the bar changes at once. A group's head counts what
   waits among its rows drawn. Four of the five kinds: "a machine

@@ -52,6 +52,38 @@ test('the groups count what the service holds, in their order', async ({ page, d
   expect(order).toEqual(['gates', 'approvals', 'messages', 'signIn'].filter(k => order.includes(k)))
 })
 
+test('the "N new" line has its place from the opening: a row\'s control does not move when a row arrives or leaves while the list is open', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  // The service's first answer, kept as it was (the seed's agents may write meanwhile), with its
+  // gate or without: the list opens without it, the gate arrives, then leaves.
+  let first: Needs | undefined
+  let gate: string | undefined
+  let withGate = false
+  await page.route(u => u.pathname === '/api/needs', async route => {
+    const r = await route.fetch()
+    first ??= (await r.json()) as Needs
+    gate ??= first.gates[0]?.task
+    await route.fulfill({ response: r, json: withGate ? first : { ...first, gates: first.gates.filter(g => g.task !== gate) } })
+  })
+  // A change the needs read follows (a chat notice): the user writes in harbor's channel.
+  const poke = async () => expect((await d.api.post('/api/chat/post', { place: `project:${harbor.id}`, text: 'a note' })).status).toBe(200)
+  await open(page, d)
+  const button = rows(page, 'message').first().getByRole('button', { name: 'mark read' })
+  await expect(button).toBeVisible()
+  expect(gate, 'small has a gate waiting').toBeDefined()
+  const at = async () => (await button.boundingBox())!.y
+  const before = await at()
+  withGate = true
+  await poke()
+  await expect(page.locator('[data-fresh]')).toHaveText('1 new')
+  expect(await at(), 'after the gate arrived').toBe(before)
+  withGate = false
+  await poke()
+  await expect(page.locator('[data-fresh]')).toHaveCount(0)
+  expect(await at(), 'after the gate left').toBe(before)
+  await page.unrouteAll({ behavior: 'wait' })
+})
+
 test('"mark read" marks the message read; its row stays in its place, read, until the list is opened again', async ({ page, d }) => {
   const [first] = await unread(d)
   await open(page, d)

@@ -43,11 +43,15 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
   if (gates.shown.length + approvals.shown.length + messages.shown.length + signIns.shown.length + held === 0) return <p className="px-4 py-6 text-sm text-ink-2">{t('nothing')}</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3" data-needs="">
-      {held > 0 && (
-        <button type="button" className="self-start text-xs text-ink underline underline-offset-2" data-fresh="" onClick={again}>
-          {t('fresh', { count: held })}
-        </button>
-      )}
+      {/* The "N new" line's place, there from the opening, at zero too: a row that arrives or
+          leaves moves none of the rows below it. */}
+      <div className="flex h-5 shrink-0 items-center" data-fresh-place="">
+        {held > 0 && (
+          <button type="button" className="text-xs text-ink underline underline-offset-2" data-fresh="" onClick={again}>
+            {t('fresh', { count: held })}
+          </button>
+        )}
+      </div>
       {gates.shown.length > 0 && (
         <Group kind="gates" count={waiting(gates)}>
           {gates.shown.map(({ row: g, settled, here }) => (
