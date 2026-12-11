@@ -124,7 +124,8 @@ if [ "$mode" = live ]; then
   # Codex's built-in provider (no provider block of ours). Its override takes base_url, auth,
   # http_headers and aws.* alone, so its stream_max_retries cannot be set: it stays 5 (Codex
   # 0.174.0's default), and a refusal the stream retries is sent six times (the first live run's
-  # 401). The dry cases rate_limit and unauthorized assert one request (accept.md section 3).
+  # 401; accepted). The dry cases assert what is true: one request on a 429, six on a 401
+  # (accept.md section 3).
   (umask 027; set -o noclobber; cat > "$RT/codex.toml") <<'TOML'
 model = "openai.gpt-6-luna"
 model_provider = "amazon-bedrock"

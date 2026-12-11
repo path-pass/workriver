@@ -99,3 +99,29 @@ fn what_the_rig_prints_is_scrubbed() {
     let line = evidence::scrubbed(&format!("accept: BROKEN: {} 111122223333 i-0123456789abcdef0 {KEY}", run.display()));
     assert!(!line.contains("111122223333") && !line.contains("i-0123") && !line.contains(KEY) && !line.contains(&run.display().to_string()), "{line}");
 }
+
+/// Run 2's paid-3 kept every poll whole: 160 MB in `api.json`. The log is bounded: 300 polls
+/// of a growing output (each page about 300 KB) and of an unchanged agent row stay small.
+#[test]
+fn the_api_log_stays_small_over_many_polls() {
+    let mut log = Vec::new();
+    let row = |seq: u64| serde_json::json!({"seq": seq, "kind": "delta", "body": {"text": "x".repeat(1500)}});
+    for i in 0..300u64 {
+        let items: Vec<_> = (1..=200).map(|k| row(i + k)).collect();
+        evidence::keep(&mut log, serde_json::json!({"method": "GET", "path": "/api/agents/a1/output?limit=200", "sent": null, "status": 200, "got": {"items": items, "older": null}}));
+        evidence::keep(&mut log, serde_json::json!({"method": "GET", "path": "/api/agents/a1", "sent": null, "status": 200, "got": {"agent": {"id": "a1", "state": "working"}}}));
+        evidence::keep(&mut log, serde_json::json!({"method": "GET", "path": "/api/big", "sent": null, "status": 200, "got": "y".repeat(200 * 1024 + i as usize)}));
+    }
+    let bytes = serde_json::Value::Array(log.clone()).to_string().len();
+    assert!(bytes < 2 * 1024 * 1024, "the log is {bytes} bytes");
+    // The unchanged row is one entry with its repeats; an output read keeps its seqs.
+    let agent: Vec<_> = log.iter().filter(|e| e["path"] == "/api/agents/a1").collect();
+    assert_eq!(agent.len(), 1);
+    assert_eq!(agent[0]["repeats"], 299);
+    let first = log.iter().find(|e| e["path"] == "/api/agents/a1/output?limit=200").unwrap();
+    assert_eq!(first["got"]["items"], 200);
+    assert_eq!(first["got"]["first_seq"], 1);
+    assert_eq!(first["got"]["last_seq"], 200);
+    let big = log.iter().find(|e| e["path"] == "/api/big").unwrap();
+    assert!(big["got"]["bytes"].as_u64().unwrap() > 200 * 1024);
+}

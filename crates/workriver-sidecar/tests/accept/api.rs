@@ -1,6 +1,7 @@
 //! The page's API as the user, over HTTP on 127.0.0.1: the same routes the page calls (page.md
 //! 14), signed in as the page is (a one-time code from `workriver-next open --print`, posted to
-//! `/api/sign-in`). Every exchange is kept for the evidence, its bearer never.
+//! `/api/sign-in`). Every exchange is kept for the evidence (bounded: `evidence::keep`), its
+//! bearer never.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -41,7 +42,7 @@ impl Api {
     }
 
     fn keep(&self, method: &str, path: &str, sent: Option<&Value>, status: u16, got: &Value) {
-        self.log.lock().unwrap().push(json!({"method": method, "path": path, "sent": sent, "status": status, "got": got}));
+        crate::evidence::keep(&mut self.log.lock().unwrap(), json!({"method": method, "path": path, "sent": sent, "status": status, "got": got}));
     }
 
     /// `GET path`: the answer's status and body (JSON, or the text as a string).

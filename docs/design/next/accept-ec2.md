@@ -57,8 +57,8 @@ the first paid step stops at an authentication failure (`STOPPED`), at no cost.
 **The key is readable by the tool commands: accepted for this machine** (the manager's risk
 decision). The rig, the daemon, the harness and the commands the model runs share one user
 (`wrrig`), so a command can read the key from its parent processes. Accepted because: the key
-is short-term; it can do inference on the one model only (the policy below) and nothing else
-in the account; the machine lives 180 minutes and is destroyed after the run; and the tool
+is short-term; it can do inference on two models only, the run's and its review's (the policy
+below), and nothing else in the account; the machine lives 180 minutes and is destroyed after the run; and the tool
 user reaches two places only, the rig's loopback ports and the proxy, which opens the Mantle
 host alone (no other host, no metadata service, no name lookup). One correction to "lives at
 most as long as the machine": the key's own validity is the shorter of 12 hours and the role's
@@ -66,14 +66,32 @@ session, which can outlast the machine: **the bearer can outlive the machine, by
 hours.** What ends its use is the role's inline policy: the key "Inherit[s] the permissions
 attached to the principal", and `destroy`'s first act, before anything else it checks or
 deletes, removes that policy (from the role with the run's tag). Until `destroy` has run, a key
-taken from the machine can still make inference calls on the one model.
+taken from the machine can still make inference calls on those two models.
+
+**The review's model.** Codex's automatic approval review (`auto_review`, the product's
+setting) makes its own model call, and on Mantle that is not the run's model. Codex 0.174.0
+resolves it in `core/src/guardian/reviewer_config.rs` (`resolve_catalog_review_model`) with
+`turn.provider.approval_review_preferred_model()`, which the built-in Bedrock provider answers
+with `AMAZON_BEDROCK_GPT_5_6_LUNA_MODEL_ID` for Mantle
+(`model-provider/src/amazon_bedrock/mod.rs`), `"openai.gpt-5.6-luna"`
+(`model-provider-info/src/lib.rs`). `select_review_model` (`ext/guardian-reviewer/src/model.rs`)
+takes that id when the provider's catalog lists it, and the bundled Bedrock catalog does
+("GPT-5.6 Luna", `amazon_bedrock/catalog.rs`); only otherwise does it fall back to the run's own
+model. The one override is `auto_review_model_override`, a field of a model's catalog entry, not
+a configuration key: `review_model` is the "Review model override used by the `/review`
+feature", and `[auto_review]` takes a timeout, a circuit-break action and policy text, no model
+(`config/src/config_toml.rs`). Reaching that field means replacing the model catalog
+(`model_catalog_json`), which would change the metadata the run's own model is driven by, so the
+run would no longer test Codex as the product runs it. So the role allows the review's model
+too. Run 2 showed what follows when it does not: each review failed "403 Forbidden ... not
+authorized to perform: bedrock-mantle:CreateInference", and each failure was a denied card.
 
 **The policy** (`ec2.sh`, `create`), with what AWS documents of each key
 (<https://docs.aws.amazon.com/service-authorization/latest/reference/list_bedrock-mantle.html>):
 
 | Statement | Grants | Bound by |
 |---|---|---|
-| `InferenceOnTheOneModel` | `bedrock-mantle:CreateInference` on `arn:aws:bedrock-mantle:us-east-1:<account>:project/*` | `StringEquals` `bedrock-mantle:Model` = `openai.gpt-6-luna`. AWS: CreateInference "Grants permission to create an inference request", resource `project*` (required), condition keys `aws:ResourceTag/${TagKey}`, `bedrock-mantle:Model`, `bedrock-mantle:ServiceTier`; `bedrock-mantle:Model` "Filters access by the specified Model". The project ARN is `arn:${Partition}:bedrock-mantle:${Region}:${Account}:project/${ResourceId}`, and "Each AWS account has a default project in each Region. Requests that don't name a project run in the default project" (<https://docs.aws.amazon.com/bedrock/latest/userguide/projects.html>). The default project's id is not documented, so the project is bounded to the account and the region (`project/*`), no further. The key's value form is not documented; `openai.gpt-6-luna` is the model id as the Mantle page writes ids ("Model ID, such as openai.gpt-5.6-sol", <https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-mantle.html>): if that is not the value the key compares, the first paid step is refused (`STOPPED`, an authorization failure, no cost), and the evidence says so. `ServiceTier` is not bound: its values are not documented |
+| `InferenceOnTheTwoModels` | `bedrock-mantle:CreateInference` on `arn:aws:bedrock-mantle:us-east-1:<account>:project/*` | `StringEquals` `bedrock-mantle:Model` = `openai.gpt-6-luna` (the run's model) or `openai.gpt-5.6-luna` (the model of Codex's automatic approval review, below; the account must be subscribed to both before a run). AWS: CreateInference "Grants permission to create an inference request", resource `project*` (required), condition keys `aws:ResourceTag/${TagKey}`, `bedrock-mantle:Model`, `bedrock-mantle:ServiceTier`; `bedrock-mantle:Model` "Filters access by the specified Model". The project ARN is `arn:${Partition}:bedrock-mantle:${Region}:${Account}:project/${ResourceId}`, and "Each AWS account has a default project in each Region. Requests that don't name a project run in the default project" (<https://docs.aws.amazon.com/bedrock/latest/userguide/projects.html>). The default project's id is not documented, so the project is bounded to the account and the region (`project/*`), no further. The key's value form is not documented; `openai.gpt-6-luna` is the model id as the Mantle page writes ids ("Model ID, such as openai.gpt-5.6-sol", <https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-mantle.html>): if that is not the value the key compares, the first paid step is refused (`STOPPED`, an authorization failure, no cost), and the evidence says so. `ServiceTier` is not bound: its values are not documented |
 | `ShortTermKeysOnly` | `bedrock-mantle:CallWithBearerToken` on `*` | `StringEquals` `bedrock-mantle:BearerTokenType` = `SHORT_TERM`. AWS: permission-only, no resource; the key "Filters access by the Short-term or Long-term bearer tokens"; values `SHORT_TERM` and `LONG_TERM` (the API keys page) |
 | `TheBundle` | `s3:GetObject` on the one object `bundle/accept-bundle-arm64.tar.gz` of the run's bucket | |
 | `TheEvidence` | `s3:PutObject` under `out/<run>/` of the run's bucket | |
@@ -185,7 +203,7 @@ one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, not
 **Accepted risk on the machine.** Root's reading of the archive is not hardened against the
 rig's user (it owns the folder above the archive; the archive's bytes are uploaded as they
 are, its members checked only as listed). Attacking root there gains what the machine's role
-has (inference on the one model, writing under the run's prefix of its own bucket), which the
+has (inference on the two models, writing under the run's prefix of its own bucket), which the
 rig's user already holds through the key (section 2.1). The boundary that matters is the
 manager's machine opening the archive: **an archive is opened only by `ec2.sh W open STEP`**,
 which lists it and extracts it with Python's `tarfile` data filter into a new empty folder
@@ -344,3 +362,26 @@ passed (every case `PASS`), `dry-claude` passed (every case `PASS` but `own_cli`
 - **Codex used its bundled bubblewrap** (none on PATH): `setup.sh` now installs the
   distribution's.
 - `t4g.medium` (4 GiB) was used.
+
+### 8.1 Run 2, after the subscription
+
+`paid-1` (`tool`) `PASS`. `paid-2` (`own_cli`) `FAIL`: the model's `curl` to the local API was
+refused in the sandbox (exit 7), and the model asked for no escalation and ended its turn.
+`paid-3` (`own_cli_hint`) `FAIL`, but not for the hint: with the one sentence the model did ask
+to run the command outside the sandbox, and Codex's automatic approval review then failed eight
+times, "403 Forbidden ... not authorized to perform: bedrock-mantle:CreateInference" (the
+review's model, `openai.gpt-5.6-luna`, was not in the role's policy). Each failure was a denied
+card; the model wrapped the command in one more `/bin/bash -lc` each time, until the case's 240 s
+ran out, and the case's file and `api.json` grew to about 160 MB each (every poll kept whole).
+Since then: the role allows the review's model (section 2.1); the rig ends a case at the first
+review that could not be completed, `STOPPED` with that reason (dry case `review_fails`); the
+API log keeps an output read as its rows' count and first and last `seq`, folds an unchanged
+answer into a repeat count, and cuts a body over 64 KiB to its size and head.
+
+### 8.2 Retries: accepted
+
+Codex retries a request its stream refused (run 1's 401) five times: six requests in all,
+measured live and against the stand-ins. That budget is the built-in provider's
+`stream_max_retries`, which its configuration cannot set (accept.md section 3, Retries). The
+manager accepted it: a refused request costs nothing. Case `unauthorized` asserts the six.
+

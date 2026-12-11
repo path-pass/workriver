@@ -53,12 +53,12 @@ p = json.load(open(sys.argv[1]))["policy"]
 acts = sorted(a for s in p["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))
 assert acts == ["bedrock-mantle:CallWithBearerToken", "bedrock-mantle:CreateInference", "s3:GetObject", "s3:PutObject"], acts
 inf = [s for s in p["Statement"] if s["Action"] == "bedrock-mantle:CreateInference"][0]
-assert inf["Condition"] == {"StringEquals": {"bedrock-mantle:Model": "openai.gpt-6-luna"}}
+assert inf["Condition"] == {"StringEquals": {"bedrock-mantle:Model": ["openai.gpt-6-luna", "openai.gpt-5.6-luna"]}}, inf
 assert "secretsmanager" not in json.dumps(p) and "anthropic" not in json.dumps(p).lower()
 get = [s for s in p["Statement"] if s["Action"] == "s3:GetObject"][0]
 assert get["Resource"].endswith("/bundle/accept-bundle-arm64.tar.gz")
 PY
-ok "create: everything recorded, the client token, the policy (one model, no secret, no Get*/List*)"
+ok "create: everything recorded, the client token, the policy (the run's model and its review's, no secret, no Get*/List*)"
 
 refused "may not run" "$W" run paid-1
 refused "may not run" "$W" run dry-codex

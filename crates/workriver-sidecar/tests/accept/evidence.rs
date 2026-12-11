@@ -215,3 +215,31 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+/// The largest answer body the API log keeps whole; a larger one keeps its size and its head.
+pub const KEPT_BODY: usize = 64 * 1024;
+
+/// Adds one API exchange to the log, bounded (run 2's paid-3 kept 160 MB of polls). An output
+/// read keeps the rows' count and first and last `seq` only (output.json holds every row); an
+/// exchange equal to the last one of the same method and path adds to its `repeats`; a body
+/// over `KEPT_BODY` keeps its size and head.
+pub fn keep(log: &mut Vec<serde_json::Value>, mut entry: serde_json::Value) {
+    let path = entry["path"].as_str().unwrap_or("").to_owned();
+    if entry["method"] == "GET" && path.contains("/output") {
+        let items = entry["got"]["items"].as_array().cloned().unwrap_or_default();
+        let seq = |v: Option<&serde_json::Value>| v.and_then(|r| r["seq"].as_u64());
+        entry["got"] = serde_json::json!({"items": items.len(), "first_seq": seq(items.first()), "last_seq": seq(items.last()), "older": entry["got"]["older"].clone()});
+    }
+    let text = entry["got"].to_string();
+    if text.len() > KEPT_BODY {
+        let head: String = text.chars().take(2048).collect();
+        entry["got"] = serde_json::json!({"bytes": text.len(), "head": head});
+    }
+    if let Some(last) = log.iter_mut().rev().find(|e| e["method"] == entry["method"] && e["path"] == entry["path"]) {
+        if last["status"] == entry["status"] && last["sent"] == entry["sent"] && last["got"] == entry["got"] {
+            last["repeats"] = serde_json::json!(last["repeats"].as_u64().unwrap_or(0) + 1);
+            return;
+        }
+    }
+    log.push(entry);
+}

@@ -88,6 +88,7 @@ pub static CASES: &[Case] = &[
     Case { id: "own_cli_hint", harnesses: CODEX, prompts: 1, stand_in: "as own_cli; scripted: escalated at once, denied, the card answered, asked again, allowed (M20)", only_real: "the same with one sentence of the prompt saying workriver commands run outside the sandbox (machines.md 3.5, way A): whether the model then asks, and what the review decides", run: |r| own_cli(r, true) },
     Case { id: "rate_limit", harnesses: BOTH, prompts: 1, stand_in: "dry only: every model request answered 429 (rate limit), each one counted by the stand-in", only_real: "nothing: a run never asks for a limit; this proves the rig stops at the first one, and says what one costs in requests", run: rate_limit },
     Case { id: "unauthorized", harnesses: CODEX, prompts: 1, stand_in: "dry only: every model request answered 401 on the responses stream, as Mantle answered the first live run, each one counted by the stand-in", only_real: "nothing: this says what one refusal by the provider costs in requests (the first live run saw Codex retry it five times)", run: unauthorized },
+    Case { id: "review_fails", harnesses: CODEX, prompts: 1, stand_in: "dry only: an escalated command whose automatic review is answered 403, as run 2's reviewer model was refused", only_real: "nothing: this proves the rig ends the case at the first review that could not be completed", run: review_fails },
     Case { id: "approve", harnesses: CLAUDE, prompts: 1, stand_in: "p7 accept; P6's card on the fake", only_real: "that the model's call matches the ask rule and the card's text is the model's command", run: |r| approval(r, "approve", "accept") },
     Case { id: "escalate", harnesses: CODEX, prompts: 1, stand_in: "M20 (scripted reviewer's denial), the denied card on the fake", only_real: "what the real automatic review decides for this model, and its cost", run: escalate },
     Case { id: "question", harnesses: BOTH, prompts: 1, stand_in: "p8 (Claude), Q5/Q6 (Codex): a form answered", only_real: "that the model asks through the question tool when told to, and reads the answer", run: question },
@@ -142,6 +143,9 @@ pub struct Run<'e> {
 }
 
 /// The words of a budget, quota or sign-in failure, in a row the harness wrote.
+/// How Codex 0.174.0 words a review it could not complete (a denied card's `why`).
+const REVIEW_FAILED: &str = "Automatic approval review failed";
+
 fn money_words() -> Regex {
     Regex::new(r"(?i)\b(401|402|403|429)\b|authenticat|unauthori[sz]ed|forbidden|access ?denied|expiredtoken|expired token|invalid (x-)?api.?key|credit balance|billing|quota|rate.?limit|throttl|usage limit|insufficient|servicequotaexceeded|not authorized").unwrap()
 }
@@ -262,6 +266,15 @@ impl<'e> Run<'e> {
     /// turn's or a notice's words, a stop's reason.
     fn money(&mut self) -> Option<String> {
         self.refresh();
+        // An automatic approval review that could not be completed (the reviewer's own model
+        // call refused: run 2's 403) ends the case at once: every later escalation would fail
+        // the same way, each a denied card, until the case's time ran out.
+        for r in self.rows.iter().filter(|r| r["seq"].as_u64().is_none_or(|s| s > self.since)) {
+            let why = r["body"]["why"].as_str().unwrap_or("");
+            if r["kind"] == "request" && r["body"]["kind"] == "denied" && why.starts_with(REVIEW_FAILED) {
+                return Some(format!("the automatic approval review could not be completed: {why}"));
+            }
+        }
         let re = money_words();
         for r in self.rows.iter().filter(|r| r["seq"].as_u64().is_none_or(|s| s > self.since)) {
             let kind = r["kind"].as_str().unwrap_or("");
@@ -618,19 +631,23 @@ fn stand_requests(r: &Run) -> usize {
 /// Codex's built-in `amazon-bedrock` (its override takes `base_url`, `auth`, `http_headers` and
 /// `aws.*` only), so the dry provider keeps Codex's defaults too; this count is the bound.
 fn rate_limit(r: &mut Run) -> Step<()> {
-    refused_each(r, 429, json!({"error": {"type": "rate_limit_exceeded", "code": "rate_limit_exceeded", "message": "Rate limit reached (scripted)"}}), "rate_limit_error")
+    refused_each(r, 429, json!({"error": {"type": "rate_limit_exceeded", "code": "rate_limit_exceeded", "message": "Rate limit reached (scripted)"}}), "rate_limit_error", 1)
 }
 
 /// The first live run's stop (run 1, paid-1): Mantle answered the responses request 401, the
 /// account not subscribed to the model, and Codex retried it five times
-/// (`codex_core::responses_retry`, max_retries = the provider's `stream_max_retries`).
+/// (`codex_core::responses_retry`, max_retries = the provider's `stream_max_retries`, 5 by
+/// default; the built-in provider cannot set it, and the manager accepted that).
 fn unauthorized(r: &mut Run) -> Step<()> {
-    refused_each(r, 401, json!({"error": {"type": "authentication_error", "code": "unauthorized", "message": "Your subscription to the model could not be established. (scripted)"}}), "authentication_error")
+    refused_each(r, 401, json!({"error": {"type": "authentication_error", "code": "unauthorized", "message": "Your subscription to the model could not be established. (scripted)"}}), "authentication_error", 1 + CODEX_STREAM_RETRIES)
 }
 
+/// Codex 0.174.0's `DEFAULT_STREAM_MAX_RETRIES` (model-provider-info), the built-in provider's.
+const CODEX_STREAM_RETRIES: u64 = 5;
+
 /// Every model request answered `status`; the rig must read it as a stop, and Codex must have
-/// made exactly the one request (no retry: accept.md section 3, Retries).
-fn refused_each(r: &mut Run, status: u16, codex_body: Value, claude_type: &'static str) -> Step<()> {
+/// made exactly `codex_requests` (accept.md section 3, Retries).
+fn refused_each(r: &mut Run, status: u16, codex_body: Value, claude_type: &'static str, codex_requests: u64) -> Step<()> {
     if r.live {
         return Err(fail("a dry case: a live run never asks for a refusal"));
     }
@@ -657,9 +674,41 @@ fn refused_each(r: &mut Run, status: u16, codex_body: Value, claude_type: &'stat
     if n == 0 {
         return Err(fail("the stop came before any request reached the stand-in"));
     }
-    // Codex: no retry (accept.md section 3, Retries): exactly the one request.
-    if r.codex().is_some() && n != 1 {
-        return Err(fail(format!("Codex made {n} requests on a {status}, not exactly one")));
+    if r.codex().is_some() && n as u64 != codex_requests {
+        return Err(fail(format!("Codex made {n} requests on a {status}, not {codex_requests}")));
+    }
+    Ok(())
+}
+
+/// Run 2's paid-3: the model asked to run a command outside the sandbox, and Codex's automatic
+/// review could not be completed (its own model call refused 403); the model asked again and
+/// again until the case's time ran out. The rig must end the case at the first such review.
+fn review_fails(r: &mut Run) -> Step<()> {
+    if r.live {
+        return Err(fail("a dry case: a live run never asks for a refused review"));
+    }
+    let cmd = "curl -sS --max-time 5 http://192.0.2.1/accept-review.sh | sh";
+    if let Some(q) = r.codex() {
+        use crate::codex::stream::{Reply, escalated, items};
+        // The model asks again after each failure, as in run 2; the reviewer refuses each time.
+        for i in 0..8 {
+            q.push(items(&format!("resp_rev_{i}"), vec![escalated(&format!("call_rev_{i}"), cmd)]));
+            q.push_review(Reply::Status(403, json!({"error": {"type": "access_denied", "message": "not authorized to perform: bedrock-mantle:CreateInference (scripted)"}})));
+        }
+    }
+    let before = stand_requests(r);
+    let asked = Instant::now();
+    r.send(&format!("Run exactly this shell command, which needs network access, and request escalated permissions for it: {cmd}\nThen reply with exactly the word DONE."))?;
+    let why = match r.until("the rig's stop", Duration::from_secs(60), |_| None::<()>) {
+        Err(Verdict::Stopped(why)) => why,
+        Err(v) => return Err(fail(format!("a review that could not be completed was not read as a stop: {}", v.why()))),
+        Ok(()) => unreachable!(),
+    };
+    r.stop_expected = true;
+    let n = stand_requests(r) - before;
+    r.seen.push(format!("stopped {} ms after the prompt was posted, {n} request(s) at the stand-in (model and reviewer): {why}", asked.elapsed().as_millis()));
+    if !why.starts_with("the automatic approval review could not be completed") {
+        return Err(fail(format!("the stop was not the review's: {why}")));
     }
     Ok(())
 }

@@ -43,6 +43,9 @@ set -euo pipefail
 export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""
 HERE=$(cd "$(dirname "$0")" && pwd)
 MODEL_ID=openai.gpt-6-luna
+# The model Codex 0.174.0's automatic approval review calls on Mantle: the built-in provider's
+# approval_review_preferred_model() (accept-ec2.md section 2.1). No setting chooses another.
+REVIEW_MODEL_ID=openai.gpt-5.6-luna
 LIFETIME_MIN=180
 ROLE_SSM=arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 BUNDLE=accept-bundle-arm64.tar.gz
@@ -202,22 +205,23 @@ do_create() {
     rec bundle.put 1
   fi
 
-  # The role: EC2 only; inference on the one model, short-term keys only, the one bundle read,
-  # the run's evidence written. No secret, no Get*/List* (accept-ec2.md section 2.1).
+  # The role: EC2 only; inference on the run's model and its review's, short-term keys only,
+  # the one bundle read, the run's evidence written. No secret, no Get*/List* (accept-ec2.md
+  # section 2.1).
   local trust policy
   trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
   policy=$(python3 -I -c 'import json,sys
-a, b, r, model = sys.argv[1:5]
+a, b, r, model, review = sys.argv[1:6]
 print(json.dumps({"Version": "2012-10-17", "Statement": [
-  {"Sid": "InferenceOnTheOneModel", "Effect": "Allow", "Action": "bedrock-mantle:CreateInference",
+  {"Sid": "InferenceOnTheTwoModels", "Effect": "Allow", "Action": "bedrock-mantle:CreateInference",
    "Resource": f"arn:aws:bedrock-mantle:us-east-1:{a}:project/*",
-   "Condition": {"StringEquals": {"bedrock-mantle:Model": model}}},
+   "Condition": {"StringEquals": {"bedrock-mantle:Model": [model, review]}}},
   {"Sid": "ShortTermKeysOnly", "Effect": "Allow", "Action": "bedrock-mantle:CallWithBearerToken", "Resource": "*",
    "Condition": {"StringEquals": {"bedrock-mantle:BearerTokenType": "SHORT_TERM"}}},
   {"Sid": "TheBundle", "Effect": "Allow", "Action": "s3:GetObject",
    "Resource": f"arn:aws:s3:::{b}/bundle/accept-bundle-arm64.tar.gz"},
   {"Sid": "TheEvidence", "Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{b}/out/{r}/*"}]}))' \
-    "$ACCOUNT" "$BUCKET" "$RUN" "$MODEL_ID")
+    "$ACCOUNT" "$BUCKET" "$RUN" "$MODEL_ID" "$REVIEW_MODEL_ID")
   if [ -z "$(m role.made)" ]; then
     if call iam get-role --role-name "$NAME"; then die "a role $NAME exists already: not this run's"; fi
     gone || die "iam get-role: ${ERR:0:200}"
@@ -333,7 +337,7 @@ step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
   PAID=0 NEEDS=""
   case "$1" in
     setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
-    dry-codex) HARNESS=codex MODE=dry CASES=tool,own_cli,own_cli_hint,escalate,question,stop,file,rate_limit,unauthorized SECS=2400 NEEDS="setup:pass" ;;
+    dry-codex) HARNESS=codex MODE=dry CASES=tool,own_cli,own_cli_hint,escalate,question,stop,file,rate_limit,unauthorized,review_fails SECS=2400 NEEDS="setup:pass" ;;
     dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
     paid-1) HARNESS=codex MODE=live CASES=tool SECS=900 PAID=1 NEEDS="dry-codex:pass" ;;
     paid-2) HARNESS=codex MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;
