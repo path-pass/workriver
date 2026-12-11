@@ -50,7 +50,8 @@ export interface Machine {
   name: string
   state: 'active' | 'removed'
   harnesses: Harness[]
-  /** Per harness, while an agent there, not closed, carries an expired sign-in: since when, how many agents. */
+  /** Per harness, while an agent there, not closed, carries an expired sign-in: since when, how many agents.
+   *  The user's answer only (R1's); the page reads as the user, so it is always there. */
   sign_in: { harness: string; since_ms: number; agents: number }[]
 }
 

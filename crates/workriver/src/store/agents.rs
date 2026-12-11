@@ -392,6 +392,10 @@ impl Port for Sqlite {
         agents(view, &sql, params_from_iter(args))
     }
 
+    fn signed_out(&self, _: Own, view: &View<'_>) -> Result<Vec<Agent>, Fault> {
+        agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE unusable_reason = 'sign_in' AND state <> 'closed' ORDER BY created_at, id"), params![])
+    }
+
     fn open(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<AgentId>, Fault> {
         let mut st = view
             .conn()

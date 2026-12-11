@@ -213,7 +213,7 @@ fn w3_a_local_path_is_absolute_and_on_a_registered_machine() {
     projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
     invalid(add(Source::Local { path: "src/lib".into(), machine: mid(B) }), "absolute");
     invalid(add(remote(" ")), "URL");
-    projects::remove_machine(w.n.b, &w.user, &mid(B)).unwrap();
+    projects::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)).unwrap();
     invalid(add(Source::Local { path: "/src/lib".into(), machine: mid(B) }), "not registered");
 }
 
@@ -266,7 +266,7 @@ fn a_repository_s_places_follow_from_its_project_and_name() {
 }
 
 #[test]
-fn w7_machines_are_registered_removed_and_registered_again() {
+fn w7_machines_are_registered_and_removed_and_an_id_is_never_used_again() {
     let w = world();
     for p in w.others() {
         not_allowed(projects::add_machine(w.n.b, &p, &mid(B), "b"));
@@ -275,13 +275,53 @@ fn w7_machines_are_registered_removed_and_registered_again() {
     invalid(projects::add_machine(w.n.b, &w.user, &mid(B), "b"), "registered already");
     invalid(projects::add_machine(w.n.b, &w.user, &mid(C), ""), "name");
     for p in w.others() {
-        not_allowed(projects::remove_machine(w.n.b, &p, &mid(B)));
+        not_allowed(projects::remove_machine(w.n.b, &p, &w.n.me, &mid(B)));
     }
-    projects::remove_machine(w.n.b, &w.user, &mid(B)).unwrap();
-    invalid(projects::remove_machine(w.n.b, &w.user, &mid(B)), "removed");
-    projects::add_machine(w.n.b, &w.user, &mid(B), "b again").unwrap();
+    projects::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)).unwrap();
+    invalid(projects::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)), "removed");
+    // services.md 6.5: a machine joined again is a new machine, with a new id.
+    invalid(projects::add_machine(w.n.b, &w.user, &mid(B), "b again"), "registered already");
     let m = rd::machines(&w.n, &w.user).unwrap();
-    assert_eq!(m.iter().map(|m| (m.name.as_str(), m.state)).collect::<Vec<_>>(), vec![("b again", MachineState::Active)]);
+    assert_eq!(m.iter().map(|m| (m.name.as_str(), m.state)).collect::<Vec<_>>(), vec![("b", MachineState::Removed)]);
+}
+
+/// services.md 10: this machine's own row cannot be removed, whoever asks and whatever the
+/// page shows.
+#[test]
+fn w7_this_machine_s_own_row_is_not_removed() {
+    let w = world();
+    let me = w.n.me.clone();
+    projects::add_machine(w.n.b, &w.user, &me, "here").unwrap();
+    let e = projects::remove_machine(w.n.b, &w.user, &me, &me).unwrap_err();
+    assert_eq!(e.code(), "projects.machine_here", "{e:?}");
+    assert_eq!(rd::machines(&w.n, &w.user).unwrap().iter().find(|m| m.id == me).map(|m| m.state), Some(MachineState::Active));
+}
+
+/// The machines' list reads every machine's expired sign-ins in one statement, as many for
+/// three machines as for one, and gives each machine its own; an agent's list has none.
+#[test]
+fn r3_the_machines_sign_ins_are_read_once_and_are_the_user_s() {
+    const D: &str = "0193a000-0000-7000-8000-00000000000d";
+    let w = world();
+    let signed_out = |machine: &workriver::ids::MachineId, since: &str| {
+        let a = w.n.put_agent(Role::Worker, &w.project, Some(&w.intent), machine, &model("codex"));
+        w.n.raw().execute("UPDATE agent SET unusable_reason = 'sign_in', unusable_since = ?1 WHERE id = ?2", workriver::store::rusqlite::params![since, a.id.as_str()]).unwrap();
+    };
+    let list = |c: &Calling| w.n.b.read(|v| workriver::views::machines(w.n.b, v, c)).unwrap();
+    let agent_reads = || w.n.b.read(|v| Ok::<_, Error>(statements_holding(v, "FROM agent ", || drop(workriver::views::machines(w.n.b, v, &w.user).unwrap())))).unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(B), "b").unwrap();
+    signed_out(&mid(B), "2026-01-02T00:00:00Z");
+    let one = agent_reads();
+    projects::add_machine(w.n.b, &w.user, &mid(C), "c").unwrap();
+    projects::add_machine(w.n.b, &w.user, &mid(D), "d").unwrap();
+    signed_out(&mid(C), "2026-01-01T00:00:00Z");
+    signed_out(&mid(C), "2026-01-03T00:00:00Z");
+    assert_eq!((one, agent_reads()), (1, 1), "one read of the agents, whatever the machines");
+    let by: Vec<_> = list(&w.user).into_iter().map(|m| (m.machine.id.as_str().to_string(), m.sign_in.unwrap().iter().map(|r| (r.harness.clone(), r.agents)).collect::<Vec<_>>())).collect();
+    assert_eq!(by, vec![(mid(B).as_str().into(), vec![("codex".into(), 1)]), (mid(C).as_str().into(), vec![("codex".into(), 2)]), (mid(D).as_str().into(), vec![])]);
+    for p in [&w.manager, &w.teamlead, &w.worker, &w.other_worker] {
+        assert!(list(p).iter().all(|m| m.sign_in.is_none()), "an agent's list carries no sign-in");
+    }
 }
 
 #[test]

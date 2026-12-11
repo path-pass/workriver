@@ -1403,12 +1403,17 @@ fn each_part_by_its_row_for_four_callers() {
             }
             Err(status) => assert!(!intent && status == 403, "{who}: {status}"),
         }
-        // `machines`: R3, with its harness rows and its harnesses' expired sign-ins.
+        // `machines`: R3, with its harness rows; the user's answer, its harnesses' expired
+        // sign-ins too ("needs you"'s, R1).
         let m = get(s.port, "/api/machines", token);
         if m.status == 200 {
             let m = m.json();
             let this = m["items"].as_array().unwrap().iter().find(|x| x["id"] == json!(fx.w.n.me.as_str())).cloned().expect("this machine");
-            assert_eq!(keys(&this), BTreeSet::from(["harnesses", "id", "name", "sign_in", "state"].map(String::from)), "{who}");
+            let mut expected = BTreeSet::from(["harnesses", "id", "name", "state"].map(String::from));
+            if token == user {
+                expected.insert("sign_in".to_string());
+            }
+            assert_eq!(keys(&this), expected, "{who}");
             // What the daemon found at its start (X13), as the store holds it.
             let found: BTreeSet<String> = this["harnesses"].as_array().unwrap().iter().map(|x| x["harness"].as_str().unwrap().to_string()).collect();
             let held: BTreeSet<String> = store(&fx).prepare("SELECT harness FROM machine_harness WHERE machine_id = ?1").unwrap().query_map([fx.w.n.me.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
@@ -3708,6 +3713,30 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
         let a = get(s.port, "/api/needs", token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R1")), "{}", a.body);
     }
+}
+
+/// A machine's expired sign-ins are the user's, as "needs you" is: an agent's answer of the
+/// machines carries none (permissions.md R3).
+#[test]
+fn a_machine_s_sign_ins_are_the_user_s_alone() {
+    let (fx, s, _user) = serve_fx(waiting_for_the_user());
+    for (who, token) in [("manager", &fx.manager), ("teamlead", &fx.teamlead), ("worker", &fx.worker), ("another intent's worker", &fx.other_worker)] {
+        let m = ok(get(s.port, "/api/machines", token));
+        let this = m["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(fx.w.n.me.as_str())).unwrap().clone();
+        assert!(this.get("sign_in").is_none(), "{who} read: {this}");
+    }
+}
+
+/// services.md 10: this machine's own row cannot be removed, whatever a browser sends.
+#[test]
+fn this_machine_s_own_row_is_not_removed_by_a_request() {
+    let (fx, s, user) = serve_fx(Fx::with(|_, _, _| {}));
+    let me = fx.w.n.me.as_str();
+    let r = post(s.port, &format!("/api/machines/{me}/remove"), &user, &json!({}));
+    assert_eq!((r.status, r.json()["refused"]["code"].clone()), (422, json!("projects.machine_here")), "{}", r.body);
+    let m = ok(get(s.port, "/api/machines", &user));
+    let this = m["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(me)).unwrap().clone();
+    assert_eq!(this["state"], json!("active"), "{this}");
 }
 
 /// The left column's numbers: each project's under-way count and needs-you number (gates

@@ -808,9 +808,15 @@ pub fn named_agents<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>
 /// its sidecar states it (data.md 6.1, `unusable_reason`).
 pub const SIGN_IN: &str = "sign_in";
 
+/// The agents of every machine that are not closed and whose sign-in expired, in the order
+/// they were made, in one read: "needs you"'s sign-in rows, the machines' list and the footer
+/// (page.md 7.2, 6.2, 4), for a caller `views` authorized.
+pub fn signed_out<B: AgentsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Agent>, Fault> {
+    b.signed_out(O, view)
+}
+
 /// The agents of `machine` that are not closed and whose harness cannot be used now, in the
-/// order they were made: "needs you"'s sign-in rows and the machines' footer (page.md 7.2, 4),
-/// for a caller `views` authorized.
+/// order they were made: a machine's receipt (W7), for a caller `views` authorized.
 pub fn unusable_on<B: AgentsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault> {
     let open: Vec<AgentState> = AgentState::ALL.into_iter().filter(|s| *s != AgentState::Closed).collect();
     Ok(b.in_states(O, view, machine, &open)?.into_iter().filter(|a| a.unusable_reason.is_some()).collect())

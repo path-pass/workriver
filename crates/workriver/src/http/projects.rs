@@ -392,7 +392,7 @@ async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> A
 async fn remove_machine(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = machine_id(&id)?;
     blocking(move || {
-        projects::remove_machine(e.parts.b, &called.caller, &id)?;
+        projects::remove_machine(e.parts.b, &called.caller, e.parts.me, &id)?;
         machine_now(&e, &called, &id)
     })
     .await

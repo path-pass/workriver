@@ -94,22 +94,32 @@ fn intents_of(b: &Sqlite, view: &View<'_>, mut ids: Vec<IntentId>) -> Result<BTr
 
 /// The sign-in rows: every machine's agents not closed whose reason is `sign_in`, by machine
 /// and harness, earliest first.
-fn sign_ins(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<SignIn>, Error> {
-    let mut out = Vec::new();
-    for m in projects::machines(b, view, c)? {
-        out.extend(sign_ins_on(b, view, &m.id)?);
-    }
-    out.sort_by_key(|r| r.since);
-    Ok(out)
+fn sign_ins(b: &Sqlite, view: &View<'_>) -> Result<Vec<SignIn>, Error> {
+    grouped(agents::signed_out(b, view)?)
 }
 
-/// One machine's sign-in rows, by harness, earliest first: "needs you" shows them, and the
-/// machine's card its own. The caller has read the machine (R3).
+/// One machine's sign-in rows: a write's receipt of that machine, which reads only its own.
 pub fn sign_ins_on(b: &Sqlite, view: &View<'_>, machine: &MachineId) -> Result<Vec<SignIn>, Error> {
-    let mut rows: BTreeMap<String, SignIn> = BTreeMap::new();
-    for a in agents::unusable_on(b, view, machine)?.into_iter().filter(|a| a.unusable_reason.as_deref() == Some(agents::SIGN_IN)) {
-        let (harness, since) = signed_out(&a)?;
-        let row = rows.entry(harness.clone()).or_insert(SignIn { machine: machine.clone(), harness, since, agents: 0 });
+    grouped(agents::unusable_on(b, view, machine)?.into_iter().filter(|a| a.unusable_reason.as_deref() == Some(agents::SIGN_IN)).collect())
+}
+
+/// Every machine's sign-in rows, by machine and harness, in one read: the machines' list
+/// shows each machine its own. The user's alone, as "needs you" is (permissions.md R3).
+pub fn sign_ins_by_machine(b: &Sqlite, view: &View<'_>) -> Result<BTreeMap<String, Vec<SignIn>>, Error> {
+    let mut by: BTreeMap<String, Vec<SignIn>> = BTreeMap::new();
+    for r in sign_ins(b, view)? {
+        by.entry(r.machine.as_str().to_string()).or_default().push(r);
+    }
+    Ok(by)
+}
+
+/// Agents whose sign-in expired, as one row per machine and harness: since the earliest, how
+/// many; earliest first.
+fn grouped(agents: Vec<Agent>) -> Result<Vec<SignIn>, Error> {
+    let mut rows: BTreeMap<(String, String), SignIn> = BTreeMap::new();
+    for a in agents {
+        let (machine, harness, since) = signed_out(&a)?;
+        let row = rows.entry((machine.as_str().to_string(), harness.clone())).or_insert(SignIn { machine, harness, since, agents: 0 });
         row.since = row.since.min(since);
         row.agents += 1;
     }
@@ -118,11 +128,11 @@ pub fn sign_ins_on(b: &Sqlite, view: &View<'_>, machine: &MachineId) -> Result<V
     Ok(out)
 }
 
-/// An agent's harness and since when its sign-in expired: a row that carries the reason has
-/// both (data.md 6.1).
-fn signed_out(a: &Agent) -> Result<(String, SystemTime), Fault> {
+/// An agent's machine, harness and since when its sign-in expired: a row that carries the
+/// reason was started, so it has all three (data.md 6.1).
+fn signed_out(a: &Agent) -> Result<(MachineId, String, SystemTime), Fault> {
     let broken = |what: &str| Fault::new(FaultKind::Broken, format!("agent {} carries an expired sign-in and no {what}", a.id));
-    Ok((a.start.as_ref().ok_or_else(|| broken("start"))?.harness.clone(), a.unusable_since.ok_or_else(|| broken("time"))?))
+    Ok((a.machine.clone().ok_or_else(|| broken("machine"))?, a.start.as_ref().ok_or_else(|| broken("start"))?.harness.clone(), a.unusable_since.ok_or_else(|| broken("time"))?))
 }
 
 /// `needs` (page.md 7.2, 14.1): the user's.
@@ -148,7 +158,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let approvals = approvals(b, view, &open)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
-    Ok(Needs { gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view, c)? })
+    Ok(Needs { gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an
@@ -253,6 +263,7 @@ pub fn counts(b: &Sqlite, view: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, S
 /// How many machines have an agent, not closed, whose sign-in expired: the footer's words
 /// (page.md 4).
 pub fn signed_out_machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<u32, Error> {
-    let machines: BTreeSet<String> = sign_ins(b, view, c)?.into_iter().map(|r| r.machine.as_str().to_string()).collect();
+    authorize(&c.principal(view)?, Action::ReadMachines, &Target::none())?;
+    let machines: BTreeSet<String> = sign_ins(b, view)?.into_iter().map(|r| r.machine.as_str().to_string()).collect();
     Ok(machines.len() as u32)
 }

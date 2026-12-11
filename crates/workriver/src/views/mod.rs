@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use workriver_chat::{Author, Channel, Message};
 
-use crate::access::{Action, Caller, Error, Target, Why, authorize};
+use crate::access::{Action, Caller, Error, Target, Who, Why, authorize};
 use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
@@ -252,23 +252,32 @@ pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Pa
 pub struct MachineParts {
     pub machine: Machine,
     pub harnesses: Vec<Harness>,
-    /// Per harness, while an agent there, not closed, carries an expired sign-in: since when
-    /// and how many agents (page.md 6.2, 14.1), earliest first.
-    pub sign_in: Vec<needs::SignIn>,
+    /// The user's alone, as "needs you" is (permissions.md R3): per harness, while an agent
+    /// there, not closed, carries an expired sign-in, since when and how many agents (page.md
+    /// 6.2, 14.1), earliest first. None in an agent's answer.
+    pub sign_in: Option<Vec<needs::SignIn>>,
 }
 
 pub fn machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<MachineParts>, Error> {
-    projects::machines(b, view, c)?.into_iter().map(|m| parts(b, view, c, m)).collect()
+    let machines = projects::machines(b, view, c)?;
+    let mut sign_in = match c.principal(view)?.who() {
+        Who::User => Some(needs::sign_ins_by_machine(b, view)?),
+        _ => None,
+    };
+    machines
+        .into_iter()
+        .map(|m| Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &m.id)?, sign_in: sign_in.as_mut().map(|s| s.remove(m.id.as_str()).unwrap_or_default()), machine: m }))
+        .collect()
 }
 
 /// One machine as [`machines`] has it: a write's receipt, which reads only that machine.
 pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &MachineId) -> Result<MachineParts, Error> {
     let machine = projects::show_machine(b, view, c, id)?;
-    parts(b, view, c, machine)
-}
-
-fn parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, machine: Machine) -> Result<MachineParts, Error> {
-    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &machine.id)?, sign_in: needs::sign_ins_on(b, view, &machine.id)?, machine })
+    let sign_in = match c.principal(view)?.who() {
+        Who::User => Some(needs::sign_ins_on(b, view, id)?),
+        _ => None,
+    };
+    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, id)?, sign_in, machine })
 }
 
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a
