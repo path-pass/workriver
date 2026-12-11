@@ -18,8 +18,8 @@
 // scroll where the main thread does not see it yet, an input toward the older that can scroll
 // lets go at once.** The list remembers the scrollTop read back after its last write (`last`);
 // at each placement and each scroll, a scrollTop found that is not min(`last`, the present
-// range) (the browser clamping the view to a shorter range is the one move it makes by itself)
-// is the reader's move, by any means (the bar, a find, a focus too): the place is let go, and
+// range) (the browser clamping the view to a shorter range is the one move it makes by itself,
+// and where it leaves the view is then the list's: `last`) is the reader's move, by any means (the bar, a find, a focus too): the place is let go, and
 // taken again as the bottom when the move ends, once the reader's row is kept, at the real
 // bottom of rows that reach the newest. Nothing else takes it. The inputs are three, each heard
 // only toward the older and where the view can move that way (`scrollTop > 0`): a turn of the
@@ -137,7 +137,11 @@ export class Holder {
     const s = this.scroller
     const found = this.base ?? s.scrollTop
     const expected = this.base !== null ? this.last : Math.min(this.last, s.scrollHeight - s.clientHeight)
-    if (Math.abs(found - expected) <= 1) return false
+    if (Math.abs(found - expected) <= 1) {
+      // A clamp found is where the list stands now: what it wrote is what the browser left.
+      if (expected < this.last) this.last = found
+      return false
+    }
     this.last = found
     this.place = { at: 'free' }
     return true

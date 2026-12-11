@@ -1017,7 +1017,8 @@ conversation stays the one that was open.
   it takes the bottom again when it ends, the reader's row kept, at the real bottom of a list
   that reaches the newest. Nothing else takes it. The list knows its own moves: the place it
   last put the view, as the browser took it; the browser clamping the view to a range that
-  shrank under it is the one move it makes by itself. The second part names three inputs,
+  shrank under it is the one move it makes by itself, and where it leaves the view is then
+  the list's own. The second part names three inputs,
   each heard only toward the older and where the view can move that way: a turn of the wheel
   up; a scrolling key up (PageUp, ArrowUp, Home, Shift+Space) that nothing took before it
   (not prevented, not typed in a text field); a touch whose finger has moved down past the

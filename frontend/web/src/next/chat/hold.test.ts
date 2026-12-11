@@ -68,7 +68,16 @@ describe('a scrollTop the list did not write is the reader’s (page.md 7.1)', (
       v.shrink(850)
       if (putFirst) v.h.put()
       v.s.dispatchEvent(new Event('scroll'))
-      expect(v.h.place, putFirst ? 'put, then the scroll' : 'the scroll alone').toEqual({ at: 'free' })
+      const order = putFirst ? 'put, then the scroll' : 'the scroll alone'
+      expect(v.h.place, order).toEqual({ at: 'free' })
+      // A commit of the list that changes no height (a message's text replaced), then a message.
+      v.h.before()
+      v.h.committed()
+      expect(v.h.place, `${order}, then a commit`).toEqual({ at: 'free' })
+      v.s.scrollHeight = 900
+      v.h.put()
+      expect(v.h.place, `${order}, then a commit and a message`).toEqual({ at: 'free' })
+      expect(v.s.scrollTop, `${order}: the view stays where the clamp left it`).toBe(750)
     }
   })
 
