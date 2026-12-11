@@ -863,6 +863,31 @@ async function askedAtRest(page: Page) {
   return asked
 }
 
+test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // The post is held, so the row drawn from the draft is there to be looked at first.
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  await page.route('**/api/chat/post', async r => {
+    await held
+    await r.continue()
+  })
+  await page.locator('[data-box]').fill('Made-up message sent from the box')
+  await page.locator('[data-box]').press('Enter')
+  const drawn = await list(page).locator('[data-row^="draft:"]').elementHandle()
+  expect(drawn, 'the row drawn from the draft').not.toBeNull()
+  release()
+  // Once written, the message's row is the same element: the reader's row held across the
+  // change is not lost with it.
+  await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:'), { timeout: 15_000 }).toBe(false)
+  expect(await drawn!.evaluate(r => r.isConnected)).toBe(true)
+  await expect(list(page)).toHaveAttribute('data-last', (await drawn!.getAttribute('data-row'))!)
+})
+
 test('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)

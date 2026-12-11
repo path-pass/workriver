@@ -21,7 +21,7 @@ import type { Held } from './list'
 import { MessageRow, PendingContext, SeenContext } from './Message'
 import { Opened, OpenedContext } from './opened'
 import { Seen } from './seen'
-import { usePending, type Outbox } from './outbox'
+import { pendingId, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
 import { windowOf } from './window'
@@ -228,8 +228,10 @@ function List({ held, at, reads }: { held: Held; at?: string; reads: () => Reads
         {/* A pixel below the last row: the scroll range is whole pixels, a row's height need not be. */}
         <div ref={box} className="pb-px" data-rows="">
           <Rows hold={hold}>
+            {/* A message sent from here is one row from its draft on: the row drawn for it becomes
+                the written one, so the reader's row held across that change is not lost. */}
             {items.map(m => (
-              <div key={m.id} data-row={m.id}>
+              <div key={m.draft !== null ? pendingId(m.draft) : m.id} data-row={m.id}>
                 <Row m={m} at={m.id === at} />
               </div>
             ))}
