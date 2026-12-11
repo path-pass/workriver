@@ -10,9 +10,11 @@ function view() {
     scrollHeight: 1000,
     getBoundingClientRect: () => ({ top: 0, bottom: 100 }),
   })
-  // A write of scrollTop is taken within the range, as a browser takes it.
+  // A write of scrollTop is taken within the range, as a browser takes it; its real end may be
+  // a fraction off the one the integer sizes give (`real`).
   let top = 0
-  Object.defineProperty(s, 'scrollTop', { get: () => top, set: (t: number) => (top = Math.max(0, Math.min(t, s.scrollHeight - s.clientHeight))) })
+  const end = { real: undefined as number | undefined }
+  Object.defineProperty(s, 'scrollTop', { get: () => top, set: (t: number) => (top = Math.max(0, Math.min(t, end.real ?? s.scrollHeight - s.clientHeight))) })
   const box = Object.assign(new EventTarget(), { children: [] as Element[], getBoundingClientRect: () => ({ top: -s.scrollTop }) })
   /** A row from `y` to `y + height` in the box. */
   const row = (y: number, height: number) => {
@@ -31,7 +33,7 @@ function view() {
     s.scrollHeight = height
     s.scrollTop = Math.min(s.scrollTop, height - s.clientHeight)
   }
-  return { s, h, row, scroll, wheel, shrink }
+  return { s, h, row, scroll, wheel, shrink, end }
 }
 
 beforeEach(() => {
@@ -95,6 +97,50 @@ describe('a scrollTop the list did not write is the reader’s (page.md 7.1)', (
     expect(v.s.scrollTop).toBe(920)
     v.s.dispatchEvent(new Event('scroll'))
     expect(v.h.place).toEqual({ at: 'bottom' })
+  })
+
+  it('a move of one pixel is the reader’s, both ways', () => {
+    const v = view()
+    v.h.place = { at: 'bottom' }
+    v.h.put()
+    v.scroll(899)
+    expect(v.h.place, 'one pixel up from the bottom').toEqual({ at: 'free' })
+    v.s.scrollHeight = 1100
+    v.h.put()
+    expect(v.s.scrollTop, 'a message then is not followed').toBe(899)
+    const w = view()
+    w.scroll(700)
+    w.scroll(899)
+    expect(w.h.place, 'one pixel short of the bottom').toEqual({ at: 'free' })
+    w.scroll(900)
+    expect(w.h.place, 'then the bottom').toEqual({ at: 'bottom' })
+  })
+
+  it('a fraction of a pixel read back is compared as it is: the list’s own write is its own, the reader’s move is found', () => {
+    // The real end is half a pixel short of what the integer sizes give.
+    const v = view()
+    v.end.real = 899.5
+    v.h.place = { at: 'bottom' }
+    v.h.put()
+    expect(v.s.scrollTop).toBe(899.5)
+    v.s.dispatchEvent(new Event('scroll'))
+    expect(v.h.place, 'the list’s own write, read back').toEqual({ at: 'bottom' })
+    v.scroll(899)
+    expect(v.h.place, 'half a pixel up from the real bottom').toEqual({ at: 'free' })
+    // The list's own fractional write (a row above grew by half a pixel) is not the reader's.
+    const w = view()
+    const above = w.row(0, 100)
+    const below = w.row(100, 900)
+    w.scroll(500)
+    above.y = 0
+    below.y = 100.5
+    w.s.scrollHeight = 1001
+    w.h.put()
+    expect(w.s.scrollTop).toBe(500.5)
+    w.s.dispatchEvent(new Event('scroll'))
+    below.y = 101
+    w.h.put()
+    expect(w.s.scrollTop, 'the next half pixel moves the view by as much').toBe(501)
   })
 
   it('the list’s own writes are not the reader’s: at the bottom, the rows growing are followed', () => {

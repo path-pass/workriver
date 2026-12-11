@@ -16,18 +16,21 @@
 //
 // **A scrollTop the list did not write is the reader's; and because WebKit runs an input's
 // scroll where the main thread does not see it yet, an input toward the older that can scroll
-// lets go at once.** The list remembers the scrollTop read back after its last write (`last`);
-// at each placement and each scroll, a scrollTop found that is not min(`last`, the present
-// range) (the browser clamping the view to a shorter range is the one move it makes by itself,
-// and where it leaves the view is then the list's: `last`) is the reader's move, by any means (the bar, a find, a focus too): the place is let go, and
-// taken again as the bottom when the move ends, once the reader's row is kept, at the real
+// lets go at once.** The list remembers the scrollTop read back after its last write (`last`).
+// At each placement and each scroll, a scrollTop found that is not `last`, the same number,
+// fractions and all, is the reader's move, by any means (the bar, a find, a focus too), but
+// one: the browser clamping the view to the end of a range that shrank, the one move it makes
+// by itself, and where it leaves the view is then the list's (that end, as the integer sizes
+// give it, is known to within a pixel). The reader's move lets the place go; it is taken again
+// as the bottom when the move ends, once the reader's row is kept, within a pixel of the
 // bottom of rows that reach the newest. Nothing else takes it. The inputs are three, each heard
-// only toward the older and where it can scroll the list that way (`scrollTop > 0`; a wheel that
-// zooms, that something took before, or that a scroller inside the list takes does not scroll
-// it; a touch is one finger's, and a second ends its claim until the touches end): a turn of the
-// wheel up; a scrolling key up (PageUp, ArrowUp, Home, Shift+Space) that nothing took before
-// (not prevented, not in a text field); a touch whose finger has moved down from where it
-// started by more than the slop. Nothing lets go without its direction; nothing else listens.
+// only toward the older and where it can scroll the list that way (`scrollTop > 0`; a wheel
+// that zooms, that something took before, or that a scroller inside the list takes does not
+// scroll it; a touch is one finger's, and a second ends its claim until the touches end): a
+// turn of the wheel up; a scrolling key up (PageUp, ArrowUp, Home, Shift+Space) that nothing
+// took before (not prevented, not in a text field); a touch whose finger has moved down from
+// where it started by more than the slop. Nothing lets go without its direction; nothing else
+// listens.
 
 import type { Zone } from './window'
 
@@ -138,10 +141,12 @@ export class Holder {
   private look() {
     const s = this.scroller
     const found = this.base ?? s.scrollTop
-    const expected = this.base !== null ? this.last : Math.min(this.last, s.scrollHeight - s.clientHeight)
-    if (Math.abs(found - expected) <= 1) {
-      // A clamp found is where the list stands now: what it wrote is what the browser left.
-      if (expected < this.last) this.last = found
+    // What the list wrote, read back: the same number, fractions and all.
+    if (found === this.last) return false
+    // The browser's clamp to a range that shrank: at its end, which the integer sizes give to
+    // within a pixel. Where it leaves the view is the list's now.
+    if (this.base === null && found < this.last && Math.abs(found - (s.scrollHeight - s.clientHeight)) < 1) {
+      this.last = found
       return false
     }
     this.last = found
@@ -152,7 +157,7 @@ export class Holder {
   /** The reader's row chosen anew; the bottom taken again where the reader's move ends at it. */
   private after(moved: boolean) {
     this.choose()
-    if (moved && this.reaches && this.gap() <= 1) this.place = { at: 'bottom' }
+    if (moved && this.reaches && this.gap() < 1) this.place = { at: 'bottom' }
     this.tell()
   }
 
@@ -193,6 +198,7 @@ export class Holder {
     this.anchor = row ? { row, y: this.y(row) } : null
   }
 
+  /** How far the view is from the end, as the integer sizes give it (to within a pixel). */
   private gap() {
     const s = this.scroller
     return s.scrollHeight - s.clientHeight - s.scrollTop

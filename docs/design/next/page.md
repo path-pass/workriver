@@ -1014,20 +1014,21 @@ conversation stays the one that was open.
   see it yet, an input toward the older that can scroll lets go at once.** The first part
   holds whatever moved the view (the wheel, a touch, a key, the bar, a find in the page, a
   focus brought into view): the move lets go of the message jumped to and of the bottom, and
-  it takes the bottom again when it ends, the reader's row kept, at the real bottom of a list
-  that reaches the newest. Nothing else takes it. The list knows its own moves: the place it
-  last put the view, as the browser took it; the browser clamping the view to a range that
-  shrank under it is the one move it makes by itself, and where it leaves the view is then
-  the list's own. The second part names three inputs,
-  each heard only toward the older and where it can scroll the list that way (a wheel that
-  zooms, that something took before, or that a scroller inside the list takes does not scroll
-  it; a touch is one finger's, and a second ends its claim until the touches end): a turn of
-  the wheel up; a scrolling key up (PageUp, ArrowUp, Home, Shift+Space) that nothing took before it
-  (not prevented, not typed in a text field); a touch whose finger has moved down past the
-  slop. Without it, a placement between two frames writes the bottom over the reader's turn
-  or key before the page sees the move. Nothing lets go without its direction, and nothing
-  else is listened to. The touch is proven in Chromium only: a touch drag cannot be made in
-  WebKit here.
+  it takes the bottom again when it ends, the reader's row kept, within a pixel of the bottom
+  of a list that reaches the newest. Nothing else takes it. The list knows its own moves: the
+  place it last put the view, as the browser took it, the same number, fractions and all (a
+  fraction of a pixel off it is a move); the browser clamping the view to the end of a range
+  that shrank under it is the one move it makes by itself, and where it leaves the view is
+  then the list's own (that end, as the integer sizes give it, is known to within a pixel).
+  The second part names three inputs, each heard only toward the older and where it can
+  scroll the list that way (a wheel that zooms, that something took before, or that a
+  scroller inside the list takes does not scroll it; a touch is one finger's, and a second
+  ends its claim until the touches end): a turn of the wheel up; a scrolling key up (PageUp,
+  ArrowUp, Home, Shift+Space) that nothing took before it (not prevented, not typed in a text
+  field); a touch whose finger has moved down past the slop. Without it, a placement between
+  two frames writes the bottom over the reader's turn or key before the page sees the move.
+  Nothing lets go without its direction, and nothing else is listened to. The touch is proven
+  in Chromium only: a touch drag cannot be made in WebKit here.
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
