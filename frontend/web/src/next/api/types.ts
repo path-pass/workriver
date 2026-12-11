@@ -239,6 +239,8 @@ export interface MachineProcesses extends Processes {
   files: { agent: string; size: number }[]
   total: number
   sweeps?: Sweep[]
+  /** The name of each agent it lists; a leftover's marker may name one that is not there. */
+  names: Record<string, string>
 }
 
 /** One reading of a machine (R20). */

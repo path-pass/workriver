@@ -3,18 +3,19 @@
 // and the leftovers (a marker that names an agent not there, a start its row has left, or a
 // start stopped or closed). Select one or all, "end" asks once with the list (W30), then each
 // says "ended", "still running" or "could not be checked: not signalled" by the sweep's receipt
-// (P5's words). The machine's sweeps not final, each process with its word. Under the list,
-// always, the one sentence (decision 97). Its output files: each agent's, the total, a warning
-// above 10 GiB. Read from another machine: the refusal's own words, never an empty list.
+// (P5's words). Each agent by its name, in the groups, the files and the dialog. The machine's
+// sweeps not final, each process with its word. Under the list, always, the one sentence
+// (decision 97). Its output files: each agent's, the service's total, a warning when the total
+// is above 10 GiB (sidecar.md). A refusal (another machine's, read on it): its own words and
+// "try again", never an empty list.
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
-import { Refused } from '../api/client'
 import type { Listed, MachineProcesses as Read } from '../api/types'
-import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
+import { FailedRead, Placeholder } from '../app/frames'
 import { TONE } from '../app/roles'
-import { One, sweepWord, useSweepWords } from '../agents/output/Processes'
+import { One, SweepFailed, sweepWord, useSweepWords } from '../agents/output/Processes'
 import { useAgentsText } from '../agents/text'
 import { ActDialog } from '../projects/forms'
 import { bytes } from './Load'
@@ -22,13 +23,10 @@ import { useMachinesText } from './text'
 import type chatEn from '@/i18n/next/chat/en'
 import { useText } from '@/i18n/next'
 
-/** Above this an agent's output files are warned of (page.md 6.2). */
+/** Above this total the output files are warned of (page.md 6.2, sidecar.md). */
 export const FILES_WARN = 10 * 1024 ** 3
 
 const key = (p: Listed) => `${p.pid}:${p.start}`
-
-/** Whether a refusal says the machine is read on itself (N4: another machine's reads are N5's). */
-const elsewhere = (e: unknown) => e instanceof Refused && e.refusal.code === 'machine.elsewhere'
 
 /** Its agents' processes by agent, in the order listed, and the leftovers. */
 export function groups(items: Listed[]): { agents: [string, Listed[]][]; leftovers: Listed[] } {
@@ -59,17 +57,20 @@ export function MachineProcesses({ machine }: { machine: string }) {
     )
   }, [machine])
   useEffect(read, [read])
-  const said = useSweepWords(sweep)
+  const words = useSweepWords(sweep)
   const { list, error } = got
   if (error !== undefined)
     return (
       <section aria-label={t('processes')} className="flex flex-col gap-1" data-machine-processes="">
         <h3 className="text-xs text-ink-2">{t('processes')}</h3>
-        {elsewhere(error) ? <RefusalLine error={error} /> : <FailedRead error={error} retry={read} />}
+        <FailedRead error={error} retry={read} />
       </section>
     )
   if (list === undefined) return <Placeholder rows={2} />
+  // An agent by its name; one a leftover names that is not there, by its id.
+  const nameOf = (agent: string) => (agent in list.names ? visible(list.names[agent]) : agent.slice(0, 8))
   const { agents, leftovers } = groups(list.items)
+  const asked = asking && groups(asking)
   const chosen = list.items.filter(p => picked.has(key(p)))
   const toggle = (p: Listed) =>
     setPicked(s => {
@@ -82,11 +83,10 @@ export function MachineProcesses({ machine }: { machine: string }) {
     <div key={key(p)} className="flex items-baseline gap-2">
       <input type="checkbox" aria-label={t('pick', { pid: p.pid })} checked={picked.has(key(p))} onChange={() => toggle(p)} />
       <ul className="min-w-0 flex-1">
-        <One p={p} said={said(p)} />
+        <One p={p} said={words.said(p)} />
       </ul>
     </div>
   )
-  const total = list.files.reduce((n, f) => n + f.size, 0)
   return (
     <>
       <section aria-label={t('processes')} className="flex flex-col gap-1.5 text-xs" data-machine-processes="">
@@ -113,8 +113,9 @@ export function MachineProcesses({ machine }: { machine: string }) {
           ) : (
             agents.map(([agent, ps]) => (
               <div key={agent} data-agent={agent}>
-                {/* absent-part: the agent's name; a read of agents by a set of ids does not exist (the page shows its id) */}
-                <span className="font-mono text-ink-2">{agent.slice(0, 8)}</span>
+                <span className="text-ink-2" data-agent-name="">
+                  {nameOf(agent)}
+                </span>
                 {ps.map(row)}
               </div>
             ))
@@ -124,6 +125,7 @@ export function MachineProcesses({ machine }: { machine: string }) {
           <h4 className="text-ink-2">{t('leftovers')}</h4>
           {leftovers.length === 0 ? <p className="text-ink-2">{t('none')}</p> : leftovers.map(row)}
         </div>
+        <SweepFailed words={words} />
         {(list.sweeps ?? []).length > 0 && (
           <div className="flex flex-col gap-0.5" data-sweeps="">
             <h4 className="text-ink-2">{t('sweeps')}</h4>
@@ -152,13 +154,15 @@ export function MachineProcesses({ machine }: { machine: string }) {
         </p>
       </section>
       <section aria-label={t('files')} className="flex flex-col gap-1 text-xs" data-files="">
-        <h3 className="text-ink-2">{t('filesTotal', { total: bytes(total, lang), count: list.files.length })}</h3>
+        <h3 className="text-ink-2">
+          {t('filesTotal', { total: bytes(list.total, lang), count: list.files.length })}
+          {list.total > FILES_WARN && <span className={`ml-2 ${TONE.hold}`} data-files-large="">{t('large')}</span>}
+        </h3>
         <ul className="flex flex-col gap-0.5">
           {list.files.map(f => (
             <li key={f.agent} className="flex gap-2" data-file={f.agent}>
-              <span className="font-mono text-ink-2">{f.agent.slice(0, 8)}</span>
-              <span className={f.size > FILES_WARN ? TONE.hold : undefined}>{bytes(f.size, lang)}</span>
-              {f.size > FILES_WARN && <span className={TONE.hold}>{t('large')}</span>}
+              <span className="text-ink-2">{nameOf(f.agent)}</span>
+              <span>{bytes(f.size, lang)}</span>
             </li>
           ))}
         </ul>
@@ -178,13 +182,28 @@ export function MachineProcesses({ machine }: { machine: string }) {
             })
           }
         >
-          <ul className="flex flex-col gap-0.5 text-xs">
-            {asking.map(p => (
-              <One key={key(p)} p={p} />
+          <div className="flex flex-col gap-1 text-xs" data-asking="">
+            {asked!.agents.map(([agent, ps]) => (
+              <Asked key={agent} name={nameOf(agent)} ps={ps} />
             ))}
-          </ul>
+            {asked!.leftovers.length > 0 && <Asked name={t('leftovers')} ps={asked!.leftovers} />}
+          </div>
         </ActDialog>
       )}
     </>
+  )
+}
+
+/** Processes the dialog asks about, under whose they are. */
+function Asked({ name, ps }: { name: string; ps: Listed[] }) {
+  return (
+    <div>
+      <span className="text-ink-2">{name}</span>
+      <ul className="flex flex-col gap-0.5">
+        {ps.map(p => (
+          <One key={key(p)} p={p} />
+        ))}
+      </ul>
+    </div>
   )
 }

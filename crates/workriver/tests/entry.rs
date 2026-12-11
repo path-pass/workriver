@@ -4466,12 +4466,19 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     assert_eq!(all["total"].as_u64().unwrap(), files.iter().map(|f| f["size"].as_u64().unwrap()).sum::<u64>());
     let sweeps = all["sweeps"].as_array().unwrap();
     assert!(sweeps.iter().any(|w| w["id"] == json!(sweep.as_str()) && w["progress"] == json!("accepted") && w["processes"] == order), "{all}");
+    // Each agent the answer lists, by the name its row has (read in the same read, R12); a
+    // leftover's marker may name an agent that is not there, which has none.
+    let name = |a: &str| ok(get(s.port, &format!("/api/agents/{a}"), &user))["agent"]["name"].clone();
+    let named = |got: &Value| -> BTreeSet<String> { got["items"].as_array().unwrap().iter().chain(got["files"].as_array().unwrap()).map(|x| x["agent"].as_str().unwrap().to_string()).collect() };
+    assert_eq!(all["names"][lead], name(lead), "{all}");
+    assert!(keys(&all["names"]).is_subset(&named(&all)), "{all}");
     // A teamlead: its intent's agents' processes, its workers' files (R13), no sweeps (R24).
     let theirs = ok(get(s.port, &path, &fx.teamlead));
     let intent_agents = [lead, fx.worker_id.as_str()];
     assert!(theirs["items"].as_array().unwrap().iter().all(|e| intent_agents.contains(&e["agent"].as_str().unwrap())), "{theirs}");
     assert!(theirs["files"].as_array().unwrap().iter().all(|f| f["agent"] == json!(fx.worker_id.as_str())), "{theirs}");
     assert!(theirs.get("sweeps").is_none(), "{theirs}");
+    assert!(!keys(&theirs["names"]).is_empty() && keys(&theirs["names"]).iter().all(|a| intent_agents.contains(&a.as_str())), "only the agents it lists: {theirs}");
     for (who, token, row) in [("the manager", &fx.manager, "R19"), ("a worker", &fx.worker, "R19"), ("a blind reviewer", &fx.blind, "R3")] {
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);

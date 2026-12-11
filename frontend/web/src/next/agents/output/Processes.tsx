@@ -85,21 +85,32 @@ export function Processes({ agent }: { agent: Agent }) {
 
 /** The list, each with its word once a sweep of it has its receipt. */
 function Items({ id, items }: { id: string | null; items: Listed[] }) {
-  const said = useSweepWords(id)
+  const words = useSweepWords(id)
   return (
-    <ul className="mt-1 flex flex-col gap-0.5">
-      {items.map(p => (
-        <One key={`${p.pid}:${p.start}`} p={p} said={said(p)} />
-      ))}
-    </ul>
+    <>
+      <ul className="mt-1 flex flex-col gap-0.5">
+        {items.map(p => (
+          <One key={`${p.pid}:${p.start}`} p={p} said={words.said(p)} />
+        ))}
+      </ul>
+      <SweepFailed words={words} />
+    </>
   )
+}
+
+/** What a sweep says of the processes it took, and its receipt's failed read with a way to read it again. */
+export interface SweepWords {
+  said: (p: Listed) => string | null
+  /** The receipt could not be read, with nothing read before; undefined otherwise. */
+  error: unknown
+  retry: () => void
 }
 
 /**
  * What sweep `id` (W30) says of each process it took, by its receipt: read until its report
- * came, then kept. Null for a process it did not take, or while there is no sweep.
+ * came, then kept. `said` is null for a process it did not take, or while there is no sweep.
  */
-export function useSweepWords(id: string | null): (p: Listed) => string | null {
+export function useSweepWords(id: string | null): SweepWords {
   const { t } = useAgentsText()
   // The last receipt whose report came: only `id`'s counts, so a later sweep is read in turn.
   const [kept, setKept] = useState<Sweep | null>(null)
@@ -108,10 +119,22 @@ export function useSweepWords(id: string | null): (p: Listed) => string | null {
   useEffect(() => {
     if (receipt.data?.report) setKept(receipt.data)
   }, [receipt.data])
-  return (p: Listed) => {
-    const s: Sweep | undefined = ended ?? (receipt.data?.id === id ? receipt.data : undefined)
-    return s ? sweepWord(s, p, t) : null
+  const now: Sweep | undefined = ended ?? (receipt.data?.id === id ? receipt.data : undefined)
+  return {
+    said: (p: Listed) => (now ? sweepWord(now, p, t) : null),
+    error: id !== null && !now ? receipt.error : undefined,
+    retry: receipt.retry,
   }
+}
+
+/** A sweep's receipt that could not be read: its words and "try again", where its words go. */
+export function SweepFailed({ words }: { words: SweepWords }) {
+  if (words.error === undefined) return null
+  return (
+    <div data-sweep-failed="">
+      <FailedRead error={words.error} retry={words.retry} />
+    </div>
+  )
 }
 
 /** What `s` says of `p`: in progress until its report, then ended, still running or could not be checked; null when it did not take `p`. */
