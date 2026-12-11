@@ -5,7 +5,9 @@
 // (visible.ts: `&#x202E;` is drawn `⟨U+202E⟩`), and links follow one rule: unsafe protocols are
 // removed (its default urlTransform), a link to the page itself (a footnote's) or one so
 // removed is its text, workriver's own open in place, and the others open in a new tab
-// without access to this one. Images are not fetched: each is a link to where it points.
+// without access to this one. The new page's (`webLinks`) are the web's only: an http: or
+// https: address with a host, opened in a new tab; any other is its text, and the old page's
+// paths are not its own. Images are not fetched: each is a link to where it points.
 // Bare links are found by one detector (links.ts), and every code block has "copy". A
 // ```mermaid block is drawn as a diagram, shown only as an image (Diagram.tsx). An output
 // (`asWritten`, page.md 5.3) differs in two things only: raw HTML is shown as its text and a
@@ -25,6 +27,18 @@ import { visible } from './visible'
 /** File paths in the text: the same pattern answers used before they were Markdown. */
 const PATH = /[\w-]+(?:\/[\w.-]+)+\.\w+/g
 const WHOLE_PATH = new RegExp(`^${PATH.source}$`)
+/**
+ * The new page's links (`webLinks`): an http: or https: address with a host; a `#` of the page
+ * itself (a footnote's, drawn as its text). Any other (another scheme, a path of this origin, a
+ * scheme-relative `//host`) is emptied, so it is drawn as its text.
+ */
+function webOnly(url: string): string {
+  if (url.startsWith('#')) return url
+  if (!URL.canParse(url)) return ''
+  const u = new URL(url)
+  return (u.protocol === 'http:' || u.protocol === 'https:') && u.host !== '' ? url : ''
+}
+
 /** A link to a file of the unit, made by `filePaths`; never fetched. */
 const FILE = '#file:'
 const WORKRIVER_PATH = /^\/(?:[iu]\d+\/?|u\d+\/\d+\/?(?:\?finding=[^&#]+)?)$/
@@ -157,8 +171,8 @@ export interface Extend {
   components: Components
 }
 
-/** `asWritten`: an agent's output (page.md 5.3), raw HTML shown as its text and no diagram drawn. */
-export default function MarkdownView({ text, compact = false, onFile, extend, asWritten = false }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend; asWritten?: boolean }) {
+/** `asWritten`: an agent's output (page.md 5.3), raw HTML shown as its text and no diagram drawn. `webLinks`: the new page's links (webOnly). */
+export default function MarkdownView({ text, compact = false, onFile, extend, asWritten = false, webLinks = false }: { text: string; compact?: boolean; onFile?: (path: string) => void; extend?: Extend; asWritten?: boolean; webLinks?: boolean }) {
   const { t } = useT()
   const navigate = useContext(NavigateContext)
   return (
@@ -167,6 +181,7 @@ export default function MarkdownView({ text, compact = false, onFile, extend, as
         remarkPlugins={[...SYNTAX, bareUrls, ...(onFile ? [filePaths] : []), ...(extend?.remarkPlugins ?? [])]}
         rehypePlugins={[controlsVisible]}
         skipHtml={!asWritten}
+        {...(webLinks && { urlTransform: webOnly })}
         components={{
           ...extend?.components,
           pre: asWritten ? CodeBlock : Pre,
@@ -176,7 +191,7 @@ export default function MarkdownView({ text, compact = false, onFile, extend, as
             }
             // The page itself (a footnote's) or an address the urlTransform removed: its text.
             if (!href || href.startsWith('#')) return <span>{children}</span>
-            const path = workriverPath(href)
+            const path = webLinks ? undefined : workriverPath(href)
             if (!path) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
             return <a href={path} onClick={event => {
               if (!navigate || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return

@@ -201,6 +201,32 @@ describe('Markdown an agent wrote', () => {
     expect(host.textContent).toContain('bad')
   })
 
+  describe("the new page's links: the web's only, with a host (webLinks)", () => {
+    const web = (text: string) => {
+      const host = document.createElement('div')
+      host.innerHTML = renderToStaticMarkup(<MarkdownView text={text} webLinks />)
+      return host
+    }
+    it.each(['mailto:a@b.example?body=x', 'xmpp:a@b.example', 'irc://h.example/c', 'ircs://h.example/c', '/api/sign-out', '//h.example/x', '/u3/4', 'u3/4', 'https:', 'ftp://h.example/x'])('%s is drawn as its text, no link', href => {
+      const host = web(`[t](${href})`)
+      expect(host.querySelector('a')).toBeNull()
+      expect(host.textContent).toBe('t')
+    })
+    it('an address with https: or http: and a host stays a link to a new tab, an old page\'s path at the loopback too', () => {
+      const host = web('[a](https://a.example/x) [b](http://127.0.0.1:47820/u3/4) <https://c.example/>')
+      expect([...host.querySelectorAll('a')].map(a => [a.getAttribute('href'), a.target, a.rel])).toEqual([
+        ['https://a.example/x', '_blank', 'noopener noreferrer'],
+        ['http://127.0.0.1:47820/u3/4', '_blank', 'noopener noreferrer'],
+        ['https://c.example/', '_blank', 'noopener noreferrer'],
+      ])
+    })
+    it('a bare e-mail address and an image pointing nowhere of the web are text', () => {
+      const host = web('ask a@b.example\n\n![pic](/x.png)')
+      expect(host.querySelector('a')).toBeNull()
+      expect(host.textContent).toContain('a@b.example')
+    })
+  })
+
   it('as written (an output): raw HTML stays its text, a mermaid block stays code; the rest is the one rendering', () => {
     const out = renderToStaticMarkup(<MarkdownView text={'<b>raw</b> <script>x()</script>\n\n```mermaid\ngraph TD; a-->b\n```\n\n[ok](https://example.invalid/)'} asWritten />)
     const host = document.createElement('div')

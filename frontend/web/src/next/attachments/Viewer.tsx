@@ -101,7 +101,7 @@ function TextBody({ a, kind }: { a: Attachment; kind: Exclude<Kind, 'image'> }) 
       {cut && <p className="mb-3 text-xs text-ink-2">{t('cut', { shown: size(cap, lang), size: size(r.got.size, lang) })}</p>}
       {kind === 'markdown' ? (
         <Suspense fallback={loading}>
-          <MarkdownView text={body} />
+          <MarkdownView text={body} webLinks />
         </Suspense>
       ) : (
         <pre className="viewer-text" lang={contentLang(body)}>

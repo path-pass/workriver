@@ -163,7 +163,7 @@ export function MessageText({ m }: { m: Message }) {
             </p>
           }
         >
-          <MarkdownView text={text} compact extend={CHAT_MARKDOWN} />
+          <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
         </Suspense>
       </RefsContext.Provider>
       {m.long && shown === null && (
