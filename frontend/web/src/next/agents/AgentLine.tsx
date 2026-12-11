@@ -41,11 +41,11 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
   // "held … for 6 min" is counted on the page: the one clock, only while it is drawn.
   useMinute(h !== null)
   const stuck = useStuck(h?.since ?? null)
-  const say = (w: Words) => t(w.key as never, timed(w.values, lang))
+  const say = (w: Words) => visible(t(w.key as never, timed(w.values, lang)))
   const blindTask = a.blind ? tasks.find(x => x.id === a.blind) : undefined
   const facts = [
-    a.harness && t('facts.harness', { harness: a.harness }),
-    a.model && t('facts.asked', { model: a.model }),
+    a.harness && t('facts.harness', { harness: visible(a.harness) }),
+    a.model && t('facts.asked', { model: visible(a.model) }),
     a.runs_model ? t('facts.runs', { model: visible(a.runs_model), version: visible(a.runs_version ?? '') }) : t('facts.notReported'),
     t('facts.since', { since: when(a.state_since_ms) }),
   ].filter(Boolean)
@@ -55,7 +55,7 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
         <Who name={a.name} live={a.state === 'working'} />
         <Tip text={<span className="whitespace-pre-line">{facts.join('\n')}</span>}>
           <button type="button" className={cn('min-w-0 truncate text-left text-sm', picked && 'picked-title')} aria-current={picked || undefined} onClick={onPick} data-pick="">
-            {a.name}
+            {visible(a.name)}
           </button>
         </Tip>
         <span className="flex-none text-xs text-ink-2">{t(roleKey(a) as never)}</span>

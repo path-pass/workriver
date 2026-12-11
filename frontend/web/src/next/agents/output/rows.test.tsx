@@ -183,8 +183,13 @@ describe('the harness text drawn as text', () => {
     draw([row('message', codex.message('msg_1', text))])
     const one = document.createElement('div')
     const shared = createRoot(one)
-    act(() => shared.render(<MarkdownView text={text} />))
+    act(() => shared.render(<MarkdownView text={text} webLinks />))
     expect(links(host.querySelector('[data-prose]')!)).toEqual(links(one))
+    // The new page's links are the web's only, each to a new tab.
+    expect(links(one)).toEqual([
+      ['http://127.0.0.1:8000/u1/3', '_blank', 'noopener noreferrer', 'http://127.0.0.1:8000/u1/3'],
+      ['https://example.invalid/', '_blank', 'noopener noreferrer', 'h'],
+    ])
     act(() => shared.unmount())
   })
 

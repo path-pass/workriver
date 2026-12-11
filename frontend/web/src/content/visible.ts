@@ -24,11 +24,43 @@ const SHOWN = /(\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E00
  * holds every Bidi_Control) as its code point, but inside a well-formed emoji sequence.
  */
 export function visible(s: string): string {
-  return s.replace(SHOWN, (c: string, emoji: string | undefined) => {
-    if (emoji !== undefined) return c
-    const n = c.codePointAt(0)!
-    if (n === 0x7f) return '␡'
-    if (n < 0x20) return String.fromCharCode(0x2400 + n)
-    return `⟨U+${n.toString(16).toUpperCase().padStart(4, '0')}⟩`
-  })
+  return s.replace(SHOWN, (c: string, emoji: string | undefined) => (emoji !== undefined ? c : symbol(c)))
+}
+
+// eslint-disable-next-line no-control-regex
+const EVERY = /[\u0000-\u0008\u000b-\u001f\u007f\p{Default_Ignorable_Code_Point}]/gu
+
+/**
+ * `s` as visible() draws it, but with no emoji exception: every joiner, presentation selector
+ * and tag is shown, inside a pictograph's sequence too. For a command, a folder and a path,
+ * where `©‍®` and `©®` must not read the same (the approval card's command and folder, the code
+ * view's paths, a process's command line).
+ */
+export function visibleStrict(s: string): string {
+  return s.replace(EVERY, symbol)
+}
+
+/** What visible() draws, in the pieces a shortening keeps or leaves out whole: a `⟨U+…⟩` mark, any other code point. */
+export function pieces(s: string): string[] {
+  return s.match(/\u27e8U\+[0-9A-F]{4,6}\u27e9|[^]/gu) ?? []
+}
+
+/** The first of `ps` that together hold at most `n` code points: a mark is never cut. */
+export function fit(ps: readonly string[], n: number): string[] {
+  const out: string[] = []
+  let used = 0
+  for (const p of ps) {
+    used += [...p].length
+    if (used > n) break
+    out.push(p)
+  }
+  return out
+}
+
+/** One character as it is shown: a control as its symbol, any other as its code point. */
+function symbol(c: string): string {
+  const n = c.codePointAt(0)!
+  if (n === 0x7f) return '␡'
+  if (n < 0x20) return String.fromCharCode(0x2400 + n)
+  return `⟨U+${n.toString(16).toUpperCase().padStart(4, '0')}⟩`
 }

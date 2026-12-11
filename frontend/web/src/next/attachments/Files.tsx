@@ -3,6 +3,7 @@
 // text kind) opens the viewer over all of those; any other file downloads (bytes.ts).
 import { useEffect, useState, type ReactNode } from 'react'
 import { Download, FileText } from 'lucide-react'
+import { visible } from '@/content/visible'
 import { ChipName } from '@/content/Chips'
 import { RefusalLine } from '../app/frames'
 import type { Attachment } from '../api/types'
@@ -48,7 +49,7 @@ function FileChip({ a, onClick }: { a: Attachment; onClick: () => void }) {
   const shows = kindOf(a) !== null
   const Mark = shows ? FileText : Download
   return (
-    <button type="button" className="ctx hover:text-ink" onClick={onClick} aria-label={t(shows ? 'open' : 'downloadName', { name: a.name })} data-file={a.id}>
+    <button type="button" className="ctx hover:text-ink" onClick={onClick} aria-label={t(shows ? 'open' : 'downloadName', { name: visible(a.name) })} data-file={a.id}>
       <Mark aria-hidden className="size-3" />
       <ChipName name={a.name} />
       <span className="text-ink-2">{size(a.size, lang)}</span>
@@ -66,13 +67,13 @@ function Thumb({ a, onClick }: { a: Attachment; onClick: () => void }) {
       waiting={<span className="thumb"><span className="block size-14 rounded-md bg-sunken" /></span>}
       failed={retry => (
         <button type="button" className="ctx text-del" onClick={retry} data-file={a.id} data-failed="">
-          {t('failed', { name: a.name })}
+          {t('failed', { name: visible(a.name) })}
         </button>
       )}
     >
       {img => (
         <span className="thumb">
-          <button type="button" aria-label={t('open', { name: a.name })} onClick={onClick} data-file={a.id}>
+          <button type="button" aria-label={t('open', { name: visible(a.name) })} onClick={onClick} data-file={a.id}>
             {img}
           </button>
         </span>

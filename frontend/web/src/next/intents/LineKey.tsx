@@ -9,6 +9,7 @@
 // remembered in this browser for every intent until it is opened.
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import { remember } from '@/lib/storage'
 import { cn } from '@/lib/utils'
@@ -46,7 +47,7 @@ export function LineKey({ project, lines, requests, picked, pick }: { project: s
         <button type="button" className="inline-flex items-center gap-1 rounded-sm border border-dashed border-line-2 px-2 py-0.5 text-ink" onClick={() => fold(false)}>
           <ChevronRight aria-hidden size={12} />
           {t('key.folded', { count: ordered.length })}
-          {pickedLine && <span className="text-ink-2"> · {t('key.only', { line: lineName(pickedLine) })}</span>}
+          {pickedLine && <span className="text-ink-2"> · {t('key.only', { line: visible(lineName(pickedLine)) })}</span>}
         </button>
       </div>
     )
@@ -151,10 +152,10 @@ function Entry({ project, repos, line, requests, learned, picked, pick }: { proj
     >
       <button type="button" className="inline-flex items-center gap-1.5 py-px pl-2 hover:text-ink" aria-pressed={picked} onClick={() => pick(line.id)}>
         <span className={cn(line.branch ? 'font-mono' : '', 'text-ink')} lang={line.branch ? undefined : contentLang(line.title)}>
-          {lineName(line)}
+          {visible(lineName(line))}
         </span>
         {/* An id that the project read does not name (the read not back yet) shows nothing. */}
-        {repo && <span className="text-ink-2">{repo}</span>}
+        {repo && <span className="text-ink-2">{visible(repo)}</span>}
         <span className="text-ink-2">{t(`key.state.${line.state}`)}</span>
       </button>
       {spike ? (
@@ -200,8 +201,8 @@ function Learned({ text }: { text: string }) {
   const { t } = useIntentText()
   if (!text) return null
   return (
-    <span className="max-w-[32ch] truncate text-ink-2" lang={contentLang(text)} title={text}>
-      {t('key.learned', { text })}
+    <span className="max-w-[32ch] truncate text-ink-2" lang={contentLang(text)} title={visible(text)}>
+      {t('key.learned', { text: visible(text) })}
     </span>
   )
 }

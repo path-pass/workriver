@@ -278,7 +278,7 @@ function SignIns({ rows }: { rows: { row: Answer['sign_in'][number]; settled: bo
           to={() => go({ kind: 'machines', machine: r.machine })}
           head={
             <>
-              <span className="text-ink">{t('signIn', { harness: r.harness, machine: visible(name(r.machine)) })}</span>
+              <span className="text-ink">{t('signIn', { harness: visible(r.harness), machine: visible(name(r.machine)) })}</span>
               <span>· {t('agents', { count: r.agents })}</span>
               <Since at={r.since_ms} />
             </>

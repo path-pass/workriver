@@ -6,6 +6,7 @@
 // row: offered, asked, or come too late. The list scrolls within a bounded height, so the
 // output keeps its room.
 import { ChevronDown, ChevronRight } from 'lucide-react'
+import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { useAct } from '../../api/act'
 import * as calls from '../../api/calls'
@@ -55,13 +56,13 @@ function Row({ w, nameOf, onMessage }: { w: WaitingItem; nameOf: NameOf; onMessa
     <li className="flex flex-col text-xs" data-wait={w.kind} data-wait-of={w.id} data-state={w.state}>
       <span className="flex items-baseline gap-2">
         <span className="text-ink-2">{t(`wait.kind.${w.kind}` as never)}</span>
-        <span className="font-[600]">{who}</span>
+        <span className="font-[600]">{visible(who)}</span>
         {w.message ? (
           <button type="button" className="min-w-0 truncate text-left underline decoration-dotted underline-offset-2" onClick={() => onMessage(w.message!)}>
-            {text}
+            {visible(text)}
           </button>
         ) : (
-          <span className="min-w-0 truncate">{text}</span>
+          <span className="min-w-0 truncate">{visible(text)}</span>
         )}
         <span className="ml-auto flex-none text-ink-2">{t('wait.for', { time: since(Date.parse(w.created_at)) })}</span>
         {w.take_back === 'offered' ? (

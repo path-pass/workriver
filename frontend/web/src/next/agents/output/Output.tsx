@@ -4,6 +4,7 @@
 // reader moves it away. The rows are the harness's text, drawn as text (Rows.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso } from 'react-virtuoso'
+import { visible } from '@/content/visible'
 import * as calls from '../../api/calls'
 import type { Reader } from '../../api/live'
 import type { Agent, Task } from '../../api/types'
@@ -57,7 +58,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
         {task ? (
           <span className="inline-flex gap-1.5">
             <span className="rounded-sm bg-sunken px-1 font-mono">{`i${intentNo}#${task.no}`}</span>
-            <span className="text-ink">{task.title}</span>
+            <span className="text-ink">{visible(task.title)}</span>
           </span>
         ) : (
           t('out.noTask')
@@ -95,7 +96,7 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
       </p>
     )
   return (
-    <div className="min-h-0 flex-1" data-output-list="" data-count={drawn.length} role="log" aria-label={t('out.list', { name: agent.name })}>
+    <div className="min-h-0 flex-1" data-output-list="" data-count={drawn.length} role="log" aria-label={t('out.list', { name: visible(agent.name) })}>
       <Virtuoso
         style={{ height: '100%' }}
         data={drawn}

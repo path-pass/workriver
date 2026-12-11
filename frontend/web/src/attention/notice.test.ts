@@ -37,6 +37,16 @@ describe('a browser notification', () => {
     expect([made[2]!.title, made[2]!.options.body]).toEqual(['short', 'first line'])
   })
 
+  it("a mark of a character drawn visible (⟨U+202E⟩) is kept whole or left out at the bound, never cut", () => {
+    const mark = '\u27e8U+202E\u27e9'
+    for (const at of [NOTICE_CHARS - 4, NOTICE_CHARS - 2]) {
+      notify('x'.repeat(at) + mark + 'y'.repeat(300), undefined, `message:m${at}`, { stay: false })
+      expect(made.at(-1)!.title).toBe('x'.repeat(at) + '…')
+    }
+    notify('x'.repeat(NOTICE_CHARS - 10) + mark + 'y'.repeat(300), undefined, 'message:whole', { stay: false })
+    expect(made.at(-1)!.title.startsWith('x'.repeat(NOTICE_CHARS - 10) + mark + 'y')).toBe(true)
+  })
+
   it('is not shown while the user has not asked for it', () => {
     localStorage.setItem('workriver.notify', '0')
     notify('ja-impl is waiting for you', undefined, 'agent:s1', { stay: true })

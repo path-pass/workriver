@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import MarkdownView from './Markdown'
+import MarkdownView, { webOnly } from './Markdown'
 import { NavigateContext } from './navigation'
 
 const html = (text: string, onFile?: (path: string) => void) => renderToStaticMarkup(<MarkdownView text={text} onFile={onFile} />)
@@ -180,6 +180,14 @@ describe('Markdown an agent wrote', () => {
     expect(out).toContain('<span>Image: none</span>')
   })
 
+  it("an image with no alt text is named by its address, drawn visible", () => {
+    for (const text of ['![](https://example.invalid/a\u202Eb.png)', '![](<https://example.invalid/a\u202Eb.png>)']) {
+      const host = document.createElement('div')
+      host.innerHTML = html(text)
+      expect(host.textContent, text).not.toContain('\u202E')
+    }
+  })
+
   it("turns the unit's file paths into buttons only when a file can be picked", () => {
     expect(html('See src/app/main.ts and `docs/a.md`.', () => {})).toMatch(/<button type="button" class="md-file">src\/app\/main\.ts<\/button>.*<button type="button" class="md-file"><code>docs\/a\.md<\/code><\/button>/)
     expect(html('See src/app/main.ts.')).not.toContain('<button')
@@ -199,6 +207,65 @@ describe('Markdown an agent wrote', () => {
     host.innerHTML = html('see[^1] and [bad](javascript:alert(1)) and [ok](https://example.invalid/)\n\n[^1]: the note')
     expect([...host.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual(['https://example.invalid/'])
     expect(host.textContent).toContain('bad')
+  })
+
+  describe("the new page's links: the web's only, with a host (webLinks)", () => {
+    const web = (text: string) => {
+      const host = document.createElement('div')
+      host.innerHTML = renderToStaticMarkup(<MarkdownView text={text} webLinks />)
+      return host
+    }
+    it.each(['mailto:a@b.example?body=x', 'xmpp:a@b.example', 'irc://h.example/c', 'ircs://h.example/c', '/api/sign-out', '//h.example/x', '/u3/4', 'u3/4', 'https:', 'ftp://h.example/x'])('%s is drawn as its text, no link', href => {
+      const host = web(`[t](${href})`)
+      expect(host.querySelector('a')).toBeNull()
+      expect(host.textContent).toBe('t')
+    })
+    it('an address with https: or http: and a host stays a link to a new tab, an old page\'s path at the loopback too', () => {
+      const host = web('[a](https://a.example/x) [b](http://127.0.0.1:47820/u3/4) <https://c.example/>')
+      expect([...host.querySelectorAll('a')].map(a => [a.getAttribute('href'), a.target, a.rel])).toEqual([
+        ['https://a.example/x', '_blank', 'noopener noreferrer'],
+        ['http://127.0.0.1:47820/u3/4', '_blank', 'noopener noreferrer'],
+        ['https://c.example/', '_blank', 'noopener noreferrer'],
+      ])
+    })
+    it('a bare e-mail address and an image pointing nowhere of the web are text', () => {
+      const host = web('ask a@b.example\n\n![pic](/x.png)')
+      expect(host.querySelector('a')).toBeNull()
+      expect(host.textContent).toContain('a@b.example')
+    })
+
+    it.each([
+      ['https:evil', ''],
+      ['//h.example/x', ''],
+      ['https:\\\\evil.example/x', ''],
+      ['https://a.example\\x', ''],
+      [' https://a.example/', ''],
+      ['https://a.example/\t', ''],
+      ['\u0001https://a.example/', ''],
+      ['https://a.example/\u007f', ''],
+      ['HTTPS://A.Example/X', 'https://a.example/X'],
+      ['Http://a.example', 'http://a.example/'],
+      ['https://user:pw@a.example/x', 'https://user:pw@a.example/x'],
+      ['https://a.example/x?q=1#f', 'https://a.example/x?q=1#f'],
+    ])('the transform, given %j as written, gives %j: an explicit http(s):// authority, the address it checked', (given, out) => {
+      expect(webOnly(given)).toBe(out)
+    })
+    it('drawn: what Markdown hands the transform is checked the same, and the link is the address it checked', () => {
+      const hrefs = (text: string) => [...web(text).querySelectorAll('a')].map(a => a.getAttribute('href'))
+      expect(hrefs('[t](https:evil)')).toEqual([])
+      expect(hrefs('[t](//h.example/x)')).toEqual([])
+      expect(hrefs('[t](https:\\\\evil.example/x)')).toEqual([])
+      expect(hrefs('[t](<https://a.example\\x>)')).toEqual([])
+      expect(hrefs('[t](HTTPS://A.Example/X)')).toEqual(['https://a.example/X'])
+      expect(hrefs('[t](https://user:pw@a.example/x)')).toEqual(['https://user:pw@a.example/x'])
+    })
+
+    it("a link or an image to a fragment of the page is text: it never opens the page itself", () => {
+      const host = web('[t](#top) ![pic](#top)')
+      expect(host.querySelector('a')).toBeNull()
+      expect(host.textContent).toContain('pic')
+    })
+
   })
 
   it('as written (an output): raw HTML stays its text, a mermaid block stays code; the rest is the one rendering', () => {

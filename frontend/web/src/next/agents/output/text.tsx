@@ -69,7 +69,7 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
   return (
     <div data-prose="">
       <Suspense fallback={<p className="whitespace-pre-wrap">{visible(text)}</p>}>
-        <MarkdownView text={text} asWritten />
+        <MarkdownView text={text} asWritten webLinks />
       </Suspense>
     </div>
   )

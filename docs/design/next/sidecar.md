@@ -1312,7 +1312,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   cannot show as it is, is malformed**: two options of one id (the schema puts no rule
   on the list against it), an amendment whose action is neither of the two, or an
   `availableDecisions` that is there and neither a list nor null (the schema's
-  `["array", "null"]`; absent or null, the card offers a file's four). Such a request is
+  `["array", "null"]`; absent or null, the card offers a file's four). **A command request
+  with no command** (absent, not a string, or empty) is refused the same way: its card would
+  be an empty box with "accept" on it. Such a request is
   refused at the adapter as below: an error reply, its frame an `other` event and a
   notice; no card. A frame with a method and an id that is neither a string nor an
   integer of int64 (the schema's `RequestId`) is no request: nothing can address a reply

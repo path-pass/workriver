@@ -57,7 +57,7 @@ export function newsOf(n: AllNeeds, t: T): News[] {
       key: `sign_in:${s.machine}:${s.harness}`,
       once: `sign_in:${s.machine}:${s.harness}@${s.since_ms}`,
       title: t('notify.signIn'),
-      body: s.harness,
+      body: visible(s.harness),
       open: () => go({ kind: 'machines', machine: s.machine }),
     })),
   ]

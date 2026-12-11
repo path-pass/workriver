@@ -1,13 +1,13 @@
 // The tree of a reading's changed files (page.md 5.2): whole from the first page, filtered by
 // what is typed, every folder open; the picked file drawn with the ink mark. A click on a file
 // puts the diff at it. Keyboard by @headless-tree (as the old page's tree): arrows move, Enter
-// picks. Names are text another wrote: drawn through `visible`.
+// picks. Names are text another wrote: drawn through `visibleStrict`, as paths are.
 import { useEffect, useMemo, useState } from 'react'
 import { hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
 import { ChevronRight, Ellipsis } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { visible } from '@/content/visible'
+import { visible, visibleStrict } from '@/content/visible'
 import { CopyButton } from '@/ui/CopyButton'
 import { Input } from '@/ui/primitives/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
@@ -28,7 +28,7 @@ function FileMenu({ path }: { path: string }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('tree.menu', { path: visible(path) })} className="mr-1 flex h-4 w-5 flex-none items-center justify-center rounded-sm text-ink-2 opacity-0 group-hover:opacity-100 hover:bg-sunken focus-visible:opacity-100 aria-expanded:opacity-100" data-file-menu="">
+        <button type="button" aria-label={t('tree.menu', { path: visibleStrict(path) })} className="mr-1 flex h-4 w-5 flex-none items-center justify-center rounded-sm text-ink-2 opacity-0 group-hover:opacity-100 hover:bg-sunken focus-visible:opacity-100 aria-expanded:opacity-100" data-file-menu="">
           <Ellipsis aria-hidden size={12} />
         </button>
       </PopoverTrigger>
@@ -61,7 +61,8 @@ export function FileTree({ paths, more, picked, onFile }: { paths: { path: strin
     // The picked file is the view's: a click on a file puts the diff there.
     setSelectedItems: () => {},
     indent: 14,
-    getItemName: item => item.getItemData().name,
+    // The row's aria-label (the library's `getProps`): drawn as the name is.
+    getItemName: item => visibleStrict(item.getItemData().name),
     isItemFolder: item => item.getItemData().folder,
     dataLoader: { getItem: id => tree.nodes.get(id) ?? gone(id), getChildren: id => tree.nodes.get(id)?.children ?? [] },
     onPrimaryAction: item => {
@@ -71,7 +72,7 @@ export function FileTree({ paths, more, picked, onFile }: { paths: { path: strin
     features: [syncDataLoaderFeature, selectionFeature, hotkeysCoreFeature],
   })
   useEffect(() => view.rebuildTree(), [view, tree])
-  const status = (s: string) => (['A', 'M', 'D', 'T'].includes(s) ? t(`status.${s}` as never) : s)
+  const status = (s: string) => (['A', 'M', 'D', 'T'].includes(s) ? t(`status.${s}` as never) : visible(s))
   return (
     <div className="flex min-h-0 flex-col" data-tree="">
       <div className="flex-none p-2">
@@ -97,10 +98,10 @@ export function FileTree({ paths, more, picked, onFile }: { paths: { path: strin
                     <ChevronRight aria-hidden size={12} className={cn('flex-none text-ink-2 transition-transform', item.isExpanded() && 'rotate-90')} />
                   ) : (
                     <span className={cn('w-3 flex-none text-center font-mono text-[10px]', STATUS_TONE[n.status!] ?? 'text-ink-2')} title={status(n.status!)} aria-label={status(n.status!)}>
-                      {n.status}
+                      {visible(n.status!)}
                     </span>
                   )}
-                  <span className="min-w-0 truncate font-mono">{visible(n.name)}{n.folder && '/'}</span>
+                  <span className="min-w-0 truncate font-mono">{visibleStrict(n.name)}{n.folder && '/'}</span>
                 </button>
                 {!n.folder && <FileMenu path={n.id} />}
               </div>

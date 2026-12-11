@@ -4,6 +4,7 @@
 // one question in the dialog; the dialog is that question. It runs through the one runner
 // (api/act.ts): a second submit while one is on its way sends nothing.
 import { useId, type FormEvent, type ReactNode } from 'react'
+import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { Input } from '@/ui/primitives/input'
@@ -53,8 +54,8 @@ export function ActDialog({
       <DialogContent closeLabel={t('form.close')} className="max-w-md">
         <form onSubmit={send} className="flex flex-col gap-3">
           <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            {ask && <DialogDescription>{ask}</DialogDescription>}
+            <DialogTitle>{visible(title)}</DialogTitle>
+            {ask && <DialogDescription>{visible(ask)}</DialogDescription>}
           </DialogHeader>
           {children}
           {act.error !== null && <RefusalLine error={act.error} />}
@@ -126,7 +127,7 @@ export function Choice<V extends string>({
         <SelectContent>
           {options.map(o => (
             <SelectItem key={o.value} value={o.value}>
-              {o.label}
+              {visible(o.label)}
             </SelectItem>
           ))}
         </SelectContent>

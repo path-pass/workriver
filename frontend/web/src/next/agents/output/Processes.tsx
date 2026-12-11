@@ -13,7 +13,7 @@ import { FailedRead, Placeholder } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { ActDialog } from '../../projects/forms'
 import { useAgentsText } from '../text'
-import { visible } from '@/content/visible'
+import { visible, visibleStrict } from '@/content/visible'
 
 export function Processes({ agent }: { agent: Agent }) {
   const { t } = useAgentsText()
@@ -153,7 +153,7 @@ export function One({ p, said }: { p: Listed; said?: string | null }) {
     <li className="flex flex-wrap items-baseline gap-x-2" data-pid={p.pid}>
       <span className="font-mono">{p.pid}</span>
       <span className="text-ink-2">{when(p.start / 1000)}</span>
-      <span className="min-w-0 font-mono break-all">{visible(p.command)}</span>
+      <span className="min-w-0 font-mono break-all">{visibleStrict(p.command)}</span>
       <span className="text-ink-2">{t(`proc.listed.${p.listed}` as never)}</span>
       {said && <span data-said="">{said}</span>}
     </li>

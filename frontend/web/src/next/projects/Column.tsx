@@ -4,6 +4,7 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis, PanelLeftClose, Plus, Search, Waves } from 'lucide-react'
 import { Virtuoso } from 'react-virtuoso'
+import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { useAct } from '../api/act'
@@ -144,7 +145,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
               >
                 <span className="flex items-center gap-1.5">
                   <span className="min-w-0 flex-1 truncate text-sm" lang={contentLang(r.project.title)}>
-                    {r.project.title}
+                    {visible(r.project.title)}
                   </span>
                   <NeedNumber count={r.needs} />
                   <ChevronRight aria-hidden size={14} className="flex-none text-rail-ink-2" />
@@ -198,7 +199,7 @@ function LevelTwo({ project, address, back }: { project: string; address: Addres
           <>
             <div className="flex items-center gap-2 px-2">
               <h2 className="min-w-0 flex-1 truncate text-[17px] font-[650] tracking-[.01em]" lang={contentLang(d.project.title)}>
-                {d.project.title}
+                {visible(d.project.title)}
               </h2>
               <button type="button" aria-label={t('projectMenu')} title={t('projectMenu')} className="flex h-[22px] w-6 items-center justify-center rounded-[5px] text-rail-ink-2 hover:bg-rail-2 hover:text-rail-ink" onClick={() => setMenu(true)}>
                 <Ellipsis aria-hidden size={15} />

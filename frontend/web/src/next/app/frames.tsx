@@ -1,5 +1,6 @@
 // The frames of page.md section 11: what a view shows while it loads, when its read failed,
 // when what it names is not here, and where a part is built by a later slice.
+import { visible } from '@/content/visible'
 import { CopyButton } from '@/ui/CopyButton'
 import { Button } from '@/ui/primitives/button'
 import { cn } from '@/lib/utils'
@@ -24,10 +25,10 @@ export function isNotHere(e: unknown): boolean {
   return e instanceof Refused && (e.status === 404 || e.status === 403)
 }
 
-/** The words of a refusal: the dictionaries' text for its code, else the service's sentence. */
+/** The words of a refusal: the dictionaries' text for its code, else the service's sentence; drawn visible. */
 export function useRefusalWords() {
   const { t } = useApiText()
-  return (e: unknown): string => {
+  const words = (e: unknown): string => {
     if (e instanceof Unreachable) return t('unreachable')
     if (e instanceof SignedOut) return t('signedOut')
     if (e instanceof SessionMoved) return t('sessionMoved')
@@ -37,12 +38,12 @@ export function useRefusalWords() {
     }
     return t('unknown')
   }
+  return (e: unknown): string => visible(words(e))
 }
 
-/** A refusal's details to copy: its kind, code and parameters. */
+/** A refusal's details to copy: its kind, code and parameters, visible as they are drawn. */
 export function details(e: unknown): string {
-  if (e instanceof Refused) return JSON.stringify({ status: e.status, ...e.refusal })
-  return String(e)
+  return visible(e instanceof Refused ? JSON.stringify({ status: e.status, ...e.refusal }) : String(e))
 }
 
 /** A refusal of a write, in place: its words, and "copy details" with its code. */

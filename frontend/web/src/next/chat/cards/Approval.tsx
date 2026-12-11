@@ -6,7 +6,7 @@
 // An option that accepts waits until the card shows what accepting does, whole (shownWhole);
 // one that refuses or cancels never waits.
 import { useRef, type ReactNode } from 'react'
-import { visible } from '@/content/visible'
+import { visible, visibleStrict } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { Diff } from '../../agents/output/Diff'
@@ -211,13 +211,13 @@ function Where({ a }: { a: Approval }) {
   if (a.cwd === null) return null
   return (
     <p className="text-xs text-ink-2" data-cwd="">
-      {t('ask.cwd')} <span className="font-mono text-ink">{visible(a.cwd)}</span>
+      {t('ask.cwd')} <span className="font-mono wrap-anywhere text-ink">{visibleStrict(a.cwd)}</span>
     </p>
   )
 }
 
 function Code({ text }: { text: string }) {
-  return <pre className="overflow-x-auto rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap">{visible(text)}</pre>
+  return <pre className="rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{visibleStrict(text)}</pre>
 }
 
 /** A file request's change: its item's tool row (R11, R13), never guessed; none yet until it is recorded. */

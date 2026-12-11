@@ -130,6 +130,11 @@ impl Answer {
         self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 
+    /// Every value of `name`, in order.
+    fn all(&self, name: &str) -> Vec<&str> {
+        self.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str()).collect()
+    }
+
     fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("{e}: {} {}", self.status, self.body))
     }
@@ -1115,6 +1120,43 @@ fn the_page_is_served_and_an_unknown_path_is_the_page() {
     }
     let a = request(s.port, "GET", "/api/nothing/here", &[], None);
     assert_eq!((a.status, a.code().as_str()), (404, "http.no_route"));
+}
+
+/// Every API answer carries a policy that makes it inert if it is ever a document: a JSON
+/// answer, a refusal of the service's and of the framework's, and an attachment, which keeps its
+/// sandbox beside it. The shell keeps its own policy alone.
+#[test]
+fn every_api_answer_has_a_policy_that_lets_nothing_load_or_frame_it() {
+    let (fx, s, user) = served();
+    const API: &str = "default-src 'none'; frame-ancestors 'none'";
+    let i = fx.team.intent.as_str();
+    let posted = ok(post_files(s.port, &user, &json!({"place": format!("intent:{i}"), "text": "a file"}), &[("shot.png", b"PNG-ish bytes")]));
+    let file = &rows_of(&fx, posted["message"]["id"].as_str().unwrap())[0].0;
+    for (what, a) in [
+        ("a JSON answer", get(s.port, "/api/projects", &user)),
+        ("a refusal", request(s.port, "GET", "/api/projects", &[], None)),
+        ("the framework's refusal", request(s.port, "GET", "/api/nothing/here", &[], None)),
+        ("a post's answer", posted_answer(s.port, &user, i)),
+        // Refusals the guard makes itself, before any route: a Host not of this machine, a body too large.
+        ("the guard's refusal of a Host", request(s.port, "GET", "/api/projects", &[("Host", "evil.example")], None)),
+        ("the guard's refusal of a body", request(s.port, "GET", "/api/projects", &[("Content-Length", "99999999999")], None)),
+    ] {
+        if what.starts_with("the guard's") {
+            assert!([403, 413].contains(&a.status), "{what}: {} {}", a.status, a.body);
+        }
+        assert_eq!(a.all("content-security-policy"), [API], "{what}: {}", a.status);
+    }
+    let a = get(s.port, &format!("/api/attachments/{file}"), &user);
+    assert_eq!((a.status, a.all("content-security-policy")), (200, vec!["sandbox", API]));
+    let shell = request(s.port, "GET", "/", &[], None).all("content-security-policy").into_iter().map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(shell.len(), 1);
+    assert!(shell[0].contains("script-src 'self'"), "{shell:?}");
+}
+
+/// A post of a message's answer as it came.
+fn posted_answer(port: u16, token: &str, intent: &str) -> Answer {
+    let body = json!({"place": format!("intent:{intent}"), "text": "again"}).to_string();
+    request(port, "POST", "/api/chat/post", &[("Authorization", &format!("Bearer {token}")), ("Content-Type", "application/json")], Some(&body))
 }
 
 #[test]

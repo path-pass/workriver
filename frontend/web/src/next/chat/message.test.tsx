@@ -124,6 +124,14 @@ describe('a message (7.1)', () => {
     expect(host.querySelector('[data-recipient]')!.textContent).toBe('→ You')
   })
 
+  it("its links are the web's only: another scheme or a path of this origin is its text", async () => {
+    await draw(message({ text: '[m](mailto:a@b.example) [p](/api/sign-out) [w](http://127.0.0.1:47820/u3/4) [h](https://a.example/)' }))
+    expect([...host.querySelectorAll('.md a')].map(a => [a.getAttribute('href'), a.getAttribute('target')])).toEqual([
+      ['http://127.0.0.1:47820/u3/4', '_blank'],
+      ['https://a.example/', '_blank'],
+    ])
+  })
+
   it('the user is "you"; the system a quieter line with no mark', async () => {
     await draw(message({ author: { kind: 'system' }, recipient: null }))
     expect(host.querySelector('[data-message]')!.className).toContain('text-ink-2')

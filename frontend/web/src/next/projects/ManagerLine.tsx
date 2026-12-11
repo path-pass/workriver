@@ -18,7 +18,7 @@ export function ManagerLine({ project, manager }: { project: string; manager: Ag
   const { t, lang } = useProjectsText()
   const { t: say } = useAgentsText()
   const w = useAct()
-  const words = (x: Words) => say(x.key as never, timed(x.values, lang))
+  const words = (x: Words) => visible(say(x.key as never, timed(x.values, lang)))
   const l = line(manager, undefined, id => id.slice(0, 8))
   const fact = unusable(manager)
   return (

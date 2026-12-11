@@ -2,6 +2,7 @@
 // a second choice on top, with no number on its label. The title line says whose conversation
 // it is; under it, the channel's list (chat/). "Needs you" is over every project
 // (attention/Needs.tsx), so it is reached with nothing picked too.
+import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
@@ -89,7 +90,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
             {d?.kind === 'project' && (
               <>
                 <b className="text-ink" lang={contentLang(d.project.title)}>
-                  {d.project.title}
+                  {visible(d.project.title)}
                 </b>{' '}
                 · {t('projectChannel')}
               </>
@@ -98,7 +99,7 @@ function Picked({ address, conversation, message }: { address: Address; conversa
               <>
                 <span className="font-mono">i{d.intent.no}</span>{' '}
                 <b className="text-ink" lang={contentLang(d.intent.title)}>
-                  {d.intent.title}
+                  {visible(d.intent.title)}
                 </b>{' '}
                 · {t('intentChannel')}
               </>

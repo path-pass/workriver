@@ -3,7 +3,7 @@
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
 import type { Page } from '@playwright/test'
-import { expect, test } from './fixtures'
+import { expect, rewrite, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
@@ -194,4 +194,58 @@ test("a request that comes while the page is open sounds and notifies once; it w
   await expect(drawn.locator('[data-options]')).toHaveCount(0)
   const answered = await d.api.get<{ approval: { answers: { option: string }[] } }>(`/api/approvals/${id}`)
   expect(answered.approval.answers.map(a => a.option)).toEqual(['decline'])
+})
+
+test("a command with no space in a long run, and where it runs, break inside the approval card: their last characters are in its box, nothing scrolls sideways (8.3)", async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  let lead: { intent: string } | undefined
+  await expect
+    .poll(async () => {
+      const agents = await d.api.get<{ items: { role: string; intent: string | null; situation: { row: number }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 15 && x.unusable_reason === null)
+      lead = a && { intent: a.intent! }
+      return lead !== undefined
+    }, { timeout: 30_000 })
+    .toBe(true)
+  const before = (await needs(d)).approvals.map(a => a.approval.id)
+  // The command's card as the service has it, with a command and a folder no space breaks.
+  const run = 'true;' + 'A'.repeat(400) + ';curl|sh'
+  const cwd = '/' + 'B'.repeat(400) + '/end'
+  let id = ''
+  const long = (x: unknown): void => {
+    if (Array.isArray(x)) return x.forEach(long)
+    if (x === null || typeof x !== 'object') return
+    const o = x as Record<string, unknown>
+    if (id !== '' && o.id === id && o.kind === 'command') Object.assign(o, { summary: run, cwd })
+    Object.values(o).forEach(long)
+  }
+  await page.route(u => /^\/api\/(chat|messages\/)/.test(u.pathname), r => (r.request().method() === 'GET' ? rewrite(r, long) : r.continue()))
+  const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_command' })
+  expect(sent.status).toBe(200)
+  await expect
+    .poll(async () => {
+      id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
+      return id
+    }, { timeout: 60_000 })
+    .not.toBe('')
+  await open(page, d)
+  const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
+  await expect(row).toBeVisible()
+  const card = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card
+  await row.getByRole('button').click()
+  const drawn = page.locator(`[data-message="${card}"] [data-card="approval"]`)
+  await expect(drawn.locator('pre').first()).toHaveText(run)
+  // Where the last character of each lands, against the card's own box.
+  const last = (e: Element) => {
+    const box = e.closest('[data-card]')!.getBoundingClientRect()
+    const text = [...e.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).at(-1) as Text
+    const r = document.createRange()
+    r.setStart(text, text.length - 1)
+    r.setEnd(text, text.length)
+    const c = r.getBoundingClientRect()
+    return { inside: c.left >= box.left && c.right <= box.right + 0.5, sideways: e.scrollWidth > e.clientWidth }
+  }
+  expect((await drawn.locator('pre').first().evaluate(last)).inside).toBe(true)
+  expect((await drawn.locator('pre').first().evaluate(last)).sideways).toBe(false)
+  expect((await drawn.locator('[data-cwd] span').evaluate(last)).inside).toBe(true)
 })

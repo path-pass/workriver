@@ -33,7 +33,7 @@ export function useTaskName(task: { no: number }): string {
 export function AgentName({ id }: { id: string }) {
   const lookup = useContext(RefsContext)!
   const a = lookup.agents?.get(id)
-  return a ? <b className="font-mono font-[600] text-ink">{a.name}</b> : <NotHere id={id} />
+  return a ? <b className="font-mono font-[600] text-ink">{visible(a.name)}</b> : <NotHere id={id} />
 }
 
 function Head({ children }: { children: ReactNode }) {

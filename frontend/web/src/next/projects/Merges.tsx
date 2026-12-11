@@ -65,7 +65,7 @@ function Request({ request: r, project, intent }: { request: ProjectMergeRequest
   return (
     <li className="flex flex-col gap-1 border-b border-line py-2.5 text-sm" data-merge={r.id} data-open={isOpen(r) ? '' : undefined}>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="font-mono text-xs">{r.repository_name}</span>
+        <span className="font-mono text-xs">{visible(r.repository_name)}</span>
         <span className="min-w-0 truncate font-mono text-xs">{visible(r.branch)}</span>
         <span className="font-mono text-xs text-ink-2" title={r.head_sha}>
           {r.head_sha.slice(0, 8)}

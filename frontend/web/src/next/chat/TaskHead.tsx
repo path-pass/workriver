@@ -3,6 +3,7 @@
 // harness reported it ran ("not reported"), its evidence. No commit is shown beside a piece of
 // evidence: no record holds one. A blind review's head names the worker made for it.
 import { useContext, type ReactNode } from 'react'
+import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import type { Task, TaskDetail } from '../api/types'
 import { Chip, RefsContext } from './refs'
@@ -26,7 +27,7 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
           {intentNo}#{task.no}
         </span>{' '}
         <b className="font-[600]" lang={contentLang(task.title)}>
-          {task.title}
+          {visible(task.title)}
         </b>
       </div>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1">
@@ -56,15 +57,15 @@ export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: T
             </span>,
             'after',
           )}
-        {task.asked !== null && row(t('head.asked'), [task.asked.harness, task.asked.model].filter(Boolean).join(' · '), 'asked')}
-        {task.asked !== null && row(t('head.ran'), task.ran_model ?? <span className="text-ink-2">{t('head.notReported')}</span>, 'ran')}
+        {task.asked !== null && row(t('head.asked'), visible([task.asked.harness, task.asked.model].filter(Boolean).join(' · ')), 'asked')}
+        {task.asked !== null && row(t('head.ran'), (task.ran_model !== null ? visible(task.ran_model) : null) ?? <span className="text-ink-2">{t('head.notReported')}</span>, 'ran')}
         {task.evidence.length > 0 &&
           row(
             t('head.evidence'),
             <ul className="space-y-0.5">
               {task.evidence.map(e => (
                 <li key={e.id}>
-                  <code className="font-mono">{e.command}</code> <span className="text-ink-2">→</span> {e.result}
+                  <code className="font-mono">{visible(e.command)}</code> <span className="text-ink-2">→</span> {visible(e.result)}
                 </li>
               ))}
             </ul>,

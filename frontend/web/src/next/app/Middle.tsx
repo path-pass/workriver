@@ -4,6 +4,7 @@
 // browser, not per intent.
 import { useState } from 'react'
 import { Monitor } from 'lucide-react'
+import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { remember } from '@/lib/storage'
@@ -130,7 +131,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
         {live.data ? (
           <>
             <b className="min-w-0 truncate font-[650]" lang={contentLang(live.data.project.title)}>
-              {live.data.project.title}
+              {visible(live.data.project.title)}
             </b>
             <span className="flex-none text-ink-2">· {t('project')}</span>
           </>
@@ -171,13 +172,13 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
           <>
             <span className="flex-none font-mono text-xs text-ink-2">i{i.no}</span>
             <b className="min-w-0 truncate font-[650]" lang={contentLang(i.title)}>
-              {i.title}
+              {visible(i.title)}
             </b>
             <span className="flex-none text-ink-2">·</span>
             {i.machine ? (
               <button type="button" className="inline-flex flex-none items-center gap-1 font-mono text-xs text-ink underline decoration-dotted underline-offset-[3px]" onClick={() => go({ kind: 'machines', machine: i.machine! })}>
                 <Monitor aria-hidden size={12} strokeWidth={1.5} />
-                {t('on', { machine: machine?.name ?? i.machine.slice(0, 8) })}
+                {t('on', { machine: machine ? visible(machine.name) : i.machine.slice(0, 8) })}
               </button>
             ) : (
               <span className="flex-none text-xs text-ink-2 italic">{t('noMachine')}</span>

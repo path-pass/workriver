@@ -8,6 +8,7 @@
 // `flow:drawn` when the graph is first drawn from it.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
+import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -68,12 +69,12 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
     <div className="flex flex-none items-start gap-2 border-b border-line px-5 py-2 text-xs text-ink-2" data-goal="">
       <div ref={box} className={cn('min-w-0 flex-1 whitespace-pre-line', !open && 'line-clamp-2')}>
         <b className="font-semibold text-ink">{t('goal')}</b>{' '}
-        <span lang={contentLang(goal)}>{goal}</span>
+        <span lang={contentLang(goal)}>{visible(goal)}</span>
         {note && (
           <>
             {'\n'}
             <b className="font-semibold text-ink">{t('note')}</b>{' '}
-            <span lang={contentLang(note)}>{note}</span>
+            <span lang={contentLang(note)}>{visible(note)}</span>
           </>
         )}
       </div>
@@ -250,9 +251,9 @@ function TaskNode({ data }: NodeProps<FlowNode>) {
           {data.agent && <Who name={data.agent.name} live={data.agent.working} />}
         </span>
         <span className="tt" lang={contentLang(data.title)}>
-          {data.title}
+          {visible(data.title)}
         </span>
-        {data.branch && <span className="br">{branchTail(data.branch)}</span>}
+        {data.branch && <span className="br">{visible(branchTail(data.branch))}</span>}
       </button>
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </>

@@ -27,6 +27,11 @@ describe('one detector of bare links (decisions 136, 147)', () => {
     expect(bareLinks('see //evil.example/x')).toEqual([])
   })
 
+  it('a word shaped like a host is no link: only an address with its scheme is', () => {
+    for (const w of ['main.rs', 'README.md', 'run.sh', 'app.py', 'notes.io', 'www.example.com']) expect(bareLinks(`see ${w} now`), w).toEqual([])
+    expect(shown('see https://a.example/x')).toEqual([['https://a.example/x', 'https://a.example/x']])
+  })
+
   it('plain text with no link has none', () => {
     expect(bareLinks('src/app/main.ts, www.example.invalid')).toEqual([])
   })

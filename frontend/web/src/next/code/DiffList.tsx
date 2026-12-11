@@ -16,7 +16,7 @@ import { memo, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { visible } from '@/content/visible'
+import { visible, visibleStrict } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { CopyButton } from '@/ui/CopyButton'
 import { useRefusalWords } from '../app/frames'
@@ -53,8 +53,8 @@ export function FileHead({ f, file, code }: { f: FilePatch; file: number; code: 
   const known = ['A', 'M', 'D', 'T'].includes(f.status)
   return (
     <div className="sticky left-0 flex h-full w-fit max-w-full items-center gap-2 px-2" data-diff-file={f.path}>
-      <span className={cn('flex-none text-[11px]', STATUS_TONE[f.status] ?? 'text-ink-2')}>{known ? t(`status.${f.status}` as never) : f.status}</span>
-      <span className="min-w-0 truncate font-mono text-ink">{visible(f.path)}</span>
+      <span className={cn('flex-none text-[11px]', STATUS_TONE[f.status] ?? 'text-ink-2')}>{known ? t(`status.${f.status}` as never) : visible(f.status)}</span>
+      <span className="min-w-0 truncate font-mono text-ink">{visibleStrict(f.path)}</span>
       {!f.omitted && (f.add > 0 || f.del > 0) && (
         <span className="flex-none font-mono tabular-nums">
           <span className="text-[color:var(--add)]">+{num(f.add)}</span> <span className="text-[color:var(--del)]">−{num(f.del)}</span>
