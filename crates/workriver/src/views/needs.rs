@@ -93,8 +93,8 @@ fn intents_of(b: &Sqlite, view: &View<'_>, mut ids: Vec<IntentId>) -> Result<BTr
 }
 
 /// The sign-in rows: every machine's agents not closed whose reason is `sign_in`, by machine
-/// and harness.
-fn sign_ins(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<SignIn>, Error> {
+/// and harness, earliest first. "Needs you" shows them, and each machine's card its own.
+pub fn sign_ins(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<SignIn>, Error> {
     let mut rows: BTreeMap<(String, String), SignIn> = BTreeMap::new();
     for m in projects::machines(b, view, c)? {
         for a in agents::unusable_on(b, view, &m.id)?.into_iter().filter(|a| a.unusable_reason.as_deref() == Some(agents::SIGN_IN)) {

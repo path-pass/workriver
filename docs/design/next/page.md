@@ -849,27 +849,36 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   14:02" in orange: the time it was last heard, [services.md](services.md) 6.3); "detect
   again" (W33; not in N4: the button comes with N2.6, which carries detection out), "remove" (W7, asked once; not offered on the always-on machine's own
   card), "copy id". One card is open; others are
-  folded. **Remove** asks once, saying that every agent there not closed is closed and
+  folded. In N4 the card shows no version and no connection, and no word "connected":
+  neither is recorded yet, and the connection is N5's (the manager's answer for P7). **Remove** asks once, saying that every agent there not closed is closed and
   that work not pushed stays on that machine ([services.md](services.md) 6.5). Opened:
   - **its harnesses**, a table: executable and version; the last version that passed the
     behaviour test, "not tested", or the failure; quota as last seen; while an agent there,
     not closed, carries an expired sign-in, "sign-in expired since 14:02, N agents" (no
-    control: the user authenticates on that machine, 7.2); "run the behaviour test" (W34, asked once: it uses real quota; not in N4: the button comes with N3, which carries the test out);
+    control: the user authenticates on that machine, 7.2); the machines' read carries it, per
+    harness, as 14.1 groups it (since the earliest, how many agents), not the card reading
+    "needs you" (the manager's answer for P7); quota as "quota ran out, last seen 14:02",
+    nothing when it was never seen (proposed, the manager's answer for P7); "run the behaviour test" (W34, asked once: it uses real quota; not in N4: the button comes with N3, which carries the test out);
   - **load** (R20): read when the card opens and every 15 s while it is open and visible
-    ([two-way]);
+    ([two-way]); CPU and memory over the hour the service keeps as two lines, swap and
+    each filesystem's free space as text, no threshold and no colour of level (the manager's
+    answer for P7);
   - **processes** (R19), read when the card opens and by "read again", never polled, in
     two groups: agents' processes (by agent) and leftovers (whose marker names an agent
     that is not there, a start its row has left, or a start stopped or closed); select one
     or all, "end" (W30, asked once with the list), then each "ended", "still running" or
     "could not be checked: not signalled". The machine's sweeps that are not final show
-    with their five states. Under the list, always, the one plain sentence (decision 97,
+    with their five states. All of them, each process with its word (the manager's answer for
+    P7). Under the list, always, the one plain sentence (decision 97,
     sidecar.md 6.3): "A process whose environment the system does not show is not listed
     here. Anything else an agent left running can be ended by hand or by restarting the
     machine.";
   - **output files**: each agent's file on that machine, its size (with `-wal`), the
     total, a warning above 10 GiB.
 - **Load, processes and output files are read from that machine** ([services.md](services.md)
-  6.4). While it is cut off they say "the machine is cut off" (never an empty list).
+  6.4). While it is cut off they say "the machine is cut off" (never an empty list). In N4,
+  where another machine's are not read, they say the refusal's own words (`machine.elsewhere`),
+  never "cut off" and never an empty list (the manager's answer for P7).
 
 ## 7. The right column
 

@@ -1,0 +1,163 @@
+// A machine's card opened (page.md 6.2): its harnesses; its load (R20), read when the card opens
+// and every 15 s while it is open and the page visible, until it is refused; its processes (R19), read when it opens
+// and by "read again", never polled; its output files (R13). Load, processes and files are read
+// from that machine: another machine answers that it is read there (`machine.elsewhere`), whose
+// words are shown in their place, never an empty list (the manager's answer for P7: what a
+// machine cut off says is N5's).
+import { useEffect, useState } from 'react'
+import { contentLang } from '@/i18n'
+import * as calls from '../api/calls'
+import { Refused } from '../api/client'
+import type { Harness, Load as LoadRead, Machine } from '../api/types'
+import { Placeholder, RefusalLine } from '../app/frames'
+import { TONE } from '../app/roles'
+import { shortTime } from '../agents/line'
+import { Load } from './Load'
+import { MachineProcesses } from './Processes'
+import { useMachinesText } from './text'
+
+/** How often an open card's load is read ([two-way], page.md 6.2). */
+export const LOAD_EVERY_MS = 15_000
+
+export function Card({ machine: m }: { machine: Machine }) {
+  return (
+    <div className="flex flex-col gap-4 border-t border-line px-3 py-3" data-card={m.id}>
+      <Harnesses machine={m} />
+      <LoadPart machine={m.id} />
+      <MachineProcesses machine={m.id} />
+    </div>
+  )
+}
+
+/** The harnesses, a table that scrolls sideways when narrow: executable and version, the behaviour test, quota as last seen, an expired sign-in. */
+function Harnesses({ machine: m }: { machine: Machine }) {
+  const { t, lang } = useMachinesText()
+  const signIn = (h: string) => m.sign_in.find(r => r.harness === h)
+  const known = new Set(m.harnesses.map(h => h.harness))
+  // A sign-in row of a harness the machine's rows do not name is still said.
+  const others = m.sign_in.filter(r => !known.has(r.harness))
+  return (
+    <section aria-label={t('harnesses')} className="flex flex-col gap-1">
+      <h3 className="text-xs text-ink-2">{t('harnesses')}</h3>
+      {m.harnesses.length === 0 ? (
+        <p className="text-xs text-ink-2">{t('noHarness')}</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] text-left text-xs" data-harnesses="">
+            <thead className="text-ink-2">
+              <tr>
+                <th className="py-1 pr-3 font-normal">{t('col.harness')}</th>
+                <th className="py-1 pr-3 font-normal">{t('col.version')}</th>
+                <th className="py-1 pr-3 font-normal">{t('col.test')}</th>
+                <th className="py-1 pr-3 font-normal">{t('col.quota')}</th>
+                <th className="py-1 font-normal">{t('col.signIn')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.harnesses.map(h => {
+                const s = signIn(h.harness)
+                return (
+                  <tr key={h.harness} className="border-t border-line align-baseline" data-harness={h.harness}>
+                    <td className="py-1 pr-3 font-mono">{h.harness}</td>
+                    <td className="py-1 pr-3">
+                      {h.installed ? (
+                        <span className="font-mono" title={h.path ?? undefined}>
+                          {h.version ?? t('noVersion')}
+                        </span>
+                      ) : (
+                        <span className="text-ink-2">{t('notInstalled')}</span>
+                      )}
+                    </td>
+                    <td className="py-1 pr-3" data-test="">
+                      {test(h, t)}
+                    </td>
+                    <td className="py-1 pr-3" data-quota="">
+                      {h.quota_seen_at_ms !== null ? t('quotaSeen', { when: shortTime(h.quota_seen_at_ms, lang) }) : <span className="text-ink-2">—</span>}
+                    </td>
+                    <td className="py-1" data-sign-in="">
+                      {s ? <span className={TONE.hold}>{t('signedOut', { since: shortTime(s.since_ms, lang), count: s.agents })}</span> : <span className="text-ink-2">—</span>}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {others.map(s => (
+        <p key={s.harness} className={`text-xs ${TONE.hold}`} data-sign-in={s.harness}>
+          {s.harness}: {t('signedOut', { since: shortTime(s.since_ms, lang), count: s.agents })}
+        </p>
+      ))}
+    </section>
+  )
+}
+
+/**
+ * The behaviour test's column: its failure (data.md: a failure, and only a failure, carries a
+ * summary), the last version that passed, or "not tested". Running it (W34) is N3's.
+ */
+function test(h: Harness, t: ReturnType<typeof useMachinesText>['t']) {
+  if (h.check_summary !== null)
+    return (
+      <span className={TONE.hold} lang={contentLang(h.check_summary)}>
+        {t('testFailed', { why: h.check_summary })}
+      </span>
+    )
+  if (h.passed_version !== null) return t('testPassed', { version: h.passed_version })
+  return <span className="text-ink-2">{t('notTested')}</span>
+}
+
+/** The load part: read now, then every 15 s while drawn and the page visible; nothing runs while hidden. */
+function LoadPart({ machine }: { machine: string }) {
+  const { t } = useMachinesText()
+  const [got, setGot] = useState<{ load?: LoadRead; error?: unknown }>({})
+  useEffect(() => {
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const again = () => {
+      if (document.visibilityState !== 'hidden') timer = setTimeout(read, LOAD_EVERY_MS)
+    }
+    const read = () => {
+      clearTimeout(timer)
+      timer = undefined
+      if (document.visibilityState === 'hidden') return
+      calls.load(machine).then(
+        load => {
+          if (!alive) return
+          setGot({ load })
+          again()
+        },
+        error => {
+          if (!alive) return
+          setGot(g => ({ load: g.load, error }))
+          // A refusal (another machine's load, read on it) does not change by asking again.
+          if (!(error instanceof Refused)) again()
+        },
+      )
+    }
+    const shown = () => (document.visibilityState === 'hidden' ? clearTimeout(timer) : read())
+    document.addEventListener('visibilitychange', shown)
+    read()
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', shown)
+    }
+  }, [machine])
+  return (
+    <section aria-label={t('load')} className="flex flex-col gap-1" data-load="">
+      <h3 className="text-xs text-ink-2">{t('loadEvery', { seconds: LOAD_EVERY_MS / 1000 })}</h3>
+      {got.load ? (
+        <>
+          <Load load={got.load} />
+          {got.error !== undefined && <RefusalLine error={got.error} />}
+        </>
+      ) : got.error !== undefined ? (
+        <RefusalLine error={got.error} />
+      ) : (
+        <Placeholder rows={1} />
+      )}
+    </section>
+  )
+}

@@ -16,6 +16,7 @@ export const VIEWS = {
   'project.todos': 'P7',
   // Built: the manager (projects/Manager.tsx).
   'project.manager': 'P7',
+  // Built: the machines (machines/Machines.tsx).
   machines: 'P7',
   // Built: the channel's list (P2a), its messages, threads and box (P2b).
   conversation: 'P2b',

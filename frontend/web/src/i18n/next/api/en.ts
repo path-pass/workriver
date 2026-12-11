@@ -35,6 +35,8 @@ const en = {
     position_invalid: 'The list changed meanwhile; read it again from its start.',
     projects_todo_state: 'This to-do has moved on meanwhile: it is no longer open.',
     rank_out_of_range: 'That place is beyond the farthest a list can hold.',
+    projects_machine_registered: 'A machine with that id is registered already.',
+    machine_elsewhere: 'What that machine holds is read on it, and it is not this one.',
     http_bad_body: 'The request was not understood.',
   },
 }

@@ -37,6 +37,8 @@ const zhCN: OneForm<typeof en> = {
     position_invalid: '列表在这期间变了；请从头再读一次。',
     projects_todo_state: '这条待办在这期间已经变了：它不再是待办。',
     rank_out_of_range: '那个位置超出了列表能排到的最远处。',
+    projects_machine_registered: '这个 id 的机器已经登记过了。',
+    machine_elsewhere: '那台机器上的内容要在它自己那里读取，而它不是本机。',
     http_bad_body: '请求无法理解。',
   },
 }

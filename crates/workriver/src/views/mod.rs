@@ -252,16 +252,26 @@ pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Pa
 pub struct MachineParts {
     pub machine: Machine,
     pub harnesses: Vec<Harness>,
+    /// Per harness, while an agent there, not closed, carries an expired sign-in: since when
+    /// and how many agents (page.md 6.2, 14.1), earliest first.
+    pub sign_in: Vec<needs::SignIn>,
 }
 
 pub fn machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<MachineParts>, Error> {
-    projects::machines(b, view, c)?.into_iter().map(|m| Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &m.id)?, machine: m })).collect()
+    let all = projects::machines(b, view, c)?;
+    let sign_in = needs::sign_ins(b, view, c)?;
+    all.into_iter().map(|m| parts(b, view, c, m, &sign_in)).collect()
 }
 
 /// One machine as [`machines`] has it: a write's receipt.
 pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &MachineId) -> Result<MachineParts, Error> {
     let machine = projects::show_machine(b, view, c, id)?;
-    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, id)?, machine })
+    let sign_in = needs::sign_ins(b, view, c)?;
+    parts(b, view, c, machine, &sign_in)
+}
+
+fn parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, machine: Machine, sign_in: &[needs::SignIn]) -> Result<MachineParts, Error> {
+    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &machine.id)?, sign_in: sign_in.iter().filter(|r| r.machine == machine.id).cloned().collect(), machine })
 }
 
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a

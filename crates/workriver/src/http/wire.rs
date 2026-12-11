@@ -196,10 +196,11 @@ fn harness(h: &Harness) -> Value {
     })
 }
 
-/// A machine (R3) with its harness rows (R3).
+/// A machine (R3) with its harness rows (R3) and its harnesses' expired sign-ins.
 pub fn machine(m: &MachineParts) -> Value {
     let x = &m.machine;
-    json!({"id": x.id.as_str(), "name": x.name, "state": word(&x.state), "harnesses": m.harnesses.iter().map(harness).collect::<Vec<_>>()})
+    let sign_in: Vec<Value> = m.sign_in.iter().map(|r| json!({"harness": r.harness, "since_ms": ms(&r.since), "agents": r.agents})).collect();
+    json!({"id": x.id.as_str(), "name": x.name, "state": word(&x.state), "harnesses": m.harnesses.iter().map(harness).collect::<Vec<_>>(), "sign_in": sign_in})
 }
 
 pub fn intent(i: &Intent) -> Value {

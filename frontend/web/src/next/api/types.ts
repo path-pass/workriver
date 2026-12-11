@@ -31,8 +31,18 @@ export interface Repository {
 export interface Harness {
   harness: string
   installed: boolean
+  /** The executable found, none when not installed. */
+  path: string | null
   version: string | null
   models: string[] | null
+  seen_at_ms: number
+  /** The last version that passed the behaviour test; the last test's result and summary, and when. */
+  passed_version: string | null
+  check_result: string | null
+  check_summary: string | null
+  checked_at_ms: number | null
+  /** When an agent of this machine and harness last reported its quota ran out; that it is out now is not stored. */
+  quota_seen_at_ms: number | null
 }
 
 export interface Machine {
@@ -40,6 +50,8 @@ export interface Machine {
   name: string
   state: 'active' | 'removed'
   harnesses: Harness[]
+  /** Per harness, while an agent there, not closed, carries an expired sign-in: since when, how many agents. */
+  sign_in: { harness: string; since_ms: number; agents: number }[]
 }
 
 export type IntentState = 'draft' | 'delegated' | 'done' | 'abandoned'
@@ -213,6 +225,32 @@ export interface Processes {
   complete: boolean
   /** What the read could not read (the user alone). */
   incomplete?: string[]
+}
+
+/** `GET /api/machines/{id}/processes`: its agents' processes and leftovers, its output files' sizes, its sweeps not final (the user). */
+export interface MachineProcesses extends Processes {
+  files: { agent: string; size: number }[]
+  total: number
+  sweeps?: Sweep[]
+}
+
+/** One reading of a machine (R20). */
+export interface Sample {
+  at: number
+  /** Percent of the whole machine since the reading before; none on the first. */
+  cpu: number | null
+  mem_used: number
+  mem_total: number
+  swap_used: number
+  swap_total: number
+  disks: { path: string; free: number; total: number }[]
+}
+
+/** `GET /api/machines/{id}/load`: the last hour, oldest first; why the last reading failed. */
+export interface Load {
+  step_seconds: number
+  samples: Sample[]
+  error: string | null
 }
 
 /** A sweep's receipt (W30). */

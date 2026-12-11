@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, MergeRequest, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Size, Source, Sweep, Task, TaskDetail, Todo, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Load, Machine, MachineProcesses, MergeRequest, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Size, Source, Sweep, Task, TaskDetail, Todo, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -71,6 +71,12 @@ export const lineDiff = (line: string, way: { commit?: string; after?: string } 
 export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<LineWhole>(withQuery(`/api/lines/${enc(line)}/whole`, way))
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
+
+/** A machine's agents' processes and leftovers, its output files, its sweeps not final, read from it now (R19, R13, R24). */
+export const machineProcesses = (machine: string) => http().get<MachineProcesses>(`/api/machines/${enc(machine)}/processes`)
+
+/** A machine's samples of the last hour (R20). */
+export const load = (machine: string) => http().get<Load>(`/api/machines/${enc(machine)}/load`)
 
 /** A project's merge requests, whole, by its intents' rank then the request's id (R9). */
 export const merges = (project: string) => http().get<{ items: MergeRequest[] }>(`/api/projects/${enc(project)}/merges`).then(r => r.items)
@@ -146,7 +152,12 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
 
-// --- writes: W18 and W18a (a to-do) ---
+// --- writes: W7 (a machine), W18 and W18a (a to-do) ---
+
+type MachineReceipt = Receipt<{ machine: Machine }>
+/** W7: a machine registered under the id the page made. */
+export const addMachine = (id: string, name: string): Promise<MachineReceipt> => http().post('/api/machines', { id, name })
+export const removeMachine = (id: string): Promise<MachineReceipt> => http().post(`/api/machines/${enc(id)}/remove`)
 
 export interface NewTodo {
   title: string

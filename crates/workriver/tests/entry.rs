@@ -1403,12 +1403,12 @@ fn each_part_by_its_row_for_four_callers() {
             }
             Err(status) => assert!(!intent && status == 403, "{who}: {status}"),
         }
-        // `machines`: R3, with its harness rows.
+        // `machines`: R3, with its harness rows and its harnesses' expired sign-ins.
         let m = get(s.port, "/api/machines", token);
         if m.status == 200 {
             let m = m.json();
             let this = m["items"].as_array().unwrap().iter().find(|x| x["id"] == json!(fx.w.n.me.as_str())).cloned().expect("this machine");
-            assert_eq!(keys(&this), BTreeSet::from(["harnesses", "id", "name", "state"].map(String::from)), "{who}");
+            assert_eq!(keys(&this), BTreeSet::from(["harnesses", "id", "name", "sign_in", "state"].map(String::from)), "{who}");
             // What the daemon found at its start (X13), as the store holds it.
             let found: BTreeSet<String> = this["harnesses"].as_array().unwrap().iter().map(|x| x["harness"].as_str().unwrap().to_string()).collect();
             let held: BTreeSet<String> = store(&fx).prepare("SELECT harness FROM machine_harness WHERE machine_id = ?1").unwrap().query_map([fx.w.n.me.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
@@ -3700,6 +3700,10 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     assert_eq!((whole["messages"]["names"][i]["kind"].clone(), whole["messages"]["names"][i]["name"].clone()), (json!("intent"), json!(format!("i{first}"))), "{whole}");
     // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
     assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
+    // The same on the machine's card (page.md 6.2, 14.1): its harness, since the earliest, how many.
+    let machines = ok(get(s.port, "/api/machines", &user));
+    let this = machines["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(fx.w.n.me.as_str())).unwrap();
+    assert_eq!(this["sign_in"], json!([{"harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
     for token in [&fx.manager, &fx.worker] {
         let a = get(s.port, "/api/needs", token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R1")), "{}", a.body);
