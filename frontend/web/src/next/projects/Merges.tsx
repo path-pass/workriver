@@ -19,14 +19,17 @@ interface Read {
   repositories: Map<string, Repository>
 }
 
-/** The requests, with the intents they are of (under way and ended) and the project's repositories, for their names. */
+/**
+ * The requests, with the intents they are of and the project's repositories, for their names.
+ * The ended intents by their list; one under way by its own read, only those the requests name
+ * (not the sidebar, which counts each intent's needs and is the slow read on `year`).
+ */
 async function read(project: string): Promise<Read> {
-  const [requests, side, ended, p] = await Promise.all([calls.merges(project), calls.sidebar(project), calls.endedIntents(project), calls.project(project)])
-  return {
-    requests,
-    intents: new Map([...side.items, ...ended].map(i => [i.id, i])),
-    repositories: new Map((p.repositories ?? []).map(r => [r.id, r])),
-  }
+  const [requests, ended, p] = await Promise.all([calls.merges(project), calls.endedIntents(project), calls.project(project)])
+  const intents = new Map(ended.map(i => [i.id, i]))
+  const under = [...new Set(requests.map(r => r.intent))].filter(i => !intents.has(i))
+  for (const parts of await Promise.all(under.map(i => calls.intent(i)))) intents.set(parts.intent.id, parts.intent)
+  return { requests, intents, repositories: new Map((p.repositories ?? []).map(r => [r.id, r])) }
 }
 
 export function Merges({ project }: { project: string }) {
