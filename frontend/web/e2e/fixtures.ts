@@ -68,10 +68,12 @@ export async function rewrite(r: Route, change: (body: any) => void) {
 }
 
 /**
- * Watches for the virtual list inside `scope` to measure its first row while it is still hidden:
- * the library has then taken the row it puts itself at, scrolls there a few frames later, and
- * again while its rows change; it shows the list once there. `measured` resolves then. In the
- * page in the same moment, so that no trip to the test comes between:
+ * Watches for the list inside `scope` to have its first row. The virtual list (the output's)
+ * measures it while still hidden: the library has then taken the row it puts itself at, scrolls
+ * there a few frames later, and again while its rows change; it shows the list once there. The
+ * conversation's list of real rows has put itself at its place by then (its rows come with their
+ * real sizes, and its place is put in the same step they are drawn). `measured` resolves then. In
+ * the page in the same moment, so that no trip to the test comes between:
  * - `enter` presses Enter on that element (a synthetic key);
  * - `answer`: the page's first read whose address contains it is answered by the body the test
  *   gives (`give`, on the page as it is then) instead of the service, held until that moment.
@@ -107,7 +109,8 @@ export async function atFirstMeasured(
       }
       const seen = new MutationObserver(() => {
         const rows = document.querySelector<HTMLElement>(`${scope} [data-testid="virtuoso-item-list"]`)
-        if (rows === null || rows.style.visibility !== 'hidden' || rows.querySelector('[data-known-size]:not([data-known-size="0"])') === null) return
+        const virtual = rows !== null && rows.style.visibility === 'hidden' && rows.querySelector('[data-known-size]:not([data-known-size="0"])') !== null
+        if (!virtual && document.querySelector(`${scope} [data-rows] [data-row]`) === null) return
         seen.disconnect()
         if (enter !== null) document.querySelector(enter)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
         const waiting = held
@@ -121,19 +124,24 @@ export async function atFirstMeasured(
   return { measured, give: body => page.evaluate(b => (window as unknown as { __give(body: unknown): void }).__give(b), body) }
 }
 
+/** The scroller of the list inside `scope`: the virtual list's (the output's), or the conversation's. */
+const SCROLLER = (scope: string) => `${scope} [data-virtuoso-scroller], ${scope} [data-scroller]`
+
 /**
- * Resolves once the virtual list inside `scope` has put itself in place with `row` in it: shown,
- * the row measured, and the scroller's place the same over two animation frames. Asked each frame.
+ * Resolves once the list inside `scope` has put itself in place with `row` in it: shown (a
+ * virtual list: the row measured), and the scroller's place the same over two animation frames.
+ * Asked each frame.
  */
 export async function positioned(page: Page, scope: string, row: string) {
   await page.waitForFunction(
-    ([scope, row]) => {
+    ([scope, row, scroller]) => {
       const w = window as unknown as { positions?: Record<string, number[]> }
       const seen = ((w.positions ??= {})[scope] ??= [])
-      const s = document.querySelector<HTMLElement>(`${scope} [data-virtuoso-scroller]`)
+      const s = document.querySelector<HTMLElement>(scroller)
       const rows = s?.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
-      const r = s?.querySelector(row)?.closest<HTMLElement>('[data-known-size]')
-      if (!s || !rows || rows.style.visibility === 'hidden' || !r || r.dataset.knownSize === '0') {
+      const r = s?.querySelector(row)
+      const shown = rows ? rows.style.visibility !== 'hidden' && r?.closest<HTMLElement>('[data-known-size]')?.dataset.knownSize !== undefined && r.closest<HTMLElement>('[data-known-size]')!.dataset.knownSize !== '0' : true
+      if (!s || !r || !shown) {
         seen.length = 0
         return false
       }
@@ -141,7 +149,7 @@ export async function positioned(page: Page, scope: string, row: string) {
       if (seen.length > 3) seen.shift()
       return seen.length === 3 && seen[0] === seen[1] && seen[1] === seen[2]
     },
-    [scope, row] as const,
+    [scope, row, SCROLLER(scope)] as const,
     { polling: 'raf' },
   )
 }
@@ -149,8 +157,8 @@ export async function positioned(page: Page, scope: string, row: string) {
 /** Where `row` is in the scroller of the list inside `scope`: its edges and middle against the view's, the space left below the view, and how far the rows reach past the view. */
 export async function placeOf(page: Page, scope: string, row: string) {
   return page.evaluate(
-    ([scope, row]) => {
-      const s = document.querySelector<HTMLElement>(`${scope} [data-virtuoso-scroller]`)!
+    ([row, scroller]) => {
+      const s = document.querySelector<HTMLElement>(scroller)!
       const r = s.querySelector<HTMLElement>(row)!.getBoundingClientRect()
       const v = s.getBoundingClientRect()
       return {
@@ -161,6 +169,6 @@ export async function placeOf(page: Page, scope: string, row: string) {
         overflow: s.scrollHeight - s.clientHeight,
       }
     },
-    [scope, row] as const,
+    [row, SCROLLER(scope)] as const,
   )
 }

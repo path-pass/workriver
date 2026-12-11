@@ -225,7 +225,7 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
   await page.waitForTimeout(500)
   expect(marks.every(u => u < oldest.pos)).toBe(true)
   // The reader turns the wheel up until the oldest unread one is wholly on screen.
-  await list.locator('[data-virtuoso-scroller]').hover()
+  await list.locator('[data-scroller]').hover()
   await expect
     .poll(async () => {
       const b = await boxes(list, oldest.id)
@@ -272,7 +272,7 @@ test.describe('a row taller than the list', () => {
     const list = page.locator('[data-conversation-list]')
     await expect(list).toHaveAttribute('data-end', '')
     // The reader turns the wheel up until the tall row's top edge is inside the list.
-    await list.locator('[data-virtuoso-scroller]').hover()
+    await list.locator('[data-scroller]').hover()
     await expect
       .poll(async () => {
         const b = await boxes(list, tall!.id)

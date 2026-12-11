@@ -110,7 +110,7 @@ const HELPERS = () => {
   w.__key = (el: Element, key: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   w.__atBottom = () => {
     const list = document.querySelector<HTMLElement>('[data-conversation-list]')
-    const s = list?.querySelector<HTMLElement>('[data-virtuoso-scroller]')
+    const s = list?.querySelector<HTMLElement>('[data-scroller]')
     const last = s?.querySelector(`[data-message="${list!.dataset.last}"]`)
     return !!s && !!last && Math.abs(last.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom) <= 2 && s.scrollHeight - s.clientHeight - s.scrollTop <= 2
   }

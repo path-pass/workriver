@@ -35,15 +35,19 @@ library's own:
    usual. A prepend with nothing to move (offset 0, e.g. before anything was measured) arms
    nothing.
 
-Why: the conversation's list (`src/next/chat/Channel.tsx`, page.md "When a page comes
-above") puts each older page of 50 messages above the view. Without (1) and (2) the rows
-come at an estimated height and the row at the top of the view moves by the difference
-when they are drawn (measured on the 60,000-message channel: p95 10.5 px, up to 301 px in
-WebKit). Without (3) a page put above while the top rows are drawn gets some of the old
-rows' sizes (seen moving the view 274 px in WebKit). The list measures the page's rows itself
-before it gives them (drawn hidden inside its scroller), so the heights are the real ones.
+Why: it was made for the conversation's list, which put each older page of 50 messages
+above the view through `firstItemIndex`. Without (1) and (2) the rows came at an estimated
+height and the row at the top of the view moved by the difference when they were drawn
+(measured on the 60,000-message channel: p95 10.5 px, up to 301 px in WebKit). Without (3) a
+page put above while the top rows were drawn got some of the old rows' sizes (seen moving
+the view 274 px in WebKit). The conversation's list no longer uses react-virtuoso: it draws
+real rows (page.md 7.1, `src/next/chat/hold.ts`). The agent's output
+(`src/next/agents/output/Output.tsx`) still puts older pages above through `firstItemIndex`,
+without `heightEstimates`: (1) and (2) do not act there, (3) does. Whether the patch is still
+needed is open: dropping it needs the output's paging measured without it in both
+browsers.
 
-Tests: `src/next/chat/virtuoso.test.tsx` fails without the patch (the rows put above and
+Tests: `src/next/agents/output/virtuoso.test.tsx` fails without the patch (the rows put above and
 the list's move) and when the installed or pinned version is not 4.18.24.
 `e2e/virtuoso.spec.ts` builds a small page twice, with the installed library and with the
 unpatched one (this patch taken back), and runs both in Chromium and WebKit: a first mount

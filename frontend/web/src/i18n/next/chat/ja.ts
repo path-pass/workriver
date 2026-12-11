@@ -4,6 +4,8 @@ import type en from './en'
 const ja: OneForm<typeof en> = {
   list: 'メッセージ',
   empty: 'まだメッセージはありません。',
+  toNewest: '最新へ',
+  toNewestHeard: '最新へ：新しいメッセージがあります',
   you: 'あなた',
   workriver: 'workriver',
   chip: { notHere: 'ここにはありません', earlier: '以前の試み' },

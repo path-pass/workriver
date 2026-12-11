@@ -5,7 +5,7 @@
 // with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. A system message with a
 // record is its card (section 8, cards/); one with none is one quiet line.
-import { createContext, lazy, Suspense, useCallback, useContext, useState } from 'react'
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useState } from 'react'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -20,10 +20,13 @@ import { pendingId, type Outbox, type Pending } from './outbox'
 import type { Seen } from './seen'
 import { Card, type Carded } from './cards/Card'
 import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
+import { useOpened } from './opened'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
 
-const MarkdownView = lazy(() => import('@/content/Markdown'))
+// Parsed again only when its text changes: the chips in it read the names themselves, so a page
+// that brings names draws the chips again, not every row's Markdown.
+const MarkdownView = lazy(() => import('@/content/Markdown').then(m => ({ default: memo(m.default) })))
 
 const DAY = 24 * 60 * 60_000
 
@@ -136,7 +139,8 @@ function relative(lang: string, ms: number): string {
 export function MessageText({ m }: { m: Message }) {
   const { t } = useChatText()
   const lookup = useContext(RefsContext)!
-  const [whole, setWhole] = useState<{ text: string; names?: Names } | { error: unknown } | null>(null)
+  // Kept outside the row: a row dropped with its page and read again shows it whole still.
+  const [whole, setWhole] = useOpened<{ text: string; names?: Names } | { error: unknown } | null>(m.id, 'whole', null)
   const [asking, setAsking] = useState(false)
   const read = async () => {
     setAsking(true)

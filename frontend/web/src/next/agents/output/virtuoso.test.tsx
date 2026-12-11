@@ -1,6 +1,6 @@
-// The patch the conversation's list needs of react-virtuoso (patches/README.md): rows put above
-// by a lower `firstItemIndex` take their heights from `heightEstimates` (given before), and the
-// list moves by their sum. What the patch leaves as it was is checked in real browsers against
+// The patch of react-virtuoso (patches/README.md), kept for the agent's output (Output.tsx),
+// which puts older pages above by a lower `firstItemIndex`: rows put above take their heights
+// from `heightEstimates` (given before), and the list moves by their sum. What the patch leaves as it was is checked in real browsers against
 // the unpatched build (e2e/virtuoso.spec.ts). Without the patch (a fresh install that skipped it, an upgrade) each such row is
 // given the last measured row's height, and this fails.
 import { readFileSync } from 'node:fs'
