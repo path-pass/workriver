@@ -14,7 +14,7 @@ const zhCN: OneForm<typeof en> = {
   menu: '{{name}} 的设置',
   remove: '移除',
   removeTitle: '移除 {{name}}',
-  removeAsk: '移除 {{name}}？那里所有未关闭的 agent 都会被关闭；没有推送的工作留在那台机器上。',
+  removeAsk: '移除 {{name}}？它会被标记为已移除，之后不再交给它任何事。',
   harnesses: 'Harness',
   noHarness: '这台机器上没有找到 harness。',
   col: { harness: 'harness', version: '可执行文件与版本', test: '行为测试', quota: '额度', signIn: '登录' },

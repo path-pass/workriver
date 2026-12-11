@@ -1,15 +1,16 @@
 // A machine's card opened (page.md 6.2): its harnesses; its load (R20), read when the card opens
-// and every 15 s while it is open and the page visible, until it is refused; its processes (R19), read when it opens
-// and by "read again", never polled; its output files (R13). Load, processes and files are read
-// from that machine: another machine answers that it is read there (`machine.elsewhere`), whose
-// words are shown in their place, never an empty list (the manager's answer for P7: what a
-// machine cut off says is N5's).
-import { useEffect, useState } from 'react'
+// and every 15 s while it is open and the page visible, until it is refused; its processes (R19),
+// read when it opens and by "read again", never polled; its output files (R13). Load, processes
+// and files are read from that machine: another machine refuses them, and the refusal's own
+// words are shown in their place with "try again", never an empty list (the manager's answer for
+// P7: what a machine cut off says is N5's).
+import { visible } from '@/content/visible'
+import { useEffect, useRef, useState } from 'react'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import { Refused } from '../api/client'
 import type { Harness, Load as LoadRead, Machine } from '../api/types'
-import { Placeholder, RefusalLine } from '../app/frames'
+import { FailedRead, Placeholder } from '../app/frames'
 import { TONE } from '../app/roles'
 import { shortTime } from '../agents/line'
 import { Load } from './Load'
@@ -58,11 +59,11 @@ function Harnesses({ machine: m }: { machine: Machine }) {
                 const s = signIn(h.harness)
                 return (
                   <tr key={h.harness} className="border-t border-line align-baseline" data-harness={h.harness}>
-                    <td className="py-1 pr-3 font-mono">{h.harness}</td>
+                    <td className="py-1 pr-3 font-mono">{visible(h.harness)}</td>
                     <td className="py-1 pr-3">
                       {h.installed ? (
-                        <span className="font-mono" title={h.path ?? undefined}>
-                          {h.version ?? t('noVersion')}
+                        <span className="font-mono" title={h.path === null ? undefined : visible(h.path)}>
+                          {h.version === null ? t('noVersion') : visible(h.version)}
                         </span>
                       ) : (
                         <span className="text-ink-2">{t('notInstalled')}</span>
@@ -86,7 +87,7 @@ function Harnesses({ machine: m }: { machine: Machine }) {
       )}
       {others.map(s => (
         <p key={s.harness} className={`text-xs ${TONE.hold}`} data-sign-in={s.harness}>
-          {s.harness}: {t('signedOut', { since: shortTime(s.since_ms, lang), count: s.agents })}
+          {visible(s.harness)}: {t('signedOut', { since: shortTime(s.since_ms, lang), count: s.agents })}
         </p>
       ))}
     </section>
@@ -101,40 +102,54 @@ function test(h: Harness, t: ReturnType<typeof useMachinesText>['t']) {
   if (h.check_summary !== null)
     return (
       <span className={TONE.hold} lang={contentLang(h.check_summary)}>
-        {t('testFailed', { why: h.check_summary })}
+        {t('testFailed', { why: visible(h.check_summary) })}
       </span>
     )
-  if (h.passed_version !== null) return t('testPassed', { version: h.passed_version })
+  if (h.passed_version !== null) return t('testPassed', { version: visible(h.passed_version) })
   return <span className="text-ink-2">{t('notTested')}</span>
 }
 
-/** The load part: read now, then every 15 s while drawn and the page visible; nothing runs while hidden. */
-function LoadPart({ machine }: { machine: string }) {
+/**
+ * The load part: read now, then every 15 s while drawn and the page visible; nothing runs while
+ * hidden. Every trigger (the open, the timer, the page shown again, "try again") goes through one
+ * entry: one request in flight, one timer. A refusal ends the reading until the reader asks again.
+ */
+export function LoadPart({ machine }: { machine: string }) {
   const { t } = useMachinesText()
   const [got, setGot] = useState<{ load?: LoadRead; error?: unknown }>({})
+  const again = useRef(() => {})
   useEffect(() => {
     let alive = true
+    let pending = false
+    let refused = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const again = () => {
+    const later = () => {
       if (document.visibilityState !== 'hidden') timer = setTimeout(read, LOAD_EVERY_MS)
     }
     const read = () => {
       clearTimeout(timer)
       timer = undefined
-      if (document.visibilityState === 'hidden') return
+      if (!alive || pending || refused || document.visibilityState === 'hidden') return
+      pending = true
       calls.load(machine).then(
         load => {
+          pending = false
           if (!alive) return
           setGot({ load })
-          again()
+          later()
         },
         error => {
+          pending = false
           if (!alive) return
           setGot(g => ({ load: g.load, error }))
-          // A refusal (another machine's load, read on it) does not change by asking again.
-          if (!(error instanceof Refused)) again()
+          if (error instanceof Refused) refused = true
+          else later()
         },
       )
+    }
+    again.current = () => {
+      refused = false
+      read()
     }
     const shown = () => (document.visibilityState === 'hidden' ? clearTimeout(timer) : read())
     document.addEventListener('visibilitychange', shown)
@@ -148,16 +163,8 @@ function LoadPart({ machine }: { machine: string }) {
   return (
     <section aria-label={t('load')} className="flex flex-col gap-1" data-load="">
       <h3 className="text-xs text-ink-2">{t('loadEvery', { seconds: LOAD_EVERY_MS / 1000 })}</h3>
-      {got.load ? (
-        <>
-          <Load load={got.load} />
-          {got.error !== undefined && <RefusalLine error={got.error} />}
-        </>
-      ) : got.error !== undefined ? (
-        <RefusalLine error={got.error} />
-      ) : (
-        <Placeholder rows={1} />
-      )}
+      {got.load && <Load load={got.load} />}
+      {got.error !== undefined ? <FailedRead error={got.error} retry={() => again.current()} /> : !got.load && <Placeholder rows={1} />}
     </section>
   )
 }

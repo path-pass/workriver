@@ -5,6 +5,7 @@
 // "remove" (W7, asked once; not on this machine's own card). Opened: its harnesses, its load,
 // its processes and output files (Card.tsx). No version and no connection: neither is stored,
 // and the connection is N5's (the manager's answer for P7).
+import { visible } from '@/content/visible'
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, Ellipsis, Monitor, Plus } from 'lucide-react'
 import { contentLang } from '@/i18n'
@@ -42,7 +43,7 @@ export function Machines({ open }: { open?: string }) {
         </div>
         {made && (
           <div role="status" className="flex flex-col gap-1 rounded-md border border-line bg-surface p-3 text-sm" data-made={made.id}>
-            <p>{t('made', { name: made.name })}</p>
+            <p>{t('made', { name: visible(made.name) })}</p>
             <p className="flex items-center gap-2 font-mono text-xs">
               {made.id}
               <CopyButton text={made.id} label={t('copyId')} />
@@ -72,14 +73,14 @@ function MachineCard({ machine: m, here, open }: { machine: Machine; here: boole
           {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
           <Monitor aria-hidden size={14} strokeWidth={1.5} className="flex-none text-ink-2" />
           <b className="min-w-0 truncate text-sm font-[650]" lang={contentLang(m.name)}>
-            {m.name}
+            {visible(m.name)}
           </b>
           {here && <span className="flex-none text-xs text-ink-2">{t('here')}</span>}
           {m.state === 'removed' && <span className="flex-none text-xs text-ink-2">{t('removed')}</span>}
         </button>
         <Popover open={menu} onOpenChange={setMenu}>
           <PopoverTrigger asChild>
-            <button type="button" aria-label={t('menu', { name: m.name })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
+            <button type="button" aria-label={t('menu', { name: visible(m.name) })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
               <Ellipsis aria-hidden size={14} />
             </button>
           </PopoverTrigger>
@@ -102,7 +103,7 @@ function MachineCard({ machine: m, here, open }: { machine: Machine; here: boole
       </div>
       {open && <Card machine={m} />}
       {removing && (
-        <ActDialog open onOpenChange={o => !o && setRemoving(false)} title={t('removeTitle', { name: m.name })} ask={t('removeAsk', { name: m.name })} submit={t('remove')} danger onSubmit={() => calls.removeMachine(m.id)} />
+        <ActDialog open onOpenChange={o => !o && setRemoving(false)} title={t('removeTitle', { name: visible(m.name) })} ask={t('removeAsk', { name: visible(m.name) })} submit={t('remove')} danger onSubmit={() => calls.removeMachine(m.id)} />
       )}
     </li>
   )

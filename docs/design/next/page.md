@@ -852,8 +852,10 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   again" (W33; not in N4: the button comes with N2.6, which carries detection out), "remove" (W7, asked once; not offered on the always-on machine's own
   card, which the service refuses too), "copy id". One card is open; others are
   folded. In N4 the card shows no version and no connection, and no word "connected":
-  neither is recorded yet, and the connection is N5's (the manager's answer for P7). **Remove** asks once, saying that every agent there not closed is closed and
-  that work not pushed stays on that machine ([services.md](services.md) 6.5). Opened:
+  neither is recorded yet, and the connection is N5's (the manager's answer for P7). **Remove** asks once, saying only what happens: the machine is marked removed and nothing
+  is given to it any more. Services.md 6.5's unit (its agents closed, its starts ended) is
+  built with N5, when another machine can hold agents; until then the dialog promises nothing
+  of it (the manager's decision for P7). Opened:
   - **its harnesses**, a table: executable and version; the last version that passed the
     behaviour test, "not tested", or the failure; quota as last seen; while an agent there,
     not closed, carries an expired sign-in, "sign-in expired since 14:02, N agents" (no

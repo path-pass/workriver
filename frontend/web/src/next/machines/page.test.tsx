@@ -1,6 +1,7 @@
-// The machines (page.md 6.2): each agent of the processes by its name, drawn as text (a
-// direction control shown, not obeyed: security.md "Shown as text"); the output files warned of
-// by the service's total; another machine's refusal in its own words with "try again".
+// The machines (page.md 6.2): what a machine, a harness or an agent wrote is drawn as text (a
+// direction control shown, not obeyed: security.md "Shown as text"); each agent of the
+// processes by its name; the output files warned of by the service's total; another machine's
+// refusal in its own words with "try again".
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -83,6 +84,19 @@ const show = async (open?: string) => {
 }
 const card = (id: string) => host.querySelector<HTMLElement>(`[data-machine-card="${id}"]`)!
 
+it("draws what machines, harnesses and the load wrote as text, a direction control shown", async () => {
+  await show()
+  const c = card('here')
+  expect(c.textContent).toContain('desk ⟨U+202E⟩top')
+  expect(card('far').textContent).toContain('far ⟨U+202E⟩away')
+  expect(c.querySelector('[data-harness="codex"]')!.textContent).toContain('0.1 ⟨U+202E⟩beta')
+  expect(c.querySelector('[data-harness="codex"] [title]')!.getAttribute('title')).toBe('/opt/⟨U+202E⟩codex')
+  expect(c.querySelector('[data-harness="claude"] [data-test]')!.textContent).toContain('exit ⟨U+202E⟩1')
+  expect(c.querySelector('[data-load]')!.textContent).toContain('/home/⟨U+202E⟩x')
+  expect(c.querySelector('[data-load]')!.textContent).toContain('cannot ⟨U+202E⟩read')
+  expect(host.textContent).not.toContain(RLO)
+})
+
 it("names each agent by the answer's names, in the groups, the files and the dialog, and warns by the total", async () => {
   await show()
   const c = card('here')
@@ -95,7 +109,7 @@ it("names each agent by the answer's names, in the groups, the files and the dia
   const dialog = document.querySelector('[role="dialog"] [data-asking]')!
   expect(dialog.textContent).toContain('worker ⟨U+202E⟩1')
   expect(dialog.textContent).toContain('worker-2')
-  expect(dialog.textContent).not.toContain(RLO)
+  expect(document.body.textContent).not.toContain(RLO)
 })
 
 it('warns of nothing while the total is not over 10 GiB', async () => {
@@ -112,4 +126,29 @@ it("says another machine's refusal in its own words, with try again", async () =
   const read = svc.processReads
   await act(async () => failed.querySelector('button')!.click())
   expect(svc.processReads).toBe(read + 1)
+})
+
+it("asks before removing with the machine's name as text, saying only what happens", async () => {
+  await show()
+  await act(async () => card('far').querySelector<HTMLButtonElement>('[aria-label^="Actions"], button[aria-haspopup]')!.click())
+  const remove = [...document.querySelectorAll('button')].find(b => b.textContent === 'Remove')!
+  await act(async () => remove.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('far ⟨U+202E⟩away')
+  expect(dialog.textContent).toContain('marked removed')
+  expect(dialog.textContent).not.toContain('closed')
+  expect(document.body.textContent).not.toContain(RLO)
+})
+
+it("shows the machine it made by the name typed, as text", async () => {
+  await show()
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-add-machine]')!.click())
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, `new ${RLO}one`)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
+  expect(host.querySelector('[data-made]')!.textContent).toContain('new ⟨U+202E⟩one')
+  expect(host.querySelector('[data-made]')!.textContent).not.toContain(RLO)
 })

@@ -12,7 +12,7 @@ const en = {
   menu: 'Settings of {{name}}',
   remove: 'Remove',
   removeTitle: 'Remove {{name}}',
-  removeAsk: 'Remove {{name}}? Every agent there not closed is closed; work not pushed stays on that machine.',
+  removeAsk: 'Remove {{name}}? It is marked removed, and nothing is given to it any more.',
   harnesses: 'Harnesses',
   noHarness: 'No harness found on this machine.',
   col: { harness: 'harness', version: 'executable and version', test: 'behaviour test', quota: 'quota', signIn: 'sign-in' },

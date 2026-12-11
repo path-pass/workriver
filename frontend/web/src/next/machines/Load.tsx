@@ -3,6 +3,7 @@
 // library), and the newest sample's numbers as text: CPU, memory, swap, each filesystem's free
 // space. No threshold and no colour of level (the user, 2026-12-10). Why the last reading
 // failed, when it did, in a quiet line.
+import { visible } from '@/content/visible'
 import type { Load as Read, Sample } from '../api/types'
 import { useMachinesText } from './text'
 
@@ -81,13 +82,13 @@ export function Load({ load }: { load: Read }) {
           )}
           {last.disks.map(d => (
             <div key={d.path} className="flex gap-1" data-disk={d.path}>
-              <dt className="font-mono text-ink-2">{d.path}</dt>
+              <dt className="font-mono text-ink-2">{visible(d.path)}</dt>
               <dd>{t('freeOf', { free: bytes(d.free, lang), total: bytes(d.total, lang) })}</dd>
             </div>
           ))}
         </dl>
       )}
-      {load.error !== null && <p className="text-ink-2">{t('readFailed', { why: load.error })}</p>}
+      {load.error !== null && <p className="text-ink-2">{t('readFailed', { why: visible(load.error) })}</p>}
     </div>
   )
 }

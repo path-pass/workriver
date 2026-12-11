@@ -14,7 +14,7 @@ const ja: OneForm<typeof en> = {
   menu: '{{name}} の設定',
   remove: '削除',
   removeTitle: '{{name}} を削除',
-  removeAsk: '{{name}} を削除しますか？そこで閉じていない agent はすべて閉じられます。push していない作業はそのマシンに残ります。',
+  removeAsk: '{{name}} を削除しますか？削除済みとして記録され、以後は何も渡されません。',
   harnesses: 'Harness',
   noHarness: 'このマシンには harness が見つかりません。',
   col: { harness: 'harness', version: '実行ファイルとバージョン', test: '動作テスト', quota: 'クォータ', signIn: 'サインイン' },

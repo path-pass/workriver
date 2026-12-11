@@ -89,6 +89,7 @@ test("another machine's parts say the refusal's words, never an empty list", asy
 })
 
 test('W7: a machine added shows the id the page made; removed, asked once', async ({ page, d }) => {
+  const m0 = await machines(d)
   await open(page, d)
   await page.locator('[data-add-machine]').click()
   const dialog = page.getByRole('dialog')
@@ -104,7 +105,8 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
   await card.getByRole('button', { name: 'Settings of far' }).click()
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   const ask = page.getByRole('dialog', { name: 'Remove far' })
-  await expect(ask).toContainText('work not pushed stays on that machine')
+  // It says only what happens: services.md 6.5's unit comes with N5.
+  await expect(ask).toContainText('It is marked removed, and nothing is given to it any more.')
   await ask.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect.poll(async () => (await machines(d)).items.find(x => x.id === id)?.state).toBe('removed')
   await expect(card).toContainText('removed')
@@ -113,6 +115,10 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
   await here.getByRole('button', { name: /^Settings of / }).click()
   await expect(page.getByRole('dialog').getByRole('button', { name: 'copy id' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0)
+  // And the service refuses it, whatever a browser sends (services.md 10).
+  const r = await d.api.post(`/api/machines/${(await machines(d)).this}/remove`, {})
+  expect([r.status, (r.body as { refused: { code: string } }).refused.code]).toEqual([422, 'projects.machine_here'])
+  expect((await machines(d)).items.find(x => x.id === (m0.this))?.state).toBe('active')
 })
 
 test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it gets its word', async ({ page, d }) => {
