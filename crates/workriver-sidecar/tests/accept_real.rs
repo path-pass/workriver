@@ -314,7 +314,7 @@ fn main() {
         evidence::say(&format!("accept: case {} ...", case.id));
         let v = r.case(case);
         evidence::say(&format!("accept: case {}: {}", case.id, v.word()));
-        results.push(json!({"case": case.id, "prompts": case.prompts, "verdict": v.word(), "why": v.why(), "seen": r.seen.clone(), "only_real": case.only_real, "stand_in": case.stand_in}));
+        results.push(json!({"case": case.id, "prompts": case.prompts, "verdict": v.word(), "why": v.why(), "seen": r.seen.clone(), "usage": r.usage.clone(), "only_real": case.only_real, "stand_in": case.stand_in}));
         if let cases::Verdict::Stopped(why) = &v {
             stopped = Some(why.clone());
             break;

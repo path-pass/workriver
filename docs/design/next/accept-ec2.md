@@ -378,6 +378,10 @@ review that could not be completed, `STOPPED` with that reason (dry case `review
 API log keeps an output read as its rows' count and first and last `seq`, folds an unchanged
 answer into a repeat count, and cuts a body over 64 KiB to its size and head.
 
+Run 3 (`20261211-bf6562`), with both models allowed: `own_cli_hint` passed (the review
+approved); the verdicts of all three runs, with their tokens, are in accept.md section 3.1, and
+the archives' place too (`.local/accept/runs/<run id>/` as the run's folder for `ec2.sh`).
+
 ### 8.2 Retries: accepted
 
 Codex retries a request its stream refused (run 1's 401) five times: six requests in all,
