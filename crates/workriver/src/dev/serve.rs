@@ -55,7 +55,13 @@ pub fn harnesses(given: &[String]) -> anyhow::Result<Vec<(String, std::path::Pat
         if !path.is_absolute() {
             anyhow::bail!("--harness {g}: the path must be absolute");
         }
-        std::fs::metadata(&path).with_context(|| format!("--harness {g}: {} cannot be read", path.display()))?;
+        let meta = std::fs::metadata(&path).with_context(|| format!("--harness {g}: {} cannot be read", path.display()))?;
+        if !meta.is_file() {
+            anyhow::bail!("--harness {g}: {} is not a regular file", path.display());
+        }
+        if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 == 0 {
+            anyhow::bail!("--harness {g}: {} is not executable", path.display());
+        }
         if out.iter().any(|(n, _)| n == name) {
             anyhow::bail!("--harness {g}: {name} is given twice");
         }

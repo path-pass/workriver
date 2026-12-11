@@ -408,7 +408,16 @@ fn a_harness_given_by_path_is_started_with_its_own_adapter() {
 fn a_harness_given_wrongly_is_refused_before_anything_starts() {
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
+    // A folder, and a file that is not executable: neither is a program to start.
+    let folder = tmp.path().join("a-folder");
+    std::fs::create_dir(&folder).unwrap();
+    let plain = tmp.path().join("not-executable");
+    std::fs::write(&plain, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&plain, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let (folder, plain) = (format!("claude={}", folder.display()), format!("codex={}", plain.display()));
     for (given, says) in [
+        (vec![folder.as_str()], "not a regular file"),
+        (vec![plain.as_str()], "not executable"),
         (vec!["gemini=/bin/sh"], "no adapter"),
         (vec!["claude=sh"], "absolute"),
         (vec!["claude=/nonexistent/claude"], "cannot be read"),
