@@ -33,6 +33,8 @@ const en = {
     http_no_reading: 'The reading is not named.',
     http_no_path: 'The file is not named.',
     position_invalid: 'The list changed meanwhile; read it again from its start.',
+    projects_todo_state: 'This to-do has moved on meanwhile: it is no longer open.',
+    rank_out_of_range: 'That place is beyond the farthest a list can hold.',
     http_bad_body: 'The request was not understood.',
   },
 }

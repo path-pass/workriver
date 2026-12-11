@@ -11,6 +11,7 @@ export const VIEWS = {
   // Built: the agents and their output (agents/View.tsx).
   'intent.agents': 'P5',
   'project.merges': 'P7',
+  // Built: the to-dos (projects/Todos.tsx).
   'project.todos': 'P7',
   'project.manager': 'P7',
   machines: 'P7',

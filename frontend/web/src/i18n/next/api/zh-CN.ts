@@ -35,6 +35,8 @@ const zhCN: OneForm<typeof en> = {
     http_no_reading: '没有指明是哪一次读取。',
     http_no_path: '没有指明是哪个文件。',
     position_invalid: '列表在这期间变了；请从头再读一次。',
+    projects_todo_state: '这条待办在这期间已经变了：它不再是待办。',
+    rank_out_of_range: '那个位置超出了列表能排到的最远处。',
     http_bad_body: '请求无法理解。',
   },
 }

@@ -786,7 +786,9 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
   - **The list** (R21): the project's `open` to-dos in rank order, whole. Each row:
     its place handle, its title, its size (`S` / `M` / `L`, the same quiet mark as on the
     left), its text folded to two lines with "more", and who added it ("你", or the
-    manager's name) and when.
+    manager's name) and when. The name is the agent's as the page's list of the project's
+    agents has it; an agent not in that list is drawn by its id's first eight characters
+    (the manager's answer for P7, where this file was silent).
   - **Add** (W18): "＋ 待办" at the list's head: title, a few sentences, size. A manager's
     notes of what is unfinished are rows of this same list (data.md `todo`), marked by
     who added them.
@@ -818,6 +820,9 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
     A refused start (the project not open, W8's state) shows the refusal's words in place.
   - Nothing turns an intent back into a to-do; a draft can also be made with no to-do
     before it ("＋" on the left's intent list, W8).
+  - The manager's start is tested end to end with the dev daemon's manager (a fake harness
+    that runs the start through the API with its own token), not by a unit test (the
+    manager's answer for P7).
 - **Manager**: the manager's line (section 5.3's table) and its output, as for an agent of
   an intent. After a failed launch it stays stopped with the reason until the user starts
   it (decision 76).

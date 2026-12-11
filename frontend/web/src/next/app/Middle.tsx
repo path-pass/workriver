@@ -1,7 +1,7 @@
 // The middle (page.md 1, 3.1, 11): what the left has picked. An intent's title line says where
 // it runs; under it its flow (intents/), its code (code/) or its agents (agents/); a project's
-// merges, to-dos and manager, and the machines are later slices' (views.ts), drawn as their frames. The switch is remembered per browser,
-// not per intent.
+// to-dos (projects/); its merges and manager, and the machines are later slices' (views.ts), drawn
+// as their frames. The switch is remembered per browser, not per intent.
 import { useState } from 'react'
 import { Monitor } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -16,6 +16,7 @@ import { AgentsView } from '../agents/View'
 import { CodeView } from '../code/View'
 import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
+import { Todos } from '../projects/Todos'
 import { useProjects } from '../projects/shared'
 import { presentAttempt } from '../projects/sources'
 import type { TaskState } from '../api/types'
@@ -131,7 +132,7 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
           </>
         ) : null}
       </TitleLine>
-      <Later what={`project.${view}`} />
+      {view === 'todos' ? <Todos key={address.project} project={address.project} /> : <Later what={`project.${view}`} />}
     </>
   )
 }
