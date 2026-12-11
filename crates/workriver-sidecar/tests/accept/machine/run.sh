@@ -121,9 +121,10 @@ esac
 install -d -o wrrig -g wrrig -m 0700 "$RT/rig" "$RT/rig/t" "$RT/rig/out"
 key=""
 if [ "$mode" = live ]; then
-  # Codex's built-in provider (no provider block of ours; its override takes base_url, auth,
-  # http_headers and aws.* alone, so no retry setting: case rate_limit, dry, counts what a
-  # limit costs).
+  # Codex's built-in provider (no provider block of ours). Its override takes base_url, auth,
+  # http_headers and aws.* alone, so its stream_max_retries cannot be set: it stays 5 (Codex
+  # 0.174.0's default), and a refusal the stream retries is sent six times (the first live run's
+  # 401). The dry cases rate_limit and unauthorized assert one request (accept.md section 3).
   (umask 027; set -o noclobber; cat > "$RT/codex.toml") <<'TOML'
 model = "openai.gpt-6-luna"
 model_provider = "amazon-bedrock"

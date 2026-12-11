@@ -153,11 +153,21 @@ one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, not
 
 - `setup` (ec2.sh) fetches the bundle with the role (`s3:GetObject` on the one object), checks
   its SHA-256 against the one `bundle` wrote (`sha256sum -c`) before unpacking it, and runs
-  `setup.sh`. Besides the users, the harnesses, the rule and the proxy, it lifts Ubuntu 24.04's
-  restriction of unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns`),
-  which Codex's sandbox (bubblewrap) needs for every command, and checks one as `wrrig`
-  (seen in the container proof: without one, each sandboxed command fails, "bwrap: No
-  permissions to create a new namespace").
+  `setup.sh`. Besides the users, the harnesses, the rule and the proxy, it installs the
+  distribution's `bubblewrap` and lifts Ubuntu 24.04's restriction of unprivileged user
+  namespaces (`kernel.apparmor_restrict_unprivileged_userns`), which Codex's sandbox needs for
+  every command, and checks both as `wrrig` (`/usr/bin/bwrap` runs; seen in the container
+  proof: without a namespace, each sandboxed command fails, "bwrap: No permissions to create a
+  new namespace"). Codex's documentation asks for the package: "On Linux and WSL2, install
+  bubblewrap with your package manager first ... Codex uses the first bwrap executable it
+  finds on PATH. If no bwrap executable is available, Codex falls back to a bundled helper, but
+  that helper requires support for unprivileged user namespace creation. Installing the
+  distribution package that provides bwrap keeps this setup reliable"
+  (<https://developers.openai.com/codex/concepts/sandboxing>, Prerequisites). The first run,
+  without it, logged "Codex could not find bubblewrap on PATH ... Codex will use the bundled
+  bubblewrap in the meantime." The same page names the AppArmor profile
+  `bwrap-userns-restrict` as the way to keep the restriction on Ubuntu 24.04 and lifting it
+  (the sysctl) as the way when that does not help; this throwaway machine lifts it.
 - `run.sh` writes only in a runtime folder of root's own (`/run/accept.XXXXXX`), never into or
   through a path the rig's user controls; the Codex configuration there is made exclusively;
   the key goes by pipe; on every exit the rig's user's processes are ended and the folder
@@ -304,3 +314,33 @@ both dry first batches): Codex every case `PASS`; Claude Code every case `PASS` 
 container's peak memory was 1,961 MiB, page cache included (cgroup v2 `memory.peak`): close to
 the 2 GiB of a `t4g.small`. If the machine's dry steps run out of memory, `t4g.medium` (4 GiB)
 is the one to take: `ACCEPT_INSTANCE_TYPE=t4g.medium` before `create`.
+
+## 8. The first run (measured)
+
+Run 1 (one machine, `t4g.medium`, launched, run and destroyed in about ten minutes; `verify`
+clean): `setup` passed (systemd-resolved masked, the name-lookup self-check held), `dry-codex`
+passed (every case `PASS`), `dry-claude` passed (every case `PASS` but `own_cli`,
+`NOT_TRIGGERED` with the stand-ins), and `paid-1` STOPPED at its first prompt:
+
+    unexpected status 401 Unauthorized: Your subscription to the model could not be
+    established. Reason: AccessDeniedError [AccessDeniedException]: User: <arn> is not
+    authorized to perform: aws-marketplace:Subscribe on resource: * because no
+    identity-based policy allows the aws-marketplace:Subscribe action. Contact AWS Support or
+    review in Marketplace console., url:
+    https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses
+
+(the principal's ARN scrubbed by the rig). What it shows:
+
+- **Mantle accepted the short-term bearer key.** The refusal names the principal the key
+  stands for (the instance's role) and the action that principal lacks: authentication had
+  succeeded; what failed came after it.
+- **A first use of the model needs the account subscribed beforehand.** As the error reads,
+  the call made Mantle establish the account's subscription to the model, with the caller's
+  identity, and the role's policy (section 2.1) grants no `aws-marketplace:Subscribe`. The subscription is the
+  account owner's to make before a run, not the run's; the role's policy stays as it is.
+- **Codex retried the 401 five times** (six requests): the stream's retry budget, which the
+  built-in provider cannot set (accept.md section 3, Retries). Case `unauthorized` now
+  reproduces it dry.
+- **Codex used its bundled bubblewrap** (none on PATH): `setup.sh` now installs the
+  distribution's.
+- `t4g.medium` (4 GiB) was used.

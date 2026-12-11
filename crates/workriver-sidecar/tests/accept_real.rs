@@ -241,8 +241,8 @@ fn main() {
                 // As `codex/home.rs` writes it, the question feature on; credentials in the
                 // run's files, never the keychain (it runs outside the rule on macOS). No retry
                 // setting: the live provider (Codex's built-in `amazon-bedrock`) takes none, so
-                // dry runs Codex's defaults as live does (case `rate_limit` counts what a
-                // limit costs).
+                // dry runs Codex's defaults as live does (cases `rate_limit` and
+                // `unauthorized` count what a refusal costs).
                 let config = format!(
                     "model = \"gpt-6.2-sol\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
                     stream.base_url()

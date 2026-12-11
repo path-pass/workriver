@@ -87,6 +87,7 @@ pub static CASES: &[Case] = &[
     Case { id: "own_cli", harnesses: BOTH, prompts: 1, stand_in: "the fake's `call` line (page.md A8): a scripted agent calls the API with its own token; Codex, scripted: the sandboxed try, then an escalated one the scripted review allows", only_real: "what the product's harness setup does to an agent's own call of the local API: refused in the sandbox (M16), escalated to a review or a card, or through", run: |r| own_cli(r, false) },
     Case { id: "own_cli_hint", harnesses: CODEX, prompts: 1, stand_in: "as own_cli; scripted: escalated at once, denied, the card answered, asked again, allowed (M20)", only_real: "the same with one sentence of the prompt saying workriver commands run outside the sandbox (machines.md 3.5, way A): whether the model then asks, and what the review decides", run: |r| own_cli(r, true) },
     Case { id: "rate_limit", harnesses: BOTH, prompts: 1, stand_in: "dry only: every model request answered 429 (rate limit), each one counted by the stand-in", only_real: "nothing: a run never asks for a limit; this proves the rig stops at the first one, and says what one costs in requests", run: rate_limit },
+    Case { id: "unauthorized", harnesses: CODEX, prompts: 1, stand_in: "dry only: every model request answered 401 on the responses stream, as Mantle answered the first live run, each one counted by the stand-in", only_real: "nothing: this says what one refusal by the provider costs in requests (the first live run saw Codex retry it five times)", run: unauthorized },
     Case { id: "approve", harnesses: CLAUDE, prompts: 1, stand_in: "p7 accept; P6's card on the fake", only_real: "that the model's call matches the ask rule and the card's text is the model's command", run: |r| approval(r, "approve", "accept") },
     Case { id: "escalate", harnesses: CODEX, prompts: 1, stand_in: "M20 (scripted reviewer's denial), the denied card on the fake", only_real: "what the real automatic review decides for this model, and its cost", run: escalate },
     Case { id: "question", harnesses: BOTH, prompts: 1, stand_in: "p8 (Claude), Q5/Q6 (Codex): a form answered", only_real: "that the model asks through the question tool when told to, and reads the answer", run: question },
@@ -135,6 +136,9 @@ pub struct Run<'e> {
     /// Set by a case whose subject is the stop itself (`rate_limit`): its own reading of it
     /// stands, and the stop it caused does not end the run.
     stop_expected: bool,
+    /// The last row seen before this case began: the money reading looks after it only (one
+    /// agent serves the whole run, and an earlier case's expected stop is not this case's).
+    since: u64,
 }
 
 /// The words of a budget, quota or sign-in failure, in a row the harness wrote.
@@ -144,7 +148,7 @@ fn money_words() -> Regex {
 
 impl<'e> Run<'e> {
     pub fn new(api: Api, harness: Harness, live: bool, project: String, dir: PathBuf, stand: Option<Stand>, rec: crate::shim::Rec, ev: &'e Evidence) -> Run<'e> {
-        Run { api, harness, live, project, agent: String::new(), dir, stand, rec, ev, rows: Vec::new(), closed: false, seen: Vec::new(), case: "setup", stop_expected: false }
+        Run { api, harness, live, project, agent: String::new(), dir, stand, rec, ev, rows: Vec::new(), closed: false, seen: Vec::new(), case: "setup", stop_expected: false, since: 0 }
     }
 
     /// The project's manager, once it is up and idle: its row. A start that failed is the
@@ -174,6 +178,8 @@ impl<'e> Run<'e> {
         self.case = c.id;
         self.seen.clear();
         self.stop_expected = false;
+        self.refresh();
+        self.since = self.rows.iter().filter_map(|r| r["seq"].as_u64()).max().unwrap_or(0);
         // Dry: what an earlier case left in the script is not this case's.
         if let Some(q) = self.codex() {
             q.clear();
@@ -257,7 +263,7 @@ impl<'e> Run<'e> {
     fn money(&mut self) -> Option<String> {
         self.refresh();
         let re = money_words();
-        for r in &self.rows {
+        for r in self.rows.iter().filter(|r| r["seq"].as_u64().is_none_or(|s| s > self.since)) {
             let kind = r["kind"].as_str().unwrap_or("");
             if kind == "unusable" {
                 return Some(format!("the harness cannot be used now: {}", r["body"]));
@@ -612,15 +618,28 @@ fn stand_requests(r: &Run) -> usize {
 /// Codex's built-in `amazon-bedrock` (its override takes `base_url`, `auth`, `http_headers` and
 /// `aws.*` only), so the dry provider keeps Codex's defaults too; this count is the bound.
 fn rate_limit(r: &mut Run) -> Step<()> {
+    refused_each(r, 429, json!({"error": {"type": "rate_limit_exceeded", "code": "rate_limit_exceeded", "message": "Rate limit reached (scripted)"}}), "rate_limit_error")
+}
+
+/// The first live run's stop (run 1, paid-1): Mantle answered the responses request 401, the
+/// account not subscribed to the model, and Codex retried it five times
+/// (`codex_core::responses_retry`, max_retries = the provider's `stream_max_retries`).
+fn unauthorized(r: &mut Run) -> Step<()> {
+    refused_each(r, 401, json!({"error": {"type": "authentication_error", "code": "unauthorized", "message": "Your subscription to the model could not be established. (scripted)"}}), "authentication_error")
+}
+
+/// Every model request answered `status`; the rig must read it as a stop, and Codex must have
+/// made exactly the one request (no retry: accept.md section 3, Retries).
+fn refused_each(r: &mut Run, status: u16, codex_body: Value, claude_type: &'static str) -> Step<()> {
     if r.live {
-        return Err(fail("rate_limit is a dry case: a live run never asks for a limit"));
+        return Err(fail("a dry case: a live run never asks for a refusal"));
     }
     for _ in 0..40 {
         if let Some(q) = r.codex() {
-            q.push(crate::codex::stream::Reply::Status(429, json!({"error": {"type": "rate_limit_exceeded", "code": "rate_limit_exceeded", "message": "Rate limit reached (scripted)"}})));
+            q.push(crate::codex::stream::Reply::Status(status, codex_body.clone()));
         }
         if let Some(q) = r.claude() {
-            q.push(crate::claude::stream::Reply::Error(429, "rate_limit_error"));
+            q.push(crate::claude::stream::Reply::Error(status, claude_type));
         }
     }
     let before = stand_requests(r);
@@ -629,19 +648,18 @@ fn rate_limit(r: &mut Run) -> Step<()> {
     // The rig's own reading of a money failure, as every case has it.
     let why = match r.until("the rig's stop", MODEL, |_| None::<()>) {
         Err(Verdict::Stopped(why)) => why,
-        Err(v) => return Err(fail(format!("a 429 to every request was not read as a stop: {}", v.why()))),
+        Err(v) => return Err(fail(format!("a {status} to every request was not read as a stop: {}", v.why()))),
         Ok(()) => unreachable!(),
     };
     r.stop_expected = true;
     let n = stand_requests(r) - before;
-    r.seen.push(format!("stopped after {n} model request(s) answered 429, {} ms after the prompt was posted: {why}", asked.elapsed().as_millis()));
+    r.seen.push(format!("stopped after {n} model request(s) answered {status}, {} ms after the prompt was posted: {why}", asked.elapsed().as_millis()));
     if n == 0 {
         return Err(fail("the stop came before any request reached the stand-in"));
     }
-    // Codex: no retry of a rate limit, which its built-in Bedrock provider cannot be told
-    // (accept.md section 3, Retries): exactly the one request.
+    // Codex: no retry (accept.md section 3, Retries): exactly the one request.
     if r.codex().is_some() && n != 1 {
-        return Err(fail(format!("Codex made {n} requests on a rate limit, not exactly one")));
+        return Err(fail(format!("Codex made {n} requests on a {status}, not exactly one")));
     }
     Ok(())
 }

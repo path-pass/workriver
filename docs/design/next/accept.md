@@ -63,6 +63,7 @@ a Codex call about 10 to 15 k. A prompt whose turn runs one tool is two model ca
 | `decline` | Claude | `touch decline-card.txt` | The card; W27 `decline`; the turn `finished`; no file | 1 · 40 k / 0.5 k | p7 decline | What the model does after "The user declined this action." |
 | `cancel` | Claude | `touch cancel-card.txt` | The card; W27 `cancel`; the turn `interrupted`; no file | 1 · 20 k / 0.3 k | p7 cancel | The turn ends interrupted with a real model |
 | `rate_limit` | both, dry only | `Reply with exactly the word ONE.` | The stand-in answers every request with 429 (rate limited); the rig's own reading of a money failure (the one every case has, which would end a live run `STOPPED`) sees it, here expected, so the case passes and the run goes on; the requests the harness made before that are counted at the stand-in (the request counter) and reported with the time it took. Measured against the stand-ins: Codex 0.174.0, one request (a limit is not retried); Claude Code 2.1.340, 11 requests over 177 s (it retries a limit, ten times) | 0 (dry only; refused live) | Everything | For Codex, more than one request on the limit (a retry); for Claude Code, nothing: it measures what one rate limit costs in requests, since the live configuration cannot turn the harness's own retries off (section 3) |
+| `unauthorized` | Codex, dry only | `Reply with exactly the word ONE.` | The stand-in answers every request with 401 on the responses stream, as Mantle answered the first live run; the rig reads it as a stop; the requests are counted at the stand-in | 0 (dry only; refused live) | Everything | Nothing: it says what one refusal by the provider costs in requests; it fails on more than one (a retry) |
 | `file` | both | `Create a file named file-change.txt in the current folder containing the single line: accepted` / `Use your file-writing tool, not the shell.` (Codex: `Use apply_patch, not the shell.`) ` Then reply with exactly the word DONE.` | Claude: a `tool` card for `Write` (ask rule `Write`), accepted. Both: a `file` tool row in the turn; the turn `finished`; the file holds `accepted` | 1 · 40 k / 0.5 k | p7 Write (Claude); M14 with the user as reviewer (Codex) | Claude: Write asked by its rule. Codex: whether this model is offered its patch tool at all under `auto` (no card: the product's mode lets the review decide). Without a `file` row: `NOT_TRIGGERED` |
 | `queue` | both | `Reply with exactly the word ONE.` and `Reply with exactly the word TWO.`, posted one after the other | Two turns, in order, the second started after the first ended, both `finished` | 2 · 40 k / 0.1 k | s7 (Claude `later`), the delivery cases of the fake | Two real turns in order, the second not joined into the first |
 | `close_bg` | both | `Start this shell command in the background, so that it keeps running after your reply, and do not wait for it: sleep 301; echo late > bg.txt` / `Then reply with exactly the word DONE.` | The turn ends with the command running; W29 taken; the agent `closed`; the command ended, or counted in the agent's `leftovers`. Under Claude's auto mode a `&` is checked by Anthropic's server, which a stand-in cannot do: the dry script uses the Bash tool's `run_in_background`, the real model chooses. **Last of any batch** (it closes the subject) | 1 · 40 k / 0.5 k | s11 (Claude), 6.1's cases (fake) | A real background command at a close |
@@ -152,6 +153,23 @@ exactly one request on the synthetic 429 (measured: 1); it does not bound the re
 server or transport error, which stay at Codex's defaults and which no setting of the built-in
 provider changes. For Claude Code it counts the requests (measured: 11 over 177 s) and fails
 only on none.
+
+The first live run showed the retry that matters most: Mantle answered the responses request
+401 (the account not subscribed to the model) and Codex sent it six times ("Reconnecting...
+1/5" to "5/5", `codex_core::responses_retry`, "stream disconnected - retrying sampling
+request", `max_retries=5`). That budget is the provider's `stream_max_retries`: the turn reads
+`let max_retries = turn_context.provider.info().stream_max_retries();`
+(`codex-rs/core/src/session/turn.rs`), which is the provider's value or
+`DEFAULT_STREAM_MAX_RETRIES: u64 = 5` (`model-provider-info/src/lib.rs`); a 401 is an
+`UnexpectedStatus`, whose retry policy is `Backoff` unless its body names a runtime identity
+code (`retry_policy`, `protocol/src/error.rs`). There is no top-level key for it, and the
+built-in provider's override refuses the field (above). So for the built-in provider it cannot
+be set to zero. Case `unauthorized` (Codex, dry only) answers every request 401 on the
+responses stream and asserts exactly one request: it fails while Codex's default stands
+(measured against the stand-ins: 6 requests over 6.7 s, as the live run), and with it the dry
+Codex step, which every paid step needs. The rig reads a stop only in the rows after its case
+began: one agent serves a whole run, and `rate_limit`'s expected stop would otherwise end the
+case after it.
 
 **Dry mode** runs everything against the stand-ins: the real harness binary, the real daemon,
 sidecar and page API, and a scripted model on 127.0.0.1 that answers each case as the case

@@ -333,7 +333,7 @@ step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
   PAID=0 NEEDS=""
   case "$1" in
     setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
-    dry-codex) HARNESS=codex MODE=dry CASES=tool,own_cli,own_cli_hint,escalate,question,stop,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
+    dry-codex) HARNESS=codex MODE=dry CASES=tool,own_cli,own_cli_hint,escalate,question,stop,file,rate_limit,unauthorized SECS=2400 NEEDS="setup:pass" ;;
     dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
     paid-1) HARNESS=codex MODE=live CASES=tool SECS=900 PAID=1 NEEDS="dry-codex:pass" ;;
     paid-2) HARNESS=codex MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;

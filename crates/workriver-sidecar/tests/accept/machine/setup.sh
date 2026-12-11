@@ -9,7 +9,8 @@
 #   runs the proxy;
 # - everything of the run under /opt/accept (the bundle's binaries; Node, the two harnesses at
 #   their pinned versions, and a Python venv with boto3 and AWS's token generator, all there;
-#   nothing installed system-wide but the distribution's python3-venv, curl, iptables, xz, procps);
+#   nothing installed system-wide but the distribution's python3-venv, curl, iptables, xz, procps
+#   and bubblewrap);
 # - the rule (iptables and ip6tables, by user): `wrrig` reaches its loopback on the rig's port
 #   range (RIG_PORTS) and the proxy's port alone: no other local service, no name lookup, no
 #   metadata service, no address outside; `wrproxy` reaches port 443 and DNS; root is unchanged
@@ -18,8 +19,9 @@
 #   resolver, systemd-resolved (whose Unix sockets and bus name no packet rule sees) is stopped
 #   and masked, and as the rig's user no name resolves by getent, resolvectl or the resolver's
 #   sockets: checked, against root's own lookup as the control;
-# - unprivileged user namespaces allowed (Ubuntu 24.04's AppArmor restriction lifted), which
-#   Codex's sandbox needs, checked as the rig's user;
+# - Codex's sandbox: the distribution's bubblewrap, which Codex's documentation asks for on Linux,
+#   and unprivileged user namespaces allowed (Ubuntu 24.04's AppArmor restriction lifted), both
+#   checked as the rig's user;
 # - the proxy, started as `wrproxy`, allowing the Bedrock Mantle host of us-east-1 alone. The
 #   Claude half's host is not opened: its key waits for the broker (accept-ec2.md, section 2.2).
 # It fails at the first error and says where. Run again, it changes nothing that is there.
@@ -56,7 +58,7 @@ esac
 step "packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq python3-venv curl iptables xz-utils procps >/dev/null
+apt-get install -y -qq python3-venv curl iptables xz-utils procps bubblewrap >/dev/null
 
 step "users"
 id wrrig >/dev/null 2>&1 || useradd --create-home --shell /bin/bash wrrig
@@ -128,6 +130,11 @@ if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
 fi
 runuser -u wrrig -- unshare --user --map-root-user true \
   || { echo "setup: wrrig cannot make a user namespace: Codex's sandbox would fail every command" >&2; exit 2; }
+# Codex "uses the first bwrap executable it finds on PATH" and otherwise falls back to its bundled
+# helper (developers.openai.com/codex/concepts/sandboxing, Prerequisites): the distribution's.
+[ "$(command -v bwrap)" = /usr/bin/bwrap ] || { echo "setup: bwrap is not the distribution's /usr/bin/bwrap" >&2; exit 2; }
+runuser -u wrrig -- bwrap --ro-bind / / --unshare-net --dev /dev --proc /proc true \
+  || { echo "setup: wrrig cannot run bwrap: Codex's sandbox would fail every command" >&2; exit 2; }
 
 step "name lookups only through packets the rule sees (the resolver $RESOLVER)"
 # systemd-resolved answers over Unix sockets and the system bus, which no packet rule stops: it
