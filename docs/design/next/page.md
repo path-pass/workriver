@@ -911,9 +911,12 @@ conversation stays the one that was open.
   while more remained, else `upto`): a page dropped is read again on the way back from the
   position its neighbour gave, never one worked out, and a list whose page at the newest
   was dropped no longer reaches the newest. The scrollbar stands for the pages kept, not
-  for the whole conversation. The focus and the ends of a selection keep their
-  pages, and those between them and the view, so they are never taken out of the DOM; while
-  they keep more than the zone's pages, no page is read either way. What
+  for the whole conversation. **A selection holds its pages** (decided by the user): the
+  pages of its ends, and those between them and the zone, are kept until it is collapsed, so
+  a selection is never taken out of the DOM; the reads never stop, so the rows held grow only
+  while the reader holds a selection and moves away from it. The focus holds nothing: a
+  focused control whose page is dropped loses the focus (what its row's reader opened is
+  kept apart, below). What
   a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
   for as long as the conversation is shown, so a row read again is drawn as it was left:
   "show all" and the text it read, a card's whole request shown, a question's answers given,

@@ -913,7 +913,7 @@ test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_sta
   expect(await askedAtRest(page)).toEqual([])
 })
 
-test('a_selection_holds_its_page_and_stops_the_reads', async ({ page, d }) => {
+test('a_selection_holds_its_pages_until_it_is_collapsed_and_the_reads_go_on', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
@@ -931,26 +931,38 @@ test('a_selection_holds_its_page_and_stops_the_reads', async ({ page, d }) => {
     return document.getSelection()!.toString()
   })
   expect(text.length).toBeGreaterThan(0)
-  const older: string[] = []
-  page.on('request', r => r.url().includes('/api/chat?') && r.url().includes('before=') && older.push(r.url()))
-  // Up as far as the list goes: it keeps the selected row's page, so after the pages the view
-  // and that page hold it reads no more.
-  const scroller = list(page).locator('[data-scroller]')
-  await scroller.hover()
-  for (let k = 0; k < 40; k++) await page.mouse.wheel(0, -2000)
+  // Up as far as the list goes: the pages are read on the way, and the selected row's page and
+  // those between it and the view are kept.
+  const all = await whole(d, `intent:${i1.id}`)
+  expect(all.length, 'more pages than the zone holds').toBeGreaterThan(200)
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
   await settled(page)
-  const reads = older.length
-  for (let k = 0; k < 10; k++) await page.mouse.wheel(0, -2000)
-  await settled(page)
-  expect(older.length, 'no page read while the selection holds one').toBe(reads)
   await expect(page.locator(`[data-message="${newest}"]`)).toBeAttached()
   expect(await page.evaluate(() => document.getSelection()!.toString())).toBe(text)
-  // The selection let go: the reads go on, and the far page goes.
+  // The selection collapsed: the far page goes at the next move.
   await page.evaluate(() => document.getSelection()!.removeAllRanges())
   await page.mouse.wheel(0, 300)
-  await page.mouse.wheel(0, -2000)
-  await expect.poll(() => older.length).toBeGreaterThan(reads)
   await expect(page.locator(`[data-message="${newest}"]`)).not.toBeAttached()
+})
+
+test('a_control_focused_in_a_row_stops_no_read', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // A control in a row near the bottom has the focus (as a clicked button keeps it in Chromium;
+  // focused here without acting on it) and the reader goes up: the focus holds no page, and the
+  // reads go on past the pages around the view.
+  const control = list(page).locator('[data-message] button:visible').last()
+  await control.focus()
+  expect(await control.evaluate(c => document.activeElement === c && c.closest('[data-message]') !== null)).toBe(true)
+  const all = await whole(d, `intent:${i1.id}`)
+  expect(all.length, 'more pages than the zone holds').toBeGreaterThan(200)
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
+  await settled(page)
 })
 
 test.describe('a long message', () => {

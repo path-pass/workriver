@@ -293,20 +293,6 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     expect(c.last().held!.end).toBe(true)
   })
 
-  it('while paused no page is read either way', async () => {
-    const s = service()
-    const c = reads(s, 'm')
-    void c.r.read(ALWAYS)
-    await s.answer(page(['m'], { older: 'o1', newer: 'n1', upto: 'n1' }))
-    c.r.pause(true)
-    void c.r.older('m')
-    void c.r.onward('m')
-    expect(s.asked).toHaveLength(1)
-    c.r.pause(false)
-    void c.r.older('m')
-    expect(s.asked.at(-1)).toEqual({ before: 'o1' })
-  })
-
   it('an ask made of a list drawn before the last page came reads nothing', async () => {
     const s = service()
     const c = reads(s)

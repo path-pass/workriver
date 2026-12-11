@@ -16,10 +16,10 @@
 // - **Up**: one page back from `older`, when the list draws a row near its top.
 // - **On**: one page forward, when a list that does not reach the newest draws a row near its
 //   bottom.
-// - **Kept**: the list says which of its pages it keeps (`keep`: those the view meets and one
-//   each side); the others are dropped, and read again on the way back to them from the
-//   position their neighbour gave (list.ts). While it keeps more than that for the focus or a
-//   selection (`pause`), no page is read either way.
+// - **Kept**: the list says which of its pages it keeps (`keep`: those of the rows near the
+//   view, window.ts, and those a selection holds); the others are dropped, and read again on
+//   the way back to them from the position their neighbour gave (list.ts). Nothing stops the
+//   reads.
 //
 // Every forward read starts at the position the service gave for going that way (`newer`
 // while more remains, else `upto`: list.ts `forward`), never at another field taken to be
@@ -64,8 +64,6 @@ class Gen {
   on = false
   /** A notice came while the list did not reach the newest: read once it does. */
   heard = false
-  /** No page is read either way (`pause`). */
-  paused = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
   constructor(readonly n: number) {}
@@ -141,17 +139,12 @@ export class Reads {
     if (k !== h) this.set(g, k)
   }
 
-  /** No page is read either way while `on`. */
-  pause(on: boolean): void {
-    if (this.gen !== null) this.gen.paused = on
-  }
-
   /** One page back from the top of the list that starts at `first`, when there is one and none is on its way. */
   async older(first: string): Promise<void> {
     const g = this.gen
     const h = g?.held
     const from = h === undefined ? undefined : older(h)
-    if (g == null || from === undefined || g.up || g.paused || h!.items[0]?.id !== first) return
+    if (g == null || from === undefined || g.up || h!.items[0]?.id !== first) return
     g.up = true
     await this.ask(
       g,
@@ -166,7 +159,7 @@ export class Reads {
   async onward(last: string): Promise<void> {
     const g = this.gen
     const h = g?.held
-    if (g == null || h === undefined || h.end || g.on || g.paused || h.items[h.items.length - 1]?.id !== last) return
+    if (g == null || h === undefined || h.end || g.on || h.items[h.items.length - 1]?.id !== last) return
     g.on = true
     const from = forward(h)
     await this.ask(
