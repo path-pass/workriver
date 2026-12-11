@@ -209,13 +209,13 @@ function Where({ a }: { a: Approval }) {
   if (a.cwd === null) return null
   return (
     <p className="text-xs text-ink-2" data-cwd="">
-      {t('ask.cwd')} <span className="font-mono text-ink">{visible(a.cwd)}</span>
+      {t('ask.cwd')} <span className="font-mono wrap-anywhere text-ink">{visible(a.cwd)}</span>
     </p>
   )
 }
 
 function Code({ text }: { text: string }) {
-  return <pre className="overflow-x-auto rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap">{visible(text)}</pre>
+  return <pre className="rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{visible(text)}</pre>
 }
 
 /** A file request's change: its item's tool row (R11, R13), never guessed; none yet until it is recorded. */
