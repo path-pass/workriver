@@ -195,10 +195,8 @@ async function jumpTo(page: Page, at: string, m: { id: string }) {
   await expect(page.locator('[data-at]')).toHaveCount(1)
 }
 
-test('a_jump_lands_on_the_newest_message', async ({ page, d, browserName }) => {
-  // In WebKit the newest, a card taller than the virtual list's estimate, is left short of the
-  // view: it waits for the list drawn with real rows.
-  test.fixme(browserName === 'webkit', 'waits for the list drawn with real rows')
+test('a_jump_lands_on_the_newest_message', async ({ page, d }) => {
+  // The newest is a card taller than the rows around it: drawn at its real size, in view.
   const { messages, at } = await longChannel(d)
   await signedIn(page, d)
   await jumpTo(page, at, messages[messages.length - 1]!)
@@ -855,13 +853,12 @@ test('a_selection_holds_its_page_and_stops_the_reads', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
-  const messages = await whole(d, `intent:${i1.id}`)
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  // The reader selects the text of the newest message.
-  const newest = messages[messages.length - 1]!.id
+  // The reader selects the text of the newest message that has one (a card has none).
+  const newest = (await list(page).locator('[data-message]:has([data-text])').last().getAttribute('data-message'))!
   const text = await page.locator(`[data-message="${newest}"] [data-text]`).evaluate(t => {
     const r = document.createRange()
     r.selectNodeContents(t)

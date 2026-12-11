@@ -4,7 +4,6 @@
 // gate answer has a receipt, not a delivery). A gate whose predecessor was dropped says so and
 // is still answerable. The write names the gate the card shows; what it wrote comes back with
 // the conversation's next read (the `work` and `inputs` notices).
-import { useState } from 'react'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
@@ -16,6 +15,7 @@ import { RefusalLine } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { Field } from '../../projects/forms'
 import { MessageText } from '../Message'
+import { useOpened } from '../opened'
 import { useChatText } from '../text'
 import type { Carded } from './Card'
 import { useTaskName } from './Records'
@@ -29,6 +29,8 @@ export function Gate({ m, task: drawn }: { m: Carded; task: GateTask }) {
   const task = w.shown
   const name = useTaskName(task)
   const waiting = task.state === 'waiting'
+  // "fail" opened and its text, kept by the message's id outside the row (opened.ts).
+  const draft = useOpened<VerdictDraft>(m.id, 'verdict', NO_VERDICT)
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2">
@@ -49,7 +51,7 @@ export function Gate({ m, task: drawn }: { m: Carded; task: GateTask }) {
           ))}
         </ol>
       )}
-      {waiting && <Verdicts task={task.id} off={w.wrote} took={w.took} />}
+      {waiting && <Verdicts task={task.id} off={w.wrote} took={w.took} draft={draft} />}
     </>
   )
 }
@@ -69,15 +71,25 @@ function Answer({ a }: { a: GateAnswer }) {
   )
 }
 
+/** Whether "fail" is opened, and the text written for it. */
+export interface VerdictDraft {
+  failing: boolean
+  why: string
+}
+
+export const NO_VERDICT: VerdictDraft = { failing: false, why: '' }
+
 /**
  * "pass", and "fail" with what happened (inputs.md 2.2: fail needs its text). The card's and its
- * row's in "needs you". Off while `off` (a write came back, written.ts); `took` is told what came back.
+ * row's in "needs you", each keeping its `draft` where its rows are kept. Off while `off` (a
+ * write came back, written.ts); `took` is told what came back.
  */
-export function Verdicts({ task, off, took }: { task: string; off: boolean; took: (after: GateTask | null) => void }) {
+export function Verdicts({ task, off, took, draft }: { task: string; off: boolean; took: (after: GateTask | null) => void; draft: [VerdictDraft, (d: VerdictDraft) => void] }) {
   const { t } = useChatText()
   const act = useAct()
-  const [failing, setFailing] = useState(false)
-  const [why, setWhy] = useState('')
+  const [{ failing, why }, setDraft] = draft
+  const setFailing = (on: boolean) => setDraft({ failing: on, why })
+  const setWhy = (text: string) => setDraft({ failing, why: text })
   const busy = act.busy || off
   const send = (v: calls.Verdict) =>
     void act.run(() => calls.answerGate(task, v)).then(r => {

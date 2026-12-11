@@ -3,22 +3,26 @@
 // "another answer" where the form allows one. "Send" once every question is answered; each
 // question's answer goes under its id (the harness's, or its position for Claude) as the texts
 // chosen, the typed one last.
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import type { Form, Question } from '../../api/types'
+import { useOpened } from '../opened'
 import { useChatText } from '../text'
+
+const NONE: ReadonlyMap<string, Given> = new Map()
 
 interface Given {
   picked: string[]
   typed: string
 }
 
-export function QuestionForm({ form, busy, send }: { form: Form; busy: boolean; send: (answer: Record<string, string[]>) => void }) {
+export function QuestionForm({ id, form, busy, send }: { id: string; form: Form; busy: boolean; send: (answer: Record<string, string[]>) => void }) {
   const { t } = useChatText()
   // By the question's id, a Map: an id is the harness's text, and one named as an object's own
-  // property (`constructor`) is a question as any other.
-  const [given, setGiven] = useState<ReadonlyMap<string, Given>>(new Map())
+  // property (`constructor`) is a question as any other. Kept by the message's id (`id`)
+  // outside the row (opened.ts).
+  const [given, setGiven] = useOpened<ReadonlyMap<string, Given>>(id, 'answers', NONE)
   const of = (q: Question): Given => given.get(q.id) ?? { picked: [], typed: '' }
   const answer = (q: Question) => {
     const g = of(q)

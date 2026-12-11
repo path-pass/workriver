@@ -97,6 +97,16 @@ it('"fail" needs what happened, and sends it with the gate the card shows', asyn
   expect(svc.asked).toEqual([[waiting.record!.task!.id, { result: 'fail', text: 'the page is blank' }]])
 })
 
+it('"fail" opened and its text stay when the row is dropped and drawn again (opened.ts)', async () => {
+  await draw(waiting)
+  await press('fail…')
+  type('the page is blank')
+  await act(async () => root.render(<></>))
+  await draw(waiting)
+  expect(card().querySelector('textarea')!.value).toBe('the page is blank')
+  expect(button('send fail')!.disabled).toBe(false)
+})
+
 it('a refusal is shown in place, and the gate can be answered again', async () => {
   svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'inputs.fail_without_text', params: {}, message: 'a fail needs its text' }))
   await draw(waiting)

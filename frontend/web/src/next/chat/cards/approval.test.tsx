@@ -318,6 +318,23 @@ describe('an approval (8.3)', () => {
     expect(svc.requests).toEqual([approvalOf(m).id])
   })
 
+  it('the whole request shown and a question\'s answer given stay when the row is dropped and drawn again (opened.ts)', async () => {
+    const m = cardOf('permissions')
+    await draw(m)
+    await press('show the whole request')
+    await vi.waitFor(() => expect(text()).toContain('item/permissions/requestApproval'))
+    await act(async () => root.render(<></>))
+    await draw(m)
+    await vi.waitFor(() => expect(text()).toContain('item/permissions/requestApproval'))
+    const q = cardOf('question')
+    await draw(q)
+    await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
+    await act(async () => root.render(<></>))
+    await draw(q)
+    expect(card().querySelector<HTMLInputElement>('input[type="radio"]')!.checked).toBe(true)
+    expect(button('send')!.disabled).toBe(false)
+  })
+
   it('while an answer waits its controls are hidden and the answer is listed with its state line', async () => {
     const m = cardOf('file')
     const a = f.asks.file.answered.approval

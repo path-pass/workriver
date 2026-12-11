@@ -907,8 +907,10 @@ conversation stays the one that was open.
   was dropped no longer reaches the newest. The focus and the ends of a selection keep their
   pages, and those between them and the view, so they are never taken out of the DOM; while
   they keep more than the view's pages and one each side, no page is read either way. What
-  a row's reader opened ("show all" and the text it read) is kept by message id outside the
-  rows, for as long as the conversation is shown, so a row read again is drawn as it was.
+  a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
+  for as long as the conversation is shown, so a row read again is drawn as it was left:
+  "show all" and the text it read, a card's whole request shown, a question's answers given,
+  a gate's "fail" opened and its text. The same parts in "needs you" keep their own.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
   or kept as above), and then **the rows it draws again by id, in one request**
   (`GET /api/messages?ids=`): a delivery's word, a place in the line, a root's count of

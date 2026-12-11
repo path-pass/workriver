@@ -5,7 +5,7 @@
 // waits or is in progress the controls are hidden. The write names the request the card shows.
 // An option that accepts waits until the card shows what accepting does, whole (shownWhole);
 // one that refuses or cancels never waits.
-import { useRef, useState, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
@@ -19,6 +19,7 @@ import { useLive, type LiveRead } from '../../api/useLive'
 import { FailedRead, isNotHere, Placeholder, RefusalLine } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { SaidLine } from '../StateLine'
+import { useOpened } from '../opened'
 import { useChatText } from '../text'
 import type { Carded } from './Card'
 import { AgentName } from './Records'
@@ -117,7 +118,8 @@ function shownWhole(a: Approval, read: LiveRead<RequestWhole>): boolean {
 
 function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) {
   const { t, when } = useChatText()
-  const [open, setOpen] = useState(false)
+  // The whole request shown, kept by the message's id outside the row (opened.ts).
+  const [open, setOpen] = useOpened(m.id, 'request', false)
   const kind: ApprovalKind = a.kind
   // R11 is read once for the card: a file's change, an amendment's payload, and the whole
   // request when asked for (14.3: never polled). Read again on an output notice only while a
@@ -150,7 +152,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
       </button>
       {open && <Whole read={request} />}
       {a.answers.length > 0 && <Answers m={m} a={a} />}
-      {!answering && <Controls a={a} w={w} whole={whole} />}
+      {!answering && <Controls id={m.id} a={a} w={w} whole={whole} />}
       {!answering && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
       {!answering && terms && <Terms a={a} read={request} />}
     </>
@@ -295,7 +297,7 @@ function Answers({ m, a }: { m: Carded; a: Approval }) {
  * before; one the page does not understand (KNOWN) never is; one that refuses or cancels is
  * always there.
  */
-function Controls({ a, w, whole }: { a: Approval; w: Written<Approval>; whole: boolean }) {
+function Controls({ id, a, w, whole }: { id: string; a: Approval; w: Written<Approval>; whole: boolean }) {
   const act = useAct()
   const words = useOptionWords()
   const off = act.busy || w.wrote
@@ -304,7 +306,7 @@ function Controls({ a, w, whole }: { a: Approval; w: Written<Approval>; whole: b
       if (r !== null) w.took(notRead(r.value) ? null : r.value.approval)
     })
   let controls: ReactNode
-  if (a.form) controls = <QuestionForm form={a.form as Form} busy={off} send={answer => send({ answer })} />
+  if (a.form) controls = <QuestionForm id={id} form={a.form as Form} busy={off} send={answer => send({ answer })} />
   else
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
