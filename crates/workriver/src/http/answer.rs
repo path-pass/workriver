@@ -213,7 +213,8 @@ async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap) -> Result<(usiz
 /// What goes out is never cross-origin and sets no cookie: no `Access-Control-*` header is
 /// ever written, and any `Set-Cookie` a layer might add is taken off; and every refusal of an
 /// API route, the framework's own included (a method, a path or a query it cannot take), has
-/// the one shape.
+/// the one shape. Every API answer carries [`API_POLICY`], beside any policy of its own (an
+/// attachment's `sandbox`), so that one that is ever a document loads and frames nothing.
 pub async fn guard(State(e): State<Arc<Entry>>, request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|v| v.to_str().ok()).or_else(|| request.uri().authority().map(|a| a.as_str()));
     if !host.is_some_and(loopback) {
@@ -252,8 +253,15 @@ pub async fn guard(State(e): State<Arc<Entry>>, request: Request, next: Next) ->
     if api && !h.contains_key(header::CACHE_CONTROL) {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
+    if api {
+        h.append(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(API_POLICY));
+    }
     response
 }
+
+/// The content policy of every API answer: nothing loads in it, nothing frames it. A second
+/// policy beside one of the answer's own is enforced with it (each must allow).
+const API_POLICY: &str = "default-src 'none'; frame-ancestors 'none'";
 
 /// Whether reading a body failed on its size.
 fn is_limit(e: &axum::Error) -> bool {
