@@ -185,9 +185,10 @@ fn a_request_shows_its_reviews_findings_and_models_and_is_never_refused_for_them
     let id = w.merges().request(&t.tl, &line, "feat/x", "c1").unwrap();
     let v = shows(shown(&w, &w.mc, &id));
     assert!(v.reviews.is_empty());
-    let ran = w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, &id)).unwrap();
+    let ran = &v.implementations;
     assert_eq!(ran.len(), 1);
-    assert_eq!((ran[0].asked.clone(), ran[0].ran_model.clone()), (Some(model("codex", Some("gpt-5"))), None));
+    assert_eq!((ran[0].task.clone(), ran[0].asked.clone(), ran[0].ran_model.clone()), (implement.clone(), Some(model("codex", Some("gpt-5"))), None));
+    assert_eq!(ran[0].no, w.n.b.read(|v| Ok::<_, Error>(workriver::work::show_task(w.n.b, v, w.n.others, &w.user, &implement))).unwrap().unwrap().task.no);
     // A review on the implementer's model, of this commit, with a finding; a review of
     // another line with the same commit is not counted.
     w.n.set_runs_model(&reviewer.id, Some("gpt-5-real"));
@@ -275,9 +276,10 @@ fn a_requests_summary_is_read_for_its_commit_alone() {
         let want = usize::from(v.request.head_sha == "c7" || v.request.head_sha == "c3");
         assert_eq!(s.reviews.len(), want, "{}", v.request.head_sha);
     }
-    // What the line's implementations ran is read whole.
-    let id = &requests[0].request.id;
-    assert_eq!(w.n.b.read(|v| merges::implementations(w.n.b, v, &w.mc, id)).unwrap().len(), 3);
+    // What the line's implementations ran is read whole, on every request of the line.
+    for v in &requests {
+        assert_eq!(shows(v.clone()).implementations.len(), 3);
+    }
 }
 
 /// page.md 21.2, the table's merges row (and 21.7's `merges_are_by_rank_then_request` through
@@ -301,6 +303,31 @@ fn a_projects_requests_are_by_rank_then_request() {
     // R9: the project's manager and the user; a teamlead is refused.
     not_allowed(w.n.b.read(|v| merges::of_project(w.n.b, v, &high.tl, &w.project)));
     assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.user, &w.project)).is_ok());
+}
+
+/// A project's list reads each kind of record once for the whole list (page.md 6.1, the
+/// manager's answer of P7's plan: the implementations by one named read over the list's
+/// lines): as many statements for requests on five lines as on one.
+#[test]
+fn a_projects_list_reads_its_lines_together_however_many() {
+    let w = World::new();
+    let measure = |w: &World| w.n.b.read(|v| Ok::<_, Error>(statements(v, || drop(merges::of_project(w.n.b, v, &w.mc, &w.project).unwrap())))).unwrap();
+    let one = |w: &World, name: &str| {
+        let t = w.team(name);
+        let line = w.line(&t, Some(&w.remote));
+        let (worker, wc) = w.worker(&t, &model("codex", None));
+        w.delivered(&t, Kind::Implement, Some(&line), &worker.id, &wc, None);
+        let _ = w.work().close_line(&t.tl, &line, "h").unwrap();
+        w.merges().request(&t.tl, &line, name, &format!("{name}1")).unwrap();
+    };
+    one(&w, "first");
+    let alone = measure(&w);
+    for name in ["second", "third", "fourth", "fifth"] {
+        one(&w, name);
+    }
+    assert_eq!(measure(&w), alone);
+    let read = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();
+    assert!(read.iter().all(|v| v.shows.implementations.len() == 1), "each request shows its own line's implementation");
 }
 
 /// The table's merges row at equal ranks: by the request's id, whichever intent it is of.

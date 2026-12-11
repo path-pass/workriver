@@ -252,14 +252,39 @@ export interface OutputPage {
   file_changed?: boolean
 }
 
+/** How a merge was made. */
+export type MergeHow = 'fast_forward' | 'merge_commit' | 'other'
+
+/** What one task of a line was started with, and what its harness reported it ran (none: not reported). */
+export interface Ran {
+  task: string
+  /** Its number in its intent: drawn as `i14#5`. */
+  no: number
+  asked: Model | null
+  ran_model: string | null
+}
+
+/** What a request shows beside its state (README 5.6). */
+export interface Shows {
+  /** Its line's implementation tasks, by number. */
+  implementations: Ran[]
+  /** The delivered reviews of its line whose reviewed commit is the request's; empty: "no review of this commit". */
+  reviews: Ran[]
+  findings: { open: number; accepted: number; rejected: number; deferred: number; unhandled: number }
+}
+
 /** A merge request of a line as the page reads it (R9): never its queue or its turn. */
 export interface MergeRequest {
   id: string
   line: string
+  intent: string
+  repository: string
   branch: string
   head_sha: string
+  machine: string
   state: 'requested' | 'withdrawn'
-  result: { outcome: { merged: { sha: string } } | { failed: { note: string | null } } } | null
+  result: { machine: string; repository: string; request_sha: string; outcome: { merged: { sha: string; how: MergeHow } } | { failed: { note: string | null } } } | null
+  shows: Shows
 }
 
 /** `GET /api/intents/{id}`: the intent, and its team, lines and merge requests as additions. */

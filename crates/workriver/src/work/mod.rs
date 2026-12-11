@@ -1837,8 +1837,9 @@ pub fn finding_counts<B: WorkStore>(b: &B, view: &B::View<'_>, lines: &[LineId])
     b.finding_counts(O, view, lines)
 }
 
-/// A line's implementation tasks by number, then id, for a module that authorizes its own
-/// row.
-pub fn implementations<B: WorkStore>(b: &B, view: &B::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
-    b.implementations(O, view, line)
+/// The implementation tasks of each of `lines`, by line, then number, then id: what a merge
+/// request of a line shows of its implementation, read for the list's lines alone, for a
+/// module that authorizes its own row.
+pub fn implementations_of<B: WorkStore>(b: &B, view: &B::View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault> {
+    b.implementations_of(O, view, lines)
 }

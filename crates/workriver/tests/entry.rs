@@ -1080,9 +1080,20 @@ fn merges_are_by_rank_then_request() {
             assert!(item.get(absent).is_none(), "{absent} in {item}");
         }
     }
-    // R9: the manager reads it; a worker of an intent is refused.
-    assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), &fx.manager).status, 200);
-    assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), &fx.worker).status, 403);
+    // What a request shows (page.md 6.1): its line's implementation tasks and its reviews, each
+    // with its number, what it was started with and what it ran.
+    let first = &got[0]["shows"];
+    let ran = first["implementations"].as_array().unwrap();
+    assert_eq!(ran.iter().map(|r| r["task"].as_str().unwrap()).collect::<Vec<_>>(), vec![fx.implement.as_str()]);
+    assert_eq!(keys(&ran[0]), BTreeSet::from(["asked", "no", "ran_model", "task"].map(String::from)));
+    assert!(ran[0]["no"].is_i64());
+    // Rule 1: the response is R9's base alone, read whole by whoever reads R9 (the user and the
+    // project's manager alike); a worker of that intent, a worker of another and a blind
+    // reviewer are refused.
+    assert_eq!(whole(&s, &format!("/api/projects/{p}/merges"), &fx.manager), got);
+    for (who, token) in [("worker", &fx.worker), ("other intent's worker", &fx.other_worker), ("blind reviewer", &fx.blind)] {
+        assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), token).status, 403, "{who}");
+    }
 }
 
 // --- the shell ---

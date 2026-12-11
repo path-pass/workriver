@@ -10,9 +10,11 @@ export const VIEWS = {
   'intent.code': 'P4',
   // Built: the agents and their output (agents/View.tsx).
   'intent.agents': 'P5',
+  // Built: the merges (projects/Merges.tsx).
   'project.merges': 'P7',
   // Built: the to-dos (projects/Todos.tsx).
   'project.todos': 'P7',
+  // Built: the manager (projects/Manager.tsx).
   'project.manager': 'P7',
   machines: 'P7',
   // Built: the channel's list (P2a), its messages, threads and box (P2b).

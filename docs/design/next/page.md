@@ -779,7 +779,12 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
   commit" when none), the
   line's findings by state, what the implementation and each review were started with and
   ran, and its result: "merged <commit> (fast-forward / merge commit / other)", "failed:
-  <note>", "withdrawn". The user has no merge action.
+  <note>", "withdrawn". The user has no merge action. The implementation and each review
+  are named as tasks are (`i14#5`) and open the intent with that task; the list's answer
+  carries the line's implementation tasks and each task's number, read by one named read
+  over the set of the list's lines (the manager's answer for P7). Drawn whole as plain DOM,
+  and so are the to-dos: measured on the `year` data before anything is added (the
+  manager's answer for P7).
 - **To-dos: the project's roadmap** (decision 129; the user: «原来的backlog没啥用。 合并成待办吧。
   左侧是已经开始了的（包含准备委派） 待办就是原来的roadmap»). What has not started, in order. No
   backlog beside it, no tags (decision 130), no kind (decision 131).
@@ -825,9 +830,12 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
     manager's answer for P7).
 - **Manager**: the manager's line (section 5.3's table) and its output, as for an agent of
   an intent. After a failed launch it stays stopped with the reason until the user starts
-  it (decision 76).
+  it (decision 76). The manager is the project's live manager; when it is not live, the
+  project's closed manager, read from the project's closed agents, with "start again" (W6)
+  on its line; with no manager at all, "no manager" and W6 (the manager's answer for P7).
 - A project with no intent: "no intents started yet: start one from the to-dos, or tell
-  the manager what you want in the conversation".
+  the manager what you want in the conversation". It shows while the project has no intent
+  under way and none ended, whatever the to-dos hold (the manager's answer for P7).
 
 ### 6.2 The machines (the correction to decision 101)
 

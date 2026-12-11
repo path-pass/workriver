@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Size, Source, Sweep, Task, TaskDetail, Todo, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, MergeRequest, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Size, Source, Sweep, Task, TaskDetail, Todo, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -71,6 +71,9 @@ export const lineDiff = (line: string, way: { commit?: string; after?: string } 
 export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<LineWhole>(withQuery(`/api/lines/${enc(line)}/whole`, way))
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
+
+/** A project's merge requests, whole, by its intents' rank then the request's id (R9). */
+export const merges = (project: string) => http().get<{ items: MergeRequest[] }>(`/api/projects/${enc(project)}/merges`).then(r => r.items)
 
 /** A project's open to-dos in rank order, and how many are archived (R21). */
 export const todos = (project: string) => http().get<{ items: Todo[]; archived: number }>(`/api/projects/${enc(project)}/todos`)
