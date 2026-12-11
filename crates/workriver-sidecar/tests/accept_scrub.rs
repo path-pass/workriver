@@ -1,0 +1,101 @@
+//! The acceptance rig's scrub, against planted secrets (docs/design/next/accept.md, the
+//! evidence): what it masks, what its scan still finds, an archive's files and names, and the
+//! lines the rig prints (what SSM keeps of a run). Made-up values only.
+
+// Only part of each module is used here.
+#[allow(dead_code)]
+#[path = "accept/evidence.rs"]
+mod evidence;
+#[allow(dead_code)]
+#[path = "accept/shim.rs"]
+mod shim;
+
+use std::path::Path;
+
+use evidence::{Evidence, Scrub};
+
+/// The rig's `broken` ends the process; here it panics, so a test can expect it.
+pub fn broken(why: impl std::fmt::Display) -> ! {
+    panic!("broken: {why}")
+}
+
+const KEY: &str = "planted-secret-value-0001";
+
+fn scrub(run: &Path) -> Scrub {
+    Scrub::new(run, &[KEY.to_owned()])
+}
+
+#[test]
+fn every_planted_shape_is_masked_and_the_scan_finds_none_after() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = tmp.path().join("acc-x");
+    let s = scrub(&run);
+    let planted = [
+        // Two account ids side by side, one delimiter between: each is a whole run.
+        "111122223333:444455556666",
+        "111122223333-444455556666",
+        "account 111122223333,444455556666.",
+        "i-0123456789abcdef0 and i-01234567",
+        "vol-0123456789abcdef0 eni-0123456789abcdef0 sg-0123456789abcdef0",
+        "Authorization: Bearer abcdefghijklmnop0123",
+        "sk-ant-api03-plantedplanted",
+        "ABSKplantedplantedplanted0123",
+        "AKIAABCDEFGHIJKLMNOP",
+        "arn:aws:iam::111122223333:role/x",
+        "ip-10-1-2-3.ec2.internal",
+        KEY,
+        &format!("{}/data", run.display()),
+    ];
+    for p in planted {
+        let clean = s.apply(p);
+        assert_eq!(s.left(&clean), None, "{p:?} left something in {clean:?}");
+        assert_ne!(clean, p, "{p:?} was not changed");
+        assert!(!clean.contains("111122223333") && !clean.contains("444455556666"), "{clean}");
+        assert!(!clean.contains(KEY), "{clean}");
+    }
+    // What is no account id stays: 13 digits (a time in ms), 11 digits.
+    assert_eq!(s.apply("1796964930848 17969649308"), "1796964930848 17969649308");
+}
+
+#[test]
+fn the_scan_finds_what_was_not_scrubbed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = scrub(&tmp.path().join("acc-x"));
+    for raw in ["x 111122223333 y", "id:i-0123456789abcdef0", KEY, "Bearer abcdefghijklmnop0123"] {
+        assert!(s.left(raw).is_some(), "{raw:?} was not found");
+    }
+}
+
+#[test]
+fn an_archive_is_refused_for_a_planted_file_or_name_and_made_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("out");
+    // A file written past the scrub (as if something else wrote it) holds a planted id.
+    let ev = Evidence::new(tmp.path().join("ev1"), scrub(&tmp.path().join("acc-x")));
+    std::fs::write(ev.dir.join("raw.txt"), "account 111122223333").unwrap();
+    let r = std::panic::catch_unwind(|| ev.pack(&out, "accept-codex-dry-a"));
+    assert!(r.is_err(), "a planted file was packed");
+    // A file whose name holds one.
+    let ev = Evidence::new(tmp.path().join("ev2"), scrub(&tmp.path().join("acc-x")));
+    ev.write("i-0123456789abcdef0.json", "{}");
+    assert!(std::panic::catch_unwind(|| ev.pack(&out, "accept-codex-dry-b")).is_err(), "a planted name was packed");
+    // A clean folder is packed once; the same name a second time is refused.
+    let ev = Evidence::new(tmp.path().join("ev3"), scrub(&tmp.path().join("acc-x")));
+    ev.write("cases/tool.json", "account 111122223333 key planted-secret-value-0001");
+    let tar = ev.pack(&out, "accept-codex-dry-c");
+    assert!(tar.is_file());
+    let text = std::fs::read_to_string(ev.dir.join("cases/tool.json")).unwrap();
+    assert!(text.contains("<twelve-digits>") && text.contains("<secret>"), "{text}");
+    assert!(std::panic::catch_unwind(|| ev.pack(&out, "accept-codex-dry-c")).is_err(), "an archive was written over");
+    // The archive's name itself is scanned.
+    assert!(std::panic::catch_unwind(|| ev.pack(&out, "accept-111122223333")).is_err());
+}
+
+#[test]
+fn what_the_rig_prints_is_scrubbed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = tmp.path().join("acc-x");
+    evidence::set(&scrub(&run));
+    let line = evidence::scrubbed(&format!("accept: BROKEN: {} 111122223333 i-0123456789abcdef0 {KEY}", run.display()));
+    assert!(!line.contains("111122223333") && !line.contains("i-0123") && !line.contains(KEY) && !line.contains(&run.display().to_string()), "{line}");
+}

@@ -29,7 +29,7 @@ pub fn end_on_broken() {
     }
     let left: Vec<PathBuf> = locks(&data).into_iter().filter(|l| held(l)).collect();
     if !left.is_empty() {
-        eprintln!("accept: still held after the broken run's end: {left:?}");
+        eprintln!("{}", crate::evidence::scrubbed(&format!("accept: still held after the broken run's end: {left:?}")));
     }
 }
 
@@ -42,12 +42,26 @@ pub struct Daemon {
 
 /// A port the system gives now, never 47820.
 pub fn free_port() -> u16 {
-    loop {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        if port != 47820 {
+    // On the machine the rule lets the rig's user reach a range of loopback ports alone
+    // (`ACCEPT_PORTS`, `LOW-HIGH`, set by its run script); elsewhere any port.
+    let range = match std::env::var("ACCEPT_PORTS") {
+        Ok(r) => {
+            let (lo, hi) = r.split_once('-').and_then(|(a, b)| Some((a.parse::<u16>().ok()?, b.parse::<u16>().ok()?))).unwrap_or_else(|| crate::broken(format!("ACCEPT_PORTS {r:?}: give it as LOW-HIGH")));
+            lo..=hi
+        }
+        Err(_) => loop {
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            if port != 47820 {
+                return port;
+            }
+        },
+    };
+    for port in range {
+        if port != 47820 && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
     }
+    crate::broken("no free port in ACCEPT_PORTS")
 }
 
 /// The daemon's command. On macOS, with no Codex given, under the rule (`claude/home.rs`):

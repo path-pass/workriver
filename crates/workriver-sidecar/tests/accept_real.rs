@@ -68,7 +68,7 @@ use serde_json::{Value, json};
 
 /// The rig cannot go on: exit 2, nothing judged after it.
 pub fn broken(why: impl std::fmt::Display) -> ! {
-    eprintln!("accept: BROKEN: {why}");
+    eprintln!("{}", evidence::scrubbed(&format!("accept: BROKEN: {why}")));
     daemon::end_on_broken();
     std::process::exit(2)
 }
@@ -151,12 +151,24 @@ fn main() {
         Ok(list) => list.split(',').map(|id| cases::by_id(harness, id.trim()).unwrap_or_else(|| broken(format!("no case {id} for {}", harness.name())))).collect(),
         Err(_) => cases::first_batch(harness),
     };
+    for (i, c) in chosen.iter().enumerate() {
+        if chosen[..i].iter().any(|d| d.id == c.id) {
+            broken(format!("case {} is named twice: each case runs once a run", c.id));
+        }
+    }
     // The rule first, before anything runs a binary: seen on Linux, sandbox-exec on macOS.
     if cfg!(target_os = "linux") && !claude::home::machine_rule() {
         broken("this Linux machine does not hold the rule (CLAUDE_MACHINE_RULE=1, set by the run script after it set the rule up)");
     }
 
     let run = run_dir();
+    // The run's own name, in its archive's: given by the machine's run script (which made it),
+    // else the run directory's own unique part. Never two archives of one name.
+    let run_id = match std::env::var("ACCEPT_RUN_ID") {
+        Ok(id) if !id.is_empty() && id.len() <= 40 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') => id,
+        Ok(id) => broken(format!("ACCEPT_RUN_ID {id:?}: lower-case letters, digits and '-', at most 40")),
+        Err(_) => run.file_name().unwrap().to_string_lossy().trim_start_matches("acc-").to_ascii_lowercase(),
+    };
     let d = |n: &str| {
         let p = run.join(n);
         std::fs::create_dir_all(&p).unwrap();
@@ -225,11 +237,14 @@ fn main() {
         Some(match harness {
             Harness::Codex => {
                 let q = codex::stream::Queue::new();
-                let stream = codex::stream::Stream::start(rec.clone(), q.script());
+                let stream = codex::stream::Stream::start_on(rec.clone(), q.script(), daemon::free_port());
                 // As `codex/home.rs` writes it, the question feature on; credentials in the
-                // run's files, never the keychain (it runs outside the rule on macOS).
+                // run's files, never the keychain (it runs outside the rule on macOS). No retry
+                // setting: the live provider (Codex's built-in `amazon-bedrock`) takes none, so
+                // dry runs Codex's defaults as live does (case `rate_limit` counts what a
+                // limit costs).
                 let config = format!(
-                    "model = \"gpt-6.2-sol\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\nrequest_max_retries = 0\nstream_max_retries = 0\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
+                    "model = \"gpt-6.2-sol\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
                     stream.base_url()
                 );
                 std::fs::write(codex_home.join("config.toml"), config).unwrap();
@@ -237,7 +252,7 @@ fn main() {
             }
             Harness::Claude => {
                 let q = claude::stream::Queue::new();
-                let stream = claude::stream::Stream::start(rec.clone(), q.script());
+                let stream = claude::stream::Stream::start_on(rec.clone(), q.script(), daemon::free_port());
                 env.push(("ANTHROPIC_BASE_URL".into(), stream.base_url()));
                 env.push(("ANTHROPIC_API_KEY".into(), claude::home::KEY.into()));
                 Stand::Claude(stream, q)
@@ -252,8 +267,10 @@ fn main() {
 
     // 1. The project, added on the fake harness alone, then the daemon stopped: its manager's
     // folder exists from the next start (the daemon makes a project's places when it starts).
-    let first = daemon::Daemon::start(&next, &data, &env, &[], &log);
-    let api = api::Api::sign_in(&next, &data, first.port, &env);
+    // The setup runs on the fake harness alone, and is given no secret of the run.
+    let setup_env: Vec<(String, String)> = env.iter().filter(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str())).cloned().collect();
+    let first = daemon::Daemon::start(&next, &data, &setup_env, &[], &log);
+    let api = api::Api::sign_in(&next, &data, first.port, &setup_env);
     let m = json!({"harness": harness.name(), "model": model});
     let (status, made) = api.post("/api/projects", &json!({"title": "accept", "manager": m, "lead": m}));
     if status != 200 {
@@ -280,6 +297,7 @@ fn main() {
     let daemon = daemon::Daemon::start(&next, &data, &env, &[(harness.name().into(), bin.clone())], &log);
     let api = api::Api::sign_in(&next, &data, daemon.port, &env);
     let scrub = evidence::Scrub::new(&run, &[api.secret().to_owned()]);
+    evidence::set(&scrub);
     let ev = evidence::Evidence::new(ev_dir.clone(), scrub);
     pre_log.retain(|e| e["path"] != "/api/sign-in");
     ev.json("setup/first-start.json", &Value::Array(pre_log));
@@ -288,14 +306,14 @@ fn main() {
     let up = r.manager_up();
     ev.json("setup/up.json", &up);
     let runs = up.get("runs_version").and_then(Value::as_str).unwrap_or("").to_owned();
-    println!("accept: {} up, version {runs} (cases written against {})", harness.name(), harness.version());
+    evidence::say(&format!("accept: {} up, version {runs} (cases written against {})", harness.name(), harness.version()));
 
     let mut results: Vec<Value> = Vec::new();
     let mut stopped = None;
     for case in &chosen {
-        println!("accept: case {} ...", case.id);
+        evidence::say(&format!("accept: case {} ...", case.id));
         let v = r.case(case);
-        println!("accept: case {}: {}", case.id, v.word());
+        evidence::say(&format!("accept: case {}: {}", case.id, v.word()));
         results.push(json!({"case": case.id, "prompts": case.prompts, "verdict": v.word(), "why": v.why(), "seen": r.seen.clone(), "only_real": case.only_real, "stand_in": case.stand_in}));
         if let cases::Verdict::Stopped(why) = &v {
             stopped = Some(why.clone());
@@ -314,12 +332,12 @@ fn main() {
     ev.write("serve.log", &std::fs::read_to_string(&log).unwrap_or_default());
     let summary = json!({"harness": harness.name(), "mode": mode, "model": model, "runs_version": runs, "written_against": harness.version(), "stand_in_requests": rec.count(), "cases": results, "stopped": stopped, "daemon_stop": stop.as_ref().err()});
     ev.json("summary.json", &summary);
-    let tar = ev.pack(&out, &format!("accept-{}-{}", harness.name(), mode));
-    println!("accept: evidence {}", tar.display());
+    let tar = ev.pack(&out, &format!("accept-{}-{}-{run_id}", harness.name(), mode));
+    evidence::say(&format!("accept: evidence {}", tar.file_name().unwrap().display()));
     for c in &results {
-        println!("  {:<14} {:<14} {}", c["case"].as_str().unwrap_or(""), c["verdict"].as_str().unwrap_or(""), c["why"].as_str().unwrap_or(""));
+        evidence::say(&format!("  {:<14} {:<14} {}", c["case"].as_str().unwrap_or(""), c["verdict"].as_str().unwrap_or(""), c["why"].as_str().unwrap_or("")));
         for seen in c["seen"].as_array().into_iter().flatten() {
-            println!("  {:<14} {:<14} seen: {}", "", "", seen.as_str().unwrap_or(""));
+            evidence::say(&format!("  {:<14} {:<14} seen: {}", "", "", seen.as_str().unwrap_or("")));
         }
     }
     if let Err(e) = stop {

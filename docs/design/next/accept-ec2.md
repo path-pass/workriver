@@ -1,40 +1,42 @@
 # The acceptance machine on EC2: runbook
 
 For the manager, who alone creates and destroys these resources and starts any paid run. The
-cases and the rig are in [accept.md](accept.md). Everything here is made with one tag and
-destroyed by it; nothing without the tag is touched.
+cases and the rig are in [accept.md](accept.md). Every AWS call of a run is in one script,
+`crates/workriver-sidecar/tests/accept/machine/ec2.sh`, run step by step (section 4): no
+command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>`, and is
+recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
+
+The run here is **the Codex half**: Codex on Bedrock Mantle, which needs no secret. The Claude
+half waits for its key broker (section 2.2), designed and not built.
 
 ## 1. What is made
 
 | Item | Choice | Why |
 |---|---|---|
 | Region | `us-east-1` for everything made | gpt-6-luna is served in-Region only there ("Use the US East (N. Virginia) (`us-east-1`) Region", its model card) |
-| Instance | `t4g.small` (2 vCPU, 2 GiB, Graviton), on-demand | Nothing is compiled on it: the bundle is built in a container elsewhere (`bundle.sh arm64`). One harness runs at a time. On-demand: a spot interruption mid-run would waste paid prompts, and the run is two hours at most. `t4g.medium` (4 GiB) if the 2 GiB one runs out of memory (the run's log says so) |
+| Run | `<date>-<6 hex>`, made by `create`: in every name (`wr-accept-<run>`), the tag's value, the instance's client token, each archive's name | Two runs never share a name; a lost answer of `run-instances` is recovered by the same token |
+| Instance | `t4g.small` (2 vCPU, 2 GiB, Graviton), on-demand (`t4g.medium` by `ACCEPT_INSTANCE_TYPE`, section 7) | Nothing is compiled on it: the bundle is built in a container elsewhere (`bundle`). One harness runs at a time. On-demand: a spot interruption mid-run would waste paid prompts |
 | Disk | 16 GiB gp3, encrypted, deleted with the instance | Ubuntu, Node, the two harnesses and the bundle fit in a quarter of it |
 | Image | Ubuntu Server 24.04 LTS arm64, from Canonical's public SSM parameter | It ships the SSM agent |
-| Access | No inbound rule at all, no key pair: SSM Run Command (`aws ssm send-command`) | Nothing listens to the outside |
-| Lifetime | The instance shuts itself down after 180 minutes and is then terminated (`--instance-initiated-shutdown-behavior terminate`) | A forgotten instance ends anyway |
-| Role | One instance role, three grants and SSM's managed policy (below) | |
-| Bucket | One S3 bucket, public access blocked: the evidence comes back through it | The bundle goes in by a pre-signed URL (one hour), so the role reads nothing from S3 |
-| Tag | `wr-accept=<run-id>` on every item (`<run-id>` e.g. `2026-12-11a`) | Found and destroyed by it |
+| Access | No inbound rule at all, no key pair: SSM Run Command | Nothing listens to the outside |
+| Lifetime | The instance shuts itself down after 180 minutes and is then terminated (`--instance-initiated-shutdown-behavior terminate`). `create` checks both after launch: the attribute reads `terminate`, and the machine has its shutdown scheduled (`/run/systemd/shutdown/scheduled`), whose time it records. `run` refuses a step that would not end before it. The manager destroys after the run anyway; there is no second mechanism | A forgotten instance ends anyway |
+| Role | One instance role: section 2.1's policy and SSM's managed policy | |
+| Bucket | One S3 bucket, public access blocked, only this run's (none of the name before `create`): the bundle goes in, the evidence comes back | The role reads the one bundle object (`s3:GetObject`) and writes under `out/<run>/`: no pre-signed URL in the command history |
+| Tag | `wr-accept=<run>` on every item, given at creation (the bucket's right after it) | `destroy` touches nothing that does not carry it |
 
-Price: the instance's hourly price is not on AWS's t4 page ("no price on page" when read for
-this runbook); read it for `t4g.small`, Linux, `us-east-1` at
-<https://aws.amazon.com/ec2/pricing/on-demand/> before creating, and multiply by two hours.
-The same page notes a free trial of `t4g.small` for some accounts; whether this account has it
-is not known here. The disk, the bucket, the secret's reads and SSM's calls are small beside it
-for two hours; their prices were not looked up.
+## 2. The models, the key, the policy, the price
 
-## 2. The models, their price, and how the instance reaches them
+### 2.1 Codex: `openai.gpt-6-luna` on Bedrock Mantle
 
-**Codex: `openai.gpt-6-luna` on Bedrock Mantle**, through Codex's built-in `amazon-bedrock`
-provider (no provider block of ours: the run's `config.toml` sets `model`, `model_provider =
-"amazon-bedrock"` and `[model_providers.amazon-bedrock.aws] region = "us-east-1"`). Codex 0.174.0
-takes the first of: an auth command, a credential export, an AWS profile, its own managed login,
-the `AWS_BEARER_TOKEN_BEDROCK` variable, `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, the AWS
-SDK's default chain (SigV4, service `bedrock-mantle`). The rig gives it the bearer: the harness
-runs as a user that cannot reach the metadata service, so it never holds the role's
-credentials.
+Through Codex's built-in `amazon-bedrock` provider (no provider block of ours: the run's
+`config.toml` sets `model`, `model_provider = "amazon-bedrock"` and
+`[model_providers.amazon-bedrock.aws] region = "us-east-1"`). Codex 0.174.0 takes the first of:
+an auth command, a credential export, an AWS profile, its own managed login, the
+`AWS_BEARER_TOKEN_BEDROCK` variable, `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, the AWS SDK's
+default chain (SigV4, service `bedrock-mantle`). The rig gives it the bearer: the harness runs as
+a user that cannot reach the metadata service, so it never holds the role's credentials. The
+provider takes no retry setting (accept.md section 3, Retries): a rate limit is not retried, a
+server or transport error up to 4 times.
 
 The bearer is a **short-term Bedrock API key**, made on the instance by root from the
 instance's role, as AWS documents it
@@ -43,215 +45,221 @@ aws-bedrock-token-generator", then `from aws_bedrock_token_generator import prov
 token = provide_token()`; the key is "Valid for the shorter of the following values:" "12
 hours" and "The duration of the session generated by the IAM principal used to generate the
 key."; it will "Inherit the permissions attached to the principal used to generate the key."
-and "Can be used only in the AWS Region from which you generated it." It is made at the start
-of each run (`run.sh`), never stored beyond it. That page does not name the Mantle endpoint;
-that a short-term key is accepted there is inferred from the condition key the API keys page
-gives: "bedrock-mantle:CallWithBearerToken – Controls usage of an API key through the Amazon
-Bedrock Mantle endpoint. Use the bedrock-mantle:bearerTokenType condition key with values
-SHORT_TERM or LONG_TERM to target specific key types."
-(<https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html>). If Mantle refuses it
-(the first prompt says so: `STOPPED`, an authentication failure), the alternatives are a
-long-term key in Secrets Manager (read as the Anthropic key is), or SigV4 from the role, which
-would hand the harness's user the role's credentials: the first is the one to take.
+and "Can be used only in the AWS Region from which you generated it." `run.sh` makes it at the
+start of each live run and hands it to the rig on a pipe: it is in no file and no argument.
+That page does not name the Mantle endpoint; that a short-term key is accepted there is
+inferred from the API keys page: "bedrock-mantle:CallWithBearerToken – Controls usage of an API
+key through the Amazon Bedrock Mantle endpoint. Use the bedrock-mantle:bearerTokenType
+condition key with values SHORT_TERM or LONG_TERM to target specific key types."
+(<https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html>). If Mantle refuses it,
+the first paid step stops at an authentication failure (`STOPPED`), at no cost.
 
-Not shown by Codex 0.174.0's source: a mapping from the Bedrock id `openai.gpt-6-luna` to its
-catalogue's `gpt-6-luna` (which has `apply_patch_tool_type: "freeform"`). An id the catalogue
-does not know gets no patch tool and the unified shell: whether case `file` can show a file
-change is what that case reports (`NOT_TRIGGERED` when no `file` item comes).
+**The key is readable by the tool commands: accepted for this machine** (the manager's risk
+decision). The rig, the daemon, the harness and the commands the model runs share one user
+(`wrrig`), so a command can read the key from its parent processes. Accepted because: the key
+is short-term; it can do inference on the one model only (the policy below) and nothing else
+in the account; the machine lives 180 minutes and is destroyed after the run; and the tool
+user reaches two places only, the rig's loopback ports and the proxy, which opens the Mantle
+host alone (no other host, no metadata service, no name lookup). One correction to "lives at
+most as long as the machine": the key's own validity is the shorter of 12 hours and the role's
+session, which can outlast the machine. What ends it with the run is the role: the key
+"Inherit[s] the permissions attached to the principal", and `destroy` deletes the role's
+policy and the role.
 
-Price, from the model card
-(<https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html>), US
-East (N. Virginia), Standard tier, short context: "| Mantle in-Region | $0.11 | $0.1375 | $0.011
-| $0.55 |", that is $0.11 per million input tokens and $0.55 per million output tokens ("All
-prices are in USD per 1 million tokens for the Standard tier."; "Mantle in-Region and US
-geographic cross-Region inference include a 10% premium."). AWS's Bedrock pricing page did not
-show this model when read.
+**The policy** (`ec2.sh`, `create`), with what AWS documents of each key
+(<https://docs.aws.amazon.com/service-authorization/latest/reference/list_bedrock-mantle.html>):
 
-**Claude: `claude-haiku-5-5` through Anthropic's API**, with the API key held in Secrets
-Manager. Price, from <https://platform.claude.com/docs/en/about-claude/pricing>: "| Claude Haiku
-5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 /
-MTok | $0.50 / MTok |" (base input, 5-minute cache writes, 1-hour cache writes, cache hits,
-output).
+| Statement | Grants | Bound by |
+|---|---|---|
+| `InferenceOnTheOneModel` | `bedrock-mantle:CreateInference` on `arn:aws:bedrock-mantle:us-east-1:<account>:project/*` | `StringEquals` `bedrock-mantle:Model` = `openai.gpt-6-luna`. AWS: CreateInference "Grants permission to create an inference request", resource `project*` (required), condition keys `aws:ResourceTag/${TagKey}`, `bedrock-mantle:Model`, `bedrock-mantle:ServiceTier`; `bedrock-mantle:Model` "Filters access by the specified Model". The project ARN is `arn:${Partition}:bedrock-mantle:${Region}:${Account}:project/${ResourceId}`, and "Each AWS account has a default project in each Region. Requests that don't name a project run in the default project" (<https://docs.aws.amazon.com/bedrock/latest/userguide/projects.html>). The default project's id is not documented, so the project is bounded to the account and the region (`project/*`), no further. The key's value form is not documented; `openai.gpt-6-luna` is the model id as the Mantle page writes ids ("Model ID, such as openai.gpt-5.6-sol", <https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-mantle.html>): if that is not the value the key compares, the first paid step is refused (`STOPPED`, an authorization failure, no cost), and the evidence says so. `ServiceTier` is not bound: its values are not documented |
+| `ShortTermKeysOnly` | `bedrock-mantle:CallWithBearerToken` on `*` | `StringEquals` `bedrock-mantle:BearerTokenType` = `SHORT_TERM`. AWS: permission-only, no resource; the key "Filters access by the Short-term or Long-term bearer tokens"; values `SHORT_TERM` and `LONG_TERM` (the API keys page) |
+| `TheBundle` | `s3:GetObject` on the one object `bundle/accept-bundle-arm64.tar.gz` of the run's bucket | |
+| `TheEvidence` | `s3:PutObject` under `out/<run>/` of the run's bucket | |
 
-**The first batch's cost, estimated** (accept.md section 2 has the tokens per case; to be
-replaced by the usage case `tool` records):
+No `Get*` or `List*`: the run is not shown to need one (GetModel, ListModels, GetProject and
+ListProjects each need `project*`). If the first paid step's evidence shows Codex asking for one
+(a refusal naming it), the manager adds that one action. No `secretsmanager` statement: the
+Codex half reads no secret. And SSM's managed policy (`AmazonSSMManagedInstanceCore`), for
+Run Command.
 
-| Harness | Prompts | Model calls | Input tokens | Output tokens | Estimate |
-|---|---|---|---|---|---|
-| Codex, gpt-6-luna | 7 | about 20 (four for the automatic review) | about 300 k | about 20 k (reasoning low) | 0.3 × $0.11 + 0.02 × $0.55 ≈ **$0.05** |
-| Claude, haiku 5.5 | 8 | about 18 | about 450 k, at worst all cache writes | about 10 k | 0.45 × $0.125 + 0.01 × $0.50 ≈ **$0.06** |
+**No spend mechanism is built.** The bounds are: the prompt count (one prompt in paid-1, one
+each in paid-2 and paid-3, four in paid-4: seven in all); no retry by the rig (the run ends at
+the first budget, quota or sign-in failure; a paid step runs once); a rate limit is not retried
+by Codex; the machine's lifetime (180 minutes); and the price (2.3).
 
-Ten times these is under a dollar a harness; the budget to set aside for the first batch of
-both is $2, and the run stops at the first budget, quota or sign-in failure.
+### 2.2 Claude: `claude-haiku-5-5` through Anthropic's API: NOT run, the broker designed
 
-**The way out.** The rig's user `accept` reaches only 127.0.0.1 (iptables by owner, v4 and v6:
-no metadata service, no name lookup, no address outside). Its one way out is a CONNECT proxy on
-127.0.0.1:8899, run as its own user `wrproxy`, which opens tunnels on port 443 to two hosts
-only: `api.anthropic.com` and `bedrock-mantle.us-east-1.api.aws`. `run.sh` checks that rule
-from the rig's user before anything runs, and refuses to run when it does not hold.
+The Anthropic key is long-lived and the user's: it is not given to a process the tool commands
+can read. `run.sh` refuses `live claude`, `ec2.sh` refuses `create claude`, and the proxy does
+not open `api.anthropic.com`. To be built only when the manager says:
 
-## 3. Create
+- **A broker holds the key**, as a user of its own (`wrbroker`), started by root, who reads the
+  key from Secrets Manager (a statement then for that one secret) and hands it to the broker on
+  a descriptor. The key lives in the broker's memory only: another user's process cannot read
+  it (`/proc/<pid>/environ` and `mem` are the owner's).
+- Claude Code is pointed at the broker on loopback (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`,
+  a port in the rule's list for the rig's user) with a placeholder key. The broker accepts
+  `POST /v1/messages` and `POST /v1/messages/count_tokens` alone, drops every authorization
+  header it is sent, adds the key's header, and forwards over https to `api.anthropic.com`
+  (reachable by the broker's user only). It logs reason codes and byte counts, never a body or
+  a header.
+- What a tool command can still do: send requests through the broker (it is a port the rig's
+  user reaches), so it can spend, not read the key. The broker counts requests and refuses past
+  the run's count, which bounds that. The count has room for Claude Code's own retries: it
+  retries a rate limit ten times (accept.md, case `rate_limit`: 11 requests for one limited
+  prompt).
+- Turned down: Claude Code's own key helper run as another user. The helper's output enters the
+  Claude Code process, which is the tool commands' user and their parent: the key would be in
+  the memory of a process of the same user.
 
-On the machine that holds the checkout and the manager's AWS credentials (bash, the AWS CLI,
-docker). Variables first; `SECRET_ARN` is the Anthropic key's secret (its region:
-`SECRET_REGION`).
+### 2.3 Price, for one Codex run
 
-```bash
-set -euo pipefail
-export AWS_REGION=us-east-1
-RUN=2026-12-11a                       # the run id: the tag's value
-TAG="Key=wr-accept,Value=$RUN"
-NAME=wr-accept-$RUN
-SECRET_ARN=...                        # the Anthropic key's secret
-SECRET_REGION=...
-ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-BUCKET=$NAME-$(openssl rand -hex 4)
-WORK=$(mktemp -d)
+| Item | Price, from its page | For one run (three hours at most) |
+|---|---|---|
+| gpt-6-luna on Mantle | "\| Mantle in-Region \| $0.11 \| $0.1375 \| $0.011 \| $0.55 \|" per million tokens: input, cache write, cache read, output ("All prices are in USD per 1 million tokens for the Standard tier."; <https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html>) | Seven prompts, about 20 model calls (four for the automatic review), about 300 k input and 20 k output tokens (accept.md section 2): 0.3 × $0.11 + 0.02 × $0.55 ≈ **$0.05** |
+| `t4g.small` | Not in the text of AWS's on-demand page nor of its T4 page; the T4 page: "Try Amazon EC2 t4g.small instances powered by AWS Graviton2 processors free for up to 750 hours / month until Dec 31st 2026." (<https://aws.amazon.com/ec2/instance-types/t4/>) | 3 × the hourly price, read before `create` in the console's price list; nothing if the account has the trial |
+| Public IPv4 address | "Hourly charge for In-use Public IPv4 Address $0.005" (<https://aws.amazon.com/vpc/pricing/>) | 3 × $0.005 = $0.015 |
+| 16 GiB gp3 | The EBS page names "$0.08 per GB-month" in an example, for no named region (<https://aws.amazon.com/ebs/pricing/>) | 16 × $0.08 × 3 / 730 ≈ $0.005 |
+| SSM Run Command, S3 requests | Not looked up | A few dozen calls |
+| Left over | The bucket's objects (the bundle and the archives, tens of MB) if `destroy` is not run; S3 Standard's price was not in its page's text | `verify` shows nothing left |
 
-# 1. The bundle (no AWS call): built in a container, checked.
-bash crates/workriver-sidecar/tests/accept/machine/bundle.sh "$WORK/b" arm64
-shasum -a 256 "$WORK/b/accept-bundle-arm64.tar.gz"
+So: about $0.07 plus three hours of `t4g.small`. A first batch is cents.
 
-# 2. The bucket, private, tagged; the bundle in it.
-aws s3api create-bucket --bucket "$BUCKET"
-aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
-  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-aws s3api put-bucket-tagging --bucket "$BUCKET" --tagging "TagSet=[{$TAG}]"
-aws s3 cp "$WORK/b/accept-bundle-arm64.tar.gz" "s3://$BUCKET/bundle/accept.tar.gz"
+### 2.4 The way out
 
-# 3. The role: assumed by EC2 only.
-cat > "$WORK/trust.json" <<'JSON'
-{"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
-  "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]}
-JSON
-cat > "$WORK/policy.json" <<JSON
-{"Version": "2012-10-17", "Statement": [
-  {"Sid": "TheOneSecret", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
-   "Resource": "$SECRET_ARN"},
-  {"Sid": "Evidence", "Effect": "Allow", "Action": "s3:PutObject",
-   "Resource": "arn:aws:s3:::$BUCKET/out/*"},
-  {"Sid": "Inference", "Effect": "Allow",
-   "Action": ["bedrock-mantle:CreateInference", "bedrock-mantle:Get*", "bedrock-mantle:List*"],
-   "Resource": "arn:aws:bedrock-mantle:us-east-1:$ACCOUNT:project/*"},
-  {"Sid": "ShortTermKeysOnly", "Effect": "Allow", "Action": "bedrock-mantle:CallWithBearerToken",
-   "Resource": "*",
-   "Condition": {"StringEquals": {"bedrock-mantle:bearerTokenType": "SHORT_TERM"}}}
-]}
-JSON
-aws iam create-role --role-name "$NAME" --assume-role-policy-document "file://$WORK/trust.json" --tags "$TAG"
-aws iam attach-role-policy --role-name "$NAME" --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-aws iam put-role-policy --role-name "$NAME" --policy-name "$NAME" --policy-document "file://$WORK/policy.json"
-aws iam create-instance-profile --instance-profile-name "$NAME" --tags "$TAG"
-aws iam add-role-to-instance-profile --instance-profile-name "$NAME" --role-name "$NAME"
+The rig's user `wrrig` reaches its loopback on the rig's ports (47900 to 47999: the daemon and a
+dry run's stand-ins, `ACCEPT_PORTS`) and the proxy's port (8899), nothing else: no other local
+service, no name lookup (the resolver on 127.0.0.53 is a loopback port it does not reach, and
+`setup.sh` refuses a machine that looks names up through systemd-resolved's socket, which no
+packet rule sees), no metadata service, no address outside (iptables and ip6tables, by owner).
+Its one way out is a CONNECT proxy on 127.0.0.1:8899, run as its own user `wrproxy`, which opens
+tunnels on port 443 to `bedrock-mantle.us-east-1.api.aws` only and refuses anything else with
+its own answer, `403 Refused by the accept proxy`. It logs a tunnel's host and bytes and a
+refusal's reason code, never what was asked for.
 
-# 4. A security group with no inbound rule (its default outbound rule stays), in the default VPC.
-VPC=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)
-SG=$(aws ec2 create-security-group --group-name "$NAME" --description "wr-accept: no inbound" \
-  --vpc-id "$VPC" --tag-specifications "ResourceType=security-group,Tags=[{$TAG}]" --query GroupId --output text)
+`run.sh` checks the rule as `wrrig` before anything runs, each refusal beside a control that
+succeeds: root's own listeners on 127.0.0.1 and ::1 answer root and refuse `wrrig`; an address
+outside, v4 and v6, refused; the metadata service, v4 and v6, refused; a lookup of the Mantle
+host succeeds for root and fails for `wrrig`; the proxy answers another host with its own 403;
+one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, nothing runs.
 
-# 5. The instance (the profile takes a few seconds to be usable: retry this step once if it says so).
-AMI=$(aws ssm get-parameter --name /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id \
-  --query Parameter.Value --output text)
-printf '#!/bin/bash\nshutdown -h +180\n' > "$WORK/user-data"
-ID=$(aws ec2 run-instances --image-id "$AMI" --instance-type t4g.small \
-  --iam-instance-profile "Name=$NAME" --security-group-ids "$SG" \
-  --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
-  --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":16,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
-  --instance-initiated-shutdown-behavior terminate --user-data "file://$WORK/user-data" \
-  --tag-specifications "ResourceType=instance,Tags=[{$TAG}]" "ResourceType=volume,Tags=[{$TAG}]" \
-    "ResourceType=network-interface,Tags=[{$TAG}]" \
-  --query 'Instances[0].InstanceId' --output text)
-aws ec2 wait instance-status-ok --instance-ids "$ID"
-aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$ID" --query 'InstanceInformationList[0].PingStatus'
-```
+## 3. What root does on the machine
 
-## 4. Run
+- `setup` (ec2.sh) fetches the bundle with the role (`s3:GetObject` on the one object), checks
+  its SHA-256 against the one `bundle` wrote (`sha256sum -c`) before unpacking it, and runs
+  `setup.sh`. Besides the users, the harnesses, the rule and the proxy, it lifts Ubuntu 24.04's
+  restriction of unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns`),
+  which Codex's sandbox (bubblewrap) needs for every command, and checks one as `wrrig`
+  (seen in the container proof: without one, each sandboxed command fails, "bwrap: No
+  permissions to create a new namespace").
+- `run.sh` writes only in a runtime folder of root's own (`/run/accept.XXXXXX`), never into or
+  through a path the rig's user controls; the Codex configuration there is made exclusively;
+  the key goes by pipe; on every exit the rig's user's processes are ended and the folder
+  removed.
+- The rig writes its archive, named `accept-<harness>-<mode>-<run>-<step>.tar.gz`, made once.
+  Root copies it (opened without following a link, as a regular file) into a folder only root
+  reads (`/var/lib/accept/evidence`), checks its members there (plain files and folders under
+  the one folder the rig packs) and scans every name and byte, for the scrub's shapes and for
+  what root knows by value (the key, the account and instance ids, the host name). Refused:
+  the copy is deleted, exit 4. Only that copy is uploaded (`upload.py`, which checks its
+  SHA-256 against the one `run.sh` printed), and `ec2.sh` checks it again after downloading.
+- The whole log of a run stays on the machine (`/var/lib/accept/<run>-<step>.log`, root's);
+  only `run.sh`'s own lines (`run: ...`, the rig's verdicts) come back through SSM.
 
-Each step is one `send-command`; `out` reads what it printed. The first paid step is one
-prompt, alone.
+## 4. The run, for the Codex half
 
-```bash
-send() {  # send "COMMANDS" [timeout seconds]
-  local c; c=$(aws ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript \
-    --timeout-seconds 60 --parameters "$(jq -n --arg c "$1" --arg t "${2:-1800}" \
-      '{commands: [$c], executionTimeout: [$t]}')" --query Command.CommandId --output text)
-  aws ssm wait command-executed --command-id "$c" --instance-id "$ID" || true
-  aws ssm get-command-invocation --command-id "$c" --instance-id "$ID" \
-    --query '[Status, StandardOutputContent, StandardErrorContent]' --output text
-}
-URL=$(aws s3 presign "s3://$BUCKET/bundle/accept.tar.gz" --expires-in 3600)
-
-# a. The bundle and the machine (no model reached).
-send "set -e; curl -fsS -o /root/accept.tar.gz '$URL'; sha256sum /root/accept.tar.gz; tar -xzf /root/accept.tar.gz -C /opt; bash /opt/accept/machine/setup.sh" 1200
-
-# b. Dry, both harnesses: the rig proven on this machine, against the stand-ins. Must be green.
-send "bash /opt/accept/machine/run.sh dry codex" 1800
-send "bash /opt/accept/machine/run.sh dry claude" 1800
-
-# c. THE FIRST PAID STEP: one prompt, Codex: does gpt-6-luna call a tool through Mantle at all?
-send "bash /opt/accept/machine/run.sh live codex tool" 900
-#    PASS: go on. NOT_TRIGGERED, FAIL or STOPPED: stop here and bring the evidence back (f).
-
-# d. THE SECOND AND THIRD PAID STEPS: the agent's own call of workriver (accept.md, own_cli):
-#    the prompt as the guide has it, then with the one sentence. Read both results (f) before
-#    going on, whatever they are: a FAIL there is the finding, not a broken rig.
-send "bash /opt/accept/machine/run.sh live codex own_cli" 900
-send "bash /opt/accept/machine/run.sh live codex own_cli_hint" 900
-
-# e. The rest of the first batch, then Claude the same way (tool alone, then own_cli alone).
-send "bash /opt/accept/machine/run.sh live codex escalate,question,stop,file" 1800
-send "ACCEPT_SECRET_ID='$SECRET_ARN' ACCEPT_SECRET_REGION='$SECRET_REGION' bash /opt/accept/machine/run.sh live claude tool" 900
-send "ACCEPT_SECRET_ID='$SECRET_ARN' ACCEPT_SECRET_REGION='$SECRET_REGION' bash /opt/accept/machine/run.sh live claude own_cli" 900
-send "ACCEPT_SECRET_ID='$SECRET_ARN' ACCEPT_SECRET_REGION='$SECRET_REGION' bash /opt/accept/machine/run.sh live claude approve,question,stop,decline,cancel,file" 1800
-
-# f. The evidence back (each run's tarball, already scrubbed on the machine), then read it here.
-send "BUCKET='$BUCKET' /opt/accept/venv/bin/python -c \"import boto3,glob,os; [boto3.client('s3').upload_file(f, os.environ['BUCKET'], 'out/'+os.path.basename(f)) for f in glob.glob('/home/accept/out/*.tar.gz')]\""
-aws s3 cp "s3://$BUCKET/out/" "$WORK/out/" --recursive
-```
-
-A run's exit code is the rig's: 0 passed or not triggered, 1 a case failed, 3 stopped on a
-budget, quota or sign-in failure (nothing is retried: read the evidence before anything else),
-2 the machine or the rig is not as it must be. The tarball's `summary.json` has each case's
-verdict, why, and what it saw; `output.json` the agent's rows; `api.json` every exchange. When
-the secret holds JSON rather than the key alone, `ACCEPT_SECRET_FIELD` names the key's field.
-
-## 5. Destroy, and check
+On the machine that holds the checkout and the manager's AWS credentials (bash, the AWS CLI v2,
+python3, docker). `W` is a scratch folder of the manager's for this one run.
 
 ```bash
-aws ec2 terminate-instances --instance-ids "$ID"
-aws ec2 wait instance-terminated --instance-ids "$ID"
-aws ec2 delete-security-group --group-id "$SG"
-aws iam remove-role-from-instance-profile --instance-profile-name "$NAME" --role-name "$NAME"
-aws iam delete-instance-profile --instance-profile-name "$NAME"
-aws iam delete-role-policy --role-name "$NAME" --policy-name "$NAME"
-aws iam detach-role-policy --role-name "$NAME" --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-aws iam delete-role --role-name "$NAME"
-aws s3 rm "s3://$BUCKET" --recursive
-aws s3api delete-bucket --bucket "$BUCKET"
-rm -rf "$WORK"   # after the evidence is kept where it belongs
+E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
+W=/path/to/the/manager/scratch/wr-accept-1     # missing or empty
+
+bash $E $W bundle            # the Linux arm64 bundle, built in a container (no AWS call)
+bash $E $W create codex      # bucket, role, profile, group, instance; checks the machine's end
+bash $E $W run setup         # free: the bundle fetched, checked, unpacked; setup.sh
+bash $E $W run dry-codex     # free: the rig against the stand-ins, Codex; must pass
+bash $E $W run dry-claude    # free: the same for Claude Code (stand-ins only, no key)
+bash $E $W run paid-1        # PAID, one prompt: does gpt-6-luna call a tool through Mantle?
+bash $E $W run paid-2        # PAID, one prompt: own_cli, the guide as it is
+bash $E $W run paid-3        # PAID, one prompt: own_cli_hint, the one added sentence
+bash $E $W run paid-4        # PAID, four prompts: escalate, question, stop, file
+bash $E $W destroy
+bash $E $W verify
 ```
 
-Each check below must give what it says; anything else is a resource left, to be removed by
-the same commands:
+Read `$W/out/` (each step's archive) after each paid step, before the next: `run` says which
+step may run next, and `status` says it at any time.
 
-```bash
-aws ec2 describe-instances --filters Name=tag:wr-accept,Values="$RUN" \
-  --query 'Reservations[].Instances[].State.Name' --output text      # only "terminated"
-aws ec2 describe-volumes --filters Name=tag:wr-accept,Values="$RUN" --query 'Volumes[].VolumeId' --output text   # empty
-aws ec2 describe-network-interfaces --filters Name=tag:wr-accept,Values="$RUN" --query 'NetworkInterfaces[].NetworkInterfaceId' --output text  # empty
-aws ec2 describe-security-groups --filters Name=tag:wr-accept,Values="$RUN" --query 'SecurityGroups[].GroupId' --output text  # empty
-aws iam get-role --role-name "$NAME"                                # NoSuchEntity
-aws iam get-instance-profile --instance-profile-name "$NAME"        # NoSuchEntity
-aws s3api head-bucket --bucket "$BUCKET"                            # 404 Not Found
-aws resourcegroupstaggingapi get-resources --tag-filters Key=wr-accept,Values="$RUN" \
-  --query 'ResourceTagMappingList[].ResourceARN' --output text        # empty, or only the terminated instance for a while
-```
+What each part does, and refuses:
+
+- **Each command sent** is polled by its own id until SSM gives a final status (Success, Failed,
+  Cancelled, TimedOut), with a deadline (the step's time and five minutes; past it, the command
+  is cancelled). Its status, exit code and verdicts are recorded (`$W/steps/STEP.rec`), its
+  output kept (`$W/steps/STEP.out`).
+- **Collecting** runs after every step, as its own command, whatever the step's result: the
+  archive is uploaded by root, downloaded, its SHA-256 checked (`$W/out/`). If that part fails,
+  `collect STEP` does it again; no step runs while an earlier step's archive is not collected.
+- **The order**: `paid-1` needs `dry-codex` passed; `paid-2` needs `paid-1` passed; `paid-3`
+  needs `paid-2` ended with a verdict; `paid-4` needs `paid-3` ended the same way. "Passed" is
+  SSM's Success, exit 0 and every asked case `PASS`; "ended" is exit 0 or 1 with every asked case
+  given a verdict (a `FAIL` in `own_cli` is the finding, not a broken rig). A paid step runs once.
+  A step that would not end before the machine's own end is refused.
+- **Exit codes** of `run.sh`: 0 every case passed or not triggered, 1 a case failed, 2 the rig
+  or the machine is not as it must be, 3 stopped on a budget, quota or sign-in failure (nothing
+  is retried), 4 the evidence refused, 5 the rule does not hold, 6 refused by `run.sh`. The
+  archive's `summary.json` has each case's verdict, why and what it saw; `output.json` the
+  agent's rows; `api.json` every exchange.
+
+## 5. Create, destroy, verify
+
+- **Create** records each thing in `$W/manifest` as soon as it exists (with the account and the
+  region), and refuses a name that exists before it: the bucket (`head-bucket` must say 404),
+  the role, the profile, the group. Interrupted, it is run again and goes on from the manifest;
+  `run-instances` carries the run's client token. The new profile's delay is waited out (that
+  one error, for three minutes). A refusal by AWS (access denied) stops it, said as such.
+- **Every verb** first checks that the signed-in account is the manifest's.
+- **Destroy** refuses while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it
+  up). It works from the manifest and checks the tag before each deletion: a thing without
+  `wr-accept=<run>` is not touched (the script stops and says so). It tolerates what is gone
+  already (a missing thing is told apart from a refused call), waits for the instance to be
+  terminated, retries the group while its network interface detaches (ten minutes), and empties
+  the bucket of every version, delete marker and unfinished upload before deleting it. Run
+  again, it does nothing to what is gone.
+- **Verify** checks each recorded id and name on its own (the instance terminated or gone; the
+  volume, the network interface, the group, the profile, the role and the bucket gone, a 404
+  told apart from a refusal) and, by the tag, that no volume, interface, group or live instance
+  is left. It records `verified` in the manifest. The manifest and `$W` are kept until then; the
+  evidence is kept where it belongs before `$W` is deleted.
+
+`ec2_test.sh` runs the script against a stand-in AWS CLI (`__fixtures__/aws`), from the test
+`accept_machine`: a whole run, and each refusal above.
 
 ## 6. Not touched
 
-- Anything without the tag `wr-accept=<run-id>`: other instances, groups, roles, buckets.
-- The secret: read by the instance's role, never changed, rotated, copied or deleted.
+- Anything without the tag `wr-accept=<run>`: other instances, groups, roles, buckets.
+- No secret (the Codex half reads none).
 - The default VPC, its subnets and routes; no other region; no key pair; no account setting;
   no Bedrock model access or quota setting (if the first prompt is refused for access, that is
   the user's decision, not the run's).
-- Nothing is pushed anywhere but the run's own bucket.
+- Nothing is pushed anywhere but the run's own bucket. SSM keeps the commands sent and their
+  output in the account's history (no deletion per command): they hold the bucket's name, the
+  bundle's SHA-256, the run's id and `run.sh`'s scrubbed lines.
+
+## 7. The bundle's proof, before any machine
+
+`bundle.sh` builds in a container pinned by digest (`rust:1-bookworm` as it was with rustc
+1.100.0), with 4 cargo jobs, and prints its time and the container's peak memory.
+`container.sh BUNDLE_DIR arm64` then unpacks the bundle in a fresh Ubuntu 24.04 container (pinned
+by digest), runs `setup.sh` and `run.sh dry` for both harnesses there, as on the machine, and
+prints the verdicts, the time and the peak memory. It reaches no AWS host: the proxy opens the
+npm registry instead (`ACCEPT_PROXY_HOST`, which only this proof sets, and with which a live run
+is refused). `bundle` in `ec2.sh` runs both, before `create`.
+
+Measured once (an arm64 host, Docker, 4 jobs, a cold Cargo cache): the build took 372 s with a
+peak of 2,071 MiB in its container, and the bundle is 7.7 MB. The proof took 102 s (setup and
+both dry first batches): Codex every case `PASS`; Claude Code every case `PASS` but `own_cli`,
+`NOT_TRIGGERED` as on any machine with the stand-ins (auto mode's check cannot run). Its
+container's peak memory was 1,961 MiB, page cache included (cgroup v2 `memory.peak`): close to
+the 2 GiB of a `t4g.small`. If the machine's dry steps run out of memory, `t4g.medium` (4 GiB)
+is the one to take: `ACCEPT_INSTANCE_TYPE=t4g.medium` before `create`.

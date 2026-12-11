@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""A stand-in for the AWS CLI, for ec2_test.sh: it answers the calls ec2.sh makes, in the
+shapes ec2.sh asks for (`--query ... --output text`), from a state file, and never reaches
+anything. Made-up data only: the account is AWS's documentation example.
+
+FAKE_AWS_STATE: the state file (JSON). FAKE_AWS_LOG: every call, one line each.
+FAKE_VERDICTS: CASE=VERDICT,... overriding a case's PASS. FAKE_FAIL: OP=ERROR,... the next call
+of OP fails once with ERROR's text (for the retries and refusals).
+"""
+
+import hashlib
+import json
+import os
+import sys
+import time
+
+ACCOUNT = "111122223333"
+
+
+def main():
+    argv = sys.argv[1:]
+    path = os.environ["FAKE_AWS_STATE"]
+    st = json.load(open(path)) if os.path.exists(path) else {
+        "buckets": {}, "roles": {}, "profiles": {}, "groups": {}, "instances": {}, "commands": {},
+        "archives": {}, "failed": [], "n": 0}
+    with open(os.environ["FAKE_AWS_LOG"], "a") as log:
+        log.write(" ".join(argv) + "\n")
+    svc, op = argv[0], argv[1]
+    a = {}
+    i = 2
+    while i < len(argv):
+        if argv[i].startswith("--"):
+            k = argv[i][2:]
+            vals = []
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--"):
+                vals.append(argv[i])
+                i += 1
+            a[k] = vals[0] if len(vals) == 1 else vals
+        else:
+            a.setdefault("_", []).append(argv[i])
+            i += 1
+    fails = dict(x.split("=", 1) for x in os.environ.get("FAKE_FAIL", "").split(",") if x)
+    key = f"{svc} {op}"
+    if key in fails and key not in st["failed"]:
+        st["failed"].append(key)
+        json.dump(st, open(path, "w"))
+        err(fails[key])
+    out = answer(st, svc, op, a)
+    json.dump(st, open(path, "w"))
+    if out is not None:
+        print(out)
+
+
+def err(text, code=254):
+    print(f"\nAn error occurred ({text}) when calling the operation: {text}", file=sys.stderr)
+    sys.exit(code)
+
+
+def nid(st, prefix):
+    st["n"] += 1
+    return f"{prefix}-{st['n']:017x}"
+
+
+def tagval(tags):
+    for t in tags:
+        if t.startswith("Key=wr-accept,Value="):
+            return t.split("Value=", 1)[1]
+    return None
+
+
+def answer(st, svc, op, a):
+    q = a.get("query", "")
+    if (svc, op) == ("sts", "get-caller-identity"):
+        return ACCOUNT
+    if svc == "s3api":
+        b = a.get("bucket")
+        if op == "head-bucket":
+            if b not in st["buckets"]:
+                err("404) when calling the HeadBucket operation: Not Found")
+            return ""
+        if op == "create-bucket":
+            st["buckets"][b] = {"tag": None, "objects": {}}
+            return "{}"
+        if b not in st["buckets"]:
+            err("NoSuchBucket")
+        bk = st["buckets"][b]
+        if op == "put-bucket-tagging":
+            bk["tag"] = a["tagging"].split("Value=", 1)[1].rstrip("}]")
+            return ""
+        if op == "get-bucket-tagging":
+            if bk["tag"] is None:
+                err("NoSuchTagSet")
+            return bk["tag"]
+        if op == "put-public-access-block":
+            return ""
+        if op == "put-object":
+            bk["objects"][a["key"]] = hashlib.sha256(open(a["body"], "rb").read()).hexdigest()
+            return "{}"
+        if op == "get-object":
+            name = a["key"].rsplit("/", 1)[1]
+            if a["key"] not in bk["objects"]:
+                err("NoSuchKey")
+            open(sys.argv[-1], "wb").write(st["archives"][name].encode())
+            return "{}"
+        if op == "list-object-versions":
+            v = [[k, "null"] for k in bk["objects"]]
+            return json.dumps({"v": v or None, "d": None})
+        if op == "delete-object":
+            bk["objects"].pop(a["key"], None)
+            return ""
+        if op == "list-multipart-uploads":
+            return "null"
+        if op == "delete-bucket":
+            if bk["objects"]:
+                err("BucketNotEmpty")
+            del st["buckets"][b]
+            return ""
+    if svc == "iam":
+        r = a.get("role-name")
+        p = a.get("instance-profile-name")
+        if op == "get-role":
+            if r not in st["roles"]:
+                err("NoSuchEntity")
+            return "{}"
+        if op == "create-role":
+            st["roles"][r] = {"tag": tagval([a["tags"]]), "inline": False, "ssm": False}
+            return "{}"
+        if op in ("put-role-policy", "attach-role-policy", "list-role-tags", "delete-role-policy", "detach-role-policy", "delete-role"):
+            if r not in st["roles"]:
+                err("NoSuchEntity")
+            role = st["roles"][r]
+            if op == "put-role-policy":
+                role["inline"] = True
+                pol = json.loads(a["policy-document"])
+                st["policy"] = pol
+            elif op == "attach-role-policy":
+                role["ssm"] = True
+            elif op == "list-role-tags":
+                return role["tag"] or ""
+            elif op == "delete-role-policy":
+                role["inline"] = False
+            elif op == "detach-role-policy":
+                role["ssm"] = False
+            elif op == "delete-role":
+                if role["inline"] or role["ssm"] or any(x.get("role") == r for x in st["profiles"].values()):
+                    err("DeleteConflict")
+                del st["roles"][r]
+            return ""
+        if op == "get-instance-profile":
+            if p not in st["profiles"]:
+                err("NoSuchEntity")
+            return "{}"
+        if op == "create-instance-profile":
+            st["profiles"][p] = {"tag": tagval([a["tags"]]), "role": None}
+            return "{}"
+        if p not in st["profiles"]:
+            err("NoSuchEntity")
+        pr = st["profiles"][p]
+        if op == "add-role-to-instance-profile":
+            pr["role"] = r
+        elif op == "list-instance-profile-tags":
+            return pr["tag"] or ""
+        elif op == "remove-role-from-instance-profile":
+            pr["role"] = None
+        elif op == "delete-instance-profile":
+            del st["profiles"][p]
+        return ""
+    if svc == "ec2":
+        if op == "describe-vpcs":
+            return "vpc-0000000000000000a"
+        if op == "describe-security-groups":
+            if "group-ids" in a:
+                g = st["groups"].get(a["group-ids"])
+                if not g:
+                    err("InvalidGroup.NotFound")
+                return g["tag"] or "None"
+            f = a.get("filters", [])
+            f = f if isinstance(f, list) else [f]
+            for x in f:
+                if x.startswith("Name=group-name,Values="):
+                    n = x.split("Values=")[1]
+                    return " ".join(k for k, g in st["groups"].items() if g["name"] == n)
+                if x.startswith("Name=tag:wr-accept,Values="):
+                    v = x.split("Values=")[1]
+                    return " ".join(k for k, g in st["groups"].items() if g["tag"] == v)
+            return ""
+        if op == "create-security-group":
+            g = nid(st, "sg")
+            st["groups"][g] = {"name": a["group-name"], "tag": a["tag-specifications"].split("Value=")[1].rstrip("}]")}
+            return g
+        if op == "delete-security-group":
+            g = a["group-id"]
+            if g not in st["groups"]:
+                err("InvalidGroup.NotFound")
+            if any(x["state"] != "terminated" and x["sg"] == g for x in st["instances"].values()):
+                err("DependencyViolation")
+            del st["groups"][g]
+            return ""
+        if op == "run-instances":
+            tok = a["client-token"]
+            for k, x in st["instances"].items():
+                if x["token"] == tok:
+                    return k
+            if a["iam-instance-profile"].split("=", 1)[1] not in st["profiles"]:
+                err("InvalidParameterValue) ... Invalid IAM Instance Profile name")
+            k = nid(st, "i")
+            tags = a["tag-specifications"]
+            st["instances"][k] = {"token": tok, "state": "running", "sg": a["security-group-ids"],
+                                  "tag": tags[0].split("Value=")[1].rstrip("}]"), "volume": nid(st, "vol"), "eni": nid(st, "eni"),
+                                  "behaviour": a["instance-initiated-shutdown-behavior"]}
+            return k
+        if op == "describe-instances":
+            if "instance-ids" in a:
+                x = st["instances"].get(a["instance-ids"])
+                if not x:
+                    err("InvalidInstanceID.NotFound")
+                if "State.Name, BlockDeviceMappings" in q:
+                    return f"{x['state']}\t{x['volume']}\t{x['eni']}\t2026-12-11T00:00:00Z"
+                if "Tags" in q:
+                    return x["tag"] or "None"
+                return x["state"]
+            f = a.get("filters", [])
+            f = f if isinstance(f, list) else [f]
+            v = [x.split("Values=")[1] for x in f if x.startswith("Name=tag:wr-accept")][0]
+            return " ".join(k for k, x in st["instances"].items() if x["tag"] == v and x["state"] != "terminated")
+        if op == "describe-instance-attribute":
+            return st["instances"][a["instance-id"]]["behaviour"]
+        if op == "terminate-instances":
+            x = st["instances"].get(a["instance-ids"])
+            if not x:
+                err("InvalidInstanceID.NotFound")
+            x["state"] = "terminated"
+            return "{}"
+        if op in ("describe-volumes", "describe-network-interfaces"):
+            kind = "volume" if op == "describe-volumes" else "eni"
+            live = [x[kind] for x in st["instances"].values() if x["state"] != "terminated"]
+            ids = a.get("volume-ids") or a.get("network-interface-ids")
+            if ids:
+                if ids not in live:
+                    err("InvalidVolume.NotFound" if kind == "volume" else "InvalidNetworkInterfaceID.NotFound")
+                return "{}"
+            return " ".join(live)
+    if svc == "ssm":
+        if op == "get-parameter":
+            return "ami-0000000000000000b"
+        if op == "describe-instance-information":
+            return "Online"
+        if op == "send-command":
+            return send(st, a)
+        if op == "get-command-invocation":
+            c = st["commands"][a["command-id"]]
+            if q == "[Status, ResponseCode]":
+                return f"{c['status']}\t{c['code']}"
+            if q == "StandardOutputContent":
+                return c["out"]
+            return ""
+        if op == "cancel-command":
+            return ""
+    err(f"the fake has no {svc} {op}")
+
+
+def send(st, a):
+    cmds = json.loads(a["parameters"])["commands"]
+    text = "\n".join(cmds)
+    cid = f"c{len(st['commands']) + 1}"
+    status, code, out = "Success", 0, ""
+    if "/run/systemd/shutdown/scheduled" in text:
+        out = f"USEC={int((time.time() + 3 * 3600) * 1e6)}\nMODE=poweroff\nnow {int(time.time())}"
+    elif "setup.sh" in text:
+        assert "sha256sum -c -" in text and text.index("sha256sum -c -") < text.index("tar -xzf"), "the digest is checked before unpacking"
+        out = "setup: done"
+    elif "upload.py" in text:
+        words = text.split()
+        i = words.index("/opt/accept/machine/upload.py")
+        bucket, run, name, sha = words[i + 1:i + 5]
+        assert hashlib.sha256(st["archives"][name].encode()).hexdigest() == sha
+        st["buckets"][bucket]["objects"][f"out/{run}/{name}"] = sha
+        out = f"upload: out/{run}/{name} sha256 {sha}"
+    elif "run.sh" in text:
+        words = text.replace(";", " ").split()
+        rid = [w for w in words if w.startswith("ACCEPT_RUN_ID=")][0].split("=", 1)[1]
+        i = words.index("/opt/accept/machine/run.sh")
+        mode, harness, cases = words[i + 1:i + 4]
+        over = dict(x.split("=") for x in os.environ.get("FAKE_VERDICTS", "").split(",") if x)
+        lines = []
+        for c in cases.split(","):
+            lines.append(f"run: verdict {c} {over.get(c, 'PASS')}")
+        name = f"accept-{harness}-{mode}-{rid}.tar.gz"
+        st["archives"][name] = f"an archive of {name}"
+        sha = hashlib.sha256(st["archives"][name].encode()).hexdigest()
+        lines.append(f"run: evidence {name} sha256 {sha}")
+        code = 1 if any(v == "FAIL" for v in over.values() if v and any(l.endswith(f" {v}") for l in lines)) else 0
+        lines.append(f"run: exit {code}")
+        status = "Success" if code == 0 else "Failed"
+        out = "\n".join(lines)
+    st["commands"][cid] = {"status": status, "code": code, "out": out}
+    return cid
+
+
+if __name__ == "__main__":
+    main()

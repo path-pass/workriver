@@ -248,6 +248,12 @@ pub struct Stream {
 
 impl Stream {
     pub fn start(rec: Rec, script: Script) -> Stream {
+        Stream::start_on(rec, script, 0)
+    }
+
+    /// As [`Stream::start`], on `port` of 127.0.0.1 (0: one the system picks). The acceptance
+    /// rig names one of the ports its machine's rule lets its user reach.
+    pub fn start_on(rec: Rec, script: Script, port: u16) -> Stream {
         let state = Arc::new((
             Mutex::new(State {
                 script,
@@ -264,7 +270,7 @@ impl Stream {
                 .build()
                 .unwrap();
             rt.block_on(async move {
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
                 port_tx.send(listener.local_addr().unwrap().port()).unwrap();
                 let app = axum::Router::new().fallback(
                     move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {

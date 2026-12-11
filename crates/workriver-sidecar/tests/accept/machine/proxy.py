@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The throwaway machine's only way out for the rig's user (docs/design/next/accept.md, C):
 an HTTP CONNECT proxy on 127.0.0.1 that opens a tunnel only to the hosts named on its command
-line, on port 443, and refuses everything else (403). It runs as a user of its own, the only
-user the firewall lets out (setup.sh). Standard library only. It logs each tunnel's host, its
-bytes each way and its end; never a byte of what passes.
+line, on port 443, and refuses everything else with its own answer, `403 Refused by the
+accept proxy`, which the run script's check tells apart from any other 403. It runs as a user
+of its own, the only user the firewall lets out (setup.sh). Standard library only. It logs each
+tunnel's allowed host and its bytes each way, and of a refusal its reason code alone (never
+what was asked for); never a byte of what passes.
 
     proxy.py PORT HOST [HOST ...]
 """
@@ -48,12 +50,12 @@ def serve(client, allowed):
         parts = line.split()
         if len(parts) != 3 or parts[0] != "CONNECT":
             client.sendall(b"HTTP/1.1 405 CONNECT only\r\n\r\n")
-            log("refused", repr(line[:80]))
+            log("refused", "not-connect")
             return
         host, _, port = parts[1].rpartition(":")
         if host not in allowed or port != "443":
-            client.sendall(b"HTTP/1.1 403 Not allowed\r\n\r\n")
-            log("refused", parts[1])
+            client.sendall(b"HTTP/1.1 403 Refused by the accept proxy\r\n\r\n")
+            log("refused", "host-or-port")
             return
         up = socket.create_connection((host, 443), timeout=30)
         up.settimeout(None)

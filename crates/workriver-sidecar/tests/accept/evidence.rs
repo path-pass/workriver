@@ -6,14 +6,18 @@
 //! the environment, the page session's bearer), the run directory, the account's home and
 //! name, this machine's host names; and by shape: Anthropic keys, Bedrock API keys (short and
 //! long term), AWS access key ids, ARNs, twelve-digit numbers (an account id's shape), EC2
-//! host names, and the values of workriver's own tokens in an environment. The scan then looks
-//! for every one of them again: a file that still holds one fails the run, and no tarball is
-//! written.
+//! host names, and the values of workriver's own tokens in an environment; every run of exactly
+//! twelve digits (an account id's shape, wherever it stands, beside another or not) and EC2's
+//! resource ids (`i-…`, `vol-…`, `eni-…`, `sg-…`, …). The scan then looks for every one of
+//! them again, in each file's bytes and its name: a file that still holds one fails the run,
+//! and no tarball is written. What the rig prints (its summary, a broken run's reason: what
+//! SSM keeps of a run) goes through the same scrub ([`say`]).
 
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
+#[derive(Clone)]
 pub struct Scrub {
     /// Exact texts and their placeholders, longest first.
     exact: Vec<(String, &'static str)>,
@@ -64,7 +68,7 @@ impl Scrub {
             (shape(r"\b(AKIA|ASIA)[A-Z0-9]{16}\b"), "<aws-key-id>"),
             (shape(r#"arn:aws[a-z\-]*:[^\s"',]*"#), "<arn>"),
             (shape(r"\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(\.[A-Za-z0-9.\-]+)?"), "<host>"),
-            (shape(r"(^|[^0-9])\d{12}([^0-9]|$)"), "${1}<twelve-digits>${2}"),
+            (shape(r"\b(i|vol|eni|sg|subnet|vpc|snap|ami|r)-(?:[0-9a-f]{17}|[0-9a-f]{8})\b"), "<${1}-id>"),
         ];
         Scrub { exact, shapes }
     }
@@ -77,7 +81,9 @@ impl Scrub {
         for (re, to) in &self.shapes {
             s = re.replace_all(&s, *to).into_owned();
         }
-        s
+        // Each whole run of digits, read as a whole: twelve is an account id's shape, and
+        // nothing of a run is eaten by its neighbour's match.
+        digits().replace_all(&s, |c: &regex::Captures| if c[0].len() == 12 { "<twelve-digits>".to_owned() } else { c[0].to_owned() }).into_owned()
     }
 
     /// What of the scrubbed text still matches: none, or the first finding's kind.
@@ -88,12 +94,40 @@ impl Scrub {
             }
         }
         for (re, to) in &self.shapes {
-            if *to != "${1}<twelve-digits>${2}" && re.find(text).is_some_and(|m| !m.as_str().contains('<')) {
+            if re.find_iter(text).any(|m| !m.as_str().contains('<')) {
                 return Some(format!("a {to} by shape"));
             }
         }
+        if digits().find_iter(text).any(|m| m.as_str().len() == 12) {
+            return Some("a run of twelve digits".into());
+        }
         None
     }
+}
+
+/// Every maximal run of ASCII digits.
+fn digits() -> Regex {
+    Regex::new(r"[0-9]+").unwrap()
+}
+
+/// The scrub of what the rig prints, once the run knows its secrets ([`set`]).
+static SAID: std::sync::Mutex<Option<Scrub>> = std::sync::Mutex::new(None);
+
+/// What [`say`] scrubs with from now on.
+pub fn set(scrub: &Scrub) {
+    *SAID.lock().unwrap() = Some(scrub.clone());
+}
+
+/// A line of the rig's own output, scrubbed (before [`set`]: of the account, the host and the
+/// shapes alone).
+pub fn scrubbed(line: &str) -> String {
+    let held = SAID.lock().unwrap().clone();
+    held.unwrap_or_else(|| Scrub::new(Path::new("/nonexistent-run"), &[])).apply(line)
+}
+
+/// Prints a line of the rig's own output, scrubbed.
+pub fn say(line: &str) {
+    println!("{}", scrubbed(line));
 }
 
 /// This machine's host names, long and short.
@@ -144,13 +178,24 @@ impl Evidence {
     /// One tarball of the folder at `out`, its name `name`; every file scanned once more first.
     pub fn pack(&self, out: &Path, name: &str) -> PathBuf {
         for e in walk(&self.dir) {
-            let text = std::fs::read_to_string(&e).unwrap_or_else(|_| crate::broken(format!("{} is not text", e.display())));
-            if let Some(what) = self.scrub.left(&text) {
-                crate::broken(format!("{} holds {what}: no tarball", e.display()));
+            let rel = e.strip_prefix(&self.dir).unwrap().display().to_string();
+            if let Some(what) = self.scrub.left(&rel) {
+                crate::broken(format!("a file's name holds {what}: no tarball"));
             }
+            let text = std::fs::read_to_string(&e).unwrap_or_else(|_| crate::broken(format!("{rel} is not text")));
+            if let Some(what) = self.scrub.left(&text) {
+                crate::broken(format!("{rel} holds {what}: no tarball"));
+            }
+        }
+        if let Some(what) = self.scrub.left(name) {
+            crate::broken(format!("the tarball's name holds {what}"));
         }
         std::fs::create_dir_all(out).unwrap();
         let tar = out.join(format!("{name}.tar.gz"));
+        // Made once: an archive of the same name is never written over (each run names its own).
+        if tar.exists() {
+            crate::broken(format!("{name}.tar.gz exists already: each run names its own"));
+        }
         let ok = std::process::Command::new("tar").arg("-czf").arg(&tar).arg("-C").arg(self.dir.parent().unwrap()).arg(self.dir.file_name().unwrap()).status().is_ok_and(|s| s.success());
         if !ok {
             crate::broken("tar failed");

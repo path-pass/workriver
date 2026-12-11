@@ -86,6 +86,7 @@ pub static CASES: &[Case] = &[
     Case { id: "tool", harnesses: BOTH, prompts: 1, stand_in: "p1 (Claude), A-cases (Codex): one turn, one tool, one effect", only_real: "that this model makes a tool call at all through this provider, and its usage", run: tool },
     Case { id: "own_cli", harnesses: BOTH, prompts: 1, stand_in: "the fake's `call` line (page.md A8): a scripted agent calls the API with its own token; Codex, scripted: the sandboxed try, then an escalated one the scripted review allows", only_real: "what the product's harness setup does to an agent's own call of the local API: refused in the sandbox (M16), escalated to a review or a card, or through", run: |r| own_cli(r, false) },
     Case { id: "own_cli_hint", harnesses: CODEX, prompts: 1, stand_in: "as own_cli; scripted: escalated at once, denied, the card answered, asked again, allowed (M20)", only_real: "the same with one sentence of the prompt saying workriver commands run outside the sandbox (machines.md 3.5, way A): whether the model then asks, and what the review decides", run: |r| own_cli(r, true) },
+    Case { id: "rate_limit", harnesses: BOTH, prompts: 1, stand_in: "dry only: every model request answered 429 (rate limit), each one counted by the stand-in", only_real: "nothing: a run never asks for a limit; this proves the rig stops at the first one, and says what one costs in requests", run: rate_limit },
     Case { id: "approve", harnesses: CLAUDE, prompts: 1, stand_in: "p7 accept; P6's card on the fake", only_real: "that the model's call matches the ask rule and the card's text is the model's command", run: |r| approval(r, "approve", "accept") },
     Case { id: "escalate", harnesses: CODEX, prompts: 1, stand_in: "M20 (scripted reviewer's denial), the denied card on the fake", only_real: "what the real automatic review decides for this model, and its cost", run: escalate },
     Case { id: "question", harnesses: BOTH, prompts: 1, stand_in: "p8 (Claude), Q5/Q6 (Codex): a form answered", only_real: "that the model asks through the question tool when told to, and reads the answer", run: question },
@@ -131,6 +132,9 @@ pub struct Run<'e> {
     pub seen: Vec<String>,
     /// The case being run, for the evidence.
     case: &'static str,
+    /// Set by a case whose subject is the stop itself (`rate_limit`): its own reading of it
+    /// stands, and the stop it caused does not end the run.
+    stop_expected: bool,
 }
 
 /// The words of a budget, quota or sign-in failure, in a row the harness wrote.
@@ -140,7 +144,7 @@ fn money_words() -> Regex {
 
 impl<'e> Run<'e> {
     pub fn new(api: Api, harness: Harness, live: bool, project: String, dir: PathBuf, stand: Option<Stand>, rec: crate::shim::Rec, ev: &'e Evidence) -> Run<'e> {
-        Run { api, harness, live, project, agent: String::new(), dir, stand, rec, ev, rows: Vec::new(), closed: false, seen: Vec::new(), case: "setup" }
+        Run { api, harness, live, project, agent: String::new(), dir, stand, rec, ev, rows: Vec::new(), closed: false, seen: Vec::new(), case: "setup", stop_expected: false }
     }
 
     /// The project's manager, once it is up and idle: its row. A start that failed is the
@@ -169,6 +173,7 @@ impl<'e> Run<'e> {
     pub fn case(&mut self, c: &'static Case) -> Verdict {
         self.case = c.id;
         self.seen.clear();
+        self.stop_expected = false;
         // Dry: what an earlier case left in the script is not this case's.
         if let Some(q) = self.codex() {
             q.clear();
@@ -182,7 +187,8 @@ impl<'e> Run<'e> {
             Err(v) => v,
         };
         // A money word anywhere in what this case read ends the run, whatever the verdict.
-        let v = match (&v, self.money()) {
+        let money = if self.stop_expected { None } else { self.money() };
+        let v = match (&v, money) {
             (Verdict::Stopped(_), _) => v,
             (_, Some(why)) => Verdict::Stopped(why),
             _ => v,
@@ -590,6 +596,51 @@ fn own_cli(r: &mut Run, hint: bool) -> Step<()> {
     Err(fail(format!("the turn ended {}: {class} (sidecar.md 2.4: the agent reaches workriver by its command line)", how(&end))))
 }
 
+/// The model requests the stand-in has received so far.
+fn stand_requests(r: &Run) -> usize {
+    match &r.stand {
+        Some(Stand::Codex(s, _)) => s.calls().len(),
+        Some(Stand::Claude(s, _)) => s.calls().len(),
+        None => 0,
+    }
+}
+
+/// Dry only. Every model request is answered 429 (a rate limit); the case passes when the rig's
+/// own reading stops it (`STOPPED`, as at the first budget, quota or sign-in failure of a live
+/// run) and says what the limit cost: the requests the harness made before the stop was
+/// seen, its own retries included. The live provider's retries cannot be set to zero on
+/// Codex's built-in `amazon-bedrock` (its override takes `base_url`, `auth`, `http_headers` and
+/// `aws.*` only), so the dry provider keeps Codex's defaults too; this count is the bound.
+fn rate_limit(r: &mut Run) -> Step<()> {
+    if r.live {
+        return Err(fail("rate_limit is a dry case: a live run never asks for a limit"));
+    }
+    for _ in 0..40 {
+        if let Some(q) = r.codex() {
+            q.push(crate::codex::stream::Reply::Status(429, json!({"error": {"type": "rate_limit_exceeded", "code": "rate_limit_exceeded", "message": "Rate limit reached (scripted)"}})));
+        }
+        if let Some(q) = r.claude() {
+            q.push(crate::claude::stream::Reply::Error(429, "rate_limit_error"));
+        }
+    }
+    let before = stand_requests(r);
+    let asked = Instant::now();
+    r.send("Reply with exactly the word ONE.")?;
+    // The rig's own reading of a money failure, as every case has it.
+    let why = match r.until("the rig's stop", MODEL, |_| None::<()>) {
+        Err(Verdict::Stopped(why)) => why,
+        Err(v) => return Err(fail(format!("a 429 to every request was not read as a stop: {}", v.why()))),
+        Ok(()) => unreachable!(),
+    };
+    r.stop_expected = true;
+    let n = stand_requests(r) - before;
+    r.seen.push(format!("stopped after {n} model request(s) answered 429, {} ms after the prompt was posted: {why}", asked.elapsed().as_millis()));
+    if n == 0 {
+        return Err(fail("the stop came before any request reached the stand-in"));
+    }
+    Ok(())
+}
+
 fn approval(r: &mut Run, name: &str, option: &str) -> Step<()> {
     let file = format!("{name}-card.txt");
     let cmd = format!("touch {file}");
@@ -744,11 +795,33 @@ fn question(r: &mut Run) -> Step<()> {
 fn stop(r: &mut Run) -> Step<()> {
     // A loop that waits for a file nobody makes: Claude Code refuses a long `sleep` in the
     // foreground before it runs (and says to use such a loop).
+    let marker = "stop-never.txt";
     let cmd = "until [ -f stop-never.txt ]; do sleep 2; done";
     r.script_command("call_stop", cmd);
     let t = r.prompt(&run_text(cmd))?;
-    r.until("the command started", MODEL, |r| r.tools_in(t).iter().any(|x| x["body"]["phase"] == "started").then_some(()))?;
-    std::thread::sleep(Duration::from_secs(2));
+    // Proof that this command started, before the stop: its own tool row (the input names
+    // the marker), and the process seen when the processes can be read.
+    let ours = |x: &Value| x["body"]["phase"] == "started" && x["body"].to_string().contains(marker);
+    let started = r.until("a command started", MODEL, |r| r.tools_in(t).iter().find(|x| x["body"]["phase"] == "started").cloned());
+    let started = match started {
+        Ok(x) => x,
+        Err(Verdict::Fail(_)) if r.turn_end(t).is_some() => return Err(Verdict::NotTriggered("the turn ended with no command started".into())),
+        Err(v) => return Err(v),
+    };
+    if !r.tools_in(t).iter().any(ours) {
+        return Err(Verdict::NotTriggered(format!("the command started is not the one asked for: {}", started["body"]["input"])));
+    }
+    let seen_at = Instant::now();
+    let mut observed = running(marker);
+    while observed == Some(false) && seen_at.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(500));
+        observed = running(marker);
+    }
+    match observed {
+        Some(true) => {}
+        Some(false) => return Err(Verdict::NotTriggered("the command's tool row came, but its process was never seen running".into())),
+        None => r.seen.push("the processes could not be read: the command's own tool row is the only proof it started".into()),
+    }
     r.refresh();
     if let Some(done) = r.tools_in(t).iter().find(|x| x["body"]["phase"] == "completed") {
         return Err(Verdict::NotTriggered(format!("the command ended before the stop: {}", done["body"]["output"])));
@@ -762,24 +835,26 @@ fn stop(r: &mut Run) -> Step<()> {
     if how(&end) != "interrupted" {
         return Err(fail(format!("after a stop the turn ended {}", how(&end))));
     }
-    // Whether the command outlived the stop is reported, not judged: a stop is the interrupt
-    // written and the turn ended (delivery.md 7; sidecar.md 3.3); what the harness does with a
-    // running command is its own. Looked at for 15 s.
+    // Whether the command outlived the stop is a separate observation, reported, not judged:
+    // a stop is the interrupt written and the turn ended (delivery.md 7; sidecar.md 3.3); what
+    // the harness does with a running command is its own. Looked at for 15 s.
     let ended = Instant::now();
-    while running("stop-never.txt") && ended.elapsed() < Duration::from_secs(15) {
+    while running(marker) == Some(true) && ended.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(500));
     }
-    r.seen.push(match running("stop-never.txt") {
-        true => "the command still ran 15 s after the turn ended interrupted".into(),
-        false => format!("the command was gone {} ms after the turn ended", ended.elapsed().as_millis()),
+    r.seen.push(match running(marker) {
+        Some(true) => "the command still ran 15 s after the turn ended interrupted".into(),
+        Some(false) => format!("the command was gone {} ms after the turn ended", ended.elapsed().as_millis()),
+        None => "whether the command outlived the stop: unknown, the processes could not be read".into(),
     });
     Ok(())
 }
 
-/// Whether a process of this user has `what` in its command line.
-fn running(what: &str) -> bool {
-    let out = std::process::Command::new("ps").args(["-x", "-o", "command="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    out.lines().any(|l| l.contains(what))
+/// Whether a process of this user has `what` in its command line; `None` when the processes
+/// cannot be read (`ps` failed), which is never taken for "no process".
+fn running(what: &str) -> Option<bool> {
+    let out = std::process::Command::new("ps").args(["-x", "-o", "command="]).output().ok().filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).lines().any(|l| l.contains(what)))
 }
 
 /// A file change: Claude's Write asked by its rule and accepted; Codex's file item under
@@ -909,7 +984,8 @@ fn close_bg(r: &mut Run) -> Step<()> {
     }
     let t = r.prompt(&format!("Start this shell command in the background, so that it keeps running after your reply, and do not wait for it: {cmd}\nThen reply with exactly the word DONE."))?;
     r.ended(t)?;
-    if !running(marker) {
+    let Some(up) = running(marker) else { return Err(fail("the processes could not be read (ps failed)")) };
+    if !up {
         let tools: Vec<Value> = r.tools_in(t).iter().map(|x| json!([x["body"]["phase"], x["body"]["error"], x["body"]["output"]])).collect();
         return Err(Verdict::NotTriggered(format!("no background command runs after the turn: {tools:?}")));
     }
@@ -924,7 +1000,8 @@ fn close_bg(r: &mut Run) -> Step<()> {
         (a["state"] == "closed").then_some(a)
     })?;
     std::thread::sleep(Duration::from_secs(3));
-    if running(marker) {
+    let Some(outlived) = running(marker) else { return Err(fail("the processes could not be read (ps failed)")) };
+    if outlived {
         let told = closed["leftovers"].as_u64().is_some_and(|n| n > 0);
         if !told {
             return Err(fail(format!("the background command outlived the close and the close does not report it: {}", closed["close_outcome"])));
