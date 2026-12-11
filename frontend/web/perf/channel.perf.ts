@@ -258,6 +258,10 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
 function scroll(page: Page) {
   return page.evaluate(async sel => {
     const s = document.querySelector<HTMLElement>(sel)!
+    // The message rows the list holds: at rest, opened, and the most in any frame of the run.
+    const rows = () => s.querySelector('[data-rows]')!.childElementCount
+    const rest = rows()
+    let most = rest
     const ends: number[] = []
     const t0 = performance.now()
     // The reader's turn of the wheel lets go of the bottom (a set scrollTop alone is not the reader's).
@@ -265,6 +269,7 @@ function scroll(page: Page) {
     await new Promise<void>(ok => {
       const step = (now: number) => {
         ends.push(now - t0)
+        most = Math.max(most, rows())
         s.scrollTop -= 24
         if (now - t0 < 10_000) requestAnimationFrame(step)
         else ok()
@@ -280,8 +285,7 @@ function scroll(page: Page) {
     }
     // The older pages read on the way (each one put above while the view moved).
     const pages = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(e => e.name.includes('/api/chat?') && e.name.includes('before=') && e.startTime >= t0).length
-    // The message rows the list holds at its end.
-    return { frames: frames.length, longest: Math.max(...frames), over17: frames.filter(f => f > 17.5).length, over25: frames.filter(f => f > 25).length, fewest, pages, rows: s.querySelectorAll('[data-row]').length }
+    return { frames: frames.length, longest: Math.max(...frames), over17: frames.filter(f => f > 17.5).length, over25: frames.filter(f => f > 25).length, fewest, pages, rest, most }
   }, scroller)
 }
 
@@ -310,7 +314,9 @@ test('item 12 on the long channel: 10 s of scrolling up from its newest', async 
     fewest_frames_in_1s: stats(runs.map(r => r.fewest)),
     frames_over_17_5ms: stats(runs.map(r => r.over17)),
     frames_over_25ms: stats(runs.map(r => r.over25)),
-    rows_held_at_the_end: stats(runs.map(r => r.rows)),
+    pages_read: stats(runs.map(r => r.pages)),
+    rows_held_at_rest: stats(runs.map(r => r.rest)),
+    rows_held_at_most: stats(runs.map(r => r.most)),
     worst: { fewest_frames_in_1s: fewest, longest_frame_ms: Math.round(longest * 10) / 10 },
     tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over any 1 s window; no frame over 100 ms' },
     met: !fullYear ? 'not measured' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
