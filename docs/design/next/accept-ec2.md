@@ -379,8 +379,10 @@ API log keeps an output read as its rows' count and first and last `seq`, folds 
 answer into a repeat count, and cuts a body over 64 KiB to its size and head.
 
 Run 3 (`20261211-bf6562`), with both models allowed: `own_cli_hint` passed (the review
-approved); the verdicts of all three runs, with their tokens, are in accept.md section 3.1, and
-the archives' place too (`.local/accept/runs/<run id>/` as the run's folder for `ec2.sh`).
+approved); the verdicts of all the runs, with their tokens, are in accept.md section 3.1, and
+the archives' place too. Decided: a run's evidence (`out/`, the archives, and `steps/`, each
+step's record and output) is kept in the repository's `.local/accept/runs/<run id>/`, ignored by
+git (`/.local/`) and never committed; give that folder to `ec2.sh` as the run's folder.
 
 ### 8.2 Retries: accepted
 

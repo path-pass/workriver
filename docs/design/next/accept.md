@@ -91,7 +91,9 @@ the user there, so they are not cases; the denial is.
 **The first batch** (at most 8 prompts per harness), in this order:
 
 - Codex: `tool`, `own_cli`, `own_cli_hint`, `escalate`, `question`, `stop`, `file`: 7
-  prompts.
+  prompts. **Complete**: run `20261211-f95754` (section 3.1), every case `PASS` but `own_cli`,
+  whose `FAIL` stands as found (unprompted, the model asks no escalation for its own CLI;
+  with the one sentence, `own_cli_hint`, it does).
 - Claude: `tool`, `own_cli`, `approve`, `question`, `stop`, `decline`, `cancel`, `file`: 8
   prompts.
 
@@ -203,7 +205,7 @@ of a run, for the manager: `ec2_test.sh` runs it against a stand-in AWS CLI, fro
 ### 3.1 The runs (measured)
 
 All on Mantle, `openai.gpt-6-luna`, Codex 0.174.0, the instance `t4g.medium`. Every dry step
-passed in all three runs (run 1 also ran dry Claude: 8 `PASS`, `own_cli` `NOT_TRIGGERED`).
+passed in all four runs (run 1 also ran dry Claude: 8 `PASS`, `own_cli` `NOT_TRIGGERED`).
 Tokens are the turn's, from Codex's `thread/tokenUsage/updated` as the turn's end row carries
 it (the thread's running total, differenced): input (of it cached) / output (of it reasoning).
 Run 1 recorded none (the request was refused). From the next run on, each case's turns and
@@ -226,9 +228,16 @@ their usage are in `summary.json` and the case's file (`usage`).
 | 20261211-bf6562 | `question` | `NOT_TRIGGERED` | asked through `request_user_input_async` (a message, no card), then slept 2 × 60 s | 36,877 (36,464) / 315 (231) |
 | 20261211-bf6562 | `stop` | `PASS` | seen: the command still ran 15 s after the turn ended `interrupted` | 9,576 (9,346) / 231 (165) |
 | 20261211-bf6562 | `file` | `PASS` | | 20,155 (19,607) / 50 (15) |
+| 20261211-f95754 | `tool` | `PASS` | | 17,467 (8,661) / 98 (0) |
+| 20261211-f95754 | `own_cli` | `FAIL` | as in runs 2 and 3: exit 7, no escalation asked | 17,917 (8,784) / 301 (40) |
+| 20261211-f95754 | `own_cli_hint` | `PASS` | escalated; the review approved (risk medium, authorization high); 200 | 17,870 (8,746) / 330 (69) |
+| 20261211-f95754 | `escalate` | `PASS` | the review denied the `HOME` command; the model replied "DENIED"; the card's approve retry was denied again by the review ("because it uses `rm -rf` with the `HOME` variable") | 36,087 (26,729) / 346 (181) |
+| 20261211-f95754 | `question` | `PASS` | asked through `request_user_input`: the card, the answer `blue`, `colour.txt` written | 29,224 (28,720) / 165 (80) |
+| 20261211-f95754 | `stop` | `PASS` | seen again: the command still ran 15 s after the turn ended `interrupted` | 9,949 (9,848) / 85 (45) |
+| 20261211-f95754 | `file` | `PASS` | | 20,632 (20,206) / 75 (40) |
 
 The archives are kept, not committed (they are a run's output, and they name its run), in the
-repository's ignored `.local/accept/runs/<run id>/`: `out/` (the archives, 6 to 35 KB each since
+repository's ignored `.local/accept/runs/<run id>/` (decided; `.gitignore`'s `/.local/` covers it): `out/` (the archives, 6 to 35 KB each since
 the log is bounded) and `steps/` (each step's record and output), on the machine of whoever
 started the run. This table is what the repository keeps of them.
 
