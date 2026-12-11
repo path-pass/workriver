@@ -8,13 +8,15 @@
 
 /**
  * What is shown, but a well-formed emoji sequence first, matched whole (the group) so the
- * ignorables that build it stay as written: a black flag with its tags; pictographs (Unicode's
- * Extended_Pictographic), each with an optional presentation selector or skin tone, joined by
- * U+200D; a keycap. The `v` flag's RGI_Emoji would name them exactly but is past the build's
- * target (ES2023).
+ * ignorables that build it stay as written: the three recognised subdivision flags (England,
+ * Scotland, Wales: a black flag with the tags gbeng, gbsct, gbwls; any other tag string is
+ * shown); pictographs (Unicode's Extended_Pictographic), each with an optional presentation
+ * selector or skin tone, joined by U+200D; a keycap. The `v` flag's RGI_Emoji would name them
+ * exactly but is past the build's target (ES2023), and no Unicode data table is taken for a
+ * display rule: a joiner between two pictographs with no composed form stays as written.
  */
 // eslint-disable-next-line no-control-regex
-const SHOWN = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|[0-9#*]\uFE0F?\u20E3)|[\u0000-\u0008\u000b-\u001f\u007f\p{Default_Ignorable_Code_Point}]/gu
+const SHOWN = /(\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|[0-9#*]\uFE0F?\u20E3)|[\u0000-\u0008\u000b-\u001f\u007f\p{Default_Ignorable_Code_Point}]/gu
 
 /**
  * `s` with each control character but tab and newline as its symbol (U+2400 to U+241F, U+2421),

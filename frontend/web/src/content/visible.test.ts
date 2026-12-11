@@ -28,6 +28,14 @@ describe('visible', () => {
     expect(visible('\u{1f3f4}\u{e0067}')).toBe('\u{1f3f4}⟨U+E0067⟩')
   })
 
+  it('of the tag sequences, only the three recognised subdivision flags stay; any other is shown', () => {
+    const flag = (tags: string) => `\u{1f3f4}${[...tags].map(c => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('')}\u{e007f}`
+    for (const f of ['gbeng', 'gbsct', 'gbwls']) expect(visible(flag(f))).toBe(flag(f))
+    // Well formed, recognised by nobody: each tag as its code point.
+    expect(visible(flag('gbabc'))).toBe('\u{1f3f4}⟨U+E0067⟩⟨U+E0062⟩⟨U+E0061⟩⟨U+E0062⟩⟨U+E0063⟩⟨U+E007F⟩')
+    expect(visible(flag('ushi'))).toBe('\u{1f3f4}⟨U+E0075⟩⟨U+E0073⟩⟨U+E0068⟩⟨U+E0069⟩⟨U+E007F⟩')
+  })
+
   it('every invisible or reordering character is its code point; text, tabs and newlines stay', () => {
     expect(visible('​‌⁠⁡﻿­᠎ㅤ')).toBe('⟨U+200B⟩⟨U+200C⟩⟨U+2060⟩⟨U+2061⟩⟨U+FEFF⟩⟨U+00AD⟩⟨U+180E⟩⟨U+3164⟩')
     expect(visible('x‮txt⁦‏؜')).toBe('x⟨U+202E⟩txt⟨U+2066⟩⟨U+200F⟩⟨U+061C⟩')
