@@ -32,6 +32,12 @@ export function go(a: Address, replace = false) {
   window.dispatchEvent(new Event(MOVED))
 }
 
+/** The same place with no message named: its conversation opens at the newest (a new entry). */
+export function unnamed() {
+  const a = here()
+  if ('message' in a && a.message !== undefined) go({ ...a, message: undefined })
+}
+
 /** The address now; `/` becomes the last place, once. */
 export function useAddress(): Address {
   const [a, setA] = useState<Address>(() => {

@@ -8,6 +8,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import type { Agent, Message, Names } from '../api/types'
 import { Unreachable } from '../api/client'
 import { MessageRow, PendingContext, RowContext } from './Message'
+import { Opened, OpenedContext } from './opened'
 import { Outbox, pendingId } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 
@@ -62,7 +63,9 @@ async function draw(m: Message, lookup: Partial<Lookup> = {}, openThread?: (r: s
         <RefsContext.Provider value={{ project: 'p1', names, agents, ...lookup }}>
           <RowContext.Provider value={{ openThread }}>
             <PendingContext.Provider value={pending}>
-              <MessageRow m={m} at={false} />
+              <OpenedContext.Provider value={new Opened()}>
+                <MessageRow m={m} at={false} />
+              </OpenedContext.Provider>
             </PendingContext.Provider>
           </RowContext.Provider>
         </RefsContext.Provider>

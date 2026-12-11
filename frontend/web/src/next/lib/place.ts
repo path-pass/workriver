@@ -1,5 +1,5 @@
-// The place a virtual list holds (page.md 3.3, 3.4), one rule for every list that holds one
-// (the conversation, an agent's output): its bottom, or a message it was opened at.
+// The place a virtual list holds (page.md 3.3, 3.4): an agent's output, at its bottom or a
+// message it was opened at. The conversation's list of real rows has its own (chat/hold.ts).
 import { useEffect, type RefObject } from 'react'
 
 /** The keys that scroll a list that has the focus. */

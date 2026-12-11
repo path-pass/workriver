@@ -6,7 +6,7 @@ import type { Post } from '../api/conversation'
 import type { Message, Resolved } from '../api/types'
 import { proseSpans } from '@/content/proseSpans'
 import { namedAgents, outgoing, problem, typedNames } from './compose'
-import { Outbox, Outboxes, pendingId } from './outbox'
+import { Outbox, Outboxes, pendingId, sentSince, type Pending } from './outbox'
 
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
 const I = 'bbbbbbbb-0000-7000-8000-000000000002'
@@ -80,6 +80,18 @@ describe("a post's limits (14.2)", () => {
     expect(problem('x', [file('文'.repeat(85), 1)])).toBeNull()
     expect(problem('x', [file('big', 32 * 1024 * 1024)])).toEqual({ kind: 'tooLarge', most: 32 * 1024 * 1024 })
     expect(problem('x', [file('big', 32 * 1024 * 1024 - 1)])).toBeNull()
+  })
+})
+
+describe('a message sent since (Channel: to the newest)', () => {
+  const pending = (...drafts: string[]) => drafts.map(draft => ({ draft }) as Pending)
+  it('says a draft that was not pending before, and keeps no more than those pending now', () => {
+    const first = sentSince(new Set(['a', 'b']), pending('b', 'c'))
+    expect(first.fresh).toBe(true)
+    expect([...first.now], 'a written and gone is not kept').toEqual(['b', 'c'])
+    const next = sentSince(first.now, pending('c'))
+    expect(next.fresh).toBe(false)
+    expect([...next.now]).toEqual(['c'])
   })
 })
 

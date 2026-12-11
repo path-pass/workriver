@@ -11,6 +11,7 @@ import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
 import type { Agent, Message, RecordKind } from '../../api/types'
 import { MessageRow, RowContext } from '../Message'
+import { Opened, OpenedContext } from '../opened'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
 import { CardPlace } from './Card'
@@ -59,11 +60,13 @@ beforeAll(async () => {
   await import('@/content/Markdown')
 })
 
+let opened: Opened
 let host: HTMLDivElement, root: Root
 beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  opened = new Opened()
   moved.splice(0)
 })
 afterEach(() => {
@@ -78,9 +81,11 @@ async function draw(m: Message) {
         <TooltipProvider>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents }}>
             <RowContext.Provider value={{}}>
+              <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
                 <MessageRow m={m} at={false} />
               </CardPlace.Provider>
+              </OpenedContext.Provider>
             </RowContext.Provider>
           </RefsContext.Provider>
         </TooltipProvider>

@@ -9,6 +9,7 @@ import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused } from '../../api/client'
 import type { Message } from '../../api/types'
 import { MessageRow, RowContext } from '../Message'
+import { Opened, OpenedContext } from '../opened'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
 import { CardPlace } from './Card'
@@ -31,11 +32,13 @@ const answered = f.threads.gate.find(m => m.record?.kind === 'gate')!
 beforeAll(async () => {
   await import('@/content/Markdown')
 })
+let opened: Opened
 let host: HTMLDivElement, root: Root
 beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  opened = new Opened()
   svc.asked.splice(0)
   svc.answer = () => Promise.resolve({ answer: answered.record!.task!.answers![0], task: answered.record!.task })
 })
@@ -50,9 +53,11 @@ const draw = (m: Message) =>
       <TooltipProvider>
         <RefsContext.Provider value={{ project: m.project, names: {}, agents: new Map() }}>
           <RowContext.Provider value={{}}>
+            <OpenedContext.Provider value={opened}>
             <CardPlace.Provider value={{ intentNo: 'i1' }}>
               <MessageRow m={m} at={false} />
             </CardPlace.Provider>
+            </OpenedContext.Provider>
           </RowContext.Provider>
         </RefsContext.Provider>
       </TooltipProvider>,
@@ -90,6 +95,16 @@ it('"fail" needs what happened, and sends it with the gate the card shows', asyn
   type('the page is blank')
   await press('send fail')
   expect(svc.asked).toEqual([[waiting.record!.task!.id, { result: 'fail', text: 'the page is blank' }]])
+})
+
+it('"fail" opened and its text stay when the row is dropped and drawn again (opened.ts)', async () => {
+  await draw(waiting)
+  await press('fail…')
+  type('the page is blank')
+  await act(async () => root.render(<></>))
+  await draw(waiting)
+  expect(card().querySelector('textarea')!.value).toBe('the page is blank')
+  expect(button('send fail')!.disabled).toBe(false)
 })
 
 it('a refusal is shown in place, and the gate can be answered again', async () => {

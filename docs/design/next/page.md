@@ -74,7 +74,7 @@ The present page is `frontend/web` ([DESIGN.md](../../../DESIGN.md), `docs/desig
 | `session/` (sign-in) | **Kept**, as the page's sign-in form: an account and a password ([services.md](services.md) 4.2; 21.2 rule 2) | The user signs in on the page only |
 | `api/http.ts`, the page-load performance log | **Kept and re-pointed** to the new calls (perf.md section 5) | The mechanism stays |
 | `code/` (CodeLayer: the file tree beside the diff, "only show changed", the filter; FileDiff with diff2html) | **Its parts kept as the middle's code view** (section 5.2), written anew in `src/next/code/` (the tree, the diff as text rows from git's patch read by the page's own reader, `lib/patch.ts`), fed by R17 per line; the whole repository's tree (the switch "only show changed" off) is not in N4 | The user asked for code in the middle; R17 gives a diff, not a tree |
-| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, windowed with `react-virtuoso` (chat.md section 9), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
+| `conversations/Turns.tsx` (bubbles, the status line under a message), the input box | **Replaced** by `chat/`, built new (the old page keeps its own until Z): the right column's conversation, a list of real rows of its own (section 7.1), the @ picker in the existing `popover`; the status line draws a delivery's state (section 9) | One mechanism for all conversation |
 | `content/Chips` | **Kept and widened**: a task's chip (its name and title) and an agent's chip, drawn from a reference in a message | Section 3.4 |
 | `work/` (nodes, layout, findings, the gate's form, evidence) | **Changed** into `intents/`: one DAG drawn top to bottom, laid out by `@antv/layout`'s dagre as today; the line on the node; the task's facts head its thread | Decision 101; the user's input on the flow |
 | `planning/Rail.tsx` | **Changed** into `projects/` (the left column): two levels, the projects, then one project's intents with a way back; "machines" at the bottom; the intents' actions on their rows | No workspace, no unit; the user's input on the third draft |
@@ -918,10 +918,11 @@ conversation stays the one that was open.
   default here: perf.md 3.4's "a task's detail shows delivery notes whole" is met in the
   thread), the findings' cards, the gate's card, the approvals' cards. A blind review's
   head names the worker made for it.
-- **Messages** are windowed (`react-virtuoso` 4.18.24) and read in pages of 50 (perf.md
-  3.1). Scrolling up reads the page before. A jump (from "needs you", an address) needs a
-  read anchored at a message (section 14.1). A page is read when the list draws a row near
-  that end (not by the list's `startReached`, which waits 200 ms). A page is named by `pos`:
+- **Messages** are real rows: each one the list holds is in the DOM at its real size, with
+  no virtual list, no estimated or placeholder height and no `content-visibility`. They are
+  read in pages of 50 (perf.md 3.1). Scrolling up reads the page before. A jump (from "needs
+  you", an address) needs a read anchored at a message (section 14.1). A page is read at an
+  end when the zone (below) reaches past it. A page is named by `pos`:
   back before the first `pos` the list has, on after the last ([services.md](services.md)
   4.3). **A read's answer is for the list shown when it was asked**: once that list is gone
   (read anew, ended by a failure, closed with its view) the answer changes nothing, a
@@ -930,23 +931,50 @@ conversation stays the one that was open.
   starts with none of it, and an answer is checked and used in one step; an ask made of a
   list drawn before the last page came reads nothing. A notice that comes while a list that
   does not reach the newest goes on is kept, and read once a page reaches the newest.
+- **One distance decides what the list holds and what it reads**: the zone, the view and one
+  view's height on each side of it. The list holds the pages of the rows in the zone and
+  drops the others, in the commit after the one that drew them (before the next paint when
+  rows came; after the scroll or the change of size that moved the zone otherwise), and reads a page at an end
+  only when the zone reaches past that end (`chat/window.ts`). So a page read at an end lies
+  partly in the zone when it comes and is kept, and a page is dropped only when it lies
+  wholly outside the zone, where nothing reads it again: whatever a page's size (a message
+  that came is a page of one row; 50 one-line rows can be shorter than the view), the list
+  comes to rest and asks nothing more until the reader moves or a notice comes. Each page keeps the
+  positions the service gave it, to read the page before it and the one after it (`newer`
+  while more remained, else `upto`): a page dropped is read again on the way back from the
+  position its neighbour gave, never one worked out, and a list whose page at the newest
+  was dropped no longer reaches the newest. The scrollbar stands for the pages kept, not
+  for the whole conversation. **A selection holds its pages** (decided by the user): the
+  pages of its ends, and those between them and the zone, are kept until it is collapsed, so
+  a selection is never taken out of the DOM; the reads never stop, so the rows held grow only
+  while the reader holds a selection and moves away from it. The focus holds nothing: a
+  focused control whose page is dropped loses the focus (what its row's reader opened is
+  kept apart, below). What
+  a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
+  for as long as the conversation is shown, a jump to another of its messages included, so a
+  row read again is drawn as it was left:
+  "show all" and the text it read, a card's whole request shown, a question's answers given,
+  a gate's "fail" opened and its text. The same parts in "needs you" keep their own.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
   or kept as above), and then **the rows it draws again by id, in one request**
   (`GET /api/messages?ids=`): a delivery's word, a place in the line, a root's count of
   replies change with no new message. A held message is replaced whole by a later reading
   of it, whichever read it came by. A notice that comes while a read is in flight makes that
   read stale: the view reads once more when it returns (the reader's rule, 14.3).
-- **When a page comes above**, its rows have their real heights before they are put above
-  the view: they are drawn first, hidden, inside the list's scroller above its rows (the same
-  layout, so the same width, fractions and scrollbar included), measured once (once their
-  heights exist they are neither drawn there nor measured again), and given to the
-  virtual list with those heights before its first index goes down, which moves the view by
-  their sum. So nothing in the view moves when
-  the page comes or when its rows are drawn, whether the reader is still or moving the view,
-  and nothing is put back afterwards or judges who moved the view. `react-virtuoso` 4.18.24
-  takes heights for rows put above only with the project's patch
-  (`frontend/web/patches/README.md`): without it each such row gets the last measured row's
-  height, and a measurement taken while the page is being put above lands on the wrong rows.
+- **The list's place has one writer** (`chat/hold.ts`): nothing else writes its scrollTop,
+  and the scroller's `overflow-anchor: none` keeps the browser's own anchoring out. The place
+  is the bottom, the message jumped to at the view's middle, or the reader's own place: a
+  row and its top in the rows' box. It is put from the rows' real sizes alone, before the
+  browser paints: after each commit of the list, and when a row, the rows or the view
+  change size (a change inside a row, its Markdown drawn late or "show all", is one of its
+  size). No timer, no animation, no clock.
+- **When a page comes above or is dropped above**, nothing in the view moves, whether the
+  reader is still or moving the view: the reader's row has moved in the rows' box by what
+  came or went above it, and the view is moved by as much, from where it was just before the
+  commit changed the rows (in the same task, so no move of the reader's falls between; the
+  browser would have clamped the view to a shorter range first). A reader's move does not
+  move the row in the box, so a correction never takes a move of the reader's back, and
+  nothing is put back afterwards.
 - **A draft has no conversation yet**: an intent's channel is usable once it is delegated
   (chat.md section 1). The page reads an intent's list once the intent read says it has a
   machine, with the list's placeholder (section 11) until that read answers; a draft's
@@ -970,21 +998,41 @@ conversation stays the one that was open.
   "show all" (perf.md 3.4).
 - **System messages** are cards (section 8). A notice of a record whose one place is
   elsewhere is one line with a link: "feat/offline-core asks to merge a91e3b4 → merges".
-- **New messages** arrive at the bottom; at the bottom the list follows; otherwise "N new"
-  jumps down. A page read on below a list that does not reach the newest is not new
-  messages: the list does not follow it (following would draw its last rows and read on
+- **New messages** arrive at the bottom; at the bottom the list follows. **While the list
+  does not reach the newest** (after a jump, or once the reader went up so far that its newest
+  pages were dropped), a control "to the newest" stands at its bottom: it reads the list anew
+  from the newest and opens it at its bottom (after a jump, the address then names no
+  message, so back returns to it). It is marked once a notice of messages came
+  (a notice says nothing of where: it may be another conversation's); it carries no count,
+  since nothing there knows how many. A message sent from
+  such a list does the same, and its row is then drawn at the bottom. A page read on below a
+  list that does not reach the newest is not new messages: the list does not follow it (following would draw its last rows and read on
   again, down to the newest, without the reader). The list holds the place it was put, its
-  bottom or the message jumped to, whatever the virtual list estimated: whenever its rows or
-  its view change size (rows that came, rows measured however late) it is put there again;
-  no time ends it. A list opened at the newest holds its bottom; one opened at a message,
-  that message in the middle. The bottom is given to the virtual list as its own last row
-  (`'LAST'`), not as a row's number: it reads it at each of its scrolls to its first place,
-  so a row that comes while it puts itself there (the user's own message, an agent's reply)
-  is where it scrolls to, not below the view. The reader moving the view lets go, and that is read from the
-  reader's input alone (a turn of the wheel, a touch moving, a key in the list, a pointer
-  held on it or its bar): a move of the view that follows none of these is the page's or the
-  virtual list's and lets go of nothing. The view back at the bottom of a list that reaches
-  the newest takes its bottom again.
+  bottom or the message jumped to, at each of the moments above; no time ends it. A list
+  opened at the newest holds its bottom, so a row that comes while it puts itself there
+  (the user's own message, an agent's reply, a card taller than the rows) is drawn there, in
+  view; once the view has been at the bottom it is at the bottom in every frame after. One
+  opened at a message holds that message in the middle. A pixel below the last row keeps the
+  bottom row whole where its height is fractional. **A move of the view the list did
+  not make is the reader's; and because WebKit runs an input's scroll where the page does not
+  see it yet, an input toward the older that can scroll lets go at once.** The first part
+  holds whatever moved the view (the wheel, a touch, a key, the bar, a find in the page, a
+  focus brought into view): the move lets go of the message jumped to and of the bottom, and
+  it takes the bottom again when it ends, the reader's row kept, within a pixel of the bottom
+  of a list that reaches the newest. Nothing else takes it. The list knows its own moves: the
+  place it last put the view, as the browser took it, the same number, fractions and all (a
+  fraction of a pixel off it is a move); the browser clamping the view to the end of a range
+  that shrank under it is the one move it makes by itself, and where it leaves the view is
+  then the list's own (that end, as the integer sizes give it, is known to within a pixel).
+  The second part names three inputs, each heard only toward the older and where it can
+  scroll the list that way (a wheel that zooms, that something took before, or that a
+  scroller inside the list takes does not scroll it; a touch is one finger's, and a second
+  ends its claim until the touches end): a turn of the wheel up; a scrolling key up (PageUp,
+  ArrowUp, Home, Shift+Space) that nothing took before it (not prevented, not typed in a text
+  field); a touch whose finger has moved down past the slop. Without it, a placement between
+  two frames writes the bottom over the reader's turn or key before the page sees the move.
+  Nothing lets go without its direction, and nothing else is listened to. The touch is proven
+  in Chromium only: a touch drag cannot be made in WebKit here.
 - **The input box** at the bottom: Markdown; Enter sends, Shift+Enter a new line;
   "attach" (W32). **The recipient is chosen in one place: the chip before the box**
   (chat.md section 2: a name in the text is not an @). A click on the chip, or "@" typed
@@ -1570,14 +1618,14 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
 |---|---|---|
 | 1 Click, typing, @ completion, expand | 100 / 200 ms | The input box is its own component; the @ picker filters the agents already loaded; expand reads only a long message's rest |
 | 2 Switch to an intent (also the large one) | 200 / 500 ms | Two reads at once: the intent (with its lines and the counts by state) and the last page of its channel. Item 2's "task list" is **the intent's nodes in view** (the manager's reading, section 19, item 3). **At 500 ms the title line, the line key, the counts by state and the nodes in view are drawn and take a click, and the channel's last screen is usable.** The large intent's first layout is item 16's, measured from the data's arrival, with a placeholder until then: the one case where the nodes come later than 500 ms; measure both |
-| 3 Open a channel (the long one) | 200 / 500 ms | The last 50 by the covering index; windowed. The spike met the blocking tier at 297 ms p95 and missed the aim: instrument the list's mount and bottom alignment first, as it recommends |
+| 3 Open a channel (the long one) | 200 / 500 ms | The last 50 by the covering index, drawn as real rows. The spike met the blocking tier at 297 ms p95 and missed the aim: instrument the list's mount and bottom alignment first, as it recommends |
 | 4 Open a task thread (the long one) | 200 / 500 ms | As item 3, plus the thread head's one read |
 | 5 Open a task's detail | 200 / 500 ms | A task's detail is its thread's head: one read beside item 4's |
 | 6 Own message shown "not delivered" | 100 / 200 ms | Drawn from the draft at send, replaced by the written row by its draft id |
 | 7 "Not delivered" → "in progress" and on, one machine | 100 / 300 ms | The chat notice (deliveries); the newest page of the open place |
 | 9 Someone's message shown, one machine | 300 ms / 1 s | The same; the list appends without moving the reader |
-| 11 Paging up 50 | 300 ms / 1 s | `firstItemIndex` lowered by the page's count in one update (the spike: 33 ms, no displacement) |
-| 12 Scrolling 10 s | No dropped frame / ≥ 30 fps, no frame over 100 ms | Windowed lists everywhere (left column, conversation, output, waiting list, merges); the flow draws only the nodes in view (React Flow's `onlyRenderVisibleElements`); Markdown only for drawn rows; images sized before they load |
+| 11 Paging up 50 | 300 ms / 1 s | The page's rows put above in one commit, the view moved by what moved its row, before paint; rows drawn again only when their message changes, a message's Markdown only when its text does |
+| 12 Scrolling 10 s | No dropped frame / ≥ 30 fps, no frame over 100 ms | Windowed lists everywhere (left column, output, waiting list, merges), the conversation bounded to the pages within a view's height of the view; the flow draws only the nodes in view (React Flow's `onlyRenderVisibleElements`); Markdown only for drawn rows; images sized before they load |
 | 13 First open to usable | 2.5 / 5 s | The left column and the current view's reads first; Mermaid, jsdiff and the layout library loaded when first needed; no task on open over 50 ms |
 | 14 Agent output, one machine | 500 ms / 2 s | The output notice, then a read after the last position (the file and its `seq`) |
 | 15 Partial refresh | as 9 | The notice of its kind, then the open views of that kind read again (14.3); the script counts the requests each change makes |
@@ -2059,7 +2107,7 @@ graph, tested there, and deleting the old folders breaks no build.
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
 | Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot, and the old `code/` whole (P4 wrote `src/next/code/` anew: the old one reads the old page and draws diff2html's HTML). `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
-| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; patched for rows put above: `frontend/web/patches/README.md`); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
+| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; for the agent's output; patched for rows put above: `frontend/web/patches/README.md`); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
 
 - **The dictionaries are split by domain** in P1's first commit (one i18next namespace per
   folder of `src/next/`, three files each), with `app/`'s table of views, one line a

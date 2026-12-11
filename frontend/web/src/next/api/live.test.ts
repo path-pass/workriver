@@ -42,6 +42,18 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
+  it('a_view_hears_each_notice_of_its_kinds_and_not_the_streams_first_event', async () => {
+    const live = new Live({ hidden: () => false }, () => 0)
+    const c = controlled()
+    const heard: Notice[] = []
+    live.open({ kinds: ['work', 'chat'], read: c.read, heard: n => heard.push(n) })
+    live.first()
+    live.notice(task)
+    live.notice({ kinds: ['agents'] })
+    live.notice({ kinds: ['chat', 'agents'] })
+    expect(heard).toEqual([task, { kinds: ['chat', 'agents'] }])
+  })
+
   it('a_view_reads_once_however_many_notices_came', async () => {
     const live = new Live({ hidden: () => false }, () => 0)
     const c = controlled()

@@ -71,7 +71,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => t.stop())
 
-const scroller = '[data-conversation-list] [data-virtuoso-scroller]'
+const scroller = '[data-conversation-list] [data-scroller]'
 
 /** The tiers (perf.md 2), in ms at p95. */
 const ITEM_3 = { aim: 200, blocking: 500 }
@@ -109,7 +109,7 @@ function opening(page: Page, intent: string, no: number) {
       // end; Infinity while it is not drawn.
       const off = () => {
         const list = document.querySelector<HTMLElement>('[data-conversation-list]')
-        const s = list?.querySelector<HTMLElement>('[data-virtuoso-scroller]')
+        const s = list?.querySelector<HTMLElement>('[data-scroller]')
         const last = s?.querySelector<HTMLElement>(`[data-message="${list!.dataset.last}"]`)
         if (!list || list === was || !s || !last) return Infinity
         return Math.max(Math.abs(last.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom), s.scrollHeight - s.clientHeight - s.scrollTop)
@@ -194,27 +194,19 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
     const r = await page.evaluate(async sel => {
       const s = document.querySelector<HTMLElement>(sel)!
       const list = s.closest<HTMLElement>('[data-conversation-list]')!
-      const [held, first] = [Number(list.dataset.count), list.dataset.first!]
+      const first = list.dataset.first!
       // The anchor: the list's first message, which the top shows once scrolled there; with
       // the older page above it, it stays at the top of the view.
       const where = () => {
         const a = s.querySelector<HTMLElement>(`[data-message="${first}"]`)
         return a ? Math.abs(a.getBoundingClientRect().top - s.getBoundingClientRect().top) : Infinity
       }
-      // The older page drawn by the virtual list: the anchor's row, as the virtual list renders
-      // it, stands after the page's rows (its `data-index`, its place in the data the virtual
-      // list drew, is 0 until then), or a row of the page is drawn above it. The counts the list
-      // states are not enough: React sets them before the virtual list draws. The list draws no
-      // rows beyond the view, so with the anchor at the top, the page's rows are placed above
-      // the view rather than drawn.
-      const olderDrawn = () => {
-        const a = s.querySelector<HTMLElement>(`[data-message="${first}"]`)
-        const row = a?.closest<HTMLElement>('[data-index]')
-        const rows = [...s.querySelectorAll<HTMLElement>('[data-message]')]
-        return Number(row?.dataset.index) > 0 || rows.findIndex(x => x.dataset.message === first) > 0
-      }
+      // The older page drawn: its rows in the list above the anchor's (how many: `added`).
+      const above = () => [...s.querySelectorAll<HTMLElement>('[data-message]')].findIndex(x => x.dataset.message === first)
       const frame = () => new Promise<number>(ok => requestAnimationFrame(ok))
       const t0 = performance.now()
+      // The reader's turn of the wheel lets go of the bottom (a set scrollTop alone is not the reader's).
+      s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
       s.scrollTop = 0
       // Every frame from the trigger: how far the anchor is from its place. The end: the first
       // frame at which rows of the older page are drawn above the anchor and the anchor is at its
@@ -226,13 +218,13 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
         const at = where()
         worst = Math.max(worst, at)
         if (after >= 0) after++
-        else if (olderDrawn() && at <= 1) {
+        else if (above() > 0 && at <= 1) {
           drawn = now - t0
           after = 0
         }
         if (now - t0 > 10_000) throw new Error('no older page drawn with the anchor at its place within 10 s')
       }
-      return { drawn, added: Number(list.dataset.count) - held, worst }
+      return { drawn, added: above(), worst }
     }, scroller)
     expect(r.added).toBe(50)
     off.push(r.worst)
@@ -242,7 +234,7 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
   })
   const ms = stats(xs)
   report({
-    item: '11 paging up 50 (trigger → the older page drawn by the virtual list and the anchor at its place)',
+    item: '11 paging up 50 (trigger → the older page drawn above the anchor, the anchor at its place)',
     browser: browserName,
     data: t.data,
     ms,
@@ -266,13 +258,18 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
 function scroll(page: Page) {
   return page.evaluate(async sel => {
     const s = document.querySelector<HTMLElement>(sel)!
-    const list = s.closest<HTMLElement>('[data-conversation-list]')!
-    const held = Number(list.dataset.count)
+    // The message rows the list holds: at rest, opened, and the most in any frame of the run.
+    const rows = () => s.querySelector('[data-rows]')!.childElementCount
+    const rest = rows()
+    let most = rest
     const ends: number[] = []
     const t0 = performance.now()
+    // The reader's turn of the wheel lets go of the bottom (a set scrollTop alone is not the reader's).
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
     await new Promise<void>(ok => {
       const step = (now: number) => {
         ends.push(now - t0)
+        most = Math.max(most, rows())
         s.scrollTop -= 24
         if (now - t0 < 10_000) requestAnimationFrame(step)
         else ok()
@@ -286,7 +283,9 @@ function scroll(page: Page) {
       if (start + 1000 > ends[ends.length - 1]!) break
       fewest = Math.min(fewest, ends.filter(x => x > start && x <= start + 1000).length)
     }
-    return { frames: frames.length, longest: Math.max(...frames), over17: frames.filter(f => f > 17.5).length, over25: frames.filter(f => f > 25).length, fewest, pages: (Number(list.dataset.count) - held) / 50 }
+    // The older pages read on the way (each one put above while the view moved).
+    const pages = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(e => e.name.includes('/api/chat?') && e.name.includes('before=') && e.startTime >= t0).length
+    return { frames: frames.length, longest: Math.max(...frames), over17: frames.filter(f => f > 17.5).length, over25: frames.filter(f => f > 25).length, fewest, pages, rest, most }
   }, scroller)
 }
 
@@ -315,6 +314,9 @@ test('item 12 on the long channel: 10 s of scrolling up from its newest', async 
     fewest_frames_in_1s: stats(runs.map(r => r.fewest)),
     frames_over_17_5ms: stats(runs.map(r => r.over17)),
     frames_over_25ms: stats(runs.map(r => r.over25)),
+    pages_read: stats(runs.map(r => r.pages)),
+    rows_held_at_rest: stats(runs.map(r => r.rest)),
+    rows_held_at_most: stats(runs.map(r => r.most)),
     worst: { fewest_frames_in_1s: fewest, longest_frame_ms: Math.round(longest * 10) / 10 },
     tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over any 1 s window; no frame over 100 ms' },
     met: !fullYear ? 'not measured' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',

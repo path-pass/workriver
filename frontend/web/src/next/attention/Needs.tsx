@@ -14,7 +14,7 @@ import type { Message, Needs as Answer } from '../api/types'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
-import { Verdicts } from '../chat/cards/Gate'
+import { NO_VERDICT, Verdicts } from '../chat/cards/Gate'
 import { useWritten } from '../chat/cards/written'
 import { useChatText } from '../chat/text'
 import { useProjects } from '../projects/shared'
@@ -151,6 +151,7 @@ function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][numb
   const here = useAttentionText()
   // Its answer came back: "pass" stays off until the row read changes (written.ts).
   const w = useWritten(g)
+  const draft = useState(NO_VERDICT)
   return (
     <Row
       kind="gate"
@@ -173,6 +174,7 @@ function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][numb
         <Verdicts
           task={g.task}
           off={w.wrote}
+          draft={draft}
           took={() => {
             w.took(null)
             answered()

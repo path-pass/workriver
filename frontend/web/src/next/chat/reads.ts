@@ -16,6 +16,10 @@
 // - **Up**: one page back from `older`, when the list draws a row near its top.
 // - **On**: one page forward, when a list that does not reach the newest draws a row near its
 //   bottom.
+// - **Kept**: the list says which of its pages it keeps (`keep`: those of the rows near the
+//   view, window.ts, and those a selection holds); the others are dropped, and read again on
+//   the way back to them from the position their neighbour gave (list.ts). Nothing stops the
+//   reads.
 //
 // Every forward read starts at the position the service gave for going that way (`newer`
 // while more remains, else `upto`: list.ts `forward`), never at another field taken to be
@@ -28,13 +32,18 @@
 // awaited between; an answer of another generation is neither used nor clears anything, a
 // failure as much as a page. A failure ends its generation: a position no longer taken
 // (`position.invalid`) has the reader read from the newest again; any other shows its frame, and the next read starts again. A closed view's reads end the same way.
-// An ask made of a list drawn before the last page came (its first or last message no longer
-// the list's) reads nothing.
+// An ask made of a list drawn before the last page came (not the list held) reads nothing.
+// **To the newest** reads a list anew from the newest, as a refused position does.
+// **A page's answer is for the edge it was asked from**: it is used, or its refusal handled,
+// only while that edge's position is still the one it was asked with; once the list dropped
+// that edge's page the answer is dropped, a page as much as a refusal, and catching up ends
+// there (what it was for is read once a page reaches the newest again, as any notice heard
+// while the list does not).
 import { Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
 import type { ChatPage, Message } from '../api/types'
-import { after, before, forward, reread, start, type Held } from './list'
+import { after, before, forward, keep, older, reread, start, type Held } from './list'
 
 export interface Deps {
   read(way: Way): Promise<ChatPage>
@@ -55,6 +64,8 @@ class Gen {
   on = false
   /** A notice came while the list did not reach the newest: read once it does. */
   heard = false
+  /** A notice of chat came while the list did not reach the newest: said on "to the newest". */
+  marked = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
   constructor(readonly n: number) {}
@@ -68,8 +79,11 @@ export class Reads {
     private readonly deps: Deps,
     /** The message the list opens around, once. */
     private at: string | undefined,
-    /** What to show: the list (with which list it is: a list read anew is a new one), or a failure. */
-    private readonly shown: (held: Held | undefined, error?: unknown, made?: number) => void,
+    /**
+     * What to show: the list (with which list it is: a list read anew is a new one, and whether a
+     * notice was heard while it did not reach the newest), or a failure.
+     */
+    private readonly shown: (held: Held | undefined, error?: unknown, made?: number, heard?: boolean) => void,
   ) {}
 
   /** The reader's read: the first page, or catching up. */
@@ -92,10 +106,17 @@ export class Reads {
       for (let more = true; more; ) {
         going(life)
         more = false
-        await this.ask(g, () => this.deps.read({ after: forward(g.held!) }), p => {
-          this.set(g, after(g.held!, p))
-          more = p.newer !== undefined
-        })
+        const from = forward(g.held)
+        const taken = await this.ask(
+          g,
+          () => this.deps.read({ after: from }),
+          p => {
+            this.set(g, after(g.held!, p))
+            more = p.newer !== undefined
+          },
+          () => g.held!.end && forward(g.held!) === from,
+        )
+        if (!taken && g === this.gen && !g.held.end) g.heard = true
       }
     }
     if (g !== this.gen || g.held === undefined) return
@@ -114,28 +135,61 @@ export class Reads {
     if (this.gen !== null) this.gen.drawn = ids
   }
 
-  /** One page back from the top of the list that starts at `first`, when there is one and none is on its way. */
-  async older(first: string): Promise<void> {
+  /** The list keeps its pages `from` to `to` (indexes in its pages), when it is the list `drawn` (no page came since). */
+  keep(drawn: Held, from: number, to: number): void {
     const g = this.gen
     const h = g?.held
-    if (g == null || h?.older === undefined || g.up || h.items[0]?.id !== first) return
+    if (g == null || h === undefined || h !== drawn) return
+    const k = keep(h, from, to)
+    if (k !== h) this.set(g, k)
+  }
+
+  /** One page back from the top of the list drawn, when it is the list held, there is one and none is on its way. */
+  async older(drawn: Held): Promise<void> {
+    const g = this.gen
+    const h = g?.held
+    const from = h === undefined ? undefined : older(h)
+    if (g == null || from === undefined || g.up || h !== drawn) return
     g.up = true
-    await this.ask(g, () => this.deps.read({ before: h.older! }), p => this.set(g, before(g.held!, p)))
+    await this.ask(
+      g,
+      () => this.deps.read({ before: from }),
+      p => this.set(g, before(g.held!, p)),
+      () => older(g.held!) === from,
+    )
     g.up = false
   }
 
-  /** One page on from the bottom of the list that ends at `last`, when it does not reach the newest. */
-  async onward(last: string): Promise<void> {
+  /** One page on from the bottom of the list drawn, when it is the list held and does not reach the newest. */
+  async onward(drawn: Held): Promise<void> {
     const g = this.gen
     const h = g?.held
-    if (g == null || h === undefined || h.end || g.on || h.items[h.items.length - 1]?.id !== last) return
+    if (g == null || h === undefined || h.end || g.on || h !== drawn) return
     g.on = true
-    await this.ask(g, () => this.deps.read({ after: forward(h) }), p => {
-      this.set(g, after(g.held!, p))
-      // What was heard on the way is read now that the list reaches the newest.
-      if (g.held!.end && g.heard) this.deps.again()
-    })
+    const from = forward(h)
+    await this.ask(
+      g,
+      () => this.deps.read({ after: from }),
+      p => {
+        this.set(g, after(g.held!, p))
+        // What was heard on the way is read now that the list reaches the newest.
+        if (g.held!.end && g.heard) this.deps.again()
+      },
+      () => !g.held!.end && forward(g.held!) === from,
+    )
     g.on = false
+  }
+
+  /**
+   * To the newest: the list is read anew from the newest (a new list; nothing of the old one's on
+   * its way is used). What is shown stays until it comes; asked again before then, nothing more.
+   */
+  newest(): void {
+    const g = this.gen
+    if (g === null || g.held === undefined) return
+    this.gen = new Gen(g.n + 1)
+    this.at = undefined
+    this.deps.again()
   }
 
   /** The view closed: nothing on its way is used, and nothing more is read. */
@@ -145,24 +199,40 @@ export class Reads {
 
   /**
    * One request for the list `g`; its answer is used (`use`) or handled as a failure only while
-   * `g` is the list shown, checked in the same step. A failure that is not the list's to handle
-   * (a read stopped because its view closed or hid) goes on up.
+   * `g` is the list shown and, for a page, while the edge it was asked from is still there
+   * (`edge`), checked in the same step. A failure that is not the list's to handle (a read stopped
+   * because its view closed or hid) goes on up. Whether the answer was used.
    */
-  private async ask<T>(g: Gen, request: () => Promise<T>, use: (answer: T) => void): Promise<void> {
+  private async ask<T>(g: Gen, request: () => Promise<T>, use: (answer: T) => void, edge: () => boolean = () => true): Promise<boolean> {
     let p: T
     try {
       p = await request()
     } catch (e) {
-      if (g !== this.gen) return
+      if (g !== this.gen || !edge()) return false
       if (!this.failed(g, e)) throw e
-      return
+      return false
     }
-    if (g === this.gen) use(p)
+    if (g !== this.gen || !edge()) return false
+    use(p)
+    return true
   }
 
   private set(g: Gen, h: Held) {
     g.held = h
-    this.shown(h, undefined, g.n)
+    // A list that reaches the newest has read what was heard.
+    if (h.end) g.marked = false
+    this.shown(h, undefined, g.n, g.marked)
+  }
+
+  /**
+   * A notice of chat (somewhere: a notice says nothing of where): said while the list does not
+   * reach the newest, for "to the newest". It reads nothing; the reader's read does.
+   */
+  chat(): void {
+    const g = this.gen
+    if (g === null || g.held === undefined || g.held.end || g.marked) return
+    g.marked = true
+    this.shown(g.held, undefined, g.n, true)
   }
 
   /**

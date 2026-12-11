@@ -1,7 +1,7 @@
 // A thread in place of the channel (page.md 7.1, decision 128): "← i14 channel" at the top,
 // then the thread's list (the channel's list on its root, the root first). Esc, outside a field,
 // goes back. A task's thread has a head (TaskHead.tsx); any other thread has none.
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { isField } from '@/lib/isField'
 import * as calls from '../api/calls'
 import { useLive } from '../api/useLive'
@@ -10,6 +10,7 @@ import type { Agents } from './agents'
 import { CardPlace } from './cards/Card'
 import { Channel, type ChannelOf } from './Channel'
 import { Composer } from './Composer'
+import { Opened } from './opened'
 import type { Outboxes } from './outbox'
 import { TaskHead } from './TaskHead'
 import { useChatText } from './text'
@@ -32,9 +33,13 @@ export interface Talk {
 /** A conversation's list and, when it takes messages, its input box under it. */
 export function Conversation({ of, at, head, talk, intentNo, task }: { of: ChannelOf; at?: string; head?: ReactNode; talk: Talk; intentNo?: string; task?: string }) {
   const outbox = talk.outboxes.of(of)
+  // What the user opened in the rows, by message id: kept while this conversation is shown (a
+  // jump to another of its messages too), so a row dropped with its page and read again, or
+  // drawn again from the jump, is drawn as it was left.
+  const opened = useMemo(() => new Opened(), [of.project, of.intent, of.root])
   return (
     <CardPlace.Provider value={{ intentNo }}>
-      <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} outbox={outbox} />
+      <Channel key={`${of.root ?? ''}/${at ?? ''}`} of={of} at={at} head={head} agents={talk.agents} outbox={outbox} opened={opened} />
       {talk.open && <Composer key={of.root ?? ''} place={{ ...of, intentNo, task }} agents={talk.agents} outbox={outbox} />}
     </CardPlace.Provider>
   )

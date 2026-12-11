@@ -13,6 +13,7 @@ import type { Approval, Message, RequestWhole } from '../../api/types'
 import { LiveContext } from '../../api/useLive'
 import { LARGE } from '../../agents/output/text'
 import { MessageRow, RowContext } from '../Message'
+import { Opened, OpenedContext } from '../opened'
 import { RefsContext } from '../refs'
 import fx from './__fixtures__/cards.json'
 import { CardPlace } from './Card'
@@ -42,11 +43,13 @@ vi.mock('../../app/route', () => ({ go: () => {} }))
 beforeAll(async () => {
   await import('@/content/Markdown')
 })
+let opened: Opened
 let host: HTMLDivElement, root: Root, live: Live
 beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  opened = new Opened()
   live = new Live({ hidden: () => false }, () => 0)
   svc.answers.splice(0)
   svc.requests.splice(0)
@@ -65,9 +68,11 @@ const draw = (m: Message) =>
         <TooltipProvider>
           <RefsContext.Provider value={{ project: m.project, names: {}, agents: new Map() }}>
             <RowContext.Provider value={{}}>
+              <OpenedContext.Provider value={opened}>
               <CardPlace.Provider value={{ intentNo: 'i1' }}>
                 <MessageRow m={m} at={false} />
               </CardPlace.Provider>
+              </OpenedContext.Provider>
             </RowContext.Provider>
           </RefsContext.Provider>
         </TooltipProvider>
@@ -330,6 +335,23 @@ describe('an approval (8.3)', () => {
     await press('show the whole request')
     await vi.waitFor(() => expect(text()).toContain('item/permissions/requestApproval'))
     expect(svc.requests).toEqual([approvalOf(m).id])
+  })
+
+  it('the whole request shown and a question\'s answer given stay when the row is dropped and drawn again (opened.ts)', async () => {
+    const m = cardOf('permissions')
+    await draw(m)
+    await press('show the whole request')
+    await vi.waitFor(() => expect(text()).toContain('item/permissions/requestApproval'))
+    await act(async () => root.render(<></>))
+    await draw(m)
+    await vi.waitFor(() => expect(text()).toContain('item/permissions/requestApproval'))
+    const q = cardOf('question')
+    await draw(q)
+    await act(async () => card().querySelector<HTMLInputElement>('input[type="radio"]')!.click())
+    await act(async () => root.render(<></>))
+    await draw(q)
+    expect(card().querySelector<HTMLInputElement>('input[type="radio"]')!.checked).toBe(true)
+    expect(button('send')!.disabled).toBe(false)
   })
 
   it('while an answer waits its controls are hidden and the answer is listed with its state line', async () => {
