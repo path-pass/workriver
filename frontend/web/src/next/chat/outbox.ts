@@ -30,6 +30,14 @@ export interface Outgoing extends Shown {
 /** An item: one not sent keeps how its post is made; a sent one only what its row shows. */
 export type Pending = (Outgoing & { state: 'sending' | 'held' | 'refused'; error?: unknown }) | (Shown & { state: 'sent' })
 
+/**
+ * Whether `pending` holds a draft `before` did not (one sent since), and the drafts the next is
+ * compared with: those pending now (one written leaves the outbox, and is not kept).
+ */
+export function sentSince(before: ReadonlySet<string>, pending: readonly Pending[]): { fresh: boolean; now: Set<string> } {
+  return { fresh: pending.some(p => !before.has(p.draft)), now: new Set(pending.map(p => p.draft)) }
+}
+
 /** The id of the row drawn for a draft: never a message's. */
 export const pendingId = (draft: string) => `draft:${draft}`
 

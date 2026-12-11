@@ -24,7 +24,7 @@ import type { Held } from './list'
 import { MessageRow, PendingContext, SeenContext } from './Message'
 import { OpenedContext, type Opened } from './opened'
 import { Seen } from './seen'
-import { pendingId, usePending, type Outbox } from './outbox'
+import { pendingId, sentSince, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
 import { windowOf } from './window'
@@ -92,8 +92,8 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
   // where its row is drawn. Those pending before the list was shown do not move it.
   const sent = useRef(new Set(pending.map(p => p.draft)))
   useEffect(() => {
-    const fresh = pending.some(p => !sent.current.has(p.draft))
-    for (const p of pending) sent.current.add(p.draft)
+    const { fresh, now } = sentSince(sent.current, pending)
+    sent.current = now
     if (fresh && read !== undefined && !read.end) newest()
     // `newest` is the same act each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
