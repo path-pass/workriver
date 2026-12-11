@@ -1,6 +1,7 @@
 // A manager's line where it is referred to (page.md 3.2, 4): the crown, its state in 5.3's
 // words (the line of agents/line.ts, by the row the service decided), and "start again" (W6)
 // where its state calls for it: the one action a reference may carry. Its refusal shows in place.
+import { visible } from '@/content/visible'
 import { Crown } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAct } from '../api/act'
@@ -24,7 +25,7 @@ export function ManagerLine({ project, manager }: { project: string; manager: Ag
     <div className="flex flex-col gap-1" data-manager-line="">
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
         <Crown aria-label={t('manager')} size={12} strokeWidth={1.6} className="flex-none text-rail-ink-2" />
-        <span className="flex-none text-rail-ink-2">{manager.name}</span>
+        <span className="flex-none text-rail-ink-2">{visible(manager.name)}</span>
         {l.says ? (
           <span className={cn('min-w-0 truncate', RAIL_TONE[l.tone])}>{words(l.says)}</span>
         ) : (

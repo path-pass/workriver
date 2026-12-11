@@ -12,6 +12,7 @@ import { Live } from '../api/live'
 import { Refused } from '../api/client'
 import type { Harness, Listed, Load, Machine, MachineProcesses } from '../api/types'
 import { LiveContext } from '../api/useLive'
+import { bytes } from './Load'
 import { Machines } from './Machines'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -49,7 +50,8 @@ const proc = (pid: number, agent: string): Listed => ({ pid, start: 1_700_000_00
 const processes = (over: Partial<MachineProcesses> = {}): MachineProcesses => ({
   items: [proc(1, 'a1'), proc(2, 'a2')],
   complete: true,
-  files: [{ agent: 'a1', size: 6 * GiB }, { agent: 'a2', size: 6 * GiB }],
+  // The files the reader may read sum to 4 GiB; the service's total, every file's, is 12 GiB.
+  files: [{ agent: 'a1', size: 2 * GiB }, { agent: 'a2', size: 2 * GiB }],
   total: 12 * GiB,
   names: { a1: `worker ${RLO}1`, a2: 'worker-2' },
   ...over,
@@ -102,8 +104,9 @@ it("names each agent by the answer's names, in the groups, the files and the dia
   const c = card('here')
   expect(c.querySelector('[data-agent="a1"] [data-agent-name]')!.textContent).toBe('worker ⟨U+202E⟩1')
   expect(c.querySelector('[data-file="a2"]')!.textContent).toContain('worker-2')
-  // No file is over 10 GiB; their total is.
+  // The files listed sum to under 10 GiB; the service's total is over it, and is the one shown.
   expect(c.querySelector('[data-files-large]')).not.toBeNull()
+  expect(c.querySelector('[data-files] h3')!.textContent).toContain(`${bytes(12 * GiB, 'en')} in all`)
   await act(async () => c.querySelector<HTMLButtonElement>('[data-pick-all]')!.click())
   await act(async () => c.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
   const dialog = document.querySelector('[role="dialog"] [data-asking]')!
@@ -112,10 +115,11 @@ it("names each agent by the answer's names, in the groups, the files and the dia
   expect(document.body.textContent).not.toContain(RLO)
 })
 
-it('warns of nothing while the total is not over 10 GiB', async () => {
-  svc.processes = processes({ files: [{ agent: 'a1', size: GiB }], total: GiB })
+it("warns of nothing while the service's total is not over 10 GiB, whatever the files listed sum to", async () => {
+  svc.processes = processes({ files: [{ agent: 'a1', size: 6 * GiB }, { agent: 'a2', size: 6 * GiB }], total: GiB })
   await show()
   expect(card('here').querySelector('[data-files-large]')).toBeNull()
+  expect(card('here').querySelector('[data-files] h3')!.textContent).toContain(`${bytes(GiB, 'en')} in all`)
 })
 
 it("says another machine's refusal in its own words, with try again", async () => {

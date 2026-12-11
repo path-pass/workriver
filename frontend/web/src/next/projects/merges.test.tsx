@@ -62,6 +62,15 @@ it('names each request by what it carries, in one read', async () => {
   expect(group.querySelector('[data-ran="t1"]')!.textContent).toContain('i7#3')
 })
 
+it('draws five requests of five intents from that one read', async () => {
+  svc.items = [1, 2, 3, 4, 5].map(n => request({ id: `r${n}`, line: `l${n}`, intent: `i${n}`, intent_no: n, intent_title: `goal ${n}` }))
+  await show()
+  expect(svc.reads).toBe(1)
+  expect([...host.querySelectorAll('[data-merge-group]')].map(g => g.getAttribute('data-merge-group'))).toEqual(['i1', 'i2', 'i3', 'i4', 'i5'])
+  expect(host.querySelectorAll('[data-merge]')).toHaveLength(5)
+  expect(host.querySelector('[data-merge-group="i4"] h2')!.textContent).toContain('i4')
+})
+
 it('draws the title, the branch, the note and the models as text, a direction control shown', async () => {
   await show()
   const t = host.textContent!

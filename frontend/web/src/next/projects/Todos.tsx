@@ -43,6 +43,8 @@ export function Todos({ project }: { project: string }) {
   // The write answered and the list read still shows that row where it was (whoever moved it
   // since, the list then shows something newer; a to-do no longer listed waits for nothing).
   const unseen = made !== null && list.some(x => x.id === made.id && x.rank === made.before)
+  // Seen once, the wait is over: the row moved back later by another stops nothing.
+  if (made !== null && !unseen) setMade(null)
   const busy = ranking.busy || unseen
   const send = (m: Move | null) => {
     if (m === null || busy) return
@@ -164,7 +166,7 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
         </div>
         {todo.text && <Folded text={todo.text} />}
         <span className="text-xs text-ink-2" data-added-by="">
-          {t('todos.added', { who: by.you ? t('todos.you') : by.name, when: date(todo.created_at, false) })}
+          {t('todos.added', { who: by.you ? t('todos.you') : visible(by.name), when: date(todo.created_at, false) })}
         </span>
         {note}
         {w.error !== null && <RefusalLine error={w.error} />}
@@ -311,7 +313,7 @@ function ArchivedList({ project }: { project: string }) {
         const by = addedBy(x, agents.byId)
         return (
           <li key={x.id} data-todo={x.id} className="border-b border-line">
-            <ArchivedRow todo={x} who={by.you ? t('todos.you') : by.name} when={date(x.updated_at, false)} />
+            <ArchivedRow todo={x} who={by.you ? t('todos.you') : visible(by.name)} when={date(x.updated_at, false)} />
           </li>
         )
       })}

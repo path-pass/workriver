@@ -4,7 +4,7 @@
 import { visible } from '@/content/visible'
 import type { MergeRequest } from '../api/types'
 
-export interface Group<R extends MergeRequest = MergeRequest> {
+interface Group<R extends MergeRequest = MergeRequest> {
   intent: string
   requests: R[]
 }

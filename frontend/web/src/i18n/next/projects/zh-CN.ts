@@ -26,7 +26,6 @@ const zhCN: OneForm<typeof en> = {
   intentMenu: '{{name}} 的操作',
   manager: 'Manager',
   agent: {
-    none: '没有运行中的 manager',
     beside: '；{{fact}}',
   },
 

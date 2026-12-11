@@ -27,7 +27,6 @@ const en = {
   intentMenu: 'Actions of {{name}}',
   manager: 'Manager',
   agent: {
-    none: 'no manager running',
     beside: '; {{fact}}',
   },
 

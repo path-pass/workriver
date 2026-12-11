@@ -99,7 +99,7 @@ function Items({ id, items }: { id: string | null; items: Listed[] }) {
 }
 
 /** What a sweep says of the processes it took, and its receipt's failed read with a way to read it again. */
-export interface SweepWords {
+interface SweepWords {
   said: (p: Listed) => string | null
   /** The receipt could not be read, with nothing read before; undefined otherwise. */
   error: unknown

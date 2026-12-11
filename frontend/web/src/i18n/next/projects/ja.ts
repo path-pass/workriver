@@ -26,7 +26,6 @@ const ja: OneForm<typeof en> = {
   intentMenu: '{{name}} の操作',
   manager: 'Manager',
   agent: {
-    none: '動いている manager はありません',
     beside: '；{{fact}}',
   },
 

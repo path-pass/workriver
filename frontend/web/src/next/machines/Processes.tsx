@@ -24,7 +24,7 @@ import type chatEn from '@/i18n/next/chat/en'
 import { useText } from '@/i18n/next'
 
 /** Above this total the output files are warned of (page.md 6.2, sidecar.md). */
-export const FILES_WARN = 10 * 1024 ** 3
+const FILES_WARN = 10 * 1024 ** 3
 
 const key = (p: Listed) => `${p.pid}:${p.start}`
 

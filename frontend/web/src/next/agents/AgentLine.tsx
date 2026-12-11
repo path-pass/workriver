@@ -2,6 +2,7 @@
 // words with what stands beside it, and the quiet lines under it (what waits for it, the user's
 // stops and closes, its previous run's leftovers, a worker's sentence, a blind worker's task).
 // On hover or focus its facts; "copy id". A click shows its output beside the list.
+import { visible } from '@/content/visible'
 import { useEffect, useReducer } from 'react'
 import { cn } from '@/lib/utils'
 import { hasText } from '@/i18n/next'
@@ -45,7 +46,7 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
   const facts = [
     a.harness && t('facts.harness', { harness: a.harness }),
     a.model && t('facts.asked', { model: a.model }),
-    a.runs_model ? t('facts.runs', { model: a.runs_model, version: a.runs_version ?? '' }) : t('facts.notReported'),
+    a.runs_model ? t('facts.runs', { model: visible(a.runs_model), version: visible(a.runs_version ?? '') }) : t('facts.notReported'),
     t('facts.since', { since: when(a.state_since_ms) }),
   ].filter(Boolean)
   return (

@@ -35,7 +35,7 @@ vi.mock('../api/calls', () => ({
     svc.archivedReads++
     return svc.archived
   },
-  liveAgents: async () => [{ id: 'mgr-id', name: 'mgr' } as Agent],
+  liveAgents: async () => [{ id: 'mgr-id', name: 'mgr' } as Agent, { id: 'odd-id', name: 'w \u202Eone' } as Agent],
   closedAgents: async () => [],
   addTodo: svc.post('addTodo'),
   editTodo: svc.post('editTodo'),
@@ -90,15 +90,18 @@ describe("a project's to-dos", () => {
   })
 
   it('draws a title and a text another wrote as text: a direction control is shown, not obeyed', async () => {
-    svc.open = [todo('a', 1, { title: 'fix \u202Etxt.exe', text: 'by \u202Ehand' })]
-    svc.archived = [todo('x', 9, { state: 'archived', title: 'old \u202Eone', text: 'its \u202Etext' })]
+    const odd = { kind: 'agent', agent: 'odd-id' } as const
+    svc.open = [todo('a', 1, { title: 'fix \u202Etxt.exe', text: 'by \u202Ehand', added_by: odd })]
+    svc.archived = [todo('x', 9, { state: 'archived', title: 'old \u202Eone', text: 'its \u202Etext', added_by: odd })]
     await show()
     expect(row('a').textContent).toContain('fix ⟨U+202E⟩txt.exe')
     expect(row('a').textContent).toContain('by ⟨U+202E⟩hand')
+    expect(row('a').querySelector('[data-added-by]')!.textContent).toContain('w ⟨U+202E⟩one')
     await act(async () => host.querySelector<HTMLButtonElement>('[data-archived] > button')!.click())
     await act(async () => {})
     expect(row('x').textContent).toContain('old ⟨U+202E⟩one')
     expect(row('x').textContent).toContain('its ⟨U+202E⟩text')
+    expect(row('x').textContent).toContain('w ⟨U+202E⟩one')
     expect(host.textContent).not.toContain('\u202E')
   })
 
@@ -155,6 +158,27 @@ describe("a project's to-dos", () => {
     await act(async () => live.notice({ kinds: ['projects'] }))
     await act(() => new Promise(r => setTimeout(r, 50)))
     await act(async () => key('a', 'ArrowDown'))
+    expect(svc.posts.length).toBe(2)
+  })
+
+  it('waits once per move: the row moved back by another later stops nothing', async () => {
+    svc.open = [todo('a', 1), todo('b', 2), todo('c', 3)]
+    await show()
+    const key = (id: string, k: string) => row(id).dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
+    const read = async () => {
+      await act(() => new Promise(r => setTimeout(r, 250)))
+      await act(async () => live.notice({ kinds: ['projects'] }))
+      await act(() => new Promise(r => setTimeout(r, 50)))
+    }
+    await act(async () => key('a', 'ArrowDown'))
+    const [, , rank] = svc.posts[0] as [string, string, number]
+    // Shown where the write put it: the wait is over.
+    svc.open = [todo('b', 2), todo('a', rank), todo('c', 3)]
+    await read()
+    // Another moved it back to its old rank: no move of the list waits on that.
+    svc.open = [todo('a', 1), todo('b', 2), todo('c', 3)]
+    await read()
+    await act(async () => key('b', 'ArrowDown'))
     expect(svc.posts.length).toBe(2)
   })
 
