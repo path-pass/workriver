@@ -47,7 +47,7 @@ without `heightEstimates`: (1) and (2) do not act there, (3) does. Whether the p
 needed is open: dropping it needs the output's paging measured without it in both
 browsers.
 
-Tests: `src/next/chat/virtuoso.test.tsx` fails without the patch (the rows put above and
+Tests: `src/next/agents/output/virtuoso.test.tsx` fails without the patch (the rows put above and
 the list's move) and when the installed or pinned version is not 4.18.24.
 `e2e/virtuoso.spec.ts` builds a small page twice, with the installed library and with the
 unpatched one (this patch taken back), and runs both in Chromium and WebKit: a first mount
