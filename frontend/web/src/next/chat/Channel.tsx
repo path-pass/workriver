@@ -175,9 +175,10 @@ function List({ held, at, reads }: { held: Held; at?: string; reads: () => Reads
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
     const from = Math.min(...kept)
     const to = Math.max(...kept)
+    // The pages at the ends are asked for of the list drawn, before what is kept changes it.
+    if (w.older) void r.older(held)
+    if (w.onward && !held.end) void r.onward(held)
     r.keep(held, from, to)
-    if (w.older) void r.older(items[0]!.id)
-    if (w.onward && !held.end) void r.onward(items[items.length - 1]!.id)
   }
   useLayoutEffect(() => {
     if (empty) return

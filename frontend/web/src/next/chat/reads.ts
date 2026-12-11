@@ -32,8 +32,7 @@
 // awaited between; an answer of another generation is neither used nor clears anything, a
 // failure as much as a page. A failure ends its generation: a position no longer taken
 // (`position.invalid`) has the reader read from the newest again; any other shows its frame, and the next read starts again. A closed view's reads end the same way.
-// An ask made of a list drawn before the last page came (its first or last message no longer
-// the list's) reads nothing.
+// An ask made of a list drawn before the last page came (not the list held) reads nothing.
 // **A page's answer is for the edge it was asked from**: it is used, or its refusal handled,
 // only while that edge's position is still the one it was asked with; once the list dropped
 // that edge's page the answer is dropped, a page as much as a refusal, and catching up ends
@@ -139,12 +138,12 @@ export class Reads {
     if (k !== h) this.set(g, k)
   }
 
-  /** One page back from the top of the list that starts at `first`, when there is one and none is on its way. */
-  async older(first: string): Promise<void> {
+  /** One page back from the top of the list drawn, when it is the list held, there is one and none is on its way. */
+  async older(drawn: Held): Promise<void> {
     const g = this.gen
     const h = g?.held
     const from = h === undefined ? undefined : older(h)
-    if (g == null || from === undefined || g.up || h!.items[0]?.id !== first) return
+    if (g == null || from === undefined || g.up || h !== drawn) return
     g.up = true
     await this.ask(
       g,
@@ -155,11 +154,11 @@ export class Reads {
     g.up = false
   }
 
-  /** One page on from the bottom of the list that ends at `last`, when it does not reach the newest. */
-  async onward(last: string): Promise<void> {
+  /** One page on from the bottom of the list drawn, when it is the list held and does not reach the newest. */
+  async onward(drawn: Held): Promise<void> {
     const g = this.gen
     const h = g?.held
-    if (g == null || h === undefined || h.end || g.on || h.items[h.items.length - 1]?.id !== last) return
+    if (g == null || h === undefined || h.end || g.on || h !== drawn) return
     g.on = true
     const from = forward(h)
     await this.ask(
