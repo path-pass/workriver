@@ -3,17 +3,17 @@
 // requests (no result, not withdrawn) first, then as its team made them.
 import type { MergeRequest } from '../api/types'
 
-export interface Group {
+export interface Group<R extends MergeRequest = MergeRequest> {
   intent: string
-  requests: MergeRequest[]
+  requests: R[]
 }
 
 /** Whether a request is open: no result, and not withdrawn. */
 export const isOpen = (r: MergeRequest) => r.result === null && r.state === 'requested'
 
 /** The requests by intent, each intent where its first request is in the service's order. */
-export function grouped(list: MergeRequest[]): Group[] {
-  const by = new Map<string, MergeRequest[]>()
+export function grouped<R extends MergeRequest>(list: R[]): Group<R>[] {
+  const by = new Map<string, R[]>()
   for (const r of list) {
     const g = by.get(r.intent)
     if (g) g.push(r)

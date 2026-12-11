@@ -7,8 +7,16 @@ import { ManagerLine } from '../projects/ManagerLine'
 import * as calls from './calls'
 import { Refused } from './client'
 import { OneAtATime } from './act'
+import type { Agent } from './types'
 
 const tick = () => new Promise(r => setTimeout(r, 0))
+
+/** A project's manager the user closed: its line offers "start again" (W6). */
+const closedManager: Agent = {
+  id: 'm1', machine: 'here', project: 'example', intent: null, role: 'manager', name: 'manager', harness: 'claude', model: null, generation: 1, turn: 3,
+  state: 'closed', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
+  runs_model: null, runs_version: null, closed_generation: 1, blind: null, situation: { row: 2 },
+}
 
 describe('every action is one at a time and shows its refusal in place', () => {
   it('a second run while one is on its way sends nothing', async () => {
@@ -133,7 +141,7 @@ describe('every action is one at a time and shows its refusal in place', () => {
     const start = vi.spyOn(calls, 'startManagerAgain').mockReturnValue(pending)
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     try {
-      await act(() => root.render(createElement(ManagerLine, { manager: null, project: 'example' })))
+      await act(() => root.render(createElement(ManagerLine, { manager: closedManager, project: 'example' })))
       const button = host.querySelector('button')!
       act(() => {
         button.click()

@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Load, Machine, MachineProcesses, MergeRequest, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Size, Source, Sweep, Task, TaskDetail, Todo, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, ListedProject, LineWhole, Listed, Load, Machine, MachineProcesses, Message, ProjectMergeRequest, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Size, Source, Sweep, Task, TaskDetail, Todo, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -11,9 +11,9 @@ export const session = () => http().get<SessionInfo>('/api/session')
 // --- reads ---
 
 /** The open projects, each with its intents under way and its needs-you number; how many machines have a sign-in expired. */
-export const projects = () => http().get<{ items: Project[]; signed_out_machines: number }>('/api/projects')
+export const projects = () => http().get<{ items: ListedProject[]; signed_out_machines: number }>('/api/projects')
 
-export const project = (id: string) => http().get<{ project: Project; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
+export const project = (id: string) => http().get<{ project: Project; manager: Agent; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
 
 /** Level two's intents under way, in rank order, each with its needs-you number; how many ended; the other projects' needs-you number. */
 export const sidebar = (project: string) => http().get<{ items: Intent[]; ended: number; others_need: number }>(`/api/projects/${enc(project)}/sidebar`)
@@ -79,7 +79,7 @@ export const machineProcesses = (machine: string) => http().get<MachineProcesses
 export const load = (machine: string) => http().get<Load>(`/api/machines/${enc(machine)}/load`)
 
 /** A project's merge requests, whole, by its intents' rank then the request's id (R9). */
-export const merges = (project: string) => http().get<{ items: MergeRequest[] }>(`/api/projects/${enc(project)}/merges`).then(r => r.items)
+export const merges = (project: string) => http().get<{ items: ProjectMergeRequest[] }>(`/api/projects/${enc(project)}/merges`).then(r => r.items)
 
 /** A project's open to-dos in rank order, and how many are archived (R21). */
 export const todos = (project: string) => http().get<{ items: Todo[]; archived: number }>(`/api/projects/${enc(project)}/todos`)

@@ -625,6 +625,15 @@ impl<B: AgentsStore> projects::Roles<B> for RoleRows<'_, B> {
     }
 }
 
+/// R12 a project's manager: its role's row, made with the project (data.md 6.1), whether it
+/// runs or is closed: the project's reads carry its line (page.md 14.1).
+pub fn manager_of<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Agent, Error> {
+    let p = c.principal(view)?;
+    let a = role_row(b, view, project, None)?;
+    authorize(&p, Action::ReadAgent, &Target::agent(reference(&a)))?;
+    Ok(a)
+}
+
 /// The row of a role, made with its project or intent: a fault when it is not there.
 fn role_row<B: AgentsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Agent, Fault> {
     b.role(O, view, project, intent)?.ok_or_else(|| match intent {

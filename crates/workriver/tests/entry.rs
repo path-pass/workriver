@@ -1257,14 +1257,14 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     // `projects/{id}`: R2 and R2a for the user; a worker has R2a and not R2.
     let p = fx.w.project.as_str();
     let as_user = ok(get(s.port, &format!("/api/projects/{p}"), &user));
-    assert_eq!(keys(&as_user), BTreeSet::from(["project", "repositories"].map(String::from)));
+    assert_eq!(keys(&as_user), BTreeSet::from(["manager", "project", "repositories"].map(String::from)));
     assert_eq!(get(s.port, &format!("/api/projects/{p}"), &fx.worker).status, 403);
     let repos = ok(get(s.port, &format!("/api/projects/{p}/repositories"), &fx.worker));
     assert_eq!(repos["items"], as_user["repositories"]);
     let manager = get(s.port, &format!("/api/projects/{p}"), &fx.manager);
     if manager.status == 200 {
         let m = manager.json();
-        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &fx.w.project)).unwrap();
+        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &workriver::agents::looks::Looks::default(), std::time::Instant::now(), &fx.w.project)).unwrap();
         assert_eq!(m.get("repositories").is_some(), parts.repositories.is_some());
     }
     // `tasks/{id}`: the user and a worker read R7; the blind reviewer its own task by R8,
@@ -3772,6 +3772,36 @@ fn the_left_columns_numbers_are_the_needs_counted() {
     assert_eq!(counts.as_object().unwrap().values().map(|n| n.as_u64().unwrap()).sum::<u64>(), tasks.len() as u64, "{counts}");
     assert_eq!(counts["waiting"], json!(tasks.iter().filter(|t| t["state"] == json!("waiting")).count()));
     assert_eq!(ok(get(s.port, &format!("/api/intents/{i}"), &fx.worker))["task_counts"], counts, "the worker of the intent: R7");
+}
+
+/// A project's reads carry its manager's line, the role's one row whether it runs or is closed
+/// (data.md 6.1), as `agents/{id}` has it; the list's rows its ended count beside its under-way
+/// one (page.md 4, 6.1, 14.1).
+#[test]
+fn a_project_s_reads_carry_its_manager_and_its_ended_count() {
+    let (fx, s, user) = serve_fx(waiting_for_the_user());
+    // One intent ended, so the count read is not the nothing a missing one would give.
+    let p = fx.w.project.as_str();
+    let last = whole(&s, &format!("/api/projects/{p}/sidebar"), &user).last().unwrap()["id"].as_str().unwrap().to_string();
+    ok(post(s.port, &format!("/api/intents/{last}/abandon"), &user, &json!({})));
+    let rows = ok(get(s.port, "/api/projects", &user));
+    let row = |p: &ProjectId| rows["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p.as_str())).cloned().unwrap();
+    let manager_of = |p: &ProjectId| fx.w.n.b.read(|v| Ok::<_, workriver::access::Error>(workriver::agents::role(fx.w.n.b, v, p, None)?.unwrap().id)).unwrap();
+    for (p, state) in [(&fx.w.project, None), (&fx.ended_project, Some("closed"))] {
+        let id = manager_of(p);
+        let agent = ok(get(s.port, &format!("/api/agents/{}", id.as_str()), &user))["agent"].clone();
+        let r = row(p);
+        assert_eq!(r["manager_agent"], agent, "{r}");
+        if let Some(state) = state {
+            assert_eq!(agent["state"], json!(state));
+        }
+        let ended = whole(&s, &format!("/api/projects/{}/intents?state=ended", p.as_str()), &user).len();
+        assert_eq!(r["ended"], json!(ended), "{r}");
+        // The project's own read, the user's and its manager's (R2 with R12).
+        assert_eq!(ok(get(s.port, &format!("/api/projects/{}", p.as_str()), &user))["manager"], agent);
+    }
+    assert_eq!(row(&fx.w.project)["ended"], json!(1));
+    assert_eq!(ok(get(s.port, &format!("/api/projects/{}", fx.w.project.as_str()), &fx.manager))["manager"]["id"], json!(manager_of(&fx.w.project).as_str()));
 }
 
 /// The gates that need the user are those of intents under way: abandoning an intent takes

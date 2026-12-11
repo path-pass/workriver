@@ -13,23 +13,20 @@ import { useAgentsText } from '../agents/text'
 import { useProjectsText } from './text'
 import { managerStartable } from './words'
 
-export function ManagerLine({ project, manager }: { project: string; manager: Agent | null | undefined }) {
+export function ManagerLine({ project, manager }: { project: string; manager: Agent }) {
   const { t, lang } = useProjectsText()
   const { t: say } = useAgentsText()
   const w = useAct()
-  if (manager === undefined) return null
   const words = (x: Words) => say(x.key as never, timed(x.values, lang))
-  const l = manager && line(manager, undefined, id => id.slice(0, 8))
-  const fact = manager && unusable(manager)
+  const l = line(manager, undefined, id => id.slice(0, 8))
+  const fact = unusable(manager)
   return (
     <div className="flex flex-col gap-1" data-manager-line="">
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
         <Crown aria-label={t('manager')} size={12} strokeWidth={1.6} className="flex-none text-rail-ink-2" />
-        {manager && <span className="flex-none text-rail-ink-2">{manager.name}</span>}
-        {!manager ? (
-          <span className="min-w-0 truncate text-rail-ink-2">{t('agent.none')}</span>
-        ) : l!.says ? (
-          <span className={cn('min-w-0 truncate', RAIL_TONE[l!.tone])}>{words(l!.says)}</span>
+        <span className="flex-none text-rail-ink-2">{manager.name}</span>
+        {l.says ? (
+          <span className={cn('min-w-0 truncate', RAIL_TONE[l.tone])}>{words(l.says)}</span>
         ) : (
           // A role's row never started: no state word, its start number 0 (5.3 row 6).
           <span className="min-w-0 truncate text-rail-ink-2">{say('start', { n: manager.generation })}</span>

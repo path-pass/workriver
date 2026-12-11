@@ -307,11 +307,12 @@ fn a_projects_requests_are_by_rank_then_request() {
 
 /// A project's list reads each kind of record once for the whole list (page.md 6.1, the
 /// manager's answer of P7's plan: the implementations by one named read over the list's
-/// lines): as many statements for requests on five lines as on one.
+/// lines; its intents' numbers and titles and its repositories' names likewise): as many
+/// statements for requests of five intents, on five lines, as for one.
 #[test]
 fn a_projects_list_reads_its_lines_together_however_many() {
     let w = World::new();
-    let measure = |w: &World| w.n.b.read(|v| Ok::<_, Error>(statements(v, || drop(merges::of_project(w.n.b, v, &w.mc, &w.project).unwrap())))).unwrap();
+    let measure = |w: &World| w.n.b.read(|v| Ok::<_, Error>(statements(v, || drop(workriver::views::project_merges(w.n.b, v, &w.mc, &w.project).unwrap())))).unwrap();
     let one = |w: &World, name: &str| {
         let t = w.team(name);
         let line = w.line(&t, Some(&w.remote));
@@ -326,8 +327,16 @@ fn a_projects_list_reads_its_lines_together_however_many() {
         one(&w, name);
     }
     assert_eq!(measure(&w), alone);
-    let read = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();
-    assert!(read.iter().all(|v| v.shows.implementations.len() == 1), "each request shows its own line's implementation");
+    let read = w.n.b.read(|v| workriver::views::project_merges(w.n.b, v, &w.mc, &w.project)).unwrap();
+    assert!(read.iter().all(|m| m.merge.shows.implementations.len() == 1), "each request shows its own line's implementation");
+    // Each by its intent's number and title and its repository's name.
+    let intents = w.n.b.read(|v| workriver::work::intents_of(w.n.b, v, &w.mc, &w.project, None)).unwrap();
+    let repositories = w.n.b.read(|v| projects::repositories(w.n.b, v, &w.mc, &w.project)).unwrap();
+    for m in &read {
+        let i = intents.iter().find(|i| i.id == m.merge.request.intent).unwrap();
+        let r = repositories.iter().find(|r| r.id == m.merge.request.repository).unwrap();
+        assert_eq!((m.intent_no, m.intent_title.as_str(), m.repository_name.as_str()), (i.no, i.title.as_str(), r.name.as_str()));
+    }
 }
 
 /// The table's merges row at equal ranks: by the request's id, whichever intent it is of.

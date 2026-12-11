@@ -13,9 +13,15 @@ export interface Project {
   state: 'open' | 'archived'
   manager: Model
   lead: Model
-  /** `GET /api/projects`' additions (R1): its intents under way, its needs-you number. */
-  under_way?: number
-  needs?: number
+}
+
+/** A row of `GET /api/projects` (R1): the project, its manager's line (R12; `manager` is its
+ *  model), its intents under way and ended, its needs-you number. */
+export interface ListedProject extends Project {
+  manager_agent: Agent
+  under_way: number
+  ended: number
+  needs: number
 }
 
 export type Source = { kind: 'remote'; url: string } | { kind: 'local'; path: string; machine: string }
@@ -324,6 +330,13 @@ export interface MergeRequest {
   state: 'requested' | 'withdrawn'
   result: { machine: string; repository: string; request_sha: string; outcome: { merged: { sha: string; how: MergeHow } } | { failed: { note: string | null } } } | null
   shows: Shows
+}
+
+/** A request of `GET /api/projects/{id}/merges`: named by its intent and its repository. */
+export interface ProjectMergeRequest extends MergeRequest {
+  intent_no: number
+  intent_title: string
+  repository_name: string
 }
 
 /** `GET /api/intents/{id}`: the intent, and its team, lines and merge requests as additions. */

@@ -11,7 +11,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
-import type { Agent, Intent, Machine, Project } from '../api/types'
+import type { Agent, Intent, ListedProject, Machine, Project } from '../api/types'
 import { LiveContext } from '../api/useLive'
 import { Column } from './Column'
 import fx from './__fixtures__/numbers.json'
@@ -20,15 +20,13 @@ import { SharedProjects } from './shared'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const answers = fx as unknown as {
-  projects: { items: Project[]; signed_out_machines: number }
+  projects: { items: ListedProject[]; signed_out_machines: number }
   sidebar: { items: Intent[]; ended: number; others_need: number }
-  project: { project: Project }
+  project: { project: Project; manager: Agent }
   machines: { items: Machine[]; this: string }
-  agents: Record<string, Agent[]>
 }
 
 vi.mock('../api/calls', () => ({
-  liveAgents: async (project: string) => answers.agents[project],
   project: async () => answers.project,
   sidebar: async () => answers.sidebar,
   machines: async () => answers.machines,

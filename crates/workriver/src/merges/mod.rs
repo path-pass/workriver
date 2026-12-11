@@ -282,13 +282,26 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
             FindingState::Deferred => c.deferred += n,
         }
     }
+    // Each line's implementations and each commit's reviews, indexed once, in their order.
+    let mut by_line: HashMap<&LineId, Vec<Ran>> = HashMap::new();
+    for t in &implementations {
+        if let Some(l) = &t.line {
+            by_line.entry(l).or_default().push(ran(t));
+        }
+    }
+    let mut by_commit: HashMap<(&LineId, &str), Vec<Ran>> = HashMap::new();
+    for t in &reviews {
+        if let (Some(l), Some(sha)) = (&t.line, t.reviewed_sha.as_deref()) {
+            by_commit.entry((l, sha)).or_default().push(ran(t));
+        }
+    }
     Ok(list
         .into_iter()
         .map(|request| {
             let result = results.get(&request.id).cloned();
             let shows = Shows {
-                implementations: implementations.iter().filter(|t| t.line.as_ref() == Some(&request.line)).map(ran).collect(),
-                reviews: reviews.iter().filter(|t| t.line.as_ref() == Some(&request.line) && t.reviewed_sha.as_deref() == Some(&request.head_sha)).map(ran).collect(),
+                implementations: by_line.get(&request.line).cloned().unwrap_or_default(),
+                reviews: by_commit.get(&(&request.line, request.head_sha.as_str())).cloned().unwrap_or_default(),
                 findings: counts.get(&request.line).copied().unwrap_or_default(),
             };
             MergeView { shows, request, result }

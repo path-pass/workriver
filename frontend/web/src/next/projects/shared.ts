@@ -5,14 +5,14 @@
 // notice of any of these, or of `projects`, reads it again (14.3: a view names every kind it draws).
 import { createContext, useContext } from 'react'
 import * as calls from '../api/calls'
-import type { Project } from '../api/types'
+import type { ListedProject } from '../api/types'
 import { useLive } from '../api/useLive'
 
 export const PROJECTS_KINDS = ['projects', 'work', 'inputs', 'chat', 'agents'] as const
 
 export interface Projects {
   /** Undefined until a read answers. */
-  data: { items: Project[]; signed_out_machines: number } | undefined
+  data: { items: ListedProject[]; signed_out_machines: number } | undefined
   /** The read failed, with nothing read before it to show. */
   error: unknown
   retry(): void
@@ -35,5 +35,5 @@ export function useProjects(): Projects {
 
 /** The needs-you number over every open project (the narrow bar's "projects"); undefined until read. */
 export function needsOverAll(p: Projects): number | undefined {
-  return p.data?.items.reduce((n, x) => n + (x.needs ?? 0), 0)
+  return p.data?.items.reduce((n, x) => n + x.needs, 0)
 }

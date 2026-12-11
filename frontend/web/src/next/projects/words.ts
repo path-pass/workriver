@@ -12,9 +12,9 @@ export interface Said {
   tone: Tone
 }
 
-/** Whether a manager's line offers "start again" (W6): it is closed or stopped, or there is none. */
-export function managerStartable(a: Agent | null): boolean {
-  return !a || a.state === 'closed' || a.state === 'stopped'
+/** Whether a manager's line offers "start again" (W6): it is closed or stopped. */
+export function managerStartable(a: Agent): boolean {
+  return a.state === 'closed' || a.state === 'stopped'
 }
 
 /** An intent row's state, from the row alone (README 5.1's state; 5.2's words are absent). */
