@@ -854,6 +854,16 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
 })
 
 /** The conversation's reads from now on, for two seconds of nobody touching the page. */
+/** A message the user posts in `place` through the service: its id. */
+async function say(d: Daemon, place: string, text: string): Promise<string> {
+  const r = await d.api.post<{ message: { id: string } }>(`/api/chat/post`, { place, text })
+  expect(r.status).toBe(200)
+  return r.body.message.id
+}
+
+/** The row of message `id` is drawn. */
+const drawn = (page: Page, id: string) => expect(page.locator(`[data-message="${id}"]`)).toBeAttached()
+
 async function askedAtRest(page: Page) {
   const asked: string[] = []
   const on = (r: Request) => r.url().includes('/api/chat?') && asked.push(r.url())
@@ -896,9 +906,7 @@ test('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ p
   await settled(page)
   // Fifteen messages, one at a time: the list catches each up as a page of one row.
   for (let k = 1; k <= 15; k++) {
-    const posted = await d.api.post(`/api/chat/post`, { place: `project:${harbor.id}`, text: `Made-up message ${k} of fifteen` })
-    expect(posted.status).toBe(200)
-    await expect(list(page)).toHaveAttribute('data-last', posted.body.id)
+    await drawn(page, await say(d, `project:${harbor.id}`, `Made-up message ${k} of fifteen`))
   }
   // Nobody touches the page: it comes to rest, and then asks the service nothing.
   await settled(page)
