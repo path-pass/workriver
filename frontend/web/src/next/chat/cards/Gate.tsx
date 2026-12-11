@@ -87,7 +87,9 @@ export const NO_VERDICT: VerdictDraft = { failing: false, why: '' }
 export function Verdicts({ task, off, took, draft }: { task: string; off: boolean; took: (after: GateTask | null) => void; draft: [VerdictDraft, (d: VerdictDraft) => void] }) {
   const { t } = useChatText()
   const act = useAct()
-  const [{ failing, why }, setDraft] = draft
+  const [{ failing, why }, set] = draft
+  // A draft with nothing in it is the default itself, so a row keeps nothing for it (opened.ts).
+  const setDraft = (d: VerdictDraft) => set(d.failing || d.why !== '' ? d : NO_VERDICT)
   const setFailing = (on: boolean) => setDraft({ failing: on, why })
   const setWhy = (text: string) => setDraft({ failing, why: text })
   const busy = act.busy || off

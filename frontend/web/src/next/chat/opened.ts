@@ -1,7 +1,8 @@
 // What the user opened in a conversation's rows (page.md 7.1): kept by message id outside the
 // rows, so a row dropped with its page and read again on the way back shows it as it was. One
 // per conversation shown (`Channel`), gone with it. A row's part keeps its own under its own
-// name (`key`): "show all" keeps the whole text it read.
+// name (`key`): "show all" keeps the whole text it read. A part put back to its default keeps
+// nothing.
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
 
 export class Opened {
@@ -27,10 +28,14 @@ export class Opened {
 
 export const OpenedContext = createContext<Opened | null>(null)
 
-/** A row's part's open state, by its message's id: as `useState`, kept outside the row. */
+/**
+ * A row's part's open state, by its message's id: as `useState`, kept outside the row. `first`
+ * is the part's default, one value for every row (a constant): set back to it, the part keeps
+ * nothing.
+ */
 export function useOpened<T>(id: string, key: string, first: T): [T, (value: T) => void] {
   const opened = useContext(OpenedContext)!
   const value = useSyncExternalStore(opened.subscribe, () => opened.get(id, key)) as T | undefined
-  const set = useCallback((v: T) => opened.set(id, key, v), [opened, id, key])
+  const set = useCallback((v: T) => opened.set(id, key, Object.is(v, first) ? undefined : v), [opened, id, key, first])
   return [value ?? first, set]
 }
