@@ -12,9 +12,9 @@ export interface Said {
   tone: Tone
 }
 
-/** Whether a manager's line offers "start again" (W6): it is closed or stopped, or there is none. */
-export function managerStartable(a: Agent | null): boolean {
-  return !a || a.state === 'closed' || a.state === 'stopped'
+/** Whether a manager's line offers "start again" (W6): it is closed or stopped. */
+export function managerStartable(a: Agent): boolean {
+  return a.state === 'closed' || a.state === 'stopped'
 }
 
 /** An intent row's state, from the row alone (README 5.1's state; 5.2's words are absent). */
@@ -57,15 +57,13 @@ export function stateAct(i: Intent, team: Team | null | undefined, lead: Agent |
 }
 
 /**
- * The rank that puts an intent between `above` and `below` (either may be none) in the order
- * the service lists them, (rank, no, id): W11's contract is one write that sets one intent's
- * rank to a whole number (permissions.md W11; work::rank_intent). Null when no whole number
- * can: two neighbours share a rank and the intent's own number does not fall between theirs.
- * Then nothing is sent and the row says so: the page never reports a place it did not get.
+ * The whole rank that puts `x` between `above` and `below` (either may be none) in a list the
+ * service orders by `lt`, its rank first: W11 and W18's contract is one write that sets one
+ * row's rank to a whole number (permissions.md W11, W18). Null when no whole number can: two
+ * neighbours share a rank and `x`'s next key does not fall between theirs. Then nothing is sent
+ * and the row says so: the page never reports a place it did not get.
  */
-export function rankFor(x: Pick<Intent, 'rank' | 'no' | 'id'>, above?: Pick<Intent, 'rank' | 'no' | 'id'>, below?: Pick<Intent, 'rank' | 'no' | 'id'>): number | null {
-  type K = Pick<Intent, 'rank' | 'no' | 'id'>
-  const lt = (a: K, b: K) => (a.rank !== b.rank ? a.rank < b.rank : a.no !== b.no ? a.no < b.no : a.id < b.id)
+export function rankAmong<K extends { rank: number }>(x: K, lt: (a: K, b: K) => boolean, above?: K, below?: K): number | null {
   const fits = (rank: number) => {
     const at = { ...x, rank }
     return (!above || lt(above, at)) && (!below || lt(at, below))
@@ -76,4 +74,11 @@ export function rankFor(x: Pick<Intent, 'rank' | 'no' | 'id'>, above?: Pick<Inte
   if (below.rank - above.rank >= 2) return above.rank + Math.floor((below.rank - above.rank) / 2)
   for (const r of [above.rank, below.rank]) if (fits(r)) return r
   return null
+}
+
+type IntentKey = Pick<Intent, 'rank' | 'no' | 'id'>
+
+/** An intent's place among its project's in the order the service lists them, (rank, no, id): `rankAmong`'s. */
+export function rankFor(x: IntentKey, above?: IntentKey, below?: IntentKey): number | null {
+  return rankAmong(x, (a, b) => (a.rank !== b.rank ? a.rank < b.rank : a.no !== b.no ? a.no < b.no : a.id < b.id), above, below)
 }

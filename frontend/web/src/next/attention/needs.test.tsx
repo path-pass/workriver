@@ -11,7 +11,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
-import type { Machine, Message, Needs as Answer, Project } from '../api/types'
+import type { ListedProject, Machine, Message, Needs as Answer } from '../api/types'
 import { LiveContext, type LiveRead } from '../api/useLive'
 import { SharedProjects } from '../projects/shared'
 import cards from '../chat/cards/__fixtures__/cards.json'
@@ -23,9 +23,11 @@ import { SharedNeeds, useNeedsRead, type AllNeeds } from './shared'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 type Page = { items: Message[]; next?: string; names?: AllNeeds['names'] }
+// The projects were captured before their rows carried `manager_agent` and `ended`, which
+// "needs you" does not read: what it reads of them is as the service wrote it.
 const f = fx as unknown as {
-  waits: { first: Answer; pages: Page[]; machines: { items: Machine[]; this: string }; projects: { items: Project[]; signed_out_machines: number } }
-  asks: { needs: Answer; projects: { items: Project[]; signed_out_machines: number }; card: { message: Message } }
+  waits: { first: Answer; pages: Page[]; machines: { items: Machine[]; this: string }; projects: { items: ListedProject[]; signed_out_machines: number } }
+  asks: { needs: Answer; projects: { items: ListedProject[]; signed_out_machines: number }; card: { message: Message } }
 }
 
 const { svc, record } = vi.hoisted(() => {

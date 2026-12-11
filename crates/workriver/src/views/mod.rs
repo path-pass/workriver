@@ -14,17 +14,17 @@ pub mod said;
 use crate::store::Sqlite;
 use workriver_unit::{Backend, Fault, FaultKind};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use workriver_chat::{Author, Channel, Message};
 
-use crate::access::{Action, Caller, Error, Target, Why, authorize};
+use crate::access::{Action, Caller, Error, Target, Who, Why, authorize};
 use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment};
-use crate::ids::{AgentId, ApprovalId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
+use crate::ids::{AgentId, ApprovalId, FindingId, IntentId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
@@ -53,11 +53,13 @@ fn part<T>(r: Result<T, Error>) -> Result<Option<T>, Error> {
 }
 
 
-/// A row of `projects` (R1, the user's): the project, how many of its intents are under way,
-/// and its needs-you number (page.md 4).
+/// A row of `projects` (R1, the user's): the project, its manager's line (R12), how many of
+/// its intents are under way and how many ended, and its needs-you number (page.md 4, 6.1).
 pub struct ProjectRow {
     pub project: ProjectView,
+    pub manager: AgentParts,
     pub under_way: u32,
+    pub ended: u32,
     pub needs: u32,
 }
 
@@ -68,17 +70,50 @@ pub struct Projects {
     pub signed_out_machines: u32,
 }
 
-pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>) -> Result<Projects, Error> {
+pub fn projects(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant) -> Result<Projects, Error> {
     let open = projects::open_projects(b, view, c)?;
     let counts = needs::counts(b, view, chat, c, &open.iter().map(|p| p.id.clone()).collect())?;
     let items = open
         .into_iter()
         .map(|project| {
             let under_way = work::count_intents(b, view, c, &project.id, work::Phase::UnderWay)?;
-            Ok(ProjectRow { needs: counts.of_project(&project.id), under_way, project })
+            let ended = work::count_intents(b, view, c, &project.id, work::Phase::Ended)?;
+            let manager = agent_parts(b, view, c, looks, now, agents::manager_of(b, view, c, &project.id)?)?;
+            Ok(ProjectRow { needs: counts.of_project(&project.id), manager, under_way, ended, project })
         })
         .collect::<Result<_, Error>>()?;
     Ok(Projects { items, signed_out_machines: needs::signed_out_machines(b, view, c)? })
+}
+
+/// A request of a project's list (R9), named for the page: its intent's number and title (R4)
+/// and its repository's name (R2a), each kind read once for the list (page.md 6.1).
+pub struct ProjectMerge {
+    pub merge: MergeView,
+    pub intent_no: i64,
+    pub intent_title: String,
+    pub repository_name: String,
+}
+
+/// `projects/{id}/merges`: R9's list, each request named. An R9 reader of a project's list
+/// (the user, its manager) reads its intents and its repositories.
+pub fn project_merges(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId) -> Result<Vec<ProjectMerge>, Error> {
+    let list = merges::of_project(b, view, c, project)?;
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ids: Vec<IntentId> = list.iter().map(|m| m.request.intent.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let intents: HashMap<IntentId, Intent> = work::intents_in(b, view, &ids)?.into_iter().map(|i| (i.id.clone(), i)).collect();
+    let repositories: HashMap<RepositoryId, String> = projects::repositories(b, view, c, project)?.into_iter().map(|r| (r.id, r.name)).collect();
+    list.into_iter()
+        .map(|merge| {
+            let r = &merge.request;
+            let i = intents.get(&r.intent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("merge request {} names intent {}, which is not here", r.id, r.intent)))?;
+            let repository_name = repositories.get(&r.repository).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("merge request {} names repository {}, which is not its project's", r.id, r.repository)))?;
+            Ok(ProjectMerge { intent_no: i.no, intent_title: i.title.clone(), repository_name, merge })
+        })
+        .collect()
 }
 
 /// `projects/{id}/sidebar` (R1, R4: the user's): the intents under way in rank order, each
@@ -101,16 +136,19 @@ pub fn sidebar(b: &Sqlite, view: &View<'_>, chat: &workriver_chat::Chat<Sqlite>,
     Ok(Sidebar { intents: intents.collect(), ended, others })
 }
 
-/// `projects/{id}`: the project (R2), and its repositories (R2a).
+/// `projects/{id}`: the project (R2), its manager's line (R12: an R2 reader reads its
+/// project's agents) and its repositories (R2a).
 pub struct ProjectParts {
     pub project: ProjectView,
+    pub manager: AgentParts,
     pub repositories: Option<Vec<Repository>>,
 }
 
-pub fn project(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ProjectId) -> Result<ProjectParts, Error> {
+pub fn project(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks, now: Instant, id: &ProjectId) -> Result<ProjectParts, Error> {
     let project = projects::show_project(b, view, c, id)?;
+    let manager = agent_parts(b, view, c, looks, now, agents::manager_of(b, view, c, id)?)?;
     let repositories = part(projects::repositories(b, view, c, id))?;
-    Ok(ProjectParts { project, repositories })
+    Ok(ProjectParts { project, manager, repositories })
 }
 
 /// `intents/{id}`: the intent (R4); its team (R5), its lines (R6) and its merge requests
@@ -252,16 +290,32 @@ pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Pa
 pub struct MachineParts {
     pub machine: Machine,
     pub harnesses: Vec<Harness>,
+    /// The user's alone, as "needs you" is (permissions.md R3): per harness, while an agent
+    /// there, not closed, carries an expired sign-in, since when and how many agents (page.md
+    /// 6.2, 14.1), earliest first. None in an agent's answer.
+    pub sign_in: Option<Vec<needs::SignIn>>,
 }
 
 pub fn machines(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>) -> Result<Vec<MachineParts>, Error> {
-    projects::machines(b, view, c)?.into_iter().map(|m| Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &m.id)?, machine: m })).collect()
+    let machines = projects::machines(b, view, c)?;
+    let mut sign_in = match c.principal(view)?.who() {
+        Who::User => Some(needs::sign_ins_by_machine(b, view)?),
+        _ => None,
+    };
+    machines
+        .into_iter()
+        .map(|m| Ok(MachineParts { harnesses: agents::harnesses(b, view, c, &m.id)?, sign_in: sign_in.as_mut().map(|s| s.remove(m.id.as_str()).unwrap_or_default()), machine: m }))
+        .collect()
 }
 
-/// One machine as [`machines`] has it: a write's receipt.
+/// One machine as [`machines`] has it: a write's receipt, which reads only that machine.
 pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &MachineId) -> Result<MachineParts, Error> {
     let machine = projects::show_machine(b, view, c, id)?;
-    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, id)?, machine })
+    let sign_in = match c.principal(view)?.who() {
+        Who::User => Some(needs::sign_ins_on(b, view, id)?),
+        _ => None,
+    };
+    Ok(MachineParts { harnesses: agents::harnesses(b, view, c, id)?, sign_in, machine })
 }
 
 /// `chat`, `messages/{id}`, `messages?ids=`: R14, what each message holds; for a card of a

@@ -1,9 +1,145 @@
 {
- "_": "The left column's answers as the service gave them in its test of the numbers (tests/entry.rs, the_left_columns_numbers_are_the_needs_counted): the projects, one project's sidebar, the project, the machines, and each project's live agents. A harness's path is this machine's own, written here as /usr/local/bin.",
+ "_": "The left column's answers as the service gave them in its test of the numbers (tests/entry.rs, the_left_columns_numbers_are_the_needs_counted): the projects, one project's sidebar, the project and the machines. A harness's path is this machine's own, written here as /usr/local/bin.",
+ "machines": {
+  "items": [
+   {
+    "harnesses": [],
+    "id": "0193a000-0000-7000-8000-00000000000b",
+    "name": "b",
+    "sign_in": [],
+    "state": "active"
+   },
+   {
+    "harnesses": [
+     {
+      "check_result": null,
+      "check_summary": null,
+      "checked_at_ms": null,
+      "harness": "claude",
+      "installed": true,
+      "models": null,
+      "passed_version": null,
+      "path": "/usr/local/bin/workriver-next",
+      "quota_seen_at_ms": null,
+      "seen_at_ms": 1796973042504,
+      "version": "fake"
+     },
+     {
+      "check_result": null,
+      "check_summary": null,
+      "checked_at_ms": null,
+      "harness": "codex",
+      "installed": true,
+      "models": null,
+      "passed_version": null,
+      "path": "/usr/local/bin/workriver-next",
+      "quota_seen_at_ms": null,
+      "seen_at_ms": 1796973042504,
+      "version": "fake"
+     }
+    ],
+    "id": "0193a000-0000-7000-8000-00000000000a",
+    "name": "here",
+    "sign_in": [
+     {
+      "agents": 2,
+      "harness": "codex",
+      "since_ms": 1767225600000
+     }
+    ],
+    "state": "active"
+   }
+  ],
+  "this": "0193a000-0000-7000-8000-00000000000a"
+ },
+ "project": {
+  "manager": {
+   "blind": null,
+   "close_outcome": null,
+   "closed_generation": null,
+   "generation": 2,
+   "harness": "claude",
+   "id": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+   "intent": null,
+   "leftovers": 0,
+   "machine": "0193a000-0000-7000-8000-00000000000a",
+   "model": null,
+   "name": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+   "orders": [],
+   "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+   "role": "manager",
+   "runs_model": "fake-1",
+   "runs_version": "0.1",
+   "situation": {
+    "row": 15
+   },
+   "start_error": null,
+   "started_by": {
+    "kind": "workriver"
+   },
+   "state": "idle",
+   "state_since_ms": 1796973043578,
+   "turn": 9,
+   "unusable_reason": null,
+   "unusable_since_ms": null,
+   "waits": {
+    "held": null,
+    "waiting": 0
+   }
+  },
+  "project": {
+   "id": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+   "lead": {
+    "harness": "codex",
+    "model": "gpt-lead"
+   },
+   "manager": {
+    "harness": "claude",
+    "model": null
+   },
+   "state": "open",
+   "title": "one"
+  },
+  "repositories": [
+   {
+    "id": "01a263f0-9247-73fe-aec7-91ce393af347",
+    "name": "app",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "source": {
+     "kind": "remote",
+     "url": "https://example.org/app.git"
+    },
+    "state": "active"
+   },
+   {
+    "id": "01a263f0-9248-7192-b9a8-0e5c9fa95503",
+    "name": "tools",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "source": {
+     "kind": "local",
+     "machine": "0193a000-0000-7000-8000-00000000000a",
+     "path": "/srv/tools"
+    },
+    "state": "active"
+   },
+   {
+    "id": "01a263f0-9248-7192-b9a8-0e5d82320d26",
+    "name": "infra",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+    "source": {
+     "kind": "local",
+     "machine": "0193a000-0000-7000-8000-00000000000b",
+     "path": "/srv/infra"
+    },
+    "state": "active"
+   }
+  ]
+ },
  "projects": {
   "items": [
    {
-    "id": "01a25fee-964e-73b4-ac25-314a6392eb1c",
+    "ended": 0,
+    "id": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
     "lead": {
      "harness": "codex",
      "model": "gpt-lead"
@@ -12,13 +148,48 @@
      "harness": "claude",
      "model": null
     },
+    "manager_agent": {
+     "blind": null,
+     "close_outcome": null,
+     "closed_generation": null,
+     "generation": 2,
+     "harness": "claude",
+     "id": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+     "intent": null,
+     "leftovers": 0,
+     "machine": "0193a000-0000-7000-8000-00000000000a",
+     "model": null,
+     "name": "01a263f0-9246-7574-b5d0-7b1540a90dca",
+     "orders": [],
+     "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
+     "role": "manager",
+     "runs_model": "fake-1",
+     "runs_version": "0.1",
+     "situation": {
+      "row": 15
+     },
+     "start_error": null,
+     "started_by": {
+      "kind": "workriver"
+     },
+     "state": "idle",
+     "state_since_ms": 1796973043578,
+     "turn": 9,
+     "unusable_reason": null,
+     "unusable_since_ms": null,
+     "waits": {
+      "held": null,
+      "waiting": 0
+     }
+    },
     "needs": 7,
     "state": "open",
     "title": "one",
     "under_way": 3
    },
    {
-    "id": "01a25fee-96ce-775b-85ba-6f33deaeb891",
+    "ended": 0,
+    "id": "01a263f0-9281-7555-b4e4-9be1408665bf",
     "lead": {
      "harness": "codex",
      "model": null
@@ -26,6 +197,58 @@
     "manager": {
      "harness": "claude",
      "model": null
+    },
+    "manager_agent": {
+     "blind": null,
+     "close_outcome": {
+      "alive": [],
+      "ended": [],
+      "incomplete": [],
+      "unverifiable": []
+     },
+     "closed_generation": 1,
+     "generation": 1,
+     "harness": "claude",
+     "id": "01a263f0-9281-7555-b4e4-9be2d5cb3b76",
+     "intent": null,
+     "leftovers": 0,
+     "machine": "0193a000-0000-7000-8000-00000000000a",
+     "model": null,
+     "name": "01a263f0-9281-7555-b4e4-9be2d5cb3b76",
+     "orders": [
+      {
+       "generation": 1,
+       "id": "01a263f0-9285-72b0-988a-2087e44a6703",
+       "kind": "close",
+       "reason": null,
+       "state": "effect",
+       "turn": null,
+       "word": "took_effect"
+      }
+     ],
+     "project": "01a263f0-9281-7555-b4e4-9be1408665bf",
+     "role": "manager",
+     "runs_model": null,
+     "runs_version": null,
+     "situation": {
+      "by": {
+       "kind": "user"
+      },
+      "row": 6
+     },
+     "start_error": null,
+     "started_by": {
+      "kind": "workriver"
+     },
+     "state": "closed",
+     "state_since_ms": 1767225600000,
+     "turn": 0,
+     "unusable_reason": null,
+     "unusable_since_ms": null,
+     "waits": {
+      "held": null,
+      "waiting": 0
+     }
     },
     "needs": 0,
     "state": "open",
@@ -42,7 +265,7 @@
     "brief": null,
     "close_note": null,
     "goal": "the goal of first",
-    "id": "01a25fee-965c-7780-8ff2-0676cbe71088",
+    "id": "01a263f0-924d-71b7-8ed0-20e3e5df2dc7",
     "lead": {
      "harness": "codex",
      "model": "gpt-lead"
@@ -50,7 +273,7 @@
     "machine": "0193a000-0000-7000-8000-00000000000a",
     "needs": 5,
     "no": 1,
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
     "rank": 1,
     "size": null,
     "split_from": null,
@@ -62,7 +285,7 @@
     "brief": null,
     "close_note": null,
     "goal": "the goal of second",
-    "id": "01a25fee-966b-716e-be58-4bbd5d52178e",
+    "id": "01a263f0-9256-75e2-9550-8c2892e8976b",
     "lead": {
      "harness": "codex",
      "model": "gpt-lead"
@@ -70,7 +293,7 @@
     "machine": "0193a000-0000-7000-8000-00000000000a",
     "needs": 0,
     "no": 2,
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
     "rank": 2,
     "size": null,
     "split_from": null,
@@ -82,7 +305,7 @@
     "brief": null,
     "close_note": null,
     "goal": "the goal of finished",
-    "id": "01a25fee-969f-7139-ba58-caa694d0d51e",
+    "id": "01a263f0-9275-7006-8d5e-e96498eef340",
     "lead": {
      "harness": "codex",
      "model": "gpt-lead"
@@ -90,7 +313,7 @@
     "machine": "0193a000-0000-7000-8000-00000000000a",
     "needs": 0,
     "no": 3,
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
+    "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
     "rank": 3,
     "size": null,
     "split_from": null,
@@ -100,421 +323,5 @@
    }
   ],
   "others_need": 0
- },
- "project": {
-  "project": {
-   "id": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-   "lead": {
-    "harness": "codex",
-    "model": "gpt-lead"
-   },
-   "manager": {
-    "harness": "claude",
-    "model": null
-   },
-   "state": "open",
-   "title": "one"
-  },
-  "repositories": [
-   {
-    "id": "01a25fee-9651-76a6-b60d-60c4f8ce3421",
-    "name": "app",
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "source": {
-     "kind": "remote",
-     "url": "https://example.org/app.git"
-    },
-    "state": "active"
-   },
-   {
-    "id": "01a25fee-9651-76a6-b60d-60c5240324c5",
-    "name": "tools",
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "source": {
-     "kind": "local",
-     "machine": "0193a000-0000-7000-8000-00000000000a",
-     "path": "/srv/tools"
-    },
-    "state": "active"
-   },
-   {
-    "id": "01a25fee-9652-70cd-b562-9857b616f5dd",
-    "name": "infra",
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "source": {
-     "kind": "local",
-     "machine": "0193a000-0000-7000-8000-00000000000b",
-     "path": "/srv/infra"
-    },
-    "state": "active"
-   }
-  ]
- },
- "machines": {
-  "items": [
-   {
-    "harnesses": [],
-    "id": "0193a000-0000-7000-8000-00000000000b",
-    "name": "b",
-    "state": "active"
-   },
-   {
-    "harnesses": [
-     {
-      "check_result": null,
-      "check_summary": null,
-      "checked_at_ms": null,
-      "harness": "claude",
-      "installed": true,
-      "models": null,
-      "passed_version": null,
-      "path": "/usr/local/bin/workriver-next",
-      "quota_seen_at_ms": null,
-      "seen_at_ms": 1796905803569,
-      "version": "fake"
-     },
-     {
-      "check_result": null,
-      "check_summary": null,
-      "checked_at_ms": null,
-      "harness": "codex",
-      "installed": true,
-      "models": null,
-      "passed_version": null,
-      "path": "/usr/local/bin/workriver-next",
-      "quota_seen_at_ms": null,
-      "seen_at_ms": 1796905803569,
-      "version": "fake"
-     }
-    ],
-    "id": "0193a000-0000-7000-8000-00000000000a",
-    "name": "here",
-    "state": "active"
-   }
-  ],
-  "this": "0193a000-0000-7000-8000-00000000000a"
- },
- "agents": {
-  "01a25fee-964e-73b4-ac25-314a6392eb1c": [
-   {
-    "blind": null,
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 2,
-    "harness": "claude",
-    "id": "01a25fee-964f-7764-bd02-c3cb5d63259d",
-    "intent": null,
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": null,
-    "name": "01a25fee-964f-7764-bd02-c3cb5d63259d",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "manager",
-    "runs_model": "fake-1",
-    "runs_version": "0.1",
-    "situation": {
-     "row": 15
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "idle",
-    "state_since_ms": 1796905806361,
-    "turn": 9,
-    "unusable_reason": null,
-    "unusable_since_ms": null,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   },
-   {
-    "blind": null,
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 2,
-    "harness": "codex",
-    "id": "01a25fee-965c-7780-8ff2-067755e23d08",
-    "intent": "01a25fee-965c-7780-8ff2-0676cbe71088",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": "gpt-lead",
-    "name": "teamlead",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "teamlead",
-    "runs_model": "fake-1",
-    "runs_version": "0.1",
-    "situation": {
-     "row": 15
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "idle",
-    "state_since_ms": 1796905806509,
-    "turn": 7,
-    "unusable_reason": null,
-    "unusable_since_ms": null,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   },
-   {
-    "blind": null,
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 2,
-    "harness": "codex",
-    "id": "01a25fee-966b-716e-be58-4bbee2c664e9",
-    "intent": "01a25fee-966b-716e-be58-4bbd5d52178e",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": "gpt-lead",
-    "name": "teamlead",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "teamlead",
-    "runs_model": "fake-1",
-    "runs_version": "0.1",
-    "situation": {
-     "row": 15
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "idle",
-    "state_since_ms": 1796905806573,
-    "turn": 3,
-    "unusable_reason": null,
-    "unusable_since_ms": null,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   },
-   {
-    "blind": null,
-    "close_outcome": {
-     "alive": [],
-     "ended": [
-      {
-       "marker": "wr-marker",
-       "pid": 4242,
-       "start": "1700000000"
-      }
-     ],
-     "incomplete": [],
-     "unverifiable": []
-    },
-    "closed_generation": null,
-    "generation": 1,
-    "harness": "codex",
-    "id": "01a25fee-967f-7348-a6a9-e1240ee0756e",
-    "intent": "01a25fee-965c-7780-8ff2-0676cbe71088",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": null,
-    "name": "01a25fee-967f-7348-a6a9-e1240ee0756e",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "worker",
-    "runs_model": null,
-    "runs_version": null,
-    "situation": {
-     "row": 11
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "stopped",
-    "state_since_ms": 1796905803614,
-    "turn": 0,
-    "unusable_reason": null,
-    "unusable_since_ms": null,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   },
-   {
-    "blind": "01a25fee-967e-7493-ab54-b1c4437ff5cb",
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 1,
-    "harness": "claude",
-    "id": "01a25fee-9686-74aa-8d36-eeb4744ff14c",
-    "intent": "01a25fee-965c-7780-8ff2-0676cbe71088",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": null,
-    "name": "reviewer-01a25fee-967e-7493-ab54-b1c4437ff5cb",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "worker",
-    "runs_model": null,
-    "runs_version": null,
-    "situation": {
-     "row": 11
-    },
-    "start_error": null,
-    "started_by": {
-     "agent": "01a25fee-965c-7780-8ff2-067755e23d08",
-     "kind": "agent"
-    },
-    "state": "stopped",
-    "state_since_ms": 1796905803618,
-    "turn": 0,
-    "unusable_reason": null,
-    "unusable_since_ms": null,
-    "waits": {
-     "held": null,
-     "waiting": 1
-    }
-   },
-   {
-    "blind": null,
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 1,
-    "harness": "codex",
-    "id": "01a25fee-969a-74c1-bf31-3810224ae51a",
-    "intent": "01a25fee-966b-716e-be58-4bbd5d52178e",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": null,
-    "name": "01a25fee-969a-74c1-bf31-3810224ae51a",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "worker",
-    "runs_model": null,
-    "runs_version": null,
-    "situation": {
-     "row": 11
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "stopped",
-    "state_since_ms": 1796905803621,
-    "turn": 0,
-    "unusable_reason": null,
-    "unusable_since_ms": null,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   },
-   {
-    "blind": null,
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 1,
-    "harness": "codex",
-    "id": "01a25fee-96d9-7233-8a93-d2c56a3742f0",
-    "intent": "01a25fee-965c-7780-8ff2-0676cbe71088",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": null,
-    "name": "01a25fee-96d9-7233-8a93-d2c56a3742f0",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "worker",
-    "runs_model": null,
-    "runs_version": null,
-    "situation": {
-     "row": 11
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "stopped",
-    "state_since_ms": 1796905803627,
-    "turn": 0,
-    "unusable_reason": "sign_in",
-    "unusable_since_ms": 1767312000000,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   },
-   {
-    "blind": null,
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 1,
-    "harness": "codex",
-    "id": "01a25fee-96db-703e-a200-487066de75f1",
-    "intent": "01a25fee-965c-7780-8ff2-0676cbe71088",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": null,
-    "name": "01a25fee-96db-703e-a200-487066de75f1",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "worker",
-    "runs_model": null,
-    "runs_version": null,
-    "situation": {
-     "row": 11
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "stopped",
-    "state_since_ms": 1796905803632,
-    "turn": 0,
-    "unusable_reason": "sign_in",
-    "unusable_since_ms": 1767225600000,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   },
-   {
-    "blind": null,
-    "close_outcome": null,
-    "closed_generation": null,
-    "generation": 1,
-    "harness": "codex",
-    "id": "01a25fee-96dd-759a-9985-91e07a114d48",
-    "intent": "01a25fee-965c-7780-8ff2-0676cbe71088",
-    "leftovers": 0,
-    "machine": "0193a000-0000-7000-8000-00000000000a",
-    "model": null,
-    "name": "01a25fee-96dd-759a-9985-91e07a114d48",
-    "orders": [],
-    "project": "01a25fee-964e-73b4-ac25-314a6392eb1c",
-    "role": "worker",
-    "runs_model": null,
-    "runs_version": null,
-    "situation": {
-     "row": 11
-    },
-    "start_error": null,
-    "started_by": {
-     "kind": "workriver"
-    },
-    "state": "stopped",
-    "state_since_ms": 1796905803635,
-    "turn": 0,
-    "unusable_reason": "quota",
-    "unusable_since_ms": 1767139200000,
-    "waits": {
-     "held": null,
-     "waiting": 0
-    }
-   }
-  ],
-  "01a25fee-96ce-775b-85ba-6f33deaeb891": []
  }
 }

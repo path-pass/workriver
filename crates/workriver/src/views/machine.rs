@@ -51,6 +51,9 @@ pub struct MachineProcesses {
     pub listing: Shown,
     pub files: Vec<(AgentId, u64)>,
     pub sweeps: Option<Vec<Sweep>>,
+    /// The name of each agent the listing and the files show, from the rows this read reads
+    /// (page.md 6.2: whose processes are picked).
+    pub names: Vec<(AgentId, String)>,
 }
 
 pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &MachineId) -> Result<MachineProcesses, Error> {
@@ -87,7 +90,11 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
             }
         }
         let sweeps = part(inputs::open_sweeps(b, v, c, machine))?;
-        Ok(MachineProcesses { listing: Shown::of(p.who(), entries, all.incomplete.clone()), files: shown, sweeps })
+        let mut listed: Vec<&AgentId> = entries.iter().map(|l| &l.entry.agent).chain(shown.iter().map(|(a, _)| a)).collect();
+        listed.sort();
+        listed.dedup();
+        let names = listed.into_iter().filter_map(|a| rows.get(a).map(|r| (a.clone(), r.name.clone()))).collect();
+        Ok(MachineProcesses { listing: Shown::of(p.who(), entries, all.incomplete.clone()), files: shown, sweeps, names })
     })
 }
 

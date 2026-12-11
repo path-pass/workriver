@@ -779,14 +779,21 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
   commit" when none), the
   line's findings by state, what the implementation and each review were started with and
   ran, and its result: "merged <commit> (fast-forward / merge commit / other)", "failed:
-  <note>", "withdrawn". The user has no merge action.
+  <note>", "withdrawn". The user has no merge action. The implementation and each review
+  are named as tasks are (`i14#5`) and open the intent with that task; the list's answer
+  carries the line's implementation tasks and each task's number, read by one named read
+  over the set of the list's lines (the manager's answer for P7). Drawn whole as plain DOM,
+  and so are the to-dos: measured on the `year` data before anything is added (the
+  manager's answer for P7).
 - **To-dos: the project's roadmap** (decision 129; the user: «原来的backlog没啥用。 合并成待办吧。
   左侧是已经开始了的（包含准备委派） 待办就是原来的roadmap»). What has not started, in order. No
   backlog beside it, no tags (decision 130), no kind (decision 131).
   - **The list** (R21): the project's `open` to-dos in rank order, whole. Each row:
     its place handle, its title, its size (`S` / `M` / `L`, the same quiet mark as on the
     left), its text folded to two lines with "more", and who added it ("你", or the
-    manager's name) and when.
+    manager's name) and when. The name is the agent's as the page's list of the project's
+    agents has it; an agent not in that list is drawn by its id's first eight characters
+    (the manager's answer for P7, where this file was silent).
   - **Add** (W18): "＋ 待办" at the list's head: title, a few sentences, size. A manager's
     notes of what is unfinished are rows of this same list (data.md `todo`), marked by
     who added them.
@@ -818,11 +825,19 @@ and the switch keeps no other choice between visits. Nothing here lists the inte
     A refused start (the project not open, W8's state) shows the refusal's words in place.
   - Nothing turns an intent back into a to-do; a draft can also be made with no to-do
     before it ("＋" on the left's intent list, W8).
+  - The manager's start is tested end to end with the dev daemon's manager (a fake harness
+    that runs the start through the API with its own token), not by a unit test (the
+    manager's answer for P7).
 - **Manager**: the manager's line (section 5.3's table) and its output, as for an agent of
   an intent. After a failed launch it stays stopped with the reason until the user starts
-  it (decision 76).
+  it (decision 76). The manager is its role's one row, made with the project (data.md 6.1),
+  running or closed; a closed one has "start again" (W6) on its line. The project's read
+  carries it (14.1), so the left column and the middle draw the same row (the manager's
+  answer for P7).
 - A project with no intent: "no intents started yet: start one from the to-dos, or tell
-  the manager what you want in the conversation".
+  the manager what you want in the conversation". It shows while the project has no intent
+  under way and none ended, whatever the to-dos hold (the manager's answer for P7): both
+  counts are on the project's row of `GET /api/projects`.
 
 ### 6.2 The machines (the correction to decision 101)
 
@@ -835,28 +850,41 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
 - **One card per machine**: name, version, connection ("connected", or "cut off since
   14:02" in orange: the time it was last heard, [services.md](services.md) 6.3); "detect
   again" (W33; not in N4: the button comes with N2.6, which carries detection out), "remove" (W7, asked once; not offered on the always-on machine's own
-  card), "copy id". One card is open; others are
-  folded. **Remove** asks once, saying that every agent there not closed is closed and
-  that work not pushed stays on that machine ([services.md](services.md) 6.5). Opened:
+  card, which the service refuses too), "copy id". One card is open; others are
+  folded. In N4 the card shows no version and no connection, and no word "connected":
+  neither is recorded yet, and the connection is N5's (the manager's answer for P7). **Remove** asks once, saying only what happens: the machine is marked removed and nothing
+  is given to it any more. Services.md 6.5's unit (its agents closed, its starts ended) is
+  built with N5, when another machine can hold agents; until then the dialog promises nothing
+  of it (the manager's decision for P7). Opened:
   - **its harnesses**, a table: executable and version; the last version that passed the
     behaviour test, "not tested", or the failure; quota as last seen; while an agent there,
     not closed, carries an expired sign-in, "sign-in expired since 14:02, N agents" (no
-    control: the user authenticates on that machine, 7.2); "run the behaviour test" (W34, asked once: it uses real quota; not in N4: the button comes with N3, which carries the test out);
+    control: the user authenticates on that machine, 7.2); the machines' read carries it in the user's answer only (R1's, as "needs you"), per
+    harness, as 14.1 groups it (since the earliest, how many agents), one read over every
+    machine, not the card reading "needs you" (the manager's answer for P7); quota as "quota ran out, last seen 14:02",
+    nothing when it was never seen (proposed, the manager's answer for P7); "run the behaviour test" (W34, asked once: it uses real quota; not in N4: the button comes with N3, which carries the test out);
   - **load** (R20): read when the card opens and every 15 s while it is open and visible
-    ([two-way]);
+    ([two-way]); CPU and memory over the hour the service keeps as two lines, swap and
+    each filesystem's free space as text, no threshold and no colour of level (the manager's
+    answer for P7);
   - **processes** (R19), read when the card opens and by "read again", never polled, in
-    two groups: agents' processes (by agent) and leftovers (whose marker names an agent
-    that is not there, a start its row has left, or a start stopped or closed); select one
-    or all, "end" (W30, asked once with the list), then each "ended", "still running" or
+    two groups: agents' processes (by agent, by its name, which the read's answer carries)
+    and leftovers (whose marker names an agent that is not there, a start its row has left,
+    or a start stopped or closed); select one or all, "end" (W30, asked once with the list,
+    under whose each process is), then each "ended", "still running" or
     "could not be checked: not signalled". The machine's sweeps that are not final show
-    with their five states. Under the list, always, the one plain sentence (decision 97,
+    with their five states. All of them, each process with its word (the manager's answer for
+    P7). Under the list, always, the one plain sentence (decision 97,
     sidecar.md 6.3): "A process whose environment the system does not show is not listed
     here. Anything else an agent left running can be ended by hand or by restarting the
     machine.";
-  - **output files**: each agent's file on that machine, its size (with `-wal`), the
-    total, a warning above 10 GiB.
+  - **output files**: each agent's file on that machine (by its name), its size (with
+    `-wal`), the total the service gives, a warning when that total is above 10 GiB
+    (sidecar.md).
 - **Load, processes and output files are read from that machine** ([services.md](services.md)
-  6.4). While it is cut off they say "the machine is cut off" (never an empty list).
+  6.4). While it is cut off they say "the machine is cut off" (never an empty list). In N4,
+  where another machine's are not read, they say the refusal's own words (`machine.elsewhere`),
+  never "cut off" and never an empty list (the manager's answer for P7).
 
 ## 7. The right column
 
@@ -1433,13 +1461,13 @@ not designs of this file.
 | Call | R-row | Returns | Bound | Served by |
 |---|---|---|---|---|
 | `GET /api/session` | — | The account signed in, the version | — | The page service's sign-in (21.2 rule 2) |
-| `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count; archived count; whether a harness's sign-in on a machine has expired (the footer's words, section 4: `signed_out_machines`, how many machines); a machine cut off not before N5 (decided by the user 2026-12-09) | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes (a manager's approval, which has no intent, for its project) and the unread index of `message` (chat.md 3.3), per project: **requirement**, a count by project (19, item 11) |
+| `GET /api/projects` | R1, R15 | Level one: open projects with their manager's line, their count of intents under way and their needs-you count. **As built (P7)**: `manager_agent` (R12, as `agents/{id}` has it: the project's own `manager` is its model) and `ended` beside `under_way`; archived count; whether a harness's sign-in on a machine has expired (the footer's words, section 4: `signed_out_machines`, how many machines); a machine cut off not before N5 (decided by the user 2026-12-09) | All open projects | `projects`; the needs-you count from the gates' and approvals' indexes (a manager's approval, which has no intent, for its project) and the unread index of `message` (chat.md 3.3), per project: **requirement**, a count by project (19, item 11) |
 | `GET /api/projects/{id}/sidebar` | R1, R15 | Level two: one project's intents under way (draft, delegated) in rank order: name, title, size, machine and its connection, README 5.2's state, needs-you count; ended count; the other projects' needs-you count for "← 所有项目" | Whole | `intent(project_id, rank)`; unread from the unread index of `message` (chat.md 3.3) |
 | `GET /api/projects/{id}/intents?state=ended` | R4 | Ended intents | Whole | `intent` |
-| `GET /api/projects/{id}` | R2, R2a | The project, its repositories | — | `projects` |
+| `GET /api/projects/{id}` | R2, R2a | The project, its repositories. **As built (P7)**: and `manager`, its manager's line (R12: an R2 reader reads its project's agents) | — | `projects`, `agents` |
 | `GET /api/projects/{id}/todos` | R21 | The `open` to-dos in rank order: title, text, size, `added_by`, when; the count of `archived` ones | Whole | `todo(project_id, rank)` where `open` |
 | `GET /api/projects/{id}/todos?state=archived` | R21 (decision 135) | The `archived` to-dos, newest first, each with when it was archived | Whole | `todo(project_id, state, updated_at)` (data.md 6.1) |
-| `GET /api/projects/{id}/merges` | R9 | Section 6.1's merges, by intent rank then request id | Whole | **Requirement**: a named read of `merges` in that one order (21.2) |
+| `GET /api/projects/{id}/merges` | R9 | Section 6.1's merges, by intent rank then request id. **As built (P7)**: each with `intent_no`, `intent_title` (R4) and `repository_name` (R2a), each kind read once for the list | Whole | **Requirement**: a named read of `merges` in that one order (21.2) |
 | `GET /api/intents/{id}` | R4, R5, R6 | The intent and team rows, the lines with their merge requests and results, the teamlead's line, earlier attempts, **the counts of its tasks by state** | Lines: all (120 at most in the year set) | **Requirement**: a count by state on the tasks' intent index (a named read of `work`) |
 | `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | Whole | `work` |
 | `GET /api/names?project=&names=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`, comma-separated, at most 100) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
@@ -1462,8 +1490,8 @@ not designs of this file.
 | `GET /api/lines/{id}/diff?commit=` | R17 | The line's change against its base, or one commit's, in its repository: changed files and their diffs; the line's commits. **As built (A5a)**: `from` (where the branch meets its base: `base...head`, where **the base is the line's base or its upstream, whichever the branch forked from**, so the commits a stale local base lacks of its upstream are the base's, not the line's; a line with no base is against its repository's `HEAD`), `to` (the branch's tip), `commit` when asked (a full id), `commits` (`from..to`, first parent, newest first, the newest 200; `more_commits` says older ones are not listed; any of the line's commits can be asked for, however old: its range decides, read as a stream), `paths` (the reading's changed files, in its order, `{path, status}`, from the first as many as make 1,000 rows of the tree (a file and each folder it opens a row each: the tree is drawn whole, and 1,000 rows took 31 ms to build and lay out in Chromium, 100 ms in WebKit, 10 cores at load 158), and `more_paths`, how many after them are not listed, which the tree says ("N more files not listed"); the code view's tree is whole from the first page up to that bound, its texts come by pages, a file not listed in the tree still in the list of every file; the list is the one the window is cut from, no git call more), `reading` (the first page's: a position naming the reading's two commits, for a file read whole in it), **`commits`, `more_commits`, `paths`, `more_paths` and `reading` on the first page only: a page read on from a position (`after=`) gives its files alone** (P4), `files` as `{ items, next }`, **each file with git's own patch of it** (`patch`: its `diff --git` head, its extended heads (modes, index, `Binary files … differ`), its hunks, `\ No newline at end of file` as git writes it; one `git diff-tree -p` for the page's files (two when the page holds a file and files under its name), no renames found, no external diff or text conversion, each name a literal pathspec (`:(literal)`) and what the reading holds under it excluded by the folders and files right under it, a path under another asked one asked in the second call (a pathspec names a folder's files too, and git's exclusion wins over a name asked: a file deleted and a folder of its name added; 4,000 files of long names under one name, each excluded by its own name, made an argument list over the system's bound; `f/` is not used, it names a submodule `f` too), so git writes exactly the files asked, names never read back out of the patch) and `add`/`del` counted in its hunks (what is shown is what is counted; no line diff runs anywhere else; the page reads the patch with its own reader, `lib/patch.ts`: cut at line feeds alone, a CR a character of its line, each hunk exactly the lines its head counts, each by its first character, an empty one a blank context line, so nothing a file holds becomes the patch's structure; diff2html's `parse()` was turned down: it makes every CR a line break and deletes git's "No newline" words anywhere before it reads), or `omitted` (no patch, no counts) when a side is over the size limit of a text (512 KiB), its patch is not UTF-8 (a patch is shown as it is or not at all) or its path is not, or an entry's under it (it is shown with the bytes it cannot read replaced, and so never named to git again, nor left out by name); a commit's own change is against its first parent, a root commit's as git reads a root. A file moved is its old path deleted and its new one added. A type change (a file made a symlink or a submodule, or back: git's `T`) is git's two sections for its one entry, the old kind deleted and the new added (how many is known from the entry's two modes before git runs); the page draws both, each with git's line of its mode, and no lines between. A commit that is not of the line's range is not here (`diff.not_in_line`); a `commit=` that is not a full id is `http.bad_commit`; a line with no repository and branch has none (`diff.no_code`); while the machine that holds the checkout is cut off it is not read ("the machine is cut off"); a branch that never meets its base, `diff.no_base`; what git cannot read there, an object a change names that the repository lacks included, is `diff.unreadable`, in the service's words (git's go to the log). Git reads in the repository's place and nowhere above it (bound to the place: its own `.git`, or the place itself when bare; anything else is no repository), objects as they are (replacement refs off), and a stored branch or base reaches git only as the commit id it resolves to, the name used for nothing after | Paged by file in one snapshot: at most 50 files a page whose texts, which git compares, are at most 4 MiB together (one file at least), each blob's size asked before git reads it, a side over 512 KiB not read at all; so a page's patch is at most about its texts' bytes and a byte a line. The files are listed first without texts. What is counted is what is returned. A position carries `from`, `to` and how many files were given, so going on reads the same list however the branch moved | The machine that holds the checkout, while it can be reached ([services.md](services.md) 6.4). **Requirement**: the commits' list of a line |
 | `GET /api/lines/{id}/whole?commit=&reading=&path=` | R17, as the diff | One changed file of a reading, shown whole or between its hunks (5.2's "show" and "whole file"): `from`, `to` (the reading's, from `reading`: a branch that moved since changes nothing), `commit` when asked, `file`: the file as a page's file is, with **git's patch of it in which every line is context** (`git diff-tree -p -U<n>` for the one path, n the larger side's size in bytes and one, never fewer than its lines: one hunk of the whole file, its changes marked as in its patch, counted the same), or `omitted` over the size limit of a text. A path that is not one of the reading's changed files is not read (`diff.not_changed`), the file found among the names that are git's bytes as they are (a name not UTF-8, shown with its bytes replaced, may read as another file's, and is never asked by: its file has no patch to show more of); no `reading` is `http.no_reading`, one of another reading or commit `position.invalid` | Three git calls (four with `commit=`: first whether the commit is of the line's range, `rev-list`), bounded before git runs: the reading's entries (to find the file among them, by its place), the sides' sizes, then the one file's patch; a side over 512 KiB is not read; the patch is at most about the file's bytes twice and a byte a line. Asked once per file, when the user first shows more of it | As the diff |
 | `GET /api/attachments/{id}` | R16 | **As built (A5b)**: the bytes, with the row's `mime` as `Content-Type`, its size as `Content-Length`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`; `Cache-Control: private, no-cache` and `ETag` the bytes' SHA-256, quoted (P2b: the browser's own cache keeps what the page read, no cache of the page's own, but never uses it without asking; a read whose `If-None-Match` names the tag is answered `304` with no body, **only after the reader's right was checked** as for the bytes, so a session that ended or a right that went gets no bytes and no `304`); no name (the page has the row from the message's page, and makes a download from the bytes and the row's name: it fetches with its credential, so it never opens the route as a link). The row's message is read through the caller's chat scope first (R14), and a message the caller may not read refuses as that read does; an id of no row is not here (`files.not_here`). **For P2b**: the route never runs a stored file with the page's session (no credential the browser sends by itself), so the page, which fetches the bytes with its token and holds them, keeps them from running: a `blob:` URL has the page's origin and none of the route's headers. A picture is shown only in `<img>` (an SVG there runs nothing), **and its URL is let go as soon as the image has loaded or failed** (the picture stays drawn): a URL of the stored type that lived on could be opened by the browser itself ("open image in a new tab") as a document of the page's origin, an SVG's script with the user's session. The rule for every blob, a `Content-Security-Policy` on the page itself, is the service's; the text kinds are shown as text the page renders itself; anything opened or downloaded is a blob of type `application/octet-stream` with `download`; never a document from a blob of the stored type | — | The data service ([services.md](services.md) 6.4, U22) |
-| `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`unusable_reason` `sign_in`), since when | Whole | `projects`, `agents` |
-| `GET /api/machines/{id}/processes` | R19 | The machine's agents' processes and leftovers, its output files' sizes, and its sweeps that are not final with their five states. **As built (A4)**: an entry of an agent the reader may not read under R19 is left out, a file's size under R13 likewise (`files`: agent and bytes, its journal counted; `total`), `sweeps` only for the user (R24); `complete` and `incomplete` as for `agents/{id}/processes` | One machine | The machine, while it can be reached ([services.md](services.md) 6.4); sweeps: **requirement**, `sweep` by machine |
+| `GET /api/machines` | R3 | Machines, versions, connection (cut off since when), harness rows, quota, and per harness the agents whose sign-in expired (`unusable_reason` `sign_in`), since when. **As built (P7)**: `sign_in` only in the user's answer (R1's, as `needs`), read in one statement over every machine; a write's receipt reads only its machine's | Whole | `projects`, `agents` |
+| `GET /api/machines/{id}/processes` | R19 | The machine's agents' processes and leftovers, its output files' sizes, and its sweeps that are not final with their five states. **As built (A4)**: an entry of an agent the reader may not read under R19 is left out, a file's size under R13 likewise (`files`: agent and bytes, its journal counted; `total`), `sweeps` only for the user (R24); `complete` and `incomplete` as for `agents/{id}/processes`. **As built (P7)**: `names`, the name of each agent the answer lists, from the rows the read reads (a leftover's marker may name one that is not there) | One machine | The machine, while it can be reached ([services.md](services.md) 6.4); sweeps: **requirement**, `sweep` by machine |
 | `GET /api/machines/{id}/load` | R20 | Samples. **As built (A4)**: `step_seconds` (5), `samples` oldest first (`at` in ms, `cpu` in percent of the whole machine since the reading before, none on the first, `mem_used`, `mem_total`, `swap_used`, `swap_total`, in bytes, and `disks`: the home folder's filesystem, then `/`'s when it is another, each `path`, `free` and `total`), `error`: why the last reading failed, or null; a failed reading keeps no sample. The service reads its own machine in its own process, no child spawned (sysinfo for CPU, memory and swap, `statvfs` for the filesystems), and keeps the hour in memory, as its last 720 samples (a ring: no clock time decides what is kept, `at` is only shown, so a clock set back keeps nothing longer): no file, no alert, no threshold (the user, 2026-12-10) | The last hour | The machine, while it can be reached. **In N4** each machine's service answers for itself: another machine's is `machine.elsewhere` (422), here and for `processes`, `raw` and `request`; asking it (O6) and "the machine is cut off" are N5's |
 
 ### 14.2 Writes

@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
+import { Refused } from '../../api/client'
 import type { Agent, Listed, Processes as Read } from '../../api/types'
 import { Live } from '../../api/live'
 import { LiveContext } from '../../api/useLive'
@@ -13,7 +14,7 @@ import { Processes } from './Processes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const svc = vi.hoisted(() => ({ reads: [] as Read[], swept: [] as unknown[][], receipts: 0, receipt: null as unknown }))
+const svc = vi.hoisted(() => ({ reads: [] as Read[], swept: [] as unknown[][], receipts: 0, receipt: null as unknown, refuse: null as unknown }))
 vi.mock('../../api/calls', () => ({
   agentProcesses: async () => svc.reads.shift()!,
   sweep: async (...args: unknown[]) => {
@@ -22,6 +23,7 @@ vi.mock('../../api/calls', () => ({
   },
   sweepState: () => {
     svc.receipts++
+    if (svc.refuse !== null) return Promise.reject(svc.refuse)
     return svc.receipt === null ? new Promise(() => {}) : Promise.resolve(svc.receipt)
   },
 }))
@@ -41,6 +43,7 @@ beforeEach(() => {
   svc.swept = []
   svc.receipts = 0
   svc.receipt = null
+  svc.refuse = null
   live = new Live({ hidden: () => false }, () => 0)
   host = document.createElement('div')
   document.body.append(host)
@@ -76,6 +79,27 @@ describe("an agent's processes", () => {
     expect(host.querySelector('[data-pid="3"]')).not.toBeNull()
     await act(async () => button('End them').click())
     expect(svc.swept).toEqual([['m', first]])
+  })
+
+  it("says why the sweep's receipt could not be read, and reads it again when asked", async () => {
+    const p = proc(5)
+    svc.reads = [{ items: [p], complete: true }]
+    svc.refuse = new Refused(403, { kind: 'not_allowed', code: 'not_allowed', params: {}, message: 'no' })
+    await show()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-act="sweep"]')!.click())
+    await act(async () => button('End them').click())
+    const failed = host.querySelector('[data-sweep-failed] [data-failed]')
+    expect(failed).not.toBeNull()
+    const read = svc.receipts
+    svc.refuse = null
+    svc.receipt = { id: 's1', machine: 'm', processes: [p], progress: 'confirmed', report: { ended: [{ pid: 5 }], alive: [], unverifiable: [] }, word: 'took_effect' }
+    // Reads of one view are spaced (api/live.ts): past that, the read asked for runs.
+    await act(() => new Promise(r => setTimeout(r, 250)))
+    await act(async () => failed!.querySelector('button')!.click())
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    expect(svc.receipts).toBe(read + 1)
+    expect(host.querySelector('[data-pid="5"] [data-said]')!.textContent).toBe('ended')
+    expect(host.querySelector('[data-sweep-failed]')).toBeNull()
   })
 
   it("says each process's word from the sweep's report, and reads the receipt no more once its report came", async () => {

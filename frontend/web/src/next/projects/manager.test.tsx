@@ -1,0 +1,70 @@
+// A project's manager (page.md 6.1): what its harness reported (the model it runs, its version)
+// and its name are drawn as text, in the view's line, its tooltip, and the line where it is
+// referred to (a direction control shown, not obeyed: security.md "Shown as text").
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Live } from '../api/live'
+import type { Agent } from '../api/types'
+import { LiveContext } from '../api/useLive'
+import { Manager } from './Manager'
+import { ManagerLine } from './ManagerLine'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const RLO = '‮'
+const manager: Agent = {
+  id: 'mgr-id', machine: 'm', project: 'p', intent: null, role: 'manager', name: `mgr ${RLO}one`, harness: 'claude', model: null, generation: 1, turn: 1,
+  state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
+  runs_model: `opus ${RLO}x`, runs_version: `2.1 ${RLO}beta`, closed_generation: null, blind: null, situation: { row: 15 },
+}
+
+vi.mock('../api/calls', () => ({
+  project: async () => ({ project: { id: 'p' }, manager }),
+  liveAgents: async () => [manager],
+}))
+vi.mock('../agents/output/Output', () => ({ Output: () => null }))
+vi.mock('../app/route', () => ({ go: () => {} }))
+
+let root: Root, host: HTMLDivElement
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  document.body.innerHTML = ''
+})
+
+const draw = async (node: React.ReactNode) => {
+  await act(async () =>
+    root.render(
+      <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+        <TooltipProvider delayDuration={0}>{node}</TooltipProvider>
+      </LiveContext.Provider>,
+    ),
+  )
+  await act(async () => {})
+}
+
+it("the view's tooltip draws the model and version the harness reported as text", async () => {
+  await draw(<Manager project="p" />)
+  const pick = host.querySelector<HTMLButtonElement>('[data-manager] [data-pick]')!
+  await act(async () => pick.focus())
+  const tip = document.querySelector('[role="tooltip"]')!
+  expect(tip.textContent).toContain(`opus ⟨U+202E⟩x`)
+  expect(tip.textContent).toContain(`2.1 ⟨U+202E⟩beta`)
+  expect(tip.textContent).not.toContain(RLO)
+})
+
+it("the line where the manager is referred to draws its name as text", async () => {
+  await draw(<ManagerLine project="p" manager={manager} />)
+  const line = host.querySelector('[data-manager-line]')!
+  expect(line.textContent).toContain('mgr ⟨U+202E⟩one')
+  expect(line.textContent).not.toContain(RLO)
+})

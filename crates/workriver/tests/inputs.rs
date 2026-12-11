@@ -209,19 +209,6 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
     assert_eq!(measure().2.len(), 1, "only the manager's request still counts");
 }
 
-/// The SQL statements `f` runs on the view's connection (each begun, its triggers' too).
-fn statements(v: &workriver::store::View<'_>, f: impl FnOnce()) -> u64 {
-    use workriver::store::rusqlite::ffi;
-    unsafe extern "C" fn each(_: std::ffi::c_uint, n: *mut std::ffi::c_void, _: *mut std::ffi::c_void, _: *mut std::ffi::c_void) -> std::ffi::c_int {
-        unsafe { *(n as *mut u64) += 1 };
-        0
-    }
-    let mut n: u64 = 0;
-    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), ffi::SQLITE_TRACE_STMT as std::ffi::c_uint, Some(each), (&mut n as *mut u64).cast()) };
-    f();
-    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), 0, None, std::ptr::null_mut()) };
-    n
-}
 
 /// "Needs you" reads its rows together, by their distinct ids, and no answer it does not draw
 /// (page.md 7.2; the code review of P6): in one intent, it runs as many statements for three

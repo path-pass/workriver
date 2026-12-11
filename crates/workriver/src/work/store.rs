@@ -364,8 +364,8 @@ pub trait Port: Backend {
     fn todo_gates(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
     /// The delivered reviews of each (line, commit) pair: the reviews of those commits alone.
     fn reviews_of(&self, own: Own, view: &Self::View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault>;
-    /// A line's implementation tasks by number, then id.
-    fn implementations(&self, own: Own, view: &Self::View<'_>, line: &LineId) -> Result<Vec<Task>, Fault>;
+    /// The implementation tasks of each of `lines`, by line, then number, then id.
+    fn implementations_of(&self, own: Own, view: &Self::View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault>;
     /// Needs: serial with every other taker of a number in that intent.
     fn last_task_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
     /// The tasks `agent` holds that are `doing`, by id.

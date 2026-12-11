@@ -625,6 +625,15 @@ impl<B: AgentsStore> projects::Roles<B> for RoleRows<'_, B> {
     }
 }
 
+/// R12 a project's manager: its role's row, made with the project (data.md 6.1), whether it
+/// runs or is closed: the project's reads carry its line (page.md 14.1).
+pub fn manager_of<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Agent, Error> {
+    let p = c.principal(view)?;
+    let a = role_row(b, view, project, None)?;
+    authorize(&p, Action::ReadAgent, &Target::agent(reference(&a)))?;
+    Ok(a)
+}
+
 /// The row of a role, made with its project or intent: a fault when it is not there.
 fn role_row<B: AgentsStore>(b: &B, view: &B::View<'_>, project: &ProjectId, intent: Option<&IntentId>) -> Result<Agent, Fault> {
     b.role(O, view, project, intent)?.ok_or_else(|| match intent {
@@ -808,9 +817,15 @@ pub fn named_agents<B: AgentsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>
 /// its sidecar states it (data.md 6.1, `unusable_reason`).
 pub const SIGN_IN: &str = "sign_in";
 
+/// The agents of every machine that are not closed and whose sign-in expired, in the order
+/// they were made, in one read: "needs you"'s sign-in rows, the machines' list and the footer
+/// (page.md 7.2, 6.2, 4), for a caller `views` authorized.
+pub fn signed_out<B: AgentsStore>(b: &B, view: &B::View<'_>) -> Result<Vec<Agent>, Fault> {
+    b.signed_out(O, view)
+}
+
 /// The agents of `machine` that are not closed and whose harness cannot be used now, in the
-/// order they were made: "needs you"'s sign-in rows and the machines' footer (page.md 7.2, 4),
-/// for a caller `views` authorized.
+/// order they were made: a machine's receipt (W7), for a caller `views` authorized.
 pub fn unusable_on<B: AgentsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Vec<Agent>, Fault> {
     let open: Vec<AgentState> = AgentState::ALL.into_iter().filter(|s| *s != AgentState::Closed).collect();
     Ok(b.in_states(O, view, machine, &open)?.into_iter().filter(|a| a.unusable_reason.is_some()).collect())

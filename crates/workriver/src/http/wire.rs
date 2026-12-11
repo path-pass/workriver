@@ -21,7 +21,7 @@ use sha2::Sha256;
 use super::answer::Refusal;
 use crate::agents::{Agent, By};
 use crate::ids;
-use crate::merges::{MergeResult, MergeView, Outcome, RequestState, Shows, Way};
+use crate::merges::{MergeResult, MergeView, Outcome, Ran, RequestState, Shows, Way};
 use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::delivery::{Answer, Delivery};
@@ -196,10 +196,15 @@ fn harness(h: &Harness) -> Value {
     })
 }
 
-/// A machine (R3) with its harness rows (R3).
+/// A machine (R3) with its harness rows (R3); in the user's answer, its harnesses' expired
+/// sign-ins too.
 pub fn machine(m: &MachineParts) -> Value {
     let x = &m.machine;
-    json!({"id": x.id.as_str(), "name": x.name, "state": word(&x.state), "harnesses": m.harnesses.iter().map(harness).collect::<Vec<_>>()})
+    let mut v = json!({"id": x.id.as_str(), "name": x.name, "state": word(&x.state), "harnesses": m.harnesses.iter().map(harness).collect::<Vec<_>>()});
+    if let Some(s) = &m.sign_in {
+        v["sign_in"] = s.iter().map(|r| json!({"harness": r.harness, "since_ms": ms(&r.since), "agents": r.agents})).collect();
+    }
+    v
 }
 
 pub fn intent(i: &Intent) -> Value {
@@ -296,8 +301,10 @@ fn result(r: &MergeResult) -> Value {
 
 fn shows(s: &Shows) -> Value {
     let f = &s.findings;
+    let ran = |r: &Ran| json!({"task": r.task.as_str(), "no": r.no, "asked": r.asked.as_ref().map(model), "ran_model": r.ran_model});
     json!({
-        "reviews": s.reviews.iter().map(|r| json!({"task": r.task.as_str(), "asked": r.asked.as_ref().map(model), "ran_model": r.ran_model})).collect::<Vec<_>>(),
+        "implementations": s.implementations.iter().map(ran).collect::<Vec<_>>(),
+        "reviews": s.reviews.iter().map(ran).collect::<Vec<_>>(),
         "findings": {"open": f.open, "accepted": f.accepted, "rejected": f.rejected, "deferred": f.deferred, "unhandled": f.unhandled},
     })
 }
