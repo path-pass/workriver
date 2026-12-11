@@ -510,7 +510,8 @@ The present code view, reused for a line:
   line, its height known (`fixedItemHeight`), never measured. The next page is read as the
   list nears its end; a file picked in the tree is shown alone (below), read up to a page at
   a time when it is not read yet. Every text of the repository (names, subjects, lines) is
-  drawn as text nodes through `visible`.
+  drawn as text nodes through `visible`; a path (the tree's names and their labels, a file's
+  head) through its strict form (`visibleStrict`, no emoji exception).
 - **Measured** (perf/code.perf.ts, perf/idle.perf.ts): a file opened whole, five fresh
   readings each after three not counted, in alone, `small` data, the service a debug build;
   the median and the most, Chromium then WebKit (2026-12-11, not coloured; 10 cores, load 137
@@ -736,11 +737,14 @@ the message's own place are how it shows.
   one renderer (`content/Markdown.tsx`, with the conversation's links, images and text rules)
   as written: raw HTML shown as its text and no diagram drawn are its only two differences
   (`asWritten`); no chip; no image fetched (a link to its address, named by its alt text);
-  links by the one rule: a link to the page itself (a footnote's) or to an address the
-  Markdown refuses (`javascript:`, `data:` and the like) is drawn as its text, workriver's own
-  open in place, the others apart (`noopener`). Every other text is plain and preformatted,
+  links by the one rule of this page's renderings (`webLinks`: a message, an output, a
+  Markdown file in the viewer): an `http:` or `https:` address with a host opens apart
+  (`noopener`); any other (another scheme, `mailto:` and a bare e-mail address too, a path of
+  this origin, a scheme-relative `//host`, the old page's paths, a footnote's link to the page
+  itself) is drawn as its text. Every other text is plain and preformatted,
   a notice too, folded as any. In every text a row gives (a notice, a tool's
-  title, a request's summary, a stop's reason, the launch's fields, a process's command line),
+  title, a request's summary, a stop's reason, the launch's fields, a process's command line,
+  which is drawn through the strict form, `visibleStrict`, with no emoji exception),
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
   visible symbol (␛), and an invisible or reordering character (Default_Ignorable_Code_Point,
   which holds every Bidi_Control: a zero-width joiner between two letters too) as its code
@@ -1195,7 +1199,10 @@ still answerable.
   says it**: the request's `cwd` (sidecar.md 4.3), a path beside the command, never guessed
   (not the agent's working directory): Codex's command, permissions request and denied
   command carry it; a file approval, a question and every Claude request carry none and
-  show none; the reason when given; "show the whole
+  show none. **The command and its cwd are drawn whole**: broken anywhere, never a box that
+  scrolls sideways (a run with no space is no exception), and through the strict form of
+  `visible` (`visibleStrict`: no emoji exception, every joiner and presentation selector
+  shown), as a tool's input, an option's terms and the whole request are; the reason when given; "show the whole
   request" (R11, as text, from the data service; "not arrived yet" until the output row
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
   guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
@@ -1413,6 +1420,15 @@ on the page. The user asks the teamlead in its channel.
   `question` card's sentences by the request's kind; a reason by its code.
 - **Not translated**: the harness's own words (an `other:<n>` label, a `notice`, a
   rationale, a raw frame), commands, paths, ids, commits; in mono where they are code.
+- **Another's text is drawn through `visible`** (5.3's rule) wherever it is drawn: names
+  and titles (a project's, an intent's, a task's, a line's and its branch, a machine's, an
+  agent's, a file's), in text, tooltips, `aria-label`s and `alt`s, and inside a translated
+  sentence; held inside the shared components most places draw through (`Content`,
+  `ChipName`, `Tip` given a string, `Who`, `ActDialog` and `Choice`, a card's `AgentName`, a
+  refusal's words and copied details) and at each other place that draws one itself
+  (`src/next/shown.test.tsx` reads the source for a `.name` or `.title` drawn without it).
+  Ids, form values, addresses and what is sent back (a download's name, a copy) stay as they
+  are. Commands, folders and paths use its strict form (5.2, 5.3, 8.3).
 - Times: relative under a day, then the date; the full time on hover.
 - Layout holds in all three languages (DESIGN.md).
 
@@ -1862,7 +1878,9 @@ way.** The user has no token.
   carries no credential, since the browser does not send it on its own. **A request's
   `Host` is `127.0.0.1`, `localhost` or `[::1]`, with any port**, or it is refused: the
   page is then never served under a name someone else controls, where a user could be
-  asked to sign in.
+  asked to sign in. **Every API answer carries `Content-Security-Policy: default-src 'none';
+  frame-ancestors 'none'`**, the framework's refusals too, beside a policy of its own (an
+  attachment's `sandbox` stays): one that is ever a document loads and frames nothing.
 - **Public without a session**: the page's static files and the sign-in. Every other route
   answers "not authenticated".
 - **The static files are the build's own names only**: the web build is compiled into
@@ -2052,7 +2070,8 @@ graph, tested there, and deleting the old folders breaks no build.
   no URL pattern of our own; plain text that is not Markdown uses the same detector. Built
   in P2b, on `linkify-it` (decision 147) with its default options but two: a URL needs a
   scheme of the web (`www.example.com/docs` alone is text; no `ftp:` link, no
-  scheme-relative `//host`), and a scheme right after a letter starts no link.
+  scheme-relative `//host`), and a scheme right after a letter starts no link. `fuzzyLink`
+  (off by 6.x's default) is set off explicitly: `main.rs` or `README.md` is no link.
 - **Idle cost is designed in, not tuned afterwards** (the present page idles at about a
   third of a core in WKWebView; the report could not name one cause). Nothing runs while
   nothing on screen changes: no animation without a thing in progress on screen (the
