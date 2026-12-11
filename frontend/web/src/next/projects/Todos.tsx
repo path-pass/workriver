@@ -3,6 +3,7 @@
 // row's "⋯" (it asks nothing: nothing is lost), start on every row (W18, W18a); under the list,
 // folded, the archived ones, newest first, each with "restore". Every write is one POST naming
 // its to-do; its refusal shows in its row. The list is read again on a `projects` notice.
+import { visible } from '@/content/visible'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, ChevronRight, Ellipsis, GripVertical, Plus } from 'lucide-react'
 import { contentLang } from '@/i18n'
@@ -28,23 +29,35 @@ export function Todos({ project }: { project: string }) {
   const [adding, setAdding] = useState(false)
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
-  // W18 order: one move at a time for the list; its refusal, or a place no rank can give, on the moved row.
+  // W18 order: one move at a time for the list, until the order it made is shown (a move from
+  // the order before would give the same rank again); its refusal, or a place no rank can give,
+  // on the moved row.
   const ranking = useAct()
   const [moved, setMoved] = useState<Move | null>(null)
+  // The row moved and its rank when the move was sent.
+  const [made, setMade] = useState<{ id: string; before: number } | null>(null)
   if (live.error !== undefined && live.data === undefined) return <FailedRead error={live.error} retry={live.retry} />
   if (live.data === undefined) return <Placeholder />
   const list = live.data.items
-  const title = (id: string) => list.find(x => x.id === id)?.title ?? id
+  const title = (id: string) => visible(list.find(x => x.id === id)?.title ?? id)
+  // The write answered and the list read still shows that row where it was (whoever moved it
+  // since, the list then shows something newer; a to-do no longer listed waits for nothing).
+  const unseen = made !== null && list.some(x => x.id === made.id && x.rank === made.before)
+  const busy = ranking.busy || unseen
   const send = (m: Move | null) => {
-    if (m === null || ranking.busy) return
+    if (m === null || busy) return
     ranking.clear()
     setMoved(m)
-    if ('rank' in m) void ranking.run(() => calls.rankTodo(m.id, m.rank))
+    if (!('rank' in m)) return
+    const before = list.find(x => x.id === m.id)!.rank
+    void ranking.run(() => calls.rankTodo(m.id, m.rank)).then(done => {
+      if (done !== null) setMade({ id: m.id, before })
+    })
   }
   const note = (x: Todo) =>
     moved?.id !== x.id ? null : 'tied' in moved ? (
       <p role="alert" className="text-xs text-ink">
-        {t('todos.tied', { title: x.title, above: title(moved.tied.above), below: title(moved.tied.below) })}
+        {t('todos.tied', { title: visible(x.title), above: title(moved.tied.above), below: title(moved.tied.below) })}
       </p>
     ) : ranking.error !== null ? (
       <RefusalLine error={ranking.error} />
@@ -69,7 +82,7 @@ export function Todos({ project }: { project: string }) {
               <li
                 key={x.id}
                 data-todo={x.id}
-                draggable={!ranking.busy}
+                draggable={!busy}
                 onDragStart={e => {
                   e.dataTransfer.effectAllowed = 'move'
                   e.dataTransfer.setData('text/plain', x.id)
@@ -135,13 +148,13 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
   if (editing) return <TodoForm project={todo.project} todo={todo} onDone={() => setEditing(false)} />
   return (
     <div className="flex items-start gap-2 py-2.5">
-      <button type="button" aria-label={t('todos.move', { title: todo.title })} title={t('todos.moveHint')} className="mt-0.5 flex-none cursor-grab text-ink-2 hover:text-ink">
+      <button type="button" aria-label={t('todos.move', { title: visible(todo.title) })} title={t('todos.moveHint')} className="mt-0.5 flex-none cursor-grab text-ink-2 hover:text-ink">
         <GripVertical aria-hidden size={14} />
       </button>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-baseline gap-1.5">
           <b className="min-w-0 truncate text-sm font-[600]" lang={contentLang(todo.title)}>
-            {todo.title}
+            {visible(todo.title)}
           </b>
           {todo.size && (
             <span className="flex-none font-mono text-[10px] text-ink-2" data-size={todo.size}>
@@ -175,7 +188,7 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
       </Button>
       <Popover open={menu} onOpenChange={setMenu}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={t('todos.menu', { title: todo.title })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
+          <button type="button" aria-label={t('todos.menu', { title: visible(todo.title) })} className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] text-ink-2 hover:bg-sunken hover:text-ink">
             <Ellipsis aria-hidden size={14} />
           </button>
         </PopoverTrigger>
@@ -220,7 +233,7 @@ function Folded({ text }: { text: string }) {
   return (
     <div className="flex flex-col items-start">
       <p ref={ref} className={cn('text-sm whitespace-pre-wrap text-ink-2', !open && 'line-clamp-2')} lang={contentLang(text)}>
-        {text}
+        {visible(text)}
       </p>
       {(long || open) && (
         <button type="button" className="text-xs text-you-ink underline underline-offset-2" aria-expanded={open} onClick={() => setOpen(o => !o)}>
@@ -314,13 +327,13 @@ function ArchivedRow({ todo, who, when }: { todo: Todo; who: string; when: strin
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-baseline gap-1.5">
           <span className="min-w-0 truncate text-sm" lang={contentLang(todo.title)}>
-            {todo.title}
+            {visible(todo.title)}
           </span>
           {todo.size && <span className="flex-none font-mono text-[10px]">{todo.size}</span>}
         </div>
         {todo.text && (
           <p className="text-xs whitespace-pre-wrap" lang={contentLang(todo.text)}>
-            {todo.text}
+            {visible(todo.text)}
           </p>
         )}
         <span className="text-xs">{t('todos.archivedBy', { who, when })}</span>

@@ -5,6 +5,7 @@
 // line's findings by state, its result. The user has no merge action here. One read: each
 // request carries its intent's number and title and its repository's name. Drawn whole as plain
 // DOM (the manager's answer for P7: measured on `year` before anything else is added).
+import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import type { ProjectMergeRequest, Ran } from '../api/types'
@@ -33,12 +34,12 @@ export function Merges({ project }: { project: string }) {
           const first = g.requests[0]
           const i: Named = { id: g.intent, no: first.intent_no }
           return (
-            <section key={g.intent} data-merge-group={g.intent} aria-label={`i${i.no} ${first.intent_title}`}>
+            <section key={g.intent} data-merge-group={g.intent} aria-label={`i${i.no} ${visible(first.intent_title)}`}>
               <h2 className="flex items-baseline gap-1.5 border-b border-line pb-1 text-sm">
                 <button type="button" className="flex min-w-0 items-baseline gap-1.5 text-left hover:underline" onClick={() => go({ kind: 'intent', project, intent: i.id })}>
                   <span className="flex-none font-mono text-xs text-ink-2">i{i.no}</span>
                   <b className="min-w-0 truncate font-[650]" lang={contentLang(first.intent_title)}>
-                    {first.intent_title}
+                    {visible(first.intent_title)}
                   </b>
                 </button>
                 <span className="ml-auto flex-none text-xs text-ink-2">{t('merges.count', { count: g.requests.length })}</span>
@@ -65,7 +66,7 @@ function Request({ request: r, project, intent }: { request: ProjectMergeRequest
     <li className="flex flex-col gap-1 border-b border-line py-2.5 text-sm" data-merge={r.id} data-open={isOpen(r) ? '' : undefined}>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="font-mono text-xs">{r.repository_name}</span>
-        <span className="min-w-0 truncate font-mono text-xs">{r.branch}</span>
+        <span className="min-w-0 truncate font-mono text-xs">{visible(r.branch)}</span>
         <span className="font-mono text-xs text-ink-2" title={r.head_sha}>
           {r.head_sha.slice(0, 8)}
         </span>
@@ -97,8 +98,8 @@ function Tasks({ label, none, ran, project, intent }: { label: string; none: str
             <button type="button" className="font-mono text-ink underline decoration-dotted underline-offset-[3px]" onClick={() => go({ kind: 'intent', project, intent: intent.id, task: x.task })}>
               i{intent.no}#{x.no}
             </button>
-            <span>{x.asked ? (x.asked.model ? `${x.asked.harness} · ${x.asked.model}` : x.asked.harness) : t('merges.notAsked')}</span>
-            <span>{x.ran_model ? t('merges.ran', { model: x.ran_model }) : t('merges.notReported')}</span>
+            <span>{x.asked ? visible(x.asked.model ? `${x.asked.harness} · ${x.asked.model}` : x.asked.harness) : t('merges.notAsked')}</span>
+            <span>{x.ran_model ? t('merges.ran', { model: visible(x.ran_model) }) : t('merges.notReported')}</span>
           </span>
         ))
       )}

@@ -89,6 +89,19 @@ describe("a project's to-dos", () => {
     expect(host.textContent).toContain('3 to-dos')
   })
 
+  it('draws a title and a text another wrote as text: a direction control is shown, not obeyed', async () => {
+    svc.open = [todo('a', 1, { title: 'fix \u202Etxt.exe', text: 'by \u202Ehand' })]
+    svc.archived = [todo('x', 9, { state: 'archived', title: 'old \u202Eone', text: 'its \u202Etext' })]
+    await show()
+    expect(row('a').textContent).toContain('fix ⟨U+202E⟩txt.exe')
+    expect(row('a').textContent).toContain('by ⟨U+202E⟩hand')
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-archived] > button')!.click())
+    await act(async () => {})
+    expect(row('x').textContent).toContain('old ⟨U+202E⟩one')
+    expect(row('x').textContent).toContain('its ⟨U+202E⟩text')
+    expect(host.textContent).not.toContain('\u202E')
+  })
+
   it("archives from the row's menu without asking", async () => {
     svc.open = [todo('a', 1)]
     await show()
@@ -124,6 +137,25 @@ describe("a project's to-dos", () => {
     expect(svc.posts).toEqual([])
     await act(async () => key('b', 'ArrowUp'))
     expect(svc.posts).toEqual([['rankTodo', 'b', 0]])
+  })
+
+  it('takes no second move until the order the first made is shown', async () => {
+    svc.open = [todo('a', 1), todo('b', 2), todo('c', 3)]
+    await show()
+    const key = (id: string, k: string) => row(id).dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true }))
+    await act(async () => key('a', 'ArrowDown'))
+    expect(svc.posts.length).toBe(1)
+    const [, , rank] = svc.posts[0] as [string, string, number]
+    // The write answered; the list is not read again yet: a move from the old order waits.
+    await act(async () => key('a', 'ArrowDown'))
+    expect(svc.posts.length).toBe(1)
+    // The list read again shows the order the write made: the next move goes.
+    svc.open = [todo('b', 2), todo('a', rank), todo('c', 3)]
+    await act(() => new Promise(r => setTimeout(r, 250)))
+    await act(async () => live.notice({ kinds: ['projects'] }))
+    await act(() => new Promise(r => setTimeout(r, 50)))
+    await act(async () => key('a', 'ArrowDown'))
+    expect(svc.posts.length).toBe(2)
   })
 
   it('adds one with its title, text and size', async () => {
