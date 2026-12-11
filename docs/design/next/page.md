@@ -1177,11 +1177,14 @@ still answerable.
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
   allow this host from now on, deny this host from now on, grant for this turn, grant for
   this session, deny; sidecar.md 5.5: an id says what its payload does); an
-  `other:<n>` with the harness's own label. **An option that accepts is enabled only when
+  `other:<n>` with the harness's own label. **An option the page does not understand** (an
+  `other:<n>`, or an id not in the list above) **is never enabled**: it is drawn with its
+  terms, its label or id as its words, and stays off (showing a payload does not say what
+  it does; the manager, 2026-12-11, from the check of P6). **An option that accepts is enabled only when
   everything that decides what accepting does is on the card, whole; one that refuses or
   cancels (decline, cancel, deny) always is** (the manager, 2026-12-11, from the code review
   of P6). Whole is: the terms of each option whose effect is its own payload (an
-  amendment, a grant's permission set and scope, an `other:<n>`), drawn under the options
+  amendment, a grant's permission set and scope, one the page does not understand), drawn under the options
   by its option's words as it came (R11's `request` row: the wire's options carry no
   payload), such an option drawn only with them; a file's change drawn whole (not while it
   is read, failed, not recorded, without a diff, or folded past the drawing bound); a

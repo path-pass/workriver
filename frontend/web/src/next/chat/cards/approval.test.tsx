@@ -123,6 +123,32 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     expect([enabled('accept'), enabled('amend the exec policy')]).toEqual([true, true])
   })
 
+  it('an option the page does not understand (a new id, a harness\'s other:N) is drawn with its terms and never enabled, before R11 or after (P1-1)', async () => {
+    const r = later()
+    svc.request = () => r.p
+    const ask = f.asks.command
+    const offered = [
+      { id: 'accept', label: null, payload: 'accept' },
+      { id: 'accept_forever', label: null, payload: { acceptForever: true } },
+      { id: 'other:3', label: 'Proceed anyway', payload: { proceedAnyway: {} } },
+      { id: 'cancel', label: null, payload: 'cancel' },
+    ]
+    const a = { ...approvalOf(cardOf('command')), options: offered.map(({ id, label }) => ({ id, label })) } as unknown as Approval
+    await draw(withApproval(cardOf('command'), a))
+    // Before R11: neither is drawn, accept waits, cancel is there.
+    expect(buttons()).toEqual(['accept', 'cancel'])
+    expect([enabled('accept'), enabled('cancel')]).toEqual([false, true])
+    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...ask.request.request.body, options: offered } } }))
+    await vi.waitFor(() => expect(buttons()).toEqual(['accept', 'accept_forever', 'Proceed anyway', 'cancel']))
+    // After R11: drawn with their terms, and off; what the page understands is on.
+    const terms = [...card().querySelectorAll('[data-terms] div')].map(d => [d.querySelector('dt')!.textContent, JSON.parse(d.querySelector('pre')!.textContent!)])
+    expect(terms).toEqual([
+      ['accept_forever', { acceptForever: true }],
+      ['Proceed anyway', { proceedAnyway: {} }],
+    ])
+    expect([enabled('accept'), enabled('accept_forever'), enabled('Proceed anyway'), enabled('cancel')]).toEqual([true, false, false, true])
+  })
+
   it('a grant of permissions comes with the permission set and scope it grants, never before them (P1-3)', async () => {
     const r = later()
     svc.request = () => r.p

@@ -14,7 +14,7 @@ import { LARGE } from '../../agents/output/text'
 import { useAct } from '../../api/act'
 import { notRead } from '../../api/client'
 import * as calls from '../../api/calls'
-import type { Approval, ApprovalAnswer, ApprovalKind, Form, Option, RequestWhole } from '../../api/types'
+import type { Approval, ApprovalAnswer, ApprovalKind, Form, Option, OptionId, RequestWhole } from '../../api/types'
 import { useLive, type LiveRead } from '../../api/useLive'
 import { FailedRead, isNotHere, Placeholder, RefusalLine } from '../../app/frames'
 import { TONE } from '../../app/roles'
@@ -32,10 +32,10 @@ export function ApprovalCard({ m, a: drawn }: { m: Carded; a: Approval }) {
   return <Pending m={m} a={a} w={w} />
 }
 
-/** The page's words for an option: workriver's id, or the harness's own label of an `other:<n>`. */
+/** The page's words for an option: workriver's id it understands, else the harness's own label or the id itself. */
 function useOptionWords() {
   const { t } = useChatText()
-  return (o: Option) => (o.id.startsWith('other:') ? visible(o.label ?? o.id) : t(`ask.option.${o.id as Exclude<Option['id'], `other:${number}`>}`))
+  return (o: Option) => (known(o) ? t(`ask.option.${o.id as OptionId}`) : visible(o.label ?? o.id))
 }
 
 /** What an answer gave: its option's words, or each question's answers. */
@@ -71,8 +71,16 @@ function Settled({ a }: { a: Approval }) {
 
 const OPEN: ApprovalAnswer['delivery']['state'][] = ['waiting', 'begun']
 
-/** An option whose effect is its own payload (an amendment, a grant, a decision workriver has no word for): drawn with it (R11). */
-const withTerms = (o: Option) => o.id.startsWith('amend_') || o.id.startsWith('grant_') || o.id.startsWith('other:')
+/**
+ * The option ids the page understands: what answering by each does (sidecar.md 5.5). Any other
+ * (an id the page does not know yet, a harness's `other:<n>`) is drawn with its terms and never
+ * enabled: showing its payload does not say what it does.
+ */
+const UNDERSTOOD: Record<OptionId, true> = { accept: true, accept_session: true, decline: true, cancel: true, amend_exec_policy: true, amend_network_allow: true, amend_network_deny: true, grant_turn: true, grant_session: true, deny: true, approve_retry: true }
+const KNOWN: ReadonlySet<string> = new Set(Object.keys(UNDERSTOOD))
+const known = (o: Option) => KNOWN.has(o.id)
+/** An option whose effect is its own payload (an amendment, a grant, one the page does not understand): drawn with it (R11). */
+const withTerms = (o: Option) => o.id.startsWith('amend_') || o.id.startsWith('grant_') || !known(o)
 /** The options that refuse or cancel. */
 const REFUSING: Option['id'][] = ['decline', 'cancel', 'deny']
 
@@ -284,7 +292,8 @@ function Answers({ m, a }: { m: Carded; a: Approval }) {
 /**
  * The options the harness offered, in its order, or the question's form. One that accepts is
  * enabled only when the card is whole (shownWhole); one with terms is drawn with them, so not
- * before; one that refuses or cancels is always there.
+ * before; one the page does not understand (KNOWN) never is; one that refuses or cancels is
+ * always there.
  */
 function Controls({ a, w, whole }: { a: Approval; w: Written<Approval>; whole: boolean }) {
   const act = useAct()
@@ -300,7 +309,7 @@ function Controls({ a, w, whole }: { a: Approval; w: Written<Approval>; whole: b
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
         {a.options!.filter(o => whole || !withTerms(o)).map((o, k) => (
-          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(o.id.startsWith('other:') && 'font-mono')} onClick={() => send({ option: o.id })}>
+          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || !known(o) || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && 'font-mono')} onClick={() => send({ option: o.id })}>
             {words(o)}
           </Button>
         ))}
