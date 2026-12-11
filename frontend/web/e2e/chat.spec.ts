@@ -156,24 +156,39 @@ async function measuredLate(page: Page) {
   })
 }
 
-// Waits for the list drawn with real rows: a card taller than the virtual list's estimate leaves a jump to the newest short of it.
-test.fixme('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
-  // `small`'s long channel: harbor's first intent, ended, of some 430 messages (nine pages).
+/** `small`'s long channel: harbor's first intent, ended, of some 430 messages (nine pages); its messages and its path. */
+async function longChannel(d: Daemon) {
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   const messages = await whole(d, `intent:${i1.id}`)
   expect(messages.length).toBeGreaterThan(400)
+  return { harbor, messages, at: `/p/${harbor.id}/i/${i1.id}` }
+}
+
+/** A jump to `m`: drawn in view and marked as the one jumped to. */
+async function jumpTo(page: Page, at: string, m: { id: string }) {
+  await page.goto(`${new URL(page.url()).origin}${at}#m-${m.id}`)
+  const row = page.locator(`[data-message="${m.id}"]`)
+  await expect(row).toBeInViewport()
+  await expect(row).toHaveAttribute('data-at', '')
+  await expect(page.locator('[data-at]')).toHaveCount(1)
+}
+
+test('a_jump_lands_on_the_newest_message', async ({ page, d, browserName }) => {
+  // In WebKit the newest, a card taller than the virtual list's estimate, is left short of the
+  // view: it waits for the list drawn with real rows.
+  test.fixme(browserName === 'webkit', 'waits for the list drawn with real rows')
+  const { messages, at } = await longChannel(d)
   await signedIn(page, d)
-  const at = `/p/${harbor.id}/i/${i1.id}`
-  // The oldest, one in the middle, the newest: each drawn in view and marked as the one jumped to.
-  for (const m of [messages[0]!, messages[Math.floor(messages.length / 2)]!, messages[messages.length - 1]!]) {
-    await page.goto(`${new URL(page.url()).origin}${at}#m-${m.id}`)
-    const row = page.locator(`[data-message="${m.id}"]`)
-    await expect(row).toBeInViewport()
-    await expect(row).toHaveAttribute('data-at', '')
-    await expect(page.locator('[data-at]')).toHaveCount(1)
-  }
+  await jumpTo(page, at, messages[messages.length - 1]!)
+})
+
+test('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
+  const { harbor, messages, at } = await longChannel(d)
+  await signedIn(page, d)
+  // The oldest and one in the middle (the newest: the test above).
+  for (const m of [messages[0]!, messages[Math.floor(messages.length / 2)]!]) await jumpTo(page, at, m)
   // Paging up from a jump goes on above it, and the bottom of the list goes on below it.
   const middle = Math.floor(messages.length / 2)
   await page.goto(`${new URL(page.url()).origin}${at}#m-${messages[middle]!.id}`)
