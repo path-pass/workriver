@@ -96,8 +96,8 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
    ([services.md](services.md) 4.3). No call reads a whole channel. Every other list is
    returned whole.
 2. **Only what is visible is rendered**: the sidebar, task lists and the agent's output are
-   windowed ([chat.md](chat.md) section 9); a conversation's list holds the pages the view
-   meets and one each side, as real rows ([page.md](page.md) section 7.1).
+   windowed ([chat.md](chat.md) section 9); a conversation's list holds the pages within a
+   view's height of the view, as real rows ([page.md](page.md) section 7.1).
 3. **"Needs you" and unread counts come from indexes, never from a scan.**
    - Unread is "messages whose recipient is the user, after the read position": a partial
      index of the messages by `(project_id, intent_id, thread_root, pos) WHERE

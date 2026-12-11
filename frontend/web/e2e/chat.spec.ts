@@ -1,12 +1,13 @@
 // The long channel (page.md 21.7, P2a): a jump lands on its message wherever it is in the
 // conversation, and a tab hidden while more than three pages came catches up to the newest
 // when shown again (rule 4: page after page, until a page has no `newer`).
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, placeOf, positioned, settled, test } from './fixtures'
 
 interface Message {
   id: string
+  author: { kind: string }
 }
 interface ChatPage {
   messages: Message[]
@@ -847,6 +848,69 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
   expect(r.drops, 'pages dropped above on the way down').toBeGreaterThan(0)
   expect(r.worst).toBeLessThanOrEqual(1)
   expect(await count(page)).toBeLessThanOrEqual(BOUND)
+})
+
+/** The conversation's reads from now on, for two seconds of nobody touching the page. */
+async function askedAtRest(page: Page) {
+  const asked: string[] = []
+  const on = (r: Request) => r.url().includes('/api/chat?') && asked.push(r.url())
+  page.on('request', on)
+  await page.waitForTimeout(2000)
+  page.off('request', on)
+  return asked
+}
+
+test('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // Fifteen messages, one at a time: the list catches each up as a page of one row.
+  for (let k = 1; k <= 15; k++) {
+    const posted = await d.api.post(`/api/chat/post`, { place: `project:${harbor.id}`, text: `Made-up message ${k} of fifteen` })
+    expect(posted.status).toBe(200)
+    await expect(list(page)).toHaveAttribute('data-last', posted.body.id)
+  }
+  // Nobody touches the page: it comes to rest, and then asks the service nothing.
+  await settled(page)
+  expect(await askedAtRest(page)).toEqual([])
+})
+
+test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_stands', async ({ page, d }) => {
+  test.setTimeout(180_000)
+  const harbor = await project(d, 'harbor')
+  // Many one-line messages: pages of 50 rows, shorter than a view made taller than them. The
+  // service answers each with a line of its own, a while after: all of them come before the page
+  // opens, so that what it reads at rest is its own doing alone.
+  const place = `project:${harbor.id}`
+  const answers = async () => (await whole(d, place)).filter(m => m.author.kind === 'system').length
+  const had = await answers()
+  for (let k = 1; k <= 160; k++) {
+    const posted = await d.api.post(`/api/chat/post`, { place, text: `Line ${k}` })
+    expect(posted.status).toBe(200)
+  }
+  await expect.poll(answers, { timeout: 60_000 }).toBeGreaterThanOrEqual(had + 160)
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const scroller = list(page).locator('[data-scroller]')
+  const { fifty, around } = await scroller.evaluate(s => {
+    const rows = [...s.querySelectorAll('[data-message]')].slice(-50)
+    return { fifty: rows.at(-1)!.getBoundingClientRect().bottom - rows[0]!.getBoundingClientRect().top, around: window.innerHeight - s.clientHeight }
+  })
+  await page.setViewportSize({ width: 1280, height: Math.ceil(fifty + around + 100) })
+  await settled(page)
+  const view = await scroller.evaluate(s => s.clientHeight)
+  expect(view, 'the view is taller than 50 rows').toBeGreaterThan(fifty)
+  // Up a third of a view at a time: at each place the list comes to rest, then asks nothing.
+  await scroller.hover()
+  for (let k = 0; k < 12; k++) {
+    await page.mouse.wheel(0, -Math.round(view / 3))
+    await settled(page)
+  }
+  expect(await askedAtRest(page)).toEqual([])
 })
 
 test('a_selection_holds_its_page_and_stops_the_reads', async ({ page, d }) => {

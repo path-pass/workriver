@@ -889,8 +889,8 @@ conversation stays the one that was open.
 - **Messages** are real rows: each one the list holds is in the DOM at its real size, with
   no virtual list, no estimated or placeholder height and no `content-visibility`. They are
   read in pages of 50 (perf.md 3.1). Scrolling up reads the page before. A jump (from "needs
-  you", an address) needs a read anchored at a message (section 14.1). A page is read when
-  the view comes within its own height of that end. A page is named by `pos`:
+  you", an address) needs a read anchored at a message (section 14.1). A page is read at an
+  end when the zone (below) reaches past it. A page is named by `pos`:
   back before the first `pos` the list has, on after the last ([services.md](services.md)
   4.3). **A read's answer is for the list shown when it was asked**: once that list is gone
   (read anew, ended by a failure, closed with its view) the answer changes nothing, a
@@ -899,15 +899,21 @@ conversation stays the one that was open.
   starts with none of it, and an answer is checked and used in one step; an ask made of a
   list drawn before the last page came reads nothing. A notice that comes while a list that
   does not reach the newest goes on is kept, and read once a page reaches the newest.
-- **The list holds the pages the view meets and one more on each side** (about 150 rows)
-  and drops the others, in the same commit as the rows that came. Each page keeps the
+- **One distance decides what the list holds and what it reads**: the zone, the view and one
+  view's height on each side of it. The list holds the pages of the rows in the zone and
+  drops the others, in the same commit as the rows that came, and reads a page at an end
+  only when the zone reaches past that end (`chat/window.ts`). So a page read at an end lies
+  partly in the zone when it comes and is kept, and a page is dropped only when it lies
+  wholly outside the zone, where nothing reads it again: whatever a page's size (a message
+  that came is a page of one row; 50 one-line rows can be shorter than the view), the list
+  comes to rest and asks nothing more until the reader moves or a notice comes. Each page keeps the
   positions the service gave it, to read the page before it and the one after it (`newer`
   while more remained, else `upto`): a page dropped is read again on the way back from the
   position its neighbour gave, never one worked out, and a list whose page at the newest
   was dropped no longer reaches the newest. The scrollbar stands for the pages kept, not
   for the whole conversation. The focus and the ends of a selection keep their
   pages, and those between them and the view, so they are never taken out of the DOM; while
-  they keep more than the view's pages and one each side, no page is read either way. What
+  they keep more than the zone's pages, no page is read either way. What
   a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
   for as long as the conversation is shown, so a row read again is drawn as it was left:
   "show all" and the text it read, a card's whole request shown, a question's answers given,
@@ -1559,7 +1565,7 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
 | 7 "Not delivered" → "in progress" and on, one machine | 100 / 300 ms | The chat notice (deliveries); the newest page of the open place |
 | 9 Someone's message shown, one machine | 300 ms / 1 s | The same; the list appends without moving the reader |
 | 11 Paging up 50 | 300 ms / 1 s | The page's rows put above in one commit, the view moved by what moved its row, before paint; rows drawn again only when their message changes, a message's Markdown only when its text does |
-| 12 Scrolling 10 s | No dropped frame / ≥ 30 fps, no frame over 100 ms | Windowed lists everywhere (left column, output, waiting list, merges), the conversation bounded to the pages the view meets and one each side; the flow draws only the nodes in view (React Flow's `onlyRenderVisibleElements`); Markdown only for drawn rows; images sized before they load |
+| 12 Scrolling 10 s | No dropped frame / ≥ 30 fps, no frame over 100 ms | Windowed lists everywhere (left column, output, waiting list, merges), the conversation bounded to the pages within a view's height of the view; the flow draws only the nodes in view (React Flow's `onlyRenderVisibleElements`); Markdown only for drawn rows; images sized before they load |
 | 13 First open to usable | 2.5 / 5 s | The left column and the current view's reads first; Mermaid, jsdiff and the layout library loaded when first needed; no task on open over 50 ms |
 | 14 Agent output, one machine | 500 ms / 2 s | The output notice, then a read after the last position (the file and its `seq`) |
 | 15 Partial refresh | as 9 | The notice of its kind, then the open views of that kind read again (14.3); the script counts the requests each change makes |

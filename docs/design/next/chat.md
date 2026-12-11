@@ -482,7 +482,7 @@ message and the form it is given in; the user's read position; system messages.
 
 The input box, the bubbles and the status line of the present
 `conversations/` are material; a conversation's list is the page's own list of real rows,
-bounded to the pages the view meets and one each side ([page.md](page.md) section 7.1); the
+bounded to the pages within a view's height of the view ([page.md](page.md) section 7.1); the
 agent's output is windowed with **`react-virtuoso` 4.18.24** (MIT; approved; not the
 commercial `@virtuoso.dev/message-list`; no chat component library);
 N4 starts by measuring a 10,000-message channel; the @ picker is the existing `popover` and

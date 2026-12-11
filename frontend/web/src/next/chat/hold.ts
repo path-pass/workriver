@@ -34,14 +34,15 @@
 const UP = new Set(['ArrowUp', 'PageUp', 'Home'])
 const DOWN = new Set(['ArrowDown', 'PageDown', 'End'])
 
+import type { Zone } from './window'
+
 export type Place = { at: 'bottom' } | { at: 'centre'; id: string } | { at: 'free' }
 
-/** What the view meets after a placement or a scroll: the rows (indexes in the box) and whether it is within a view's height of either end. */
+/** What the view meets after a placement or a scroll: its rows (indexes in the box), and the zone's (window.ts). */
 export interface Meets {
   first: number
   last: number
-  top: boolean
-  bottom: boolean
+  zone: Zone
 }
 
 export class Holder {
@@ -185,17 +186,26 @@ export class Holder {
   private tell() {
     const s = this.scroller
     const v = s.getBoundingClientRect()
-    const rows = [...this.box.children]
+    // The zone: the view and one view's height on each side of it.
+    const top = v.top - s.clientHeight
+    const bottom = v.bottom + s.clientHeight
+    const rows = [...this.box.children].map(r => r.getBoundingClientRect())
     let first = -1
     let last = -1
-    rows.forEach((r, k) => {
-      const b = r.getBoundingClientRect()
+    const zone = { first: -1, last: -1 }
+    rows.forEach((b, k) => {
       if (b.bottom > v.top && b.top < v.bottom) {
         if (first < 0) first = k
         last = k
       }
+      if (b.bottom > top && b.top < bottom) {
+        if (zone.first < 0) zone.first = k
+        zone.last = k
+      }
     })
-    this.meets({ first, last, top: s.scrollTop < s.clientHeight, bottom: this.gap() < s.clientHeight })
+    if (rows.length > 0 && rows[0]!.top > top) zone.first = -1
+    if (rows.length > 0 && rows[rows.length - 1]!.bottom < bottom) zone.last = rows.length
+    this.meets({ first, last, zone })
   }
 
   private release() {

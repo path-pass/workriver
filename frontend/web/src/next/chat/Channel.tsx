@@ -24,6 +24,7 @@ import { Seen } from './seen'
 import { usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
+import { windowOf } from './window'
 import { useChatText } from './text'
 
 /** The conversation shown: a project's channel or an intent's, or a thread of it (`root`). */
@@ -163,16 +164,21 @@ function List({ held, at, reads }: { held: Held; at?: string; reads: () => Reads
     const page = (row: number) => of[row] ?? held.pages.length - 1
     const meets = [page(m.first), page(m.last)] as const
     r.drawn(held.pages.slice(meets[0], meets[1] + 1).flatMap(p => p.items.map(x => x.id)))
-    // The pages the view meets and one each side are kept, the others dropped (list.ts): the
-    // focus and the ends of a selection keep theirs too, and those between them and the view;
-    // while they keep more, no page is read either way.
-    const kept = [meets[0] - 1, meets[1] + 1, ...guarded(box.current!).map(page)]
+    // The pages of the zone's rows are kept, the others dropped, and a page is read at an end the
+    // zone reaches past (window.ts): the focus and the ends of a selection keep their pages too,
+    // and those between them and the zone; while they keep more, no page is read either way.
+    const w = windowOf(
+      held.pages.map(p => p.items.length),
+      box.current!.children.length,
+      m.zone,
+    )
+    const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
     const from = Math.min(...kept)
     const to = Math.max(...kept)
-    r.pause(from < meets[0] - 1 || to > meets[1] + 1)
-    r.keep(items[0]!.id, from, to)
-    if (m.top) void r.older(items[0]!.id)
-    if (m.bottom && !held.end) void r.onward(items[items.length - 1]!.id)
+    r.pause(from < w.from || to > w.to)
+    r.keep(held, from, to)
+    if (w.older) void r.older(items[0]!.id)
+    if (w.onward && !held.end) void r.onward(items[items.length - 1]!.id)
   }
   useLayoutEffect(() => {
     if (empty) return

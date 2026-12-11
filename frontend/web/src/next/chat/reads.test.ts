@@ -256,7 +256,7 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     await s.answer(page(['c'], { older: 'b3', newer: 'f3', upto: 'f3' }))
     expect(ids(c.last().held)).toEqual(['c', 'd', 'e'])
     // The bottom page dropped: the list no longer reaches the newest.
-    c.r.keep('c', 0, 1)
+    c.r.keep(c.last().held!, 0, 1)
     expect(ids(c.last().held)).toEqual(['c', 'd'])
     expect(c.last().held!.end).toBe(false)
     // A notice is kept, not read; the bottom is read again from the position d gave.
@@ -268,21 +268,29 @@ describe("a conversation's reads (page.md 21.2 rule 4)", () => {
     // What was heard is read now: catching up from e's position.
     expect(s.asked.at(-1)).toEqual({ after: 'f5' })
     // The top page dropped: back from the position d gave.
-    c.r.keep('c', 1, 2)
+    c.r.keep(c.last().held!, 1, 2)
     void c.r.older('d')
     expect(s.asked.at(-1)).toEqual({ before: 'b4' })
   })
 
-  it('a keep of a list drawn before the last page came drops nothing', async () => {
+  it('a keep of a list drawn before the last page came drops nothing, the page above it or below', async () => {
     const s = service()
     const c = reads(s)
     void c.r.read(ALWAYS)
     await s.answer(page(['b'], { older: 'o1', upto: 'u1' }))
+    const drawn = c.last().held!
     void c.r.older('b')
     await s.answer(page(['a']))
     const before = c.seen.length
-    c.r.keep('b', 1, 1)
+    c.r.keep(drawn, 0, 0)
     expect(c.seen.length).toBe(before)
+    // A page caught up below: the list drawn before it still starts at the same message.
+    const above = c.last().held!
+    void c.r.read(ALWAYS)
+    await s.answer(page(['c'], { older: 'o2', upto: 'u2' }))
+    c.r.keep(above, 0, 1)
+    expect(ids(c.last().held)).toEqual(['a', 'b', 'c'])
+    expect(c.last().held!.end).toBe(true)
   })
 
   it('while paused no page is read either way', async () => {
@@ -372,7 +380,7 @@ describe('an answer is for the edge it was asked from (page.md 7.1)', () => {
     const { s, c } = await three()
     void c.r.older('c')
     expect(s.asked.at(-1)).toEqual({ before: 'b3' })
-    c.r.keep('c', 1, 2)
+    c.r.keep(c.last().held!, 1, 2)
     await s.answer(page(['a', 'b'], { older: 'b1', newer: 'f2', upto: 'f2' }))
     expect(ids(c.last().held)).toEqual(['d', 'e'])
     // Nothing is on its way up any more: the top is read from the position d gave.
@@ -383,7 +391,7 @@ describe('an answer is for the edge it was asked from (page.md 7.1)', () => {
   it('a refusal of a page up whose top was dropped ends nothing', async () => {
     const { s, c } = await three()
     void c.r.older('c')
-    c.r.keep('c', 1, 2)
+    c.r.keep(c.last().held!, 1, 2)
     const asked = s.asked.length
     await s.answer(refused('position.invalid'))
     expect(c.last().error).toBeUndefined()
@@ -400,7 +408,7 @@ describe('an answer is for the edge it was asked from (page.md 7.1)', () => {
     await s.answer(page(['b'], { older: 'b2', newer: 'f2', upto: 'f2' }))
     void c.r.onward('b')
     expect(s.asked.at(-1)).toEqual({ after: 'f2' })
-    c.r.keep('a', 0, 0)
+    c.r.keep(c.last().held!, 0, 0)
     await s.answer(page(['c'], { older: 'b3', newer: 'f3', upto: 'f3' }))
     expect(ids(c.last().held)).toEqual(['a'])
     void c.r.onward('a')
@@ -411,7 +419,7 @@ describe('an answer is for the edge it was asked from (page.md 7.1)', () => {
     const { s, c } = await three()
     void c.r.read(ALWAYS)
     expect(s.asked.at(-1)).toEqual({ after: 'f5' })
-    c.r.keep('c', 0, 1)
+    c.r.keep(c.last().held!, 0, 1)
     const asked = s.asked.length
     await s.answer(page(['f'], { older: 'b6', newer: 'f6', upto: 'f6' }))
     expect(ids(c.last().held)).toEqual(['c', 'd'])

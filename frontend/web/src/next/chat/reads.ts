@@ -132,11 +132,11 @@ export class Reads {
     if (this.gen !== null) this.gen.drawn = ids
   }
 
-  /** The list keeps its pages `from` to `to` (indexes in its pages), when it is the list that starts at `first`. */
-  keep(first: string, from: number, to: number): void {
+  /** The list keeps its pages `from` to `to` (indexes in its pages), when it is the list `drawn` (no page came since). */
+  keep(drawn: Held, from: number, to: number): void {
     const g = this.gen
     const h = g?.held
-    if (g == null || h === undefined || h.items[0]?.id !== first) return
+    if (g == null || h === undefined || h !== drawn) return
     const k = keep(h, from, to)
     if (k !== h) this.set(g, k)
   }
