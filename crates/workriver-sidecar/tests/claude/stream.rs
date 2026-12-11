@@ -562,6 +562,11 @@ impl Queue {
         self
     }
 
+    /// Empties what is left of the script (the acceptance rig, before each case).
+    pub fn clear(&self) {
+        self.model.lock().unwrap().clear();
+    }
+
     /// A tool call, then (for the request that gives back its result) a text.
     pub fn call(&self, block: Block, after: &str) -> &Queue {
         self.push(message(vec![block]));

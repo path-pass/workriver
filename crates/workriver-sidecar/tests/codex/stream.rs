@@ -410,6 +410,12 @@ impl Queue {
         self.push(items("resp_done", vec![message("msg_done", "done")]));
     }
 
+    /// Empties what is left of the script (the acceptance rig, before each case).
+    pub fn clear(&self) {
+        self.model.lock().unwrap().clear();
+        self.review.lock().unwrap().clear();
+    }
+
     pub fn push_review(&self, r: Reply) {
         self.review.lock().unwrap().push_back(r);
     }

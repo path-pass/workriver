@@ -1,0 +1,146 @@
+//! The development daemon (`workriver-next serve`) as the rig runs it: on the run's own data
+//! directory, on a port the system gives (never 47820), with an environment built from
+//! nothing (`env_clear`) and the run's own `HOME`; on macOS under the sandbox rule of
+//! `claude/home.rs` (no connection but to this machine, no read of the user's Claude or Codex
+//! directories, keychains or `.env`), on Linux only on a machine the rig has seen hold its
+//! rule. A stop ends the daemon, then every fake host by the end file, and waits until every
+//! agent's instance lock is free.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The daemon running now (its pid and data folder), for a run that ends broken.
+static RUNNING: std::sync::Mutex<Option<(u32, PathBuf)>> = std::sync::Mutex::new(None);
+
+/// What a broken run leaves running is ended: the daemon killed, the end file written, then
+/// every process that names the run's data folder (its sidecars; a harness ends with its
+/// sidecar's pipes), and the instance locks waited for (ten seconds). Said, never judged.
+pub fn end_on_broken() {
+    let Some((pid, data)) = RUNNING.lock().unwrap().take() else { return };
+    // SAFETY: a signal to the daemon this run started.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    let _ = std::fs::write(data.join("end"), b"");
+    let _ = std::process::Command::new("pkill").args(["-KILL", "-f"]).arg(data.as_os_str()).status();
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until && locks(&data).iter().any(|l| held(l)) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let left: Vec<PathBuf> = locks(&data).into_iter().filter(|l| held(l)).collect();
+    if !left.is_empty() {
+        eprintln!("accept: still held after the broken run's end: {left:?}");
+    }
+}
+
+pub struct Daemon {
+    child: Child,
+    pub data: PathBuf,
+    pub port: u16,
+    pub log: PathBuf,
+}
+
+/// A port the system gives now, never 47820.
+pub fn free_port() -> u16 {
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if port != 47820 {
+            return port;
+        }
+    }
+}
+
+/// The daemon's command. On macOS, with no Codex given, under the rule (`claude/home.rs`):
+/// no outside contact, and the process that tries is killed. With a Codex given, as it is:
+/// macOS refuses a sandbox inside a sandbox, and Codex runs every command under its own
+/// (seen: under the rule each command failed to open, "recorded sandbox violation ...
+/// operation_not_permitted"); the run's environment then points every proxy variable at a
+/// closed port, as the Codex tests start it (`codex/client.rs`). On a Linux machine that
+/// holds the rule (its firewall and proxy, seen once): as it is. Refused anywhere else.
+fn command(next: &Path, codex: bool) -> Command {
+    if cfg!(target_os = "macos") && codex {
+        return Command::new(next);
+    }
+    let (_, home) = crate::shim::account();
+    crate::claude::home::under(crate::claude::home::rule_of(&home), next)
+}
+
+/// workriver's own lines at info; a harness started under it inherits the variable, and
+/// Codex's lines at info would each be a notice of the agent's output.
+const LOG: &str = "warn,workriver=info,workriver_next=info,workriver_sidecar=info";
+
+impl Daemon {
+    /// `serve` on `data`, with `harnesses` given by path, once it said it serves.
+    pub fn start(next: &Path, data: &Path, env: &[(String, String)], harnesses: &[(String, PathBuf)], log: &Path) -> Daemon {
+        let port = free_port();
+        let mut cmd = command(next, harnesses.iter().any(|(name, _)| name == "codex"));
+        cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]);
+        for (name, path) in harnesses {
+            cmd.arg("--harness").arg(format!("{name}={}", path.display()));
+        }
+        cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v))).env("RUST_LOG", LOG);
+        let err = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+        let mut child = cmd.stdout(Stdio::piped()).stderr(err).spawn().unwrap_or_else(|e| crate::broken(format!("serve: {e}")));
+        *RUNNING.lock().unwrap() = Some((child.id(), data.to_path_buf()));
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Ok(line) = rx.recv_timeout(Duration::from_millis(100))
+                && line.starts_with("serving ")
+            {
+                return Daemon { child, data: data.to_path_buf(), port, log: log.to_path_buf() };
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                crate::broken(format!("serve ended ({status}) before it served: see {}", log.display()));
+            }
+            if Instant::now() > until {
+                let _ = child.kill();
+                crate::broken("serve did not say it serves within 60 s");
+            }
+        }
+    }
+
+    /// Ends the daemon, then the fake hosts (the end file), and waits until every agent's
+    /// lock is free; a lock still held after 30 s is a failure of the stop, named.
+    pub fn stop(mut self) -> Result<(), String> {
+        RUNNING.lock().unwrap().take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let end = self.data.join("end");
+        std::fs::write(&end, b"").map_err(|e| format!("the end file: {e}"))?;
+        let until = Instant::now() + Duration::from_secs(30);
+        let r = loop {
+            let held: Vec<PathBuf> = locks(&self.data).into_iter().filter(|l| held(l)).collect();
+            if held.is_empty() {
+                break Ok(());
+            }
+            if Instant::now() > until {
+                break Err(format!("instance locks still held after the stop: {held:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let _ = std::fs::remove_file(&end);
+        r
+    }
+}
+
+/// The instance locks of the data directory's agents.
+fn locks(data: &Path) -> Vec<PathBuf> {
+    let Ok(dir) = std::fs::read_dir(data.join("agents")) else { return Vec::new() };
+    dir.flatten().filter(|e| e.path().is_dir()).map(|e| e.path().join("lock")).collect()
+}
+
+/// Whether `lock` is held now: tried as a host takes it (exclusive, not waiting), let go at once.
+pub fn held(lock: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let Ok(f) = std::fs::File::open(lock) else { return false };
+    // SAFETY: the descriptor is the open file's, alive for the call.
+    let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    rc != 0
+}
