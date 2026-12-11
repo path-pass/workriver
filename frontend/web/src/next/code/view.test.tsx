@@ -146,6 +146,18 @@ describe('a reading', () => {
     expect($('[data-read-at]')!.textContent).toMatch(/^read /)
   })
 
+  it("a path's joiner and presentation selector are shown even between pictographs (no emoji exception), in the tree, its label and the file's head", async () => {
+    const path = 'a\u{1f468}\u200d\u{1f469}\u2764\ufe0f.txt'
+    const shown = 'a\u{1f468}⟨U+200D⟩\u{1f469}\u2764⟨U+FE0F⟩.txt'
+    svc.answer = answering({ first: { ...WHOLE, paths: [{ path, status: 'M' }], more_paths: 0, files: { items: [{ ...WHOLE.files.items[0]!, path }] } } })
+    await show(LINES)
+    await settle()
+    const row = $$('[data-file-row]')[0]!
+    expect(row.textContent).toContain(shown)
+    expect(row.querySelector('button')!.getAttribute('aria-label')).toBe(shown)
+    expect($$('[data-diff-file]')[0]!.textContent).toContain(shown)
+  })
+
   it('a first page that lists some of the paths: the tree says how many more are not listed; the count of files is all of them', async () => {
     const left = ROUTE.paths.length - 3
     svc.answer = answering({ first: { ...WHOLE, paths: ROUTE.paths.slice(0, 3), more_paths: left } })

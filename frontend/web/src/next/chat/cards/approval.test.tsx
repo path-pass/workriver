@@ -301,6 +301,13 @@ describe('an approval (8.3)', () => {
     expect(card().querySelector('[data-cwd] span')!.className.split(' ')).toContain('wrap-anywhere')
   })
 
+  it('a command and where it runs show a joiner between pictographs as its code point (no emoji exception)', async () => {
+    const m = cardOf('command')
+    await draw(withApproval(m, { ...approvalOf(m), summary: 'ls \u00a9\u200d\u00ae', cwd: '/w/\u2764\ufe0f' }))
+    expect(card().querySelector('pre')!.textContent).toBe('ls \u00a9⟨U+200D⟩\u00ae')
+    expect(card().querySelector('[data-cwd] span')!.textContent).toBe('/w/\u2764⟨U+FE0F⟩')
+  })
+
   it("Codex's permissions and Claude's tool: their summary and exactly their options (Claude's has no \"always allow\")", async () => {
     await draw(cardOf('permissions'))
     expect(text()).toContain('asks for permissions')

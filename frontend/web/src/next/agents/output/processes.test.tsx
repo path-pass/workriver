@@ -124,4 +124,10 @@ describe("an agent's processes", () => {
     expect(host.querySelector('[data-pid="6"]')!.textContent).toContain('sh -c ␛[2J⟨U+202E⟩txt.exe')
     expect(host.textContent).toContain('/proc/7: ␇denied')
   })
+
+  it("draws a command line's joiner between pictographs as its code point (no emoji exception)", async () => {
+    svc.reads = [{ items: [proc(6, { command: 'ls \u00a9\u200d\u00ae' })], complete: true }]
+    await show()
+    expect(host.querySelector('[data-pid="6"]')!.textContent).toContain('ls \u00a9⟨U+200D⟩\u00ae')
+  })
 })

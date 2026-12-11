@@ -24,11 +24,26 @@ const SHOWN = /(\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E00
  * holds every Bidi_Control) as its code point, but inside a well-formed emoji sequence.
  */
 export function visible(s: string): string {
-  return s.replace(SHOWN, (c: string, emoji: string | undefined) => {
-    if (emoji !== undefined) return c
-    const n = c.codePointAt(0)!
-    if (n === 0x7f) return '␡'
-    if (n < 0x20) return String.fromCharCode(0x2400 + n)
-    return `⟨U+${n.toString(16).toUpperCase().padStart(4, '0')}⟩`
-  })
+  return s.replace(SHOWN, (c: string, emoji: string | undefined) => (emoji !== undefined ? c : symbol(c)))
+}
+
+// eslint-disable-next-line no-control-regex
+const EVERY = /[\u0000-\u0008\u000b-\u001f\u007f\p{Default_Ignorable_Code_Point}]/gu
+
+/**
+ * `s` as visible() draws it, but with no emoji exception: every joiner, presentation selector
+ * and tag is shown, inside a pictograph's sequence too. For a command, a folder and a path,
+ * where `©‍®` and `©®` must not read the same (the approval card's command and folder, the code
+ * view's paths, a process's command line).
+ */
+export function visibleStrict(s: string): string {
+  return s.replace(EVERY, symbol)
+}
+
+/** One character as it is shown: a control as its symbol, any other as its code point. */
+function symbol(c: string): string {
+  const n = c.codePointAt(0)!
+  if (n === 0x7f) return '␡'
+  if (n < 0x20) return String.fromCharCode(0x2400 + n)
+  return `⟨U+${n.toString(16).toUpperCase().padStart(4, '0')}⟩`
 }

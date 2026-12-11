@@ -3,7 +3,7 @@
 // the word joiner, a byte order mark, a filler, the tags) as its code point, so two texts that
 // differ never look the same. One class: Unicode's Default_Ignorable_Code_Point (security.md).
 import { describe, expect, it } from 'vitest'
-import { visible } from './visible'
+import { visible, visibleStrict } from './visible'
 
 describe('visible', () => {
   it('a zero-width joiner between two letters is shown, as the direction controls are (P1-5)', () => {
@@ -43,5 +43,18 @@ describe('visible', () => {
     expect(visible('\u{e0041}')).toBe('⟨U+E0041⟩')
     expect(visible('a\tb\nc 中文 שלום')).toBe('a\tb\nc 中文 שלום')
     expect(visible('\u0000\u001b\u007f')).toBe('␀␛␡')
+  })
+})
+
+describe('visibleStrict: for a command, a folder, a path (no emoji exception)', () => {
+  it('shows every invisible or reordering character, inside an emoji sequence too', () => {
+    expect(visibleStrict('rm \u{1f468}\u200d\u{1f469}')).toBe('rm \u{1f468}⟨U+200D⟩\u{1f469}')
+    expect(visibleStrict('\u00a9\u200d\u00ae \u2764\ufe0f')).toBe('\u00a9⟨U+200D⟩\u00ae \u2764⟨U+FE0F⟩')
+    expect(visibleStrict('a\u202eb\u001b[2J\u007f\tx\ny')).toBe('a⟨U+202E⟩b␛[2J␡\tx\ny')
+  })
+
+  it('draws as visible does where no emoji sequence is', () => {
+    const s = 'cd /tmp/\u200bx && echo \u202e\u0007'
+    expect(visibleStrict(s)).toBe(visible(s))
   })
 })
