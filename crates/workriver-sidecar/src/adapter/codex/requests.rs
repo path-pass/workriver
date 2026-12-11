@@ -109,7 +109,9 @@ fn form(questions: &[Value]) -> Value {
 impl Codex {
     /// A request of Codex's (`id`, `method`): one of the four kinds opened, or refused at once.
     pub(super) fn request(&mut self, id: &Value, method: &str, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
-        let (kind, options, form, summary, why) = match method {
+        // `cwd` where the frame has it: a command's (M1, M13), a permissions request's (M15). A
+        // file approval's (M14) and a question's name none.
+        let (kind, options, form, summary, why, cwd) = match method {
             "item/commandExecution/requestApproval" => {
                 // Absent or null: the schema's four. There and not a list: malformed (5.5).
                 let options = match params.get("availableDecisions") {
@@ -118,10 +120,10 @@ impl Codex {
                     Some(_) => None,
                 };
                 let Some(options) = options else { return refuse(id, method, native, "a list of decisions it cannot show", out) };
-                (Kind::Command, options, None, text(params, "command").unwrap_or_default(), text(params, "reason"))
+                (Kind::Command, options, None, text(params, "command").unwrap_or_default(), text(params, "reason"), text(params, "cwd"))
             }
             "item/fileChange/requestApproval" => {
-                (Kind::File, fixed_offers(), None, text(params, "reason").unwrap_or_default(), text(params, "reason"))
+                (Kind::File, fixed_offers(), None, text(params, "reason").unwrap_or_default(), text(params, "reason"), None)
             }
             "item/permissions/requestApproval" => {
                 let asked = params.get("permissions").cloned().unwrap_or(Value::Null);
@@ -130,7 +132,7 @@ impl Codex {
                     Offer { id: "grant_session".into(), label: None, payload: json!({"permissions": asked, "scope": "session"}) },
                     Offer { id: "deny".into(), label: None, payload: json!({"permissions": {}, "scope": "turn"}) },
                 ];
-                (Kind::Permissions, options, None, text(params, "reason").unwrap_or_else(|| asked.to_string()), text(params, "reason"))
+                (Kind::Permissions, options, None, text(params, "reason").unwrap_or_else(|| asked.to_string()), text(params, "reason"), text(params, "cwd"))
             }
             "item/tool/requestUserInput" => {
                 let questions = params.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -139,7 +141,7 @@ impl Codex {
                     return refuse(id, method, native, "a secret question cannot be answered through workriver", out);
                 }
                 let summary = questions.iter().filter_map(|q| q.get("question").and_then(Value::as_str)).collect::<Vec<_>>().join(" / ");
-                (Kind::Question, Vec::new(), Some(form(&questions)), summary, None)
+                (Kind::Question, Vec::new(), Some(form(&questions)), summary, None, None)
             }
             // An MCP server's form is declined in its own words (5.5, decision 91; M8).
             "mcpServer/elicitation/request" => {
@@ -157,6 +159,7 @@ impl Codex {
             kind: kind.name().into(),
             item: text(params, "itemId"),
             summary,
+            cwd,
             why,
             why_kind: None,
             source: None,

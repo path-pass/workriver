@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, ChatPage, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, Message, Model, Names, OutputItem, OutputPage, Processes, Project, Repository, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -10,12 +10,13 @@ export const session = () => http().get<SessionInfo>('/api/session')
 
 // --- reads ---
 
-export const projects = () => http().get<{ items: Project[] }>('/api/projects').then(r => r.items)
+/** The open projects, each with its intents under way and its needs-you number; how many machines have a sign-in expired. */
+export const projects = () => http().get<{ items: Project[]; signed_out_machines: number }>('/api/projects')
 
 export const project = (id: string) => http().get<{ project: Project; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
 
-/** Level two's intents under way, in rank order. */
-export const sidebar = (project: string) => http().get<{ items: Intent[] }>(`/api/projects/${enc(project)}/sidebar`).then(r => r.items)
+/** Level two's intents under way, in rank order, each with its needs-you number; how many ended; the other projects' needs-you number. */
+export const sidebar = (project: string) => http().get<{ items: Intent[]; ended: number; others_need: number }>(`/api/projects/${enc(project)}/sidebar`)
 
 /** A project's ended intents. */
 export const endedIntents = (project: string) => http().get<{ items: Intent[] }>(`/api/projects/${enc(project)}/intents?state=ended`).then(r => r.items)
@@ -152,3 +153,30 @@ export const takeBack = (message: string): Promise<Receipt<{ message: Message; n
 
 /** Ends this session at the daemon and in this browser, then goes to the sign-in path. */
 export const signOut = () => http().signOut()
+
+
+// --- writes: W26 (a gate) ---
+
+/** A gate's verdict: pass, or fail with what happened. */
+export type Verdict = { result: 'pass' } | { result: 'fail'; text: string }
+
+/** W26: the gate the card showed, answered: the answer with its receipt (not accepted is a receipt, not a refusal) and the gate as read now. */
+export const answerGate = (task: string, v: Verdict): Promise<Receipt<{ answer: GateAnswer; task: TaskDetail & { answers?: GateAnswer[] } }>> =>
+  http().post(`/api/tasks/${enc(task)}/answer`, v)
+
+// --- "needs you" and a request: R1's needs, R15's unread list, R11; W27 ---
+
+/** What waits for the user (page.md 7.2): gates, approvals and sign-ins whole, the unread messages' first page. */
+export const needs = () => http().get<Needs>('/api/needs')
+
+/** The user's unread messages over every open place (R15 which, R14 each), a page from `after`. */
+export const unreadAll = (after?: string) => http().get<{ items: Message[]; next?: string; names?: Names }>(withQuery('/api/unread', { after }))
+
+/** A request whole, as its agent's file holds it; a file request's change (R11, R13). */
+export const approvalRequest = (id: string) => http().get<RequestWhole>(`/api/approvals/${enc(id)}/request`)
+
+/** What answers a request: one option it offered, or its form's answer. */
+export type Pick = { option: string } | { answer: Record<string, string[]> }
+
+/** W27: the request the card showed, answered: the answer's id, and the request as the user reads it now. */
+export const answerApproval = (id: string, p: Pick): Promise<Receipt<{ answer: string; approval: Approval }>> => http().post(`/api/approvals/${enc(id)}/answer`, p)

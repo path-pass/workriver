@@ -34,7 +34,7 @@ const worker: Agent = {
 const detail = (o: Partial<TaskDetail> = {}): TaskDetail => ({
   id: 't5', intent: 'i1', no: 5, line: 'feat/offline', kind: 'review', title: '冲突提示', state: 'doing', agent: 'w', blind: true, after: ['dep'], text: 'x',
   thread_root: 'root5', reviews: null, reviewed_sha: null, asked: { harness: 'codex', model: 'gpt-x' }, ran_model: null, delivery_note: null,
-  evidence: [{ id: 'e1', task: 't5', by: 'w', command: 'pnpm test', result: '12 passed' }], ...o,
+  evidence: [{ id: 'e1', task: 't5', by: 'w', command: 'pnpm test', result: '12 passed' }], result: null, findings: [], predecessor_dropped: false, ...o,
 })
 
 // The box is the input box's tests' (composer.test.tsx): these threads take no messages.

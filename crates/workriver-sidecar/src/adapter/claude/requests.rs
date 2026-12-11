@@ -191,6 +191,8 @@ impl Claude {
             kind: kind.into(),
             item,
             summary,
+            // A `can_use_tool` names no directory (the SDK's `SDKControlPermissionRequest`; s4).
+            cwd: None,
             why: asked.decision_reason,
             why_kind: asked.decision_reason_type,
             source: None,

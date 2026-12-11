@@ -1189,11 +1189,11 @@ impl Lines {
     }
 }
 
-/// A1 (Lines; M1's and M13's shapes). A command approval: its options are what it lists, by
-/// workriver's ids, each payload as it came; the answer written is `{decision: <payload>}`
+/// A1 (Lines; M1's and M13's shapes). A command approval: where it runs, as its frame's `cwd`;
+/// its options are what it lists, by workriver's ids, each payload as it came; the answer written is `{decision: <payload>}`
 /// addressed by Codex's id, and the core settles it at its write (no reply to come). Red: a
 /// payload rebuilt from the id; a `decline` offered that the request did not list; the answer
-/// settled at its mark, or left to Codex's `resolved`.
+/// settled at its mark, or left to Codex's `resolved`; no `cwd`.
 #[test]
 fn a1_a_command_approval_offers_what_it_lists_and_is_settled_at_its_write() {
     let mut l = rig(launch(None, None));
@@ -1201,6 +1201,7 @@ fn a1_a_command_approval_offers_what_it_lists_and_is_settled_at_its_write() {
     l.line(command_rq(7, "t1", Some(offered())));
     let req = &l.requests()[0];
     assert_eq!((req["kind"].as_str(), req["item"].as_str(), req["summary"].as_str(), req["why"].as_str()), (Some("command"), Some("call_7"), Some("/bin/echo m13"), Some("needs the network")));
+    assert_eq!(req["cwd"], "/work");
     let ids: Vec<&str> = req["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["accept", "amend_exec_policy", "cancel"]);
     assert_eq!(req["options"][1]["payload"], offered()[1]);
@@ -1329,9 +1330,10 @@ fn a1_a_list_that_is_not_a_list_is_refused() {
     }
 }
 
-/// A2 (Lines; M14's and M15's shapes). A file approval offers its four; a permissions approval
-/// offers `grant_turn`, `grant_session`, `deny`, whose answers are `{permissions, scope}` as
-/// 5.5 has them. Red: a deny that grants what was asked; a scope lost.
+/// A2 (Lines; M14's and M15's shapes). A file approval offers its four and names no directory,
+/// as its frame names none; a permissions approval its frame's `cwd`, and offers `grant_turn`,
+/// `grant_session`, `deny`, whose answers are `{permissions, scope}` as 5.5 has them. Red: a
+/// deny that grants what was asked; a scope lost; a directory guessed or lost.
 #[test]
 fn a2_a_file_and_a_permissions_approval() {
     let mut l = rig(launch(None, None));
@@ -1341,6 +1343,7 @@ fn a2_a_file_and_a_permissions_approval() {
     l.line(rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked, "reason": "Read the directory"})));
     let reqs = l.requests();
     assert_eq!((reqs[0]["kind"].as_str(), reqs[0]["item"].as_str()), (Some("file"), Some("call_file")));
+    assert_eq!((&reqs[0]["cwd"], &reqs[1]["cwd"]), (&Value::Null, &json!("/work")));
     let ids = |r: &Value| r["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     assert_eq!(ids(&reqs[0]), ["accept", "accept_session", "decline", "cancel"]);
     assert_eq!(ids(&reqs[1]), ["grant_turn", "grant_session", "deny"]);
@@ -1354,6 +1357,61 @@ fn a2_a_file_and_a_permissions_approval() {
         l.line(rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked})));
         l.answer("ap", l.seq(0), o);
         assert_eq!(l.replies(), [json!({"id": 4, "result": {"permissions": asked, "scope": scope}})]);
+    }
+}
+
+/// The rows of `kind`s of a rig: tool rows and requests, a request without its own id (its
+/// event's `seq`, which differs by what came before it).
+fn asked_rows(rows: Vec<Row>) -> Vec<(String, Value)> {
+    rows.into_iter()
+        .filter(|r| r.kind == "tool" || r.kind == "request")
+        .map(|mut r| {
+            let body = r.body.as_object_mut().unwrap();
+            body.remove("request");
+            // A limit's end is the request's own time and the limit: each rig's clock; it is
+            // there or not, which the comparison keeps.
+            if let Some(e) = body.get_mut("expires") {
+                assert!(e.is_string(), "{e}");
+                *e = json!("a time");
+            }
+            (r.kind, r.body)
+        })
+        .collect()
+}
+
+/// The fake harness's `ask_command`, `ask_file`, `ask_permissions`, `ask_question` and
+/// `ask_denied` (`testing::asks`, which the page's tests raise) write the rows this adapter
+/// writes of the frames of M13, A2, Q5, T9 and D1: the file's item started with its change, then its request. Red:
+/// a field the fake's rows lack, add, or word otherwise.
+#[test]
+fn the_fake_harness_asks_as_this_adapter_writes() {
+    let asked = json!({"file_system": {"read": ["/work"]}});
+    let frames = [
+        ("command", 5, vec![command_rq(5, "t1", Some(offered()))]),
+        ("file", 3, vec![
+            item("started", "t1", json!({"type": "fileChange", "id": "call_file", "status": "inProgress", "changes": [{"path": "approved.txt", "kind": {"type": "add"}, "diff": "approved\n"}]})),
+            rq(3, "item/fileChange/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_file", "startedAtMs": 1, "reason": "write approved.txt"})),
+        ]),
+        ("permissions", 4, vec![rq(4, "item/permissions/requestApproval", json!({"threadId": "th1", "turnId": "t1", "itemId": "call_perm", "startedAtMs": 1, "cwd": "/work", "permissions": asked, "reason": "Read the directory"}))]),
+        ("question", 11, vec![question_rq(11, "t1", false)]),
+        ("denied", 12, vec![review("denied", "t1")]),
+    ];
+    for (kind, req, frames) in frames {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        for f in frames {
+            l.line(f);
+        }
+        l.flush();
+        let mut fake = Rig::new(1);
+        fake.up();
+        for line in workriver_sidecar::testing::asks(kind, req, "t1") {
+            fake.harness(line);
+        }
+        fake.step(Input::Timer(Timer::Flush));
+        let ours = asked_rows(l.r.rows());
+        assert!(!ours.is_empty(), "{kind}");
+        assert_eq!(asked_rows(fake.rows()), ours, "{kind}");
     }
 }
 
@@ -1575,7 +1633,7 @@ fn approve_call() -> Value {
 }
 
 /// D1 (Lines; M20's shape). A denial is a request that holds nothing: kind `denied`, one option
-/// `approve_retry`, a minute's limit, the command, the rationale, the target item; the agent
+/// `approve_retry`, a minute's limit, the command and its `cwd`, the rationale, the target item; the agent
 /// stays `working`. Red: a second option; `holds` true; no limit.
 #[test]
 fn d1_a_denial_is_a_card_that_holds_nothing() {
@@ -1584,6 +1642,7 @@ fn d1_a_denial_is_a_card_that_holds_nothing() {
     let effects = l.line(review("denied", "t1"));
     let req = &l.requests()[0];
     assert_eq!((req["kind"].as_str(), req["item"].as_str(), req["summary"].as_str(), req["why"].as_str(), req["why_kind"].as_str()), (Some("denied"), Some("call_den"), Some("/bin/echo m20"), Some("Scripted refusal."), Some("auto_review")));
+    assert_eq!(req["cwd"], "/work", "the reviewed command's directory");
     let ids: Vec<&str> = req["options"].as_array().unwrap().iter().map(|o| o["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["approve_retry"]);
     assert!(req["expires"].is_string(), "a limit: {req}");

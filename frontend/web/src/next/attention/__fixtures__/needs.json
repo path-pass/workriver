@@ -1,0 +1,690 @@
+{
+ "_": "Captured from the service's own tests (tests/entry.rs): `waits`, GET /api/needs?limit=2 of what_waits_for_the_user_is_read_in_one_answer's records, the unread pages after it (limit 2), the machines and the projects; `asks`, GET /api/needs while the fake harness waits on a file request as the Codex adapter writes it, the request's card and the projects.",
+ "waits": {
+  "first": {
+   "approvals": [],
+   "gates": [
+    {
+     "card": "01a2603f-bdde-7738-82f6-55fd0502a122",
+     "intent": "01a2603f-bd7e-7673-8e11-472500279f41",
+     "line": null,
+     "name": "i1#3",
+     "project": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+     "since": "2026-12-10T13:58:39.839Z",
+     "task": "01a2603f-bddc-7292-9470-06694497f008",
+     "title": "a task"
+    }
+   ],
+   "messages": {
+    "items": [
+     {
+      "attachments": [],
+      "author": {
+       "kind": "system"
+      },
+      "created_at": "2026-12-10T13:58:42.423Z",
+      "draft": null,
+      "id": "01a2603f-c7f7-7466-95b4-878cdb49d027",
+      "kind": "system",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+        "kind": "project"
+       },
+       "root": null
+      },
+      "pos": 1,
+      "project": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+      "recipient": "human",
+      "record": {
+       "id": "01a2603f-bd70-7209-82ea-9b4056d588b9",
+       "kind": "agent"
+      },
+      "replies": 0,
+      "text": "Agent 01a2603f-bd70-7209-82ea-9b4056d588b9 (01a2603f-bd70-7209-82ea-9b4056d588b9) stopped: its process is gone."
+     },
+     {
+      "attachments": [],
+      "author": {
+       "kind": "system"
+      },
+      "created_at": "2026-12-10T13:58:42.441Z",
+      "draft": null,
+      "id": "01a2603f-c809-742a-af1b-14d1b57a575f",
+      "kind": "system",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+        "kind": "project"
+       },
+       "root": null
+      },
+      "pos": 2,
+      "project": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+      "recipient": "human",
+      "record": {
+       "id": "01a2603f-bd70-7209-82ea-9b4056d588b9",
+       "kind": "agent"
+      },
+      "replies": 0,
+      "text": "Agent 01a2603f-bd70-7209-82ea-9b4056d588b9 (01a2603f-bd70-7209-82ea-9b4056d588b9) stopped and is being started again (generation 2)."
+     }
+    ],
+    "names": {
+     "01a2603f-bd70-7209-82ea-9b4056d588b9": {
+      "kind": "agent",
+      "name": "01a2603f-bd70-7209-82ea-9b4056d588b9"
+     }
+    },
+    "next": "5b22756e72656164222c22616c6c222c2230316132363033662d626436662d373039392d613564362d6139363136363230653366317c7c7c32225d6100655712b80d014b59d8a6771d062e"
+   },
+   "sign_in": [
+    {
+     "agents": 2,
+     "harness": "codex",
+     "machine": "0193a000-0000-7000-8000-00000000000a",
+     "since_ms": 1767225600000
+    }
+   ]
+  },
+  "pages": [
+   {
+    "items": [
+     {
+      "attachments": [],
+      "author": {
+       "agent": "01a2603f-bd7e-7673-8e11-472653367ec6",
+       "kind": "agent"
+      },
+      "created_at": "2026-12-10T13:58:39.884Z",
+      "draft": null,
+      "id": "01a2603f-be0c-7076-a489-5650de815279",
+      "kind": "text",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd7e-7673-8e11-472500279f41",
+        "kind": "intent"
+       },
+       "root": null
+      },
+      "pos": 8,
+      "project": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+      "recipient": "human",
+      "record": null,
+      "replies": 0,
+      "text": "for the user 1"
+     },
+     {
+      "attachments": [],
+      "author": {
+       "agent": "01a2603f-bd7e-7673-8e11-472653367ec6",
+       "kind": "agent"
+      },
+      "created_at": "2026-12-10T13:58:39.885Z",
+      "draft": null,
+      "id": "01a2603f-be0d-7656-9601-81220d21893d",
+      "kind": "text",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd7e-7673-8e11-472500279f41",
+        "kind": "intent"
+       },
+       "root": null
+      },
+      "pos": 9,
+      "project": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+      "recipient": "human",
+      "record": null,
+      "replies": 0,
+      "text": "for the user 2"
+     }
+    ],
+    "names": {
+     "01a2603f-bd7e-7673-8e11-472500279f41": {
+      "earlier": false,
+      "kind": "intent",
+      "name": "i1",
+      "title": "first"
+     },
+     "01a2603f-bd7e-7673-8e11-472653367ec6": {
+      "kind": "agent",
+      "name": "teamlead"
+     }
+    },
+    "next": "5b22756e72656164222c22616c6c222c2230316132363033662d626436662d373039392d613564362d6139363136363230653366317c30316132363033662d626437652d373637332d386531312d3437323530303237396634317c7c39225d313bb2db45f98169e81cad7215ee8c02"
+   },
+   {
+    "items": [
+     {
+      "attachments": [],
+      "author": {
+       "agent": "01a2603f-bd7e-7673-8e11-472653367ec6",
+       "kind": "agent"
+      },
+      "created_at": "2026-12-10T13:58:39.886Z",
+      "draft": null,
+      "id": "01a2603f-be0e-75d4-9b57-55cf625de7f1",
+      "kind": "text",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd7e-7673-8e11-472500279f41",
+        "kind": "intent"
+       },
+       "root": null
+      },
+      "pos": 10,
+      "project": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+      "recipient": "human",
+      "record": null,
+      "replies": 0,
+      "text": "for the user 3"
+     },
+     {
+      "attachments": [],
+      "author": {
+       "kind": "system"
+      },
+      "created_at": "2026-12-10T13:58:39.838Z",
+      "draft": null,
+      "id": "01a2603f-bdde-7738-82f6-55fd0502a122",
+      "kind": "system",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd7e-7673-8e11-472500279f41",
+        "kind": "intent"
+       },
+       "root": "01a2603f-bddc-7292-9470-066a7ac3c8fb"
+      },
+      "pos": 7,
+      "project": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+      "recipient": "human",
+      "record": {
+       "id": "01a2603f-bddc-7292-9470-06694497f008",
+       "kind": "gate",
+       "task": {
+        "after": [],
+        "agent": null,
+        "answers": [],
+        "asked": null,
+        "blind": false,
+        "cause": null,
+        "delivery": null,
+        "delivery_note": null,
+        "evidence": [],
+        "findings": [],
+        "id": "01a2603f-bddc-7292-9470-06694497f008",
+        "intent": "01a2603f-bd7e-7673-8e11-472500279f41",
+        "kind": "gate",
+        "line": null,
+        "no": 3,
+        "notes": [],
+        "predecessor_dropped": false,
+        "ran_model": null,
+        "result": null,
+        "reviewed_sha": null,
+        "reviews": null,
+        "state": "waiting",
+        "text": "do a task",
+        "thread_root": "01a2603f-bddc-7292-9470-066a7ac3c8fb",
+        "title": "a task"
+       }
+      },
+      "replies": null,
+      "text": "A gate waits for you."
+     }
+    ],
+    "names": {
+     "01a2603f-bd7e-7673-8e11-472500279f41": {
+      "earlier": false,
+      "kind": "intent",
+      "name": "i1",
+      "title": "first"
+     },
+     "01a2603f-bd7e-7673-8e11-472653367ec6": {
+      "kind": "agent",
+      "name": "teamlead"
+     }
+    }
+   }
+  ],
+  "machines": {
+   "items": [
+    {
+     "harnesses": [],
+     "id": "0193a000-0000-7000-8000-00000000000b",
+     "name": "b",
+     "state": "active"
+    },
+    {
+     "harnesses": [
+      {
+       "check_result": null,
+       "check_summary": null,
+       "checked_at_ms": null,
+       "harness": "claude",
+       "installed": true,
+       "models": null,
+       "passed_version": null,
+       "path": "/usr/local/bin/workriver-next",
+       "quota_seen_at_ms": null,
+       "seen_at_ms": 1796911122407,
+       "version": "fake"
+      },
+      {
+       "check_result": null,
+       "check_summary": null,
+       "checked_at_ms": null,
+       "harness": "codex",
+       "installed": true,
+       "models": null,
+       "passed_version": null,
+       "path": "/usr/local/bin/workriver-next",
+       "quota_seen_at_ms": null,
+       "seen_at_ms": 1796911122407,
+       "version": "fake"
+      }
+     ],
+     "id": "0193a000-0000-7000-8000-00000000000a",
+     "name": "here",
+     "state": "active"
+    }
+   ],
+   "this": "0193a000-0000-7000-8000-00000000000a"
+  },
+  "projects": {
+   "items": [
+    {
+     "id": "01a2603f-bd6f-7099-a5d6-a9616620e3f1",
+     "lead": {
+      "harness": "codex",
+      "model": "gpt-lead"
+     },
+     "manager": {
+      "harness": "claude",
+      "model": null
+     },
+     "needs": 7,
+     "state": "open",
+     "title": "one",
+     "under_way": 3
+    },
+    {
+     "id": "01a2603f-bdfb-72d1-a096-7366d940d391",
+     "lead": {
+      "harness": "codex",
+      "model": null
+     },
+     "manager": {
+      "harness": "claude",
+      "model": null
+     },
+     "needs": 0,
+     "state": "open",
+     "title": "ended",
+     "under_way": 0
+    }
+   ],
+   "signed_out_machines": 1
+  }
+ },
+ "asks": {
+  "needs": {
+   "approvals": [
+    {
+     "agent": "01a2603f-bd7d-7138-a470-98d26bad1aef",
+     "agent_name": "teamlead",
+     "approval": {
+      "agent": "01a2603f-bd7d-7138-a470-98d26bad1aef",
+      "card": "01a2603f-e38f-77ba-b5e5-b1cfda3cabc2",
+      "cwd": null,
+      "generation": 2,
+      "id": "01a2603f-e38e-755e-a334-5e325a34a82f",
+      "kind": "file",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "accept_session",
+        "label": null
+       },
+       {
+        "id": "decline",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 41,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "write approved.txt",
+      "turn": 5,
+      "why": "write approved.txt",
+      "why_kind": null
+     },
+     "intent": "01a2603f-bd7d-7138-a470-98d1450a03bb",
+     "project": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+     "since": "2026-12-10T13:58:49.487Z",
+     "task": null
+    }
+   ],
+   "gates": [
+    {
+     "card": "01a2603f-bddf-7178-851a-b68907f60295",
+     "intent": "01a2603f-bd7d-7138-a470-98d1450a03bb",
+     "line": null,
+     "name": "i1#3",
+     "project": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+     "since": "2026-12-10T13:58:39.839Z",
+     "task": "01a2603f-bddd-7162-92c6-3e52037e79a0",
+     "title": "a task"
+    }
+   ],
+   "messages": {
+    "items": [
+     {
+      "attachments": [],
+      "author": {
+       "kind": "system"
+      },
+      "created_at": "2026-12-10T13:58:42.443Z",
+      "draft": null,
+      "id": "01a2603f-c80b-7223-ac1e-435704fe224b",
+      "kind": "system",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+        "kind": "project"
+       },
+       "root": null
+      },
+      "pos": 1,
+      "project": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+      "recipient": "human",
+      "record": {
+       "id": "01a2603f-bd6d-73dd-8039-2e674cd9ad4b",
+       "kind": "agent"
+      },
+      "replies": 0,
+      "text": "Agent 01a2603f-bd6d-73dd-8039-2e674cd9ad4b (01a2603f-bd6d-73dd-8039-2e674cd9ad4b) stopped: its process is gone."
+     },
+     {
+      "attachments": [],
+      "author": {
+       "kind": "system"
+      },
+      "created_at": "2026-12-10T13:58:42.456Z",
+      "draft": null,
+      "id": "01a2603f-c818-7137-bb5c-65105ccf6835",
+      "kind": "system",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+        "kind": "project"
+       },
+       "root": null
+      },
+      "pos": 2,
+      "project": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+      "recipient": "human",
+      "record": {
+       "id": "01a2603f-bd6d-73dd-8039-2e674cd9ad4b",
+       "kind": "agent"
+      },
+      "replies": 0,
+      "text": "Agent 01a2603f-bd6d-73dd-8039-2e674cd9ad4b (01a2603f-bd6d-73dd-8039-2e674cd9ad4b) stopped and is being started again (generation 2)."
+     },
+     {
+      "attachments": [],
+      "author": {
+       "kind": "system"
+      },
+      "created_at": "2026-12-10T13:58:49.487Z",
+      "draft": null,
+      "id": "01a2603f-e38f-77ba-b5e5-b1cfda3cabc2",
+      "kind": "system",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd7d-7138-a470-98d1450a03bb",
+        "kind": "intent"
+       },
+       "root": null
+      },
+      "pos": 15,
+      "project": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+      "recipient": "human",
+      "record": {
+       "approval": {
+        "agent": "01a2603f-bd7d-7138-a470-98d26bad1aef",
+        "answers": [],
+        "card": "01a2603f-e38f-77ba-b5e5-b1cfda3cabc2",
+        "cwd": null,
+        "generation": 2,
+        "id": "01a2603f-e38e-755e-a334-5e325a34a82f",
+        "kind": "file",
+        "options": [
+         {
+          "id": "accept",
+          "label": null
+         },
+         {
+          "id": "accept_session",
+          "label": null
+         },
+         {
+          "id": "decline",
+          "label": null
+         },
+         {
+          "id": "cancel",
+          "label": null
+         }
+        ],
+        "request": 41,
+        "settled_how": null,
+        "source": null,
+        "state": "pending",
+        "summary": "write approved.txt",
+        "turn": 5,
+        "why": "write approved.txt",
+        "why_kind": null
+       },
+       "id": "01a2603f-e38e-755e-a334-5e325a34a82f",
+       "kind": "approval"
+      },
+      "replies": 0,
+      "text": "Waiting for your answer: write approved.txt"
+     },
+     {
+      "attachments": [],
+      "author": {
+       "kind": "system"
+      },
+      "created_at": "2026-12-10T13:58:39.839Z",
+      "draft": null,
+      "id": "01a2603f-bddf-7178-851a-b68907f60295",
+      "kind": "system",
+      "long": false,
+      "place": {
+       "channel": {
+        "id": "01a2603f-bd7d-7138-a470-98d1450a03bb",
+        "kind": "intent"
+       },
+       "root": "01a2603f-bdde-7738-82f6-55fc3b28b8f5"
+      },
+      "pos": 7,
+      "project": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+      "recipient": "human",
+      "record": {
+       "id": "01a2603f-bddd-7162-92c6-3e52037e79a0",
+       "kind": "gate",
+       "task": {
+        "after": [],
+        "agent": null,
+        "answers": [],
+        "asked": null,
+        "blind": false,
+        "cause": null,
+        "delivery": null,
+        "delivery_note": null,
+        "evidence": [],
+        "findings": [],
+        "id": "01a2603f-bddd-7162-92c6-3e52037e79a0",
+        "intent": "01a2603f-bd7d-7138-a470-98d1450a03bb",
+        "kind": "gate",
+        "line": null,
+        "no": 3,
+        "notes": [],
+        "predecessor_dropped": false,
+        "ran_model": null,
+        "result": null,
+        "reviewed_sha": null,
+        "reviews": null,
+        "state": "waiting",
+        "text": "do a task",
+        "thread_root": "01a2603f-bdde-7738-82f6-55fc3b28b8f5",
+        "title": "a task"
+       }
+      },
+      "replies": null,
+      "text": "A gate waits for you."
+     }
+    ],
+    "names": {
+     "01a2603f-bd6d-73dd-8039-2e674cd9ad4b": {
+      "kind": "agent",
+      "name": "01a2603f-bd6d-73dd-8039-2e674cd9ad4b"
+     },
+     "01a2603f-bd7d-7138-a470-98d1450a03bb": {
+      "earlier": false,
+      "kind": "intent",
+      "name": "i1",
+      "title": "first"
+     }
+    }
+   },
+   "sign_in": []
+  },
+  "card": {
+   "message": {
+    "attachments": [],
+    "author": {
+     "kind": "system"
+    },
+    "created_at": "2026-12-10T13:58:49.487Z",
+    "draft": null,
+    "id": "01a2603f-e38f-77ba-b5e5-b1cfda3cabc2",
+    "kind": "system",
+    "long": false,
+    "place": {
+     "channel": {
+      "id": "01a2603f-bd7d-7138-a470-98d1450a03bb",
+      "kind": "intent"
+     },
+     "root": null
+    },
+    "pos": 15,
+    "project": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+    "recipient": "human",
+    "record": {
+     "approval": {
+      "agent": "01a2603f-bd7d-7138-a470-98d26bad1aef",
+      "answers": [],
+      "card": "01a2603f-e38f-77ba-b5e5-b1cfda3cabc2",
+      "cwd": null,
+      "generation": 2,
+      "id": "01a2603f-e38e-755e-a334-5e325a34a82f",
+      "kind": "file",
+      "options": [
+       {
+        "id": "accept",
+        "label": null
+       },
+       {
+        "id": "accept_session",
+        "label": null
+       },
+       {
+        "id": "decline",
+        "label": null
+       },
+       {
+        "id": "cancel",
+        "label": null
+       }
+      ],
+      "request": 41,
+      "settled_how": null,
+      "source": null,
+      "state": "pending",
+      "summary": "write approved.txt",
+      "turn": 5,
+      "why": "write approved.txt",
+      "why_kind": null
+     },
+     "id": "01a2603f-e38e-755e-a334-5e325a34a82f",
+     "kind": "approval"
+    },
+    "replies": null,
+    "text": "Waiting for your answer: write approved.txt"
+   },
+   "names": {
+    "01a2603f-bd7d-7138-a470-98d1450a03bb": {
+     "earlier": false,
+     "kind": "intent",
+     "name": "i1",
+     "title": "first"
+    }
+   }
+  },
+  "projects": {
+   "items": [
+    {
+     "id": "01a2603f-bd6d-73dd-8039-2e66dbf06810",
+     "lead": {
+      "harness": "codex",
+      "model": "gpt-lead"
+     },
+     "manager": {
+      "harness": "claude",
+      "model": null
+     },
+     "needs": 6,
+     "state": "open",
+     "title": "one",
+     "under_way": 3
+    },
+    {
+     "id": "01a2603f-bdfc-734d-a8a5-a70a4d129728",
+     "lead": {
+      "harness": "codex",
+      "model": null
+     },
+     "manager": {
+      "harness": "claude",
+      "model": null
+     },
+     "needs": 0,
+     "state": "open",
+     "title": "ended",
+     "under_way": 0
+    }
+   ],
+   "signed_out_machines": 0
+  }
+ }
+}

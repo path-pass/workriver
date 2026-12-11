@@ -3270,6 +3270,36 @@ fn an_approval_is_read_by_its_rows_answered_by_the_user_and_its_answer_reaches_t
     assert!(kinds.contains("inputs") && kinds.contains("deliveries"), "{kinds:?}");
 }
 
+/// Each answer of a request says section 9's words (page.md 8.3: "every answer written is
+/// listed, oldest first, each with its state line"), by the one function a message's delivery
+/// has; it is R24's part, the user's alone: absent, not empty, for whoever else reads the
+/// request (21.2 rule 1), on every route that carries the request.
+#[test]
+fn an_approval_s_answers_say_their_words_to_the_user_alone() {
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, worker| w.n.ask(&worker.0.id, 1)));
+    let (id, card) = the_request(&fx);
+    let got = ok(post(s.port, &format!("/api/approvals/{id}/answer"), &user, &json!({"option": "accept"})));
+    let said = &got["approval"]["answers"][0]["said"];
+    assert_eq!((said["kind"].clone(), said["word"].clone(), said["reason"].clone()), (json!("answer"), json!("not_delivered"), Value::Null), "{got}");
+    assert_eq!(said["agent"], json!(fx.worker_id.as_str()), "{got}");
+    assert!(said["since"].is_string() && said.get("take_back") == Some(&Value::Null), "{got}");
+    let path = format!("/api/approvals/{id}");
+    let mine = ok(get(s.port, &path, &user))["approval"].clone();
+    assert_eq!(mine["answers"][0]["said"], *said);
+    let needs = ok(get(s.port, "/api/needs", &user));
+    let mut alone = mine.clone();
+    alone.as_object_mut().unwrap().remove("answers");
+    assert_eq!(needs["approvals"][0]["approval"], alone, "needs you: the same request, without its answers, which its row does not draw");
+    assert_eq!(ok(get(s.port, &format!("/api/messages/{card}"), &user))["message"]["record"]["approval"], mine, "the card");
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
+        let theirs = ok(get(s.port, &path, token))["approval"].clone();
+        let answer = &theirs["answers"][0];
+        assert!(answer.get("said").is_none() && answer["delivery"]["state"] == json!("waiting"), "{who}: {theirs}");
+        let on_card = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["approval"].clone();
+        assert_eq!(on_card, theirs, "{who}: the card");
+    }
+}
+
 // --- a gate's answer (W26, R24) ---
 
 #[test]
@@ -3302,7 +3332,7 @@ fn a_gate_is_answered_by_the_user_alone_with_its_receipt_and_its_answers_are_the
     assert_eq!(whole["task"]["answers"].as_array().unwrap().len(), 2);
     // R24 on each route that carries the part: the task, its card on one message, a batch and
     // its thread's page.
-    let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
+    let card: String = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1 AND text = 'A gate waits for you.'", [fx.gate.as_str()], |r| r.get(0)).unwrap();
     let (place, root): (String, String) = store(&fx).query_row("SELECT intent_id, thread_root FROM message WHERE id = ?1", [&card], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     let shown = |token: &str| {
         let one = ok(get(s.port, &format!("/api/messages/{card}"), token))["message"]["record"]["task"].clone();
@@ -3625,7 +3655,8 @@ fn waiting_for_the_user() -> Fx {
 }
 
 /// "Needs you" is the user's: the gates waiting, whole; the unread messages' first page, the
-/// rest by `GET /api/unread?after=`; one sign-in row per machine and harness.
+/// rest by `GET /api/unread?after=`, with their authors' and their intents' names; one sign-in
+/// row per machine and harness.
 #[test]
 fn what_waits_for_the_user_is_read_in_one_answer() {
     let (fx, s, user) = serve_fx(waiting_for_the_user());
@@ -3636,6 +3667,9 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     assert_eq!(gates.len(), 1, "{needs}");
     assert_eq!((gates[0]["task"].as_str(), gates[0]["name"].clone(), gates[0]["intent"].as_str(), gates[0]["project"].as_str()), (Some(fx.gate.as_str()), json!(format!("i{first}#{gate_no}")), Some(fx.team.intent.as_str()), Some(fx.w.project.as_str())));
     assert!(gates[0]["since"].is_string());
+    // Its card: the gate's message where it waits, by the card's own id.
+    let card = store(&fx).query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1", [fx.gate.as_str()], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(gates[0]["card"].as_str(), Some(card.as_str()), "{needs}");
     // The messages: a page of the unread list over every place; going on is that list's.
     let page = &needs["messages"];
     let mut seen = page["items"].as_array().unwrap().clone();
@@ -3644,6 +3678,15 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     seen.extend(walk(&s, &format!("/api/unread?after={next}"), &user, 200));
     assert_eq!(seen, walk(&s, "/api/unread", &user, 200));
     assert!(texts(&seen).iter().filter(|t| t.starts_with("for the user")).count() == 3);
+    // An agent's message is named by its author too: the list is over several places, with no
+    // conversation's agents to name it by.
+    let whole = ok(get(s.port, "/api/needs", &user));
+    let author = whole["messages"]["items"].as_array().unwrap().iter().find_map(|m| m["author"]["agent"].as_str()).expect("the teamlead wrote some").to_owned();
+    let name = ok(get(s.port, &format!("/api/agents/{author}"), &user))["agent"]["name"].clone();
+    assert_eq!(whole["messages"]["names"][&author], json!({"kind": "agent", "name": name}), "{whole}");
+    // And by its place: the intent whose conversation holds it.
+    let i = fx.team.intent.as_str();
+    assert_eq!((whole["messages"]["names"][i]["kind"].clone(), whole["messages"]["names"][i]["name"].clone()), (json!("intent"), json!(format!("i{first}"))), "{whole}");
     // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
     assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
     for token in [&fx.manager, &fx.worker] {
@@ -3809,7 +3852,9 @@ fn an_approval_pending_needs_the_user_and_counts_where_its_agent_is() {
     let task_no = ok(get(s.port, &format!("/api/tasks/{}", task.as_str()), &user))["task"]["no"].as_i64().unwrap();
     let name = |a: &str| ok(get(s.port, &format!("/api/agents/{a}"), &user))["agent"]["name"].clone();
     for (row, (id, agent)) in rows.iter().zip(&pending) {
-        assert_eq!(row["approval"], ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"], "the request as R10 gives it");
+        let mut alone = ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"].clone();
+        alone.as_object_mut().unwrap().remove("answers");
+        assert_eq!(row["approval"], alone, "the request as R10 gives it, without its answers");
         assert_eq!((row["agent"].as_str(), row["agent_name"].clone(), row["project"].as_str()), (Some(agent.as_str()), name(agent), Some(p)), "{row}");
         assert!(row["since"].is_string(), "{row}");
     }
@@ -3824,6 +3869,81 @@ fn an_approval_pending_needs_the_user_and_counts_where_its_agent_is() {
     let needs = ok(get(s.port, "/api/needs", &user));
     let rows = needs["approvals"].as_array().unwrap();
     assert_eq!(rows.iter().map(|r| r["agent"].as_str().unwrap()).collect::<Vec<_>>(), [manager], "{needs}");
+}
+
+/// A task's card names the event it shows, not only the task (page.md 8.1): the task made
+/// (its thread's root), assigned, delivered, a gate waiting, a gate answered; each carries the
+/// task by R7. A finding's card carries the finding by R7: its level, text, state and decision.
+#[test]
+fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
+    let w = World::new();
+    let team = w.team("first");
+    let (worker, worker_caller) = w.worker(&team, &model("codex", None));
+    let done = w.delivered(&team, Kind::Implement, None, &worker.id, &worker_caller, None);
+    let review = w.task(&team, Kind::Review, None);
+    let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
+    let _ = w.work().start_task(&worker_caller, &review).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some("a1".into()) }).unwrap();
+    let gate = w.task(&team, Kind::Gate, None);
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
+    let kinds = |task: &TaskId| -> Vec<(String, Option<String>)> {
+        let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, task)).unwrap().detail.task.thread_root;
+        let channel = workriver_chat::Channel::Intent(team.intent.clone());
+        let read = |place: workriver_chat::Place| {
+            w.n.b
+                .read(|v| {
+                    let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
+                    let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
+                    views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
+                })
+                .unwrap()
+                .items
+        };
+        read(workriver_chat::Place::thread(channel, root))
+            .into_iter()
+            .filter_map(|m| {
+                let r = m.message.record.clone()?;
+                let carried = match r.kind.as_str() {
+                    "finding" => m.finding.as_ref().map(|f| f.text.clone()),
+                    _ => m.task.as_ref().map(|t| t.detail.task.id.to_string()),
+                };
+                Some((r.kind, carried))
+            })
+            .collect()
+    };
+    let id = |t: &TaskId| Some(t.to_string());
+    assert_eq!(kinds(&done), [("task".into(), id(&done)), ("assigned".into(), id(&done)), ("delivered".into(), id(&done))]);
+    assert_eq!(kinds(&review), [("task".into(), id(&review)), ("assigned".into(), id(&review)), ("delivered".into(), id(&review)), ("finding".into(), Some("it breaks".into()))]);
+    assert_eq!(kinds(&gate), [("task".into(), id(&gate)), ("gate".into(), id(&gate)), ("gate_answered".into(), id(&gate))]);
+}
+
+/// The names of a page of messages cover the texts its cards draw from their records, besides
+/// the messages' own: a gate's text, which its card draws by the Markdown renderer (chips by
+/// these names), while its message says only "A gate waits for you.". (A finding's card's
+/// message is the finding's text, named with the messages'.)
+#[test]
+fn the_names_of_a_page_cover_the_texts_its_cards_draw_from_their_records() {
+    let w = World::new();
+    let team = w.team("first");
+    let other = w.team("second");
+    let gate = w.work().add_task(&team.tl, &team.intent, &NewTask { text: format!("try it after {} is merged", other.intent), ..new_task(Kind::Gate, "try it") }).unwrap();
+    assert!(w.work().make_gate_wait(&gate).unwrap());
+    let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &gate)).unwrap().detail.task.thread_root;
+    let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
+    let page = w
+        .n
+        .b
+        .read(|v| {
+            let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
+            let page = w.n.chat.read(v, &scope, place.clone(), None, 50).unwrap();
+            views::messages(w.n.b, v, w.n.others, &w.user, page.messages)
+        })
+        .unwrap();
+    let id = other.intent.as_str();
+    assert!(page.items.iter().any(|m| m.task.as_ref().is_some_and(|t| t.detail.task.text.contains(id))), "the gate's card carries its text");
+    assert!(page.items.iter().all(|m| !m.message.text.contains(id)), "no message's own text holds it");
+    assert!(page.names.unwrap().contains_key(id), "the gate's text is named");
 }
 
 /// What became of a message the user sent to an agent (R24, page.md section 9) is part of the
@@ -4325,9 +4445,11 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
         std::thread::sleep(Duration::from_millis(100));
     };
     let path = format!("/api/approvals/{id}/request");
-    let got = ok(get(s.port, &path, &user))["request"].clone();
+    let whole = ok(get(s.port, &path, &user));
+    let got = whole["request"].clone();
     assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
     assert!(got["body"].is_object() && got["at"].is_string(), "the row's body whole: {got}");
+    assert!(whole.get("item").is_none(), "a command's request has no item part: {whole}");
     // R11: the user's; R10's readers are refused it by its row.
     for (who, token, row) in [("the manager", &fx.manager, "R11"), ("the teamlead that raised it", &fx.teamlead, "R11"), ("another intent's worker", &fx.other_worker, "R10")] {
         let r = get(s.port, &path, token);
@@ -4341,6 +4463,79 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
     set("UPDATE approval SET request = request + 1, generation = generation + 1 WHERE id = ?1");
     assert_eq!(get(s.port, &path, &user).code(), "inputs.request_not_here", "another start");
     assert_eq!(get(s.port, &format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new()), &user).status, 404);
+}
+
+/// A file request's R11 carries the change it asks for: its item's `tool` row, whole, found by
+/// the item the request names (sidecar.md 5.5; page.md 8.3). With no row of that item in the
+/// agent's file, `item` is null (the card says the change is not recorded yet and reads again
+/// at the output's notice). The fake harness asks as the Codex adapter writes a file request.
+/// Red: no item part; another row; a guess when the row is not there.
+#[test]
+fn a_file_request_is_read_with_the_change_it_asks_for() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "please ask_file"})));
+    let until = Instant::now() + Duration::from_secs(60);
+    let id = loop {
+        if let Ok(id) = store(&fx).query_row("SELECT id FROM approval WHERE agent_id = ?1 AND kind = 'file'", [lead], |r| r.get::<_, String>(0)) {
+            break id;
+        }
+        assert!(Instant::now() < until, "the teamlead never asked");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let path = format!("/api/approvals/{id}/request");
+    let got = ok(get(s.port, &path, &user));
+    let (request, item) = (&got["request"], &got["item"]);
+    assert_eq!((request["body"]["kind"].as_str(), request["body"]["item"].as_str()), (Some("file"), Some("call_file")), "{got}");
+    assert_eq!((item["body"]["item"].as_str(), item["body"]["tool"].as_str(), item["generation"].clone()), (Some("call_file"), Some("file"), request["generation"].clone()), "{got}");
+    assert_eq!(item["body"]["diff"].as_str(), Some("--- /dev/null\n+++ b/approved.txt\n@@ -0,0 +1,1 @@\n+approved\n"), "{got}");
+    assert!(item["seq"].as_u64().unwrap() < request["seq"].as_u64().unwrap() && item["at"].is_string(), "{got}");
+    // R11 stays the user's: the readers of the approval are refused the whole of it.
+    for (who, token) in [("the manager", &fx.manager), ("the teamlead that raised it", &fx.teamlead)] {
+        assert_eq!(get(s.port, &path, token).status, 403, "{who}");
+    }
+    // The item's row not (yet) in the file: null, never another row.
+    let file = fx.data.join("agents").join(lead).join(workriver_sidecar::launch::OUTPUT_FILE);
+    let out = rusqlite::Connection::open(&file).unwrap();
+    out.busy_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(out.execute("UPDATE event SET body = json_set(body, '$.item', 'call_other') WHERE kind = 'tool' AND json_extract(body, '$.item') = 'call_file'", []).unwrap(), 1);
+    let got = ok(get(s.port, &path, &user));
+    assert_eq!((got["item"].clone(), got["request"]["body"]["item"].as_str()), (Value::Null, Some("call_file")), "{got}");
+    assert!(got.as_object().unwrap().contains_key("item"), "{got}");
+}
+
+/// A request says where what it asks for runs when its harness's frame says it: the adapter's
+/// `cwd`, carried by the sidecar's frame into the approval row and read as the rest of the
+/// request (R10: its readers, the user, its project's manager, the agent that raised it). The
+/// fake harness asks as the Codex adapter writes a command and a file request (a file's frame
+/// names none). Red: the field lost on the way; a directory where the harness said none.
+#[test]
+fn a_request_says_where_it_runs_as_its_harness_said_it() {
+    let (fx, s, user) = served_up();
+    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
+    for (ask, kind, cwd) in [("ask_command", "command", json!("/work")), ("ask_file", "file", Value::Null)] {
+        ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": format!("please {ask}")})));
+        let until = Instant::now() + Duration::from_secs(60);
+        let id = loop {
+            if let Ok(id) = store(&fx).query_row("SELECT id FROM approval WHERE agent_id = ?1 AND kind = ?2", [lead, kind], |r| r.get::<_, String>(0)) {
+                break id;
+            }
+            assert!(Instant::now() < until, "the teamlead never asked {kind}");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        for (who, token) in [("the user", &user), ("the manager", &fx.manager), ("the teamlead that raised it", &fx.teamlead)] {
+            let a = ok(get(s.port, &format!("/api/approvals/{id}"), token));
+            assert_eq!(a["approval"]["cwd"], cwd, "{kind}, {who}: {a}");
+            assert!(a["approval"].as_object().unwrap().contains_key("cwd"), "{kind}, {who}: {a}");
+        }
+        // Answered, so the teamlead goes on to the next message.
+        ok(post(s.port, &format!("/api/approvals/{id}/answer"), &user, &json!({"option": "accept"})));
+        let until = Instant::now() + Duration::from_secs(60);
+        while ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"]["state"] != json!("settled") {
+            assert!(Instant::now() < until, "{kind} never settled");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 }
 
 // --- A4: a machine's load (R20) ---

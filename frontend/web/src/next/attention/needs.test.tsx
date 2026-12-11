@@ -1,0 +1,427 @@
+// "Needs you" (page.md 7.2), drawn from the answers the service gave in its own tests
+// (__fixtures__/needs.json, from tests/entry.rs): `waits`, the answer of
+// `what_waits_for_the_user_is_read_in_one_answer` (a gate, the unread messages over two pages,
+// an expired sign-in) with the unread pages after it; `asks`, the answer while the fake harness
+// waits on a file request as the Codex adapter writes it. Each row's action writes the target
+// it shows; a click on its head opens it where it is; a new row sounds and notifies.
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Live } from '../api/live'
+import type { Machine, Message, Needs as Answer, Project } from '../api/types'
+import { LiveContext, type LiveRead } from '../api/useLive'
+import { SharedProjects } from '../projects/shared'
+import cards from '../chat/cards/__fixtures__/cards.json'
+import fx from './__fixtures__/needs.json'
+import { Needs } from './Needs'
+import { useNeedsNews } from './news'
+import { SharedNeeds, useNeedsRead, type AllNeeds } from './shared'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+type Page = { items: Message[]; next?: string; names?: AllNeeds['names'] }
+const f = fx as unknown as {
+  waits: { first: Answer; pages: Page[]; machines: { items: Machine[]; this: string }; projects: { items: Project[]; signed_out_machines: number } }
+  asks: { needs: Answer; projects: { items: Project[]; signed_out_machines: number }; card: { message: Message } }
+}
+
+const { svc, record } = vi.hoisted(() => {
+  const svc = { calls: [] as unknown[][], needs: null as unknown, pages: [] as unknown[], messageFails: false }
+  /** A call of the service the test answers, recorded with what it was asked. */
+  const record =
+    (name: string, answer: (...a: unknown[]) => unknown = () => ({})) =>
+    async (...a: unknown[]) => {
+      svc.calls.push([name, ...a])
+      return answer(...a)
+    }
+  return { svc, record }
+})
+vi.mock('../api/calls', () => ({
+  needs: record('needs', () => svc.needs),
+  unreadAll: record('unreadAll', () => svc.pages.shift()),
+  machines: record('machines', () => f.waits.machines),
+  message: record('message', () => {
+    if (svc.messageFails) throw new Error('not read')
+    return f.asks.card
+  }),
+  answerGate: record('answerGate'),
+  answerApproval: record('answerApproval'),
+  approvalRequest: record('approvalRequest'),
+}))
+vi.mock('../api/conversation', () => ({ markRead: record('markRead') }))
+const moved: unknown[] = []
+vi.mock('../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
+const told = vi.hoisted(() => ({ notified: [] as unknown[][], played: [] as unknown[][], closed: [] as string[], wanted: true }))
+vi.mock('@/attention/notice', () => ({
+  notifyWanted: () => told.wanted,
+  // A notification shown, as the browser's: it can be closed.
+  notify: (...a: unknown[]) => {
+    told.notified.push(a)
+    return { close: () => void told.closed.push(a[2] as string) }
+  },
+}))
+vi.mock('@/attention/sound', async orig => {
+  const real = await orig<typeof import('@/attention/sound')>()
+  // The real "which rows are new", without the sound itself.
+  const rowPlayer = () => {
+    const step = real.rowSound()
+    return async (rows: { key: string; once: string }[], wanted: boolean) => {
+      const once = step(rows, wanted)
+      if (once.length) told.played.push(once)
+      return once.length > 0
+    }
+  }
+  return { ...real, soundWanted: () => told.wanted, rowPlayer }
+})
+
+beforeAll(async () => {
+  await import('@/content/Markdown')
+})
+let host: HTMLDivElement, root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  svc.calls.splice(0)
+  svc.messageFails = false
+  moved.splice(0)
+  told.notified.splice(0)
+  told.played.splice(0)
+  told.closed.splice(0)
+  told.wanted = true
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+/** The answer the page's one read makes of `first` and the pages after it. */
+const all = (first: Answer, pages: Page[]): AllNeeds => ({
+  gates: first.gates,
+  approvals: first.approvals,
+  sign_in: first.sign_in,
+  messages: [...first.messages.items, ...pages.flatMap(p => p.items)],
+  names: Object.assign({}, first.messages.names, ...pages.map(p => p.names)),
+})
+const waits = () => all(f.waits.first, f.waits.pages)
+const asks = () => all(f.asks.needs, [])
+
+function frame(children: ReactNode, projects = f.waits.projects) {
+  return (
+    <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+      <TooltipProvider>
+        <SharedProjects.Provider value={{ data: projects, error: undefined, retry: () => {} }}>{children}</SharedProjects.Provider>
+      </TooltipProvider>
+    </LiveContext.Provider>
+  )
+}
+const draw = (n: AllNeeds, projects = f.waits.projects) =>
+  act(async () => root.render(frame(<SharedNeeds.Provider value={{ data: n, error: undefined, retry: () => {} }}><Needs /></SharedNeeds.Provider>, projects)))
+const group = (k: string) => host.querySelector(`[data-group="${k}"]`)
+const rows = (k: string) => [...host.querySelectorAll(`[data-row="${k}"]`)]
+const head = (r: Element) => r.querySelector('button')!
+const button = (r: Element, label: string) => [...r.querySelectorAll('button')].find(b => b.textContent === label)!
+
+describe('the groups and their rows (7.2)', () => {
+  it('four groups at most, in their order, each head counting its rows in words; rows in the order given', async () => {
+    const n = waits()
+    await draw(n)
+    expect([...host.querySelectorAll('[data-group]')].map(g => g.getAttribute('data-group'))).toEqual(['gates', 'messages', 'signIn'])
+    expect(group('gates')!.querySelector('h3')!.textContent).toBe('1 gate')
+    expect(group('messages')!.querySelector('h3')!.textContent).toBe(`${n.messages.length} messages to you`)
+    expect(group('signIn')!.querySelector('h3')!.textContent).toBe('1 expired sign-in')
+    expect(rows('message').map(r => r.querySelector('p')!.textContent)).toEqual(n.messages.map(m => m.text.split('\n')[0]))
+    // Opened again (while open, what arrives waits behind "N new").
+    await act(async () => root.render(<></>))
+    await draw(asks(), f.asks.projects)
+    expect(group('approvals')!.querySelector('h3')!.textContent).toBe('1 request')
+  })
+
+  it('nothing waits: it says so', async () => {
+    await draw({ gates: [], approvals: [], messages: [], sign_in: [], names: {} })
+    expect(host.textContent).toBe('Nothing needs you.')
+  })
+
+  it('a gate: its name, title, since when; "pass" answers the gate shown; its head opens the thread at its card', async () => {
+    await draw(waits())
+    const g = f.waits.first.gates[0]!
+    const r = rows('gate')[0]!
+    expect(head(r).textContent).toContain(`${g.name}gate: ${g.title}`)
+    expect(head(r).textContent).toContain('since')
+    await act(async () => button(r, 'pass').click())
+    expect(svc.calls).toContainEqual(['answerGate', g.task, { result: 'pass' }])
+    await act(async () => head(r).click())
+    expect(moved).toEqual([{ kind: 'intent', project: g.project, intent: g.intent, task: g.task, message: g.card }])
+  })
+
+  it('a gate answered here: "pass" stays off until the row read changes (no second answer in between)', async () => {
+    const n = waits()
+    await draw(n)
+    const r = () => rows('gate')[0]!
+    await act(async () => button(r(), 'pass').click())
+    expect(svc.calls.filter(c => c[0] === 'answerGate')).toHaveLength(1)
+    expect(button(r(), 'pass').disabled).toBe(true)
+    // A read from before the answer: the same row, still off.
+    await draw({ ...n, gates: n.gates.map(g => ({ ...g })) })
+    expect(button(r(), 'pass').disabled).toBe(true)
+  })
+
+  it('a message to you: its author and place by name, its first line; "mark read" names its conversation and its position', async () => {
+    const n = waits()
+    await draw(n)
+    const k = n.messages.findIndex(m => m.author.kind === 'agent')
+    const m = n.messages[k]!
+    const r = rows('message')[k]!
+    const author = n.names[(m.author as { agent: string }).agent] as { name: string }
+    const place = n.names[m.place.channel.id] as { name: string }
+    expect(head(r).textContent).toContain(author.name)
+    expect(head(r).textContent).toContain(place.name)
+    await act(async () => button(r, 'mark read').click())
+    expect(svc.calls).toContainEqual(['markRead', { channel: m.place.channel.kind, id: m.place.channel.id, root: m.place.root ?? undefined }, m.pos])
+    await act(async () => head(r).click())
+    expect(moved).toEqual([{ kind: 'intent', project: m.project, intent: m.place.channel.id, thread: m.place.root ?? undefined, message: m.id }])
+  })
+
+  it('an expired sign-in: the machine by its name, the harness, how many agents; no control; its head opens the machine', async () => {
+    await draw(waits())
+    const s = f.waits.first.sign_in[0]!
+    const machine = f.waits.machines.items.find(x => x.id === s.machine)!
+    const r = rows('sign_in')[0]!
+    await vi.waitFor(() => expect(head(r).textContent).toContain(`${s.harness}'s sign-in expired on ${machine.name}`))
+    expect(head(r).textContent).toContain(`${s.agents} agents`)
+    expect(r.querySelectorAll('button')).toHaveLength(1)
+    await act(async () => head(r).click())
+    expect(moved).toEqual([{ kind: 'machines', machine: s.machine }])
+  })
+
+  it("a request: its agent, what it asks; its head opens its card where it is, where it is answered", async () => {
+    const n = asks()
+    await draw(n, f.asks.projects)
+    const a = n.approvals[0]!
+    const r = rows('approval')[0]!
+    expect(head(r).textContent).toContain(`${a.agent_name}asks to change a file`)
+    await act(async () => head(r).click())
+    const card = f.asks.card.message
+    expect(svc.calls).toContainEqual(['message', a.approval.card])
+    expect(moved).toEqual([{ kind: 'intent', project: card.project, intent: card.place.channel.id, thread: card.place.root ?? undefined, message: card.id }])
+  })
+
+  it('a request is answered on its card only: its row offers no option of any kind (page.md 17 P4)', async () => {
+    // Every kind as the service wrote it (cards.json), and the reviewer's command: what runs
+    // after the spaces is past a one-line row, so an "accept" under it would answer what was
+    // not shown.
+    const asked = (cards as unknown as { asks: Record<string, { card: { record: { approval: Answer['approvals'][number]['approval'] } } }> }).asks
+    const pending = Object.values(asked).map(k => k.card.record.approval)
+    const hidden = { ...asked.command!.card.record.approval, id: 'hidden', summary: `echo ok;${' '.repeat(200)}; rm -rf ~/x` }
+    const row = asks().approvals[0]!
+    await draw({ ...asks(), approvals: [...pending, hidden].map(approval => ({ ...row, approval })) }, f.asks.projects)
+    expect(rows('approval')).toHaveLength(pending.length + 1)
+    for (const r of rows('approval')) {
+      expect(r.querySelectorAll('button'), r.textContent!).toHaveLength(1)
+      expect(r.querySelector('form, input, textarea, [data-options]')).toBeNull()
+    }
+  })
+})
+
+describe('a row answered here stays in its place until the list is opened again (P2-1)', () => {
+  it("two gates: after the first's pass, the read drops it, and the second's pass is not where the first one was", async () => {
+    const n = waits()
+    const [g] = n.gates
+    const second = { ...g!, task: `${g!.task}-2`, name: `${g!.name}-2`, card: `${g!.card}-2` }
+    await draw({ ...n, gates: [g!, second] })
+    await act(async () => button(rows('gate')[0]!, 'pass').click())
+    expect(svc.calls).toContainEqual(['answerGate', g!.task, { result: 'pass' }])
+    // The next read: the first gate no longer waits.
+    await draw({ ...n, gates: [second] })
+    const [first, next] = rows('gate')
+    expect(first!.getAttribute('data-id')).toBe(g!.task)
+    expect(first!.querySelectorAll('button')).toHaveLength(1)
+    expect(first!.textContent).toContain('answered here')
+    expect(next!.getAttribute('data-id')).toBe(second.task)
+    // Opened again: only what waits.
+    await act(async () => root.render(<></>))
+    await draw({ ...n, gates: [second] })
+    expect(rows('gate').map(r => r.getAttribute('data-id'))).toEqual([second.task])
+  })
+
+  it('a message marked read stays in its place, read, until the list is opened again', async () => {
+    const n = waits()
+    const [m0, m1] = n.messages
+    await draw(n)
+    await act(async () => button(rows('message')[0]!, 'mark read').click())
+    await draw({ ...n, messages: n.messages.slice(1) })
+    const [first, next] = rows('message')
+    expect(first!.getAttribute('data-id')).toBe(m0!.id)
+    expect(first!.querySelectorAll('button')).toHaveLength(1)
+    expect(first!.textContent).toContain('marked read here')
+    expect(next!.getAttribute('data-id')).toBe(m1!.id)
+  })
+
+  it('a gate passed elsewhere while two messages are below: it stays, settled, with no action; the messages do not move (P2-3)', async () => {
+    const n = waits()
+    const two = { ...n, sign_in: [], messages: n.messages.slice(0, 2) }
+    await draw(two)
+    const order = () => [...host.querySelectorAll('[data-row]')].map(r => r.getAttribute('data-id'))
+    const before = order()
+    await draw({ ...two, gates: [] })
+    expect(order()).toEqual(before)
+    const [gate] = rows('gate')
+    expect(gate!.textContent).toContain('no longer waits')
+    expect(gate!.querySelectorAll('button')).toHaveLength(1)
+    expect(group('gates')!.querySelector('h3')!.textContent).toBe('0 gates')
+    // Opened again: only what waits.
+    await act(async () => root.render(<></>))
+    await draw({ ...two, gates: [] })
+    expect(rows('gate')).toHaveLength(0)
+  })
+
+  it('a message read elsewhere stays in its place too, settled, until the list is opened again', async () => {
+    const n = waits()
+    await draw(n)
+    await draw({ ...n, messages: n.messages.slice(1) })
+    expect(rows('message').map(r => r.getAttribute('data-id'))).toEqual(n.messages.map(m => m.id))
+    expect(rows('message')[0]!.textContent).toContain('no longer waits')
+  })
+})
+
+describe('while open, the list changes only by the reader\'s act: what arrives waits behind "N new" (P2-3)', () => {
+  const fresh = () => host.querySelector<HTMLButtonElement>('[data-fresh]')
+  const order = () => [...host.querySelectorAll('[data-row]')].map(r => r.getAttribute('data-id'))
+
+  it('two messages on screen, the first gate arrives: no group comes above them; one line says it; a click puts it in', async () => {
+    const n = waits()
+    const two = { ...n, gates: [], sign_in: [], messages: n.messages.slice(0, 2) }
+    await draw(two)
+    const before = order()
+    expect(fresh()).toBeNull()
+    await draw({ ...two, gates: n.gates })
+    expect(order()).toEqual(before)
+    expect(group('gates')).toBeNull()
+    expect(fresh()!.textContent).toBe('1 new')
+    await act(async () => fresh()!.click())
+    expect(fresh()).toBeNull()
+    expect(rows('gate').map(r => r.getAttribute('data-id'))).toEqual(n.gates.map(g => g.task))
+    expect(order()).toEqual([...n.gates.map(g => g.task), ...before])
+  })
+
+  it('a request and a message that arrive are counted together; opening the list again puts them in too', async () => {
+    const n = waits()
+    const one = { ...n, messages: n.messages.slice(0, 1) }
+    await draw(one)
+    const a = asks().approvals
+    await draw({ ...one, approvals: a, messages: n.messages.slice(0, 2) })
+    expect(fresh()!.textContent).toBe('2 new')
+    expect(group('approvals')).toBeNull()
+    expect(rows('message')).toHaveLength(1)
+    await act(async () => root.render(<></>))
+    await draw({ ...one, approvals: a, messages: n.messages.slice(0, 2) })
+    expect(fresh()).toBeNull()
+    expect([rows('approval').length, rows('message').length]).toEqual([1, 2])
+  })
+
+  it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
+    const none = { gates: [], approvals: [], messages: [], sign_in: [], names: {} }
+    await draw(none)
+    await draw({ ...none, gates: waits().gates })
+    expect(fresh()!.textContent).toBe('1 new')
+    expect(host.textContent).not.toContain('Nothing needs you.')
+  })
+})
+
+describe('the one read (21.2 rule 4)', () => {
+  it('reads the needs and then every unread page to the end', async () => {
+    svc.needs = f.waits.first
+    svc.pages = [...f.waits.pages]
+    let got: LiveRead<AllNeeds> | undefined
+    function Reader() {
+      got = useNeedsRead()
+      return null
+    }
+    await act(async () => root.render(frame(<Reader />)))
+    await vi.waitFor(() => expect(got?.data).toBeDefined())
+    expect(got!.data).toEqual(waits())
+    const afters = svc.calls.filter(c => c[0] === 'unreadAll').map(c => c[1])
+    expect(afters).toEqual([f.waits.first.messages.next, ...f.waits.pages.slice(0, -1).map(p => p.next)])
+  })
+})
+
+describe('in a hidden tab (14.3, its one exception)', () => {
+  for (const wanted of [true, false])
+    it(`reads ${wanted ? 'while the sound or the notification is on' : 'nothing with both off'}`, async () => {
+      told.wanted = wanted
+      svc.needs = f.asks.needs
+      function Reader() {
+        useNeedsRead()
+        return null
+      }
+      await act(async () =>
+        root.render(
+          <LiveContext.Provider value={new Live({ hidden: () => true }, () => 0)}>
+            <Reader />
+          </LiveContext.Provider>,
+        ),
+      )
+      await act(async () => {})
+      expect(svc.calls.filter(c => c[0] === 'needs')).toHaveLength(wanted ? 1 : 0)
+    })
+})
+
+describe('a new row sounds and notifies (7.2, 18)', () => {
+  function News({ n }: { n: AllNeeds }) {
+    useNeedsNews({ data: n, error: undefined, retry: () => {} })
+    return null
+  }
+  const tell = (n: AllNeeds) => act(async () => root.render(frame(<News n={n} />)))
+
+  it('what was there at load is not news; a row that comes is, once; one that only changes is not', async () => {
+    const before = waits()
+    await tell(before)
+    expect([told.played, told.notified]).toEqual([[], []])
+    const after = asks()
+    const more: AllNeeds = { ...before, approvals: after.approvals }
+    await tell(more)
+    const a = after.approvals[0]!
+    expect(told.played).toEqual([[`approval:${a.approval.id}`]])
+    expect(told.notified.map(x => x.slice(0, 3))).toEqual([[`${a.agent_name} asks you`, a.approval.summary, `approval:${a.approval.id}`]])
+    await tell({ ...more, approvals: [{ ...a, approval: { ...a.approval, summary: `${a.approval.summary} (changed)` } }] })
+    expect([told.played.length, told.notified.length]).toEqual([1, 1])
+  })
+
+  it('a notification does not stay until clicked; it is closed when its row leaves (P2-5)', async () => {
+    const before = waits()
+    await tell(before)
+    const a = asks().approvals[0]!
+    await tell({ ...before, approvals: [a] })
+    expect(told.notified).toHaveLength(1)
+    const [, , key, o] = told.notified[0]! as [string, string, string, { open: () => void; stay: boolean }]
+    expect(o.stay).toBe(false)
+    expect(told.closed).toEqual([])
+    // The request is answered (on its card): its row leaves, its notification goes.
+    await tell(before)
+    expect(told.closed).toEqual([key])
+  })
+
+  it("a click on a request's notification whose card cannot be read opens needs you, where its row is", async () => {
+    const before = waits()
+    await tell(before)
+    const a = asks().approvals[0]!
+    await tell({ ...before, approvals: [a] })
+    const [, , , o] = told.notified[0]! as [string, string, string, { open: () => void }]
+    svc.messageFails = true
+    o.open()
+    await vi.waitFor(() => expect(moved).toEqual([{ kind: 'home', right: 'needs' }]))
+  })
+
+  it('switched off: no sound, no notification, and the rows seen meanwhile are not news later', async () => {
+    told.wanted = false
+    await tell(waits())
+    const a = asks().approvals[0]!
+    await tell({ ...waits(), approvals: [a] })
+    told.wanted = true
+    await tell({ ...waits(), approvals: [a] })
+    expect([told.played, told.notified]).toEqual([[], []])
+  })
+})

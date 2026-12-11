@@ -1,0 +1,203 @@
+// The cards that are only shown (page.md 8.1), drawn from the messages the service wrote in its
+// own tests (__fixtures__/cards.json): each record kind the service posts is a card, with what
+// its record carries and "copy id"; a system message with no record stays one quiet line.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Live } from '../../api/live'
+import { LiveContext } from '../../api/useLive'
+import type { Agent, Message, RecordKind } from '../../api/types'
+import { MessageRow, RowContext } from '../Message'
+import { RefsContext } from '../refs'
+import fx from './__fixtures__/cards.json'
+import { CardPlace } from './Card'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const moved: unknown[] = []
+vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
+// A file request's card reads its whole request (R11): the one the service answered for it.
+vi.mock('../../api/calls', async () => {
+  const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
+  return { approvalRequest: async (id: string) => Object.values(asks).find(a => a.card.record!.approval!.id === id)!.request }
+})
+
+type Thread = Message[]
+const f = fx as unknown as {
+  threads: Record<'done' | 'review' | 'gate' | 'waits' | 'second' | 'third' | 'failed', Thread>
+  asks: Record<string, { card: Message; settled: Message }>
+  needs: { messages: { items: Message[] } }
+  todo: Message
+}
+
+const ALL: RecordKind[] = [
+  'task', 'assigned', 'delivered', 'gate', 'gate_answered', 'finding', 'line', 'team', 'intent', 'todo',
+  'merge_request', 'merge_result', 'agent', 'approval', 'delivery_failed',
+]
+const every: Message[] = [...Object.values(f.threads).flat(), ...Object.values(f.asks).map(a => a.card), ...f.needs.messages.items, f.todo]
+const of = (t: Thread, kind: RecordKind) => t.find(m => m.record?.kind === kind)!
+
+// The conversation's agents, by the ids the records name: the page reads them (agents.ts).
+const agent = (id: string, name: string): Agent => ({
+  id, machine: 'm', project: 'p', intent: null, role: 'worker', name, harness: 'codex', model: null, generation: 1, turn: null, state: 'idle', state_since_ms: 0,
+  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, situation: { row: 15 },
+})
+const worker = of(f.threads.done, 'delivered').author as { kind: 'agent'; agent: string }
+const lead = of(f.threads.done, 'assigned').author as { kind: 'agent'; agent: string }
+const failedTo = of(f.threads.failed, 'delivery_failed').record!.failed!.said.agent
+const agents = new Map([
+  [worker.agent, agent(worker.agent, 'worker-3')],
+  [lead.agent, agent(lead.agent, 'lead-1')],
+  [failedTo, agent(failedTo, 'worker-9')],
+])
+
+// The Markdown renderer is loaded when first shown: loaded before, so a card's text is there when it is drawn.
+beforeAll(async () => {
+  await import('@/content/Markdown')
+})
+
+let host: HTMLDivElement, root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  moved.splice(0)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+async function draw(m: Message) {
+  await act(async () => {
+    root.render(
+      <LiveContext.Provider value={new Live({ hidden: () => false }, () => 0)}>
+        <TooltipProvider>
+          <RefsContext.Provider value={{ project: m.project, names: {}, agents }}>
+            <RowContext.Provider value={{}}>
+              <CardPlace.Provider value={{ intentNo: 'i1' }}>
+                <MessageRow m={m} at={false} />
+              </CardPlace.Provider>
+            </RowContext.Provider>
+          </RefsContext.Provider>
+        </TooltipProvider>
+      </LiveContext.Provider>,
+    )
+  })
+  await vi.waitFor(() => expect(host.querySelector('[data-card]')).not.toBeNull())
+}
+const card = () => host.querySelector('[data-card]')!
+const text = () => card().textContent!.replace(/\s+/g, ' ')
+const click = (label: string) =>
+  act(async () => [...card().querySelectorAll('button')].find(b => b.textContent === label)!.click())
+
+it('the fixtures hold every kind of record the service posts', () => {
+  expect(new Set(every.map(m => m.record?.kind).filter(Boolean))).toEqual(new Set(ALL))
+})
+
+it('every card is the record, with "copy id" of its record', async () => {
+  for (const m of every.filter(m => m.record !== null)) {
+    await draw(m)
+    expect(card().getAttribute('data-card'), m.text).toBe(m.record!.kind)
+    expect(card().querySelector('[data-copy-id]')!.getAttribute('data-copy-id')).toBe(m.record!.id)
+  }
+})
+
+describe("a task's events", () => {
+  it('made: its name, kind and title, and to whom it is assigned', async () => {
+    await draw(of(f.threads.done, 'task'))
+    expect(text()).toContain('i1#1')
+    expect(text()).toContain('implement: a task')
+    expect(text()).toContain('assigned to worker-3')
+    await draw(of(f.threads.gate, 'task'))
+    expect(text()).toContain('not assigned')
+  })
+
+  it('assigned: to whom', async () => {
+    await draw(of(f.threads.done, 'assigned'))
+    expect(text()).toContain('assigned to worker-3')
+  })
+
+  it("delivered: by whom, the note; a review's commit and its findings' count", async () => {
+    await draw(of(f.threads.done, 'delivered'))
+    expect(text()).toContain('delivered by worker-3')
+    expect(text()).toContain('done')
+    expect(text()).not.toContain('finding')
+    await draw(of(f.threads.review, 'delivered'))
+    expect(text()).toContain('· a1b2c3d4· 1 finding')
+    expect(text()).toContain('seen')
+  })
+
+  it("a gate answered: the gate's name and the service's words", async () => {
+    await draw(of(f.threads.gate, 'gate_answered'))
+    expect(text()).toContain('i1#3')
+    expect(text()).toContain('The user answered the gate: fail.')
+    expect(text()).toContain('the page is blank')
+  })
+})
+
+it('a finding: its level, number, state and text', async () => {
+  await draw(of(f.threads.review, 'finding'))
+  expect(text()).toContain('P1finding 1· open')
+  expect(text()).toContain('it breaks')
+})
+
+it("a line's and a team's handoff: what it is, and its text", async () => {
+  await draw(of(f.threads.second, 'line'))
+  expect(text()).toContain("A line closed; its handoff:the line's handoff")
+  await draw(of(f.threads.second, 'team'))
+  expect(text()).toContain("The team finished; its handoff:the team's handoff")
+})
+
+it("a merge asked and ended: the service's line and a link to the project's merges", async () => {
+  for (const k of ['merge_request', 'merge_result'] as const) {
+    const m = of(f.threads.second, k)
+    await draw(m)
+    expect(text()).toContain(m.text)
+    await click('merges')
+    expect(moved.pop()).toEqual({ kind: 'project', project: m.project, view: 'merges' })
+  }
+})
+
+it("an intent ended, an agent's event, a to-do started: the service's line, and where it leads", async () => {
+  await draw(of(f.threads.third, 'intent'))
+  expect(text()).toContain('The intent is abandoned.')
+  const a = f.needs.messages.items.find(m => m.record?.kind === 'agent')!
+  await draw(a)
+  await click('open the agent')
+  expect(moved.pop()).toEqual({ kind: 'project', project: a.project, view: 'manager' })
+  await draw(f.todo)
+  expect(text()).toContain('started the to-do “share notes”')
+  await click('open the intent')
+  expect(moved.pop()).toEqual({ kind: 'intent', project: f.todo.project, intent: f.todo.record!.todo!.intent })
+})
+
+it('something that did not get through: what it was, to whom, how it ended, and where it is', async () => {
+  const notices = f.threads.failed.filter(m => m.record?.kind === 'delivery_failed')
+  const [message, stop, answer] = notices.map(m => m)
+  await draw(message!)
+  expect(text()).toContain('A message did not get through to worker-9')
+  expect(text()).toContain('did not take effect: the harness refused it')
+  await click('go to it')
+  expect(moved.pop()).toMatchObject({ kind: 'intent', message: message!.record!.id })
+  await draw(stop!)
+  expect(text()).toContain('not delivered: that turn has ended')
+  expect([...card().querySelectorAll('button')].some(b => b.textContent === 'go to it')).toBe(false)
+  await draw(answer!)
+  expect(text()).toContain('not delivered: the request has ended')
+  await click('go to it')
+  expect(moved.pop()).toMatchObject({ message: answer!.record!.failed!.card })
+})
+
+it('a record kind the page does not know is a fault, never an empty card (P3-1)', async () => {
+  const { renderToString } = await import('react-dom/server')
+  const { Card } = await import('./Card')
+  const known = f.threads.done.find(m => m.record !== null)!
+  const unknown = { ...known, record: { ...known.record!, kind: 'renamed_by_the_service' as RecordKind } }
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  expect(() => renderToString(<Card m={unknown as Parameters<typeof Card>[0]['m']} />)).toThrow(/renamed_by_the_service/)
+  errors.mockRestore()
+})

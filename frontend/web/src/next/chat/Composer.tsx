@@ -198,7 +198,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     }
     views.current = [
       view(async () => ({ tasks: place.intent ? (await calls.tasks(place.intent)).map(x => ({ name: `${place.intentNo}#${x.no}`, title: x.title })) : [] })),
-      view(async () => ({ intents: (await calls.sidebar(place.project)).map(i => ({ name: `i${i.no}`, title: i.title })) })),
+      view(async () => ({ intents: (await calls.sidebar(place.project)).items.map(i => ({ name: `i${i.no}`, title: i.title })) })),
     ]
   }
   function complete(at: number, query: string) {

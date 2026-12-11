@@ -136,13 +136,19 @@ const WINDOW_MS = 10_000
 /** CPU seconds used so far by every WebKit process of Playwright's. */
 function webkitCpu() {
   const out = execFileSync('ps', ['-Ao', 'pid=,time=,command='], { encoding: 'utf8' })
-  return webkitCpuSeconds(out)
+  return webkitCpuSeconds(out, process.env.PLAYWRIGHT_BROWSERS_PATH)
 }
 
-export function webkitCpuSeconds(out: string): Map<number, number> {
+/**
+ * The CPU seconds of each WebKit process of the browsers folder `root` (this run's): another
+ * run's WebKit on the same machine, from another folder, is not counted. Runs that share one
+ * folder share the count, so a measurement wants a folder of its own.
+ */
+export function webkitCpuSeconds(out: string, root?: string): Map<number, number> {
   const seconds = new Map<number, number>()
+  const of = root === undefined ? 'pw-browsers/webkit' : `${root.replace(/\/+$/, '')}/webkit`
   for (const line of out.split('\n')) {
-    if (!/pw-browsers\/webkit/.test(line)) continue
+    if (!line.includes(of)) continue
     const m = /^\s*(\d+)\s+(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s/.exec(line)
     if (!m) throw new Error('Invalid WebKit CPU time in ps output')
     const [, pid, days, hours, mins, secs] = m

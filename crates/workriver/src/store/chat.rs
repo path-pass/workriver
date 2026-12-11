@@ -45,6 +45,8 @@ pub const V1: &[Table] = &[MESSAGE, READ];
 ///   for the next post. A project's channel has no intent, and a unique index takes NULLs as
 ///   distinct: the key is the intent as text, empty when absent.
 /// - `message_draft`: one message per author and draft (page.md P5), and the read of it.
+/// - `message_gate`: a gate's cards, by its task, in the order they were posted (the card of
+///   a gate waiting, page.md 7.2).
 pub fn v1(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE message(
@@ -58,6 +60,7 @@ pub fn v1(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX message_unread ON message(project_id, intent_id, thread_root, pos) WHERE recipient = 'human';
          CREATE UNIQUE INDEX message_pos ON message(project_id, ifnull(intent_id, ''), pos);
          CREATE UNIQUE INDEX message_draft ON message(author, draft) WHERE draft IS NOT NULL;
+         CREATE INDEX message_gate ON message(record_id, created_at, id) WHERE record_kind = 'gate';
          CREATE TABLE chat_read(
              project_id TEXT NOT NULL, intent_id TEXT NOT NULL, thread_root TEXT NOT NULL,
              created_at TEXT NOT NULL, updated_at TEXT NOT NULL, upto INTEGER NOT NULL,

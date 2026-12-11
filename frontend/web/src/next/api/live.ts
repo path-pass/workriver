@@ -6,7 +6,9 @@
 // - A view reads again when a notice names a kind it reads (stream.ts): a notice says nothing of
 //   where (services.md 4.3, U21).
 // - **A hidden tab reads nothing**; shown again, a view a notice was for while hidden
-//   reads once, and its read goes on to the end (pages.ts).
+//   reads once, and its read goes on to the end (pages.ts). The one exception (page.md
+//   14.3): a view whose `whileHidden` says so reads as if shown, "needs you" while the sound
+//   or the notification is on.
 // - **On every first event of the stream** (the first connection and each one after a loss)
 //   every open view reads again: a change committed while no connection was open is read then.
 import type { Kind, Notice } from './stream'
@@ -35,6 +37,8 @@ export const ALWAYS: Life = { ended: false }
 export interface ViewSpec {
   kinds: readonly Kind[]
   read(life: Life): Promise<void>
+  /** Read in a hidden tab too, while this says so (page.md 14.3's one exception). */
+  whileHidden?: () => boolean
 }
 
 export interface Visibility {
@@ -66,15 +70,20 @@ export class Reader {
     const self = this
     this.life = {
       get ended() {
-        return self.closed || self.vis.hidden()
+        return self.closed || self.hidden()
       },
     }
+  }
+
+  /** Hidden for this view: the tab is, and the view does not read while it is. */
+  private hidden(): boolean {
+    return this.vis.hidden() && this.spec.whileHidden?.() !== true
   }
 
   /** Read now, or once when the read in flight and the interval are over, or once shown. */
   poke(): void {
     if (this.closed) return
-    if (this.vis.hidden()) {
+    if (this.hidden()) {
       this.owed = true
       return
     }
@@ -104,7 +113,7 @@ export class Reader {
   private next() {
     if (this.closed || !this.again || this.inFlight || this.waiting !== null) return
     this.again = false
-    if (this.vis.hidden()) {
+    if (this.hidden()) {
       this.owed = true
       return
     }

@@ -30,7 +30,7 @@
 mod posts;
 pub(crate) mod store;
 
-pub use posts::ChatPosts;
+pub use posts::{ChatPosts, TaskPost};
 pub use store::{Evidence, Finding, FindingState, GateRefusal, GateResult, Intent, IntentState, Kind, Level, Line, LineState, Note, Phase, StartBy, Task, TaskState, Team, TeamState, Verdict, WaitingGate};
 
 use std::collections::{BTreeSet, HashMap};
@@ -1775,6 +1775,12 @@ pub fn doing_of<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Res
     b.doing_of(O, view, agent)
 }
 
+/// The tasks these agents hold that are `doing`, by id ("needs you": each request's agent's
+/// task, read together).
+pub fn doing_in<B: WorkStore>(b: &B, view: &B::View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault> {
+    b.doing_in(O, view, agents)
+}
+
 /// Whether a gate of `agent`'s task waits (runtime.md 6, the manager's reading): a task
 /// assigned to it, `todo` or `doing`, comes after a gate that is `waiting`. A gate after a
 /// task it delivered is not of its task.
@@ -1810,6 +1816,12 @@ pub fn intent<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<
 /// A line, for a module that authorizes its own row.
 pub fn line<B: WorkStore>(b: &B, view: &B::View<'_>, id: &LineId) -> Result<Option<Line>, Fault> {
     b.line(O, view, id)
+}
+
+/// The lines of these ids, those that are here, for a module that authorizes its own rows
+/// ("needs you": each gate's line, read together).
+pub fn lines_in<B: WorkStore>(b: &B, view: &B::View<'_>, ids: &[LineId]) -> Result<Vec<Line>, Fault> {
+    b.lines_in(O, view, ids)
 }
 
 /// The delivered reviews of each (line, commit) pair: what a merge request of that commit

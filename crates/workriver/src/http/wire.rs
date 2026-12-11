@@ -26,11 +26,11 @@ use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::delivery::{Answer, Delivery};
 use crate::files::Attachment;
-use crate::inputs::{ApprovalState, ApprovalView, Offer};
+use crate::inputs::{Approval, ApprovalState, Offer};
 use crate::views::names::{Named, Resolved};
 use crate::views::said::{self, Beside, Said};
 use crate::views::agent::Situation;
-use crate::views::{AgentParts, MachineParts, MessageParts, Messages, TaskParts};
+use crate::views::{self, AgentParts, MachineParts, MessageParts, Messages, TaskParts};
 use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team, Verdict};
 
 /// A unit-like enum's name as the wire spells it: its variant in snake case.
@@ -400,8 +400,14 @@ pub fn message(m: &MessageParts) -> Value {
     if let Some(t) = &m.task {
         out["record"]["task"] = task_parts(t);
     }
+    if let Some(f) = &m.finding {
+        out["record"]["finding"] = finding(f);
+    }
     if let Some(t) = &m.todo {
         out["record"]["todo"] = todo(t);
+    }
+    if let Some(f) = &m.failed {
+        out["record"]["failed"] = json!({"said": said(&f.said), "card": f.card.as_ref().map(|c| c.as_str())});
     }
     if let Some(a) = &m.approval {
         out["record"]["approval"] = approval(a);
@@ -426,26 +432,19 @@ pub fn delivery(d: &Delivery) -> Value {
 /// A request as R10 gives it: its options or its form, its state, its card, and its answers,
 /// each with its delivery's state. No `expires`: the sidecar's frame does not carry it
 /// (page.md 14.1).
-pub fn approval(v: &ApprovalView) -> Value {
-    let a = &v.approval;
-    let (state, settled_how) = match a.state {
-        ApprovalState::Pending => ("pending", None),
-        ApprovalState::Settled(how) => ("settled", Some(word(&how))),
-    };
-    let mut out = json!({
-        "id": a.id.as_str(), "agent": a.agent.as_str(), "generation": a.generation, "request": a.request, "turn": a.turn,
-        "source": a.source, "kind": a.kind, "summary": a.summary, "why": a.why, "why_kind": a.why_kind,
-        "state": state, "settled_how": settled_how, "card": a.card.as_str(),
-    });
-    match &a.offer {
-        Offer::Options(cs) => out["options"] = Value::Array(cs.iter().map(|c| json!({"id": c.id, "label": c.label})).collect()),
-        Offer::Form(f) => out["form"] = f.clone(),
-    }
+pub fn approval(parts: &views::ApprovalParts) -> Value {
+    let v = &parts.request;
+    let mut out = request(&v.approval);
     out["answers"] = Value::Array(
         v.answers
             .iter()
-            .map(|(x, d)| {
+            .enumerate()
+            .map(|(i, (x, d))| {
                 let mut one = json!({"id": x.id.as_str(), "delivery": delivery(d)});
+                // R24's part (the user's): the answer's words; absent for anyone else.
+                if let Some(words) = &parts.said {
+                    one["said"] = said(&words[i]);
+                }
                 match &x.answer {
                     Answer::Option(o) => one["option"] = json!(o),
                     Answer::Form(f) => one["answer"] = f.clone(),
@@ -454,6 +453,25 @@ pub fn approval(v: &ApprovalView) -> Value {
             })
             .collect(),
     );
+    out
+}
+
+/// A request alone, without its answers: its options or its form, its state, its card ("needs
+/// you"'s row, which draws no answer; `approval` adds them).
+pub fn request(a: &Approval) -> Value {
+    let (state, settled_how) = match a.state {
+        ApprovalState::Pending => ("pending", None),
+        ApprovalState::Settled(how) => ("settled", Some(word(&how))),
+    };
+    let mut out = json!({
+        "id": a.id.as_str(), "agent": a.agent.as_str(), "generation": a.generation, "request": a.request, "turn": a.turn,
+        "source": a.source, "kind": a.kind, "summary": a.summary, "cwd": a.cwd, "why": a.why, "why_kind": a.why_kind,
+        "state": state, "settled_how": settled_how, "card": a.card.as_str(),
+    });
+    match &a.offer {
+        Offer::Options(cs) => out["options"] = Value::Array(cs.iter().map(|c| json!({"id": c.id, "label": c.label})).collect()),
+        Offer::Form(f) => out["form"] = f.clone(),
+    }
     out
 }
 

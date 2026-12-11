@@ -96,12 +96,25 @@ pub fn row(data: &Path, agent: &AgentId, seq: u64) -> Result<Option<Item>, Error
 /// what tie it): its body whole, one too large for a page read in pieces. None when the file
 /// holds no such row.
 pub fn request(data: &Path, agent: &AgentId, generation: u32, seq: u64) -> Result<Option<file::Row>, Error> {
-    let Some(before) = seq.checked_sub(1) else { return Ok(None) };
     let Some(r) = open(data, agent)? else { return Ok(None) };
-    // The one row at `seq`, whatever it is: its kind and start are compared here, so that a
-    // row that is not that request answers at once, never by a scan of the rows after it.
+    whole(&r, agent, seq, |g, kind| g == generation && kind == "request")
+}
+
+/// The change a file request asks for (sidecar.md 5.5; page.md 8.3): the latest `tool` row of
+/// its `item` in its start `generation`, one row by the file's index, whole. None when the file
+/// holds none yet.
+pub fn item(data: &Path, agent: &AgentId, generation: u32, item: &str) -> Result<Option<file::Row>, Error> {
+    let Some(r) = open(data, agent)? else { return Ok(None) };
+    let Some(seq) = r.item(generation, item).map_err(|e| unreadable(agent, e))? else { return Ok(None) };
+    whole(&r, agent, seq, |g, kind| g == generation && kind == "tool")
+}
+
+/// The one row at `seq`, whatever it is, when `asked` takes its start and kind: compared here,
+/// so that a row that is not the one asked answers at once, never by a scan of the rows after
+/// it. Its body whole, one too large for a page read in pieces.
+fn whole(r: &Reader, agent: &AgentId, seq: u64, asked: impl Fn(u32, &str) -> bool) -> Result<Option<file::Row>, Error> {
+    let Some(before) = seq.checked_sub(1) else { return Ok(None) };
     let got = r.page(file::Page::After(before), 1).map_err(|e| unreadable(agent, e))?;
-    let asked = |g: u32, kind: &str| g == generation && kind == "request";
     Ok(match got.items.into_iter().next().filter(|i| i.seq() == seq) {
         None => None,
         Some(Item::Row(row)) => asked(row.generation, &row.kind).then_some(row),

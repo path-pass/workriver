@@ -100,6 +100,8 @@ impl Codex {
             kind: "denied".into(),
             item: text(params, "/targetItemId"),
             summary: summary(params),
+            // The reviewed command's `cwd` (M20).
+            cwd: text(params, "/action/cwd"),
             why: text(params, "/review/rationale"),
             why_kind: Some("auto_review".into()),
             source: None,
