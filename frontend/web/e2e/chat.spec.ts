@@ -1102,4 +1102,31 @@ test.describe('a long message', () => {
     await expect(page.locator(`[data-message="${long}"] [data-show-all]`)).toHaveCount(0)
     expect(fulls).toHaveLength(1)
   })
+
+  test('show_all_stays_open_across_a_jump_inside_the_conversation', async ({ page, d }) => {
+    const harbor = await project(d, 'harbor')
+    const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+    const i1 = ended.items.find(i => i.no === 1)!
+    const messages = await whole(d, `intent:${i1.id}`)
+    const long = messages[messages.length - 4]!.id
+    const other = messages[messages.length - 12]!.id
+    await signedIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+    await expect(list(page)).toHaveAttribute('data-end', '')
+    await settled(page)
+    const fulls: string[] = []
+    page.on('request', r => r.url().includes(`/api/messages/${long}`) && fulls.push(r.url()))
+    await page.locator(`[data-message="${long}"] [data-show-all]`).click()
+    await expect(page.locator(`[data-message="${long}"] [data-text]`)).toContainText('line 400 of a long message')
+    // A jump to another message of the same channel, inside the page (as a link of the page
+    // goes): the list is drawn anew around it, and the long message is drawn as it was left.
+    await page.evaluate(id => {
+      window.history.pushState(null, '', `${location.pathname}#m-${id}`)
+      window.dispatchEvent(new Event('workriver:address'))
+    }, other)
+    await expect(page.locator(`[data-message="${other}"]`)).toHaveAttribute('data-at', '')
+    await expect(page.locator(`[data-message="${long}"] [data-text]`)).toContainText('line 400 of a long message')
+    await expect(page.locator(`[data-message="${long}"] [data-show-all]`)).toHaveCount(0)
+    expect(fulls).toHaveLength(1)
+  })
 })

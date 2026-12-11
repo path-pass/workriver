@@ -19,7 +19,7 @@ import type { Agents } from './agents'
 import { Holder, type Meets } from './hold'
 import type { Held } from './list'
 import { MessageRow, PendingContext, SeenContext } from './Message'
-import { Opened, OpenedContext } from './opened'
+import { OpenedContext, type Opened } from './opened'
 import { Seen } from './seen'
 import { pendingId, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
@@ -39,7 +39,7 @@ export interface ChannelOf {
  * it. What the user sent from here and the list does not show written yet (`outbox`) is drawn
  * at its bottom once the list reaches the newest.
  */
-export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; outbox: Outbox }) {
+export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; outbox: Outbox; opened: Opened }) {
   const live = useLiveContext()
   const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number }>({})
   const reads = useRef<Reads | null>(null)
@@ -70,9 +70,6 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
   // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
   const [markFailed, setMarkFailed] = useState<unknown>(undefined)
   const seen = useMemo(() => new Seen(place, setMarkFailed), [place])
-  // What the user opened in the rows, by message id: kept while this conversation is shown, so a
-  // row dropped with its page and read again is drawn as it was left.
-  const opened = useMemo(() => new Opened(), [place])
   useEffect(() => {
     seen.open()
     return () => seen.close()

@@ -919,7 +919,8 @@ conversation stays the one that was open.
   focused control whose page is dropped loses the focus (what its row's reader opened is
   kept apart, below). What
   a row's reader opened or began is kept by message id outside the rows (`chat/opened.ts`),
-  for as long as the conversation is shown, so a row read again is drawn as it was left:
+  for as long as the conversation is shown, a jump to another of its messages included, so a
+  row read again is drawn as it was left:
   "show all" and the text it read, a card's whole request shown, a question's answers given,
   a gate's "fail" opened and its text. The same parts in "needs you" keep their own.
 - **A notice of chat, deliveries or agents** reads the list as its reader does (catching up,
