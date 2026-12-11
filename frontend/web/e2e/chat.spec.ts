@@ -428,13 +428,29 @@ async function everyFrame(page: Page, watch?: string) {
         moved: row ? Math.abs(row.getBoundingClientRect().top - box() - kept.at) : Infinity,
         height: watch ? s.querySelector(`[data-row="${watch}"]`)?.getBoundingClientRect().height : undefined,
       })
-      if (!w.stop) requestAnimationFrame(frame)
     }
-    requestAnimationFrame(frame)
+    // Each frame is read after the list's size observers have run, as it is painted: a size
+    // observer made after the list's is told after it, once layout is done and before paint. A
+    // probe whose width changes in every frame has it told in every frame.
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:fixed;left:0;top:0;height:1px;width:1px;visibility:hidden;pointer-events:none'
+    document.body.append(probe)
+    const painted = new ResizeObserver(frame)
+    painted.observe(probe)
+    const tick = () => {
+      if (w.stop) {
+        painted.disconnect()
+        probe.remove()
+        return
+      }
+      probe.style.width = probe.style.width === '1px' ? '2px' : '1px'
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
   }, watch)
 }
 
-/** Ten more frames, then the frames `everyFrame` saw. */
+/** Ten more frames, then the frames `everyFrame` saw (each as it was painted). */
 async function framesSeen(page: Page) {
   return page.evaluate(async () => {
     for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))

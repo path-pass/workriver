@@ -3,11 +3,10 @@
 // The place is the list's bottom, the message jumped to at the view's middle, or the reader's
 // own place, held by a row. Every row is in the DOM at its real size, so the place is put from
 // real sizes alone, before the browser paints: after each commit of the list (`committed`, from
-// its layout effect); after any change inside a row that is not the list's commit (a
-// MutationObserver: a row's lazy Markdown drawn, "show all"), in the microtask after it, before
-// any frame; and when a row, the rows' box or the view changes size (a ResizeObserver: each row
-// is observed, so two rows changing by equal and opposite amounts are seen). No timer, no
-// animation, no clock.
+// its layout effect), and when a row, the rows' box or the view changes size (a ResizeObserver,
+// told after layout and before paint: each row is observed, so two rows changing by equal and
+// opposite amounts are seen, and a change inside a row that is not the list's commit, a row's
+// lazy Markdown drawn or "show all", is one of its size). No timer, no animation, no clock.
 //
 // The reader's place is a row and its top in the rows' box (`y`, fractions kept), kept in every
 // place: rows above it that come, go or change size move it in the box, and a free view is moved
@@ -55,7 +54,6 @@ export class Holder {
   /** The scrollTop read back after the list's last write, or the reader's move it last found. */
   private last: number
   private readonly sized = new ResizeObserver(() => this.put())
-  private readonly changed = new MutationObserver(() => this.put())
   private readonly watched = new Set<Element>()
   /** The view's scrollTop just before the list's commit changed the rows. */
   private base: number | null = null
@@ -79,12 +77,10 @@ export class Holder {
     scroller.addEventListener('touchmove', this.drag, { passive: true })
     this.sized.observe(scroller)
     this.sized.observe(box)
-    this.changed.observe(box, { subtree: true, childList: true, characterData: true, attributes: true })
   }
 
   close() {
     this.sized.disconnect()
-    this.changed.disconnect()
     this.scroller.removeEventListener('scroll', this.scrolled)
     this.scroller.removeEventListener('wheel', this.wheel)
     this.scroller.removeEventListener('keydown', this.key)

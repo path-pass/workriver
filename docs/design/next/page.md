@@ -932,9 +932,9 @@ conversation stays the one that was open.
   and the scroller's `overflow-anchor: none` keeps the browser's own anchoring out. The place
   is the bottom, the message jumped to at the view's middle, or the reader's own place: a
   row and its top in the rows' box. It is put from the rows' real sizes alone, before the
-  browser paints: after each commit of the list, after a change inside a row (a row's
-  Markdown drawn late, "show all"), and when a row, the rows or the view change size. No
-  timer, no animation, no clock.
+  browser paints: after each commit of the list, and when a row, the rows or the view
+  change size (a change inside a row, its Markdown drawn late or "show all", is one of its
+  size). No timer, no animation, no clock.
 - **When a page comes above or is dropped above**, nothing in the view moves, whether the
   reader is still or moving the view: the reader's row has moved in the rows' box by what
   came or went above it, and the view is moved by as much, from where it was just before the

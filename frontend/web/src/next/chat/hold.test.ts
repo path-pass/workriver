@@ -41,7 +41,6 @@ beforeEach(() => {
     disconnect() {}
   }
   vi.stubGlobal('ResizeObserver', Quiet)
-  vi.stubGlobal('MutationObserver', Quiet)
 })
 afterEach(() => vi.unstubAllGlobals())
 
