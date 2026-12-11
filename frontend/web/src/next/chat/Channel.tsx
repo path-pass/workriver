@@ -9,7 +9,7 @@
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
 // `chat:bottom` when it is first aligned to the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import { useLive, useLiveContext } from '../api/useLive'
@@ -19,6 +19,7 @@ import type { Agents } from './agents'
 import { Holder, type Meets } from './hold'
 import type { Held } from './list'
 import { MessageRow, PendingContext, SeenContext } from './Message'
+import { Opened, OpenedContext } from './opened'
 import { Seen } from './seen'
 import { usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
@@ -67,6 +68,9 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
   // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
   const [markFailed, setMarkFailed] = useState<unknown>(undefined)
   const seen = useMemo(() => new Seen(place, setMarkFailed), [place])
+  // What the user opened in the rows, by message id: kept while this conversation is shown, so a
+  // row dropped with its page and read again is drawn as it was left.
+  const opened = useMemo(() => new Opened(), [place])
   useEffect(() => {
     seen.open()
     return () => seen.close()
@@ -98,6 +102,7 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
     <RefsContext.Provider value={lookup}>
       <PendingContext.Provider value={byDraft}>
       <SeenContext.Provider value={seen}>
+      <OpenedContext.Provider value={opened}>
       {head}
       {agents.error !== undefined && <FailedRead error={agents.error} retry={agents.retry} />}
       {unread.error !== undefined && <FailedRead error={unread.error} retry={unread.retry} />}
@@ -111,10 +116,23 @@ export function Channel({ of, at, head, agents, outbox }: { of: ChannelOf; at?: 
         />
       )}
       <List key={made} held={held} at={at} reads={() => reads.current} />
+      </OpenedContext.Provider>
       </SeenContext.Provider>
       </PendingContext.Provider>
     </RefsContext.Provider>
   )
+}
+
+/** The rows; tells the holder just before a commit changes them (React's one hook for that moment). */
+class Rows extends Component<{ hold: RefObject<Holder | null>; children: ReactNode }> {
+  getSnapshotBeforeUpdate() {
+    this.props.hold.current?.before()
+    return null
+  }
+  componentDidUpdate() {}
+  render() {
+    return this.props.children
+  }
 }
 
 /** A row drawn again only when its message or whether it is the one jumped to changes: a page put drawn the page alone. */
@@ -144,6 +162,14 @@ function List({ held, at, reads }: { held: Held; at?: string; reads: () => Reads
     const page = (row: number) => of[row] ?? held.pages.length - 1
     const meets = [page(m.first), page(m.last)] as const
     r.drawn(held.pages.slice(meets[0], meets[1] + 1).flatMap(p => p.items.map(x => x.id)))
+    // The pages the view meets and one each side are kept, the others dropped (list.ts): the
+    // focus and the ends of a selection keep theirs too, and those between them and the view;
+    // while they keep more, no page is read either way.
+    const kept = [meets[0] - 1, meets[1] + 1, ...guarded(box.current!).map(page)]
+    const from = Math.min(...kept)
+    const to = Math.max(...kept)
+    r.pause(from < meets[0] - 1 || to > meets[1] + 1)
+    r.keep(items[0]!.id, from, to)
     if (m.top) void r.older(items[0]!.id)
     if (m.bottom && !held.end) void r.onward(items[items.length - 1]!.id)
   }
@@ -195,13 +221,24 @@ function List({ held, at, reads }: { held: Held; at?: string; reads: () => Reads
       <div ref={scroller} className="h-full overflow-y-auto [overflow-anchor:none]" tabIndex={0} data-scroller="">
         {/* A pixel below the last row: the scroll range is whole pixels, a row's height need not be. */}
         <div ref={box} className="pb-px" data-rows="">
-          {items.map(m => (
-            <div key={m.id} data-row={m.id}>
-              <Row m={m} at={m.id === at} />
-            </div>
-          ))}
+          <Rows hold={hold}>
+            {items.map(m => (
+              <div key={m.id} data-row={m.id}>
+                <Row m={m} at={m.id === at} />
+              </div>
+            ))}
+          </Rows>
         </div>
       </div>
     </div>
   )
+}
+
+/** The rows (indexes in `box`) that hold the focus or an end of the selection. */
+function guarded(box: HTMLElement): number[] {
+  const rows = [...box.children]
+  const row = (n: Node | null | undefined) => rows.findIndex(r => n != null && r.contains(n))
+  const s = document.getSelection()
+  const ends = s !== null && !s.isCollapsed ? [s.anchorNode, s.focusNode] : []
+  return [document.activeElement, ...ends].map(row).filter(k => k >= 0)
 }

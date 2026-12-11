@@ -88,6 +88,26 @@ async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<
 
 const count = async (page: Page) => Number(await list(page).getAttribute('data-count'))
 
+/**
+ * The most messages a list holds of its own (the user's not written yet aside): the pages the view
+ * meets, at most two of 50 for a view shorter than a page, and one more each side.
+ */
+const BOUND = 200
+
+/** From now on, the most message rows the list has held in any frame (`most`). */
+async function countEveryFrame(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { most: number }
+    w.most = 0
+    const frame = () => {
+      w.most = Math.max(w.most, document.querySelectorAll('[data-conversation-list] [data-row]').length)
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+}
+const most = (page: Page) => page.evaluate(() => (window as unknown as { most: number }).most)
+
 /** Signs in and waits for the page under its session, so that a new address keeps it. */
 async function signedIn(page: Page, d: Daemon) {
   await signIn(page, d)
@@ -177,14 +197,16 @@ test('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
   const middle = Math.floor(messages.length / 2)
   await page.goto(`${new URL(page.url()).origin}${at}#m-${messages[middle]!.id}`)
   await expect(page.locator(`[data-message="${messages[middle]!.id}"]`)).toBeInViewport()
-  const held = Number(await list(page).getAttribute('data-count'))
+  // Where a message is in the channel: the list's ends move by pages come (and dropped).
+  const where = (id: string | null) => messages.findIndex(x => x.id === id)
+  const top = where(await list(page).getAttribute('data-first'))
   // The reader turns the wheel up to the top (on, as a user goes on scrolling) and an older
   // page comes above.
-  await wheelUntil(page, -2000, async () => (await count(page)) > held)
+  await wheelUntil(page, -2000, async () => where(await list(page).getAttribute('data-first')) < top)
   // And at its bottom, a newer page below it: this list does not reach the newest.
   await expect(list(page)).not.toHaveAttribute('data-end', '')
-  const above = await count(page)
-  await wheelUntil(page, 2000, async () => (await count(page)) > above)
+  const bottom = where(await list(page).getAttribute('data-last'))
+  await wheelUntil(page, 2000, async () => where(await list(page).getAttribute('data-last')) > bottom)
   // A page read on is not a new message: the list, at its bottom, does not follow it down and
   // read on again by itself.
   await settled(page)
@@ -261,13 +283,21 @@ test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d 
   await page.waitForTimeout(1500)
   expect(reads, 'a hidden tab reads nothing').toEqual([])
   await visibility(page, 'visible')
-  // Shown again: every message it was not given, once each, and the newest drawn at the bottom.
-  await expect(list(page)).toHaveAttribute('data-count', String(before + 151), { timeout: 30_000 })
+  // Shown again: the newest drawn at the bottom, in view.
+  await expect(list(page)).toHaveAttribute('data-last', cards[cards.length - 1]!, { timeout: 30_000 })
   await expect(page.locator(`[data-message="${cards[cards.length - 1]}"]`)).toBeInViewport()
-  const after = reads.filter(u => new URL(u).searchParams.has('after'))
-  expect(after.length, 'page after page: three of 50, then the rest').toBeGreaterThanOrEqual(4)
   await settled(page)
-  await expect(list(page)).toHaveAttribute('data-count', String(before + 151))
+  // Page after page from where it stood, each once: three of 50, then the rest.
+  const after = reads.filter(u => new URL(u).searchParams.has('after')).map(u => new URL(u).searchParams.get('after'))
+  expect(after.length, 'page after page').toBeGreaterThanOrEqual(4)
+  expect(new Set(after).size, 'no page read twice').toBe(after.length)
+  // What it holds is the channel's newest messages, one run, each once, and no more than the pages
+  // the view meets and one more (pages far above it were dropped on the way).
+  const held = await list(page).locator('[data-message]').evaluateAll(rows => rows.map(r => (r as HTMLElement).dataset.message!))
+  const all = (await whole(d, `project:${harbor.id}`)).map(m => m.id)
+  expect(held).toEqual(all.slice(all.length - held.length))
+  expect(held.length).toBeLessThan(before + 151)
+  expect(held.length).toBeLessThanOrEqual(BOUND)
 })
 
 test('a_draft_has_no_conversation_until_it_is_delegated', async ({ page, d }) => {
@@ -727,4 +757,159 @@ test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }
   release()
   await expect(list(page)).toBeVisible()
   await expect(right).toHaveCount(0)
+})
+
+test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way_back', async ({ page, d }) => {
+  test.setTimeout(180_000)
+  // harbor's first intent, ended: some 430 messages, nine pages.
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  const messages = await whole(d, `intent:${i1.id}`)
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  await countEveryFrame(page)
+  const reads: URL[] = []
+  page.on('request', r => r.url().includes('/api/chat?') && reads.push(new URL(r.url())))
+  // Up to the oldest: the pages below the view are dropped on the way, the list no longer
+  // reaches the newest.
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === messages[0]!.id)
+  await expect(list(page)).not.toHaveAttribute('data-end', '')
+  // Back down to the newest: the pages dropped are read again, from the positions kept.
+  await wheelUntil(page, 2000, async () => (await list(page).getAttribute('data-end')) === '' && (await list(page).getAttribute('data-last')) === messages[messages.length - 1]!.id)
+  expect(reads.filter(u => u.searchParams.has('after')).length, 'pages read again on the way back').toBeGreaterThanOrEqual(5)
+  // Each read once on the way: no position read twice either way.
+  for (const way of ['before', 'after']) {
+    const at = reads.filter(u => u.searchParams.has(way)).map(u => u.searchParams.get(way))
+    expect(new Set(at).size, `no ${way} read twice`).toBe(at.length)
+  }
+  expect(await most(page), 'the most rows held in a frame').toBeLessThanOrEqual(BOUND)
+})
+
+test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
+  test.setTimeout(120_000)
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  const messages = await whole(d, `intent:${i1.id}`)
+  await signedIn(page, d)
+  // Opened at an old message: the list goes on below it as the reader goes down, and drops the
+  // pages it leaves far above.
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${messages[60]!.id}`)
+  await expect(page.locator(`[data-message="${messages[60]!.id}"]`)).toBeInViewport()
+  await settled(page)
+  const first = await list(page).getAttribute('data-first')
+  // The reader goes down 40 px at a time (the wheel's turn told first, as a reader's comes). In
+  // the two frames after each step the row at the view's middle has moved up by those 40 px and
+  // no more: rows dropped above it, or put below, move nothing in view.
+  const r = await list(page).locator('[data-scroller]').evaluate(async s => {
+    const frame = () => new Promise(ok => requestAnimationFrame(ok))
+    const list = s.closest<HTMLElement>('[data-conversation-list]')!
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
+    let worst = 0
+    let drops = 0
+    for (let step = 0; step < 1500 && drops < 3; step++) {
+      if (s.scrollHeight - s.clientHeight - s.scrollTop < 41) {
+        if (list.dataset.end === '') break
+        await frame()
+        continue
+      }
+      const v = s.getBoundingClientRect()
+      const middle = document.elementFromPoint(v.left + v.width / 2, v.top + v.height / 2)!.closest<HTMLElement>('[data-row]')!
+      const top = middle.getBoundingClientRect().top
+      const was = list.dataset.first
+      s.scrollTop += 40
+      for (let f = 0; f < 2; f++) {
+        await frame()
+        worst = Math.max(worst, middle.isConnected ? Math.abs(middle.getBoundingClientRect().top - (top - 40)) : Infinity)
+      }
+      if (list.dataset.first !== was) drops++
+    }
+    return { worst, drops }
+  })
+  expect(await list(page).getAttribute('data-first')).not.toBe(first)
+  expect(r.drops, 'pages dropped above on the way down').toBeGreaterThan(0)
+  expect(r.worst).toBeLessThanOrEqual(1)
+  expect(await count(page)).toBeLessThanOrEqual(BOUND)
+})
+
+test('a_selection_holds_its_page_and_stops_the_reads', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  const messages = await whole(d, `intent:${i1.id}`)
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // The reader selects the text of the newest message.
+  const newest = messages[messages.length - 1]!.id
+  const text = await page.locator(`[data-message="${newest}"] [data-text]`).evaluate(t => {
+    const r = document.createRange()
+    r.selectNodeContents(t)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(r)
+    return document.getSelection()!.toString()
+  })
+  expect(text.length).toBeGreaterThan(0)
+  const older: string[] = []
+  page.on('request', r => r.url().includes('/api/chat?') && r.url().includes('before=') && older.push(r.url()))
+  // Up as far as the list goes: it keeps the selected row's page, so after the pages the view
+  // and that page hold it reads no more.
+  const scroller = list(page).locator('[data-scroller]')
+  await scroller.hover()
+  for (let k = 0; k < 40; k++) await page.mouse.wheel(0, -2000)
+  await settled(page)
+  const reads = older.length
+  for (let k = 0; k < 10; k++) await page.mouse.wheel(0, -2000)
+  await settled(page)
+  expect(older.length, 'no page read while the selection holds one').toBe(reads)
+  await expect(page.locator(`[data-message="${newest}"]`)).toBeAttached()
+  expect(await page.evaluate(() => document.getSelection()!.toString())).toBe(text)
+  // The selection let go: the reads go on, and the far page goes.
+  await page.evaluate(() => document.getSelection()!.removeAllRanges())
+  await page.mouse.wheel(0, 300)
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(() => older.length).toBeGreaterThan(reads)
+  await expect(page.locator(`[data-message="${newest}"]`)).not.toBeAttached()
+})
+
+test.describe('a long message', () => {
+  // A message of harbor's first intent a few rows above its newest, made over 4 KB: its list
+  // shows its beginning and "show all".
+  const lines = Array.from({ length: 400 }, (_, k) => `line ${k + 1} of a long message`).join('\n')
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `update message set text = '${lines}' where id = (select m.id from message m where m.intent_id = (select i.id from intent i where i.project_id = (select id from project where title = 'harbor') and i.no = 1) and m.thread_root is null and m.void_at is null order by m.pos desc limit 1 offset 3);`,
+      },
+    },
+  })
+
+  test('show_all_stays_open_when_its_row_is_read_again', async ({ page, d }) => {
+    test.setTimeout(120_000)
+    const harbor = await project(d, 'harbor')
+    const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+    const i1 = ended.items.find(i => i.no === 1)!
+    const messages = await whole(d, `intent:${i1.id}`)
+    const long = messages[messages.length - 4]!.id
+    await signedIn(page, d)
+    await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+    await expect(list(page)).toHaveAttribute('data-end', '')
+    await settled(page)
+    const fulls: string[] = []
+    page.on('request', r => r.url().includes(`/api/messages/${long}`) && fulls.push(r.url()))
+    await page.locator(`[data-message="${long}"] [data-show-all]`).click()
+    await expect(page.locator(`[data-message="${long}"] [data-text]`)).toContainText('line 400 of a long message')
+    // Up until its page is dropped, then back down to it.
+    await wheelUntil(page, -2000, async () => (await page.locator(`[data-message="${long}"]`).count()) === 0)
+    await wheelUntil(page, 2000, async () => (await page.locator(`[data-message="${long}"]`).count()) === 1)
+    // Read again with its page, it is shown whole, as it was: not read whole a second time.
+    await expect(page.locator(`[data-message="${long}"] [data-text]`)).toContainText('line 400 of a long message')
+    await expect(page.locator(`[data-message="${long}"] [data-show-all]`)).toHaveCount(0)
+    expect(fulls).toHaveLength(1)
+  })
 })

@@ -19,6 +19,7 @@ import { useMinute } from '../lib/clock'
 import { pendingId, type Outbox, type Pending } from './outbox'
 import type { Seen } from './seen'
 import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
+import { useOpened } from './opened'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
 
@@ -137,7 +138,8 @@ function relative(lang: string, ms: number): string {
 function Body({ m }: { m: Message }) {
   const { t } = useChatText()
   const lookup = useContext(RefsContext)!
-  const [whole, setWhole] = useState<{ text: string; names?: Names } | { error: unknown } | null>(null)
+  // Kept outside the row: a row dropped with its page and read again shows it whole still.
+  const [whole, setWhole] = useOpened<{ text: string; names?: Names } | { error: unknown } | null>(m.id, 'whole', null)
   const [asking, setAsking] = useState(false)
   const read = async () => {
     setAsking(true)

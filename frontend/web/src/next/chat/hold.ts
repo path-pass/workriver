@@ -12,7 +12,10 @@
 // The reader's place is a row and its top in the rows' box (`y`, fractions kept): rows above it
 // that come, go or change size move it in the box, and the view is moved by that difference. A
 // reader's move does not change it (the view moves, not the box), so a correction never takes
-// back a move of the reader's, even one whose scroll event has not come yet.
+// back a move of the reader's, even one whose scroll event has not come yet. The view is moved
+// from where it was before the list's commit changed the rows (`before`, in the same task, so
+// no move of the reader's falls between): rows dropped above shorten the scroll range, and the
+// browser would have clamped the view to its new end first.
 //
 // The reader lets go of the message at once by a turn of the wheel, a touch moving, a scrolling
 // key, or a scroll while a pointer is held on the list (its bar); of the bottom by any of these
@@ -43,6 +46,8 @@ export class Holder {
   private readonly sized = new ResizeObserver(() => this.put())
   private readonly changed = new MutationObserver(() => this.put())
   private readonly watched = new Set<Element>()
+  /** The view's scrollTop just before the list's commit changed the rows. */
+  private base: number | null = null
 
   constructor(
     private readonly scroller: HTMLElement,
@@ -77,6 +82,11 @@ export class Holder {
     window.removeEventListener('pointercancel', this.up)
   }
 
+  /** Just before a commit of the list changes the rows. */
+  before() {
+    this.base = this.scroller.scrollTop
+  }
+
   /** After a commit of the list: its rows watched, and the list put at its place. */
   committed() {
     for (const row of this.watched) {
@@ -92,6 +102,7 @@ export class Holder {
       }
     }
     this.put()
+    this.base = null
   }
 
   /** The bottom is let go of: rows read on below a list that does not reach the newest are not new messages. */
@@ -132,7 +143,7 @@ export class Holder {
     if (a === null || a.row.parentElement !== this.box) return this.choose()
     const d = this.y(a.row) - a.y
     if (Math.abs(d) < 0.5) return
-    const before = this.scroller.scrollTop
+    const before = this.base ?? this.scroller.scrollTop
     this.scroller.scrollTop = before + d
     // What the scroller took (it rounds, or stops at an end): the rest is put at the next time.
     a.y += this.scroller.scrollTop - before
