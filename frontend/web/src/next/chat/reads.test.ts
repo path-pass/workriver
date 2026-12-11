@@ -63,9 +63,9 @@ function service() {
 }
 
 function reads(s: ReturnType<typeof service>, at?: string) {
-  const seen: { held?: Held; error?: unknown }[] = []
+  const seen: { held?: Held; error?: unknown; heard?: boolean }[] = []
   // The reader's read once more, as `Live`'s reader does after the one in flight.
-  const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void r.read(ALWAYS) }, at, (held, error) => seen.push({ held, error }))
+  const r: Reads = new Reads({ read: s.read, byId: s.byId, again: () => void r.read(ALWAYS) }, at, (held, error, _made, heard) => seen.push({ held, error, heard }))
   return { r, seen, last: () => seen[seen.length - 1]! }
 }
 const ids = (h?: Held) => h?.items.map(x => x.id)
@@ -120,6 +120,42 @@ describe("a read's answer (page.md 21.2 rule 4)", () => {
     await s.answer(refused('http.500'))
     expect(ids(c.last().held)).toEqual(['z'])
     expect(c.last().error).toBeUndefined()
+  })
+})
+
+describe('to the newest (page.md 7.1)', () => {
+  it('a list that does not reach the newest says when a notice was heard, and is read anew from the newest', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
+    expect(c.last().heard).toBe(false)
+    void c.r.onward(c.last().held!)
+    // A read (any notice, the stream's first event): nothing to read for it yet, nothing marked.
+    void c.r.read(ALWAYS)
+    await s.answer([m('x', 1)], 1)
+    expect(c.last().heard).toBe(false)
+    // A notice of chat: the list says it was heard.
+    c.r.chat()
+    expect(c.last().heard).toBe(true)
+    c.r.newest()
+    // Read from the newest: a new list; the page on of the old one is not used when it comes.
+    expect(s.asked[s.asked.length - 1]).toEqual({})
+    await s.answer(page(['y']), 0)
+    await s.answer(page(['z'], { older: 'o9', upto: 'u9' }))
+    expect(ids(c.last().held)).toEqual(['z'])
+    expect(c.last().held!.end).toBe(true)
+    expect(c.last().heard).toBe(false)
+  })
+
+  it('asked again before the newest has come, it reads it once', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { newer: 'n1', upto: 'n1' }))
+    c.r.newest()
+    c.r.newest()
+    expect(s.asked.filter(w => Object.keys(w).length === 0)).toHaveLength(1)
   })
 })
 

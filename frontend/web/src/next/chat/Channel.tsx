@@ -13,8 +13,10 @@ import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState,
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import { useLive, useLiveContext } from '../api/useLive'
+import { Button } from '@/ui/primitives/button'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
+import { unnamed } from '../app/route'
 import type { Agents } from './agents'
 import { Holder, type Meets } from './hold'
 import type { Held } from './list'
@@ -41,7 +43,7 @@ export interface ChannelOf {
  */
 export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelOf; at?: string; head?: ReactNode; agents: Agents; outbox: Outbox; opened: Opened }) {
   const live = useLiveContext()
-  const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number }>({})
+  const [shown, setShown] = useState<{ held?: Held; error?: unknown; made?: number; heard?: boolean }>({})
   const reads = useRef<Reads | null>(null)
   const reader = useRef<Reader | null>(null)
   const place: calls.Conversation = useMemo(
@@ -53,12 +55,12 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
     const r = new Reads(
       { read: way => calls.chat(place, way), byId: calls.beginnings, again: () => reader.current?.poke() },
       at,
-      (held, error, made) => alive && setShown({ held, error, made }),
+      (held, error, made, heard) => alive && setShown({ held, error, made, heard }),
     )
     reads.current = r
     // What a row shows changes with a message (chat), a delivery, an agent's state, or the
     // record a card shows (work: a task, a finding; inputs: a gate's answers, a request).
-    reader.current = live.open({ kinds: ['chat', 'deliveries', 'agents', 'work', 'inputs'], read: life => r.read(life) })
+    reader.current = live.open({ kinds: ['chat', 'deliveries', 'agents', 'work', 'inputs'], read: life => r.read(life), heard: n => n.kinds.includes('chat') && r.chat() })
     return () => {
       alive = false
       r.close()
@@ -66,7 +68,11 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
       reader.current = null
     }
   }, [live, place, at])
-  const { held: read, error, made } = shown
+  const { held: read, error, made, heard } = shown
+  // To the newest (the control, or a send from a list that does not reach it): with a message
+  // named, the address names none, and the conversation is shown anew from the newest; with none,
+  // the list is read anew from the newest.
+  const newest = () => (at !== undefined ? unnamed() : reads.current?.newest())
   // What counts as read (seen.ts): the user's unread messages here, read on each chat notice.
   const [markFailed, setMarkFailed] = useState<unknown>(undefined)
   const seen = useMemo(() => new Seen(place, setMarkFailed), [place])
@@ -81,6 +87,16 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
     if (unread.data) seen.setUnread(unread.data)
   }, [unread.data, seen])
   const pending = usePending(outbox)
+  // A message sent from a list that does not reach the newest: the list is read from the newest,
+  // where its row is drawn. Those pending before the list was shown do not move it.
+  const sent = useRef(new Set(pending.map(p => p.draft)))
+  useEffect(() => {
+    const fresh = pending.some(p => !sent.current.has(p.draft))
+    for (const p of pending) sent.current.add(p.draft)
+    if (fresh && read !== undefined && !read.end) newest()
+    // `newest` is the same act each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, read])
   useEffect(() => {
     if (read) outbox.written(read.items)
   }, [read, outbox])
@@ -114,7 +130,7 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
           }}
         />
       )}
-      <List key={made} held={held} at={at} reads={() => reads.current} />
+      <List key={made} held={held} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} />
       </OpenedContext.Provider>
       </SeenContext.Provider>
       </PendingContext.Provider>
@@ -137,7 +153,7 @@ class Rows extends Component<{ hold: RefObject<Holder | null>; children: ReactNo
 /** A row drawn again only when its message or whether it is the one jumped to changes: a page put drawn the page alone. */
 const Row = memo(MessageRow)
 
-function List({ held, at, reads }: { held: Held; at?: string; reads: () => Reads | null }) {
+function List({ held, at, reads, heard, toNewest }: { held: Held; at?: string; reads: () => Reads | null; heard: boolean; toNewest: () => void }) {
   const { t } = useChatText()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false })
@@ -236,6 +252,13 @@ function List({ held, at, reads }: { held: Held; at?: string; reads: () => Reads
           </Rows>
         </div>
       </div>
+      {/* Away from the newest: the way back to it, marked once a notice came (nothing knows how many). */}
+      {!held.end && (
+        <Button size="sm" variant="secondary" className="absolute right-4 bottom-3 shadow-sm" data-to-newest="" data-heard={heard ? '' : undefined} aria-label={heard ? t('toNewestHeard') : undefined} onClick={toNewest}>
+          {t('toNewest')}
+          {heard && <span className="size-1.5 rounded-full bg-primary" aria-hidden />}
+        </Button>
+      )}
     </div>
   )
 }

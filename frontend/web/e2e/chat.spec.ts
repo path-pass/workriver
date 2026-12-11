@@ -963,6 +963,64 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   await expect(list(page)).toHaveAttribute('data-last', (await drawn!.getAttribute('data-row'))!)
 })
 
+test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
+  const i1 = ended.items.find(i => i.no === 1)!
+  const all = await whole(d, `intent:${i1.id}`)
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // Up to the oldest: the newest pages are dropped on the way.
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
+  await settled(page)
+  await expect(list(page)).not.toHaveAttribute('data-end', '')
+  // To the newest: read anew from the newest, at its bottom.
+  await list(page).locator('[data-to-newest]').click()
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  await expect(page.locator(`[data-message="${all[all.length - 1]!.id}"]`)).toBeInViewport()
+  await expect(list(page).locator('[data-to-newest]')).toHaveCount(0)
+})
+
+test('a_list_away_from_the_newest_goes_back_to_it_and_a_message_sent_there_is_drawn_there', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  const first = (await whole(d, place))[0]!.id
+  await signedIn(page, d)
+  // A jump to the channel's oldest message: the list does not reach the newest.
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}#m-${first}`)
+  await expect(page.locator(`[data-message="${first}"]`)).toHaveAttribute('data-at', '')
+  await expect(list(page)).not.toHaveAttribute('data-end', '')
+  const to = list(page).locator('[data-to-newest]')
+  await expect(to).toBeVisible()
+  // A message comes: the control is marked (by any notice of messages: the service's own may
+  // have marked it already); the message is not drawn there.
+  const away = await say(d, place, 'Made-up message while the reader is away')
+  await expect(to).toHaveAttribute('data-heard', '')
+  await expect(page.locator(`[data-message="${away}"]`)).toHaveCount(0)
+  // To the newest: the list read anew from the newest, at its bottom, the message in view.
+  await to.click()
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  await expect(page.locator(`[data-message="${away}"]`)).toBeInViewport()
+  await expect(to).toHaveCount(0)
+  // Away again (a jump inside the page), and a message sent from the box: read from the newest,
+  // its row drawn at the bottom.
+  await page.evaluate(id => {
+    window.history.pushState(null, '', `${location.pathname}#m-${id}`)
+    window.dispatchEvent(new Event('workriver:address'))
+  }, first)
+  await expect(page.locator(`[data-message="${first}"]`)).toHaveAttribute('data-at', '')
+  await expect(list(page)).not.toHaveAttribute('data-end', '')
+  await page.locator('[data-box]').fill('Made-up message sent from a list away from the newest')
+  await page.locator('[data-box]').press('Enter')
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  await expect(list(page).locator('[data-message]', { hasText: 'Made-up message sent from a list away from the newest' })).toBeInViewport()
+})
+
 test('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)

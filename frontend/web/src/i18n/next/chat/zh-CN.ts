@@ -4,6 +4,8 @@ import type en from './en'
 const zhCN: OneForm<typeof en> = {
   list: '消息',
   empty: '还没有消息。',
+  toNewest: '回到最新',
+  toNewestHeard: '回到最新：有新消息',
   you: '你',
   workriver: 'workriver',
   chip: { notHere: '不在这里', earlier: '以前的尝试' },

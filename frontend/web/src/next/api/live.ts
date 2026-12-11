@@ -4,7 +4,7 @@
 //   at once**: notices while a read is in flight or within the interval make one read after
 //   both, however many came.
 // - A view reads again when a notice names a kind it reads (stream.ts): a notice says nothing of
-//   where (services.md 4.3, U21).
+//   where (services.md 4.3, U21). A view may also hear each such notice as it comes (`heard`).
 // - **A hidden tab reads nothing**; shown again, a view a notice was for while hidden
 //   reads once, and its read goes on to the end (pages.ts). The one exception (page.md
 //   14.3): a view whose `whileHidden` says so reads as if shown, "needs you" while the sound
@@ -39,6 +39,8 @@ export interface ViewSpec {
   read(life: Life): Promise<void>
   /** Read in a hidden tab too, while this says so (page.md 14.3's one exception). */
   whileHidden?: () => boolean
+  /** Each notice of its kinds, as it comes (not the stream's first event, which is none). */
+  heard?: (n: Notice) => void
 }
 
 export interface Visibility {
@@ -93,7 +95,9 @@ export class Reader {
 
   /** A notice: a read if it names a kind this view reads. */
   notice(n: Notice): void {
-    if (n.kinds.some(k => (this.spec.kinds as readonly string[]).includes(k))) this.poke()
+    if (!n.kinds.some(k => (this.spec.kinds as readonly string[]).includes(k))) return
+    this.spec.heard?.(n)
+    this.poke()
   }
 
   /** The tab is shown again: the read it owes, if any. */

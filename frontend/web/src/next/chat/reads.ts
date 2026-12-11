@@ -33,6 +33,7 @@
 // failure as much as a page. A failure ends its generation: a position no longer taken
 // (`position.invalid`) has the reader read from the newest again; any other shows its frame, and the next read starts again. A closed view's reads end the same way.
 // An ask made of a list drawn before the last page came (not the list held) reads nothing.
+// **To the newest** reads a list anew from the newest, as a refused position does.
 // **A page's answer is for the edge it was asked from**: it is used, or its refusal handled,
 // only while that edge's position is still the one it was asked with; once the list dropped
 // that edge's page the answer is dropped, a page as much as a refusal, and catching up ends
@@ -63,6 +64,8 @@ class Gen {
   on = false
   /** A notice came while the list did not reach the newest: read once it does. */
   heard = false
+  /** A notice of chat came while the list did not reach the newest: said on "to the newest". */
+  marked = false
   /** The ids of the rows the list draws (`drawn`). */
   drawn: readonly string[] = []
   constructor(readonly n: number) {}
@@ -76,8 +79,11 @@ export class Reads {
     private readonly deps: Deps,
     /** The message the list opens around, once. */
     private at: string | undefined,
-    /** What to show: the list (with which list it is: a list read anew is a new one), or a failure. */
-    private readonly shown: (held: Held | undefined, error?: unknown, made?: number) => void,
+    /**
+     * What to show: the list (with which list it is: a list read anew is a new one, and whether a
+     * notice was heard while it did not reach the newest), or a failure.
+     */
+    private readonly shown: (held: Held | undefined, error?: unknown, made?: number, heard?: boolean) => void,
   ) {}
 
   /** The reader's read: the first page, or catching up. */
@@ -174,6 +180,18 @@ export class Reads {
     g.on = false
   }
 
+  /**
+   * To the newest: the list is read anew from the newest (a new list; nothing of the old one's on
+   * its way is used). What is shown stays until it comes; asked again before then, nothing more.
+   */
+  newest(): void {
+    const g = this.gen
+    if (g === null || g.held === undefined) return
+    this.gen = new Gen(g.n + 1)
+    this.at = undefined
+    this.deps.again()
+  }
+
   /** The view closed: nothing on its way is used, and nothing more is read. */
   close(): void {
     this.gen = null
@@ -201,7 +219,18 @@ export class Reads {
 
   private set(g: Gen, h: Held) {
     g.held = h
-    this.shown(h, undefined, g.n)
+    this.shown(h, undefined, g.n, g.marked)
+  }
+
+  /**
+   * A notice of chat (somewhere: a notice says nothing of where): said while the list does not
+   * reach the newest, for "to the newest". It reads nothing; the reader's read does.
+   */
+  chat(): void {
+    const g = this.gen
+    if (g === null || g.held === undefined || g.held.end || g.marked) return
+    g.marked = true
+    this.shown(g.held, undefined, g.n, true)
   }
 
   /**

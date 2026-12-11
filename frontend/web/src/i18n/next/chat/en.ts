@@ -2,6 +2,8 @@
 const en = {
   list: 'Messages',
   empty: 'No messages yet.',
+  toNewest: 'To the newest',
+  toNewestHeard: 'To the newest: new messages came',
   you: 'You',
   workriver: 'workriver',
   chip: { notHere: 'not here', earlier: 'earlier attempt' },

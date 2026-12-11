@@ -966,9 +966,15 @@ conversation stays the one that was open.
   "show all" (perf.md 3.4).
 - **System messages** are cards (section 8). A notice of a record whose one place is
   elsewhere is one line with a link: "feat/offline-core asks to merge a91e3b4 → merges".
-- **New messages** arrive at the bottom; at the bottom the list follows; otherwise "N new"
-  jumps down. A page read on below a list that does not reach the newest is not new
-  messages: the list does not follow it (following would draw its last rows and read on
+- **New messages** arrive at the bottom; at the bottom the list follows. **While the list
+  does not reach the newest** (after a jump, or once the reader went up so far that its newest
+  pages were dropped), a control "to the newest" stands at its bottom: it reads the list anew
+  from the newest and opens it at its bottom (after a jump, the address then names no
+  message, so back returns to it). It is marked once a notice of messages came
+  (a notice says nothing of where: it may be another conversation's); it carries no count,
+  since nothing there knows how many. A message sent from
+  such a list does the same, and its row is then drawn at the bottom. A page read on below a
+  list that does not reach the newest is not new messages: the list does not follow it (following would draw its last rows and read on
   again, down to the newest, without the reader). The list holds the place it was put, its
   bottom or the message jumped to, at each of the moments above; no time ends it. A list
   opened at the newest holds its bottom, so a row that comes while it puts itself there
