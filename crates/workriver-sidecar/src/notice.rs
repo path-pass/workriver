@@ -72,6 +72,7 @@ struct Nothing {}
 struct RequestBody {
     kind: String,
     summary: String,
+    cwd: Option<String>,
     why: Option<String>,
     why_kind: Option<String>,
     source: Option<String>,
@@ -126,5 +127,5 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
 /// A `request` row as `pending_added` carries it (3.3).
 pub fn pending_of(row: &Row) -> Option<Pending> {
     let b: RequestBody = body(row)?;
-    Some(Pending { request: row.seq, turn: row.turn, kind: b.kind, summary: b.summary, why: b.why, why_kind: b.why_kind, source: b.source, options: b.options, form: b.form.filter(|f| !f.is_null()) })
+    Some(Pending { request: row.seq, turn: row.turn, kind: b.kind, summary: b.summary, cwd: b.cwd, why: b.why, why_kind: b.why_kind, source: b.source, options: b.options, form: b.form.filter(|f| !f.is_null()) })
 }

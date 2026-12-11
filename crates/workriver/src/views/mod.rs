@@ -17,14 +17,14 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use workriver_chat::{Author, Message};
+use workriver_chat::{Author, Channel, Message};
 
 use crate::access::{Action, Caller, Error, Target, Why, authorize};
 use crate::agents::looks::Looks;
 use crate::agents::{self, Agent, CloseOutcome, Harness};
 use crate::delivery::{self, Delivery};
 use crate::files::{self, Attachment};
-use crate::ids::{AgentId, ApprovalId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
+use crate::ids::{AgentId, ApprovalId, FindingId, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId, TodoId};
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
@@ -178,23 +178,73 @@ pub fn agents(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Looks
 
 /// `approvals/{id}`: R10, the request with its answers and their deliveries' states. Its
 /// whole request (R11) is its own route.
-pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ApprovalId) -> Result<ApprovalView, Error> {
-    inputs::show_approval(b, view, c, id)
+pub fn approval(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &ApprovalId) -> Result<ApprovalParts, Error> {
+    let request = inputs::show_approval(b, view, c, id)?;
+    approval_parts(b, view, c, request)
 }
 
-/// `approvals/{id}/request`: R11 (the user), the request whole, as its agent's file holds it.
-/// `data`, `me`: where this machine keeps its agents' files, and which machine it is.
-pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Path, me: &MachineId, id: &ApprovalId) -> Result<(ApprovalId, workriver_sidecar::file::Row), Error> {
-    let (approval, agent) = b.read(|view| {
+/// A request as R10 gives it, and what each of its answers says (section 9) when the caller
+/// may read that (R24, the user's): `said` is in the order of `request.answers`.
+pub struct ApprovalParts {
+    pub request: ApprovalView,
+    pub said: Option<Vec<said::Said>>,
+}
+
+/// R24's part of a request the caller was given by R10: each answer's delivery in section 9's
+/// words, by the one function a message's has (an answer has no place in its agent's line and
+/// is never taken back); `None` for anyone but the user.
+pub fn approval_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, request: ApprovalView) -> Result<ApprovalParts, Error> {
+    match authorize(&c.principal(view)?, Action::ReadReceipt, &Target::none()) {
+        Ok(_) => {}
+        Err(Error::NotAllowed(_)) => return Ok(ApprovalParts { request, said: None }),
+        Err(e) => return Err(e),
+    }
+    let things: Vec<ThingId> = request.answers.iter().map(|(a, _)| a.id.clone()).collect();
+    let rows: BTreeMap<ThingId, delivery::Timed> = delivery::of_things(b, view, &things)?.into_iter().map(|t| (t.row.thing.clone(), t)).collect();
+    let id = &request.approval.id;
+    let agent = agents::agent(b, view, &request.approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
+    let said = things
+        .iter()
+        .map(|t| {
+            let row = rows.get(t).ok_or_else(|| Fault::new(FaultKind::Broken, format!("answer {t} of approval {id} has no delivery")))?;
+            said::said(row, None, &agent, false, false)
+        })
+        .collect::<Result<Vec<_>, Fault>>()?;
+    Ok(ApprovalParts { request, said: Some(said) })
+}
+
+/// `approvals/{id}/request`: R11 (the user), the request whole, as its agent's file holds it;
+/// for a file request (sidecar.md 5.5), the change it asks for, its item's `tool` row, by R13
+/// (page.md 8.3). `item`: absent for another kind or a caller R13 refuses; `Some(None)` when
+/// the file holds no row of the item yet. `data`, `me`: where this machine keeps its agents'
+/// files, and which machine it is.
+pub struct RequestParts {
+    pub approval: ApprovalId,
+    pub request: workriver_sidecar::file::Row,
+    pub item: Option<Option<workriver_sidecar::file::Row>>,
+}
+
+pub fn approval_request(b: &Sqlite, c: &Caller<'_, Sqlite>, data: &std::path::Path, me: &MachineId, id: &ApprovalId) -> Result<RequestParts, Error> {
+    let (approval, agent, output) = b.read(|view| {
         let approval = inputs::show_approval(b, view, c, id)?.approval;
         authorize(&c.principal(view)?, Action::ReadApprovalRequest, &Target::none())?;
         let agent = agents::agent(b, view, &approval.agent)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("the agent of approval {id} is not here")))?;
-        Ok::<_, Error>((approval, agent))
+        let output = match agents::output::readable(b, view, c, me, &agent.id) {
+            Ok(()) => true,
+            Err(Error::NotAllowed(_)) => false,
+            Err(e) => return Err(e),
+        };
+        Ok::<_, Error>((approval, agent, output))
     })?;
     agents::output::here(&agent, me)?;
-    let row = agents::output::request(data, &agent.id, approval.generation, approval.request)?
+    let request = agents::output::request(data, &agent.id, approval.generation, approval.request)?
         .ok_or_else(|| Error::Missing(Why::new("inputs.request_not_here", format!("the request of approval {id} is not in its agent's output file")).with("approval", id)))?;
-    Ok((approval.id, row))
+    let item = match request.body["item"].as_str() {
+        _ if approval.kind != "file" || !output => None,
+        Some(item) => Some(agents::output::item(data, &agent.id, approval.generation, item)?),
+        None => Some(None),
+    };
+    Ok(RequestParts { approval: approval.id, request, item })
 }
 
 /// `machines`: R3, each machine with its harness rows (R3 too). The output files' sizes (R13)
@@ -227,9 +277,23 @@ pub struct MessageParts {
     /// part of what the message holds (rule 1's table, `chat`).
     pub attachments: Vec<Attachment>,
     pub task: Option<TaskParts>,
+    /// A finding's card: the finding by R7 (its task's row).
+    pub finding: Option<work::Finding>,
     pub todo: Option<Todo>,
-    pub approval: Option<ApprovalView>,
+    pub approval: Option<ApprovalParts>,
     pub delivery: Option<said::Said>,
+    /// The notice of what the user sent and did not get through (`delivery_failed`), R24's
+    /// part: how it ended, and what it was.
+    pub failed: Option<Failed>,
+}
+
+/// What a notice of a delivery that did not get through shows (page.md 8.1): the thing's
+/// delivery in section 9's words (its kind, its agent, the word, the reason), and for an answer
+/// the card of the request it answered, where the page leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub said: said::Said,
+    pub card: Option<MessageId>,
 }
 
 /// A task by R7 (R8), and a gate's answers with their receipts as R24's part: the user's
@@ -254,8 +318,24 @@ pub struct Messages {
 }
 
 pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, c: &Caller<'_, Sqlite>, messages: Vec<Message>) -> Result<Messages, Error> {
-    let names = names::of_texts(b, view, c, messages.iter().map(|m| m.text.as_str()))?;
+    // The ids in the texts, and each agent that wrote one and each intent whose conversation
+    // holds one: a list over several places ("needs you") has no conversation to name them by.
+    let also: Vec<String> = messages
+        .iter()
+        .flat_map(|m| {
+            let author = match &m.author {
+                Author::Agent(a) => Some(a.to_string()),
+                _ => None,
+            };
+            let intent = match &m.place.channel {
+                Channel::Intent(i) => Some(i.to_string()),
+                Channel::Project(_) => None,
+            };
+            author.into_iter().chain(intent)
+        })
+        .collect();
     let said = deliveries(b, view, c, &messages)?;
+    let failed = failures(b, view, c, &messages)?;
     let files = files::of_messages(b, view, &messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>())?;
     let items = messages
         .into_iter()
@@ -264,8 +344,12 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             // store, as one that names no record is (`card`).
             let of = |kind: &str| message.record.as_ref().filter(|r| r.kind == kind);
             let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
-            let task = match of("task") {
+            let task = match message.record.as_ref().filter(|r| work::TaskPost::of(&r.kind).is_some()) {
                 Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                None => None,
+            };
+            let finding = match of("finding") {
+                Some(r) => card(&message.id, work::show_finding(b, view, c, &FindingId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
             let todo = match of("todo") {
@@ -273,17 +357,62 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
                 None => None,
             };
             let approval = match of("approval") {
-                Some(r) => card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
+                Some(r) => match card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))? {
+                    Some(request) => Some(approval_parts(b, view, c, request)?),
+                    None => None,
+                },
                 None => None,
             };
             // A message named twice is answered twice, each whole.
             let delivery = said.get(message.id.as_str()).cloned();
+            let failed = failed.get(message.id.as_str()).cloned();
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
-            Ok(MessageParts { message, attachments, task, todo, approval, delivery })
+            Ok(MessageParts { message, attachments, task, finding, todo, approval, delivery, failed })
         })
-        .collect::<Result<_, Error>>()?;
+        .collect::<Result<Vec<_>, Error>>()?;
+    // And the texts a card draws from its record by the Markdown renderer: a gate's text (its
+    // message says only that it waits; a finding's message is the finding's text).
+    let gate = |p: &MessageParts| p.message.record.as_ref().is_some_and(|r| matches!(work::TaskPost::of(&r.kind), Some(work::TaskPost::Gate)));
+    let drawn = items.iter().filter(|p| gate(p)).filter_map(|p| p.task.as_ref().map(|t| t.detail.task.text.as_str()));
+    let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(drawn).chain(also.iter().map(String::as_str)))?;
     Ok(Messages { items, names })
+}
+
+/// R24, the user's alone: for each of these messages that is a notice of a delivery that did
+/// not get through (`delivery_failed`, whose record names the thing), what that delivery says
+/// and what it was, by message id; nothing for anyone else. One read of the rows.
+fn failures(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Message]) -> Result<BTreeMap<String, Failed>, Error> {
+    let notices: Vec<(&Message, ThingId)> = messages
+        .iter()
+        .filter_map(|m| m.record.as_ref().filter(|r| r.kind == "delivery_failed").map(|r| (m, r)))
+        .map(|(m, r)| ThingId::parse(&r.id).map(|t| (m, t)).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {:?}", m.id, r.id))))
+        .collect::<Result<_, Fault>>()?;
+    if notices.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    match authorize(&c.principal(view)?, Action::ReadReceipt, &Target::none()) {
+        Ok(_) => {}
+        Err(Error::NotAllowed(_)) => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e),
+    }
+    let things: Vec<ThingId> = notices.iter().map(|(_, t)| t.clone()).collect();
+    let rows: BTreeMap<ThingId, delivery::Timed> = delivery::of_things(b, view, &things)?.into_iter().map(|t| (t.row.thing.clone(), t)).collect();
+    let mut ids: Vec<AgentId> = rows.values().map(|t| t.row.agent.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let agents: BTreeMap<AgentId, Agent> = agents::agents_in(b, view, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
+    let mut out = BTreeMap::new();
+    for (m, thing) in notices {
+        let t = rows.get(&thing).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {} is the notice of {thing}, which has no delivery", m.id)))?;
+        let agent = agents.get(&t.row.agent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("agent {} of the delivery of {thing} is not here", t.row.agent)))?;
+        let card = match t.row.kind {
+            delivery::Kind::Answer => Some(inputs::card_of(b, view, &thing)?),
+            delivery::Kind::Message | delivery::Kind::Stop | delivery::Kind::Close => None,
+        };
+        out.insert(m.id.to_string(), Failed { said: said::said(t, None, agent, false, false)?, card });
+    }
+    Ok(out)
 }
 
 /// R24, the user's alone: what each of these messages that has a delivery says (page.md

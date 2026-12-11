@@ -1,17 +1,32 @@
 // What another wrote, as the page draws it (page.md 5.3, security.md "Shown as text"): a
 // control character (an escape of a terminal, any C0 but tab and newline, and DEL) as its
-// visible symbol, and a direction-format character as its code point (`⟨U+202E⟩`), so nothing
-// of it acts or reorders what is read. The output's plain text and the one Markdown renderer
+// visible symbol, and an invisible or reordering character (a direction control, a zero-width
+// joiner or space, a byte order mark: Unicode's Default_Ignorable_Code_Point, security.md "Shown
+// as text") as its code point (`⟨U+202E⟩`), so nothing of it acts, reorders what is read, or
+// makes two different texts look the same. The output's plain text and the one Markdown renderer
 // (Markdown.tsx, on the text its parse decoded) draw through it.
 
 /**
+ * What is shown, but a well-formed emoji sequence first, matched whole (the group) so the
+ * ignorables that build it stay as written: the three recognised subdivision flags (England,
+ * Scotland, Wales: a black flag with the tags gbeng, gbsct, gbwls; any other tag string is
+ * shown); pictographs (Unicode's Extended_Pictographic), each with an optional presentation
+ * selector or skin tone, joined by U+200D; a keycap. The `v` flag's RGI_Emoji would name them
+ * exactly but is past the build's target (ES2023), and no Unicode data table is taken for a
+ * display rule: a joiner between two pictographs with no composed form stays as written.
+ */
+// eslint-disable-next-line no-control-regex
+const SHOWN = /(\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|[0-9#*]\uFE0F?\u20E3)|[\u0000-\u0008\u000b-\u001f\u007f\p{Default_Ignorable_Code_Point}]/gu
+
+/**
  * `s` with each control character but tab and newline as its symbol (U+2400 to U+241F, U+2421),
- * and each direction-format character (Unicode's Bidi_Control) as its code point.
+ * and each invisible or reordering character (Unicode's Default_Ignorable_Code_Point, which
+ * holds every Bidi_Control) as its code point, but inside a well-formed emoji sequence.
  */
 export function visible(s: string): string {
-  // eslint-disable-next-line no-control-regex
-  return s.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, c => {
-    const n = c.charCodeAt(0)
+  return s.replace(SHOWN, (c: string, emoji: string | undefined) => {
+    if (emoji !== undefined) return c
+    const n = c.codePointAt(0)!
     if (n === 0x7f) return '␡'
     if (n < 0x20) return String.fromCharCode(0x2400 + n)
     return `⟨U+${n.toString(16).toUpperCase().padStart(4, '0')}⟩`

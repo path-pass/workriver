@@ -8,7 +8,7 @@ export type Right = 'conversation' | 'needs'
 
 /** What an address names. */
 export type Address =
-  | { kind: 'home' }
+  | { kind: 'home'; right?: Right }
   | { kind: 'sign-in' }
   | { kind: 'project'; project: string; view?: ProjectView; thread?: string; message?: string; right?: Right }
   | {
@@ -40,7 +40,8 @@ export function parse(pathname: string, search = '', hash = ''): Address {
   const right: Right | undefined = q.get('right') === 'needs' ? 'needs' : undefined
   const message = hash.startsWith('#m-') ? part(hash.slice(3)) : undefined
   const seg = pathname.split('/').filter(Boolean)
-  if (seg.length === 0) return { kind: 'home' }
+  // "Needs you" is over every project: it is reached with nothing picked too.
+  if (seg.length === 0) return clean({ kind: 'home', right })
   if (seg.length === 1 && seg[0] === 'sign-in') return { kind: 'sign-in' }
   if (seg[0] === 'machines' && seg.length <= 2) {
     const machine = seg[1] === undefined ? undefined : part(seg[1])
@@ -70,7 +71,8 @@ export function format(a: Address): string {
   let path: string
   switch (a.kind) {
     case 'home':
-      return '/'
+      path = '/'
+      break
     case 'sign-in':
       return '/sign-in'
     case 'unknown':

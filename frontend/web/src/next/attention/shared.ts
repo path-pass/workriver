@@ -1,0 +1,64 @@
+// What waits for the user (page.md 7.2), read once for the page (`SharedNeeds`, App.tsx) and
+// taken by the "needs you" view, its sound and its notification (lesson: a shared read is read
+// once). `GET /api/needs` gives the gates, the requests and the sign-ins whole and the unread
+// messages' first page; the read goes on through `GET /api/unread?after=` to the end (21.2
+// rule 4), one request at a time. It names every kind of what it draws (14.3): gates (`work`),
+// requests and their answers (`inputs`, `deliveries`), unread messages (`chat`), sign-ins
+// (`agents`). It is the one view that reads in a hidden tab, and only while the sound or the
+// notification is on (14.3's exception): otherwise neither could tell of a row while the user
+// looks elsewhere.
+import { createContext, useContext } from 'react'
+import { notifyWanted } from '@/attention/notice'
+import { soundWanted } from '@/attention/sound'
+import * as calls from '../api/calls'
+import { going } from '../api/live'
+import type { Message, Needs } from '../api/types'
+import { useLive, type LiveRead } from '../api/useLive'
+import type { Address } from '../app/address'
+import { go } from '../app/route'
+
+export const NEEDS_KINDS = ['work', 'inputs', 'deliveries', 'chat', 'agents'] as const
+
+/** The answer, with every unread message (the pages joined) and the names of all of them. */
+export type AllNeeds = Omit<Needs, 'messages'> & { messages: Needs['messages']['items']; names: NonNullable<Needs['messages']['names']> }
+
+export const SharedNeeds = createContext<LiveRead<AllNeeds> | null>(null)
+
+/** The page's one read of what waits (App.tsx). */
+export function useNeedsRead(): LiveRead<AllNeeds> {
+  return useLive(
+    'needs',
+    NEEDS_KINDS,
+    async life => {
+      const first = await calls.needs()
+      const messages = [...first.messages.items]
+      const names = { ...first.messages.names }
+      for (let after = first.messages.next; after !== undefined; ) {
+        going(life)
+        const page = await calls.unreadAll(after)
+        messages.push(...page.items)
+        Object.assign(names, page.names)
+        after = page.next
+      }
+      return { gates: first.gates, approvals: first.approvals, sign_in: first.sign_in, messages, names }
+    },
+    () => soundWanted() || notifyWanted(),
+  )
+}
+
+/** The page's read: the page is put together in app/, which provides it. */
+export function useNeeds(): LiveRead<AllNeeds> {
+  const shared = useContext(SharedNeeds)
+  if (shared === null) throw new Error('no SharedNeeds: the page is put together in app/')
+  return shared
+}
+
+/** A message where it is: its conversation, its thread, at it. */
+export function goTo(m: Message) {
+  const c = m.place.channel
+  const at: Address =
+    c.kind === 'intent'
+      ? { kind: 'intent', project: m.project, intent: c.id, thread: m.place.root ?? undefined, message: m.id }
+      : { kind: 'project', project: m.project, thread: m.place.root ?? undefined, message: m.id }
+  go(at)
+}

@@ -123,6 +123,27 @@ describe('the views and the stream (page.md 14.3, 21.2 rule 4)', () => {
     expect(asked).toHaveLength(3)
   })
 
+  it('a view that reads while hidden (needs you, the sound or the notification on) reads in a hidden tab only while it says so', async () => {
+    const live = new Live({ hidden: () => true }, () => 0)
+    let on = true
+    let reads = 0
+    let other = 0
+    live.open({ kinds: ['work'], whileHidden: () => on, read: async () => void (reads += 1) })
+    live.open({ kinds: ['work'], read: async () => void (other += 1) })
+    await tick()
+    expect([reads, other]).toEqual([1, 0])
+    await pass()
+    live.notice(task)
+    await tick()
+    expect([reads, other]).toEqual([2, 0])
+    // Both switches turned off: hidden as any view, and the read owed till shown.
+    on = false
+    await pass()
+    live.notice(task)
+    await tick()
+    expect(reads).toBe(2)
+  })
+
   it('every first event reads every open view again, and a notice of another kind reads nothing', async () => {
     const live = new Live({ hidden: () => false }, () => 0)
     let here = 0

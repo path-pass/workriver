@@ -1,8 +1,9 @@
-// Settings (page.md 4, the footer): theme, language, sound, each applied at once and kept in
+// Settings (page.md 4, the footer): theme, language, sound, desktop notification, each applied at once and kept in
 // this browser; and sign out (page.md 21.2 rule 2: sign out before dropping a forward on a
 // computer others use): the session ends at the daemon, then here, then the sign-in page.
 import { useState } from 'react'
 import { LANGS, type Lang } from '@/i18n'
+import { notifyWanted, wantNotify } from '@/attention/notice'
 import { soundWanted, wantSound } from '@/attention/sound'
 import { readTheme, setTheme, THEMES, type Theme } from '@/theme'
 import { Button } from '@/ui/primitives/button'
@@ -18,6 +19,9 @@ export function Settings({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const { t, lang, setLang } = useProjectsText()
   const [theme, pickTheme] = useState<Theme>(readTheme)
   const [sound, setSound] = useState(soundWanted)
+  // Off until the user turns it on; the browser's permission is asked only then.
+  const [notifying, setNotifying] = useState(notifyWanted)
+  const [denied, setDenied] = useState(false)
   const leaving = useAct()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -46,6 +50,19 @@ export function Settings({ open, onOpenChange }: { open: boolean; onOpenChange: 
               }}
             />
           </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>{t('prefs.notify')}</span>
+            <Switch
+              checked={notifying}
+              onCheckedChange={on => {
+                void wantNotify(on).then(ok => {
+                  setNotifying(ok)
+                  setDenied(on && !ok)
+                })
+              }}
+            />
+          </label>
+          {denied && <p className="text-xs text-ink-2">{t('prefs.notifyDenied')}</p>}
           <section className="flex flex-col gap-2 border-t border-line pt-3" aria-label={t('prefs.session')}>
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-ink-2">{t('prefs.signOutLead')}</p>

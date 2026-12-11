@@ -225,7 +225,7 @@ impl Core {
         }
         let options: Vec<Value> = asked.options.iter().map(|o| json!({"id": o.id, "label": o.label, "payload": o.payload})).collect();
         let mut body = json!({
-            "kind": asked.kind, "item": asked.item, "summary": asked.summary, "why": asked.why,
+            "kind": asked.kind, "item": asked.item, "summary": asked.summary, "cwd": asked.cwd, "why": asked.why,
             "why_kind": asked.why_kind, "source": asked.source,
             "options": if asked.form.is_some() { Value::Null } else { Value::Array(options) },
             "form": asked.form, "native": asked.native,

@@ -19,9 +19,9 @@ interface Item {
 }
 
 async function items(life: Life): Promise<Item[]> {
-  const projects: Project[] = await calls.projects()
+  const projects: Project[] = (await calls.projects()).items
   going(life)
-  const intents: Intent[][] = await Promise.all(projects.map(p => calls.sidebar(p.id)))
+  const intents: Intent[][] = await Promise.all(projects.map(async p => (await calls.sidebar(p.id)).items))
   // absent-part: tasks by name in go to, `i14#5` (GET /api/names, R4/R7; A3b)
   return [
     ...projects.map(p => ({ key: p.id, name: '', title: p.title, go: () => go({ kind: 'project', project: p.id }) })),

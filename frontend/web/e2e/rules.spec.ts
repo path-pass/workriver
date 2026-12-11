@@ -281,7 +281,8 @@ test('opening the machines keeps the conversation picked', async ({ page, d }) =
   await enter(page, d, 'harbor')
   await pick(page, 'i13')
   await expect(page.locator('[data-conversation-title]')).toContainText('Speed up the cache')
-  await page.getByRole('button', { name: 'Machines', exact: true }).click()
+  // Its name carries the machines whose sign-in expired, when there are any (page.md 4).
+  await page.getByRole('button', { name: /^Machines( · \d+ sign-ins? expired)?$/ }).click()
   await expect(page.getByRole('main')).toContainText('Machines')
   await expect(page.locator('[data-conversation-title]')).toContainText('Speed up the cache')
 })

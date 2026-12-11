@@ -183,7 +183,7 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
                 let mut counts = None;
                 let n = steps(v, || counts = Some(workriver::views::needs::counts(w.n.b, v, w.n.chat, &w.user, &open).map(|k| (k.of_project(&w.project), k.of_intent(&c.t.intent)))));
                 let needs = workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)?;
-                let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.approval.id.to_string()).collect();
+                let listed: Vec<String> = needs.approvals.iter().map(|p| p.request.id.to_string()).collect();
                 assert!(needs.next.is_none(), "the fixture's unread list fits on one page");
                 let messages = &needs.messages.items;
                 let project = needs.gates.iter().filter(|g| g.project == w.project).count()
@@ -209,8 +209,82 @@ fn the_requests_that_need_the_user_cost_the_same_whatever_the_agents_history() {
     assert_eq!(measure().2.len(), 1, "only the manager's request still counts");
 }
 
+/// The SQL statements `f` runs on the view's connection (each begun, its triggers' too).
+fn statements(v: &workriver::store::View<'_>, f: impl FnOnce()) -> u64 {
+    use workriver::store::rusqlite::ffi;
+    unsafe extern "C" fn each(_: std::ffi::c_uint, n: *mut std::ffi::c_void, _: *mut std::ffi::c_void, _: *mut std::ffi::c_void) -> std::ffi::c_int {
+        unsafe { *(n as *mut u64) += 1 };
+        0
+    }
+    let mut n: u64 = 0;
+    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), ffi::SQLITE_TRACE_STMT as std::ffi::c_uint, Some(each), (&mut n as *mut u64).cast()) };
+    f();
+    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), 0, None, std::ptr::null_mut()) };
+    n
+}
+
+/// "Needs you" reads its rows together, by their distinct ids, and no answer it does not draw
+/// (page.md 7.2; the code review of P6): in one intent, it runs as many statements for three
+/// gates, each on its line, and three workers, each doing a task, whose requests wait with an
+/// answer written, as for one. The reviewer's case: a read of a request's answers and their deliveries per
+/// request, of the task doing per agent, of the line per gate. The user has read the cards
+/// (each an unread message to the user, drawn by the messages' own builder, not these rows),
+/// and the unread list's own walk over the places, one per thread, is measured alone and
+/// left out.
+#[test]
+fn needs_you_reads_its_rows_together_however_many() {
+    let w = World::new();
+    let t = w.team("first");
+    let add = || {
+        let (x, xc) = w.worker(&t, &model("codex", None));
+        let doing = w.task(&t, Kind::Implement, None);
+        w.work().assign(&t.tl, &doing, &x.id).unwrap();
+        w.work().start_task(&xc, &doing).unwrap();
+        let line = w.line(&t, None);
+        let gate = w.task(&t, Kind::Gate, Some(&line));
+        assert!(w.work().make_gate_wait(&gate).unwrap());
+        let id = w.n.ask_offer(&x.id, x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
+        answer(&w, &w.user, &id, Answer::Option("accept".into())).unwrap();
+        let unread = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().messages.items;
+        for m in unread {
+            w.n.b
+                .write(|u| {
+                    let scope = workriver::access::chat::scope(&w.user.principal(workriver::store::Sqlite::view(u))?)?;
+                    w.n.chat.mark_read(u, &scope, m.message.place.clone(), m.message.pos).map_err(|e| Error::Fault(workriver_unit::Fault::new(workriver_unit::FaultKind::Refused, e.to_string())))
+                })
+                .unwrap();
+        }
+    };
+    let measure = || {
+        w.n.b
+            .read(|v| {
+                let mut got = None;
+                let all = statements(v, || got = Some(workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)));
+                let needs = got.unwrap()?;
+                let scope = workriver::access::chat::scope(&w.user.principal(v)?)?;
+                let open = workriver::views::needs::open(w.n.b, v, &w.user)?;
+                let walk = statements(v, || {
+                    w.n.chat.unread_messages(v, &scope, workriver_chat::Within::Projects(open), None, 50).unwrap();
+                });
+                let n = all - walk;
+                assert!(needs.messages.items.is_empty(), "the cards are read");
+                let rows = (needs.gates.len(), needs.approvals.len(), needs.approvals.iter().filter(|a| a.task.is_some()).count(), needs.gates.iter().filter(|g| g.line.is_some()).count());
+                Ok::<_, Error>((n, rows))
+            })
+            .unwrap()
+    };
+    add();
+    let one = measure();
+    assert_eq!(one.1, (1, 1, 1, 1), "one of each, the request with its agent's task, the gate with its line");
+    add();
+    add();
+    let three = measure();
+    assert_eq!(three.1, (3, 3, 3, 3));
+    assert_eq!(three.0, one.0, "as many statements for three rows of each kind as for one");
+}
+
 /// A question's recorded form (sidecar.md 5.5): one question with choices only, one where
-/// another answer may be typed.
+/// another answer may be typed; each takes one choice (no `multi`, as Codex records it).
 fn question() -> Value {
     json!({"questions": [
         {"id": "q1", "text": "which one?", "options": [{"label": "A"}, {"label": "B"}], "other": false},
@@ -233,6 +307,9 @@ fn an_answer_that_is_not_offered_or_does_not_fit_the_form_writes_nothing() {
         json!({"q1": "A", "q2": ["x"]}),
         json!({"q1": [], "q2": ["x"]}),
         json!({"q1": ["A", 1], "q2": ["x"]}),
+        // A question of one choice is answered by exactly one (W27).
+        json!({"q1": ["A", "B"], "q2": ["x"]}),
+        json!({"q1": ["A"], "q2": ["x", "y"]}),
         json!(["A"]),
     ] {
         match answer(w, &w.user, &form, Answer::Form(wrong.clone())) {
@@ -243,11 +320,17 @@ fn an_answer_that_is_not_offered_or_does_not_fit_the_form_writes_nothing() {
     invalid(answer(w, &w.user, &form, Answer::Option("A".into())), "inputs.answer_does_not_fit");
     assert_eq!(written(w), (0, 0), "no row and no delivery for any of them");
     // Each question answered, one by a choice, the other by a text typed.
-    let fits = json!({"q1": ["A", "B"], "q2": ["typed here"]});
+    let fits = json!({"q1": ["A"], "q2": ["typed here"]});
     let thing = answer(w, &w.user, &form, Answer::Form(fits.clone())).unwrap();
     assert_eq!(written(w), (1, 1));
     let got = read(w, &w.user, &form).unwrap();
     assert_eq!((&got.answers[0].0.id, &got.answers[0].0.answer), (&thing, &Answer::Form(fits)));
+    // A question of several choices (`multi`) takes more than one.
+    let several = w.n.ask_offer(&c.x.id, c.x.generation, 3, Offer::Form(json!({"questions": [
+        {"id": "q1", "text": "which ones?", "options": [{"label": "A"}, {"label": "B"}], "other": false, "multi": true},
+    ]})));
+    answer(w, &w.user, &several, Answer::Form(json!({"q1": ["A", "B"]}))).unwrap();
+    assert_eq!(written(w), (2, 2));
 }
 
 #[test]
@@ -286,7 +369,7 @@ fn a_card_shows_its_request_to_whom_r10_allows_and_to_another_worker_its_kind_an
     };
     for (who, caller) in [("the user", &w.user), ("the worker that raised it", &c.xc), ("the teamlead", &c.t.tl)] {
         let got = parts(caller);
-        assert_eq!(got.approval.map(|a| a.approval.id), Some(id.clone()), "{who}");
+        assert_eq!(got.approval.map(|a| a.request.approval.id), Some(id.clone()), "{who}");
     }
     let other = parts(&c.yc);
     assert_eq!(other.message.record.as_ref().map(|r| (r.kind.as_str(), r.id.as_str())), Some(("approval", id.as_str())), "the card's kind and id");
@@ -313,8 +396,8 @@ fn gate_written(w: &World, gate: &TaskId) -> (i64, i64, i64) {
     let n = |sql: &str| raw.query_row(sql, [gate.as_str()], |r| r.get::<_, i64>(0)).unwrap();
     (
         n("SELECT count(*) FROM gate_answer WHERE task_id = ?1"),
-        n("SELECT count(*) FROM message WHERE record_kind = 'task' AND record_id = ?1 AND thread_root IS NOT NULL AND text LIKE 'The user answered%'"),
-        n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_kind = 'task' AND m.record_id = ?1 AND m.text LIKE 'The user answered%'"),
+        n("SELECT count(*) FROM message WHERE record_kind = 'gate_answered' AND record_id = ?1 AND thread_root IS NOT NULL AND text LIKE 'The user answered%'"),
+        n("SELECT count(*) FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_kind = 'gate_answered' AND m.record_id = ?1 AND m.text LIKE 'The user answered%'"),
     )
 }
 
@@ -439,7 +522,7 @@ fn r24_a_gate_s_answers_are_shown_to_the_user_alone() {
         let p = parts(by);
         assert_eq!((p.detail.task.id.clone(), p.answers), (gate.clone(), None), "{who}: the task, without its answers");
     }
-    let card: String = w.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 AND text = 'A gate waits for you.'", [gate.as_str()], |r| r.get(0)).unwrap();
+    let card: String = w.n.raw().query_row("SELECT id FROM message WHERE record_kind = 'gate' AND record_id = ?1 AND text = 'A gate waits for you.'", [gate.as_str()], |r| r.get(0)).unwrap();
     let card = workriver::ids::MessageId::parse(&card).unwrap();
     let on_card = |by: &Calling| {
         w.n.b

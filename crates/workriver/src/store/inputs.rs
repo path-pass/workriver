@@ -19,7 +19,7 @@ const APPROVAL: Table = Table {
     name: "approval",
     columns: &[
         "id", "created_at", "updated_at", "agent_id", "generation", "request", "turn", "source", "kind", "summary", "why", "why_kind", "shape", "offer", "state",
-        "settled_how", "card",
+        "settled_how", "card", "cwd",
     ],
     key: &["id"],
 };
@@ -41,7 +41,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             agent_id TEXT NOT NULL, generation INTEGER NOT NULL, request INTEGER NOT NULL, turn INTEGER NOT NULL,
             source TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, why TEXT, why_kind TEXT,
-            shape TEXT NOT NULL, offer TEXT NOT NULL, state TEXT NOT NULL, settled_how TEXT, card TEXT NOT NULL);
+            shape TEXT NOT NULL, offer TEXT NOT NULL, state TEXT NOT NULL, settled_how TEXT, card TEXT NOT NULL, cwd TEXT);
          CREATE UNIQUE INDEX approval_request ON approval(agent_id, generation, request);
          CREATE INDEX approval_pending ON approval(agent_id, id) WHERE state = 'pending';
          CREATE TABLE approval_answer(
@@ -70,16 +70,16 @@ fn settled(s: Settled) -> &'static str {
 
 // --- approval ---
 
-const APPROVAL_COLUMNS: &str = "id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card";
+const APPROVAL_COLUMNS: &str = "id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, cwd";
 
 /// An approval's columns as read, before they are checked.
-type ApprovalRow = (String, String, u32, i64, u32, Option<String>, String, String, Option<String>, Option<String>, String, String, String, Option<String>, String);
+type ApprovalRow = (String, String, u32, i64, u32, Option<String>, String, String, Option<String>, Option<String>, String, String, String, Option<String>, String, Option<String>);
 
 fn approval_row(r: &Row<'_>) -> SqlResult<ApprovalRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?, r.get(15)?))
 }
 
-fn approval((i, agent, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, how, card): ApprovalRow) -> Result<Approval, Fault> {
+fn approval((i, agent, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, how, card, cwd): ApprovalRow) -> Result<Approval, Fault> {
     const T: &str = "approval";
     let offer: Value = serde_json::from_str(&offer).map_err(|_| broken(T, "an offer that is not JSON"))?;
     let offer = match shape.as_str() {
@@ -114,6 +114,7 @@ fn approval((i, agent, generation, request, turn, source, kind, summary, why, wh
         source,
         kind,
         summary,
+        cwd,
         why,
         why_kind,
         offer,
@@ -208,11 +209,11 @@ const OWED: &str = "SELECT id, machine_id, processes, progress, result FROM swee
 
 const GATE_ANSWERS_OF: &str = "SELECT id, task_id, result, text, progress, reason FROM gate_answer WHERE task_id = ?1 ORDER BY no";
 
-const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card
+const PENDING_OF: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, cwd
                             FROM approval WHERE agent_id = ?1 AND state = 'pending' ORDER BY id";
 const ANSWERS_OF: &str = "SELECT id, approval_id, option, answer FROM approval_answer WHERE approval_id = ?1 ORDER BY id";
 /// Every request pending, from the partial index that holds them alone, oldest first.
-const WAITING: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, created_at
+const WAITING: &str = "SELECT id, agent_id, generation, request, turn, source, kind, summary, why, why_kind, shape, offer, state, settled_how, card, cwd, created_at
                        FROM approval INDEXED BY approval_pending WHERE state = 'pending' ORDER BY created_at, id";
 
 impl Port for Sqlite {
@@ -227,7 +228,7 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO approval({APPROVAL_COLUMNS}, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, {NOW}, {NOW})"
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, {NOW}, {NOW})"
                 ),
                 params![
                     a.id.as_str(),
@@ -244,7 +245,8 @@ impl Port for Sqlite {
                     offer,
                     state,
                     how,
-                    a.card.as_str()
+                    a.card.as_str(),
+                    a.cwd
                 ],
             )
             .map_err(fault)?;
@@ -397,7 +399,7 @@ impl Port for Sqlite {
 
     fn waiting(&self, _: Own, view: &View<'_>) -> Result<Vec<Waiting>, Fault> {
         let mut st = view.conn().prepare_cached(WAITING).map_err(fault)?;
-        let rows = st.query_map([], |r| Ok((approval_row(r)?, r.get::<_, String>(15)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
+        let rows = st.query_map([], |r| Ok((approval_row(r)?, r.get::<_, String>(16)?))).map_err(fault)?.collect::<SqlResult<Vec<_>>>().map_err(fault)?;
         rows.into_iter().map(|(a, since)| Ok(Waiting { approval: approval(a)?, since })).collect()
     }
 

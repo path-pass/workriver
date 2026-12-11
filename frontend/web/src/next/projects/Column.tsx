@@ -12,7 +12,8 @@ import type { Intent, Machine } from '../api/types'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
-import { NEED, PICKED } from '../app/roles'
+import { NeedNumber } from '../app/NeedNumber'
+import { PICKED } from '../app/roles'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
 import { AddProject, NewIntent } from './acts'
@@ -21,7 +22,8 @@ import { IntentRow, focusRow } from './IntentRow'
 import { ManagerLine } from './ManagerLine'
 import { ProjectSettings } from './ProjectSettings'
 import { Settings } from './Settings'
-import { projectLevel, projectRows, type ProjectLevel } from './sources'
+import { PROJECTS_KINDS, useProjects } from './shared'
+import { managersOf, projectLevel, type ProjectLevel, type ProjectRow } from './sources'
 import { useProjectsText } from './text'
 import { rankFor } from './words'
 
@@ -38,6 +40,7 @@ export interface ColumnProps {
 export function Column({ level, setLevel, address, fold, goTo }: ColumnProps) {
   const { t } = useProjectsText()
   const [settings, setSettings] = useState(false)
+  const projects = useProjects()
   const machinesOpen = address.kind === 'machines'
   return (
     <div
@@ -65,7 +68,7 @@ export function Column({ level, setLevel, address, fold, goTo }: ColumnProps) {
         <kbd className="ml-auto font-sans">⌘K</kbd>
       </button>
       {level === null ? <LevelOne setLevel={setLevel} /> : <LevelTwo project={level} address={address} back={() => setLevel(null)} />}
-      <Footer machinesOpen={machinesOpen} openMachines={() => go({ kind: 'machines' })} openSettings={() => setSettings(true)} />
+      <Footer machinesOpen={machinesOpen} openMachines={() => go({ kind: 'machines' })} openSettings={() => setSettings(true)} signedOut={projects.data?.signed_out_machines} />
       <Settings open={settings} onOpenChange={setSettings} />
     </div>
   )
@@ -95,14 +98,20 @@ function FilterField({ q, setQ, label }: { q: string; setQ: (s: string) => void;
 
 /** Level one: the projects, with "＋" at the list's head. */
 function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
-  const { t, num } = useProjectsText()
-  const live = useLive('level-one', ['projects', 'agents'], projectRows)
+  const { t } = useProjectsText()
+  const projects = useProjects()
+  const ids = projects.data?.items.map(p => p.id)
+  const managers = useLive(ids ? `managers:${ids.join(',')}` : null, ['agents'], () => managersOf(ids!))
   const [adding, setAdding] = useState(false)
   const f = useFilter()
-  const rows = live.data?.rows.filter(r => f.match('', r.project.title))
+  const all: ProjectRow[] | undefined =
+    projects.data && managers.data && projects.data.items.map((project, k) => ({ project, manager: managers.data![k], underWay: project.under_way, needs: project.needs }))
+  const rows = all?.filter(r => f.match('', r.project.title))
+  // A failed read with nothing to show: the projects', else the managers'.
+  const failed = projects.error !== undefined && projects.data === undefined ? projects : managers.error !== undefined && managers.data === undefined ? managers : null
   useEffect(() => {
-    if (live.data) perfMark('left:one')
-  }, [live.data])
+    if (all) perfMark('left:one')
+  }, [all !== undefined]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-level="one">
       <div className="mx-2 mb-1 flex flex-none items-center justify-between px-2 text-[11px] tracking-[.04em] text-rail-ink-2">
@@ -111,13 +120,13 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
           <Plus aria-hidden size={14} strokeWidth={1.6} />
         </button>
       </div>
-      {live.data && live.data.rows.length > 8 && <FilterField q={f.q} setQ={f.setQ} label={t('filter')} />}
+      {all && all.length > 8 && <FilterField q={f.q} setQ={f.setQ} label={t('filter')} />}
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
-        {live.error !== undefined && live.data === undefined ? (
-          <FailedRead error={live.error} retry={live.retry} dark />
+        {failed ? (
+          <FailedRead error={failed.error} retry={failed.retry} dark />
         ) : rows === undefined ? (
           <Placeholder dark />
-        ) : live.data!.rows.length === 0 ? (
+        ) : all!.length === 0 ? (
           <p className="px-4 py-2 text-xs text-rail-ink-2">{t('noProjects')}</p>
         ) : (
           rows.map(r => (
@@ -140,7 +149,7 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
                   <span className="min-w-0 flex-1 truncate text-sm" lang={contentLang(r.project.title)}>
                     {r.project.title}
                   </span>
-                  {r.needs !== undefined && r.needs > 0 && <span className={NEED}>{r.needs > 99 ? '99+' : num(r.needs)}</span>}
+                  <NeedNumber count={r.needs} />
                   <ChevronRight aria-hidden size={14} className="flex-none text-rail-ink-2" />
                 </span>
                 {r.underWay !== undefined && <span className="text-xs text-rail-ink-2">{t('underWay', { count: r.underWay })}</span>}
@@ -151,7 +160,6 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
             </div>
           ))
         )}
-        {live.data?.archived !== undefined && live.data.archived > 0 && <p className="mx-4 my-1 text-xs text-rail-ink-2">{t('archived', { count: live.data.archived })}</p>}
       </div>
       {adding && <AddProject open onOpenChange={o => !o && setAdding(false)} />}
     </div>
@@ -160,8 +168,8 @@ function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
 
 /** Level two: one project as the column's head, its intents under way under it. */
 function LevelTwo({ project, address, back }: { project: string; address: Address; back: () => void }) {
-  const { t, num } = useProjectsText()
-  const live = useLive(`level-two:${project}`, ['projects', 'work', 'agents'], () => projectLevel(project))
+  const { t } = useProjectsText()
+  const live = useLive(`level-two:${project}`, PROJECTS_KINDS, () => projectLevel(project))
   const [menu, setMenu] = useState(false)
   const [adding, setAdding] = useState(false)
   const pickedProject = address.kind === 'project' && address.project === project
@@ -181,7 +189,7 @@ function LevelTwo({ project, address, back }: { project: string; address: Addres
           {d?.othersNeed !== undefined && d.othersNeed > 0 && (
             <span className="inline-flex items-center gap-1.5 text-xs text-rail-ink-2">
               {t('otherProjects')}
-              <span className={NEED}>{d.othersNeed > 99 ? '99+' : num(d.othersNeed)}</span>
+              <NeedNumber count={d.othersNeed} />
             </span>
           )}
         </button>

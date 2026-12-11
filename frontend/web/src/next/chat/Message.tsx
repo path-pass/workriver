@@ -3,8 +3,8 @@
 // chip, its text as Markdown with its references drawn as chips (refs.tsx), its files
 // (attachments/), its state line (section 9), and on a channel's message "reply in thread"
 // with the reply count. A long
-// message shows its beginning and "show all", which reads it whole. System messages are one
-// quiet line until their cards (section 8, P6).
+// message shows its beginning and "show all", which reads it whole. A system message with a
+// record is its card (section 8, cards/); one with none is one quiet line.
 import { createContext, lazy, memo, Suspense, useCallback, useContext, useState } from 'react'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
@@ -18,6 +18,7 @@ import { RefusalLine } from '../app/frames'
 import { useMinute } from '../lib/clock'
 import { pendingId, type Outbox, type Pending } from './outbox'
 import type { Seen } from './seen'
+import { Card, type Carded } from './cards/Card'
 import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
 import { useOpened } from './opened'
 import { StateLine } from './StateLine'
@@ -53,7 +54,7 @@ export function MessageRow({ m, at }: { m: Message; at: boolean }) {
     <div ref={watch} className={cn('relative px-4 py-2', at && PICKED, system && 'text-ink-2')} data-message={m.id} data-at={at ? '' : undefined} data-author={m.author.kind} data-sending={pending?.state}>
       <span className="absolute inset-x-0 top-0 h-0" data-top="" aria-hidden />
       <Head m={m} />
-      <Body m={m} />
+      {m.kind === 'system' && m.record !== null ? <Card m={m as Carded} /> : <MessageText m={m} />}
       <Files list={m.attachments} />
       {pending && out && (pending.state === 'held' || pending.state === 'refused') ? <NotSent p={pending} outbox={out.outbox} /> : <StateLine m={m} />}
       {openThread && m.place.root === null && pending === undefined && <Reply m={m} open={openThread} />}
@@ -135,7 +136,7 @@ function relative(lang: string, ms: number): string {
 }
 
 /** The text, as Markdown with its chips; a long one's beginning and "show all". */
-function Body({ m }: { m: Message }) {
+export function MessageText({ m }: { m: Message }) {
   const { t } = useChatText()
   const lookup = useContext(RefsContext)!
   // Kept outside the row: a row dropped with its page and read again shows it whole still.

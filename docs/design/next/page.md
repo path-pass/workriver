@@ -51,8 +51,8 @@ contract (section 17 collects them); **[two-way]** a name, a number, a placement
   their receipt in the same words ([inputs.md](inputs.md) section 1.2).
 - **Cards** are system messages drawn as cards, in the conversation: a gate, an approval, a
   model's question, a denial with "approve one retry", a task's delivery, a finding, a
-  handoff, and the notice that something did not get through. Until P6 draws them, a
-  system message is a quiet line of its text.
+  handoff, and the notice that something did not get through. A system message is a card by
+  its record's kind (section 8); one with no record is a quiet line of its text.
 - **The look is today's** (section 18): the dark left column, the river colours, the
   system font, the sizes and radii of [presentation.md](../ui/presentation.md).
 
@@ -141,7 +141,7 @@ id) and names exactly what was looked at. Display numbers are only shown.
 | `…?agent=<agent id>` | The middle's agents view with that agent's output |
 | `…?thread=<message id>` | The right column on that thread |
 | `…#m-<message id>` | The conversation at that message (needs the anchored read of section 14.1) |
-| `…?right=needs` | The right column on "needs you" (decision 128) |
+| `…?right=needs` | The right column on "needs you" (decision 128); on `/` too, since "needs you" is over every project and is reached with nothing picked |
 | `/machines`, `/machines/<machine id>` | The machines in the middle, that machine's card open |
 
 An address of an intent that was superseded shows that attempt, marked "earlier attempt,
@@ -742,8 +742,12 @@ the message's own place are how it shows.
   a notice too, folded as any. In every text a row gives (a notice, a tool's
   title, a request's summary, a stop's reason, the launch's fields, a process's command line),
   a C0 control character (a terminal's escape) but tab and newline, and DEL, is drawn as its
-  visible symbol (␛), and a direction-format character (Bidi_Control) as its code point
-  (`⟨U+202E⟩`, as [security.md](../../security.md) shows them); in Markdown, on the text the
+  visible symbol (␛), and an invisible or reordering character (Default_Ignorable_Code_Point,
+  which holds every Bidi_Control: a zero-width joiner between two letters too) as its code
+  point (`⟨U+202E⟩`, as [security.md](../../security.md) shows them), but inside a
+  well-formed emoji sequence (a heart's presentation selector, a family's joiners, the tags
+  of the three recognised subdivision flags, England, Scotland and Wales; any other tag
+  string is shown), which stays as written; in Markdown, on the text the
   parse decoded (`&#x202E;` too), by the one renderer, so a conversation's message is drawn
   so as well. A code of the harness's the
   dictionaries do not know (a tool's kind, how a turn ended) is drawn as the code.
@@ -1083,15 +1087,65 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   its project's line on the left and on its own line; an agent whose close cannot complete
   or that left processes, in orange on its line (5.3); leftover processes, on the
   machine's card (6.2), read only when asked (sidecar.md 6.3).
-- Sound and a desktop notification on a new row: as today (section 18).
+- Sound and a desktop notification on a new row: as today (section 18). The rows there
+  when the page loaded are not new; a row is new by its key (a gate, a request, a message,
+  a machine and harness), once per coming (a gate that waits again, a sign-in that expires
+  again, comes again); one that only changes is not; rows seen while a switch is off are
+  not new when it is turned on. The sound is shared by the open tabs (one plays); a
+  notification is one per row, and its click opens the row where it is (a request's card;
+  "needs you" when the card cannot be read). A notification does not stay until clicked
+  (an agent sets how many come: one a denied command) and is closed when its row leaves
+  (the manager, 2026-12-10, from the review of P6). Its title and its body are each cut to
+  one bound, 200 characters, the last "…" (an agent writes how long they are; the one
+  place every notification goes through, `attention/notice.ts`).
+- **As built (P6).** One read for the page (`needs`, then the unread pages to the end, 21.2
+  rule 4), shared by the view, the sound and the notification, of the kinds `work`,
+  `inputs`, `deliveries`, `chat`, `agents` (14.3; its one exception for a hidden tab is
+  there). A row's head opens it where it is; under it, its action, the card's own: a gate's
+  "pass" / "fail…" (W26), a message's "mark read" (W24), which marks it and every earlier
+  message to the user in its conversation read (read positions, chat.md 3.3). **A request
+  has no action on its row** (the manager, 2026-12-10, from the review of P6): a row shows
+  its summary on one line, without the folder it runs in, its reason, an amendment or a
+  file's change, and an answer there would be given to what was not shown (17 P4); it is
+  answered on its card, which its head opens, reading the card's message once, on the
+  click, for its place. A message's author and place are named by the answer's `names` (R14: the
+  agents who wrote the messages and the intents that hold them), a project's place by its
+  title; a sign-in's machine by the machines' read, made only while there is such a row. A
+  plain list: bounded by what waits, it holds no place. **While open, the list changes only
+  by the reader's act**, so no row's action comes under the pointer by itself: it holds the
+  rows that were there when it was opened. A row that leaves stays in its place, settled, its
+  action gone, as one line: what was done when the reader did it here ("answered here" for a
+  gate's "pass" or "fail", "marked read here"; the manager, 2026-12-10, from the review of
+  P6), "no longer waits" when it was settled elsewhere (the manager, 2026-12-11); a row
+  that arrives is not put in: one line at the top says "N new" (its place is there from the
+  opening, at zero too, so its coming and going moves no row below it; the manager,
+  2026-12-11, from the check of P6), and a click on it, or opening
+  the list again, opens the list anew from the read as it is (the user, 2026-12-11, from the
+  code review of P6). The number on the bar changes at once. A group's head counts what
+  waits among its rows drawn. Four of the five kinds: "a machine
+  cut off" is not built before N5 (section 4, the user 2026-12-09), when its row comes with
+  the connection record: the machine by name, "cut off since" its last-heard time in orange,
+  its agents' count, no control, its head opening the machine.
 
 ## 8. Cards
 
 A card is a system message drawn by its record, in its place in the conversation (chat.md
-7). Answering on the card, or on its row in "needs you", is the same input. Every card has
+7). A gate is answered on its card or on its row in "needs you", the same input; a request
+only on its card, where it is shown whole (7.2). Every card has
 "copy id".
 
 ### 8.1 Records that are only shown
+
+A card is drawn by its record's kind, which names the event the service posted (a task made,
+assigned, delivered, a gate waiting, a gate answered, a finding, a line closed, a team
+finished, an intent ended, a to-do started, a merge asked, a merge ended, an agent's event, a
+request, a notice), one kind to one drawing, whoever is its author. Where what happened is only
+in the service's sentence (an intent ended, a merge, an agent's event, a to-do started), that
+sentence is the line, its ids drawn as chips. A record the reader may not read is its kind's
+words and its id, "not here". A conversation reads its page again on a `work` notice too: a card
+shows its task and finding as they are now. A notice to the user that something did not get
+through is read when it is seen, as any message to the user (7.1); "mark read" is its row's in
+"needs you" (7.2).
 
 | Record | The card |
 |---|---|
@@ -1120,23 +1174,51 @@ answer is "answered by another answer"; a gate answer has a receipt, not a deliv
 inputs.md 1.2). The buttons stay while the gate waits.  A gate whose predecessor was dropped says so and is
 still answerable.
 
-### 8.3 An approval (W27): command, file, permissions
+### 8.3 An approval (W27): command, file, permissions, a tool's use
 
-- **Head**: "worker-3 asks to run a command" / "to change a file" / "for permissions", its
-  intent and task, since when, "waiting for you" in violet.
-- **Body**: the summary (the command and cwd; the file and its diff, drawn, or as raw text
-  when it cannot be drawn; the permissions asked); the reason when given; "show the whole
+- **Head**: "worker-3 asks to run a command" / "to change a file" / "for permissions" / "to
+  use a tool" (Claude's), since when, "waiting for you" in violet. It names the agent and no
+  task: a request records its agent, not a task (the manager, 2026-12-10); the card is in its
+  intent's conversation.
+- **Body**: the summary (the command; the file and its diff, drawn, or as raw text
+  when it cannot be drawn; the permissions asked), and **where it runs, where the harness
+  says it**: the request's `cwd` (sidecar.md 4.3), a path beside the command, never guessed
+  (not the agent's working directory): Codex's command, permissions request and denied
+  command carry it; a file approval, a question and every Claude request carry none and
+  show none; the reason when given; "show the whole
   request" (R11, as text, from the data service; "not arrived yet" until the output row
-  that holds it has come, [services.md](services.md) 8.1).
+  that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
+  guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
+  own rule); while the agent's file holds no row of that item, `item` is null and the card
+  says the change is not recorded yet, and reads R11 again at an `output` notice, only
+  while it is not; once recorded, and for every other card, R11 is read once (14.3: never
+  polled; the manager, 2026-12-10, from the review of P6).
+  Which of the item and the request a harness reports first is not measured.
 - **Options**: exactly those the harness offered, in its order, with the page's words for
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
   allow this host from now on, deny this host from now on, grant for this turn, grant for
   this session, deny; sidecar.md 5.5: an id says what its payload does); an
-  `other:<n>` with the harness's own label. An amendment's payload under its button, as it
-  came.
+  `other:<n>` with the harness's own label. **An option the page does not understand** (an
+  `other:<n>`, or an id not in the list above) **is never enabled**: it is drawn with its
+  terms, its label or id as its words, and stays off (showing a payload does not say what
+  it does; the manager, 2026-12-11, from the check of P6). **An option that accepts is enabled only when
+  everything that decides what accepting does is on the card, whole; one that refuses or
+  cancels (decline, cancel, deny) always is** (the manager, 2026-12-11, from the code review
+  of P6). Whole is: the terms of each option whose effect is its own payload (an
+  amendment, a grant's permission set and scope, one the page does not understand), drawn under the options
+  by its option's words as it came (R11's `request` row: the wire's options carry no
+  payload), such an option drawn only with them; a file's change drawn whole (not while it
+  is read, failed, not recorded, without a diff, or folded past the drawing bound); a
+  Claude tool's name and its whole input (what its allow sends; R11's frame), drawn open.
+  A command's line and where it runs, a question and a denial are the card's own fields.
+  While it is not whole, the card says that accepting waits for it.
 - **An answer is a delivery** (order number 300; inputs.md 2.3). **Every answer written is
   listed**, oldest first, each with its state line. While an answer of the user's waits or
-  is in progress the buttons are hidden, so a second is not sent by a double click; one
+  is in progress the buttons are hidden, so a second is not sent by a double click. The
+  answer's own POST answers with the request as it is now: the card draws that, and its
+  buttons stay off until the record it was drawn from changes at the next read (a read from
+  before the answer changes nothing); the same for a gate's "pass" and "fail" (8.2), on its
+  card and on its row in "needs you" (the manager, 2026-12-10, from the review of P6). One
   sent anyway is "not delivered: the request has ended" when the request
   ended with the first (delivery.md section 8). At `effect`: "answered: <the option>", and
   the card folds to one line. **The card says what the user chose and that the harness
@@ -1152,8 +1234,10 @@ still answerable.
 ### 8.4 A model's question (W27, kind `question`)
 
 - A flat form (sidecar.md 5.5): each question its header, its text, its choices as radio
-  buttons and, when `other` is allowed, a field "another answer". "Send" once all are
-  answered.
+  buttons (check boxes when it is `multi`) and, when `other` is allowed, a field "another
+  answer". "Send" once all are answered. Each question's answer is the texts chosen, under
+  its id; a typed answer stands for the choice of a one-choice question and comes last
+  after a `multi` one's.
 - **After sending**: the answers, and the state line, by sidecar.md 5.5's table of the answer (the card itself is open or closed by the request's own state, the second table there).
   At `effect`: "answered", with the answers given, as on any card (8.3): workriver saw
   Codex close the request and says nothing of what the model was given.
@@ -1166,7 +1250,7 @@ still answerable.
 ### 8.5 A denial by the automatic review: "approve one retry" (W27, kind `denied`)
 
 - **Head**: "Codex's automatic review denied a command", the agent, since when.
-- **Body**: the command, its cwd, the reviewer's rationale ("no reason given"). One
+- **Body**: the command, its cwd (the request's `cwd`, 8.3), the reviewer's rationale ("no reason given"). One
   sentence: "Approving lets the agent try once more. The original command stays declined;
   a retry is reviewed again and may be denied again."
 - **One button**, "approve one retry". No count-down (the user, 2026-12-09): the page is
@@ -1272,7 +1356,7 @@ answer comes back at once and a refusal shows in place.
 | W24 | Mark read | As the page reads (7.1), and "mark read" in needs you | — | — |
 | W25 | Take back | On the user's own message while it is `waiting` (decision 111); nothing else can be taken back | — | "take-back asked", then "taken back" or "came too late" |
 | W26 | Answer a gate | Its card; its row in needs you | fail: a reason | **Five states** |
-| W27 | Answer an approval, a question, a denied card | Its card; its row in needs you | — | **Five states** |
+| W27 | Answer an approval, a question, a denied card | Its card (not its row in needs you, 7.2) | — | **Five states** |
 | W28 | Stop a turn | The agent's line (middle, agents) | — | **Five states** (a delivery) |
 | W29 | Close an agent | The agent's line, in rows 7 to 15 | once | **Five states** (a delivery) |
 | W30 | End processes | A machine's leftovers (middle, machines); an agent's listed processes: rows 1 to 3, row 5, a previous run's leftovers (5.3: a process it can name has an end button) | once, with the list | **Five states** (a receipt), per process |
@@ -1378,16 +1462,16 @@ not designs of this file.
 | `GET /api/intents/{id}/tasks` | R7 | Tasks for the flow: id, name (`i14#5`), line, kind, state, agent, blind, dependencies, title | Whole | `work` |
 | `GET /api/names?project=&names=…` | R4, R7 | The intents and tasks the names typed in the box or in ⌘K (`i14`, `i14#5`, comma-separated, at most 100) name now in the project, with their ids, titles and kinds; the page sends ids (section 3.4) | All the names of one box, in one read | `intent` by (project, `no`) among intents with no successor; `task` by (intent, `no`): **requirement** if `work` has no such named read |
 | `GET /api/tasks/{id}` | R7, R8 | A thread's head: the task's facts, its evidence; a gate's answers with their five states | — | `work`; gate answers: **requirement**, `gate_answer` by task (a named read of `inputs`) |
-| `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, the agent it is delivered to, its place in the line and the time it has waited (cannot be confirmed: since it was begun), the take-back request**, **the names of the ids in the page's texts**: one map, for every reference and every bare full id found in them, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
+| `GET /api/chat?place=&before=&limit=` | R14 | A page back from the newest or from a `pos` (chat.md 4 `read`); each message with author, recipient, a long text's beginning, attachments' rows, its record's fields, **its delivery's state as section 9's words, the reason, the agent it is delivered to, its place in the line and the time it has waited (cannot be confirmed: since it was begun), the take-back request**, **the names of the ids in the page's texts, in the texts its cards draw from their records (a gate's text), of the agents who wrote its messages and of the intents whose conversations hold them** (a list over several places, "needs you", has no conversation to name them by): one map, for every reference and every bare full id found in them, every agent author and every intent place, to its kind, its page name (`i14`, `i14#5`, an agent's name), title and attempt, or "not here" (section 3.4), and **the reply count of each root** | 50, clamped 1..200 | `read` exists; reply counts: **requirement** (19, item 1); the ids' names: **requirement** (19, item 8) |
 | `GET /api/chat?place=&around=<message id>` | R14 | A page around a message, with the `pos` to go on older and newer; for the jump and `#m-…` | 50 | **Requirement** (19, item 1) |
 | `GET /api/chat?place=&after=<pos>` | R14 | A page forward after a `pos`: catching up after a hidden tab, scrolling down after a jump | 50 | **Requirement** (19, item 1) |
 | `GET /api/messages/{id}` | R14 | One message whole (`full`) | — | Exists |
 | `GET /api/messages?ids=` | R14 | Beginnings (`beginnings`) | 200 ids | Exists |
 | `GET /api/unread?place=&after=` | R15 (which), R14 (each row) | The user's unread messages in a place, a project, or with neither every place of the open projects (decided by the user 2026-12-09: an archived project's are not listed) (rows, not counts), for "needs you" and for 7.1's read rule, in 21.2 rule 4's order | 50 | **Requirement** (19, item 1); chat has `unread` as counts only |
-| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes; messages: the line above; a machine cut off: not before N5 (decided by the user 2026-12-09), then each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each with its answers (R10), its agent and the task its agent is doing; a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
+| `GET /api/needs` | R1, R3, R10, R12, R15 | Section 7.2's five kinds | Gates, approvals and the two of a machine whole; messages as the line above | Gates, approvals: their indexes (a gate's card by `message_gate`, one search: each gate row names its card's message, `card`, which the row opens where it is); messages: the line above; a machine cut off: not before N5 (decided by the user 2026-12-09), then each machine's connection and when it was last heard, and the 2 minutes' timer ([services.md](services.md) 5.1, 6.3), with its agents not closed; approvals: the requests `pending` of the open projects' agents, a manager's or of an intent under way, each without its answers (its row draws none; its card reads them, R10), its agent and the task its agent is doing; every row's parts read together by their distinct ids (the gates' lines, the agents' tasks doing), never one read per row (the manager, 2026-12-11, from the code review of P6); a sign-in expired: agents not closed with `unusable_reason` `sign_in`, grouped by machine and harness (`agents`) |
 | `GET /api/inputs/{id}` | R24 | One input with its state: its delivery's, or its receipt's | — | `inputs`, `delivery` |
-| `GET /api/approvals/{id}` | R10 | The approval, its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame does not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
-| `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1). **As built (A4)**: the `request` row of its agent's file at the seq it names, whole; none there is `inputs.request_not_here` (404) | One | The data service's output file ([services.md](services.md) 6.4) |
+| `GET /api/approvals/{id}` | R10 | The approval (its `cwd` with it: where it runs, as the harness said it, null when it did not), its answers with their deliveries' states, options or form. **Not `expires`** (the user, 2026-12-09): the card does not show when a request expires, and the protocol is not changed for it; the sidecar's `pending_added` frame does not carry it (sidecar.md 3.3; only the output file's `request` row has it), so `inputs` has no column for it | — | `inputs`, `delivery` |
+| `GET /api/approvals/{id}/request` | R11 | The whole request as text, or "not arrived yet" while the output row that holds it has not reached the data service ([services.md](services.md) 8.1). **As built (A4)**: the `request` row of its agent's file at the seq it names, whole; none there is `inputs.request_not_here` (404). **A file request (P6)**: also `item`, the latest `tool` row of the item it names in its start, whole, by R13 (absent for a caller R13 refuses), null while the file holds none (8.3) | One | The data service's output file ([services.md](services.md) 6.4) |
 | `GET /api/agents?project=&intent=&state=live\|closed` | R12, R24 widened (19, item 14) | Agent lines with section 5.3's situation and, while its machine is cut off, since when; **the user's stops and closes that have not ended, and the last that ended, each with its state**; what waits for it (5.3: the message it is held at and since when, the count waiting); the previous run's leftovers count from the recorded sweep outcome. **As built (A4)**: `situation` is `{"row": n}` by 5.3's table, row 5 with `running` and row 6 with `by` (null for a start never made); rows 1 to 3, 8 and 9 come from what the agent's machine last observed (in memory, 45 s); `waits` and `leftovers` only where R24 and R19 allow, else absent; each of `orders` (the user's stops and closes, R24) with its state, its reason and section 9's `word`, the service's (P5) | Whole, live and closed apart | `agents`; orders: the user's stops and closes by agent (a named read of `delivery`); what waits: `delivery`'s index of what is not ended (`delivery_open`, data.md 6.1) |
 | `GET /api/agents/{id}/waiting` | R12, R24 widened (19, item 14) | The waiting list of 5.3, in the order of [delivery.md](delivery.md) R4: kind, sender, first line, wait, a link to the thing (no place: 5.3) | Whole | `delivery`'s index of what is not ended for an agent (data.md 6.1), sorted by order number and written number; the first lines by `beginnings` |
 | `GET /api/agents/{id}` | R12 | One line, as above | — | As above |
@@ -1443,7 +1527,10 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
   0.2 s, the first time at once, and never twice at once**; a notice during a read or within
   the 0.2 s makes one read when both are over, however many came. A hidden tab reads
   nothing; shown again it reads forward from its position until it reaches the end (21.2
-  rule 4).
+  rule 4). **The one exception** (the manager, 2026-12-10): the one read of "needs you"
+  (7.2) reads in a hidden tab too, while the sound or the notification is on, so either
+  can tell of a new row while the user looks elsewhere; with both off it is hidden as any
+  view. With nothing changing it reads nothing (the idle bound, 15).
 - **Read when asked, never polled**: processes, the whole request, a diff, a long message,
   `raw`.
 - **Read on a timer while visible**: load, every 15 s on an open machine card ([two-way]).

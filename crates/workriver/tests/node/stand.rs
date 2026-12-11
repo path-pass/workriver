@@ -38,13 +38,14 @@ pub struct Msg {
     pub record: Option<String>,
 }
 
-/// Which post wrote a message, from its record's kind and its recipient as stored.
+/// Which post wrote a message, from its record's kind as stored.
 fn post_kind(record: Option<&str>, recipient: Option<&str>) -> &'static str {
     match (record, recipient) {
-        (Some("task"), None) => "task_made",
-        (Some("task"), Some("teamlead")) => "delivered",
-        (Some("task"), Some("human")) => "gate_waits",
-        (Some("task"), Some(_)) => "assigned",
+        (Some("task"), _) => "task_made",
+        (Some("delivered"), _) => "delivered",
+        (Some("gate"), _) => "gate_waits",
+        (Some("gate_answered"), _) => "gate_answered",
+        (Some("assigned"), _) => "assigned",
         (Some("finding"), _) => "finding",
         (Some("line"), _) => "line_closed",
         (Some("team"), _) => "team_finished",
@@ -248,6 +249,7 @@ impl Node {
             source: None,
             kind: "command".into(),
             summary: format!("run request {request}"),
+            cwd: None,
             why: None,
             why_kind: None,
             offer,

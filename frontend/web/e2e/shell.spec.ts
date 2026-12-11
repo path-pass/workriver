@@ -26,7 +26,17 @@ test('narrow_is_one_column_with_its_bar', async ({ page, d }) => {
   await page.setViewportSize({ width: 600, height: 900 })
   await signIn(page, d)
   const bar = page.getByRole('navigation', { name: 'Places' })
-  await expect(bar.getByRole('button')).toHaveText(['Projects', 'Work', 'Conversation'])
+  await expect(bar.getByRole('button')).toHaveText([/^Projects/, 'Work', 'Conversation'])
+  // "projects" carries the needs-you number over all projects (page.md 4): the service's sum,
+  // read fresh beside the page's, as the live data moves; none at zero, "99+" past 99.
+  const sum = async () => (await d.api.get<{ items: { needs?: number }[] }>('/api/projects')).items.reduce((n, x) => n + (x.needs ?? 0), 0)
+  const word = (n: number) => `Projects${n === 0 ? '' : n > 99 ? '99+' : n}`
+  await expect
+    .poll(async () => {
+      const [shown, n] = await Promise.all([bar.getByRole('button').first().textContent(), sum()])
+      return shown === word(n) ? 'same' : `${shown} / ${word(n)}`
+    })
+    .toBe('same')
   // The conversation first, alone.
   await expect(bar.getByRole('button', { name: 'Conversation' })).toHaveAttribute('aria-current', 'page')
   await expect(page.locator('[data-level]')).toHaveCount(0)

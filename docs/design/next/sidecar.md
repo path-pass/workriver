@@ -604,7 +604,7 @@ input settled (a limit passed while the connection was down, 4.5). Fields beyond
 | `usable` (+) | `seq` | The note ended (8.2) |
 | `entry` (+) | `id`, `state` (`todo` / `begun` / `ended`), `result` and `reason?` (an ended entry's only), `generation?`, `turn?` | **One entry of the file as it is, after its commit** ([delivery.md](delivery.md) section 6): when it is made, begun, put back to do or ended, and for each delivery of a `give`. An ended entry names its `result`: one that does not is no frame (3.2). `generation` and `turn` as the entry has them (4.1): from begun on. Not an event, no `seq`, never replayed: one that was lost is made again when the next `give` names its delivery |
 | `turn_ended` | `seq`, `turn`, `how`, `why?` (+) | It names no delivery and moves none. `how`: `finished` / `interrupted` / `unknown` (4.5), as the harness said it; nothing is concluded from it. `why`: `failed` for a turn that failed, whatever its error (one that means "cannot be used now" is reported by `unusable` before it); absent for a turn that ended normally |
-| `pending_added` (+) | `seq`, `request`, `turn`, `kind`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, and `label?`) or `form` | X19. The whole request is the event row `request` names (4.3), read from the output at the data service (section 7). **An option of a kind workriver knows carries its `id` alone and the page writes its text** (the i18n dictionaries; the ids are in 5.5). `label` is only for an option the adapter has no id for: the harness's own words, shown as they came |
+| `pending_added` (+) | `seq`, `request`, `turn`, `kind`, `summary`, `cwd?`, `why?`, `why_kind?`, `source?`, `options` (each `id`, and `label?`) or `form` | X19. The whole request is the event row `request` names (4.3), read from the output at the data service (section 7). **An option of a kind workriver knows carries its `id` alone and the page writes its text** (the i18n dictionaries; the ids are in 5.5). `label` is only for an option the adapter has no id for: the harness's own words, shown as they came |
 | `pending_settled` (+) | `seq`, `request`, `how`: `answered` / `withdrawn` / `gone` | X19 |
 | `notice` (+) | `seq`, `text`, `level` | S8: N3's classifier refusal; nothing of N2 posts for it |
 | `compacted` (+) | `seq` | |
@@ -735,6 +735,8 @@ event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
       kind TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,   -- body is JSON
       raw TEXT)                      -- the harness's frame as received, or NULL (below)
   index (turn, seq); index (kind, seq)
+  index (item, generation, seq) of the `tool` rows -- item: body's `item`, NULL for a body
+                                     -- that is not JSON; a file request's change (5.5)
 entry(id TEXT PRIMARY KEY,           -- the delivery's id
       kind TEXT NOT NULL,            -- prompt / stop / answer / close
       what TEXT,                     -- JSON: the content as given; NULL once ended
@@ -935,7 +937,7 @@ change. The frame itself is beside the body, in `raw` (4.1).
 | `delta` | `item`, `of`: what its text is a piece of (`message`: a message's or a plan's text; `reasoning`: a reasoning's; `output`: a tool's output, for Codex a command's or a file change's; `input`: a tool's input, for Claude a tool use's, as JSON), `text`: what was added since this item's last row | — |
 | `reasoning` | `item`, `text` | — |
 | `tool` | `item`, `tool` (`command` / `file` / `mcp` / `web` / `other`), `phase` (`started` / `completed`), `title`, `input?`, `output?`, `exit?`, `diff?`: one unified text, each file under its own `---`/`+++` header (for Codex the adapter joins a file change's changes: an update's hunks, an added or deleted file's content as one hunk). `input` and `output` are what the harness gave, a text or not. For Codex an MCP call's `output` is its `result`, or its `error` when the result is null: a call that failed keeps why | — |
-| `request` | `request`, `kind`, `item?`, `summary`, `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as parsed: an integer beyond 64 bits comes back as a float, `serde_json` without `arbitrary_precision`, for both harnesses; no request measured has one) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
+| `request` | `request`, `kind`, `item?`, `summary`, `cwd?` (where what it asks for runs, when the harness's frame says it, read by the adapter alone and never guessed: Codex's command approval's `cwd`, M1 and M13; its permissions request's, M15; a denied command's `action.cwd`, M20; none for Codex's file approval, M14, whose frame names none, or a question; none for Claude, whose `can_use_tool` names no directory, s4 and the SDK's `SDKControlPermissionRequest`; null when none), `why?`, `why_kind?`, `source?`, `options` (each `id`, `label?`, `payload`: the harness's own answer for it, kept as parsed: an integer beyond 64 bits comes back as a float, `serde_json` without `arbitrary_precision`, for both harnesses; no request measured has one) or `form` (the one that is not there is null), `native`: the whole request as the harness sent it, `expires?`: the time at which the sidecar settles it if nobody has answered (4.5; only a request with a time limit has it) | `pending_added` |
 | `settled` | `request`, `how`. Which option was answered is not here: it is the answer's delivery, in the database | `pending_settled` |
 | `turn` | `phase` (`started` / `ended`), `how?`, `why?` (`failed`, 3.3), `usage?`, `diff?` | `turn_ended`, for `ended` |
 | `unusable` | `reason`, `text?`: the harness cannot be used now (8.2) | `unusable` (and `hello.unusable` while it holds) |
@@ -1292,7 +1294,7 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
 | Codex's request | `kind` | Options offered | The answer written |
 |---|---|---|---|
 | `item/commandExecution/requestApproval` | `command` | The request's `availableDecisions`, as it lists them. The list comes with `experimentalApi` set and without it (M1). 0.174.0, for a command the sandbox sends for approval: `accept`, an exec-policy amendment object, `cancel`, and **neither `decline` nor `acceptForSession`** (M13). Absent or null (not seen on 0.174.0; the schema's word alone): the four of a file; there and not a list: refused (below) | `{decision: <the option's payload, as it came>}` |
-| `item/fileChange/requestApproval` | `file` | `accept`, `acceptForSession`, `decline`, `cancel` (each answered once, M14). The diff is stored once, in the `tool` row of the `fileChange` item the request names (its `item`); nothing of it is added to the `request` row or to `pending_added`. Reading it for the card is the page's (N4: A4, P6) | `{decision: …}` |
+| `item/fileChange/requestApproval` | `file` | `accept`, `acceptForSession`, `decline`, `cancel` (each answered once, M14). The diff is stored once, in the `tool` row of the `fileChange` item the request names (its `item`); nothing of it is added to the `request` row or to `pending_added`. The card reads it with the request (R11, page.md 8.3): the latest `tool` row of that item in the request's start, one row by the file's item index | `{decision: …}` |
 | `item/permissions/requestApproval` | `permissions` | `grant_turn`, `grant_session` (the permissions asked, with that scope), `deny` (M15). It comes only with Codex's `features.request_permissions_tool` set, which workriver does not set: a user's own configuration may | `{permissions: <asked>, scope}`; deny is `{permissions: {}, scope: "turn"}` |
 | Claude's `can_use_tool` (5B.7) | `tool` | `accept`, `decline`, `cancel` (s4) | Claude's own `PermissionResult` (5B.7) |
 
@@ -1367,7 +1369,8 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   place of `options`: **a flat form**, each question a text, its choices if it has any,
   whether another answer may be typed (`other`), and whether it takes several choices
   (`multi`; Claude's says so, Codex's does not, 5B.7). The answer is
-  `{<question id>: [text, …]}`, written as `{answers: {<id>: {answers: […]}}}`.
+  `{<question id>: [text, …]}`, written as `{answers: {<id>: {answers: […]}}}`: exactly one
+  text for a question that does not take several, one or more for one that does (W27).
   **The adapter gives it as a request the harness waits on** (`holds: true`, 4.5),
   like an approval. **That is a cautious choice, not a measured fact.** What was seen:
   answered, the further work ran in each of three runs (Q3); left unanswered, 0.174.0
@@ -1527,7 +1530,7 @@ may be null); the command's item then completes `declined`; the model is told an
 on. No request of Codex's is open.
 
 - The adapter opens **a request that holds nothing** (4.5): `kind` `denied`, `summary`
-  the command, `why` the rationale, `why_kind` `auto_review`, `item` the target item,
+  the command, `cwd` its cwd, `why` the rationale, `why_kind` `auto_review`, `item` the target item,
   `native` the notice whole, **one option, `approve_retry`**, and **a time limit of 1
   minute** (`expires`, 4.5; below). The card shows the command, its cwd and the
   rationale, the one action "approve one retry", and when it ends. For an

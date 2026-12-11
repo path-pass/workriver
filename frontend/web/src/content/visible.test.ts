@@ -1,0 +1,47 @@
+// What another wrote, as the page draws it: a control character as its symbol, and every
+// invisible or reordering character (the direction controls, the zero-width joiners and spaces,
+// the word joiner, a byte order mark, a filler, the tags) as its code point, so two texts that
+// differ never look the same. One class: Unicode's Default_Ignorable_Code_Point (security.md).
+import { describe, expect, it } from 'vitest'
+import { visible } from './visible'
+
+describe('visible', () => {
+  it('a zero-width joiner between two letters is shown, as the direction controls are (P1-5)', () => {
+    expect(visible('ab')).toBe('ab')
+    expect(visible('a‍b')).toBe('a⟨U+200D⟩b')
+  })
+
+  it('an ignorable inside a well-formed emoji sequence stays as written; next to anything else it is shown', () => {
+    const everyday = [
+      '\u2764\ufe0f', // a red heart
+      '\u26a0\ufe0f', // a warning sign
+      '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}', // a family
+      '\u{1f3f3}\ufe0f\u200d\u{1f308}', // a rainbow flag
+      '\u{1f9d1}\u{1f3fd}\u200d\u{1f4bb}', // a technologist, with a skin tone
+      '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', // the flag of England (tags)
+      '1\ufe0f\u20e3', // a keycap
+    ]
+    for (const e of everyday) expect(visible(`done ${e} ok`)).toBe(`done ${e} ok`)
+    expect(visible('a\ufe0f')).toBe('a⟨U+FE0F⟩')
+    expect(visible('\u{1f600}\u200d')).toBe('\u{1f600}⟨U+200D⟩')
+    expect(visible('a\u200d\u{1f600}')).toBe('a⟨U+200D⟩\u{1f600}')
+    expect(visible('\u{1f3f4}\u{e0067}')).toBe('\u{1f3f4}⟨U+E0067⟩')
+  })
+
+  it('of the tag sequences, only the three recognised subdivision flags stay; any other is shown', () => {
+    const flag = (tags: string) => `\u{1f3f4}${[...tags].map(c => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('')}\u{e007f}`
+    for (const f of ['gbeng', 'gbsct', 'gbwls']) expect(visible(flag(f))).toBe(flag(f))
+    // Well formed, recognised by nobody: each tag as its code point.
+    expect(visible(flag('gbabc'))).toBe('\u{1f3f4}⟨U+E0067⟩⟨U+E0062⟩⟨U+E0061⟩⟨U+E0062⟩⟨U+E0063⟩⟨U+E007F⟩')
+    expect(visible(flag('ushi'))).toBe('\u{1f3f4}⟨U+E0075⟩⟨U+E0073⟩⟨U+E0068⟩⟨U+E0069⟩⟨U+E007F⟩')
+  })
+
+  it('every invisible or reordering character is its code point; text, tabs and newlines stay', () => {
+    expect(visible('​‌⁠⁡﻿­᠎ㅤ')).toBe('⟨U+200B⟩⟨U+200C⟩⟨U+2060⟩⟨U+2061⟩⟨U+FEFF⟩⟨U+00AD⟩⟨U+180E⟩⟨U+3164⟩')
+    expect(visible('x‮txt⁦‏؜')).toBe('x⟨U+202E⟩txt⟨U+2066⟩⟨U+200F⟩⟨U+061C⟩')
+    // A tag character is outside the first plane: its whole code point.
+    expect(visible('\u{e0041}')).toBe('⟨U+E0041⟩')
+    expect(visible('a\tb\nc 中文 שלום')).toBe('a\tb\nc 中文 שלום')
+    expect(visible('\u0000\u001b\u007f')).toBe('␀␛␡')
+  })
+})

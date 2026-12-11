@@ -108,6 +108,8 @@ pub struct Asked {
     pub kind: String,
     pub item: Option<String>,
     pub summary: String,
+    /// Where what it asks for runs, when the harness's frame says it (5.5): never guessed.
+    pub cwd: Option<String>,
     pub why: Option<String>,
     pub why_kind: Option<String>,
     pub source: Option<String>,

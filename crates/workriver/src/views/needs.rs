@@ -15,8 +15,8 @@ use workriver_unit::{Backend, Fault, FaultKind};
 use super::Messages;
 use crate::access::{self, Action, Caller, Error, Target, authorize};
 use crate::agents::{self, Agent};
-use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
-use crate::inputs::{self, ApprovalView};
+use crate::ids::{AgentId, IntentId, MachineId, MessageId, ProjectId, TaskId};
+use crate::inputs;
 use crate::projects;
 use crate::work::{self, Intent, Line, Phase, Task};
 
@@ -29,13 +29,16 @@ pub struct Gate {
     pub project: ProjectId,
     pub line: Option<Line>,
     pub since: String,
+    /// Its card's message (page.md 7.2: the row opens it where it is).
+    pub card: MessageId,
 }
 
-/// An approval pending (page.md 7.2): the request with its answers (R10), its agent's name,
-/// the task its agent is doing with its page name (none for a manager, or an agent doing
-/// none), its project and its intent (none for a manager's), since when.
+/// An approval pending (page.md 7.2): the request (R10) without its answers, which the row
+/// does not draw (its card does), its agent's name, the task its agent is doing with its page
+/// name (none for a manager, or an agent doing none), its project and its intent (none for a
+/// manager's), since when.
 pub struct Pending {
-    pub request: ApprovalView,
+    pub request: inputs::Approval,
     pub agent: String,
     pub task: Option<(TaskId, String)>,
     pub project: ProjectId,
@@ -119,14 +122,19 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let open = open(b, view, c)?;
     let waiting = work::waiting_gates(b, view, &open)?;
     let intents = intents_of(b, view, waiting.iter().map(|g| g.task.intent.clone()).collect())?;
+    // The gates' lines, read together by their distinct ids.
+    let mut ids: Vec<_> = waiting.iter().filter_map(|g| g.task.line.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let lines: BTreeMap<_, Line> = work::lines_in(b, view, &ids)?.into_iter().map(|l| (l.id.clone(), l)).collect();
     let mut gates = Vec::new();
     for g in waiting {
         let intent = &intents[&g.task.intent];
         let line = match &g.task.line {
-            Some(l) => Some(work::line(b, view, l)?.ok_or_else(|| Fault::new(FaultKind::Broken, format!("gate {} names line {l}, which is not here", g.task.id)))?),
+            Some(l) => Some(lines.get(l).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("gate {} names line {l}, which is not here", g.task.id)))?),
             None => None,
         };
-        gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, task: g.task });
+        gates.push(Gate { name: super::names::task_name(intent.no, g.task.no), project: intent.project.clone(), line, since: g.since, card: g.card, task: g.task });
     }
     let approvals = approvals(b, view, &open)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
@@ -156,24 +164,27 @@ fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Ve
     Ok(out)
 }
 
-/// The approvals pending in the open projects (`open`), oldest first, each with its answers,
-/// its agent's name and the task its agent is doing.
+/// The approvals pending in the open projects (`open`), oldest first, each with its agent's
+/// name and the task its agent is doing (its first by id), read together by their agents'
+/// distinct ids.
 fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
     let waiting = waiting(b, view, open)?;
-    let mut doing = BTreeMap::new();
-    for (_, a) in &waiting {
-        if !doing.contains_key(&a.id) {
-            doing.insert(a.id.clone(), work::doing_of(b, view, &a.id)?.into_iter().next());
-        }
+    let mut ids: Vec<AgentId> = waiting.iter().map(|(_, a)| a.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let mut doing: BTreeMap<AgentId, Task> = BTreeMap::new();
+    for t in work::doing_in(b, view, &ids)? {
+        let agent = t.agent.clone().ok_or_else(|| Fault::new(FaultKind::Broken, format!("task {} is doing and held by no agent", t.id)))?;
+        doing.entry(agent).or_insert(t);
     }
-    let intents = intents_of(b, view, doing.values().flatten().map(|t| t.intent.clone()).collect())?;
-    waiting
+    let intents = intents_of(b, view, doing.values().map(|t| t.intent.clone()).collect())?;
+    Ok(waiting
         .into_iter()
         .map(|(w, agent)| {
-            let task = doing[&agent.id].as_ref().map(|t| (t.id.clone(), super::names::task_name(intents[&t.intent].no, t.no)));
-            Ok::<_, Error>(Pending { intent: agent.intent().cloned(), agent: agent.name, task, project: agent.project, since: w.since, request: inputs::with_answers(b, view, w.approval)? })
+            let task = doing.get(&agent.id).map(|t| (t.id.clone(), super::names::task_name(intents[&t.intent].no, t.no)));
+            Pending { intent: agent.intent().cloned(), agent: agent.name, task, project: agent.project, since: w.since, request: w.approval }
         })
-        .collect()
+        .collect())
 }
 
 /// How many things wait for the user in each scope (page.md 4, the needs-you number): gates

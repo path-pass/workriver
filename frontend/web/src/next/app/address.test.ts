@@ -25,6 +25,7 @@ describe('addresses (page.md 3.3)', () => {
   it('every address of 3.3 reads back as written', () => {
     const all: Address[] = [
       { kind: 'home' },
+      { kind: 'home', right: 'needs' },
       { kind: 'sign-in' },
       { kind: 'project', project: P },
       { kind: 'project', project: P, view: 'merges', thread: 'm1', message: 'm2' },
