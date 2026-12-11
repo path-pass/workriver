@@ -1025,6 +1025,29 @@ test('a_list_away_from_the_newest_goes_back_to_it_and_a_message_sent_there_is_dr
   await expect(list(page).locator('[data-message]', { hasText: 'Made-up message sent from a list away from the newest' })).toBeInViewport()
 })
 
+test('a_list_with_a_message_pending_still_reads_its_older_pages', async ({ page, d }) => {
+  test.setTimeout(120_000)
+  const harbor = await project(d, 'harbor')
+  const all = await whole(d, `project:${harbor.id}`)
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // The post is held: the row drawn from the draft stays below the list read.
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  await page.route('**/api/chat/post', async r => {
+    await held
+    await r.continue()
+  })
+  await page.locator('[data-box]').fill('Made-up message pending while the reader goes up')
+  await page.locator('[data-box]').press('Enter')
+  await expect(list(page).locator('[data-row^="draft:"]')).toHaveCount(1)
+  // Up to the oldest: each page above is read, the draft's row notwithstanding.
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
+  release()
+})
+
 test('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)

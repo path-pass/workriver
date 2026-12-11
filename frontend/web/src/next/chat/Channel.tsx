@@ -19,6 +19,7 @@ import { perfMark } from '../app/perf'
 import { unnamed } from '../app/route'
 import type { Agents } from './agents'
 import { Holder, type Meets } from './hold'
+import type { Message } from '../api/types'
 import type { Held } from './list'
 import { MessageRow, PendingContext, SeenContext } from './Message'
 import { OpenedContext, type Opened } from './opened'
@@ -100,15 +101,18 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
   useEffect(() => {
     if (read) outbox.written(read.items)
   }, [read, outbox])
-  const held = useMemo(() => {
-    if (read === undefined || !read.end) return read
+  // The rows drawn: the list read, and below it, once it reaches the newest, what the user sent
+  // that it does not show written yet. Those are the drawing's alone: the pages, read on and
+  // kept, are the list read.
+  const items = useMemo(() => {
+    if (read === undefined || !read.end) return read?.items
     const drafts = new Set(read.items.map(m => m.draft))
     const drawn = pending.filter(p => !drafts.has(p.draft)).map(p => p.message)
-    return drawn.length === 0 ? read : { ...read, items: [...read.items, ...drawn] }
+    return drawn.length === 0 ? read.items : [...read.items, ...drawn]
   }, [read, pending])
   const byDraft = useMemo(() => ({ outbox, get: (draft: string) => pending.find(p => p.draft === draft) }), [outbox, pending])
-  const lookup = useMemo<Lookup>(() => ({ project: of.project, names: held?.names, agents: agents.byId }), [of.project, held?.names, agents.byId])
-  if (held === undefined) {
+  const lookup = useMemo<Lookup>(() => ({ project: of.project, names: read?.names, agents: agents.byId }), [of.project, read?.names, agents.byId])
+  if (read === undefined || items === undefined) {
     if (error === undefined) return <Placeholder />
     return isNotHere(error) ? <NotHere /> : <FailedRead error={error} retry={() => reader.current?.poke()} />
   }
@@ -130,7 +134,7 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
           }}
         />
       )}
-      <List key={made} held={held} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} />
+      <List key={made} held={read} items={items} at={at} reads={() => reads.current} heard={heard === true} toNewest={newest} />
       </OpenedContext.Provider>
       </SeenContext.Provider>
       </PendingContext.Provider>
@@ -153,11 +157,10 @@ class Rows extends Component<{ hold: RefObject<Holder | null>; children: ReactNo
 /** A row drawn again only when its message or whether it is the one jumped to changes: a page put drawn the page alone. */
 const Row = memo(MessageRow)
 
-function List({ held, at, reads, heard, toNewest }: { held: Held; at?: string; reads: () => Reads | null; heard: boolean; toNewest: () => void }) {
+function List({ held, items, at, reads, heard, toNewest }: { held: Held; items: readonly Message[]; at?: string; reads: () => Reads | null; heard: boolean; toNewest: () => void }) {
   const { t } = useChatText()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false })
-  const items = held.items
   const empty = items.length === 0
   // Rows that come at the bottom of a list that reached the newest before they came are new
   // messages; any other are a page read on, which the list at its bottom does not follow.
