@@ -13,7 +13,9 @@ import { ChipName, Content } from '@/content/Chips'
 import { Who } from '@/agents/Mark'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Tip } from '@/ui/Tip'
+import { Refused } from './api/client'
 import type { Agent } from './api/types'
+import { details, FailedRead, RefusalLine } from './app/frames'
 import { AgentName } from './chat/cards/Records'
 import { RefsContext } from './chat/refs'
 import { ActDialog, Choice } from './projects/forms'
@@ -102,6 +104,24 @@ describe('the shared components draw a name visible', () => {
       </RefsContext.Provider>,
     )
     expect(page()).toBe(`worker-${SHOWN}3`)
+  })
+})
+
+describe("a refusal's words and details", () => {
+  const refused = new Refused(422, { kind: 'invalid', code: 'nobody.knows_this', params: { name: `x${RLO}y` }, message: `no ${RLO}such` })
+  it('the service\'s sentence, drawn when the dictionaries have none for its code, in place and as a failed read', async () => {
+    await draw(
+      <>
+        <RefusalLine error={refused} />
+        <FailedRead error={refused} retry={() => {}} />
+      </>,
+    )
+    expect(page().split(`no ${SHOWN}such`)).toHaveLength(3)
+  })
+  it('the details copied', () => {
+    expect(details(refused)).not.toContain(RLO)
+    expect(details(refused)).toContain(`"message":"no ${SHOWN}such"`)
+    expect(details(refused)).toContain(`"name":"x${SHOWN}y"`)
   })
 })
 
