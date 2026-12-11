@@ -1137,7 +1137,13 @@ fn every_api_answer_has_a_policy_that_lets_nothing_load_or_frame_it() {
         ("a refusal", request(s.port, "GET", "/api/projects", &[], None)),
         ("the framework's refusal", request(s.port, "GET", "/api/nothing/here", &[], None)),
         ("a post's answer", posted_answer(s.port, &user, i)),
+        // Refusals the guard makes itself, before any route: a Host not of this machine, a body too large.
+        ("the guard's refusal of a Host", request(s.port, "GET", "/api/projects", &[("Host", "evil.example")], None)),
+        ("the guard's refusal of a body", request(s.port, "GET", "/api/projects", &[("Content-Length", "99999999999")], None)),
     ] {
+        if what.starts_with("the guard's") {
+            assert!([403, 413].contains(&a.status), "{what}: {} {}", a.status, a.body);
+        }
         assert_eq!(a.all("content-security-policy"), [API], "{what}: {}", a.status);
     }
     let a = get(s.port, &format!("/api/attachments/{file}"), &user);
