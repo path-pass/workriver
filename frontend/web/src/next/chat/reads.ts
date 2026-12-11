@@ -34,6 +34,11 @@
 // (`position.invalid`) has the reader read from the newest again; any other shows its frame, and the next read starts again. A closed view's reads end the same way.
 // An ask made of a list drawn before the last page came (its first or last message no longer
 // the list's) reads nothing.
+// **A page's answer is for the edge it was asked from**: it is used, or its refusal handled,
+// only while that edge's position is still the one it was asked with; once the list dropped
+// that edge's page the answer is dropped, a page as much as a refusal, and catching up ends
+// there (what it was for is read once a page reaches the newest again, as any notice heard
+// while the list does not).
 import { Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
@@ -98,10 +103,17 @@ export class Reads {
       for (let more = true; more; ) {
         going(life)
         more = false
-        await this.ask(g, () => this.deps.read({ after: forward(g.held!) }), p => {
-          this.set(g, after(g.held!, p))
-          more = p.newer !== undefined
-        })
+        const from = forward(g.held)
+        const taken = await this.ask(
+          g,
+          () => this.deps.read({ after: from }),
+          p => {
+            this.set(g, after(g.held!, p))
+            more = p.newer !== undefined
+          },
+          () => g.held!.end && forward(g.held!) === from,
+        )
+        if (!taken && g === this.gen && !g.held.end) g.heard = true
       }
     }
     if (g !== this.gen || g.held === undefined) return
@@ -141,7 +153,12 @@ export class Reads {
     const from = h === undefined ? undefined : older(h)
     if (g == null || from === undefined || g.up || g.paused || h!.items[0]?.id !== first) return
     g.up = true
-    await this.ask(g, () => this.deps.read({ before: from }), p => this.set(g, before(g.held!, p)))
+    await this.ask(
+      g,
+      () => this.deps.read({ before: from }),
+      p => this.set(g, before(g.held!, p)),
+      () => older(g.held!) === from,
+    )
     g.up = false
   }
 
@@ -151,11 +168,17 @@ export class Reads {
     const h = g?.held
     if (g == null || h === undefined || h.end || g.on || g.paused || h.items[h.items.length - 1]?.id !== last) return
     g.on = true
-    await this.ask(g, () => this.deps.read({ after: forward(h) }), p => {
-      this.set(g, after(g.held!, p))
-      // What was heard on the way is read now that the list reaches the newest.
-      if (g.held!.end && g.heard) this.deps.again()
-    })
+    const from = forward(h)
+    await this.ask(
+      g,
+      () => this.deps.read({ after: from }),
+      p => {
+        this.set(g, after(g.held!, p))
+        // What was heard on the way is read now that the list reaches the newest.
+        if (g.held!.end && g.heard) this.deps.again()
+      },
+      () => !g.held!.end && forward(g.held!) === from,
+    )
     g.on = false
   }
 
@@ -166,19 +189,22 @@ export class Reads {
 
   /**
    * One request for the list `g`; its answer is used (`use`) or handled as a failure only while
-   * `g` is the list shown, checked in the same step. A failure that is not the list's to handle
-   * (a read stopped because its view closed or hid) goes on up.
+   * `g` is the list shown and, for a page, while the edge it was asked from is still there
+   * (`edge`), checked in the same step. A failure that is not the list's to handle (a read stopped
+   * because its view closed or hid) goes on up. Whether the answer was used.
    */
-  private async ask<T>(g: Gen, request: () => Promise<T>, use: (answer: T) => void): Promise<void> {
+  private async ask<T>(g: Gen, request: () => Promise<T>, use: (answer: T) => void, edge: () => boolean = () => true): Promise<boolean> {
     let p: T
     try {
       p = await request()
     } catch (e) {
-      if (g !== this.gen) return
+      if (g !== this.gen || !edge()) return false
       if (!this.failed(g, e)) throw e
-      return
+      return false
     }
-    if (g === this.gen) use(p)
+    if (g !== this.gen || !edge()) return false
+    use(p)
+    return true
   }
 
   private set(g: Gen, h: Held) {
