@@ -512,7 +512,8 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
     // A row drawn as one paragraph: which rows are drawn first depends on how far the wheel went.
     const like = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(r => r.dataset.author !== 'system' && r.querySelector('[data-text] p:only-child'))
     if (!like) throw new Error('no row drawn as one paragraph to measure the rows coming by')
-    const model = like.cloneNode(true) as HTMLElement
+    // The whole row, as the frames below measure it.
+    const model = like.closest<HTMLElement>('[data-row]')!.cloneNode(true) as HTMLElement
     probe.append(model)
     const high = (text: string, w: number) => {
       probe.style.width = `${w}px`
@@ -520,12 +521,13 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
       return model.getBoundingClientRect().height
     }
     const full = rows.getBoundingClientRect().width
-    let found: { id: string; w: number } | undefined
+    // With the height it has drawn at that width, here, before the list draws it.
+    let found: { id: string; w: number; drawn: number } | undefined
     for (let x = Math.floor(full) - 1; x > full - 120 && !found; x--) {
       for (const m of coming) {
         const f = [0.25, 0.75].find(f => high(m.text, x + f) !== high(m.text, Math.round(x + f)))
         if (f !== undefined) {
-          found = { id: m.id, w: x + f }
+          found = { id: m.id, w: x + f, drawn: high(m.text, x + f) }
           break
         }
       }
@@ -546,11 +548,12 @@ test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', asyn
   await expect(list(page)).toHaveAttribute('data-count', '100')
   const frames = await framesSeen(page)
   // In every frame the row at the top of the view stays where it was, and the chosen row, from
-  // the frame it is first drawn in, has one height: the one it is drawn at, never corrected.
+  // the frame it is first drawn in, has the height measured for it at that width: the one it is
+  // drawn at, never corrected.
   expect(frames.filter(f => f.moved > 1)).toEqual([])
   const heights = frames.flatMap(f => (f.height === undefined ? [] : [f.height]))
   expect(heights.length).toBeGreaterThan(0)
-  expect(new Set(heights).size).toBe(1)
+  expect([...new Set(heights)]).toEqual([chosen!.drawn])
 })
 
 test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async ({ page, d }) => {
