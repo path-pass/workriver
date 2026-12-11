@@ -28,14 +28,19 @@ import { visible } from './visible'
 const PATH = /[\w-]+(?:\/[\w.-]+)+\.\w+/g
 const WHOLE_PATH = new RegExp(`^${PATH.source}$`)
 /**
- * The new page's links (`webLinks`): an http: or https: address with a host. Any other (another
- * scheme, a path of this origin, a scheme-relative `//host`, a fragment of the page itself) is
- * emptied, so it is drawn as its text, a link's and an image's alike.
+ * The new page's links (`webLinks`): an http: or https: address with a host, written with its
+ * authority (`https://`, in any case), and the address it is once parsed, so the link is the
+ * address that was checked (`https:evil` alone parses with a host, but resolves as a path
+ * against the page). Any other (another scheme, a path of this origin, a scheme-relative
+ * `//host`, a fragment of the page itself) is emptied, so it is drawn as its text, a link's
+ * and an image's alike; so is one with a backslash, a space or a control anywhere, which the
+ * URL parser would take or drop where the text shows otherwise.
  */
-function webOnly(url: string): string {
-  if (!URL.canParse(url)) return ''
+export function webOnly(url: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (!/^https?:\/\//i.test(url) || /[\\\u0000-\u0020\u007f]/.test(url) || !URL.canParse(url)) return ''
   const u = new URL(url)
-  return (u.protocol === 'http:' || u.protocol === 'https:') && u.host !== '' ? url : ''
+  return u.host !== '' ? u.href : ''
 }
 
 /** A link to a file of the unit, made by `filePaths`; never fetched. */

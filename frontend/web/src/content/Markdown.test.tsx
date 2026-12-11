@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import MarkdownView from './Markdown'
+import MarkdownView, { webOnly } from './Markdown'
 import { NavigateContext } from './navigation'
 
 const html = (text: string, onFile?: (path: string) => void) => renderToStaticMarkup(<MarkdownView text={text} onFile={onFile} />)
@@ -232,6 +232,32 @@ describe('Markdown an agent wrote', () => {
       const host = web('ask a@b.example\n\n![pic](/x.png)')
       expect(host.querySelector('a')).toBeNull()
       expect(host.textContent).toContain('a@b.example')
+    })
+
+    it.each([
+      ['https:evil', ''],
+      ['//h.example/x', ''],
+      ['https:\\\\evil.example/x', ''],
+      ['https://a.example\\x', ''],
+      [' https://a.example/', ''],
+      ['https://a.example/\t', ''],
+      ['\u0001https://a.example/', ''],
+      ['https://a.example/\u007f', ''],
+      ['HTTPS://A.Example/X', 'https://a.example/X'],
+      ['Http://a.example', 'http://a.example/'],
+      ['https://user:pw@a.example/x', 'https://user:pw@a.example/x'],
+      ['https://a.example/x?q=1#f', 'https://a.example/x?q=1#f'],
+    ])('the transform, given %j as written, gives %j: an explicit http(s):// authority, the address it checked', (given, out) => {
+      expect(webOnly(given)).toBe(out)
+    })
+    it('drawn: what Markdown hands the transform is checked the same, and the link is the address it checked', () => {
+      const hrefs = (text: string) => [...web(text).querySelectorAll('a')].map(a => a.getAttribute('href'))
+      expect(hrefs('[t](https:evil)')).toEqual([])
+      expect(hrefs('[t](//h.example/x)')).toEqual([])
+      expect(hrefs('[t](https:\\\\evil.example/x)')).toEqual([])
+      expect(hrefs('[t](<https://a.example\\x>)')).toEqual([])
+      expect(hrefs('[t](HTTPS://A.Example/X)')).toEqual(['https://a.example/X'])
+      expect(hrefs('[t](https://user:pw@a.example/x)')).toEqual(['https://user:pw@a.example/x'])
     })
 
     it("a link or an image to a fragment of the page is text: it never opens the page itself", () => {
