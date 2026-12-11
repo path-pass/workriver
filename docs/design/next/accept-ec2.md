@@ -62,9 +62,11 @@ in the account; the machine lives 180 minutes and is destroyed after the run; an
 user reaches two places only, the rig's loopback ports and the proxy, which opens the Mantle
 host alone (no other host, no metadata service, no name lookup). One correction to "lives at
 most as long as the machine": the key's own validity is the shorter of 12 hours and the role's
-session, which can outlast the machine. What ends it with the run is the role: the key
-"Inherit[s] the permissions attached to the principal", and `destroy` deletes the role's
-policy and the role.
+session, which can outlast the machine: **the bearer can outlive the machine, by up to 12
+hours.** What ends its use is the role's inline policy: the key "Inherit[s] the permissions
+attached to the principal", and `destroy`'s first act, before anything else it checks or
+deletes, removes that policy (from the role with the run's tag). Until `destroy` has run, a key
+taken from the machine can still make inference calls on the one model.
 
 **The policy** (`ec2.sh`, `create`), with what AWS documents of each key
 (<https://docs.aws.amazon.com/service-authorization/latest/reference/list_bedrock-mantle.html>):
@@ -129,9 +131,13 @@ So: about $0.07 plus three hours of `t4g.small`. A first batch is cents.
 
 The rig's user `wrrig` reaches its loopback on the rig's ports (47900 to 47999: the daemon and a
 dry run's stand-ins, `ACCEPT_PORTS`) and the proxy's port (8899), nothing else: no other local
-service, no name lookup (the resolver on 127.0.0.53 is a loopback port it does not reach, and
-`setup.sh` refuses a machine that looks names up through systemd-resolved's socket, which no
-packet rule sees), no metadata service, no address outside (iptables and ip6tables, by owner).
+service, no name lookup, no metadata service, no address outside (iptables and ip6tables, by
+owner). Name lookups go by packets only: after its installs `setup.sh` points
+`/etc/resolv.conf` at the VPC's resolver (169.254.169.253), which the rule keeps from `wrrig`,
+and stops and masks systemd-resolved, whose Unix sockets and bus name no packet rule sees. It
+then checks as `wrrig` that no name resolves by `getent`, by `resolvectl`, or by a query to the
+VPC's resolver, 127.0.0.53, 127.0.0.54 or 127.0.0.1, or a connection to systemd-resolved's
+sockets, beside root's own lookup and the same probe as root as the control.
 Its one way out is a CONNECT proxy on 127.0.0.1:8899, run as its own user `wrproxy`, which opens
 tunnels on port 443 to `bedrock-mantle.us-east-1.api.aws` only and refuses anything else with
 its own answer, `403 Refused by the accept proxy`. It logs a tunnel's host and bytes and a
@@ -166,6 +172,17 @@ one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, not
 - The whole log of a run stays on the machine (`/var/lib/accept/<run>-<step>.log`, root's);
   only `run.sh`'s own lines (`run: ...`, the rig's verdicts) come back through SSM.
 
+**Accepted risk on the machine.** Root's reading of the archive is not hardened against the
+rig's user (it owns the folder above the archive; the archive's bytes are uploaded as they
+are, its members checked only as listed). Attacking root there gains what the machine's role
+has (inference on the one model, writing under the run's prefix of its own bucket), which the
+rig's user already holds through the key (section 2.1). The boundary that matters is the
+manager's machine opening the archive: **an archive is opened only by `ec2.sh W open STEP`**,
+which lists it and extracts it with Python's `tarfile` data filter into a new empty folder
+(`$W/open/STEP`), refusing any link, device or other special member, an absolute or parent
+path, and a total over 200 MiB; on a refusal nothing is left. Never with `tar`, a file
+manager or another tool.
+
 ## 4. The run, for the Codex half
 
 On the machine that holds the checkout and the manager's AWS credentials (bash, the AWS CLI v2,
@@ -184,19 +201,30 @@ bash $E $W run paid-1        # PAID, one prompt: does gpt-6-luna call a tool thr
 bash $E $W run paid-2        # PAID, one prompt: own_cli, the guide as it is
 bash $E $W run paid-3        # PAID, one prompt: own_cli_hint, the one added sentence
 bash $E $W run paid-4        # PAID, four prompts: escalate, question, stop, file
+bash $E $W open paid-1       # the one way to open an archive (section 3); also each later step
 bash $E $W destroy
 bash $E $W verify
 ```
 
-Read `$W/out/` (each step's archive) after each paid step, before the next: `run` says which
+Read each step's archive after each paid step, before the next, opened by `open STEP` into
+`$W/open/STEP`: `run` says which
 step may run next, and `status` says it at any time.
 
 What each part does, and refuses:
 
 - **Each command sent** is polled by its own id until SSM gives a final status (Success, Failed,
   Cancelled, TimedOut), with a deadline (the step's time and five minutes; past it, the command
-  is cancelled). Its status, exit code and verdicts are recorded (`$W/steps/STEP.rec`), its
-  output kept (`$W/steps/STEP.out`).
+  is cancelled). Its id is recorded (`command=` in `$W/steps/STEP.rec`) before polling, then its
+  status, exit code and verdicts; its output is kept (`$W/steps/STEP.out`). If the script dies
+  while polling, the result is read by hand by that id
+  (`aws ssm get-command-invocation --command-id ID --instance-id INSTANCE`); nothing reconciles
+  it.
+- **Nothing free-form is taken from the machine's output.** A verdict line must be
+  `run: verdict CASE WORD` for an asked case, once, with one of `PASS`, `FAIL`, `NOT_TRIGGERED`,
+  `STOPPED`; an evidence line must name the archive derived from the run and the step, with a
+  digest of 64 hex digits. Any other line of these two kinds marks the step broken
+  (`broken=` in its record): it neither passes nor ends, and no later step runs on it. No value
+  from the output reaches a command or a local path; `collect` and `open` take a known step only.
 - **Collecting** runs after every step, as its own command, whatever the step's result: the
   archive is uploaded by root, downloaded, its SHA-256 checked (`$W/out/`). If that part fails,
   `collect STEP` does it again; no step runs while an earlier step's archive is not collected.
@@ -213,22 +241,32 @@ What each part does, and refuses:
 
 ## 5. Create, destroy, verify
 
-- **Create** records each thing in `$W/manifest` as soon as it exists (with the account and the
-  region), and refuses a name that exists before it: the bucket (`head-bucket` must say 404),
-  the role, the profile, the group. Interrupted, it is run again and goes on from the manifest;
-  `run-instances` carries the run's client token. The new profile's delay is waited out (that
+- **Create** requires the bundle's proof (`accept-bundle-arm64.proved`, written by
+  `container.sh` only when both dry runs passed, holding the digest it proved, which must be the
+  bundle's); a bundle left by a failed proof is refused, and `bundle` builds it again. It records
+  each thing in `$W/manifest` as soon as it exists (with the account and the region; the names
+  are there from the first line), and refuses a name that exists before it: the bucket
+  (`head-bucket` must say 404), the role, the profile, the group. Interrupted, it is run again
+  and goes on from the manifest, reading each existing thing's tag again before using it; the
+  image and the instance type are recorded before the launch; `run-instances` carries the run's
+  client token. The new profile's delay is waited out (that
   one error, for three minutes). A refusal by AWS (access denied) stops it, said as such.
 - **Every verb** first checks that the signed-in account is the manifest's.
-- **Destroy** refuses while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it
-  up). It works from the manifest and checks the tag before each deletion: a thing without
-  `wr-accept=<run>` is not touched (the script stops and says so). It tolerates what is gone
+- **Destroy** first removes the role's inline policy (the role must carry the run's tag), before
+  anything that can stop it: that is what ends the key's use (section 2.1). Then it refuses
+  while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it up; with the policy
+  gone the archive can no longer be uploaded). It works from the manifest and checks the tag
+  before each deletion: a thing without `wr-accept=<run>` is not touched (the script stops and
+  says so). The profile, the role and the bucket are found by their names, whatever create
+  recorded of them. It tolerates what is gone
   already (a missing thing is told apart from a refused call), waits for the instance to be
   terminated, retries the group while its network interface detaches (ten minutes), and empties
   the bucket of every version, delete marker and unfinished upload before deleting it. Run
   again, it does nothing to what is gone.
-- **Verify** checks each recorded id and name on its own (the instance terminated or gone; the
-  volume, the network interface, the group, the profile, the role and the bucket gone, a 404
-  told apart from a refusal) and, by the tag, that no volume, interface, group or live instance
+- **Verify** checks each recorded id, and the profile, the role and the bucket by their names
+  whatever create recorded, on its own (the instance terminated or gone; the volume, the
+  network interface, the group, the profile, the role and the bucket gone, a 404 told apart
+  from a refusal; anything left, tagged or not, fails it) and, by the tag, that no volume, interface, group or live instance
   is left. It records `verified` in the manifest. The manifest and `$W` are kept until then; the
   evidence is kept where it belongs before `$W` is deleted.
 
@@ -254,7 +292,10 @@ What each part does, and refuses:
 by digest), runs `setup.sh` and `run.sh dry` for both harnesses there, as on the machine, and
 prints the verdicts, the time and the peak memory. It reaches no AWS host: the proxy opens the
 npm registry instead (`ACCEPT_PROXY_HOST`, which only this proof sets, and with which a live run
-is refused). `bundle` in `ec2.sh` runs both, before `create`.
+is refused), and the container's own resolver stands in for the VPC's (`ACCEPT_RESOLVER`, only
+this proof sets it). When both dry runs pass it writes the digest it proved
+(`accept-bundle-arm64.proved`), which `create` requires. `bundle` in `ec2.sh` runs both, before
+`create`.
 
 Measured once (an arm64 host, Docker, 4 jobs, a cold Cargo cache): the build took 372 s with a
 peak of 2,071 MiB in its container, and the bundle is 7.7 MB. The proof took 102 s (setup and

@@ -638,6 +638,11 @@ fn rate_limit(r: &mut Run) -> Step<()> {
     if n == 0 {
         return Err(fail("the stop came before any request reached the stand-in"));
     }
+    // Codex: no retry of a rate limit, which its built-in Bedrock provider cannot be told
+    // (accept.md section 3, Retries): exactly the one request.
+    if r.codex().is_some() && n != 1 {
+        return Err(fail(format!("Codex made {n} requests on a rate limit, not exactly one")));
+    }
     Ok(())
 }
 

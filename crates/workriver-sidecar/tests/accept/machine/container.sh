@@ -9,7 +9,9 @@
 #   bash crates/workriver-sidecar/tests/accept/machine/container.sh BUNDLE_DIR [arm64|amd64]
 #
 # BUNDLE_DIR: bundle.sh's output (accept-bundle-<arch>.tar.gz and its .sha256). Prints each run's
-# verdict lines and exit, the time taken, and the container's peak memory (cgroup v2).
+# verdict lines and exit, the time taken, and the container's peak memory (cgroup v2). Only when
+# both dry runs passed does it write the digest it proved (accept-bundle-<arch>.proved), which
+# ec2.sh's create requires; a failed proof writes none.
 set -euo pipefail
 
 dir=$(cd "${1:?the bundle folder}" && pwd)
@@ -18,16 +20,20 @@ case "$arch" in arm64|amd64) ;; *) echo "container: arm64 or amd64" >&2; exit 2 
 b=accept-bundle-$arch.tar.gz
 [ -f "$dir/$b" ] && [ -f "$dir/accept-bundle-$arch.sha256" ] || { echo "container: no bundle in $dir" >&2; exit 2; }
 # Ubuntu 24.04 as pulled for this proof (its index digest).
+sha=$(cat "$dir/accept-bundle-$arch.sha256")
+rm -f "$dir/accept-bundle-$arch.proved"
 image=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 started=$(date +%s)
 # seccomp=unconfined: Docker's default profile refuses the user namespace Codex's sandbox makes
 # (an EC2 instance has no such filter; setup.sh checks the namespace either way).
 docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt seccomp=unconfined --sysctl net.ipv6.conf.all.disable_ipv6=0 \
-  --sysctl net.ipv6.conf.lo.disable_ipv6=0 -v "$dir:/bundle:ro" -e SHA="$(cat "$dir/accept-bundle-$arch.sha256")" -e B="$b" \
+  --sysctl net.ipv6.conf.lo.disable_ipv6=0 -v "$dir:/bundle:ro" -e SHA="$sha" -e B="$b" \
   "$image" bash -euo pipefail -c '
     echo "$SHA  /bundle/$B" | sha256sum -c - >/dev/null
     tar -xzf "/bundle/$B" -C /opt
     export ACCEPT_PROXY_HOST=registry.npmjs.org
+    # No VPC here: the container'"'"'s own resolver stands in for it.
+    ACCEPT_RESOLVER=$(awk '"'"'/^nameserver/ {print $2; exit}'"'"' /etc/resolv.conf); export ACCEPT_RESOLVER
     bash /opt/accept/machine/setup.sh
     code=0
     for h in codex claude; do
@@ -39,3 +45,6 @@ docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt secc
     exit $code
   '
 echo "container: the dry runs passed in $(( $(date +%s) - started )) s"
+# Written whole, then renamed: the digest of the bundle these runs proved.
+echo "$sha" > "$dir/accept-bundle-$arch.proved.part"
+mv "$dir/accept-bundle-$arch.proved.part" "$dir/accept-bundle-$arch.proved"

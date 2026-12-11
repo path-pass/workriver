@@ -7,6 +7,8 @@
 #   ec2.sh WORK create codex           make the bucket, role, profile, group and instance
 #   ec2.sh WORK run STEP               run one step on the machine, then collect its archive
 #   ec2.sh WORK collect STEP           collect a step's archive again (when that part failed)
+#   ec2.sh WORK open STEP              list a collected archive and extract it, safely (the only
+#                                      way to open one: accept-ec2.md section 3)
 #   ec2.sh WORK status                 what the manifest holds, and which step may run next
 #   ec2.sh WORK destroy                delete what the manifest names, checking the tag first
 #   ec2.sh WORK verify                 check that each recorded thing is gone
@@ -53,7 +55,7 @@ nap() { sleep "${EC2_NAP:-$1}"; }
 die() { echo "ec2: $*" >&2; exit 2; }
 
 WORK=${1:?the run\'s scratch folder}
-verb=${2:?bundle, create, run, collect, status, destroy or verify}
+verb=${2:?bundle, create, run, collect, open, status, destroy or verify}
 M=$WORK/manifest
 
 # --- the manifest: key=value lines, appended as things are made; the last value counts -------
@@ -107,6 +109,9 @@ send() {
   must ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript --timeout-seconds 120 \
     --comment "$TAGK $RUN $step" --parameters "$params" --query Command.CommandId --output text
   local cid=$OUT deadline=$(( $(date +%s) + secs + 300 ))
+  # Kept before polling: a result lost here is read by hand, by this id
+  # (aws ssm get-command-invocation --command-id ID --instance-id INSTANCE).
+  srec "$step" command "$cid"
   say "$step: command sent; polling it to its end (at most $(( (secs + 300) / 60 )) min)"
   STATUS=Pending CODE=""
   while :; do
@@ -140,7 +145,9 @@ load() {
 
 # --- bundle ------------------------------------------------------------------------------------
 do_bundle() {
-  [ ! -e "$WORK/bundle/$BUNDLE" ] || die "$WORK/bundle has a bundle already"
+  [ ! -e "$WORK/bundle/accept-bundle-arm64.proved" ] || die "$WORK/bundle has a proved bundle already"
+  # A bundle left by a failed proof is built again.
+  rm -f "$WORK/bundle/$BUNDLE" "$WORK/bundle/accept-bundle-arm64.sha256"
   bash "$HERE/bundle.sh" "$WORK/bundle" arm64
   # Its proof in a container, as on the machine (dry, both harnesses; no AWS host reached).
   bash "$HERE/container.sh" "$WORK/bundle" arm64
@@ -158,6 +165,8 @@ do_create() {
   [ -f "$b" ] && [ -f "$WORK/bundle/accept-bundle-arm64.sha256" ] || die "no bundle: run '$0 $WORK bundle' first"
   local sha; sha=$(cat "$WORK/bundle/accept-bundle-arm64.sha256")
   [ "$(sha256 "$b")" = "$sha" ] || die "the bundle is not the one its SHA-256 names"
+  [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved" 2>/dev/null)" = "$sha" ] \
+    || die "the bundle has not passed its proof in a container: run '$0 $WORK bundle' again"
   if [ -f "$M" ]; then
     [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
     [ -z "$(m created)" ] || die "created already (status, run, destroy)"
@@ -184,6 +193,8 @@ do_create() {
     must s3api put-bucket-tagging --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --tagging "TagSet=[{$tag}]"
     rec bucket.tagged 1
   fi
+  # On a resume too: nothing existing is used before its tag is read again.
+  tagged_bucket "$BUCKET" || die "the bucket $BUCKET does not carry $TAGK=$RUN: not used"
   must s3api put-public-access-block --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --public-access-block-configuration \
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
   if [ -z "$(m bundle.put)" ]; then
@@ -213,6 +224,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": [
     must iam create-role --role-name "$NAME" --assume-role-policy-document "$trust" --tags "$tag"
     rec role.made 1
   fi
+  tagged_role "$NAME" || die "the role $NAME does not carry $TAGK=$RUN: not used"
   must iam put-role-policy --role-name "$NAME" --policy-name "$NAME" --policy-document "$policy"
   rec role.policy 1
   must iam attach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM"
@@ -223,6 +235,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": [
     must iam create-instance-profile --instance-profile-name "$NAME" --tags "$tag"
     rec profile.made 1
   fi
+  tagged_profile "$NAME" || die "the instance profile $NAME does not carry $TAGK=$RUN: not used"
   if [ -z "$(m profile.role)" ]; then
     must iam add-role-to-instance-profile --instance-profile-name "$NAME" --role-name "$NAME"
     rec profile.role 1
@@ -239,16 +252,25 @@ print(json.dumps({"Version": "2012-10-17", "Statement": [
       --tag-specifications "ResourceType=security-group,Tags=[{$tag}]" --query GroupId --output text
     rec sg "$OUT"
   fi
+  tagged_group "$(m sg)" || die "the group $(m sg) does not carry $TAGK=$RUN: not used"
 
   # The instance: the run's client token (a lost answer is recovered by the same call), its own
   # end after LIFETIME_MIN (shutdown, then terminate), IMDSv2 only.
   if [ -z "$(m instance)" ]; then
     # t4g.small (2 GiB); ACCEPT_INSTANCE_TYPE=t4g.medium (4 GiB) when the dry steps ran out of memory.
-    local TYPE=${ACCEPT_INSTANCE_TYPE:-t4g.small}
-    case "$TYPE" in t4g.small|t4g.medium) ;; *) die "ACCEPT_INSTANCE_TYPE: t4g.small or t4g.medium" ;; esac
-    rec type "$TYPE"
-    must ssm get-parameter --name "$AMI_PARAM" --query Parameter.Value --output text
-    local ami=$OUT ud deadline=$(( $(date +%s) + 180 ))
+    # The image and the type are recorded before the launch, so a resumed launch (the same client
+    # token) asks for the same instance.
+    if [ -z "$(m type)" ]; then
+      local t=${ACCEPT_INSTANCE_TYPE:-t4g.small}
+      case "$t" in t4g.small|t4g.medium) ;; *) die "ACCEPT_INSTANCE_TYPE: t4g.small or t4g.medium" ;; esac
+      rec type "$t"
+    fi
+    if [ -z "$(m ami)" ]; then
+      must ssm get-parameter --name "$AMI_PARAM" --query Parameter.Value --output text
+      rec ami "$OUT"
+    fi
+    local TYPE ami ud deadline=$(( $(date +%s) + 180 ))
+    TYPE=$(m type) ami=$(m ami)
     ud=$(printf '#!/bin/bash\nshutdown -h +%s\n' "$LIFETIME_MIN")
     while :; do
       if call ec2 run-instances --client-token "$RUN" --image-id "$ami" --instance-type "$TYPE" \
@@ -332,6 +354,7 @@ judge() {
     [ "$status" = Success ] && [ "$code" = 0 ] || { echo "setup: $status, exit $code"; return 1; }
     return 0
   fi
+  [ -z "$(sr "$step" broken)" ] || { echo "$step is broken: $(sr "$step" broken)"; return 1; }
   [ "$(sr "$step" collected)" = yes ] || { echo "$step's archive is not collected"; return 1; }
   for c in ${CASES//,/ }; do
     v=$(sr "$step" "verdict.$c")
@@ -389,13 +412,26 @@ do_run() {
   send "$step" "$SECS" 'install -d -m 0700 /var/lib/accept' \
     "ACCEPT_RUN_ID=$rid bash /opt/accept/machine/run.sh $MODE $HARNESS $CASES > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
   srec "$step" status "$STATUS"; srec "$step" code "${CODE:-none}"
-  local line
+  # Nothing free-form is taken from the machine's output: a verdict is a fixed word for an asked
+  # case, once; the archive's name must be the one derived from the run and the step, its digest
+  # 64 hex digits. Any other line of these two kinds marks the step broken.
+  local line c v want; want=$(archive_of "$step")
   while IFS= read -r line; do
     case "$line" in
-      "run: verdict "*) set -- $line; srec "$step" "verdict.$3" "$4"; say "$step: $3 $4" ;;
-      "run: evidence "*) set -- $line; srec "$step" archive "$3"; srec "$step" sha "$5" ;;
+      "run: verdict "*)
+        if [[ "$line" =~ ^run:\ verdict\ ([a-z_]+)\ (PASS|FAIL|NOT_TRIGGERED|STOPPED)$ ]]; then
+          c=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+          if [[ ",$CASES," == *",$c,"* ]] && [ -z "$(sr "$step" "verdict.$c")" ]; then
+            srec "$step" "verdict.$c" "$v"; say "$step: $c $v"
+          else srec "$step" broken "a verdict for a case not asked, or twice"; fi
+        else srec "$step" broken "a verdict line not of the fixed form"; fi ;;
+      "run: evidence "*)
+        if [[ "$line" =~ ^run:\ evidence\ ([^\ ]+)\ sha256\ ([0-9a-f]{64})$ ]] && [ "${BASH_REMATCH[1]}" = "$want" ] && [ -z "$(sr "$step" sha)" ]; then
+          srec "$step" archive "$want"; srec "$step" sha "${BASH_REMATCH[2]}"
+        else srec "$step" broken "an evidence line not naming $want with one digest"; fi ;;
     esac
   done < "$WORK/steps/$step.out"
+  [ -z "$(sr "$step" broken)" ] || say "$step: BROKEN: $(sr "$step" broken)"
   do_collect_step "$step"
   if judge "$step" pass >/dev/null 2>&1; then say "$step: passed"; else say "$step: not passed: $(judge "$step" pass || true)"; fi
   local next="" s found=0
@@ -407,9 +443,15 @@ do_run() {
 }
 
 # --- collect -----------------------------------------------------------------------------------
+# The archive a step's run writes: derived from the run and the step alone.
+archive_of() { step_def "$1"; echo "accept-$HARNESS-$MODE-$RUN-$1.tar.gz"; }
+
 do_collect_step() {
   local step=$1 archive sha
   archive=$(sr "$step" archive) sha=$(sr "$step" sha)
+  if [ -n "$archive" ]; then
+    [ "$archive" = "$(archive_of "$step")" ] && [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$step's record does not hold its own archive"
+  fi
   if [ -z "$archive" ]; then
     srec "$step" collected none
     say "$step: no archive (the rig ended before packing, or root refused it): read $WORK/steps/$step.out"
@@ -427,11 +469,50 @@ do_collect_step() {
 
 do_collect() {
   local step=${1:?a step}
+  case " $STEPS " in *" $step "*) [ "$step" != setup ] || die "setup has no archive" ;; *) die "no step $step (steps: $STEPS)" ;; esac
   load
   [ -f "$WORK/steps/$step.rec" ] || die "$step has not run"
   [ "$(sr "$step" collected)" != yes ] || die "$step is collected already"
-  rm -f "$WORK/out/$(sr "$step" archive)"
+  rm -f "$WORK/out/$(archive_of "$step")"
   do_collect_step "$step"
+}
+
+# --- open --------------------------------------------------------------------------------------
+# The one way an archive is opened on the manager's machine: listed, then extracted with Python
+# tarfile's data filter into a new empty folder (WORK/open/STEP), refusing any link, device or
+# other special member, an absolute or parent path, and a total over 200 MiB. The archive was
+# written on the machine by the rig's user, whom this boundary is against (accept-ec2.md 3).
+do_open() {
+  local step=${1:?a step}
+  case " $STEPS " in *" $step "*) [ "$step" != setup ] || die "setup has no archive" ;; *) die "no step $step (steps: $STEPS)" ;; esac
+  [ -f "$M" ] || die "no manifest in $WORK"
+  RUN=$(m run)
+  local a; a="$WORK/out/$(archive_of "$step")"
+  [ "$(sr "$step" collected)" = yes ] && [ -f "$a" ] || die "$step's archive is not collected"
+  [ ! -e "$WORK/open/$step" ] || die "$WORK/open/$step exists already"
+  mkdir -p "$WORK/open"
+  mkdir "$WORK/open/$step"
+  python3 -I - "$a" "$WORK/open/$step" <<'PY' || { rm -rf "$WORK/open/$step"; die "$step's archive refused: nothing extracted"; }
+import os, sys, tarfile
+src, dst = sys.argv[1], sys.argv[2]
+if not hasattr(tarfile, "data_filter"):
+    sys.exit("this Python has no tarfile data filter (3.12, or a 3.8.17+ / 3.9.17+ / 3.10.12+ / 3.11.4+ release)")
+total = 0
+with tarfile.open(src, "r:gz") as t:
+    members = t.getmembers()
+    for m in members:
+        n = m.name
+        if not (m.isreg() or m.isdir()):
+            sys.exit(f"refused: a member that is not a file or a folder ({n!r})")
+        if n.startswith("/") or ".." in n.replace("\\", "/").split("/"):
+            sys.exit(f"refused: an absolute or parent path ({n!r})")
+        total += m.size
+        if total > 200 << 20:
+            sys.exit("refused: over 200 MiB in all")
+        print(f"{m.size:>12} {n}")
+    t.extractall(dst, members=members, filter="data")
+print(f"open: {len(members)} members, {total} bytes, in {dst}")
+PY
 }
 
 # --- status ------------------------------------------------------------------------------------
@@ -461,10 +542,16 @@ retry_until() {  # retry_until SECONDS WHAT aws-args...: until done or gone
 
 do_destroy() {
   load
+  # First, before anything that can stop it: the role's inline policy, the grant the short-term
+  # key inherits. Removing it is what ends the key's use (the key itself lives up to 12 hours).
+  if tagged_role "$NAME"; then
+    call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
+    say "the role's policy removed: the bearer can do nothing more"
+  elif ! gone; then die "the role $NAME does not carry $TAGK=$RUN: not touched"; fi
   local s
   for s in $STEPS; do
     if [ -f "$WORK/steps/$s.rec" ] && [ -n "$(sr "$s" archive)" ] && [ "$(sr "$s" collected)" != yes ]; then
-      [ "${ACCEPT_DESTROY_UNCOLLECTED:-}" = 1 ] || die "$s's archive is not collected (collect it, or ACCEPT_DESTROY_UNCOLLECTED=1 to give it up)"
+      [ "${ACCEPT_DESTROY_UNCOLLECTED:-}" = 1 ] || die "$s's archive is not collected (the role's policy is gone already, so it cannot be uploaded now: ACCEPT_DESTROY_UNCOLLECTED=1 gives it up)"
     fi
   done
   if [ -n "$ID" ]; then
@@ -488,31 +575,27 @@ do_destroy() {
     elif gone; then say "group gone already"
     else die "the group does not carry $TAGK=$RUN: not touched"; fi
   fi
-  if [ -n "$(m profile.made)" ]; then
-    if tagged_profile "$NAME"; then
-      call iam remove-role-from-instance-profile --instance-profile-name "$NAME" --role-name "$NAME" || gone || die "remove-role: ${ERR:0:300}"
-      call iam delete-instance-profile --instance-profile-name "$NAME" || gone || die "delete-instance-profile: ${ERR:0:300}"
-      say "instance profile deleted"
-    elif gone; then say "instance profile gone already"
-    else die "the instance profile does not carry $TAGK=$RUN: not touched"; fi
-  fi
-  if [ -n "$(m role.made)" ]; then
-    if tagged_role "$NAME"; then
-      call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
-      call iam detach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM" || gone || die "detach-role-policy: ${ERR:0:300}"
-      retry_until 120 "delete the role" iam delete-role --role-name "$NAME"
-      say "role deleted"
-    elif gone; then say "role gone already"
-    else die "the role does not carry $TAGK=$RUN: not touched"; fi
-  fi
-  if [ -n "$(m bucket.made)" ]; then
-    if tagged_bucket "$BUCKET"; then
-      empty_bucket
-      retry_until 120 "delete the bucket" s3api delete-bucket --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT"
-      say "bucket deleted"
-    elif gone; then say "bucket gone already"
-    else die "the bucket does not carry $TAGK=$RUN: not touched"; fi
-  fi
+  # The profile, the role and the bucket by their names, which the manifest holds from its first
+  # line, whatever create recorded of them.
+  if tagged_profile "$NAME"; then
+    call iam remove-role-from-instance-profile --instance-profile-name "$NAME" --role-name "$NAME" || gone || die "remove-role: ${ERR:0:300}"
+    call iam delete-instance-profile --instance-profile-name "$NAME" || gone || die "delete-instance-profile: ${ERR:0:300}"
+    say "instance profile deleted"
+  elif gone; then say "no instance profile $NAME"
+  else die "the instance profile $NAME does not carry $TAGK=$RUN: not touched"; fi
+  if tagged_role "$NAME"; then
+    call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
+    call iam detach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM" || gone || die "detach-role-policy: ${ERR:0:300}"
+    retry_until 120 "delete the role" iam delete-role --role-name "$NAME"
+    say "role deleted"
+  elif gone; then say "no role $NAME"
+  else die "the role $NAME does not carry $TAGK=$RUN: not touched"; fi
+  if tagged_bucket "$BUCKET"; then
+    empty_bucket
+    retry_until 120 "delete the bucket" s3api delete-bucket --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT"
+    say "bucket deleted"
+  elif gone; then say "no bucket $BUCKET"
+  else die "the bucket $BUCKET does not carry $TAGK=$RUN: not touched"; fi
   rec destroyed "$(date -u +%FT%TZ)"
   say "destroyed; next: $0 $WORK verify"
 }
@@ -555,13 +638,12 @@ do_verify() {
   if [ -n "$v" ]; then if call ec2 describe-volumes --volume-ids "$v"; then check "still there" volume; else gone && check ok volume || check "${ERR:0:80}" volume; fi; fi
   if [ -n "$e" ]; then if call ec2 describe-network-interfaces --network-interface-ids "$e"; then check "still there" "network interface"; else gone && check ok "network interface" || check "${ERR:0:80}" "network interface"; fi; fi
   if [ -n "$(m sg)" ]; then if call ec2 describe-security-groups --group-ids "$(m sg)"; then check "still there" group; else gone && check ok group || check "${ERR:0:80}" group; fi; fi
-  if [ -n "$(m profile.made)" ]; then if call iam get-instance-profile --instance-profile-name "$NAME"; then check "still there" "instance profile"; else gone && check ok "instance profile" || check "${ERR:0:80}" "instance profile"; fi; fi
-  if [ -n "$(m role.made)" ]; then if call iam get-role --role-name "$NAME"; then check "still there" role; else gone && check ok role || check "${ERR:0:80}" role; fi; fi
-  if [ -n "$(m bucket.made)" ]; then
-    if call s3api head-bucket --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT"; then check "still there" bucket
-    elif grep -q -e "Not Found" -e "(404)" <<<"$ERR"; then check ok bucket
-    else check "${ERR:0:80}" bucket; fi
-  fi
+  # By name, always: the manifest holds the names from its first line.
+  if call iam get-instance-profile --instance-profile-name "$NAME"; then check "still there" "instance profile"; else gone && check ok "instance profile" || check "${ERR:0:80}" "instance profile"; fi
+  if call iam get-role --role-name "$NAME"; then check "still there" role; else gone && check ok role || check "${ERR:0:80}" role; fi
+  if call s3api head-bucket --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT"; then check "still there" bucket
+  elif grep -q -e "Not Found" -e "(404)" <<<"$ERR"; then check ok bucket
+  else check "${ERR:0:80}" bucket; fi
   set -f
   for k in "ec2 describe-volumes --filters Name=tag:$TAGK,Values=$RUN --query Volumes[].VolumeId" \
            "ec2 describe-network-interfaces --filters Name=tag:$TAGK,Values=$RUN --query NetworkInterfaces[].NetworkInterfaceId" \
@@ -586,6 +668,7 @@ case "$verb" in
   run) do_run "${3:-}" ;;
   collect) do_collect "${3:-}" ;;
   status) do_status ;;
+  open) do_open "${3:-}" ;;
   destroy) do_destroy ;;
   verify) do_verify ;;
   *) die "no verb $verb" ;;

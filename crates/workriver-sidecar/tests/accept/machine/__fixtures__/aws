@@ -4,7 +4,8 @@ shapes ec2.sh asks for (`--query ... --output text`), from a state file, and nev
 anything. Made-up data only: the account is AWS's documentation example.
 
 FAKE_AWS_STATE: the state file (JSON). FAKE_AWS_LOG: every call, one line each.
-FAKE_VERDICTS: CASE=VERDICT,... overriding a case's PASS. FAKE_FAIL: OP=ERROR,... the next call
+FAKE_VERDICTS: CASE=VERDICT,... overriding a case's PASS. FAKE_EXTRA: lines (|-separated) added to
+a run's output, as a rig could print them. FAKE_FAIL: OP=ERROR,... the next call
 of OP fails once with ERROR's text (for the retries and refusals).
 """
 
@@ -291,6 +292,7 @@ def send(st, a):
         sha = hashlib.sha256(st["archives"][name].encode()).hexdigest()
         lines.append(f"run: evidence {name} sha256 {sha}")
         code = 1 if any(v == "FAIL" for v in over.values() if v and any(l.endswith(f" {v}") for l in lines)) else 0
+        lines.extend(x for x in os.environ.get("FAKE_EXTRA", "").split("|") if x)
         lines.append(f"run: exit {code}")
         status = "Success" if code == 0 else "Failed"
         out = "\n".join(lines)

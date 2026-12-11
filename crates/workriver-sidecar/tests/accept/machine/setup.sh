@@ -11,11 +11,13 @@
 #   their pinned versions, and a Python venv with boto3 and AWS's token generator, all there;
 #   nothing installed system-wide but the distribution's python3-venv, curl, iptables, xz, procps);
 # - the rule (iptables and ip6tables, by user): `wrrig` reaches its loopback on the rig's port
-#   range (RIG_PORTS) and the proxy's port alone: no other local service, no name lookup (not
-#   the resolver on 127.0.0.53, and the machine must not look names up through
-#   systemd-resolved's socket, which no packet rule sees: checked), no metadata service, no
-#   address outside; `wrproxy` reaches port 443 and DNS; root is unchanged (this setup and
-#   run.sh need the network and the instance's role);
+#   range (RIG_PORTS) and the proxy's port alone: no other local service, no name lookup, no
+#   metadata service, no address outside; `wrproxy` reaches port 443 and DNS; root is unchanged
+#   (this setup and run.sh need the network and the instance's role);
+# - after the installs, names looked up only by packets: /etc/resolv.conf names the VPC's
+#   resolver, systemd-resolved (whose Unix sockets and bus name no packet rule sees) is stopped
+#   and masked, and as the rig's user no name resolves by getent, resolvectl or the resolver's
+#   sockets: checked, against root's own lookup as the control;
 # - unprivileged user namespaces allowed (Ubuntu 24.04's AppArmor restriction lifted), which
 #   Codex's sandbox needs, checked as the rig's user;
 # - the proxy, started as `wrproxy`, allowing the Bedrock Mantle host of us-east-1 alone. The
@@ -35,6 +37,10 @@ RIG_PORTS=47900:47999
 # ACCEPT_PROXY_HOST replaces it only for the bundle's proof in a container (accept-ec2.md section
 # 7), so that proof reaches no AWS host; ec2.sh never sets it.
 HOSTS="${ACCEPT_PROXY_HOST:-bedrock-mantle.us-east-1.api.aws}"
+# The VPC's resolver (Amazon's fixed address in every VPC). ACCEPT_RESOLVER replaces it only in
+# the container's proof, which has no VPC.
+RESOLVER="${ACCEPT_RESOLVER:-169.254.169.253}"
+[[ "$RESOLVER" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "setup: ACCEPT_RESOLVER is not an IPv4 address" >&2; exit 2; }
 ROOT=/opt/accept
 
 step() { echo "setup: $*"; }
@@ -123,12 +129,47 @@ fi
 runuser -u wrrig -- unshare --user --map-root-user true \
   || { echo "setup: wrrig cannot make a user namespace: Codex's sandbox would fail every command" >&2; exit 2; }
 
-step "name lookups only through packets the rule sees"
-# glibc's `resolve` module asks systemd-resolved over a Unix socket, which no packet rule stops:
-# the hosts line must not name it (Ubuntu's default is `files dns`, through 127.0.0.53).
-if grep -E '^hosts:' /etc/nsswitch.conf | grep -qw resolve; then
-  echo "setup: /etc/nsswitch.conf looks names up through systemd-resolved's socket" >&2; exit 2
+step "name lookups only through packets the rule sees (the resolver $RESOLVER)"
+# systemd-resolved answers over Unix sockets and the system bus, which no packet rule stops: it
+# is stopped and masked, and resolv.conf names the VPC's resolver, which the rule keeps from the
+# rig's user. (A container has no systemd: nothing to stop there.)
+if [ -d /run/systemd/system ]; then
+  systemctl stop systemd-resolved.service
+  systemctl mask systemd-resolved.service >/dev/null
 fi
+[ ! -L /etc/resolv.conf ] || rm /etc/resolv.conf
+printf 'nameserver %s\n' "$RESOLVER" > /etc/resolv.conf
+# glibc's `resolve` module asks systemd-resolved itself: the hosts line must not name it.
+if grep -E '^hosts:' /etc/nsswitch.conf | grep -qw resolve; then
+  echo "setup: /etc/nsswitch.conf looks names up through systemd-resolved" >&2; exit 2
+fi
+# The probe: a DNS query for the host to each resolver address, and a connection to each of
+# systemd-resolved's Unix sockets; prints what answered.
+probe='import socket, struct, sys
+host, addrs = sys.argv[1], sys.argv[2:]
+q = struct.pack(">6H", 0x5157, 0x0100, 1, 0, 0, 0) + b"".join(bytes([len(p)]) + p.encode() for p in host.split(".")) + b"\0" + struct.pack(">2H", 1, 1)
+got = []
+for a in addrs:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+    try:
+        s.sendto(q, (a, 53))
+        if s.recv(512)[:2] == q[:2]: got.append("dns " + a)
+    except OSError: pass
+for p in ("/run/systemd/resolve/io.systemd.Resolve", "/run/systemd/resolve/io.systemd.Resolve.Monitor"):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try: s.connect(p); got.append("socket " + p)
+    except OSError: pass
+print(" ".join(got))'
+name=${HOSTS%% *}
+# The control: root resolves the name, by glibc and by the probe, so the probe can see an answer.
+getent hosts "$name" >/dev/null || { echo "setup: root cannot look $name up through $RESOLVER" >&2; exit 2; }
+[ -n "$(/usr/bin/python3 -I -c "$probe" "$name" "$RESOLVER")" ] || { echo "setup: the probe saw no answer from $RESOLVER as root" >&2; exit 2; }
+if runuser -u wrrig -- getent hosts "$name" >/dev/null 2>&1; then echo "setup: wrrig looked $name up (getent)" >&2; exit 2; fi
+if command -v resolvectl >/dev/null && runuser -u wrrig -- resolvectl query "$name" >/dev/null 2>&1; then
+  echo "setup: wrrig looked $name up (resolvectl)" >&2; exit 2
+fi
+got=$(runuser -u wrrig -- /usr/bin/python3 -I -c "$probe" "$name" "$RESOLVER" 127.0.0.53 127.0.0.54 127.0.0.1)
+[ -z "$got" ] || { echo "setup: wrrig reached a resolver: $got" >&2; exit 2; }
 
 step "the proxy on 127.0.0.1:$PROXY_PORT for $HOSTS"
 pkill -u wrproxy -f "$ROOT/machine/proxy.py" 2>/dev/null || true
