@@ -162,7 +162,7 @@ describe('a scrollTop the list did not write is the reader’s (page.md 7.1)', (
       const v = view()
       v.h.place = { at: 'bottom' }
       v.h.put()
-      const touch = (type: string, [x, y]: [number, number]) => v.s.dispatchEvent(Object.assign(new Event(type), { touches: [{ clientX: x, clientY: y }] }))
+      const touch = (type: string, [x, y]: [number, number]) => v.s.dispatchEvent(Object.assign(new Event(type), { touches: [{ identifier: 0, clientX: x, clientY: y }] }))
       touch('touchstart', points[0]!)
       for (const p of points.slice(1)) touch('touchmove', p)
       return v.h.place.at
@@ -171,5 +171,44 @@ describe('a scrollTop the list did not write is the reader’s (page.md 7.1)', (
     expect(drag([[100, 50], [140, 50], [180, 55]]), 'sideways').toBe('bottom')
     expect(drag([[100, 50], [100, 58]]), 'a tremble').toBe('bottom')
     expect(drag([[100, 90], [100, 50]]), 'up: toward the newest').toBe('bottom')
+  })
+
+  it('a wheel that does not scroll the list lets nothing go: a zoom, one taken before, one a scroller inside takes', () => {
+    const turn = (e: { ctrlKey?: boolean; taken?: boolean; inner?: number }) => {
+      const v = view()
+      v.h.place = { at: 'bottom' }
+      v.h.put()
+      const ev = Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -100, ctrlKey: e.ctrlKey ?? false })
+      if (e.taken) ev.preventDefault()
+      // A scroller inside a row, at `inner` px from its own top.
+      if (e.inner !== undefined) Object.defineProperty(ev, 'target', { value: { scrollTop: e.inner, parentElement: v.s } })
+      v.s.dispatchEvent(ev)
+      return v.h.place.at
+    }
+    expect(turn({}), 'a plain turn up').toBe('free')
+    expect(turn({ ctrlKey: true }), 'a zoom').toBe('bottom')
+    expect(turn({ taken: true }), 'taken before').toBe('bottom')
+    expect(turn({ inner: 30 }), 'a scroller inside that can go up').toBe('bottom')
+    expect(turn({ inner: 0 }), 'a scroller inside at its top').toBe('free')
+  })
+
+  it('a touch is one finger’s: a second ends its claim until the touches end', () => {
+    const v = view()
+    v.h.place = { at: 'bottom' }
+    v.h.put()
+    const touch = (type: string, ...fingers: [number, number][]) =>
+      v.s.dispatchEvent(Object.assign(new Event(type), { touches: fingers.map(([identifier, clientY]) => ({ identifier, clientX: 100, clientY })) }))
+    // A pinch: the first finger moves down past the slop while the second is on.
+    touch('touchstart', [0, 50])
+    touch('touchstart', [0, 50], [1, 80])
+    touch('touchmove', [0, 90], [1, 60])
+    expect(v.h.place.at, 'two fingers').toBe('bottom')
+    // The second lifted: the first moving on is still the pinch's.
+    touch('touchmove', [0, 120])
+    expect(v.h.place.at, 'one finger left of the pinch').toBe('bottom')
+    // The touches ended; a new touch of one finger is heard.
+    touch('touchstart', [2, 50])
+    touch('touchmove', [2, 90])
+    expect(v.h.place.at, 'a new touch').toBe('free')
   })
 })

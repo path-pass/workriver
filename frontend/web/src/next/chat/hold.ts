@@ -22,7 +22,9 @@
 // and where it leaves the view is then the list's: `last`) is the reader's move, by any means (the bar, a find, a focus too): the place is let go, and
 // taken again as the bottom when the move ends, once the reader's row is kept, at the real
 // bottom of rows that reach the newest. Nothing else takes it. The inputs are three, each heard
-// only toward the older and where the view can move that way (`scrollTop > 0`): a turn of the
+// only toward the older and where it can scroll the list that way (`scrollTop > 0`; a wheel that
+// zooms, that something took before, or that a scroller inside the list takes does not scroll
+// it; a touch is one finger's, and a second ends its claim until the touches end): a turn of the
 // wheel up; a scrolling key up (PageUp, ArrowUp, Home, Shift+Space) that nothing took before
 // (not prevented, not in a text field); a touch whose finger has moved down from where it
 // started by more than the slop. Nothing lets go without its direction; nothing else listens.
@@ -57,8 +59,8 @@ export class Holder {
   private readonly watched = new Set<Element>()
   /** The view's scrollTop just before the list's commit changed the rows. */
   private base: number | null = null
-  /** Where the touch on the list started (its clientY). */
-  private touched = 0
+  /** The touch heard: its one finger, and where it started; none once a second came, until the touches end. */
+  private touched: { id: number; y: number } | null = null
 
   constructor(
     private readonly scroller: HTMLElement,
@@ -227,7 +229,11 @@ export class Holder {
   }
 
   private readonly wheel = (e: WheelEvent) => {
-    if (e.deltaY < 0) this.older()
+    // A zoom, a turn something took before, or one a scroller inside the list takes (one that
+    // can move up: only a scroller has a scrollTop) does not scroll the list.
+    if (e.deltaY >= 0 || e.ctrlKey || e.defaultPrevented) return
+    for (let n = e.target as Element | null; n !== null && n !== this.scroller; n = n.parentElement) if (n.scrollTop > 0) return
+    this.older()
   }
 
   private readonly key = (e: KeyboardEvent) => {
@@ -236,11 +242,14 @@ export class Holder {
   }
 
   private readonly touch = (e: TouchEvent) => {
-    this.touched = e.touches[0]!.clientY
+    const t = e.touches[0]!
+    this.touched = e.touches.length === 1 ? { id: t.identifier, y: t.clientY } : null
   }
 
   private readonly drag = (e: TouchEvent) => {
-    if (e.touches[0]!.clientY - this.touched > SLOP) this.older()
+    const at = this.touched
+    const t = at && Array.from(e.touches).find(x => x.identifier === at.id)
+    if (t && t.clientY - at.y > SLOP) this.older()
   }
 
   private readonly scrolled = () => {

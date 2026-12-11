@@ -1019,8 +1019,10 @@ conversation stays the one that was open.
   last put the view, as the browser took it; the browser clamping the view to a range that
   shrank under it is the one move it makes by itself, and where it leaves the view is then
   the list's own. The second part names three inputs,
-  each heard only toward the older and where the view can move that way: a turn of the wheel
-  up; a scrolling key up (PageUp, ArrowUp, Home, Shift+Space) that nothing took before it
+  each heard only toward the older and where it can scroll the list that way (a wheel that
+  zooms, that something took before, or that a scroller inside the list takes does not scroll
+  it; a touch is one finger's, and a second ends its claim until the touches end): a turn of
+  the wheel up; a scrolling key up (PageUp, ArrowUp, Home, Shift+Space) that nothing took before it
   (not prevented, not typed in a text field); a touch whose finger has moved down past the
   slop. Without it, a placement between two frames writes the bottom over the reader's turn
   or key before the page sees the move. Nothing lets go without its direction, and nothing
