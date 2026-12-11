@@ -219,6 +219,8 @@ export class Reads {
 
   private set(g: Gen, h: Held) {
     g.held = h
+    // A list that reaches the newest has read what was heard.
+    if (h.end) g.marked = false
     this.shown(h, undefined, g.n, g.marked)
   }
 

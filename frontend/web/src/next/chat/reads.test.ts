@@ -148,6 +148,24 @@ describe('to the newest (page.md 7.1)', () => {
     expect(c.last().heard).toBe(false)
   })
 
+  it('a notice heard is forgotten once the list reaches the newest of itself: away again, it is not said', async () => {
+    const s = service()
+    const c = reads(s, 'x')
+    void c.r.read(ALWAYS)
+    await s.answer(page(['x'], { older: 'o1', newer: 'n1', upto: 'n1' }))
+    c.r.chat()
+    expect(c.last().heard).toBe(true)
+    // Read on to the newest: the list reaches it, the notice is read.
+    void c.r.onward(c.last().held!)
+    await s.answer(page(['y'], { upto: 'u2' }))
+    expect(c.last().held!.end).toBe(true)
+    expect(c.last().heard).toBe(false)
+    // Its last page dropped (the reader went up): away again, with no notice since.
+    c.r.keep(c.last().held!, 0, 0)
+    expect(c.last().held!.end).toBe(false)
+    expect(c.last().heard).toBe(false)
+  })
+
   it('asked again before the newest has come, it reads it once', async () => {
     const s = service()
     const c = reads(s, 'x')
