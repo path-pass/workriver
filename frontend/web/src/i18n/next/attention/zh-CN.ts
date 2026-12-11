@@ -14,6 +14,7 @@ const zhCN: OneForm<typeof en> = {
   open: '在它所在的位置打开',
   // A row answered here, kept in its place until the list is opened again.
   answeredHere: '已在此回答',
+  settled: '已不再等待',
   readHere: '已在此标为已读',
   markRead: '标为已读',
   markReadNote: '把这条消息，以及它所在对话里更早给你的消息，都标为已读。',

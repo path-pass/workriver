@@ -50,28 +50,28 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
       )}
       {gates.shown.length > 0 && (
         <Group kind="gates" count={waiting(gates)}>
-          {gates.shown.map(({ row: g, settled }) => (
-            <GateRow key={g.task} g={g} settled={settled} answered={() => gates.settle(g)} />
+          {gates.shown.map(({ row: g, settled, here }) => (
+            <GateRow key={g.task} g={g} settled={settled} here={here} answered={() => gates.settle(g)} />
           ))}
         </Group>
       )}
       {approvals.shown.length > 0 && (
         <Group kind="approvals" count={waiting(approvals)}>
-          {approvals.shown.map(({ row: a }) => (
-            <ApprovalRow key={a.approval.id} a={a} />
+          {approvals.shown.map(({ row: a, settled }) => (
+            <ApprovalRow key={a.approval.id} a={a} settled={settled} />
           ))}
         </Group>
       )}
       {messages.shown.length > 0 && (
         <Group kind="messages" count={waiting(messages)}>
-          {messages.shown.map(({ row: m, settled }) => (
-            <MessageRow key={m.id} m={m} names={n.names} settled={settled} read={() => messages.settle(m)} />
+          {messages.shown.map(({ row: m, settled, here }) => (
+            <MessageRow key={m.id} m={m} names={n.names} settled={settled} here={here} read={() => messages.settle(m)} />
           ))}
         </Group>
       )}
       {signIns.shown.length > 0 && (
         <Group kind="signIn" count={waiting(signIns)}>
-          <SignIns rows={signIns.shown.map(s => s.row)} />
+          <SignIns rows={signIns.shown} />
         </Group>
       )}
     </div>
@@ -119,30 +119,30 @@ function Since({ at }: { at: number }) {
 /**
  * A group's rows as the list was opened: while it is open it changes only by the reader's act,
  * so no row's action comes under the pointer by itself (page.md 7.2). The rows of the read that
- * were there when it was opened, in the read's order, and in their places the rows answered
- * here that left since, each where it was last drawn, settled; a row that came since is held,
- * counted (`held`), until the list is opened again (its "N new", or reopening it).
+ * were there when it was opened, in the read's order, and in their places the rows drawn that
+ * left since, each where it was last drawn, settled (`here`: answered by the reader here,
+ * otherwise settled elsewhere); a row that came since is held, counted (`held`). Both until the
+ * list is opened again (its "N new", or reopening it).
  */
 function useKept<T>(rows: T[], key: (r: T) => string) {
   const [opened] = useState(() => new Set(rows.map(key)))
-  const [kept, setKept] = useState<ReadonlyMap<string, T>>(new Map())
-  const last = useRef<string[]>([])
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
+  // The rows last drawn, in their order.
+  const last = useRef<[string, T][]>([])
   const present = new Set(rows.map(key))
   const admitted = rows.filter(row => opened.has(key(row)))
-  const shown = admitted.map(row => ({ row, settled: false }))
-  const gone = [...kept]
-    .filter(([k]) => !present.has(k))
-    .map(([k, row]) => ({ row, at: last.current.indexOf(k) }))
-    .sort((a, b) => a.at - b.at)
-  for (const g of gone) shown.splice(Math.min(Math.max(g.at, 0), shown.length), 0, { row: g.row, settled: true })
-  const order = shown.map(s => key(s.row))
-  useLayoutEffect(() => {
-    last.current = order
+  const shown = admitted.map(row => ({ row, settled: false, here: false }))
+  last.current.forEach(([k, row], at) => {
+    if (!present.has(k)) shown.splice(Math.min(at, shown.length), 0, { row, settled: true, here: answered.has(k) })
   })
-  return { shown, held: rows.length - admitted.length, settle: (row: T) => setKept(m => new Map(m).set(key(row), row)) }
+  const drawn = shown.map(s => [key(s.row), s.row] as [string, T])
+  useLayoutEffect(() => {
+    last.current = drawn
+  })
+  return { shown, held: rows.length - admitted.length, settle: (row: T) => setAnswered(m => new Set(m).add(key(row))) }
 }
 
-function GateRow({ g, settled, answered }: { g: Answer['gates'][number]; settled: boolean; answered: () => void }) {
+function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][number]; settled: boolean; here: boolean; answered: () => void }) {
   const { t } = useChatText()
   const here = useAttentionText()
   // Its answer came back: "pass" stays off until the row read changes (written.ts).
@@ -164,7 +164,7 @@ function GateRow({ g, settled, answered }: { g: Answer['gates'][number]; settled
       }
     >
       {settled ? (
-        <Done text={here.t('answeredHere')} />
+        <Done text={here.t(mine ? 'answeredHere' : 'settled')} />
       ) : (
         <Verdicts
           task={g.task}
@@ -179,8 +179,9 @@ function GateRow({ g, settled, answered }: { g: Answer['gates'][number]; settled
   )
 }
 
-function ApprovalRow({ a }: { a: Answer['approvals'][number] }) {
+function ApprovalRow({ a, settled }: { a: Answer['approvals'][number]; settled: boolean }) {
   const { t } = useChatText()
+  const here = useAttentionText()
   const act = useAct()
   const request = a.approval
   // Its card is where the request is shown: read once, on the click, for its place.
@@ -202,12 +203,13 @@ function ApprovalRow({ a }: { a: Answer['approvals'][number] }) {
     >
       {/* Answered on its card only, where the request is shown whole (page.md 17 P4). */}
       {request.kind !== 'question' && <p className="truncate font-mono text-xs">{visible(request.summary)}</p>}
+      {settled && <Done text={here.t('settled')} />}
       {act.error !== null && <RefusalLine error={act.error} />}
     </Row>
   )
 }
 
-function MessageRow({ m, names, settled, read }: { m: Message; names: AllNeeds['names']; settled: boolean; read: () => void }) {
+function MessageRow({ m, names, settled, here, read }: { m: Message; names: AllNeeds['names']; settled: boolean; here: boolean; read: () => void }) {
   const { t } = useAttentionText()
   const chat = useChatText()
   const projects = useProjects()
@@ -230,7 +232,7 @@ function MessageRow({ m, names, settled, read }: { m: Message; names: AllNeeds['
     >
       <p className="truncate text-sm">{visible(m.text.split('\n')[0]!)}</p>
       {settled ? (
-        <Done text={t('readHere')} />
+        <Done text={t(here ? 'readHere' : 'settled')} />
       ) : (
         <div className="flex items-center gap-2">
           <Button
@@ -256,13 +258,13 @@ function nameOf(names: AllNeeds['names'], id: string): string {
 }
 
 /** The expired sign-ins, each by its machine's name (read only while there is one). */
-function SignIns({ rows }: { rows: Answer['sign_in'] }) {
+function SignIns({ rows }: { rows: { row: Answer['sign_in'][number]; settled: boolean }[] }) {
   const { t } = useAttentionText()
   const machines = useLive('needs:machines', ['projects'], () => calls.machines())
   const name = (id: string) => machines.data?.items.find(x => x.id === id)?.name ?? id
   return (
     <>
-      {rows.map(r => (
+      {rows.map(({ row: r, settled }) => (
         <Row
           key={`${r.machine}:${r.harness}`}
           kind="sign_in"
@@ -276,7 +278,7 @@ function SignIns({ rows }: { rows: Answer['sign_in'] }) {
             </>
           }
         >
-          <p className="text-xs text-ink-2">{t('noControl')}</p>
+          {settled ? <Done text={t('settled')} /> : <p className="text-xs text-ink-2">{t('noControl')}</p>}
         </Row>
       ))}
     </>

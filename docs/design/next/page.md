@@ -1094,9 +1094,10 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   title; a sign-in's machine by the machines' read, made only while there is such a row. A
   plain list: bounded by what waits, it holds no place. **While open, the list changes only
   by the reader's act**, so no row's action comes under the pointer by itself: it holds the
-  rows that were there when it was opened. A row answered here (a gate's "pass" or "fail", a
-  message's "mark read") stays in its place as one line of what was done ("answered here",
-  "marked read here") and no action (the manager, 2026-12-10, from the review of P6); a row
+  rows that were there when it was opened. A row that leaves stays in its place, settled, its
+  action gone, as one line: what was done when the reader did it here ("answered here" for a
+  gate's "pass" or "fail", "marked read here"; the manager, 2026-12-10, from the review of
+  P6), "no longer waits" when it was settled elsewhere (the manager, 2026-12-11); a row
   that arrives is not put in: one line at the top says "N new", and a click on it, or opening
   the list again, opens the list anew from the read as it is (the user, 2026-12-11, from the
   code review of P6). The number on the bar changes at once. A group's head counts what

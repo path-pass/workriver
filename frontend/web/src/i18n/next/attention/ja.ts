@@ -14,6 +14,7 @@ const ja: OneForm<typeof en> = {
   open: 'その場所で開く',
   // A row answered here, kept in its place until the list is opened again.
   answeredHere: 'ここで回答済み',
+  settled: 'もう待っていません',
   readHere: 'ここで既読にしました',
   markRead: '既読にする',
   markReadNote: 'このメッセージと、同じ会話でそれより前のあなた宛てのメッセージをすべて既読にします。',

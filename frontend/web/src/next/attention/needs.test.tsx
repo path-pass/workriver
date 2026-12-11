@@ -260,11 +260,30 @@ describe('a row answered here stays in its place until the list is opened again 
     expect(next!.getAttribute('data-id')).toBe(m1!.id)
   })
 
-  it('a row that leaves without being answered here goes at once', async () => {
+  it('a gate passed elsewhere while two messages are below: it stays, settled, with no action; the messages do not move (P2-3)', async () => {
+    const n = waits()
+    const two = { ...n, sign_in: [], messages: n.messages.slice(0, 2) }
+    await draw(two)
+    const order = () => [...host.querySelectorAll('[data-row]')].map(r => r.getAttribute('data-id'))
+    const before = order()
+    await draw({ ...two, gates: [] })
+    expect(order()).toEqual(before)
+    const [gate] = rows('gate')
+    expect(gate!.textContent).toContain('no longer waits')
+    expect(gate!.querySelectorAll('button')).toHaveLength(1)
+    expect(group('gates')!.querySelector('h3')!.textContent).toBe('0 gates')
+    // Opened again: only what waits.
+    await act(async () => root.render(<></>))
+    await draw({ ...two, gates: [] })
+    expect(rows('gate')).toHaveLength(0)
+  })
+
+  it('a message read elsewhere stays in its place too, settled, until the list is opened again', async () => {
     const n = waits()
     await draw(n)
     await draw({ ...n, messages: n.messages.slice(1) })
-    expect(rows('message').map(r => r.getAttribute('data-id'))).toEqual(n.messages.slice(1).map(m => m.id))
+    expect(rows('message').map(r => r.getAttribute('data-id'))).toEqual(n.messages.map(m => m.id))
+    expect(rows('message')[0]!.textContent).toContain('no longer waits')
   })
 })
 
