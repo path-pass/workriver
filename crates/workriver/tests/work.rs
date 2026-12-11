@@ -90,7 +90,7 @@ fn w9_to_w12_edit_rank_lead_and_delegate_in_their_states() {
     w.work().rank_intent(&w.mc, &id, 7).unwrap();
     // W12: the machine must be registered and active.
     invalid(w.work().delegate(&w.mc, &id, &mid(C), None, None), "not registered");
-    projects::remove_machine(w.n.b, &w.user, &mid(B)).unwrap();
+    projects::remove_machine(w.n.b, &w.user, &w.n.me, &mid(B)).unwrap();
     invalid(w.work().delegate(&w.mc, &id, &mid(B), None, None), "not registered");
     w.work().delegate(&w.mc, &id, &w.n.me, None, Some("the note")).unwrap();
     let i = intent_of(&w, &id);

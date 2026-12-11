@@ -1080,9 +1080,20 @@ fn merges_are_by_rank_then_request() {
             assert!(item.get(absent).is_none(), "{absent} in {item}");
         }
     }
-    // R9: the manager reads it; a worker of an intent is refused.
-    assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), &fx.manager).status, 200);
-    assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), &fx.worker).status, 403);
+    // What a request shows (page.md 6.1): its line's implementation tasks and its reviews, each
+    // with its number, what it was started with and what it ran.
+    let first = &got[0]["shows"];
+    let ran = first["implementations"].as_array().unwrap();
+    assert_eq!(ran.iter().map(|r| r["task"].as_str().unwrap()).collect::<Vec<_>>(), vec![fx.implement.as_str()]);
+    assert_eq!(keys(&ran[0]), BTreeSet::from(["asked", "no", "ran_model", "task"].map(String::from)));
+    assert!(ran[0]["no"].is_i64());
+    // Rule 1: the response is R9's base alone, read whole by whoever reads R9 (the user and the
+    // project's manager alike); a worker of that intent, a worker of another and a blind
+    // reviewer are refused.
+    assert_eq!(whole(&s, &format!("/api/projects/{p}/merges"), &fx.manager), got);
+    for (who, token) in [("worker", &fx.worker), ("other intent's worker", &fx.other_worker), ("blind reviewer", &fx.blind)] {
+        assert_eq!(get(s.port, &format!("/api/projects/{p}/merges"), token).status, 403, "{who}");
+    }
 }
 
 // --- the shell ---
@@ -1246,14 +1257,14 @@ fn each_response_with_parts_is_read_whole_by_each_principal() {
     // `projects/{id}`: R2 and R2a for the user; a worker has R2a and not R2.
     let p = fx.w.project.as_str();
     let as_user = ok(get(s.port, &format!("/api/projects/{p}"), &user));
-    assert_eq!(keys(&as_user), BTreeSet::from(["project", "repositories"].map(String::from)));
+    assert_eq!(keys(&as_user), BTreeSet::from(["manager", "project", "repositories"].map(String::from)));
     assert_eq!(get(s.port, &format!("/api/projects/{p}"), &fx.worker).status, 403);
     let repos = ok(get(s.port, &format!("/api/projects/{p}/repositories"), &fx.worker));
     assert_eq!(repos["items"], as_user["repositories"]);
     let manager = get(s.port, &format!("/api/projects/{p}"), &fx.manager);
     if manager.status == 200 {
         let m = manager.json();
-        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &fx.w.project)).unwrap();
+        let parts = fx.w.n.b.read(|v| views::project(fx.w.n.b, v, &fx.w.mc, &workriver::agents::looks::Looks::default(), std::time::Instant::now(), &fx.w.project)).unwrap();
         assert_eq!(m.get("repositories").is_some(), parts.repositories.is_some());
     }
     // `tasks/{id}`: the user and a worker read R7; the blind reviewer its own task by R8,
@@ -1392,12 +1403,17 @@ fn each_part_by_its_row_for_four_callers() {
             }
             Err(status) => assert!(!intent && status == 403, "{who}: {status}"),
         }
-        // `machines`: R3, with its harness rows.
+        // `machines`: R3, with its harness rows; the user's answer, its harnesses' expired
+        // sign-ins too ("needs you"'s, R1).
         let m = get(s.port, "/api/machines", token);
         if m.status == 200 {
             let m = m.json();
             let this = m["items"].as_array().unwrap().iter().find(|x| x["id"] == json!(fx.w.n.me.as_str())).cloned().expect("this machine");
-            assert_eq!(keys(&this), BTreeSet::from(["harnesses", "id", "name", "state"].map(String::from)), "{who}");
+            let mut expected = BTreeSet::from(["harnesses", "id", "name", "state"].map(String::from));
+            if token == user {
+                expected.insert("sign_in".to_string());
+            }
+            assert_eq!(keys(&this), expected, "{who}");
             // What the daemon found at its start (X13), as the store holds it.
             let found: BTreeSet<String> = this["harnesses"].as_array().unwrap().iter().map(|x| x["harness"].as_str().unwrap().to_string()).collect();
             let held: BTreeSet<String> = store(&fx).prepare("SELECT harness FROM machine_harness WHERE machine_id = ?1").unwrap().query_map([fx.w.n.me.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
@@ -3689,10 +3705,38 @@ fn what_waits_for_the_user_is_read_in_one_answer() {
     assert_eq!((whole["messages"]["names"][i]["kind"].clone(), whole["messages"]["names"][i]["name"].clone()), (json!("intent"), json!(format!("i{first}"))), "{whole}");
     // Sign-in: one row for the machine and `codex`, since the earliest; quota is not one.
     assert_eq!(needs["sign_in"], json!([{"machine": fx.w.n.me.as_str(), "harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
+    // The same on the machine's card (page.md 6.2, 14.1): its harness, since the earliest, how many.
+    let machines = ok(get(s.port, "/api/machines", &user));
+    let this = machines["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(fx.w.n.me.as_str())).unwrap();
+    assert_eq!(this["sign_in"], json!([{"harness": "codex", "since_ms": 1_767_225_600_000u64, "agents": 2}]));
     for token in [&fx.manager, &fx.worker] {
         let a = get(s.port, "/api/needs", token);
         assert_eq!((a.status, a.json()["refused"]["params"]["row"].clone()), (403, json!("R1")), "{}", a.body);
     }
+}
+
+/// A machine's expired sign-ins are the user's, as "needs you" is: an agent's answer of the
+/// machines carries none (permissions.md R3).
+#[test]
+fn a_machine_s_sign_ins_are_the_user_s_alone() {
+    let (fx, s, _user) = serve_fx(waiting_for_the_user());
+    for (who, token) in [("manager", &fx.manager), ("teamlead", &fx.teamlead), ("worker", &fx.worker), ("another intent's worker", &fx.other_worker)] {
+        let m = ok(get(s.port, "/api/machines", token));
+        let this = m["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(fx.w.n.me.as_str())).unwrap().clone();
+        assert!(this.get("sign_in").is_none(), "{who} read: {this}");
+    }
+}
+
+/// services.md 10: this machine's own row cannot be removed, whatever a browser sends.
+#[test]
+fn this_machine_s_own_row_is_not_removed_by_a_request() {
+    let (fx, s, user) = serve_fx(Fx::with(|_, _, _| {}));
+    let me = fx.w.n.me.as_str();
+    let r = post(s.port, &format!("/api/machines/{me}/remove"), &user, &json!({}));
+    assert_eq!((r.status, r.json()["refused"]["code"].clone()), (422, json!("projects.machine_here")), "{}", r.body);
+    let m = ok(get(s.port, "/api/machines", &user));
+    let this = m["items"].as_array().unwrap().iter().find(|m| m["id"] == json!(me)).unwrap().clone();
+    assert_eq!(this["state"], json!("active"), "{this}");
 }
 
 /// The left column's numbers: each project's under-way count and needs-you number (gates
@@ -3728,6 +3772,36 @@ fn the_left_columns_numbers_are_the_needs_counted() {
     assert_eq!(counts.as_object().unwrap().values().map(|n| n.as_u64().unwrap()).sum::<u64>(), tasks.len() as u64, "{counts}");
     assert_eq!(counts["waiting"], json!(tasks.iter().filter(|t| t["state"] == json!("waiting")).count()));
     assert_eq!(ok(get(s.port, &format!("/api/intents/{i}"), &fx.worker))["task_counts"], counts, "the worker of the intent: R7");
+}
+
+/// A project's reads carry its manager's line, the role's one row whether it runs or is closed
+/// (data.md 6.1), as `agents/{id}` has it; the list's rows its ended count beside its under-way
+/// one (page.md 4, 6.1, 14.1).
+#[test]
+fn a_project_s_reads_carry_its_manager_and_its_ended_count() {
+    let (fx, s, user) = serve_fx(waiting_for_the_user());
+    // One intent ended, so the count read is not the nothing a missing one would give.
+    let p = fx.w.project.as_str();
+    let last = whole(&s, &format!("/api/projects/{p}/sidebar"), &user).last().unwrap()["id"].as_str().unwrap().to_string();
+    ok(post(s.port, &format!("/api/intents/{last}/abandon"), &user, &json!({})));
+    let rows = ok(get(s.port, "/api/projects", &user));
+    let row = |p: &ProjectId| rows["items"].as_array().unwrap().iter().find(|r| r["id"] == json!(p.as_str())).cloned().unwrap();
+    let manager_of = |p: &ProjectId| fx.w.n.b.read(|v| Ok::<_, workriver::access::Error>(workriver::agents::role(fx.w.n.b, v, p, None)?.unwrap().id)).unwrap();
+    for (p, state) in [(&fx.w.project, None), (&fx.ended_project, Some("closed"))] {
+        let id = manager_of(p);
+        let agent = ok(get(s.port, &format!("/api/agents/{}", id.as_str()), &user))["agent"].clone();
+        let r = row(p);
+        assert_eq!(r["manager_agent"], agent, "{r}");
+        if let Some(state) = state {
+            assert_eq!(agent["state"], json!(state));
+        }
+        let ended = whole(&s, &format!("/api/projects/{}/intents?state=ended", p.as_str()), &user).len();
+        assert_eq!(r["ended"], json!(ended), "{r}");
+        // The project's own read, the user's and its manager's (R2 with R12).
+        assert_eq!(ok(get(s.port, &format!("/api/projects/{}", p.as_str()), &user))["manager"], agent);
+    }
+    assert_eq!(row(&fx.w.project)["ended"], json!(1));
+    assert_eq!(ok(get(s.port, &format!("/api/projects/{}", fx.w.project.as_str()), &fx.manager))["manager"]["id"], json!(manager_of(&fx.w.project).as_str()));
 }
 
 /// The gates that need the user are those of intents under way: abandoning an intent takes
@@ -4392,12 +4466,19 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     assert_eq!(all["total"].as_u64().unwrap(), files.iter().map(|f| f["size"].as_u64().unwrap()).sum::<u64>());
     let sweeps = all["sweeps"].as_array().unwrap();
     assert!(sweeps.iter().any(|w| w["id"] == json!(sweep.as_str()) && w["progress"] == json!("accepted") && w["processes"] == order), "{all}");
+    // Each agent the answer lists, by the name its row has (read in the same read, R12); a
+    // leftover's marker may name an agent that is not there, which has none.
+    let name = |a: &str| ok(get(s.port, &format!("/api/agents/{a}"), &user))["agent"]["name"].clone();
+    let named = |got: &Value| -> BTreeSet<String> { got["items"].as_array().unwrap().iter().chain(got["files"].as_array().unwrap()).map(|x| x["agent"].as_str().unwrap().to_string()).collect() };
+    assert_eq!(all["names"][lead], name(lead), "{all}");
+    assert!(keys(&all["names"]).is_subset(&named(&all)), "{all}");
     // A teamlead: its intent's agents' processes, its workers' files (R13), no sweeps (R24).
     let theirs = ok(get(s.port, &path, &fx.teamlead));
     let intent_agents = [lead, fx.worker_id.as_str()];
     assert!(theirs["items"].as_array().unwrap().iter().all(|e| intent_agents.contains(&e["agent"].as_str().unwrap())), "{theirs}");
     assert!(theirs["files"].as_array().unwrap().iter().all(|f| f["agent"] == json!(fx.worker_id.as_str())), "{theirs}");
     assert!(theirs.get("sweeps").is_none(), "{theirs}");
+    assert!(!keys(&theirs["names"]).is_empty() && keys(&theirs["names"]).iter().all(|a| intent_agents.contains(&a.as_str())), "only the agents it lists: {theirs}");
     for (who, token, row) in [("the manager", &fx.manager, "R19"), ("a worker", &fx.worker, "R19"), ("a blind reviewer", &fx.blind, "R3")] {
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);

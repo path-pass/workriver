@@ -279,3 +279,39 @@ pub mod rd {
         n.b.read(|v| projects::project(n.b, v, id)).unwrap().unwrap()
     }
 }
+
+/// The SQL statements `f` runs on the view's connection whose text holds `needle`.
+pub fn statements_holding(v: &workriver::store::View<'_>, needle: &str, f: impl FnOnce()) -> u64 {
+    use workriver::store::rusqlite::ffi;
+    struct Count<'a> {
+        needle: &'a str,
+        n: u64,
+    }
+    unsafe extern "C" fn each(_: std::ffi::c_uint, c: *mut std::ffi::c_void, _: *mut std::ffi::c_void, sql: *mut std::ffi::c_void) -> std::ffi::c_int {
+        let c = unsafe { &mut *(c as *mut Count<'_>) };
+        let sql = unsafe { std::ffi::CStr::from_ptr(sql as *const std::ffi::c_char) }.to_string_lossy();
+        if sql.contains(c.needle) {
+            c.n += 1;
+        }
+        0
+    }
+    let mut c = Count { needle, n: 0 };
+    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), ffi::SQLITE_TRACE_STMT as std::ffi::c_uint, Some(each), (&mut c as *mut Count<'_>).cast()) };
+    f();
+    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), 0, None, std::ptr::null_mut()) };
+    c.n
+}
+
+/// The SQL statements `f` runs on the view's connection (each begun, its triggers' too).
+pub fn statements(v: &workriver::store::View<'_>, f: impl FnOnce()) -> u64 {
+    use workriver::store::rusqlite::ffi;
+    unsafe extern "C" fn each(_: std::ffi::c_uint, n: *mut std::ffi::c_void, _: *mut std::ffi::c_void, _: *mut std::ffi::c_void) -> std::ffi::c_int {
+        unsafe { *(n as *mut u64) += 1 };
+        0
+    }
+    let mut n: u64 = 0;
+    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), ffi::SQLITE_TRACE_STMT as std::ffi::c_uint, Some(each), (&mut n as *mut u64).cast()) };
+    f();
+    unsafe { ffi::sqlite3_trace_v2(v.conn().handle(), 0, None, std::ptr::null_mut()) };
+    n
+}

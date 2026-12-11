@@ -12,36 +12,20 @@ import type { Agent, Intent, IntentParts, Machine, Project } from '../api/types'
 /** Level one: the open projects, each with what its row draws. */
 export interface ProjectRow {
   project: Project
-  /** The project's manager on its line; null: none is live. */
-  manager: Agent | null
+  /** The project's manager on its line: its role's row, running or closed (GET /api/projects, R1 with R12). */
+  manager: Agent
   /** Its intents under way, "进行中的 intent N" (GET /api/projects, R1). */
   underWay?: number
   /** The needs-you number over the project and all its intents (GET /api/projects, R1). */
   needs?: number
 }
 
-/**
- * Level one's managers, one per project in `projects`' order. Each is read from the project's
- * live agents (R12) until GET /api/projects carries it: allowed because projects are few and it
- * is one read per project on screen, re-read on a notice of its kinds, never on a timer (the
- * manager's answer in P1).
- */
-// absent-part: the manager's line of each project (GET /api/projects, R1 with R12; page.md 14.1): until then, one GET /api/agents?project=&state=live per project
 // absent-part: the count of archived projects, "archived (N)" (GET /api/projects, R1; page.md 14.1)
-export function managersOf(projects: string[]): Promise<(Agent | null)[]> {
-  return Promise.all(projects.map(managerOf))
-}
-
-/** The project's manager on this or any machine: the live one, or none. */
-export async function managerOf(project: string): Promise<Agent | null> {
-  const live = await calls.liveAgents(project)
-  return live.find(a => a.role === 'manager' && a.intent === null) ?? null
-}
 
 /** Level two: one project, its manager, its intents under way, and the machines' names. */
 export interface ProjectLevel {
   project: Project
-  manager: Agent | null
+  manager: Agent
   intents: Intent[]
   machines: Machine[]
   /** This machine (the one that serves the page). */
@@ -53,7 +37,7 @@ export interface ProjectLevel {
 }
 
 export async function projectLevel(id: string): Promise<ProjectLevel> {
-  const [{ project }, manager, side, m] = await Promise.all([calls.project(id), managerOf(id), calls.sidebar(id), calls.machines()])
+  const [{ project, manager }, side, m] = await Promise.all([calls.project(id), calls.sidebar(id), calls.machines()])
   return { project, manager, intents: side.items, ended: side.ended, othersNeed: side.others_need, machines: m.items, here: m.this }
 }
 

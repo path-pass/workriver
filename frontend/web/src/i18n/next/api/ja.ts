@@ -35,6 +35,11 @@ const ja: OneForm<typeof en> = {
     http_no_reading: 'どの読み込みかが指定されていません。',
     http_no_path: 'ファイルが指定されていません。',
     position_invalid: 'その間に一覧が変わりました。最初から読み直してください。',
+    projects_todo_state: 'この ToDo はその間に変わりました：もう未着手ではありません。',
+    rank_out_of_range: 'その位置はリストが持てる最も遠い位置を超えています。',
+    projects_machine_registered: 'その id は登録されたことがあります。マシンは新しい id で参加します。',
+    projects_machine_here: 'これは workriver が動いているマシンなので、削除できません。',
+    machine_elsewhere: 'そのマシンにあるものはそのマシン上で読みます。ここはそのマシンではありません。',
     http_bad_body: 'リクエストを理解できませんでした。',
   },
 }

@@ -13,9 +13,15 @@ export interface Project {
   state: 'open' | 'archived'
   manager: Model
   lead: Model
-  /** `GET /api/projects`' additions (R1): its intents under way, its needs-you number. */
-  under_way?: number
-  needs?: number
+}
+
+/** A row of `GET /api/projects` (R1): the project, its manager's line (R12; `manager` is its
+ *  model), its intents under way and ended, its needs-you number. */
+export interface ListedProject extends Project {
+  manager_agent: Agent
+  under_way: number
+  ended: number
+  needs: number
 }
 
 export type Source = { kind: 'remote'; url: string } | { kind: 'local'; path: string; machine: string }
@@ -31,8 +37,18 @@ export interface Repository {
 export interface Harness {
   harness: string
   installed: boolean
+  /** The executable found, none when not installed. */
+  path: string | null
   version: string | null
   models: string[] | null
+  seen_at_ms: number
+  /** The last version that passed the behaviour test; the last test's result and summary, and when. */
+  passed_version: string | null
+  check_result: string | null
+  check_summary: string | null
+  checked_at_ms: number | null
+  /** When an agent of this machine and harness last reported its quota ran out; that it is out now is not stored. */
+  quota_seen_at_ms: number | null
 }
 
 export interface Machine {
@@ -40,6 +56,9 @@ export interface Machine {
   name: string
   state: 'active' | 'removed'
   harnesses: Harness[]
+  /** Per harness, while an agent there, not closed, carries an expired sign-in: since when, how many agents.
+   *  The user's answer only (R1's); the page reads as the user, so it is always there. */
+  sign_in: { harness: string; since_ms: number; agents: number }[]
 }
 
 export type IntentState = 'draft' | 'delegated' | 'done' | 'abandoned'
@@ -215,6 +234,34 @@ export interface Processes {
   incomplete?: string[]
 }
 
+/** `GET /api/machines/{id}/processes`: its agents' processes and leftovers, its output files' sizes, its sweeps not final (the user). */
+export interface MachineProcesses extends Processes {
+  files: { agent: string; size: number }[]
+  total: number
+  sweeps?: Sweep[]
+  /** The name of each agent it lists; a leftover's marker may name one that is not there. */
+  names: Record<string, string>
+}
+
+/** One reading of a machine (R20). */
+export interface Sample {
+  at: number
+  /** Percent of the whole machine since the reading before; none on the first. */
+  cpu: number | null
+  mem_used: number
+  mem_total: number
+  swap_used: number
+  swap_total: number
+  disks: { path: string; free: number; total: number }[]
+}
+
+/** `GET /api/machines/{id}/load`: the last hour, oldest first; why the last reading failed. */
+export interface Load {
+  step_seconds: number
+  samples: Sample[]
+  error: string | null
+}
+
 /** A sweep's receipt (W30). */
 export interface Sweep {
   id: string
@@ -252,14 +299,46 @@ export interface OutputPage {
   file_changed?: boolean
 }
 
+/** How a merge was made. */
+export type MergeHow = 'fast_forward' | 'merge_commit' | 'other'
+
+/** What one task of a line was started with, and what its harness reported it ran (none: not reported). */
+export interface Ran {
+  task: string
+  /** Its number in its intent: drawn as `i14#5`. */
+  no: number
+  asked: Model | null
+  ran_model: string | null
+}
+
+/** What a request shows beside its state (README 5.6). */
+export interface Shows {
+  /** Its line's implementation tasks, by number. */
+  implementations: Ran[]
+  /** The delivered reviews of its line whose reviewed commit is the request's; empty: "no review of this commit". */
+  reviews: Ran[]
+  findings: { open: number; accepted: number; rejected: number; deferred: number; unhandled: number }
+}
+
 /** A merge request of a line as the page reads it (R9): never its queue or its turn. */
 export interface MergeRequest {
   id: string
   line: string
+  intent: string
+  repository: string
   branch: string
   head_sha: string
+  machine: string
   state: 'requested' | 'withdrawn'
-  result: { outcome: { merged: { sha: string } } | { failed: { note: string | null } } } | null
+  result: { machine: string; repository: string; request_sha: string; outcome: { merged: { sha: string; how: MergeHow } } | { failed: { note: string | null } } } | null
+  shows: Shows
+}
+
+/** A request of `GET /api/projects/{id}/merges`: named by its intent and its repository. */
+export interface ProjectMergeRequest extends MergeRequest {
+  intent_no: number
+  intent_title: string
+  repository_name: string
 }
 
 /** `GET /api/intents/{id}`: the intent, and its team, lines and merge requests as additions. */

@@ -163,7 +163,9 @@ pub fn sidecar_settings(data: &Path, port: u16, exe: &Path, tag: String) -> side
 /// The role `host [--lock-fd <n>] <dir>`: a sidecar with the fake adapter, whose harness is
 /// this executable as `--fake-harness`, taking the instance lock it was born holding as every
 /// sidecar does (sidecar.md 2.2). It and its harness end when the data directory's end file
-/// appears.
+/// appears. A launch whose harness is another program (`serve --harness`) gets the adapters'
+/// table's adapter for its harness: that program is a real harness, which the end file does
+/// not end (a close does, 6.1).
 pub fn host(dir: &Path, lock_fd: Option<std::os::fd::RawFd>) -> i32 {
     // <data>/agents/<agent>/: the data directory is two levels up.
     let Some(data) = dir.parent().and_then(Path::parent).map(Path::to_path_buf) else {
@@ -182,7 +184,17 @@ pub fn host(dir: &Path, lock_fd: Option<std::os::fd::RawFd>) -> i32 {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     });
-    workriver_sidecar::testing::program::host(dir, lock_fd)
+    let Ok(me) = std::env::current_exe() else {
+        eprintln!("this executable cannot be named");
+        return 2;
+    };
+    workriver_sidecar::host::run(dir, lock_fd, &|l, e| {
+        if l.harness_path == me {
+            Ok(Box::new(workriver_sidecar::testing::fake::Fake::at(me.clone())))
+        } else {
+            workriver_sidecar::adapter::make(&l.harness, l, e)
+        }
+    })
 }
 
 /// The role `--fake-harness`: the fake harness's program.

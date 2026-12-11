@@ -499,10 +499,10 @@ const FINDING_COUNTS: &str = "SELECT t.line_id, f.state, EXISTS (SELECT 1 FROM t
      FROM json_each(?1) j JOIN task t ON t.line_id = j.value AND t.kind = 'review' JOIN finding f ON f.task_id = t.id
      GROUP BY t.line_id, f.state, handled ORDER BY t.line_id";
 
-/// A line's implementation tasks.
-const IMPLEMENTATIONS: &str = "SELECT id, intent_id, no, line_id, kind, title, text, state, agent_id, blind, thread_root, reviews, reviewed_sha, cause,
-            asked_harness, asked_model, ran_model, delivery_message_id, result, answer_id
-     FROM task WHERE line_id = ?1 AND kind = 'implement' ORDER BY no, id";
+/// The implementation tasks of the lines of the list `?1`.
+const IMPLEMENTATIONS_OF: &str = "SELECT t.id, t.intent_id, t.no, t.line_id, t.kind, t.title, t.text, t.state, t.agent_id, t.blind, t.thread_root, t.reviews,
+            t.reviewed_sha, t.cause, t.asked_harness, t.asked_model, t.ran_model, t.delivery_message_id, t.result, t.answer_id
+     FROM json_each(?1) j JOIN task t ON t.line_id = j.value WHERE t.kind = 'implement' ORDER BY t.line_id, t.no, t.id";
 
 /// Every gate waiting for the user, oldest first: those of intents under way in the projects
 /// of the list `?1`.
@@ -966,8 +966,8 @@ impl Port for Sqlite {
         all(view, REVIEWS_OF, [pairs], task_row, task)
     }
 
-    fn implementations(&self, _: Own, view: &View<'_>, line: &LineId) -> Result<Vec<Task>, Fault> {
-        all(view, IMPLEMENTATIONS, [line.as_str()], task_row, task)
+    fn implementations_of(&self, _: Own, view: &View<'_>, lines: &[LineId]) -> Result<Vec<Task>, Fault> {
+        all(view, IMPLEMENTATIONS_OF, [json(lines)], task_row, task)
     }
 
     fn deps_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<(TaskId, TaskId, Option<TaskState>)>, Fault> {
@@ -1036,7 +1036,7 @@ mod tests {
         let cases: Vec<(&str, &str, Args<'_>, bool)> = vec![
             ("reviews_of", REVIEWS_OF, vec![&r#"[["a","b"]]"#], false),
             ("finding_counts", FINDING_COUNTS, vec![&one], false),
-            ("implementations", IMPLEMENTATIONS, vec![&"a"], true),
+            ("implementations_of", IMPLEMENTATIONS_OF, vec![&one], false),
             ("intents", INTENTS, vec![&"p", &1], true),
             ("intent_count", INTENT_COUNT, vec![&"p", &1], false),
             ("lines", LINES, vec![&"i"], true),

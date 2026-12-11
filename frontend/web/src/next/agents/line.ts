@@ -46,11 +46,12 @@ export type NameOf = (agent: string) => string
 /** Whether a teamlead may be started again (W13): its team neither finished nor stopped. */
 const teamAllows = (team: TeamState | null | undefined) => team !== 'finished' && team !== 'stopped'
 
-/** The line of `a` (5.3's first table), its team's state for a teamlead's "start again". */
+/** The line of `a` (5.3's first table), its team's state for a teamlead's "start again" (the manager's needs none). */
 export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameOf): Line {
   const s = a.situation
   const base = { note: null, closing: null }
-  const startAgain = (): Act[] => (a.role === 'teamlead' && teamAllows(team) ? ['startAgain'] : [])
+  // A teamlead's (W13) while its team allows it; the manager's (W6) on its own line, closed or stopped.
+  const startAgain = (): Act[] => ((a.role === 'teamlead' && teamAllows(team)) || a.role === 'manager' ? ['startAgain'] : [])
   switch (s.row) {
     case 1:
       return { ...base, says: { key: 'row.closeUnanswered' }, tone: 'hold', acts: ['endIts'] }

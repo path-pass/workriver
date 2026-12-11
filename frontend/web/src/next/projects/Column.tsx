@@ -23,7 +23,7 @@ import { ManagerLine } from './ManagerLine'
 import { ProjectSettings } from './ProjectSettings'
 import { Settings } from './Settings'
 import { PROJECTS_KINDS, useProjects } from './shared'
-import { managersOf, projectLevel, type ProjectLevel, type ProjectRow } from './sources'
+import { projectLevel, type ProjectLevel, type ProjectRow } from './sources'
 import { useProjectsText } from './text'
 import { rankFor } from './words'
 
@@ -100,15 +100,12 @@ function FilterField({ q, setQ, label }: { q: string; setQ: (s: string) => void;
 function LevelOne({ setLevel }: { setLevel: (p: string) => void }) {
   const { t } = useProjectsText()
   const projects = useProjects()
-  const ids = projects.data?.items.map(p => p.id)
-  const managers = useLive(ids ? `managers:${ids.join(',')}` : null, ['agents'], () => managersOf(ids!))
   const [adding, setAdding] = useState(false)
   const f = useFilter()
-  const all: ProjectRow[] | undefined =
-    projects.data && managers.data && projects.data.items.map((project, k) => ({ project, manager: managers.data![k], underWay: project.under_way, needs: project.needs }))
+  const all: ProjectRow[] | undefined = projects.data?.items.map(project => ({ project, manager: project.manager_agent, underWay: project.under_way, needs: project.needs }))
   const rows = all?.filter(r => f.match('', r.project.title))
-  // A failed read with nothing to show: the projects', else the managers'.
-  const failed = projects.error !== undefined && projects.data === undefined ? projects : managers.error !== undefined && managers.data === undefined ? managers : null
+  // A failed read with nothing to show.
+  const failed = projects.error !== undefined && projects.data === undefined ? projects : null
   useEffect(() => {
     if (all) perfMark('left:one')
   }, [all !== undefined]) // eslint-disable-line react-hooks/exhaustive-deps

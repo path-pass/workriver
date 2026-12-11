@@ -2,7 +2,7 @@
 // services.md 4.3). One POST per act of the user, naming the exact target.
 import { http, type Receipt } from './client'
 import { withQuery } from './pages'
-import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, LineWhole, Listed, Machine, Message, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Source, Sweep, Task, TaskDetail, WaitingItem } from './types'
+import type { Agent, Approval, ChatPage, GateAnswer, Intent, IntentParts, LineDiff, ListedProject, LineWhole, Listed, Load, Machine, MachineProcesses, Message, ProjectMergeRequest, Model, Names, Needs, OutputItem, OutputPage, Processes, Project, Repository, RequestWhole, Resolved, SessionInfo, Size, Source, Sweep, Task, TaskDetail, Todo, WaitingItem } from './types'
 
 const enc = encodeURIComponent
 
@@ -11,9 +11,9 @@ export const session = () => http().get<SessionInfo>('/api/session')
 // --- reads ---
 
 /** The open projects, each with its intents under way and its needs-you number; how many machines have a sign-in expired. */
-export const projects = () => http().get<{ items: Project[]; signed_out_machines: number }>('/api/projects')
+export const projects = () => http().get<{ items: ListedProject[]; signed_out_machines: number }>('/api/projects')
 
-export const project = (id: string) => http().get<{ project: Project; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
+export const project = (id: string) => http().get<{ project: Project; manager: Agent; repositories?: Repository[] }>(`/api/projects/${enc(id)}`)
 
 /** Level two's intents under way, in rank order, each with its needs-you number; how many ended; the other projects' needs-you number. */
 export const sidebar = (project: string) => http().get<{ items: Intent[]; ended: number; others_need: number }>(`/api/projects/${enc(project)}/sidebar`)
@@ -71,6 +71,21 @@ export const lineDiff = (line: string, way: { commit?: string; after?: string } 
 export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<LineWhole>(withQuery(`/api/lines/${enc(line)}/whole`, way))
 
 export const machines = () => http().get<{ items: Machine[]; this: string }>('/api/machines')
+
+/** A machine's agents' processes and leftovers, its output files, its sweeps not final, read from it now (R19, R13, R24). */
+export const machineProcesses = (machine: string) => http().get<MachineProcesses>(`/api/machines/${enc(machine)}/processes`)
+
+/** A machine's samples of the last hour (R20). */
+export const load = (machine: string) => http().get<Load>(`/api/machines/${enc(machine)}/load`)
+
+/** A project's merge requests, whole, by its intents' rank then the request's id (R9). */
+export const merges = (project: string) => http().get<{ items: ProjectMergeRequest[] }>(`/api/projects/${enc(project)}/merges`).then(r => r.items)
+
+/** A project's open to-dos in rank order, and how many are archived (R21). */
+export const todos = (project: string) => http().get<{ items: Todo[]; archived: number }>(`/api/projects/${enc(project)}/todos`)
+
+/** A project's archived to-dos, newest first (R21). */
+export const archivedTodos = (project: string) => http().get<{ items: Todo[] }>(`/api/projects/${enc(project)}/todos?state=archived`).then(r => r.items)
 
 /** A conversation: a channel's main line, or a thread of it (`root`). */
 export interface Conversation {
@@ -136,6 +151,29 @@ export const supersede = (id: string, i: NewIntent & { note?: string }): Promise
   http().post(`/api/intents/${enc(id)}/supersede`, i)
 export const split = (id: string, i: NewIntent): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/split`, i)
 export const done = (id: string, note?: string): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, note ? { note } : {})
+
+// --- writes: W7 (a machine), W18 and W18a (a to-do) ---
+
+type MachineReceipt = Receipt<{ machine: Machine }>
+/** W7: a machine registered under the id the page made. */
+export const addMachine = (id: string, name: string): Promise<MachineReceipt> => http().post('/api/machines', { id, name })
+export const removeMachine = (id: string): Promise<MachineReceipt> => http().post(`/api/machines/${enc(id)}/remove`)
+
+export interface NewTodo {
+  title: string
+  text: string
+  size: Size | null
+}
+
+type TodoReceipt = Receipt<{ todo: Todo }>
+export const addTodo = (project: string, t: NewTodo): Promise<TodoReceipt> => http().post(`/api/projects/${enc(project)}/todos`, t)
+/** W18 edit: what is given changes; a null size takes the size away. */
+export const editTodo = (id: string, e: Partial<NewTodo>): Promise<TodoReceipt> => http().post(`/api/todos/${enc(id)}/edit`, e)
+export const rankTodo = (id: string, rank: number): Promise<TodoReceipt> => http().post(`/api/todos/${enc(id)}/rank`, { rank })
+export const archiveTodo = (id: string): Promise<TodoReceipt> => http().post(`/api/todos/${enc(id)}/archive`)
+export const restoreTodo = (id: string): Promise<TodoReceipt> => http().post(`/api/todos/${enc(id)}/restore`)
+/** W18a: the to-do started, the draft it became and its record card. */
+export const startTodo = (id: string): Promise<Receipt<{ todo: Todo; intent: Intent; card: string }>> => http().post(`/api/todos/${enc(id)}/start`)
 
 // --- writes: W25 (a message), W28 to W30 (an agent) ---
 

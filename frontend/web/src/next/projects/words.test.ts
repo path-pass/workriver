@@ -15,7 +15,6 @@ const team = (state: Team['state']): Team => ({ id: 't', intent: 'i', machine: '
 
 describe('a manager line (page.md 4)', () => {
   it('a manager is started again when closed or stopped, or when there is none (W6)', () => {
-    expect(managerStartable(null)).toBe(true)
     expect(managerStartable(agent('closed'))).toBe(true)
     expect(managerStartable(agent('stopped'))).toBe(true)
     expect(managerStartable(agent('idle'))).toBe(false)

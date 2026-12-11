@@ -55,6 +55,9 @@ tokio = { version = "1.54.1", features = ["rt", "net", "sync", "time", "macros"]
 sha2 = "0.11.1"
 # The privacy scan of a case's dump and the one place it is scrubbed (tests/codex/mod.rs).
 regex = "1.13.1"
+# The acceptance rig's client of the page's API (tests/accept_real.rs): the daemon's own
+# version, nothing added to the product.
+ureq = { version = "3.5.2", default-features = false, features = ["json"] }
 
 # The process tests re-execute their own binary as the fake harness and as the sidecar, so
 # they need a main of their own: libtest would write to the fake harness's output.
@@ -66,4 +69,10 @@ harness = false
 # stdio MCP server Codex starts, which libtest would write into.
 [[test]]
 name = "codex_real"
+harness = false
+
+# The real-model acceptance (docs/design/next/accept.md): a main of its own, run by hand with
+# `ACCEPT=dry|live`; without it, it runs nothing.
+[[test]]
+name = "accept_real"
 harness = false

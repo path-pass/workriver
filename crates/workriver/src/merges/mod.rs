@@ -199,14 +199,15 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
 // --- reads (R9) ---
 //
 // A list reads only what it shows: each kind of record once for the whole list (results,
-// which lines are here, the reviews of the list's commits, the line's
-// finding counts), never per request, and never a line's whole history.
+// which lines are here, the reviews of the list's commits, the lines' implementation tasks,
+// the lines' finding counts), never per request.
 
 /// What one task of the line was started with and what its harness reported it ran: none
-/// for "not reported".
+/// for "not reported". Its number names it on the page (`i14#5`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
     pub task: TaskId,
+    pub no: i64,
     pub asked: Option<Model>,
     pub ran_model: Option<String>,
 }
@@ -222,11 +223,12 @@ pub struct FindingCounts {
     pub unhandled: usize,
 }
 
-/// What a request shows beside its state (README 5.6): nothing of it refuses a request.
-/// What the line's implementation tasks were started with and ran is read with
-/// [`implementations`].
+/// What a request shows beside its state (README 5.6, page.md 6.1): nothing of it refuses a
+/// request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shows {
+    /// The line's implementation tasks, by number, then id.
+    pub implementations: Vec<Ran>,
     /// The delivered review tasks of this line whose reviewed commit is this request's;
     /// empty: "no review of this commit".
     pub reviews: Vec<Ran>,
@@ -243,7 +245,7 @@ pub struct MergeView {
 }
 
 fn ran(t: &work::Task) -> Ran {
-    Ran { task: t.id.clone(), asked: t.asked.clone(), ran_model: t.ran_model.clone() }
+    Ran { task: t.id.clone(), no: t.no, asked: t.asked.clone(), ran_model: t.ran_model.clone() }
 }
 
 /// The views of a list of requests: every other record read once for the list.
@@ -260,6 +262,7 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
     commits.sort();
     commits.dedup();
     let reviews = work::reviews_of(b, view, &commits)?;
+    let implementations = work::implementations_of(b, view, &lines)?;
     let mut counts: HashMap<LineId, FindingCounts> = HashMap::new();
     for (line, state, handled, n) in work::finding_counts(b, view, &lines)? {
         let c = counts.entry(line).or_default();
@@ -279,12 +282,26 @@ fn views<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, list: Vec<MergeR
             FindingState::Deferred => c.deferred += n,
         }
     }
+    // Each line's implementations and each commit's reviews, indexed once, in their order.
+    let mut by_line: HashMap<&LineId, Vec<Ran>> = HashMap::new();
+    for t in &implementations {
+        if let Some(l) = &t.line {
+            by_line.entry(l).or_default().push(ran(t));
+        }
+    }
+    let mut by_commit: HashMap<(&LineId, &str), Vec<Ran>> = HashMap::new();
+    for t in &reviews {
+        if let (Some(l), Some(sha)) = (&t.line, t.reviewed_sha.as_deref()) {
+            by_commit.entry((l, sha)).or_default().push(ran(t));
+        }
+    }
     Ok(list
         .into_iter()
         .map(|request| {
             let result = results.get(&request.id).cloned();
             let shows = Shows {
-                reviews: reviews.iter().filter(|t| t.line.as_ref() == Some(&request.line) && t.reviewed_sha.as_deref() == Some(&request.head_sha)).map(ran).collect(),
+                implementations: by_line.get(&request.line).cloned().unwrap_or_default(),
+                reviews: by_commit.get(&(&request.line, request.head_sha.as_str())).cloned().unwrap_or_default(),
                 findings: counts.get(&request.line).copied().unwrap_or_default(),
             };
             MergeView { shows, request, result }
@@ -300,16 +317,6 @@ pub fn show<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_
     let intent = intent_of(b, view, &request.intent)?;
     authorize(&p, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
     Ok(views(b, view, vec![request])?.remove(0))
-}
-
-/// R9, what a request's line's implementation tasks were started with and what their
-/// harness reported they ran, by task number, then id.
-pub fn implementations<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, id: &MergeRequestId) -> Result<Vec<Ran>, Error> {
-    let p = c.principal(view)?;
-    let request = found("merge request", id, b.request(O, view, id)?)?;
-    let intent = intent_of(b, view, &request.intent)?;
-    authorize(&p, Action::ReadMerges, &Target::intent(&intent.project, &intent.id))?;
-    Ok(work::implementations(b, view, &request.line)?.iter().map(ran).collect())
 }
 
 /// R9 an intent's merge requests, together, in the order they were made (by id).

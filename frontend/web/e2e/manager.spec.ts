@@ -1,0 +1,60 @@
+// A project's manager view (page.md 6.1): the manager's line by 5.3's table and its output, as
+// for an agent of an intent, with "start again" (W6) while it is stopped or closed, running or
+// closed as the project's read carries it; a project with no intent under way and none ended
+// says how one starts.
+import { expect, test } from './fixtures'
+import { project, signIn } from './daemon'
+
+interface Project {
+  id: string
+  title: string
+  manager: { harness: string; model: string | null }
+  lead: { harness: string; model: string | null }
+}
+
+// A copy where harbor's manager really ended (closed, its close delivered), as writes.spec has it.
+test.describe('closed', () => {
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `
+    update agent set state='closed',closed_generation=generation,close_outcome='{"ended":[],"alive":[],"unverifiable":[]}',launch_try=(select start_try from project where project.id=agent.project_id) where role='manager' and project_id=(select id from project where title='harbor');
+    update delivery set by='human', agent_id=(select id from agent where role='manager' and project_id=(select id from project where title='harbor')),generation=(select generation from agent where role='manager' and project_id=(select id from project where title='harbor')) where rowid=(select rowid from delivery where kind='close' and agent_id in (select id from agent where project_id=(select id from project where title='harbor')) limit 1);`,
+      },
+    },
+  })
+
+  test("the closed manager's line, which the project's read carries, has W6; started, it shows idle and no W6", async ({ page, d }) => {
+    const harbor = await project(d, 'harbor')
+    await signIn(page, d)
+    await page.goto(`${d.origin}/p/${harbor.id}?view=manager`)
+    const view = page.locator('[data-manager]')
+    await expect(view.locator('[data-act="startAgain"]')).toBeVisible()
+    const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
+    await view.locator('[data-act="startAgain"]').click()
+    expect((await answered).status()).toBe(200)
+    const state = async () =>
+      (await d.api.get<{ items: { role: string; intent: string | null; state: string }[] }>(`/api/agents?project=${harbor.id}&state=live`)).items.find(a => a.role === 'manager' && a.intent === null)?.state
+    await expect.poll(state, { timeout: 60_000 }).toBe('idle')
+    await expect(view.locator('[data-act="startAgain"]')).toHaveCount(0)
+  })
+})
+
+test('a new project: "no intents started yet"; its manager, which could not start in no folder, stopped with W6', async ({ page, d }) => {
+  const ps = await d.api.get<{ items: Project[] }>('/api/projects')
+  const like = ps.items[0]!
+  const made = (await d.api.post<{ project: Project }>('/api/projects', { title: 'empty-one', manager: like.manager, lead: like.lead })).body.project
+  await signIn(page, d)
+  await page.goto(`${d.origin}/p/${made.id}`)
+  await expect(page.locator('[data-no-intents]')).toHaveText('No intents started yet: start one from the to-dos, or tell the manager what you want in the conversation.')
+  await page.goto(`${d.origin}/p/${made.id}?view=manager`)
+  const view = page.locator('[data-manager]')
+  await expect(view).toContainText('stopped')
+  await expect(view.locator('[data-act="startAgain"]')).toBeVisible()
+  // A project that has intents does not say it.
+  const harbor = await project(d, 'harbor')
+  await page.goto(`${d.origin}/p/${harbor.id}`)
+  await expect(page.locator('[data-open-todos], [data-todos]').first()).toBeVisible()
+  await expect(page.locator('[data-no-intents]')).toHaveCount(0)
+})

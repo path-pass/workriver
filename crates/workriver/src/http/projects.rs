@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -20,7 +21,6 @@ use super::wire::{self, id};
 use crate::agents::{self, AgentState};
 use crate::ids::{MachineId, ProjectId, RepositoryId};
 use crate::access::Role;
-use crate::merges;
 use crate::projects::{self, Model, NewProject, ProjectEdit, Source};
 use crate::views;
 use crate::work::{self, Phase};
@@ -72,18 +72,23 @@ fn repository_id(s: &str) -> Result<RepositoryId, Refusal> {
 }
 
 /// `GET /api/projects` (R1): the open projects, a list of them all, unpaged (14.1: "all open
-/// projects"), each with how many of its intents are under way and its needs-you number;
+/// projects"), each with its manager's line (`manager_agent`: the project already has a
+/// `manager`, its model), how many of its intents are under way and how many ended, and its
+/// needs-you number;
 /// and how many machines have a harness whose sign-in expired (section 4's footer).
 async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller))?;
+        let now = Instant::now();
+        let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller, e.parts.agents.looks, now))?;
         let items: Vec<Value> = all
             .items
             .iter()
             .map(|r| {
                 let mut p = wire::project(&r.project);
+                p["manager_agent"] = wire::agent_parts(&r.manager);
                 p["under_way"] = json!(r.under_way);
+                p["ended"] = json!(r.ended);
                 p["needs"] = json!(r.needs);
                 p
             })
@@ -93,13 +98,14 @@ async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer {
     .await
 }
 
-/// `GET /api/projects/{id}` (R2; its repositories R2a, rule 1).
+/// `GET /api/projects/{id}` (R2; its manager's line, R12; its repositories R2a, rule 1).
 async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let parts = b.read(|v| views::project(b, v, &called.caller, &id))?;
-        let mut out = json!({"project": wire::project(&parts.project)});
+        let now = Instant::now();
+        let parts = b.read(|v| views::project(b, v, &called.caller, e.parts.agents.looks, now, &id))?;
+        let mut out = json!({"project": wire::project(&parts.project), "manager": wire::agent_parts(&parts.manager)});
         if let Some(r) = parts.repositories {
             out["repositories"] = Value::Array(r.iter().map(wire::repository).collect());
         }
@@ -159,13 +165,24 @@ async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 }
 
 /// `GET /api/projects/{id}/merges` (R9): every request of the project by its intent's rank,
-/// then by request id (`merges::of_project`), whole.
+/// then by request id (`merges::of_project`), whole; each with its intent's number and title
+/// and its repository's name.
 async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| merges::of_project(b, v, &called.caller, &id))?;
-        Ok(axum::Json(json!({"items": all.iter().map(wire::merge_request).collect::<Vec<_>>()})))
+        let all = b.read(|v| views::project_merges(b, v, &called.caller, &id))?;
+        let items: Vec<Value> = all
+            .iter()
+            .map(|m| {
+                let mut v = wire::merge_request(&m.merge);
+                v["intent_no"] = json!(m.intent_no);
+                v["intent_title"] = json!(m.intent_title);
+                v["repository_name"] = json!(m.repository_name);
+                v
+            })
+            .collect();
+        Ok(axum::Json(json!({"items": items})))
     })
     .await
 }
@@ -392,7 +409,7 @@ async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> A
 async fn remove_machine(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = machine_id(&id)?;
     blocking(move || {
-        projects::remove_machine(e.parts.b, &called.caller, &id)?;
+        projects::remove_machine(e.parts.b, &called.caller, e.parts.me, &id)?;
         machine_now(&e, &called, &id)
     })
     .await

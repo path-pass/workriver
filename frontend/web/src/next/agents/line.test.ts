@@ -30,6 +30,13 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     const l = line(agent({ row: 5, running: 2 }), 'working', nameOf)
     expect([l.says, l.tone, l.acts]).toEqual([{ key: 'row.closedRunning', values: { count: 2 } }, 'hold', ['endThese']])
   })
+  it("the manager's line, closed or stopped (rows 6 and 11), carries its start again (W6), whatever team", () => {
+    const manager = { role: 'manager' as const, intent: null }
+    expect(line(agent({ row: 6, by: { kind: 'user' } }, manager), undefined, nameOf).acts).toEqual(['startAgain'])
+    expect(line(agent({ row: 6, by: null }, { ...manager, generation: 0 }), undefined, nameOf).acts).toEqual(['startAgain'])
+    expect(line(agent({ row: 11 }, { ...manager, state: 'stopped', start_error: 'no such harness' }), undefined, nameOf).acts).toEqual(['startAgain', 'close'])
+    expect(line(agent({ row: 15 }, manager), undefined, nameOf).acts).toEqual(['close'])
+  })
   it('row 6: closed by you, by its teamlead, by workriver; start number 0 says no state', () => {
     expect(line(agent({ row: 6, by: { kind: 'user' } }), 'working', nameOf).says?.key).toBe('row.closedByYou')
     expect(line(agent({ row: 6, by: { kind: 'agent', agent: 'lead' } }), 'working', nameOf).says?.key).toBe('row.closedByLead')

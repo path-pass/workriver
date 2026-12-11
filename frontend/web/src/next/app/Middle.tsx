@@ -1,7 +1,7 @@
 // The middle (page.md 1, 3.1, 11): what the left has picked. An intent's title line says where
 // it runs; under it its flow (intents/), its code (code/) or its agents (agents/); a project's
-// merges, to-dos and manager, and the machines are later slices' (views.ts), drawn as their frames. The switch is remembered per browser,
-// not per intent.
+// merges, to-dos and manager (projects/); the machines (machines/). The switch is remembered per
+// browser, not per intent.
 import { useState } from 'react'
 import { Monitor } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -16,11 +16,16 @@ import { AgentsView } from '../agents/View'
 import { CodeView } from '../code/View'
 import { Flow } from '../intents/Flow'
 import { AddProject, IntentAct } from '../projects/acts'
+import { Machines } from '../machines/Machines'
+import { Manager } from '../projects/Manager'
+import { Merges } from '../projects/Merges'
+import { NoIntents } from '../projects/NoIntents'
+import { Todos } from '../projects/Todos'
 import { useProjects } from '../projects/shared'
 import { presentAttempt } from '../projects/sources'
 import type { TaskState } from '../api/types'
 import type { Address, IntentView, ProjectView } from './address'
-import { FailedRead, isNotHere, Later, NotHere, Placeholder } from './frames'
+import { FailedRead, isNotHere, NotHere, Placeholder } from './frames'
 import { CHOICE } from './roles'
 import { go } from './route'
 import { useAppText } from './text'
@@ -46,7 +51,7 @@ export function Middle({ address }: { address: Address }) {
     case 'intent':
       return <IntentMiddle address={address} />
     case 'machines':
-      return <MachinesMiddle />
+      return <MachinesMiddle machine={address.machine} />
     default:
       return <NotHere />
   }
@@ -131,7 +136,8 @@ function ProjectMiddle({ address }: { address: Extract<Address, { kind: 'project
           </>
         ) : null}
       </TitleLine>
-      <Later what={`project.${view}`} />
+      <NoIntents project={address.project} />
+      {view === 'todos' ? <Todos key={address.project} project={address.project} /> : view === 'merges' ? <Merges key={address.project} project={address.project} /> : <Manager key={address.project} project={address.project} />}
     </>
   )
 }
@@ -208,14 +214,14 @@ function IntentMiddle({ address }: { address: Extract<Address, { kind: 'intent' 
   )
 }
 
-function MachinesMiddle() {
+function MachinesMiddle({ machine }: { machine?: string }) {
   const { t } = useAppText()
   return (
     <>
       <TitleLine>
         <b className="font-[650]">{t('machines')}</b>
       </TitleLine>
-      <Later what="machines" />
+      <Machines open={machine} />
     </>
   )
 }

@@ -1,7 +1,7 @@
 // The user's acts on an agent's line (page.md 5.3, 10): stop the turn the line shows (W28,
 // asks nothing; its hint only while something waits for the agent), close the start the line
 // shows (W29, asks once, in the words for its role; never disabled while it starts), start a
-// teamlead again (W13); "end its processes" and "end these processes" (rows 1 to 3, row 5)
+// teamlead again (W13) or the manager (W6); "end its processes" and "end these processes" (rows 1 to 3, row 5)
 // open its output, where its processes are read and ended (W30). Each names the exact target
 // the user saw, runs one at a time, and shows its refusal in place.
 import { useState } from 'react'
@@ -44,7 +44,7 @@ export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]
               {t('acts.close')}
             </Button>
           ) : x === 'startAgain' ? (
-            <Button key={x} variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run(() => calls.startTeamAgain(a.intent!))} data-act="startAgain">
+            <Button key={x} variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run<unknown>(() => (a.role === 'manager' ? calls.startManagerAgain(a.project) : calls.startTeamAgain(a.intent!)))} data-act="startAgain">
               {t('acts.startAgain')}
             </Button>
           ) : (

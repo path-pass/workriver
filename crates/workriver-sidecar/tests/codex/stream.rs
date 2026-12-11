@@ -145,6 +145,12 @@ pub struct Stream {
 
 impl Stream {
     pub fn start(rec: Rec, script: Script) -> Stream {
+        Stream::start_on(rec, script, 0)
+    }
+
+    /// As [`Stream::start`], on `port` of 127.0.0.1 (0: one the system picks). The acceptance
+    /// rig names one of the ports its machine's rule lets its user reach.
+    pub fn start_on(rec: Rec, script: Script, port: u16) -> Stream {
         let state = Arc::new((Mutex::new(State { script, calls: Vec::new(), before: (None, Vec::new()) }), Condvar::new()));
         let (port_tx, port_rx) = std::sync::mpsc::channel();
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
@@ -152,7 +158,7 @@ impl Stream {
         let thread = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async move {
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
                 port_tx.send(listener.local_addr().unwrap().port()).unwrap();
                 let app = axum::Router::new().fallback(move |method: axum::http::Method, uri: Uri, headers: HeaderMap, body: Bytes| {
                     let st = st.clone();
@@ -408,6 +414,12 @@ impl Queue {
     pub fn call(&self, item: Value) {
         self.push(items("resp_call", vec![item]));
         self.push(items("resp_done", vec![message("msg_done", "done")]));
+    }
+
+    /// Empties what is left of the script (the acceptance rig, before each case).
+    pub fn clear(&self) {
+        self.model.lock().unwrap().clear();
+        self.review.lock().unwrap().clear();
     }
 
     pub fn push_review(&self, r: Reply) {

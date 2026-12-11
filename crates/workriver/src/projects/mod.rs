@@ -342,29 +342,33 @@ pub fn manager_dir(data: &Path, project: &ProjectId) -> PathBuf {
 
 // --- machines (W7) ---
 
-/// W7 `machine add`: the user registers a machine by its id. A machine that was removed is
-/// registered again.
+/// W7 `machine add`: the user registers a machine by a new id; an id registered once, removed
+/// or not, is refused.
 pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &MachineId, name: &str) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::MachineRegister, &Target::none())?;
         nonempty("the machine's name", name)?;
         let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active };
+        // A machine joined again is a new machine, with a new id (services.md 6.5).
         match b.machine(O, B::view(unit), id)? {
             None => b.insert_machine(O, unit, &machine)?,
-            Some(m) if m.state == MachineState::Removed => b.update_machine(O, unit, &machine)?,
             Some(_) => return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id))),
         }
         Ok(())
     })
 }
 
-/// W7 `machine remove`: the user; the row stays, `removed`.
-pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &MachineId) -> Result<(), Error> {
+/// W7 `machine remove`: the user; the row stays, `removed`. `me` is the machine this service
+/// runs on: its own row cannot be removed (services.md 10).
+pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
         authorize(p, Action::MachineRegister, &Target::none())?;
+        if id == me {
+            return Err(Error::Invalid(Why::new("projects.machine_here", format!("machine {id} is the one this service runs on")).with("machine", &id)));
+        }
         if m.state != MachineState::Active {
             return Err(Error::Invalid(Why::new("projects.machine_removed", format!("machine {id} is removed")).with("machine", &id)));
         }

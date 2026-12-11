@@ -146,7 +146,8 @@ async fn processes(State(e): State<Arc<Entry>>, called: Called, Path(agent): Pat
 }
 
 /// `GET /api/machines/{id}/processes` (R19): its agents' processes and leftovers, its output
-/// files' sizes and their total (R13, per agent), its sweeps not final (R24).
+/// files' sizes and their total (R13, per agent), its sweeps not final (R24), and the name of
+/// each agent it lists.
 async fn machine_processes(State(e): State<Arc<Entry>>, called: Called, Path(machine): Path<String>) -> Answer {
     let machine = id(&machine, MachineId::parse, "machine id")?;
     blocking(move || {
@@ -154,6 +155,7 @@ async fn machine_processes(State(e): State<Arc<Entry>>, called: Called, Path(mac
         let mut out = listing(&m.listing);
         out["files"] = m.files.iter().map(|(a, size)| json!({"agent": a.as_str(), "size": size})).collect();
         out["total"] = json!(m.files.iter().map(|(_, size)| size).sum::<u64>());
+        out["names"] = m.names.iter().map(|(a, name)| (a.as_str().to_string(), json!(name))).collect::<serde_json::Map<_, _>>().into();
         if let Some(sweeps) = &m.sweeps {
             out["sweeps"] = sweeps.iter().map(wire::sweep).collect();
         }

@@ -1,8 +1,10 @@
 //! `workriver-next`, the development build's executable (docs/design/next/page.md 21.3, A0),
 //! built only with the feature `dev`; the product's `main.rs` is untouched.
 //!
-//! - `serve --data <dir> --port <n>`: the next model's daemon on `<dir>`, its agents on the
-//!   fake harness, until it is stopped. Creating `<dir>/end` ends its sidecars and harnesses.
+//! - `serve --data <dir> --port <n> [--harness NAME=PATH]...`: the next model's daemon on
+//!   `<dir>`, its agents on the fake harness, until it is stopped; a harness given by path is
+//!   that program under its own adapter. Creating `<dir>/end` ends its sidecars and the fake
+//!   harnesses.
 //! - `seed --data <dir> --profile small|year|demo --seed <n>`: a new data directory with that
 //!   profile of made-up records; prints what it wrote, with its time and size, as JSON.
 //! - `open --data <dir> [--print] [--port N]`: the page's address with a one-time code, as the
@@ -34,6 +36,11 @@ enum Cmd {
         data: PathBuf,
         #[arg(long)]
         port: u16,
+        /// `NAME=PATH`: the harness NAME (codex, claude) is the program at PATH, run by its
+        /// own adapter, in place of the fake (the real-model acceptance, docs/design/next/
+        /// accept.md). Repeatable, once a harness.
+        #[arg(long = "harness", value_name = "NAME=PATH")]
+        harness: Vec<String>,
     },
     /// Write a profile of made-up records into a new data directory.
     Seed {
@@ -90,7 +97,7 @@ fn main() {
         Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
         // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
         // removed before anything is started (rule 2 point 3).
-        Cmd::Serve { data, port } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port)) {
+        Cmd::Serve { data, port, harness } => match dev::serve::harnesses(&harness).and_then(|given| unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, &given))) {
             Ok(mut served) => {
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {

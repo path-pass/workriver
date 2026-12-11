@@ -1,0 +1,150 @@
+// The machines (page.md 6.2): one card per machine, this one open; its harnesses with an
+// expired sign-in as the service groups it; its load read every 15 s while open; its processes
+// and output files with the one sentence; another machine's parts say the refusal's own words,
+// never an empty list; "+ machine" (W7) shows the id the page made, and "remove" asks once.
+import type { Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import { signIn, type Daemon } from './daemon'
+
+interface Machine {
+  id: string
+  name: string
+  state: string
+  harnesses: { harness: string }[]
+  sign_in: { harness: string; since_ms: number; agents: number }[]
+}
+
+const machines = (d: Daemon) => d.api.get<{ items: Machine[]; this: string }>('/api/machines')
+
+async function open(page: Page, d: Daemon, at = '/machines') {
+  await signIn(page, d)
+  await page.goto(`${d.origin}${at}`)
+  await expect(page.locator('[data-machines]')).toBeVisible()
+}
+
+test("this machine's card opens first: its harnesses, an expired sign-in, its load, processes and files", async ({ page, d }) => {
+  const m = await machines(d)
+  const here = m.items.find(x => x.id === m.this)!
+  await open(page, d)
+  await expect(page.locator('[data-machine-card]')).toHaveCount(m.items.length)
+  const card = page.locator(`[data-machine-card="${here.id}"]`)
+  await expect(card).toHaveAttribute('data-open', '')
+  await expect(page.locator('[data-machine-card][data-open]')).toHaveCount(1)
+  // The harness table, one row per harness the service answered.
+  await expect(card.locator('[data-harness]')).toHaveCount(here.harnesses.length)
+  // The seed's two workers whose sign-in expired, on their harness's row.
+  expect(here.sign_in.length, 'the seed has an expired sign-in here').toBeGreaterThan(0)
+  for (const s of here.sign_in) await expect(card.locator(`[data-harness="${s.harness}"] [data-sign-in]`)).toContainText(`sign-in expired since`)
+  await expect(card.locator(`[data-harness="${here.sign_in[0].harness}"] [data-sign-in]`)).toContainText(`${here.sign_in[0].agents} agent`)
+  // Load: the hour's lines and the newest numbers.
+  await expect(card.locator('[data-load-chart]')).toBeVisible()
+  await expect(card.locator('[data-load-now]')).toContainText('CPU')
+  // Processes in two groups, the one sentence under them; the output files' total. The read
+  // looks at every process of the machine: a loaded machine takes seconds.
+  await expect(card.locator('[data-group="agents"]')).toBeVisible({ timeout: 20_000 })
+  await expect(card.locator('[data-group="leftovers"]')).toBeVisible()
+  await expect(card.locator('[data-sentence]')).toHaveText(
+    'A process whose environment the system does not show is not listed here. Anything else an agent left running can be ended by hand or by restarting the machine.',
+  )
+  await expect(card.locator('[data-files] h3')).toContainText('in all')
+  // No version, no connection: neither is the service's to say yet.
+  await expect(card).not.toContainText('connected')
+})
+
+test('the load is read again every 15 s while the card is open, and not once it is folded', async ({ page, d }) => {
+  const m = await machines(d)
+  const other = m.items.find(x => x.id !== m.this)!
+  const reads: number[] = []
+  page.on('request', r => {
+    if (new URL(r.url()).pathname === `/api/machines/${m.this}/load`) reads.push(Date.now())
+  })
+  await open(page, d)
+  await expect.poll(() => reads.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
+  expect(reads[1] - reads[0]).toBeGreaterThanOrEqual(14_000)
+  // Another card opened: this one folds, and its load is read no more.
+  await page.locator(`[data-machine-card="${other.id}"] button[aria-expanded]`).first().click()
+  await expect(page.locator(`[data-machine-card="${m.this}"]`)).not.toHaveAttribute('data-open', '')
+  const after = reads.length
+  await page.waitForTimeout(16_000)
+  expect(reads.length).toBe(after)
+})
+
+test("another machine's parts say the refusal's words, never an empty list", async ({ page, d }) => {
+  const m = await machines(d)
+  const other = m.items.find(x => x.id !== m.this)!
+  let loads = 0
+  page.on('request', r => {
+    if (new URL(r.url()).pathname === `/api/machines/${other.id}/load`) loads++
+  })
+  await open(page, d, `/machines/${other.id}`)
+  const card = page.locator(`[data-machine-card="${other.id}"]`)
+  await expect(card).toHaveAttribute('data-open', '')
+  const words = 'What that machine holds is read on it, and it is not this one.'
+  await expect(card.locator('[data-load]')).toContainText(words)
+  await expect(card.locator('[data-machine-processes]')).toContainText(words)
+  await expect(card.locator('[data-group="agents"]')).toHaveCount(0)
+  // Refused, its load is not asked again.
+  await page.waitForTimeout(16_000)
+  expect(loads).toBe(1)
+})
+
+test('W7: a machine added shows the id the page made; removed, asked once', async ({ page, d }) => {
+  const m0 = await machines(d)
+  await open(page, d)
+  await page.locator('[data-add-machine]').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Name').fill('far')
+  await dialog.getByRole('button', { name: 'Add' }).click()
+  const made = page.locator('[data-made]')
+  await expect(made).toBeVisible()
+  const id = (await made.getAttribute('data-made'))!
+  expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  expect((await machines(d)).items.find(x => x.id === id)).toMatchObject({ name: 'far', state: 'active' })
+  // Remove from its "⋯": asked once, then removed.
+  const card = page.locator(`[data-machine-card="${id}"]`)
+  await card.getByRole('button', { name: 'Settings of far' }).click()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  const ask = page.getByRole('dialog', { name: 'Remove far' })
+  // It says only what happens: services.md 6.5's unit comes with N5.
+  await expect(ask).toContainText('It is marked removed, and nothing is given to it any more.')
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect.poll(async () => (await machines(d)).items.find(x => x.id === id)?.state).toBe('removed')
+  await expect(card).toContainText('removed')
+  // This machine's own card offers no remove.
+  const here = page.locator(`[data-machine-card="${(await machines(d)).this}"]`)
+  await here.getByRole('button', { name: /^Settings of / }).click()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'copy id' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0)
+  // And the service refuses it, whatever a browser sends (services.md 10).
+  const r = await d.api.post(`/api/machines/${(await machines(d)).this}/remove`, {})
+  expect([r.status, (r.body as { refused: { code: string } }).refused.code]).toEqual([422, 'projects.machine_here'])
+  expect((await machines(d)).items.find(x => x.id === (m0.this))?.state).toBe('active')
+})
+
+test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it gets its word', async ({ page, d }) => {
+  const m = await machines(d)
+  type Listed = { pid: number; start: number; listed: string }
+  const answered = page.waitForResponse(r => new URL(r.url()).pathname === `/api/machines/${m.this}/processes`)
+  await open(page, d)
+  const items = ((await (await answered).json()) as { items: Listed[] }).items
+  const one = items.find(p => p.listed === 'generation')!
+  expect(one, "the seed's agents run here").toBeTruthy()
+  const card = page.locator(`[data-machine-card="${m.this}"]`)
+  await card.getByLabel(`Pick process ${one.pid}`).check()
+  await expect(card.locator('[data-act="sweep"]')).toHaveText('End this one')
+  await card.locator('[data-act="sweep"]').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('li')).toHaveCount(1)
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/sweep'))
+  await dialog.getByRole('button', { name: 'End them' }).click()
+  expect(((await sent).postDataJSON() as { processes: Listed[] }).processes.map(p => [p.pid, p.start])).toEqual([[one.pid, one.start]])
+  await expect(dialog).toHaveCount(0)
+  const word = /^(ended|still running|could not be checked: not signalled)$/
+  await expect(card.locator(`[data-group] li[data-pid="${one.pid}"] [data-said]`)).toHaveText(word, { timeout: 30_000 })
+  // A second sweep, of another, gets its own words in turn.
+  const two = items.find(p => p.listed === 'generation' && p.pid !== one.pid)!
+  await card.getByLabel(`Pick process ${two.pid}`).check()
+  await card.locator('[data-act="sweep"]').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'End them' }).click()
+  await expect(card.locator(`[data-group] li[data-pid="${two.pid}"] [data-said]`)).toHaveText(word, { timeout: 30_000 })
+})
