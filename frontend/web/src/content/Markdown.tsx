@@ -28,12 +28,11 @@ import { visible } from './visible'
 const PATH = /[\w-]+(?:\/[\w.-]+)+\.\w+/g
 const WHOLE_PATH = new RegExp(`^${PATH.source}$`)
 /**
- * The new page's links (`webLinks`): an http: or https: address with a host; a `#` of the page
- * itself (a footnote's, drawn as its text). Any other (another scheme, a path of this origin, a
- * scheme-relative `//host`) is emptied, so it is drawn as its text.
+ * The new page's links (`webLinks`): an http: or https: address with a host. Any other (another
+ * scheme, a path of this origin, a scheme-relative `//host`, a fragment of the page itself) is
+ * emptied, so it is drawn as its text, a link's and an image's alike.
  */
 function webOnly(url: string): string {
-  if (url.startsWith('#')) return url
   if (!URL.canParse(url)) return ''
   const u = new URL(url)
   return (u.protocol === 'http:' || u.protocol === 'https:') && u.host !== '' ? url : ''
@@ -201,7 +200,7 @@ export default function MarkdownView({ text, compact = false, onFile, extend, as
           },
           img: ({ src, alt }) => {
             const where = typeof src === 'string' ? src : ''
-            const label = t('attach.mdImage', { name: alt || where })
+            const label = t('attach.mdImage', { name: alt || visible(where) })
             return where ? <a href={where} target="_blank" rel="noopener noreferrer">{label}</a> : <span>{label}</span>
           },
         }}

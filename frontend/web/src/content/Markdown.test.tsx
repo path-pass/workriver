@@ -180,6 +180,14 @@ describe('Markdown an agent wrote', () => {
     expect(out).toContain('<span>Image: none</span>')
   })
 
+  it("an image with no alt text is named by its address, drawn visible", () => {
+    for (const text of ['![](https://example.invalid/a\u202Eb.png)', '![](<https://example.invalid/a\u202Eb.png>)']) {
+      const host = document.createElement('div')
+      host.innerHTML = html(text)
+      expect(host.textContent, text).not.toContain('\u202E')
+    }
+  })
+
   it("turns the unit's file paths into buttons only when a file can be picked", () => {
     expect(html('See src/app/main.ts and `docs/a.md`.', () => {})).toMatch(/<button type="button" class="md-file">src\/app\/main\.ts<\/button>.*<button type="button" class="md-file"><code>docs\/a\.md<\/code><\/button>/)
     expect(html('See src/app/main.ts.')).not.toContain('<button')
@@ -225,6 +233,13 @@ describe('Markdown an agent wrote', () => {
       expect(host.querySelector('a')).toBeNull()
       expect(host.textContent).toContain('a@b.example')
     })
+
+    it("a link or an image to a fragment of the page is text: it never opens the page itself", () => {
+      const host = web('[t](#top) ![pic](#top)')
+      expect(host.querySelector('a')).toBeNull()
+      expect(host.textContent).toContain('pic')
+    })
+
   })
 
   it('as written (an output): raw HTML stays its text, a mermaid block stays code; the rest is the one rendering', () => {
