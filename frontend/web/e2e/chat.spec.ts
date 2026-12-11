@@ -952,15 +952,19 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
     await r.continue()
   })
   await page.locator('[data-box]').fill('Made-up message sent from the box')
+  const posted = page.waitForResponse('**/api/chat/post')
   await page.locator('[data-box]').press('Enter')
   const drawn = await list(page).locator('[data-row^="draft:"]').elementHandle()
   expect(drawn, 'the row drawn from the draft').not.toBeNull()
   release()
+  // The message written, as the service answered the post (others may come after it: the
+  // service's own word that it did not reach the manager, for one).
+  const written = ((await (await posted).json()) as { message: { id: string } }).message.id
   // Once written, the message's row is the same element: the reader's row held across the
   // change is not lost with it.
   await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:'), { timeout: 15_000 }).toBe(false)
   expect(await drawn!.evaluate(r => r.isConnected)).toBe(true)
-  await expect(list(page)).toHaveAttribute('data-last', (await drawn!.getAttribute('data-row'))!)
+  expect(await drawn!.getAttribute('data-row')).toBe(written)
 })
 
 test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
