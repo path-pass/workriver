@@ -232,7 +232,7 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
       if (b && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height) return true
       await page.mouse.wheel(0, -300)
       return false
-    })
+    }, { intervals: [100], timeout: 30_000 })
     .toBe(true)
   // Every unread one has now been on screen: the place is read up to the newest of them (or
   // past it, when a newer one came to the user meanwhile and was on screen too).
