@@ -120,7 +120,10 @@ impl Codex {
                     Some(_) => None,
                 };
                 let Some(options) = options else { return refuse(id, method, native, "a list of decisions it cannot show", out) };
-                (Kind::Command, options, None, text(params, "command").unwrap_or_default(), text(params, "reason"), text(params, "cwd"))
+                // No command (absent, not a string, or empty): a card would show an empty box
+                // that accept is enabled on; refused the same way.
+                let Some(command) = text(params, "command").filter(|c| !c.is_empty()) else { return refuse(id, method, native, "a command it cannot show", out) };
+                (Kind::Command, options, None, command, text(params, "reason"), text(params, "cwd"))
             }
             "item/fileChange/requestApproval" => {
                 (Kind::File, fixed_offers(), None, text(params, "reason").unwrap_or_default(), text(params, "reason"), None)
@@ -227,6 +230,22 @@ mod tests {
         assert!(matches!(codex.requests.owed.as_slice(), [owed] if owed.reply.is_none()));
         assert_eq!(codex.resolved(&json!({"requestId": 3})), [Fact::Resolved { instance: request.instance }]);
         assert!(codex.requests.owed.is_empty());
+    }
+
+    #[test]
+    fn a_command_request_with_no_command_is_refused_like_a_malformed_list() {
+        for params in [json!({"itemId": "i", "availableDecisions": ["accept"]}), json!({"command": null}), json!({"command": ""}), json!({"command": ["ls"]})] {
+            let mut codex = adapter();
+            let mut out = Out::default();
+            let facts = codex.request(&json!(4), "item/commandExecution/requestApproval", &params, &Value::Null, &mut out);
+            assert!(!facts.iter().any(|f| matches!(f, Fact::Request(_))), "{params}: no card");
+            assert!(facts.iter().any(|f| matches!(f, Fact::Notice { .. })), "{params}: a notice");
+            let reply: Value = serde_json::from_slice(&out.writes.concat()).unwrap();
+            assert_eq!(reply, json!({"id": 4, "error": {"code": -32601, "message": "workriver: a command it cannot show"}}), "{params}");
+            assert!(codex.requests.owed.is_empty());
+        }
+        let facts = adapter().request(&json!(4), "item/commandExecution/requestApproval", &json!({"command": "ls"}), &Value::Null, &mut Out::default());
+        assert!(matches!(&facts[..], [Fact::Request(asked)] if asked.summary == "ls"));
     }
 
     #[test]
