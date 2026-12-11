@@ -3180,7 +3180,6 @@
     "agent_name": "teamlead",
     "approval": {
      "agent": "01a26018-54e4-754c-b466-5bf73e122203",
-     "answers": [],
      "card": "01a26018-7b74-7766-a4d9-2e9174e109c0",
      "cwd": null,
      "generation": 2,

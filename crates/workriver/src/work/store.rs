@@ -325,6 +325,8 @@ pub trait Port: Backend {
     fn update_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits.
     fn line(&self, own: Own, view: &Self::View<'_>, id: &LineId) -> Result<Option<Line>, Fault>;
+    /// The lines of these ids, those that are here, in no order.
+    fn lines_in(&self, own: Own, view: &Self::View<'_>, ids: &[LineId]) -> Result<Vec<Line>, Fault>;
     /// An intent's lines by number, then id.
     fn lines(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Line>, Fault>;
     /// The first open line of an intent, by number, if one.
@@ -368,6 +370,8 @@ pub trait Port: Backend {
     fn last_task_no(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault>;
     /// The tasks `agent` holds that are `doing`, by id.
     fn doing_of(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
+    /// The tasks these agents hold that are `doing`, by id.
+    fn doing_in(&self, own: Own, view: &Self::View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault>;
     /// The tasks `agent` holds that are `todo` or `doing`, by id.
     fn held_by(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault>;
     /// Records that `task` comes after `after`.

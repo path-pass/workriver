@@ -3286,7 +3286,9 @@ fn an_approval_s_answers_say_their_words_to_the_user_alone() {
     let mine = ok(get(s.port, &path, &user))["approval"].clone();
     assert_eq!(mine["answers"][0]["said"], *said);
     let needs = ok(get(s.port, "/api/needs", &user));
-    assert_eq!(needs["approvals"][0]["approval"], mine, "needs you: the same request, its words included");
+    let mut alone = mine.clone();
+    alone.as_object_mut().unwrap().remove("answers");
+    assert_eq!(needs["approvals"][0]["approval"], alone, "needs you: the same request, without its answers, which its row does not draw");
     assert_eq!(ok(get(s.port, &format!("/api/messages/{card}"), &user))["message"]["record"]["approval"], mine, "the card");
     for (who, token) in [("the manager", &fx.manager), ("the teamlead", &fx.teamlead), ("the worker that raised it", &fx.worker)] {
         let theirs = ok(get(s.port, &path, token))["approval"].clone();
@@ -3849,7 +3851,9 @@ fn an_approval_pending_needs_the_user_and_counts_where_its_agent_is() {
     let task_no = ok(get(s.port, &format!("/api/tasks/{}", task.as_str()), &user))["task"]["no"].as_i64().unwrap();
     let name = |a: &str| ok(get(s.port, &format!("/api/agents/{a}"), &user))["agent"]["name"].clone();
     for (row, (id, agent)) in rows.iter().zip(&pending) {
-        assert_eq!(row["approval"], ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"], "the request as R10 gives it");
+        let mut alone = ok(get(s.port, &format!("/api/approvals/{id}"), &user))["approval"].clone();
+        alone.as_object_mut().unwrap().remove("answers");
+        assert_eq!(row["approval"], alone, "the request as R10 gives it, without its answers");
         assert_eq!((row["agent"].as_str(), row["agent_name"].clone(), row["project"].as_str()), (Some(agent.as_str()), name(agent), Some(p)), "{row}");
         assert!(row["since"].is_string(), "{row}");
     }

@@ -498,7 +498,8 @@ export interface RequestWhole {
 /** `GET /api/needs` (page.md 7.2): what waits for the user, by kind. */
 export interface Needs {
   gates: { task: string; name: string; title: string; intent: string; project: string; line: Line | null; since: string; card: string }[]
-  approvals: { approval: Approval; agent: string; agent_name: string; task: { id: string; name: string } | null; intent: string | null; project: string; since: string }[]
+  /** A request without its answers: the row draws none (its card does). */
+  approvals: { approval: Omit<Approval, 'answers'>; agent: string; agent_name: string; task: { id: string; name: string } | null; intent: string | null; project: string; since: string }[]
   messages: { items: Message[]; next?: string; names?: Names }
   sign_in: { machine: string; harness: string; since_ms: number; agents: number }[]
 }

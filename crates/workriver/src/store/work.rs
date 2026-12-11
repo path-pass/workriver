@@ -733,6 +733,10 @@ impl Port for Sqlite {
         first(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE id = ?1"), [id.as_str()], line_row, line)
     }
 
+    fn lines_in(&self, _: Own, view: &View<'_>, ids: &[LineId]) -> Result<Vec<Line>, Fault> {
+        all(view, &format!("SELECT {LINE_COLUMNS} FROM line WHERE id IN (SELECT value FROM json_each(?1))"), [json(ids)], line_row, line)
+    }
+
     fn last_line_no(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<i64>, Fault> {
         view.conn().query_row("SELECT max(no) FROM line WHERE intent_id = ?1", [intent.as_str()], number).map_err(fault)
     }
@@ -819,6 +823,16 @@ impl Port for Sqlite {
 
     fn doing_of(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
         all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state = 'doing' ORDER BY id"), [agent.as_str()], task_row, task)
+    }
+
+    fn doing_in(&self, _: Own, view: &View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault> {
+        all(
+            view,
+            &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id IN (SELECT value FROM json_each(?1)) AND blind IN (0, 1) AND state = 'doing' ORDER BY id"),
+            [json(agents)],
+            task_row,
+            task,
+        )
     }
 
     fn held_by(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {

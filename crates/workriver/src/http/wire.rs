@@ -26,7 +26,7 @@ use crate::agents::Harness;
 use crate::projects::{AddedBy, Model, ProjectView, Repository, Size, Source, Todo, TodoState};
 use crate::delivery::{Answer, Delivery};
 use crate::files::Attachment;
-use crate::inputs::{ApprovalState, Offer};
+use crate::inputs::{Approval, ApprovalState, Offer};
 use crate::views::names::{Named, Resolved};
 use crate::views::said::{self, Beside, Said};
 use crate::views::agent::Situation;
@@ -434,20 +434,7 @@ pub fn delivery(d: &Delivery) -> Value {
 /// (page.md 14.1).
 pub fn approval(parts: &views::ApprovalParts) -> Value {
     let v = &parts.request;
-    let a = &v.approval;
-    let (state, settled_how) = match a.state {
-        ApprovalState::Pending => ("pending", None),
-        ApprovalState::Settled(how) => ("settled", Some(word(&how))),
-    };
-    let mut out = json!({
-        "id": a.id.as_str(), "agent": a.agent.as_str(), "generation": a.generation, "request": a.request, "turn": a.turn,
-        "source": a.source, "kind": a.kind, "summary": a.summary, "cwd": a.cwd, "why": a.why, "why_kind": a.why_kind,
-        "state": state, "settled_how": settled_how, "card": a.card.as_str(),
-    });
-    match &a.offer {
-        Offer::Options(cs) => out["options"] = Value::Array(cs.iter().map(|c| json!({"id": c.id, "label": c.label})).collect()),
-        Offer::Form(f) => out["form"] = f.clone(),
-    }
+    let mut out = request(&v.approval);
     out["answers"] = Value::Array(
         v.answers
             .iter()
@@ -466,6 +453,25 @@ pub fn approval(parts: &views::ApprovalParts) -> Value {
             })
             .collect(),
     );
+    out
+}
+
+/// A request alone, without its answers: its options or its form, its state, its card ("needs
+/// you"'s row, which draws no answer; `approval` adds them).
+pub fn request(a: &Approval) -> Value {
+    let (state, settled_how) = match a.state {
+        ApprovalState::Pending => ("pending", None),
+        ApprovalState::Settled(how) => ("settled", Some(word(&how))),
+    };
+    let mut out = json!({
+        "id": a.id.as_str(), "agent": a.agent.as_str(), "generation": a.generation, "request": a.request, "turn": a.turn,
+        "source": a.source, "kind": a.kind, "summary": a.summary, "cwd": a.cwd, "why": a.why, "why_kind": a.why_kind,
+        "state": state, "settled_how": settled_how, "card": a.card.as_str(),
+    });
+    match &a.offer {
+        Offer::Options(cs) => out["options"] = Value::Array(cs.iter().map(|c| json!({"id": c.id, "label": c.label})).collect()),
+        Offer::Form(f) => out["form"] = f.clone(),
+    }
     out
 }
 

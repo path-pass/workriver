@@ -321,7 +321,7 @@ describe('a new row sounds and notifies (7.2, 18)', () => {
     const a = after.approvals[0]!
     expect(told.played).toEqual([[`approval:${a.approval.id}`]])
     expect(told.notified.map(x => x.slice(0, 3))).toEqual([[`${a.agent_name} asks you`, a.approval.summary, `approval:${a.approval.id}`]])
-    await tell({ ...more, approvals: [{ ...a, approval: { ...a.approval, answers: [] } }] })
+    await tell({ ...more, approvals: [{ ...a, approval: { ...a.approval, summary: `${a.approval.summary} (changed)` } }] })
     expect([told.played.length, told.notified.length]).toEqual([1, 1])
   })
 

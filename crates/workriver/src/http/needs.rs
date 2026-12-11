@@ -1,5 +1,6 @@
 //! "Needs you" (page.md 7.2, 14.1): `GET /api/needs?limit=`, the user's alone (R1). Gates
-//! waiting, approvals pending (each with its answers, R10) and sign-ins expired come whole,
+//! waiting, approvals pending (R10, without their answers: the row draws none) and sign-ins
+//! expired come whole,
 //! oldest first; the unread messages to the user come
 //! as the first page of the `unread` list over every place, by conversation and then `pos`
 //! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. A machine cut off joins
@@ -39,7 +40,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             .iter()
             .map(|a| {
                 let task = a.task.as_ref().map(|(id, name)| json!({"id": id.as_str(), "name": name}));
-                json!({"approval": wire::approval(&a.request), "agent": a.request.request.approval.agent.as_str(), "agent_name": a.agent, "task": task, "intent": a.intent.as_ref().map(|i| i.as_str()), "project": a.project.as_str(), "since": a.since})
+                json!({"approval": wire::request(&a.request), "agent": a.request.agent.as_str(), "agent_name": a.agent, "task": task, "intent": a.intent.as_ref().map(|i| i.as_str()), "project": a.project.as_str(), "since": a.since})
             })
             .collect();
         let sign_in: Vec<Value> = got.sign_in.iter().map(|r| json!({"machine": r.machine.as_str(), "harness": r.harness, "since_ms": wire::ms(&r.since), "agents": r.agents})).collect();
