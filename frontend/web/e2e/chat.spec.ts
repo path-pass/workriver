@@ -873,6 +873,55 @@ async function askedAtRest(page: Page) {
   return asked
 }
 
+test('a_pointer_held_on_a_control_in_a_row_lets_nothing_go_while_messages_come', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const scroller = list(page).locator('[data-scroller]')
+  const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  // The reader presses a control in the bottom row and holds it: the view does not move, so
+  // nothing is let go, and a message that comes meanwhile is followed.
+  const control = list(page).locator('[data-message] button:visible').last()
+  await expect(control).toBeInViewport()
+  const b = (await control.boundingBox())!
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+  await page.mouse.down()
+  await drawn(page, await say(d, place, 'Made-up message while a control is held'))
+  await settled(page)
+  expect(await gap(), 'followed while held').toBeLessThanOrEqual(2)
+  // Released away from the control, so nothing is clicked: the next message is followed too.
+  await page.mouse.move(b.x + b.width / 2, 5)
+  await page.mouse.up()
+  await drawn(page, await say(d, place, 'Made-up message after it was released'))
+  await settled(page)
+  expect(await gap(), 'followed after').toBeLessThanOrEqual(2)
+})
+
+test('a_control_focused_above_the_view_stays_in_view_while_messages_come', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // A control in a row above the view gets the focus (a script, or the keyboard): the browser
+  // brings it into view. That move is not the list's, so it is the reader's: the bottom is let
+  // go, and the messages that come do not take the focused control out of view.
+  const top = await list(page).locator('[data-scroller]').evaluate(e => e.getBoundingClientRect().top)
+  const controls = list(page).locator('[data-message] button')
+  const k = await controls.evaluateAll((bs, top) => bs.findLastIndex(b => b.getBoundingClientRect().height > 0 && b.getBoundingClientRect().bottom < top), top)
+  expect(k, 'a control above the view').toBeGreaterThanOrEqual(0)
+  const control = controls.nth(k)
+  await control.focus()
+  await expect(control).toBeInViewport()
+  await drawn(page, await say(d, `project:${harbor.id}`, 'Made-up message after a control was focused'))
+  await settled(page)
+  await expect(control).toBeInViewport()
+  expect(await control.evaluate(c => document.activeElement === c)).toBe(true)
+})
+
 test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)

@@ -10,6 +10,9 @@ function view() {
     scrollHeight: 1000,
     getBoundingClientRect: () => ({ top: 0, bottom: 100 }),
   })
+  // A write of scrollTop is taken within the range, as a browser takes it.
+  let top = 0
+  Object.defineProperty(s, 'scrollTop', { get: () => top, set: (t: number) => (top = Math.max(0, Math.min(t, s.scrollHeight - s.clientHeight))) })
   const box = Object.assign(new EventTarget(), { children: [] as Element[], getBoundingClientRect: () => ({ top: -s.scrollTop }) })
   /** A row from `y` to `y + height` in the box. */
   const row = (y: number, height: number) => {
@@ -42,20 +45,26 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-describe('the bottom is taken again only inside the reader’s own move toward the newest (page.md 7.1)', () => {
-  it('the reader turning the wheel down to the bottom takes it', () => {
+describe('a scrollTop the list did not write is the reader’s (page.md 7.1)', () => {
+  it('the reader’s move that ends at the real bottom takes it, by whatever means it came', () => {
     const v = view()
     v.scroll(700)
-    v.wheel(100)
+    expect(v.h.place).toEqual({ at: 'free' })
     v.scroll(900)
     expect(v.h.place).toEqual({ at: 'bottom' })
+  })
+
+  it('it is not taken where the rows do not reach the newest', () => {
+    const v = view()
+    v.h.reaches = false
+    v.scroll(900)
+    expect(v.h.place).toEqual({ at: 'free' })
   })
 
   it('the rows below shrinking under a reader who stopped short of the bottom do not take it, put first or not', () => {
     for (const putFirst of [true, false]) {
       const v = view()
       v.scroll(700)
-      v.wheel(100)
       v.scroll(800)
       v.shrink(850)
       if (putFirst) v.h.put()
@@ -69,7 +78,6 @@ describe('the bottom is taken again only inside the reader’s own move toward t
     v.row(0, 650)
     const tall = v.row(650, 350)
     v.scroll(700)
-    v.wheel(100)
     // The reader's move, its scroll not come yet; then a row above grows by 20 px and the list
     // moves the view by as much.
     v.s.scrollTop = 900
@@ -81,14 +89,79 @@ describe('the bottom is taken again only inside the reader’s own move toward t
     expect(v.h.place).toEqual({ at: 'bottom' })
   })
 
-  it('a scroll to the bottom that no input of the reader’s toward the newest made does not take it', () => {
+  it('the list’s own writes are not the reader’s: at the bottom, the rows growing are followed', () => {
     const v = view()
-    v.scroll(900)
+    v.h.place = { at: 'bottom' }
+    v.h.put()
+    v.s.dispatchEvent(new Event('scroll'))
+    v.s.scrollHeight = 1200
+    v.h.put()
+    v.s.dispatchEvent(new Event('scroll'))
+    expect(v.h.place).toEqual({ at: 'bottom' })
+    expect(v.s.scrollTop).toBe(1100)
+  })
+
+  it('a move away from the bottom lets it go, and the next placement leaves the view where the reader put it', () => {
+    const v = view()
+    v.h.place = { at: 'bottom' }
+    v.h.put()
+    // A key, a touch or the bar: no input is listened to, the move is found.
+    v.s.scrollTop = 600
+    v.s.scrollHeight = 1200
+    v.h.put()
     expect(v.h.place).toEqual({ at: 'free' })
-    const w = view()
-    w.scroll(800)
-    w.wheel(-100)
-    w.scroll(900)
-    expect(w.h.place).toEqual({ at: 'free' })
+    expect(v.s.scrollTop).toBe(600)
+  })
+
+  it('a turn of the wheel toward the older lets go at once, where the view can move that way', () => {
+    const v = view()
+    v.h.place = { at: 'bottom' }
+    v.h.put()
+    v.wheel(100)
+    expect(v.h.place, 'a turn down').toEqual({ at: 'bottom' })
+    v.wheel(-100)
+    expect(v.h.place, 'a turn up, its move not seen yet').toEqual({ at: 'free' })
+    const short = view()
+    short.s.scrollHeight = 100
+    short.h.place = { at: 'bottom' }
+    short.h.put()
+    short.wheel(-100)
+    expect(short.h.place, 'a list shorter than its view').toEqual({ at: 'bottom' })
+  })
+
+  it('a scrolling key up lets go at once; a key down, or one something took before, does not', () => {
+    const at = () => {
+      const v = view()
+      v.h.place = { at: 'bottom' }
+      v.h.put()
+      return v
+    }
+    const key = (key: string, shiftKey = false, taken = false) => {
+      const v = at()
+      const e = new KeyboardEvent('keydown', { key, shiftKey, cancelable: true })
+      if (taken) e.preventDefault()
+      v.s.dispatchEvent(e)
+      return v.h.place.at
+    }
+    for (const k of ['PageUp', 'ArrowUp', 'Home']) expect(key(k), k).toBe('free')
+    expect(key(' ', true), 'Shift+Space').toBe('free')
+    for (const k of ['PageDown', 'ArrowDown', 'End', ' ', 'a']) expect(key(k), k).toBe('bottom')
+    expect(key('PageUp', false, true), 'taken before').toBe('bottom')
+  })
+
+  it('a touch lets go once its finger has moved down past the slop; sideways or a tremble does not', () => {
+    const drag = (points: [number, number][]) => {
+      const v = view()
+      v.h.place = { at: 'bottom' }
+      v.h.put()
+      const touch = (type: string, [x, y]: [number, number]) => v.s.dispatchEvent(Object.assign(new Event(type), { touches: [{ clientX: x, clientY: y }] }))
+      touch('touchstart', points[0]!)
+      for (const p of points.slice(1)) touch('touchmove', p)
+      return v.h.place.at
+    }
+    expect(drag([[100, 50], [100, 60], [100, 90]]), 'down 40 px').toBe('free')
+    expect(drag([[100, 50], [140, 50], [180, 55]]), 'sideways').toBe('bottom')
+    expect(drag([[100, 50], [100, 58]]), 'a tremble').toBe('bottom')
+    expect(drag([[100, 90], [100, 50]]), 'up: toward the newest').toBe('bottom')
   })
 })
