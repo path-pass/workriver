@@ -6,6 +6,7 @@
 // who gets no map (a blind worker, R8) sees the ids as written.
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react'
 import type { Components, ExtraProps } from 'react-markdown'
+import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { notProse } from '@/content/inProse'
 import { cn } from '@/lib/utils'
@@ -118,11 +119,11 @@ export function Chip({ id, n }: { id: string; n: Named }) {
     n.kind === 'agent' ? (
       <>
         <Who name={n.name} />
-        <span className="font-mono">{n.name}</span>
+        <span className="font-mono">{visible(n.name)}</span>
       </>
     ) : (
       <>
-        <span className="font-mono">{n.name}</span> <span>{n.title}</span>
+        <span className="font-mono">{n.name}</span> <span>{visible(n.title)}</span>
         {n.earlier && <span className="text-ink-2"> · {t('chip.earlier')}</span>}
       </>
     )

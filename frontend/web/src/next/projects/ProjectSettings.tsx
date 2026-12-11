@@ -5,6 +5,7 @@
 // here: it is the manager's line's. The repositories are an addition of the project's read
 // (R2a): when the answer leaves them out, nothing of them is drawn (rule 1).
 import { useState } from 'react'
+import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { useAct } from '../api/act'
@@ -21,7 +22,7 @@ export function ProjectSettings({ project, machines, open, onOpenChange }: { pro
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('form.close')} className="max-h-[85vh] max-w-lg overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t('settings.title', { project: project.title })}</DialogTitle>
+          <DialogTitle>{t('settings.title', { project: visible(project.title) })}</DialogTitle>
         </DialogHeader>
         {open && (
           <div className="flex flex-col gap-5">
@@ -89,8 +90,8 @@ function RepositoryList({ project, machines, repositories }: { project: Project;
         <ul className="flex flex-col gap-1">
           {active.map(r => (
               <li key={r.id} className="flex items-center gap-2 rounded-sm border border-line px-2.5 py-1.5 text-sm" data-repository={r.name}>
-                <span className="font-[600]">{r.name}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-2">{sourceText(r.source, machines)}</span>
+                <span className="font-[600]">{visible(r.name)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-2">{visible(sourceText(r.source, machines))}</span>
                 <Button size="xs" variant="ghost" onClick={() => setEditing(r)}>
                   {t('w3.edit')}
                 </Button>

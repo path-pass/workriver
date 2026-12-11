@@ -61,7 +61,8 @@ export function FileTree({ paths, more, picked, onFile }: { paths: { path: strin
     // The picked file is the view's: a click on a file puts the diff there.
     setSelectedItems: () => {},
     indent: 14,
-    getItemName: item => item.getItemData().name,
+    // The row's aria-label (the library's `getProps`): drawn as the name is.
+    getItemName: item => visible(item.getItemData().name),
     isItemFolder: item => item.getItemData().folder,
     dataLoader: { getItem: id => tree.nodes.get(id) ?? gone(id), getChildren: id => tree.nodes.get(id)?.children ?? [] },
     onPrimaryAction: item => {

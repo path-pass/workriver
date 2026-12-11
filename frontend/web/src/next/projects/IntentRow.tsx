@@ -6,6 +6,7 @@
 // the state itself calls for one, that action is also a button on the state line.
 import { useState, type ReactNode } from 'react'
 import { Ellipsis, Monitor } from 'lucide-react'
+import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
@@ -86,7 +87,7 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="flex-none font-mono text-xs text-rail-ink-2">{name}</span>
           <span className={cn('picked-title min-w-0 truncate text-sm', !picked && 'text-[color-mix(in_oklch,var(--rail-ink)_88%,var(--rail))]')} lang={contentLang(intent.title)}>
-            {intent.title}
+            {visible(intent.title)}
           </span>
           <SizeMark size={intent.size} />
           {/* absent-part: the intent's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b) */}
@@ -96,7 +97,7 @@ export function IntentRow({ intent, machine, machines, picked, draggable = false
           <span className={cn('min-w-0 truncate', RAIL_TONE[said.tone])}>{t(said.key as never)}</span>
           <span className={cn('inline-flex flex-none items-center gap-1 font-mono text-[11px] text-rail-ink-2', !intent.machine && 'font-sans italic')} data-machine="">
             <Monitor aria-hidden size={11} strokeWidth={1.5} />
-            {intent.machine ? (machine?.name ?? intent.machine.slice(0, 8)) : t('noMachine')}
+            {intent.machine ? (machine ? visible(machine.name) : intent.machine.slice(0, 8)) : t('noMachine')}
           </span>
         </span>
       </button>
@@ -157,7 +158,7 @@ function PickedLines({ intent, machines }: { intent: Intent; machines: Machine[]
             className="inline-flex items-center gap-1 rounded-sm border border-rail-line px-1.5 text-rail-ink hover:bg-rail-2"
             onClick={() => go({ kind: 'intent', project: intent.project, intent: intent.id, view: 'agents', agent: lead.id })}
           >
-            {lead.name}
+            {visible(lead.name)}
             <span className="text-rail-ink-2">· {t('teamlead')}</span>
           </button>
         )}

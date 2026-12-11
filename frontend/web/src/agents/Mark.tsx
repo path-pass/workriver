@@ -1,6 +1,7 @@
 // An agent as a small coloured mark, the same on both pages (page.md 21.4: kept as is; the
 // old page's button that opens a terminal view is in Terminal.tsx).
 import { createContext, useContext } from 'react'
+import { visible } from '@/content/visible'
 import { useT } from '@/i18n'
 import { Tip } from '@/ui/Tip'
 
@@ -27,7 +28,7 @@ export function Who({ name, live = false, topic: given }: { name: string; live?:
   return (
     <Tip text={live ? t('who.writing', { name: label }) : label}>
       <span className="who" data-live={live || undefined} style={{ background: `hsl(${hue(name)} 55% 40%)` }}>
-        {initials(name)}
+        {initials(visible(name))}
       </span>
     </Tip>
   )

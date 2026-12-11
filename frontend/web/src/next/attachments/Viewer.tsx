@@ -53,8 +53,8 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
         data-viewer=""
       >
         <div className="flex min-w-0 flex-wrap items-center gap-1 pr-8">
-          <DialogTitle className="min-w-0 flex-1 truncate font-mono text-sm" title={a.name} lang={contentLang(a.name)}>
-            {a.name}
+          <DialogTitle className="min-w-0 flex-1 truncate font-mono text-sm" title={visible(a.name)} lang={contentLang(a.name)}>
+            {visible(a.name)}
           </DialogTitle>
           {many && (
             <>
@@ -69,7 +69,7 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
           })}
         </div>
         {failed !== undefined && <RefusalLine error={failed} />}
-        <div tabIndex={0} aria-label={a.name} className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-md outline-none focus-visible:ring-2 focus-visible:ring-you">
+        <div tabIndex={0} aria-label={visible(a.name)} className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-md outline-none focus-visible:ring-2 focus-visible:ring-you">
           {kind === 'image' ? <Whole key={a.id} a={a} /> : <TextBody key={a.id} a={a} kind={kind} />}
         </div>
       </DialogContent>
@@ -81,7 +81,7 @@ export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: nu
 function Whole({ a }: { a: Attachment }) {
   const { t } = useFilesText()
   return (
-    <Picture a={a} alt={a.name} className="h-full w-full object-contain" waiting={<p className="text-sm text-ink-2">{t('loading')}</p>} failed={retry => <Failed a={a} retry={retry} />}>
+    <Picture a={a} alt={visible(a.name)} className="h-full w-full object-contain" waiting={<p className="text-sm text-ink-2">{t('loading')}</p>} failed={retry => <Failed a={a} retry={retry} />}>
       {img => img}
     </Picture>
   )
@@ -116,7 +116,7 @@ function Failed({ a, retry }: { a: Attachment; retry: () => void }) {
   const { t } = useFilesText()
   return (
     <Button variant="outline" size="xs" onClick={retry} data-failed="">
-      {t('failed', { name: a.name })}
+      {t('failed', { name: visible(a.name) })}
     </Button>
   )
 }

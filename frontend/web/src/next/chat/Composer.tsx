@@ -10,6 +10,7 @@
 // are resolved when it is sent (outbox.ts, compose.ts `made`).
 import { useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
+import { visible } from '@/content/visible'
 import { ChipName } from '@/content/Chips'
 import { cn } from '@/lib/utils'
 import { recall, remember } from '@/lib/storage'
@@ -132,7 +133,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
 
   const recipient = to === null ? undefined : to.startsWith('agent:') ? agents.byId?.get(to.slice(6)) : undefined
   // Who gets it: the role or the agent picked, or the channel's owner.
-  const who = to === null ? t(`role.${owner}`) : to === 'manager' || to === 'teamlead' ? t(`role.${to}`) : (recipient?.name ?? to.slice(6, 14))
+  const who = to === null ? t(`role.${owner}`) : to === 'manager' || to === 'teamlead' ? t(`role.${to}`) : (recipient ? visible(recipient.name) : to.slice(6, 14))
   const stop = problem(text, files)
 
   /** Hands the text over to the outbox, which makes and sends its post; the box is empty at once. */
@@ -276,7 +277,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
                 pick(o)
               }}
             >
-              <span className="font-mono">{o.name}</span> <span className="text-ink-2">{o.title}</span>
+              <span className="font-mono">{o.name}</span> <span className="text-ink-2">{visible(o.title)}</span>
             </li>
           ))}
         </ul>
@@ -396,7 +397,7 @@ function Picker({ place, owner, agents, to, onPick }: { place: Place; owner: Rol
     <div role="menu" data-picker="">
       {item('', to === null, t('compose.toOwner', { role: t(`role.${owner}`) }), null, null, () => onPick(null))}
       {roles.map(r => item(r, to === r, t(`role.${r}`), null, null, () => onPick(r)))}
-      {workers.map(a => item(`agent:${a.id}`, to === `agent:${a.id}`, <span className="font-mono">{a.name}</span>, t(`agent.${a.state}`), why(a), () => onPick(`agent:${a.id}`)))}
+      {workers.map(a => item(`agent:${a.id}`, to === `agent:${a.id}`, <span className="font-mono">{visible(a.name)}</span>, t(`agent.${a.state}`), why(a), () => onPick(`agent:${a.id}`)))}
     </div>
   )
 }
@@ -426,7 +427,7 @@ function Under({ who, mentioned, unresolved }: { who: string; mentioned: string[
     <div className="mt-1 space-y-0.5 text-2xs text-ink-2" data-under="">
       <p>
         {t('compose.goesTo', { who })}
-        {names.length > 0 && t('compose.mentioned', { names: names.join(', '), count: names.length })}
+        {names.length > 0 && t('compose.mentioned', { names: names.map(visible).join(', '), count: names.length })}
       </p>
       {unresolved.map(n => (
         <p key={n} data-unresolved={n}>

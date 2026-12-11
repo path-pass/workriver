@@ -2,6 +2,7 @@
 // there. Each opening is a view of its own (api/useLive): it reads when it opens and again on a
 // notice or a reconnection while it is open, and an answer of an earlier opening is never shown.
 import { useEffect, useRef, useState } from 'react'
+import { visible } from '@/content/visible'
 import { Dialog, DialogContent, DialogTitle } from '@/ui/primitives/dialog'
 import * as calls from '../api/calls'
 import { going, type Life } from '../api/live'
@@ -83,7 +84,7 @@ export function GoTo({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
               <li key={i.key} role="option" aria-selected={k === at}>
                 <button type="button" className={`flex w-full items-center gap-2 rounded-sm px-3 py-1.5 text-left text-sm ${k === at ? 'bg-sunken' : ''}`} onMouseEnter={() => setAt(k)} onClick={() => pick(i)}>
                   {i.name && <span className="font-mono text-xs text-ink-2">{i.name}</span>}
-                  <span className="truncate">{i.title}</span>
+                  <span className="truncate">{visible(i.title)}</span>
                 </button>
               </li>
             ))}

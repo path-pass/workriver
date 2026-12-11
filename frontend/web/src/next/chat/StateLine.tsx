@@ -2,6 +2,7 @@
 // section 9's table, with what stands beside them. In full on the user's own message; quiet
 // (smaller, the second ink) on a message an agent or the system sent to an agent, and only
 // while it has not ended or when it ended in a failure (said.ts `form`).
+import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import type { Beside, Message, Said } from '../api/types'
 import * as calls from '../api/calls'
@@ -53,7 +54,7 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
       title={since === undefined ? undefined : t(s.word === 'not_delivered' ? 'waiting' : 'begun', { time: when(since) })}
     >
       <Dot look={look} />
-      <span>{parts.join(' · ')}</span>
+      <span>{visible(parts.join(' · '))}</span>
       {s.word === 'cannot_be_confirmed' && (
         <button type="button" className="underline underline-offset-2" onClick={() => go(outputOf(m, s.agent))}>
           {t('output')}

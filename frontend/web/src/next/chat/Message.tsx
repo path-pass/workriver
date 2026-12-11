@@ -6,6 +6,7 @@
 // message shows its beginning and "show all", which reads it whole. A system message with a
 // record is its card (section 8, cards/); one with none is one quiet line.
 import { createContext, lazy, Suspense, useCallback, useContext, useState } from 'react'
+import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
@@ -98,7 +99,7 @@ function AgentName({ id, agent }: { id: string; agent: Agent | undefined }) {
   return (
     <span className="inline-flex items-baseline gap-1">
       <Who name={agent.name} />
-      <b className="font-mono font-[600] text-ink">{agent.name}</b>
+      <b className="font-mono font-[600] text-ink">{visible(agent.name)}</b>
       <span>{t(agent.blind ? 'role.blind' : `role.${agent.role}`)}</span>
     </span>
   )
@@ -109,7 +110,7 @@ function recipient(code: string, l: Lookup, t: ReturnType<typeof useChatText>['t
   if (code === 'human') return t('you')
   if (code === 'manager' || code === 'teamlead') return t(`role.${code}`)
   const a = l.agents?.get(code.replace(/^agent:/, ''))
-  return a ? a.name : code.replace(/^agent:/, '').slice(0, 8)
+  return a ? visible(a.name) : code.replace(/^agent:/, '').slice(0, 8)
 }
 
 /** Relative under a day, then the date; the full time on hover (page.md 12). */
@@ -158,7 +159,7 @@ export function MessageText({ m }: { m: Message }) {
         <Suspense
           fallback={
             <p className="whitespace-pre-wrap" lang={contentLang(text)}>
-              {text}
+              {visible(text)}
             </p>
           }
         >
