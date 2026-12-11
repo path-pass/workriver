@@ -901,7 +901,8 @@ conversation stays the one that was open.
   does not reach the newest goes on is kept, and read once a page reaches the newest.
 - **One distance decides what the list holds and what it reads**: the zone, the view and one
   view's height on each side of it. The list holds the pages of the rows in the zone and
-  drops the others, in the same commit as the rows that came, and reads a page at an end
+  drops the others, in the commit after the one that drew them (before the next paint when
+  rows came; after the scroll or the change of size that moved the zone otherwise), and reads a page at an end
   only when the zone reaches past that end (`chat/window.ts`). So a page read at an end lies
   partly in the zone when it comes and is kept, and a page is dropped only when it lies
   wholly outside the zone, where nothing reads it again: whatever a page's size (a message
