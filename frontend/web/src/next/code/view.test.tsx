@@ -158,6 +158,27 @@ describe('a reading', () => {
     expect($$('[data-diff-file]')[0]!.textContent).toContain(shown)
   })
 
+  it("a commit's date that does not parse and a status not known are drawn visible: in the picker, the tree (its title and label) and the file's head", async () => {
+    const odd = `M${'\u202E'}`
+    const path = WHOLE.files.items[0]!.path
+    svc.answer = answering({
+      first: {
+        ...WHOLE,
+        commits: [{ ...WHOLE.commits![0]!, date: `soon${'\u202E'}` }],
+        paths: [{ path, status: odd }],
+        more_paths: 0,
+        files: { items: [{ ...WHOLE.files.items[0]!, status: odd }] },
+      },
+    })
+    await show(LINES)
+    await settle()
+    expect($<HTMLSelectElement>('[data-commit-picker]')!.options[1]!.textContent).toContain('soon⟨U+202E⟩')
+    const mark = $$('[data-file-row]')[0]!.querySelector('span[title]')!
+    expect([mark.textContent, mark.getAttribute('title'), mark.getAttribute('aria-label')]).toEqual(Array(3).fill('M⟨U+202E⟩'))
+    expect($$('[data-diff-file]')[0]!.textContent).toContain('M⟨U+202E⟩')
+    expect(host.innerHTML).not.toContain('\u202E')
+  })
+
   it('a first page that lists some of the paths: the tree says how many more are not listed; the count of files is all of them', async () => {
     const left = ROUTE.paths.length - 3
     svc.answer = answering({ first: { ...WHOLE, paths: ROUTE.paths.slice(0, 3), more_paths: left } })

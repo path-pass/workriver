@@ -121,7 +121,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
           <option value="">{t('wholeLine')}</option>
           {(commits?.items ?? []).map(c => (
             <option key={c.hash} value={c.hash}>
-              {`${c.hash.slice(0, 9)} ${visible(c.subject)} · ${date(c.date)}`}
+              {`${c.hash.slice(0, 9)} ${visible(c.subject)} · ${visible(date(c.date))}`}
             </option>
           ))}
         </select>

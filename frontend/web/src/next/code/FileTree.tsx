@@ -7,7 +7,7 @@ import { hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature } from '@he
 import { useTree } from '@headless-tree/react'
 import { ChevronRight, Ellipsis } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { visibleStrict } from '@/content/visible'
+import { visible, visibleStrict } from '@/content/visible'
 import { CopyButton } from '@/ui/CopyButton'
 import { Input } from '@/ui/primitives/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
@@ -72,7 +72,7 @@ export function FileTree({ paths, more, picked, onFile }: { paths: { path: strin
     features: [syncDataLoaderFeature, selectionFeature, hotkeysCoreFeature],
   })
   useEffect(() => view.rebuildTree(), [view, tree])
-  const status = (s: string) => (['A', 'M', 'D', 'T'].includes(s) ? t(`status.${s}` as never) : s)
+  const status = (s: string) => (['A', 'M', 'D', 'T'].includes(s) ? t(`status.${s}` as never) : visible(s))
   return (
     <div className="flex min-h-0 flex-col" data-tree="">
       <div className="flex-none p-2">
@@ -98,7 +98,7 @@ export function FileTree({ paths, more, picked, onFile }: { paths: { path: strin
                     <ChevronRight aria-hidden size={12} className={cn('flex-none text-ink-2 transition-transform', item.isExpanded() && 'rotate-90')} />
                   ) : (
                     <span className={cn('w-3 flex-none text-center font-mono text-[10px]', STATUS_TONE[n.status!] ?? 'text-ink-2')} title={status(n.status!)} aria-label={status(n.status!)}>
-                      {n.status}
+                      {visible(n.status!)}
                     </span>
                   )}
                   <span className="min-w-0 truncate font-mono">{visibleStrict(n.name)}{n.folder && '/'}</span>
