@@ -20,6 +20,7 @@ the user's decisions hold over both.
 | [accept.md](accept.md) | Acceptance with real models: the cases (what each sends and must see, its cost, what only a real model shows), the first batch, the rig that runs them through the page's API; [accept-ec2.md](accept-ec2.md) is the throwaway machine's runbook | The cases and the rig proven against the stand-ins; no paid run yet |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
+| [agents-cli.md](agents-cli.md) | The agents' command line (each command with its route and its row of the inventory), what a command prints, what an agent is told at its start and with each message, the brief, the guides the binary embeds, the slices and the tests | A design for review, with six questions open for the user (its 10.2) |
 | [changes.md](changes.md) | The history of revisions | |
 
 ## 1. In one page
