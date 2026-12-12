@@ -6,8 +6,10 @@ cases and the rig are in [accept.md](accept.md). Every AWS call of a run is in o
 command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>`, and is
 recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
 
-The run here is **the Codex half**: Codex on Bedrock Mantle, which needs no secret. The Claude
-half waits for its key broker (section 2.2), designed and not built.
+A run has one mode, given to `create`: **the Codex half** (Codex on Bedrock Mantle, which needs
+no secret; run, section 3.1 of accept.md) or **the Claude half** (Claude Code on Anthropic's API
+through the key broker of section 2.2: built, not yet run). Section 4 is the Codex half's run,
+4.1 the Claude half's.
 
 ## 1. What is made
 
@@ -100,37 +102,89 @@ No `Get*` or `List*`: the run is not shown to need one (GetModel, ListModels, Ge
 ListProjects each need `project*`). If the first paid step's evidence shows Codex asking for one
 (a refusal naming it), the manager adds that one action. No `secretsmanager` statement: the
 Codex half reads no secret. And SSM's managed policy (`AmazonSSMManagedInstanceCore`), for
-Run Command.
+Run Command. The Claude half's role is another (section 2.2).
 
 **No spend mechanism is built.** The bounds are: the prompt count (one prompt in paid-1, one
 each in paid-2 and paid-3, four in paid-4: seven in all); no retry by the rig (the run ends at
 the first budget, quota or sign-in failure; a paid step runs once); a rate limit is not retried
 by Codex; the machine's lifetime (180 minutes); and the price (2.3).
 
-### 2.2 Claude: `claude-haiku-5-5` through Anthropic's API: NOT run, the broker designed
+### 2.2 Claude: `claude-haiku-5-5` through Anthropic's API: the key broker (built, not yet run)
 
 The Anthropic key is long-lived and the user's: it is not given to a process the tool commands
-can read. `run.sh` refuses `live claude`, `ec2.sh` refuses `create claude`, and the proxy does
-not open `api.anthropic.com`. To be built only when the manager says:
+can read. It is held by a broker (`tests/accept/machine/broker.py`, Python's standard library
+alone), and the proxy does not open `api.anthropic.com`.
 
-- **A broker holds the key**, as a user of its own (`wrbroker`), started by root, who reads the
-  key from Secrets Manager (a statement then for that one secret) and hands it to the broker on
-  a descriptor. The key lives in the broker's memory only: another user's process cannot read
-  it (`/proc/<pid>/environ` and `mem` are the owner's).
-- Claude Code is pointed at the broker on loopback (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`,
-  a port in the rule's list for the rig's user) with a placeholder key. The broker accepts
-  `POST /v1/messages` and `POST /v1/messages/count_tokens` alone, drops every authorization
-  header it is sent, adds the key's header, and forwards over https to `api.anthropic.com`
-  (reachable by the broker's user only). It logs reason codes and byte counts, never a body or
-  a header.
-- What a tool command can still do: send requests through the broker (it is a port the rig's
-  user reaches), so it can spend, not read the key. The broker counts requests and refuses past
-  the run's count, which bounds that. The count has room for Claude Code's own retries: it
-  retries a rate limit ten times (accept.md, case `rate_limit`: 11 requests for one limited
-  prompt).
+- **The key's way.** The key is the secret `workriver/accept/anthropic-key` in Secrets Manager,
+  us-east-1, made by the user beforehand: its value is the bare key (no JSON), under AWS's own
+  key (`create` refuses a secret that names a KMS key of its own: the role gets no `kms`).
+  `create claude` looks up its exact ARN (`describe-secret`, the name and AWS's six-character
+  suffix, of this account and region; never its value), records it (`secret=` in the manifest)
+  and grants the instance role `secretsmanager:GetSecretValue` on that one ARN. For each live
+  Claude step, `run.sh` (root) reads the value with the role, into its own memory, and hands it
+  to the broker on its standard input: no file, no argument, no variable of an environment.
+  The broker reads it, closes the descriptor, and holds the key in its memory alone, as a user
+  of its own (`wrbroker`, made by `setup.sh`): another user's process cannot read it
+  (`/proc/<pid>/environ` and `mem` are the owner's; `run.sh` checks both as `wrrig`). The broker
+  runs for that step alone and is ended with it.
+- **What it forwards.** Claude Code is pointed at it on loopback
+  (`ANTHROPIC_BASE_URL=http://127.0.0.1:8898`; `setup.sh`'s rule lets `wrrig` reach that port)
+  with a placeholder key (`ANTHROPIC_API_KEY`; the rig refuses a live Claude run whose base URL
+  is not `http://127.0.0.1:PORT`). It accepts `POST /v1/messages` and
+  `POST /v1/messages/count_tokens` alone, with no query or `beta=true` (the SDK's beta client
+  adds it), a body with a length (no chunked body), at most 32 MiB, of JSON whose `model` is
+  `claude-haiku-5-5`: **the model is fixed in the broker** (a request naming another model, or
+  none, is refused: tool commands reach the port, so this is a trust boundary, not a setting). It
+  drops every authorization header it is sent (`authorization`, `proxy-authorization`,
+  `x-api-key`, `cookie`) and those of the connection, adds `x-api-key` with the key, and
+  forwards over https (the system's CAs, the host's name checked) to `api.anthropic.com`, which
+  only `wrbroker` reaches (the rule: loopback, DNS and port 443 for that user alone). The answer
+  is streamed back as it comes. Anything else is refused with the broker's own answer, 403
+  `Refused by the accept broker: <reason>` (411, 413 or 400 for a body it cannot read): a 403 is
+  one of the rig's money words, so a refusal Claude Code shows ends the step `STOPPED`, with
+  the reason.
+- **The count.** The broker forwards at most a count of requests for its step, refusing past
+  it (`count`): 20 for each prompt of the step's cases (two prompts for `queue` and `restart`)
+  and 11 more, Claude Code's ten retries of one rate-limited prompt (accept.md, case
+  `rate_limit`: 11 requests for one limited prompt). So paid-1 and paid-2 forward at most 31
+  requests each, paid-3 at most 131. What a tool command can still do: send requests through
+  the broker (its port is one the rig's user reaches), so it can spend within the count, not
+  read the key.
+- **Its log** is root's (`/var/lib/accept/broker-<run>-<step>.log`, opened by root, written by the
+  broker through the descriptor it is given): reason codes and byte counts, one line a request
+  (`forwarded n=N path=messages status=S up=B down=B`, `refused REASON`, `error n=N upstream
+  TYPE`), never a body, a header or a path. After the step `run.sh` scans it whole with the
+  archive's own rules (`scan.py`: the shapes, and the key, the account and instance ids and the
+  host name by value); held, the step exits 4 and nothing is kept. Only one line leaves through
+  SSM: `run: broker forwarded N (status ...); refused M (reason: count, ...); upstream errors E`.
+  The whole log stays on the machine, as the run's own does.
+- **Checked before the rig runs** (`run.sh`, beside the rule's checks of section 2.4): the broker
+  answers `wrrig` with its own refusal (`GET /v1/models`: nothing forwarded or counted);
+  `wrbroker` reaches `api.anthropic.com` (a TLS answer, no key sent); the proxy refuses that host
+  to `wrrig`; `wrrig` cannot read the broker's `/proc/<pid>/environ` or `mem`. Any other result:
+  exit 5.
+- **The role** for the Claude half (`ec2.sh`, `create claude`): `TheKey`
+  (`secretsmanager:GetSecretValue` on the one secret's ARN, no wildcard), `TheBundle` and
+  `TheEvidence` as in 2.1; nothing of Bedrock Mantle. `destroy` removes it first, as for the
+  Codex half: the machine can then read the key no more. The key itself is long-lived and
+  stays valid: it is the user's to rotate if a run is thought to have leaked it.
+- **Not known before the first paid step.** Whether Claude Code 2.1.340, its base URL on
+  loopback, calls only these two paths (with the stand-in, the rig's switches keep it from
+  `/api/hello`: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`), and whether every model call it
+  makes names the run's model (a call for another model, its "small fast" one, is refused
+  `model`): the broker's line says either. And auto mode: with the stand-in at a loopback base
+  URL Claude Code said its safety check does not run for the session and ran no command a rule
+  does not settle (accept.md section 2). The broker forwards no other path, so the same is
+  expected here: `own_cli`'s `curl` (no rule settles it) is then `NOT_TRIGGERED` or `FAIL`, a
+  finding of the broker's way, not of the model.
 - Turned down: Claude Code's own key helper run as another user. The helper's output enters the
   Claude Code process, which is the tool commands' user and their parent: the key would be in
   the memory of a process of the same user.
+- `broker_test.py` runs the broker against a stand-in upstream on 127.0.0.1 (https, a CA made
+  for the test), from the test `accept_machine`, with no real key: the headers dropped and the
+  key's added, the refusals (path, method, query, model, body, count) reaching nothing, the
+  answer streamed, the log's content, and `scan.py` over the log (a planted key or key shape
+  refused).
 
 ### 2.3 Price, for one Codex run
 
@@ -148,7 +202,8 @@ So: about $0.07 plus three hours of `t4g.small`. A first batch is cents.
 ### 2.4 The way out
 
 The rig's user `wrrig` reaches its loopback on the rig's ports (47900 to 47999: the daemon and a
-dry run's stand-ins, `ACCEPT_PORTS`) and the proxy's port (8899), nothing else: no other local
+dry run's stand-ins, `ACCEPT_PORTS`), the proxy's port (8899) and the key broker's (8898, section
+2.2; nothing listens there but in a live Claude step), nothing else: no other local
 service, no name lookup, no metadata service, no address outside (iptables and ip6tables, by
 owner). Name lookups go by packets only: after its installs `setup.sh` points
 `/etc/resolv.conf` at the VPC's resolver (169.254.169.253), which the rule keeps from `wrrig`,
@@ -159,7 +214,8 @@ sockets, beside root's own lookup and the same probe as root as the control.
 Its one way out is a CONNECT proxy on 127.0.0.1:8899, run as its own user `wrproxy`, which opens
 tunnels on port 443 to `bedrock-mantle.us-east-1.api.aws` only and refuses anything else with
 its own answer, `403 Refused by the accept proxy`. It logs a tunnel's host and bytes and a
-refusal's reason code, never what was asked for.
+refusal's reason code, never what was asked for. The broker's user `wrbroker` reaches loopback,
+DNS and port 443, as `wrproxy` does; the broker's code opens `api.anthropic.com` alone.
 
 `run.sh` checks the rule as `wrrig` before anything runs, each refusal beside a control that
 succeeds: root's own listeners on 127.0.0.1 and ::1 answer root and refuse `wrrig`; an address
@@ -267,6 +323,44 @@ What each part does, and refuses:
   archive's `summary.json` has each case's verdict, why and what it saw; `output.json` the
   agent's rows; `api.json` every exchange.
 
+### 4.1 The run, for the Claude half
+
+Before it, made by the user, not by the run: the secret `workriver/accept/anthropic-key` in
+us-east-1, its value the bare key, under AWS's own key (section 2.2); and a bundle built and
+proved from this checkout (its proof runs dry Claude too). A machine serves one mode: the Claude
+half is a run of its own, with its own `W`.
+
+```bash
+E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
+W=/path/to/the/manager/scratch/wr-accept-claude-1     # missing or empty
+
+bash $E $W bundle            # as for the Codex half (no AWS call)
+bash $E $W create claude     # the secret's ARN looked up (not its value); bucket, role (that one
+                             # secret, nothing of Bedrock), profile, group, instance
+bash $E $W run setup         # free: as for the Codex half (makes wrbroker, opens its port to wrrig)
+bash $E $W run dry-claude    # free: the rig against the stand-ins, no key, no broker; must pass
+bash $E $W run paid-1        # PAID, one prompt (tool), through the broker: at most 31 requests
+bash $E $W open paid-1       # read it, and paid-1's "run: broker ..." line in $W/steps/paid-1.out
+bash $E $W run paid-2        # PAID, one prompt (own_cli): at most 31 requests
+bash $E $W run paid-3        # PAID, six prompts (approve, question, stop, decline, cancel, file):
+                             # at most 131 requests
+bash $E $W destroy           # first the role's policy: the machine can read the key no more
+bash $E $W verify
+```
+
+The order: `paid-1` needs `dry-claude` passed; `paid-2` needs `paid-1` passed; `paid-3` needs
+`paid-2` ended with a verdict (a `FAIL` in `own_cli` is the finding, as for Codex). A paid step
+runs once; each is a broker of its own, read the key afresh, counted afresh. In claude mode
+there is no `dry-codex` and no `paid-4`. Read each step's broker line before the next: a
+`refused` count of `model` or `path` is what the first step is for (section 2.2, not known
+before it); `count` means the step met its bound.
+
+**The price** of a Claude run was not looked up: the per-token price of `claude-haiku-5-5` is
+read by the manager on Anthropic's pricing page before `paid-1`. The bound is in requests: at
+most 193 forwarded in all (31 + 31 + 131), each carrying Claude Code's system prompt and tools
+(about 20 k input tokens, mostly a cache hit after the first: accept.md section 2), and the
+machine's lifetime.
+
 ## 5. Create, destroy, verify
 
 - **Create** requires the bundle's proof (`accept-bundle-arm64.proved`, written by
@@ -299,12 +393,17 @@ What each part does, and refuses:
   evidence is kept where it belongs before `$W` is deleted.
 
 `ec2_test.sh` runs the script against a stand-in AWS CLI (`__fixtures__/aws`), from the test
-`accept_machine`: a whole run, and each refusal above.
+`accept_machine`: a whole run of each mode, and each refusal above; for the Claude half also the
+role's statements (the one secret by its exact ARN, nothing of Bedrock), no Secrets Manager call
+but `describe-secret`, and a secret refused before the role's policy when it is of another
+region, account or name, under a KMS key of its own, or missing.
 
 ## 6. Not touched
 
 - Anything without the tag `wr-accept=<run>`: other instances, groups, roles, buckets.
-- No secret (the Codex half reads none).
+- No secret but the Claude half's one (`workriver/accept/anthropic-key`): its value is read on
+  the machine by root, never by `ec2.sh`, and no secret is made, changed or deleted. The Codex
+  half reads none.
 - The default VPC, its subnets and routes; no other region; no key pair; no account setting;
   no Bedrock model access or quota setting (if the first prompt is refused for access, that is
   the user's decision, not the run's).

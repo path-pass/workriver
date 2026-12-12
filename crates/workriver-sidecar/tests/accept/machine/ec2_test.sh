@@ -4,9 +4,10 @@
 #
 #   bash crates/workriver-sidecar/tests/accept/machine/ec2_test.sh
 #
-# It walks one whole run (bundle files made here, create, every step in order, destroy, verify)
-# and the refusals: a paid step out of order or twice, Claude's half, another account's role,
-# an AWS refusal, a create that lost its answer.
+# It walks one whole run of each mode (bundle files made here, create, every step in order,
+# destroy, verify) and the refusals: a paid step out of order or twice, another mode's step,
+# another account's role, an AWS refusal, a create that lost its answer, a secret that is not the
+# one (another region, a key of its own, none).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/ec2_test.XXXXXX")
@@ -42,8 +43,8 @@ ok "an unproved bundle is refused before any AWS call"
 
 W=$t/run1; export FAKE_AWS_STATE=$t/state1.json
 bundle "$W"
-refused "waits for its key broker" "$W" create claude
 ec2 "$W" create codex >/dev/null
+grep -q secretsmanager "$t/log" && fail "the Codex half touched Secrets Manager"
 grep -q '^created=1$' "$W/manifest" || fail "no created mark"
 grep -q '^instance=i-' "$W/manifest" && grep -q '^volume=vol-' "$W/manifest" && grep -q '^eni=eni-' "$W/manifest" || fail "the instance's parts are not recorded"
 grep -q -- '--client-token' "$t/log" || fail "run-instances without a client token"
@@ -197,6 +198,69 @@ PY
 refused "not touched" "$W" destroy
 refused "LEFT" "$W" verify
 ok "the control: names probed whatever the flags; a left tagged role and bucket fail verify and are destroyed; an untagged one stops both"
+
+# 6. The Claude half: the role reads the one secret, by its exact ARN, and nothing of Bedrock;
+# the secret's value is never asked for here; its own steps, in their order.
+W=$t/claude; export FAKE_AWS_STATE=$t/stateC.json
+bundle "$W"
+n=$(wc -l < "$t/log")
+ec2 "$W" create claude >/dev/null
+arn="arn:aws:secretsmanager:us-east-1:111122223333:secret:workriver/accept/anthropic-key-Ab12Cd"
+grep -qx "secret=$arn" "$W/manifest" || fail "the secret's ARN is not recorded"
+tail -n +"$((n + 1))" "$t/log" | grep -q '^secretsmanager describe-secret --secret-id workriver/accept/anthropic-key ' || fail "the secret was not looked up by its name"
+grep '^secretsmanager ' "$t/log" | grep -qv '^secretsmanager describe-secret ' && fail "ec2.sh made a Secrets Manager call other than describe-secret"
+python3 -I - "$FAKE_AWS_STATE" "$arn" <<'PY2' || fail "the Claude half's policy is not the decided one"
+import json, sys
+p, arn = json.load(open(sys.argv[1]))["policy"], sys.argv[2]
+acts = sorted(s["Action"] for s in p["Statement"])
+assert acts == ["s3:GetObject", "s3:PutObject", "secretsmanager:GetSecretValue"], acts
+key = [s for s in p["Statement"] if s["Action"] == "secretsmanager:GetSecretValue"][0]
+assert key["Resource"] == arn and "Condition" not in key, key
+assert "bedrock" not in json.dumps(p) and "*" not in json.dumps([s["Resource"] for s in p["Statement"] if s["Action"] != "s3:PutObject"])
+PY2
+ok "create claude: the one secret by its exact ARN, its value never asked for, nothing of Bedrock"
+
+refused "no step" "$W" run dry-codex
+[ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup dry-claude paid-1 paid-2 paid-3 " ] \
+  || fail "claude's status does not list its own steps alone: $(ec2 "$W" status)"
+refused "no step" "$W" run paid-4
+refused "may not run" "$W" run paid-1
+ec2 "$W" run setup >/dev/null
+refused "may not run" "$W" run paid-1
+ec2 "$W" run dry-claude >/dev/null
+out=$(ec2 "$W" run paid-1)
+grep -q "paid-1: passed" <<<"$out" && grep -q "may run next: paid-2" <<<"$out" || fail "claude's paid-1: $out"
+grep -q 'run.sh live claude tool' "$t/log" || fail "paid-1 is not a live Claude run of tool"
+refused "runs once" "$W" run paid-1
+FAKE_VERDICTS=own_cli=FAIL ec2 "$W" run paid-2 >/dev/null || true
+grep -q '^verdict.own_cli=FAIL$' "$W/steps/paid-2.rec" || fail "claude's paid-2 FAIL is not recorded"
+out=$(ec2 "$W" run paid-3)
+grep -q 'run.sh live claude approve,question,stop,decline,cancel,file' "$t/log" || fail "paid-3 is not the rest of Claude's first batch"
+grep -q "no further step may run" <<<"$out" || fail "a step after claude's paid-3: $out"
+[ -f "$W/out/accept-claude-live-$(sed -n 's/^run=//p' "$W/manifest")-paid-3.tar.gz" ] || fail "claude's paid-3 archive is not collected under its own name"
+n=$(wc -l < "$t/log")
+ec2 "$W" destroy >/dev/null
+first=$(tail -n +"$((n + 1))" "$t/log" | grep -v -e '^sts ' -e ' list-' -e ' get-' -e ' describe-' -e ' head-' | head -n 1)
+case "$first" in "iam delete-role-policy "*) ;; *) fail "claude's destroy: the first change is not the role's policy: $first" ;; esac
+ec2 "$W" verify >/dev/null
+ok "claude: setup, dry-claude, paid-1 to paid-3 in order and once; destroy removes the grant first; verify"
+
+for bad in "arn:aws:secretsmanager:us-west-2:111122223333:secret:workriver/accept/anthropic-key-Ab12Cd	None" \
+           "arn:aws:secretsmanager:us-east-1:444455556666:secret:workriver/accept/anthropic-key-Ab12Cd	None" \
+           "arn:aws:secretsmanager:us-east-1:111122223333:secret:workriver/accept/anthropic-key-other-Ab12Cd	None" \
+           "arn:aws:secretsmanager:us-east-1:111122223333:secret:workriver/accept/anthropic-key-Ab12Cd	arn:aws:kms:us-east-1:111122223333:key/made-up"; do
+  W=$t/claude-bad; rm -rf "$W"; export FAKE_AWS_STATE=$t/stateCB.json; rm -f "$FAKE_AWS_STATE"
+  bundle "$W"
+  FAKE_SECRET="$bad" refused "secret" "$W" create claude
+  python3 -I - "$FAKE_AWS_STATE" <<'PY2' || fail "a refused secret still made a role policy: $bad"
+import json, sys
+assert "policy" not in json.load(open(sys.argv[1]))
+PY2
+done
+W=$t/claude-none; export FAKE_AWS_STATE=$t/stateCN.json
+bundle "$W"
+FAKE_FAIL="secretsmanager describe-secret=ResourceNotFoundException" refused "describe-secret" "$W" create claude
+ok "a secret of another region, account or name, under a key of its own, or none: refused before the role's policy"
 
 # 4. Another account's credentials: refused before anything.
 W=$t/run1

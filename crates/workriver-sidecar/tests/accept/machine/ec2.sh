@@ -4,7 +4,7 @@
 #
 #   ec2.sh WORK bundle                 build the Linux arm64 bundle into WORK/bundle and prove it
 #                                      in a container (container.sh; no AWS call)
-#   ec2.sh WORK create codex           make the bucket, role, profile, group and instance
+#   ec2.sh WORK create codex|claude    make the bucket, role, profile, group and instance
 #   ec2.sh WORK run STEP               run one step on the machine, then collect its archive
 #   ec2.sh WORK collect STEP           collect a step's archive again (when that part failed)
 #   ec2.sh WORK open STEP              list a collected archive and extract it, safely (the only
@@ -18,12 +18,17 @@
 # (WORK/steps/), its output (WORK/steps/STEP.out) and the evidence (WORK/out/). Keep it until
 # `verify` has passed; the evidence is to be kept where it belongs before WORK is deleted.
 #
-# The mode is `codex`: the Codex half, Codex on Bedrock Mantle with a short-term key the
-# instance makes from its role. It needs no secret: no secret is read, the role can read none,
-# and the proxy opens Mantle's host alone. `claude` is refused until the key broker of
-# accept-ec2.md section 2.2 is built.
+# A run has one mode, given to `create` and kept in the manifest:
+# - `codex`: the Codex half, Codex on Bedrock Mantle with a short-term key the instance makes
+#   from its role. It needs no secret: no secret is read, the role can read none.
+# - `claude`: the Claude half, Claude Code on Anthropic's API through the key broker
+#   (accept-ec2.md section 2.2). The role may read one secret, the Anthropic key's
+#   (workriver/accept/anthropic-key, its ARN looked up by `create` and granted exactly), and
+#   nothing of Bedrock. This script never reads the secret's value: root on the machine does, for
+#   a live Claude step, and hands it to the broker.
+# Either way the proxy opens Mantle's host alone.
 #
-# Steps, in order (each needs the ones it names; `status` says which may run):
+# Steps, in order (each needs the ones it names; `status` says which may run). codex:
 #   setup      the bundle fetched by the role, its SHA-256 checked, unpacked, setup.sh  (free)
 #   dry-codex  the rig against the stand-ins, Codex; must pass                          (free)
 #   dry-claude the rig against the stand-ins, Claude Code (no key: stand-ins only)      (free)
@@ -31,10 +36,17 @@
 #   paid-2     the agent's own workriver command, the guide as it is (case own_cli)     (paid)
 #   paid-3     the same with the one added sentence (case own_cli_hint)                 (paid)
 #   paid-4     the rest of the first batch (escalate, question, stop, file)             (paid)
+# claude:
+#   setup      as above                                                                 (free)
+#   dry-claude the rig against the stand-ins, Claude Code; must pass                    (free)
+#   paid-1     ONE prompt: does claude-haiku-5-5 call a tool through the broker (tool)  (paid)
+#   paid-2     the agent's own workriver command, the guide as it is (case own_cli)     (paid)
+#   paid-3     the rest of the first batch (approve, question, stop, decline, cancel,
+#              file)                                                                    (paid)
 # A paid step runs once. Before it, every earlier step's archive must be collected and its
-# needs met: paid-1 needs dry-codex passed; paid-2 needs paid-1's tool PASS; paid-3 needs paid-2
-# ended with a verdict (a FAIL there is the finding); paid-4 needs paid-3 ended the same way.
-# "Passed" is: SSM's status Success, exit 0, and every asked case PASS.
+# needs met: paid-1 needs the mode's dry step passed; paid-2 needs paid-1's tool PASS; paid-3
+# needs paid-2 ended with a verdict (a FAIL there is the finding); codex's paid-4 needs paid-3
+# ended the same way. "Passed" is: SSM's status Success, exit 0, and every asked case PASS.
 #
 # Needs: bash, the AWS CLI v2 signed in as the manager (AWS_PROFILE as usual), python3, and for
 # `bundle` docker. Everything is made in us-east-1.
@@ -50,7 +62,9 @@ LIFETIME_MIN=180
 ROLE_SSM=arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 BUNDLE=accept-bundle-arm64.tar.gz
 AMI_PARAM=/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
-STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4"
+# The Claude half: the one secret its role may read (the Anthropic key, read on the machine by
+# root alone and handed to the broker; accept-ec2.md section 2.2).
+SECRET_NAME=workriver/accept/anthropic-key
 
 say() { echo "ec2: $*"; }
 # A wait between polls (EC2_NAP shortens it, for the script's own test against a fake aws).
@@ -64,6 +78,11 @@ M=$WORK/manifest
 # --- the manifest: key=value lines, appended as things are made; the last value counts -------
 m() { [ -f "$M" ] && sed -n "s/^$1=//p" "$M" | tail -n 1 || true; }
 rec() { printf '%s=%s\n' "$1" "$2" >> "$M"; }
+# The run's steps, by its mode (a run without a manifest has none yet).
+case "$(m mode)" in
+  claude) STEPS="setup dry-claude paid-1 paid-2 paid-3" ;;
+  *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4" ;;
+esac
 
 # --- AWS calls: out in $OUT, the error's text in $ERR; gone/denied tell them apart -----------
 OUT="" ERR=""
@@ -160,9 +179,8 @@ do_bundle() {
 do_create() {
   local mode=${1:-}
   case "$mode" in
-    codex) ;;
-    claude) die "the Claude half waits for its key broker (accept-ec2.md section 2.2): not built" ;;
-    *) die "create codex" ;;
+    codex|claude) ;;
+    *) die "create codex, or create claude" ;;
   esac
   local b=$WORK/bundle/$BUNDLE
   [ -f "$b" ] && [ -f "$WORK/bundle/accept-bundle-arm64.sha256" ] || die "no bundle: run '$0 $WORK bundle' first"
@@ -205,23 +223,40 @@ do_create() {
     rec bundle.put 1
   fi
 
-  # The role: EC2 only; inference on the run's model and its review's, short-term keys only,
-  # the one bundle read, the run's evidence written. No secret, no Get*/List* (accept-ec2.md
-  # section 2.1).
+  # The Claude half's one secret: its exact ARN (the name and AWS's six-character suffix), looked
+  # up without its value, of this account and region, under AWS's own key (a key of its own would
+  # need a kms grant this role does not get).
+  if [ "$mode" = claude ] && [ -z "$(m secret)" ]; then
+    must secretsmanager describe-secret --secret-id "$SECRET_NAME" --query '[ARN, KmsKeyId]' --output text
+    local arn kms
+    arn=$(cut -f1 <<<"$OUT") kms=$(cut -f2 <<<"$OUT")
+    [[ "$arn" =~ ^arn:aws:secretsmanager:us-east-1:${ACCOUNT}:secret:"$SECRET_NAME"-[A-Za-z0-9]{6}$ ]] \
+      || die "the secret's ARN is not of $SECRET_NAME in this account and us-east-1"
+    case "$kms" in None|"") ;; *) die "the secret names a KMS key of its own; the role is granted the secret alone, no kms (accept-ec2.md 2.2)" ;; esac
+    rec secret "$arn"
+  fi
+
+  # The role: EC2 only; the one bundle read, the run's evidence written; for codex inference on
+  # the run's model and its review's, short-term keys only, no secret (accept-ec2.md section
+  # 2.1); for claude the one secret's value, nothing of Bedrock (section 2.2). No Get*/List*.
   local trust policy
   trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
   policy=$(python3 -I -c 'import json,sys
-a, b, r, model, review = sys.argv[1:6]
-print(json.dumps({"Version": "2012-10-17", "Statement": [
+mode, a, b, r, model, review, secret = sys.argv[1:8]
+if mode == "claude" and not secret.startswith("arn:aws:secretsmanager:us-east-1:"):
+    sys.exit("no secret ARN recorded for the Claude half")
+codex = [
   {"Sid": "InferenceOnTheTwoModels", "Effect": "Allow", "Action": "bedrock-mantle:CreateInference",
    "Resource": f"arn:aws:bedrock-mantle:us-east-1:{a}:project/*",
    "Condition": {"StringEquals": {"bedrock-mantle:Model": [model, review]}}},
   {"Sid": "ShortTermKeysOnly", "Effect": "Allow", "Action": "bedrock-mantle:CallWithBearerToken", "Resource": "*",
-   "Condition": {"StringEquals": {"bedrock-mantle:BearerTokenType": "SHORT_TERM"}}},
+   "Condition": {"StringEquals": {"bedrock-mantle:BearerTokenType": "SHORT_TERM"}}}]
+claude = [{"Sid": "TheKey", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": secret}]
+print(json.dumps({"Version": "2012-10-17", "Statement": (codex if mode == "codex" else claude) + [
   {"Sid": "TheBundle", "Effect": "Allow", "Action": "s3:GetObject",
    "Resource": f"arn:aws:s3:::{b}/bundle/accept-bundle-arm64.tar.gz"},
   {"Sid": "TheEvidence", "Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{b}/out/{r}/*"}]}))' \
-    "$ACCOUNT" "$BUCKET" "$RUN" "$MODEL_ID" "$REVIEW_MODEL_ID")
+    "$mode" "$ACCOUNT" "$BUCKET" "$RUN" "$MODEL_ID" "$REVIEW_MODEL_ID" "$(m secret)")
   if [ -z "$(m role.made)" ]; then
     if call iam get-role --role-name "$NAME"; then die "a role $NAME exists already: not this run's"; fi
     gone || die "iam get-role: ${ERR:0:200}"
@@ -335,14 +370,17 @@ srec() { mkdir -p "$WORK/steps"; printf '%s=%s\n' "$2" "$3" >> "$WORK/steps/$1.r
 
 step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
   PAID=0 NEEDS=""
-  case "$1" in
-    setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
-    dry-codex) HARNESS=codex MODE=dry CASES=tool,own_cli,own_cli_hint,escalate,question,stop,file,rate_limit,unauthorized,review_fails SECS=2400 NEEDS="setup:pass" ;;
-    dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
-    paid-1) HARNESS=codex MODE=live CASES=tool SECS=900 PAID=1 NEEDS="dry-codex:pass" ;;
-    paid-2) HARNESS=codex MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;
-    paid-3) HARNESS=codex MODE=live CASES=own_cli_hint SECS=900 PAID=1 NEEDS="paid-1:pass paid-2:ended" ;;
-    paid-4) HARNESS=codex MODE=live CASES=escalate,question,stop,file SECS=1800 PAID=1 NEEDS="paid-1:pass paid-3:ended" ;;
+  case "$(m mode)/$1" in
+    */setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
+    */dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
+    claude/paid-1) HARNESS=claude MODE=live CASES=tool SECS=900 PAID=1 NEEDS="dry-claude:pass" ;;
+    claude/paid-2) HARNESS=claude MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;
+    claude/paid-3) HARNESS=claude MODE=live CASES=approve,question,stop,decline,cancel,file SECS=1800 PAID=1 NEEDS="paid-1:pass paid-2:ended" ;;
+    codex/dry-codex) HARNESS=codex MODE=dry CASES=tool,own_cli,own_cli_hint,escalate,question,stop,file,rate_limit,unauthorized,review_fails SECS=2400 NEEDS="setup:pass" ;;
+    codex/paid-1) HARNESS=codex MODE=live CASES=tool SECS=900 PAID=1 NEEDS="dry-codex:pass" ;;
+    codex/paid-2) HARNESS=codex MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;
+    codex/paid-3) HARNESS=codex MODE=live CASES=own_cli_hint SECS=900 PAID=1 NEEDS="paid-1:pass paid-2:ended" ;;
+    codex/paid-4) HARNESS=codex MODE=live CASES=escalate,question,stop,file SECS=1800 PAID=1 NEEDS="paid-1:pass paid-3:ended" ;;
     *) die "no step $1 (steps: $STEPS)" ;;
   esac
 }
