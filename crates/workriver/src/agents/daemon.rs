@@ -639,7 +639,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_failed_pass_and_a_commit_during_it_leave_one_rows_changed() {
-        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0),notice:Mutex::new(None)};
+        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0),pauses:Mutex::default(),notice:Mutex::new(None)};
         let shared=Arc::new(shared); let daemon=Daemon{handle:Handle{shared:Arc::clone(&shared)}, shared, thread:None};
         daemon.changed(); assert_eq!(daemon.shared.next(),Some(Event::Changed));
         daemon.changed();
