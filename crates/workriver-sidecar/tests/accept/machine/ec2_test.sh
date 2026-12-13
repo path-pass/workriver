@@ -370,11 +370,33 @@ ec2 "$W" create signin >/dev/null
 attach "$W"
 n=$(wc -l < "$t/log")
 refused "destroy first" "$W" run setup
-FAKE_FAIL="iam list-attached-role-policies=ServiceFailure" refused "list-attached-role-policies" "$W" run setup
+for e in ServiceFailure AccessDenied; do
+  # The fake fails an operation once per state: forget that it did.
+  python3 -I -c 'import json, sys; p = sys.argv[1]; st = json.load(open(p)); st["failed"] = []; json.dump(st, open(p, "w"))' "$FAKE_AWS_STATE"
+  out=$(FAKE_FAIL="iam list-attached-role-policies=$e" ec2 "$W" run setup 2>&1) && fail "a failed read was not refused"
+  grep -q "the role wr-accept-.*'s managed policies could not be read (.*$e.*): destroy first, then create again" <<<"$out" \
+    || fail "a failed read ($e) does not say destroy first: $out"
+done
 tail -n +"$((n + 1))" "$t/log" | grep -q -e '^ssm send-command' -e '^iam detach-role-policy' && fail "a step was sent, or the policy detached, for a role with a managed policy"
 [ ! -f "$W/steps/setup.rec" ] || fail "a refused step left a record"
 ec2 "$W" destroy >/dev/null && ec2 "$W" verify >/dev/null
-ok "a role with a managed policy: no launch on a resumed create, no step, a failed read refused; destroy alone detaches it"
+# A collection interrupted, then the policy found: collect, status and open refused too (every
+# subcommand but destroy and verify reads it, in load).
+W=$t/legacy3; export FAKE_AWS_STATE=$t/stateL3.json
+bundle "$W"
+ec2 "$W" create signin >/dev/null
+ec2 "$W" run setup >/dev/null
+FAKE_FAIL="s3api get-object=ServiceFailure" ec2 "$W" run measure >/dev/null 2>&1 && fail "the interrupted collection passed"
+grep -q '^collected=yes$' "$W/steps/measure.rec" && fail "measure collected though its get-object failed"
+attach "$W"
+n=$(wc -l < "$t/log")
+for v in "collect measure" "status" "open measure"; do
+  # shellcheck disable=SC2086
+  refused "carries a managed policy (1 attached): destroy first" "$W" $v
+done
+tail -n +"$((n + 1))" "$t/log" | grep -q -e '^ssm send-command' -e '^s3api get-object' && fail "a refused collect reached the machine or the bucket"
+ec2 "$W" destroy >/dev/null && ec2 "$W" verify >/dev/null
+ok "a role with a managed policy: no launch on a resumed create, no step, no collect, status or open; a failed read says destroy first; destroy alone detaches it"
 
 # 4. Another account's credentials: refused before anything.
 W=$t/run1

@@ -118,12 +118,19 @@ gone() {
 }
 must() { call "$@" || die "aws $1 $2: ${ERR:0:300}"; }
 
-# The role carries no managed policy (accept-ec2.md 2.5): read before the instance is launched
-# and before every step. One there (a role of the shape before 2.5, resumed) is a refusal, never
-# detached here: destroy removes it with the role. A failed read is a refusal too.
+# The role carries no managed policy (accept-ec2.md 2.5), read in one place: `load`, which every
+# subcommand that reads a manifest passes through; destroy and verify alone skip it. One there (a
+# role of the shape before 2.5, resumed) is a refusal, never detached here: destroy removes it
+# with the role. A failed read is the same refusal, whatever AWS answered (a refusal included).
+# A run that has not made its role yet has nothing to read: create makes it with none.
 no_managed() {
-  must iam list-attached-role-policies --role-name "$NAME" --query 'length(AttachedPolicies)' --output text
-  [ "$OUT" = 0 ] || die "the role $NAME carries a managed policy ($OUT attached): destroy first, then create again"
+  [ -n "$(m role.made)" ] || return 0
+  local e n s=0
+  e=$(mktemp "${TMPDIR:-/tmp}/ec2.XXXXXX")
+  n=$(aws iam list-attached-role-policies --role-name "$NAME" --query 'length(AttachedPolicies)' --output text 2>"$e") || s=$?
+  local err; err=$(head -c 300 "$e"); rm -f "$e"
+  [ "$s" = 0 ] || die "the role $NAME's managed policies could not be read ($(tr '\n' ' ' <<<"$err")): destroy first, then create again"
+  [ "$n" = 0 ] || die "the role $NAME carries a managed policy ($n attached): destroy first, then create again"
 }
 
 # The signed-in account must be the run's: nothing is done in another account.
@@ -185,6 +192,7 @@ load() {
   [ -f "$M" ] || die "no manifest in $WORK: create first"
   RUN=$(m run) NAME=$(m name) BUCKET=$(m bucket) ID=$(m instance)
   the_account
+  case "$verb" in destroy|verify) ;; *) no_managed ;; esac
 }
 
 # --- bundle ------------------------------------------------------------------------------------
@@ -335,7 +343,6 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
   fi
   tagged_group "$(m sg)" || die "the group $(m sg) does not carry $TAGK=$RUN: not used"
 
-  no_managed
   # The instance: the run's client token (a lost answer is recovered by the same call), its own
   # end after LIFETIME_MIN (shutdown, then terminate), IMDSv2 only.
   if [ -z "$(m instance)" ]; then
@@ -476,7 +483,6 @@ do_run() {
   step_def "$step"
   load
   [ "$(m created)" = 1 ] || die "the machine is not created"
-  no_managed
   [ "$(date +%s)" -lt "$(( $(m expires) - SECS - 300 ))" ] || die "the machine ends before $step could: destroy, then create again"
   local why; why=$(may_run "$step") || die "$step may not run: $why"
   step_def "$step"
@@ -579,8 +585,7 @@ do_collect() {
 do_open() {
   local step=${1:?a step}
   case " $STEPS " in *" $step "*) [ "$step" != setup ] || die "setup has no archive" ;; *) die "no step $step (steps: $STEPS)" ;; esac
-  [ -f "$M" ] || die "no manifest in $WORK"
-  RUN=$(m run)
+  load
   local a; a="$WORK/out/$(archive_of "$step")"
   [ "$(sr "$step" collected)" = yes ] && [ -f "$a" ] || die "$step's archive is not collected"
   [ ! -e "$WORK/open/$step" ] || die "$WORK/open/$step exists already"

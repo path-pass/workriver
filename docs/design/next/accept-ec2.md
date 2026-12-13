@@ -287,13 +287,18 @@ fallback path (the managed policy's own six, and that page's "supported only in 
 launched before 2024" includes us-east-1). Not `ssm:GetParameter(s)`, `ssm:GetDocument`,
 `ssm:DescribeDocument`, `ssm:GetManifest`, inventory, compliance, patching or associations: a
 run sends `AWS-RunShellScript` from the manager's side and installs nothing through SSM.
-No role is migrated: before the instance is launched (a resumed `create` included) and before
-every step, `ec2.sh` reads the role's attached managed policies (`iam
-list-attached-role-policies`); one attached, or a failed read, refuses with "destroy first".
-Only `destroy` detaches one (a role of the shape before this section), tolerating its absence.
-`ec2_test.sh` checks, for each mode, the whole of what the role may do (every statement's
-actions, exactly), that no managed policy is attached, and the refusals (a resumed create of a
-role that carries one launches nothing; a step on it is not sent; a failed read refuses). GUESSED until the first
+No role is migrated: `ec2.sh` reads the role's attached managed policies (`iam
+list-attached-role-policies`) in one place, where every subcommand that reads a manifest
+passes (`load`: `create` when resumed, `run`, `collect`, `open`, `status`), all but `destroy`
+and `verify`; a run that has not made its role yet has nothing to read. One attached refuses
+with "the role ... carries a managed policy (N attached): destroy first, then create again"; a
+failed read, whatever AWS answered, with "the role ...'s managed policies could not be read
+(AWS's words): destroy first, then create again". Only `destroy` detaches one (a role of the
+shape before this section), tolerating its absence. `ec2_test.sh` checks, for each mode, the
+whole of what the role may do (every statement's actions, exactly), that no managed policy is
+attached, and the refusals (a resumed create of a role that carries one launches nothing; a
+step on it is not sent; an interrupted collection is not taken up again, nor status or open; a
+failed read, a refusal by AWS included, says destroy first). GUESSED until the first
 `run setup`: that the agent registers and takes commands with these alone (a role short of one
 fails `setup` with the instance never online, no cost but the instance's minutes).
 
