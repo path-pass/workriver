@@ -8,7 +8,7 @@
 // as written, and the line says so. The draft is kept per place across a reload. Enter hands
 // the text over and the box is empty at once: the message is drawn at once, and the names in it
 // are resolved when it is sent (outbox.ts, compose.ts `made`).
-import { useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
 import { visible } from '@/content/visible'
 import { ChipName } from '@/content/Chips'
@@ -86,6 +86,15 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const [seen, setSeen] = useState<Seen>({ mentioned: [], typed: [] })
   const box = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  // Where a pick puts the caret: set in the same commit as the pick's text, before the browser
+  // takes the next key, so a letter typed at once lands after the name.
+  const caretAt = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const at = caretAt.current
+    if (at === null) return
+    caretAt.current = null
+    box.current?.setSelectionRange(at, at)
+  })
 
   useEffect(() => remember(key, JSON.stringify(text === '' && to === null ? null : { text, to })), [key, text, to])
 
@@ -223,8 +232,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     const value = `${text.slice(0, hash.at)}${o.name} ${text.slice(end)}`
     setText(value)
     close()
-    const caret = hash.at + o.name.length + 1
-    requestAnimationFrame(() => box.current?.setSelectionRange(caret, caret))
+    caretAt.current = hash.at + o.name.length + 1
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
