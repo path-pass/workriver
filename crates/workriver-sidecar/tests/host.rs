@@ -227,13 +227,26 @@ fn a_failed_start_gives_term_first() {
 
 /// 6.1.1: at each moment what the set already holds has its signal before the table is
 /// listed again for what is new, so a slow listing never comes between a held process and
-/// its signal. The harness and a member of its session, both held from the snapshot, each
-/// get TERM before the TERM's listing and KILL before the KILL's.
+/// its signal; and each of the two moments lists the table exactly once. The harness and a
+/// member of its session, both held from the snapshot, get TERM before the TERM's listing and
+/// KILL before the KILL's; a new member of the session that appears at each moment's first
+/// signal is found by that moment's listing and given that moment's signal there (102: TERM
+/// then KILL; 103: KILL alone).
 #[test]
 fn at_each_moment_what_is_held_is_signalled_before_the_table_is_listed() {
+    use workriver_sidecar::process::Row;
+    use workriver_sidecar::process::scripted::Proc;
     let (t, mut set) = failed_start();
-    t.edit(100, |p| p.dies_at = Some(libc::SIGKILL));
-    t.edit(101, |p| p.dies_at = Some(libc::SIGKILL));
+    for pid in [100, 101] {
+        t.edit(pid, |p| p.dies_at = Some(libc::SIGKILL));
+    }
+    let member = |pid: u32| Proc { row: Row { pid, start: 3, parent: 1, group: pid, session: 100, exited: false, mine: true, name: String::new() }, env: None, files: Vec::new(), dies_at: Some(libc::SIGKILL) };
+    t.at("child 100", Box::new(move |p, _| {
+        p.insert(102, member(102));
+    }));
+    t.at("child 100", Box::new(move |p, _| {
+        p.insert(103, member(103));
+    }));
     t.clear_trace();
     let t0 = Instant::now();
     let mut now = t0;
@@ -244,12 +257,31 @@ fn at_each_moment_what_is_held_is_signalled_before_the_table_is_listed() {
     });
     let trace = t.trace();
     let lists: Vec<usize> = trace.iter().enumerate().filter(|(_, c)| *c == "list").map(|(i, _)| i).collect();
+    assert_eq!(lists.len(), 2, "one listing a moment: {trace:?}");
     let sends = |what: &str| trace.iter().enumerate().filter(|(_, c)| *c == what).map(|(i, _)| i).collect::<Vec<_>>();
     let (leader, member) = (sends("child 100"), sends("signal 101"));
     assert_eq!((leader.len(), member.len()), (2, 2), "{trace:?}");
-    for (moment, list) in lists.iter().take(2).enumerate() {
-        assert!(leader[moment] < *list && member[moment] < *list, "moment {moment}: a held process signalled after that moment's listing: {trace:?}");
+    for (moment, list) in lists.iter().enumerate() {
+        assert!(leader[moment] < member[moment] && member[moment] < *list, "moment {moment}: the leader, then the member, then the listing: {trace:?}");
     }
+    assert_eq!(t.sends_to(102), [libc::SIGTERM, libc::SIGKILL], "{trace:?}");
+    assert_eq!(t.sends_to(103), [libc::SIGKILL], "{trace:?}");
+    let (term102, kill103) = (sends("signal 102")[0], sends("signal 103")[0]);
+    assert!(lists[0] < term102 && term102 < leader[1], "102's TERM at the TERM's listing: {trace:?}");
+    assert!(lists[1] < kill103, "103's KILL at the KILL's listing: {trace:?}");
+}
+
+/// A moment whose scan bound has passed lists nothing: what is held has its signal, and the
+/// outcome says the later moment's processes were not listed.
+#[test]
+fn a_moment_past_its_scan_bound_lists_nothing() {
+    let (t, mut set) = failed_start();
+    t.clear_trace();
+    workriver_sidecar::host::ending::give(&mut set, &t, libc::SIGTERM, Instant::now(), None);
+    let trace = t.trace();
+    assert!(!trace.iter().any(|c| c == "list"), "{trace:?}");
+    assert!(trace.iter().any(|c| c == "child 100"), "{trace:?}");
+    assert!(set.incomplete.iter().any(|w| w.contains("a later moment's processes were not listed")), "{:?}", set.incomplete);
 }
 
 /// What cannot be ended does not hold the failed start past its forced end: it returns
