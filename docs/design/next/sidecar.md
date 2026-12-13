@@ -327,9 +327,9 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   are kept by the machine service while it lives (services.md 7) and fail while it is
   gone; that is the agent's to see.
 - It connects again after 250 ms, doubling to 5 s, with jitter, **without limit**: a
-  sidecar whose machine service never comes back waits, and its agent with it. The
-  doubling starts again from 250 ms only after a connection that lived longer than 5 s,
-  so one hung up at each `hello` is tried again at most every 5 s. This
+  sidecar whose machine service never comes back waits, and its agent with it. The one
+  retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`), so one hung up at each `hello` is tried again at most every
+  5 s. This
   follows from "a restart of the data service stops no agent" (an upgrade takes as long
   as it takes) and is decided here, not asked. A restart of the machine service is not
   waited out: it ends this sidecar (2.1). Each connection begins with `hello`.
@@ -546,7 +546,7 @@ What a side does with something it does not know is 3.2.
 | The machine service's buffer of frames to one sidecar | 256 frames; the first `give` of a binding is always admitted | The connection is dropped (runtime.md 12.1 item 2) |
 | A connection's share of the machine service's queue | 64 notices | Its reader waits; the sidecar's sends slow down. Nothing is dropped |
 | The sidecar's reconnect | 250 ms doubling to 5 s; back to 250 ms only after a connection that lived longer than 5 s | — |
-| The consumer's pause after a panic | 200 ms doubling to 30 s; back to 200 ms only once the consumer has run that long since it began again | — |
+| The consumer's pause after a panic | 200 ms doubling to 30 s; back to 200 ms only after a panic of a consumer that had lived longer than 30 s | — |
 
 In the terms of liveness's three answers (runtime.md 12.2): `alive` is a binding;
 every expiry above ends at most a binding; `dead` comes only from section 2.6.

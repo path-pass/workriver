@@ -188,7 +188,7 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   refused.
 - **Heartbeat and reconnect** **(manager: first values)**: a ping every 10 s; the
   connection is lost after 30 s of silence, on either side; the machine service tries
-  again from 1 s, doubling to 30 s, and never gives up.
+  again from 1 s, doubling to 30 s, and never gives up. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`).
 
 Nothing above is a second mechanism for "not twice": a request sent again is answered as
 the first was (section 5).
