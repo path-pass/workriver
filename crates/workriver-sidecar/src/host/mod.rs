@@ -856,8 +856,10 @@ mod tests {
         h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         h.began = std::time::Instant::now();
         h.perform(Effect::EndHarness { leave: vec![b'l'; 1 << 20] });
-        // The loop's first look at the end, due at once: its moment, then the write.
-        h.due();
+        // The loop's first look at the end, due at once: its moment, then the write. Its
+        // instant is the end's own beginning, on the same time line as the TERM's moment
+        // below, so how long the steps before it took does not decide what it writes.
+        h.tick_ending(Instant::from_std(h.began));
         assert!(h.harness.as_ref().unwrap().leaving(), "a leave larger than the pipe is partly written");
         std::fs::write(dir.join("go"), "").unwrap();
         let got = || std::fs::metadata(dir.join("got")).map(|m| m.len()).unwrap_or(0);
