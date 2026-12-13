@@ -370,10 +370,8 @@ fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
     (fx, s, user)
 }
 
-/// [`served`], with each agent's working directory made first, as its start finds it (a
-/// teamlead's is the project's folder, which the copy does not hold): its harness comes up
-/// and takes what is sent to it. Without them a teamlead never starts, which some tests of
-/// the records alone rely on.
+/// [`served`], with each recorded working directory made first. The daemon also creates
+/// the project folders it uses when it starts managers and teamleads again.
 fn served_up() -> (Fx, Serve, String) {
     let fx = Fx::new();
     let copy = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -4434,11 +4432,41 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
 
 // --- A4: what waits for an agent (R24 widened) ---
 
+/// The first team's setup messages were handled before its teamlead failed to restart.
+/// X10 leaves that launch stopped until the user asks for another. Its workers have
+/// already stopped too, so the daemon has no new deaths to report to the teamlead.
+fn stopped_teamlead() -> Fx {
+    use workriver::{agents, delivery};
+    Fx::with(|w, team, _| {
+        let n = &w.n;
+        let lead = &team.lead.id;
+        let things = agents::AgentThings { b: n.b };
+        let notices = delivery::ChatNotices { b: n.b, chat: n.chat, facts: n.access, things: &things };
+        let deliveries = delivery::Deliveries { b: n.b, chat: n.chat, things: &things, notices: &notices, facts: n.access };
+        // Settle the manager's mail as well: a failed handoff to it sends a notice back.
+        for recipient in [&team.lead, &w.manager] {
+            for given in n.b.read(|v| deliveries.given(v, &recipient.id)).unwrap() {
+                let done = delivery::Statement { id: given.id, state: delivery::State::Effect, reason: None, generation: Some(recipient.generation), turn: Some(1) };
+                n.b.write(|u| deliveries.stated(u, &recipient.id, &done)).unwrap();
+            }
+        }
+        for member in n.b.read(|v| agents::facts_of(n.b, v, &team.intent)).unwrap() {
+            n.set_life(&member.agent.id, "stopped", false);
+        }
+        let why = "the teamlead could not start";
+        n.put_row(&agents::Agent { start_error: Some(why.into()), ..n.row_of(lead) });
+        w.launched(&team.intent, Err(why));
+    })
+}
+
 #[test]
 fn what_waits_for_an_agent_is_listed_in_its_sidecars_order_for_the_user_alone() {
-    let (fx, s, user) = served();
+    let (fx, s, user) = serve_fx(stopped_teamlead());
     let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
-    // The teamlead never starts here: what is sent to it waits. Written worker, manager, user.
+    // Start with an empty queue and no consumer for it. Written worker, manager, user.
+    let before = agent_row(&s, &user, lead);
+    assert_eq!(before["state"], json!("stopped"), "a running teamlead can consume the queue: {before}");
+    assert_eq!(before["waits"], json!({"held": null, "waiting": 0}), "{}", ok(get(s.port, &format!("/api/agents/{lead}/waiting"), &user)));
     let to_lead = |token: &str, text: &str| ok(post(s.port, "/api/chat/post", token, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
     let worker = to_lead(&fx.worker, "a worker's\nsecond line");
     let manager = to_lead(&fx.manager, "the manager's");
