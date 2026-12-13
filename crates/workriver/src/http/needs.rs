@@ -11,42 +11,105 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::routing::get;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::json;
+use ts_rs::TS;
 use workriver_unit::Backend;
 use workriver_chat as wc;
 
 use super::Entry;
 use super::answer::{Answer, Called, blocking};
 use super::projects::{Params, limit};
-use super::wire;
+use super::wire::{self, chat::MessagePage, inputs::Request, projects::MachineSignIn, work::Line};
+use crate::ids::TaskId;
 use crate::views;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new().route("/api/needs", get(needs))
 }
 
-async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer {
+/// A gate that waits for the user: its task, the intent and project it is of, its line,
+/// since when, and its card's message.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct GateNeed {
+    task: TaskId,
+    name: String,
+    title: String,
+    intent: String,
+    project: String,
+    line: Option<Line>,
+    since: String,
+    card: String,
+}
+
+/// A task named by its id and its name.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct TaskName {
+    id: TaskId,
+    name: String,
+}
+
+/// A request that waits for the user: the request, its agent and the agent's name, its task,
+/// the intent and project it is of, since when.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ApprovalNeed {
+    approval: Request,
+    agent: String,
+    agent_name: String,
+    task: Option<TaskName>,
+    intent: Option<String>,
+    project: String,
+    since: String,
+}
+
+/// "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
+/// expired sign-ins.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Needs {
+    gates: Vec<GateNeed>,
+    approvals: Vec<ApprovalNeed>,
+    messages: MessagePage,
+    sign_in: Vec<MachineSignIn>,
+}
+
+async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<Needs> {
     let limit = if q.contains_key("limit") { limit(&q, wc::MOST_PER_PAGE)? } else { 50 };
     blocking(move || {
         let b = e.parts.b;
         let got = b.read(|v| views::needs::needs(b, v, e.parts.work.others, e.parts.chat, &called.caller, limit))?;
-        let gates: Vec<Value> = got
+        let gates = got
             .gates
             .iter()
-            .map(|g| json!({"task": g.task.id.as_str(), "name": g.name, "title": g.task.title, "intent": g.task.intent.as_str(), "project": g.project.as_str(), "line": g.line.as_ref().map(wire::line), "since": g.since, "card": g.card.as_str()}))
-            .collect();
-        let approvals: Vec<Value> = got
-            .approvals
-            .iter()
-            .map(|a| {
-                let task = a.task.as_ref().map(|(id, name)| json!({"id": id.as_str(), "name": name}));
-                json!({"approval": wire::request(&a.request), "agent": a.request.agent.as_str(), "agent_name": a.agent, "task": task, "intent": a.intent.as_ref().map(|i| i.as_str()), "project": a.project.as_str(), "since": a.since})
+            .map(|g| GateNeed {
+                task: g.task.id.clone(),
+                name: g.name.clone(),
+                title: g.task.title.clone(),
+                intent: g.task.intent.to_string(),
+                project: g.project.to_string(),
+                line: g.line.as_ref().map(Line::from),
+                since: g.since.clone(),
+                card: g.card.to_string(),
             })
             .collect();
-        let sign_in: Vec<Value> = got.sign_in.iter().map(|r| json!({"machine": r.machine.as_str(), "harness": r.harness, "since_ms": wire::ms(&r.since), "agents": r.agents})).collect();
-        let mut messages = wire::page(got.messages.items.iter().map(wire::message).collect(), got.next.map(|n| wire::position("unread", "all", json!(n.to_text()))));
-        wire::names_into(&mut messages, &got.messages);
-        Ok(axum::Json(json!({"gates": gates, "approvals": approvals, "messages": messages, "sign_in": sign_in})))
+        let approvals = got
+            .approvals
+            .iter()
+            .map(|a| ApprovalNeed {
+                approval: (&a.request).into(),
+                agent: a.request.agent.to_string(),
+                agent_name: a.agent.clone(),
+                task: a.task.as_ref().map(|(id, name)| TaskName { id: id.clone(), name: name.clone() }),
+                intent: a.intent.as_ref().map(ToString::to_string),
+                project: a.project.to_string(),
+                since: a.since.clone(),
+            })
+            .collect();
+        let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
+        Ok(axum::Json(Needs { gates, approvals, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect() }))
     })
     .await
 }

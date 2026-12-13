@@ -2,9 +2,194 @@
 // Written by the test `http::wire::typescript`: WIRE_WRITE=1 cargo test -p workriver --lib http::wire::typescript
 
 /**
+ * Who added a to-do: the user, or an agent (the manager).
+ */
+export type AddedBy = { "kind": "user" } | { "kind": "agent", agent: string, };
+
+/**
+ * An agent as `agents` and `agents/{id}` answer it (rule 1): R12's base and its situation;
+ * R19's part, what its last close found (null when no close was accounted for), present only
+ * when R19 allows the caller; the user's receipts (its orders, what waits for it).
+ */
+export type Agent = { situation: Situation, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
+/**
+ * As its harness said it: shown as itself (wire.md 3).
+ */
+unusable_reason: string | null, unusable_since_ms: number | null, 
+/**
+ * None for a role's row never started (data.md 6.1).
+ */
+started_by: By | null, closed_generation: number | null, start_error: string | null, blind: string | null, };
+
+/**
+ * An agent after a write (R12, with R19's part as the caller may read it).
+ */
+export type AgentNow = { agent: Agent, stopping?: Stopping, closing?: CloseAccepted, generation?: number, };
+
+/**
+ * `GET /api/agents/{id}` (R12; R19's part).
+ * An agent (R12; R19's part).
+ */
+export type AgentOne = { agent: Agent, };
+
+/**
  * Where an agent is (runtime.md 3).
  */
 export type AgentState = "starting" | "idle" | "working" | "blocked" | "lost" | "stopped" | "closed";
+
+/**
+ * W27's body: the option picked, or the form's answer; exactly one.
+ */
+export type AnswerIn = { option?: string, answer: unknown, };
+
+/**
+ * An answer to a request, with its delivery's state; R24's part (the user's) adds its words.
+ */
+export type Answered = { id: string, delivery: DeliveryOf, said?: Said, 
+/**
+ * The option picked.
+ */
+option?: string, 
+/**
+ * A form's answer, as the user gave it.
+ */
+answer?: unknown, };
+
+/**
+ * A request as R10 gives it: [`Request`] and its answers.
+ */
+export type Approval = { answers: Array<Answered>, id: ApprovalId, agent: string, generation: number, request: number, turn: number, source: string | null, 
+/**
+ * As the harness named it: shown as itself (wire.md 3).
+ */
+kind: string, summary: string, cwd: string | null, why: string | null, why_kind: string | null, state: RequestState, settled_how: SettledHow | null, card: string, options?: Array<Choice>, 
+/**
+ * A form as the harness gave it.
+ */
+form?: unknown, };
+
+/**
+ * An answer written, and its request as the caller reads it now.
+ */
+export type ApprovalAnswered = { answer: string, approval: Approval, };
+
+/**
+ * A request of an agent's start, asked of the user (inputs.md 2.3).
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type ApprovalId = string;
+
+/**
+ * A request that waits for the user: the request, its agent and the agent's name, its task,
+ * the intent and project it is of, since when.
+ */
+export type ApprovalNeed = { approval: Request, agent: string, agent_name: string, task: TaskName | null, intent: string | null, project: string, since: string, };
+
+/**
+ * `GET /api/approvals/{id}` (R10).
+ * A request (R10).
+ */
+export type ApprovalOne = { approval: Approval, };
+
+export type AssignIn = { agent: string, };
+
+/**
+ * A file of a message, its row (R16 by its message's): what the page shows and asks
+ * `attachments/{id}` for.
+ */
+export type Attachment = { id: AttachmentId, name: string, mime: string, size: number, };
+
+/**
+ * A file posted with a message (data.md 6.1): its row, never its bytes' hash.
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type AttachmentId = string;
+
+/**
+ * Who wrote a message.
+ */
+export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "system" };
+
+/**
+ * What stands beside a delivery's words.
+ */
+export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, };
+
+/**
+ * Who started an agent, or who closed it (data.md 6.2: an agent id, `human`, `workriver`);
+ * on the wire by `kind`, the user's `user` (wire.md 2 item 5).
+ */
+export type By = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "workriver" };
+
+/**
+ * A channel: a project's or an intent's.
+ */
+export type Channel = { "kind": "project", id: string, } | { "kind": "intent", id: string, };
+
+/**
+ * An option a request offers.
+ */
+export type Choice = { id: string, label: string | null, };
+
+/**
+ * What a close came to at its arrival (delivery.md section 4); on the wire, its name.
+ */
+export type CloseAccepted = "waits" | "already_closed" | "over";
+
+export type CloseIn = { generation: number, };
+
+/**
+ * What a close found, in runtime.md 5's three kinds (data.md 6.2, `close_outcome`), and what
+ * it needed and could not read (6.0, A4: `incomplete`), by name; empty for one that looked
+ * everywhere.
+ */
+export type CloseOutcome = { 
+/**
+ * The processes it ended.
+ */
+ended: Array<Process>, 
+/**
+ * What it could not end.
+ */
+alive: Array<Process>, 
+/**
+ * What it could not check again before a signal, each with why. Never signalled.
+ */
+unverifiable: Array<Process>, incomplete: Array<string>, };
+
+/**
+ * `POST /api/codes`: a one-time code for the page, asked by the user's command line
+ * (`open`, as the user by rule 2 point 3), with the standing token alone: a page's session
+ * cannot make another.
+ * A one-time code and how many seconds it lives.
+ */
+export type Code = { code: string, seconds: number, };
+
+/**
+ * A commit as it is named, without its content.
+ */
+export type Commit = { hash: string, subject: string, author: string, date: string, 
+/**
+ * The task its message's trailer names.
+ */
+task: string | null, };
+
+/**
+ * A conversation's page (R14): its messages, where it was read up to forward, the positions
+ * of more each way while more remains, and the names its texts use.
+ */
+export type Conversation = { messages: Array<Message>, upto: string, older?: string, newer?: string, names?: { [key in string]: Name }, };
+
+export type DecideIn = { decision: string, note?: string, };
+
+export type DelegateIn = { machine: string, lead?: ModelIn, brief?: string, };
+
+export type DeliverIn = { note: string, findings: Array<FindingIn>, reviewed_sha?: string, };
+
+/**
+ * A delivered input: its thing's id and its delivery's state.
+ */
+export type Delivered = { id: string, state: DeliveryState, reason: string | null, };
 
 /**
  * What is sent: a message, an answer to a request, a stop of a turn, a close of a start.
@@ -12,37 +197,507 @@ export type AgentState = "starting" | "idle" | "working" | "blocked" | "lost" | 
 export type DeliveryKind = "close" | "stop" | "answer" | "message";
 
 /**
+ * A delivery's state as its codes (inputs.md 1.2): the page's words are `views`' (A3b).
+ */
+export type DeliveryOf = { state: DeliveryState, reason: string | null, };
+
+/**
  * The row's state (delivery.md section 4): not ended (`waiting`, `begun`), or ended with its
  * result.
  */
 export type DeliveryState = "waiting" | "begun" | "effect" | "not_done" | "unknown" | "taken_back";
 
+/**
+ * A filesystem, in bytes, by the path it was read at.
+ */
+export type Disk = { path: string, free: number, total: number, };
+
+export type Evidence = { id: EvidenceId, task: TaskId, by: string, command: string, result: string, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type EvidenceId = string;
+
+export type EvidenceIn = { command: string, result: string, };
+
+export type Exchange = { code: string, };
+
+/**
+ * What did not get through, on its `delivery_failed` card: its words, and the card of the
+ * thing that failed when it has one.
+ */
+export type Failed = { said: Said, card: string | null, };
+
+/**
+ * A changed file with git's patch of it, or `omitted` with none.
+ */
+export type FilePatch = { path: string, 
+/**
+ * git's letter for the change.
+ */
+status: string, add: number, del: number, omitted: boolean, patch?: string, };
+
+/**
+ * `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
+ * read on the agent's machine; a file request's `item` too (R13), null while not recorded.
+ * A row of an agent's file: its place and its body as the file holds it.
+ */
+export type FileRow = { seq: number, generation: number, turn: number, at: string, body: unknown, };
+
+export type Finding = { id: FindingId, task: TaskId, no: number, level: FindingLevel, text: string, state: FindingState, decided_note: string | null, fix_task: TaskId | null, };
+
+/**
+ * The findings of the line's reviews, by what was decided of them.
+ */
+export type FindingCounts = { open: number, accepted: number, rejected: number, deferred: number, unhandled: number, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type FindingId = string;
+
+export type FindingIn = { level: string, text: string, };
+
 export type FindingLevel = "p1" | "p2" | "p3";
+
+/**
+ * A finding after its decision.
+ */
+export type FindingNow = { finding: Finding, };
 
 export type FindingState = "open" | "accepted" | "rejected" | "deferred";
 
+/**
+ * How an entry of the list was found (sidecar.md 6.3): one field, two forms.
+ */
+export type Found = { "marker": string } | "record";
+
+/**
+ * A gate's answer with its receipt.
+ */
+export type GateAnswer = { id: InputId, task: TaskId, result: GateResult, 
+/**
+ * A failed gate's text.
+ */
+text: string | null, progress: GateProgress, reason: ReceiptCode | null, word: Word, };
+
+/**
+ * `POST /api/tasks/{id}/answer` (W26): the answer with its receipt, accepted or not (a
+ * receipt is not a refusal: inputs.md 1.2), and the task as the caller reads it now.
+ * A gate's answer with its receipt, and its task as the caller reads it now.
+ */
+export type GateAnswered = { answer: GateAnswer, task: Task, };
+
+/**
+ * W26's body: `pass`, or `fail` with why. `Pass` has braces so that a field beside it is
+ * refused too: serde passes over the fields beside a unit variant's tag.
+ */
+export type GateIn = { "result": "pass", } | { "result": "fail", text: string, };
+
+/**
+ * A gate that waits for the user: its task, the intent and project it is of, its line,
+ * since when, and its card's message.
+ */
+export type GateNeed = { task: TaskId, name: string, title: string, intent: string, project: string, line: Line | null, since: string, card: string, };
+
+/**
+ * Whether the service accepted an input it was given: `confirmed`, or `not_accepted` with why.
+ */
+export type GateProgress = "confirmed" | "not_accepted";
+
 export type GateResult = "pass" | "fail";
+
+export type HandoffIn = { handoff: string, };
+
+/**
+ * A harness row of a machine (R3): what was found, its version, the behaviour test's result
+ * and when its quota was last seen used up.
+ */
+export type Harness = { harness: string, installed: boolean, path: string | null, version: string | null, 
+/**
+ * JSON text, as the harness said it.
+ */
+models: string | null, seen_at_ms: number, passed_version: string | null, check_result: string | null, check_summary: string | null, checked_at_ms: number | null, quota_seen_at_ms: number | null, };
+
+/**
+ * The message an agent's harness holds now, and since when.
+ */
+export type Held = { message: string, since: string | null, };
+
+/**
+ * One input as R24 gives it: its kind and its state, a delivery's or a receipt's.
+ */
+export type Input = { "kind": "message" } & Delivered | { "kind": "answer" } & Delivered | { "kind": "stop" } & Delivered | { "kind": "close" } & Delivered | { "kind": "gate_answer", gate_answer: GateAnswer, } | { "kind": "sweep", sweep: Sweep, };
+
+/**
+ * An input's id (inputs.md 1.1): a gate's answer names it.
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type InputId = string;
+
+/**
+ * An input (R24).
+ */
+export type InputOne = { input: Input, };
+
+export type Intent = { id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
+
+export type IntentEditIn = { title?: string, goal?: string, brief?: string, size?: string | null, };
+
+export type IntentIn = { title: string, goal: string, lead?: ModelIn, note?: string, size?: string, };
+
+export type IntentNoteIn = { note?: string, };
+
+/**
+ * An intent after a write (R4), with what the write says besides.
+ */
+export type IntentNow = { intent: Intent, start_try?: number, superseded?: string, };
+
+/**
+ * `GET /api/intents/{id}`: the intent (R4); its team (R5), its lines (R6), its merge
+ * requests with their results (R9), each present only when the caller's row gives it.
+ * An intent (R4) with its team (R5: null when there is none), its lines (R6), its merge
+ * requests (R9) and its tasks counted by state (R7), each present only when the caller's row
+ * gives it.
+ */
+export type IntentOne = { intent: Intent, team?: Team | null, lines?: Array<Line>, merge_requests?: Array<MergeRequest>, task_counts?: { [key in TaskState]?: number }, };
+
+export type IntentRankIn = { rank: number, };
 
 export type IntentState = "draft" | "delegated" | "done" | "abandoned";
 
+/**
+ * A list, whole (rule 4).
+ */
+export type Items<T> = { items: Array<T>, };
+
+/**
+ * The sizes of a row too large for a page: its body and its frame, in bytes.
+ */
+export type LargeSizes = { body: number, raw: number, };
+
+export type Line = { id: LineId, intent: string, no: number, title: string, repository: string | null, branch: string | null, base: string | null, worktree: string | null, state: LineState, handoff: string | null, };
+
+/**
+ * A line's diff (R17): its two commits, where this reading is, a page of its files; on the
+ * first page of the line's own diff, its commits and every path it changed.
+ */
+export type LineDiff = { line: LineId, from: string, to: string, 
+/**
+ * Where this reading is, for a file read whole in it: its two commits.
+ */
+reading: string, files: Page<FilePatch>, commits?: Array<Commit>, more_commits?: boolean, paths?: Array<PathChanged>, more_paths?: number, 
+/**
+ * The one commit read, when one was named.
+ */
+commit?: string, };
+
+export type LineEditIn = { title?: string, branch?: string, base?: string, worktree?: string, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type LineId = string;
+
+export type LineIn = { title: string, repository?: string, branch?: string, base?: string, worktree?: string, };
+
+/**
+ * A line after a write (R6).
+ */
+export type LineNow = { line: Line, handoff?: string, };
+
 export type LineState = "open" | "closed" | "dropped";
 
+/**
+ * An entry as the page shows it and a sweep's order carries it, whole (inputs.md 2.4): one
+ * form for the request, the row and the answer. The agent is its id's text.
+ */
+export type Listed = { pid: number, start: number, boot: string, found: Found, agent: string, sidecar: boolean, 
+/**
+ * Named always, `null` when it could not be read: a missing one is not an entry whole
+ * (serde takes a missing `Option` for `None` unless it is read by a function of its own).
+ */
+fence: number | null, command: string, listed: ListedAs, };
+
+/**
+ * As what an entry is listed (sidecar.md 6.3): the page's grouping, never what a sweep does.
+ */
+export type ListedAs = "generation" | "leftover" | "harness_left";
+
+/**
+ * A machine's load: its samples of the last hour, oldest first, a step apart, and why the
+ * last reading failed when it did.
+ */
+export type Load = { step_seconds: number, samples: Array<Sample>, error: string | null, };
+
+/**
+ * A machine (R3) with its harness rows; in the user's answer, its harnesses' expired
+ * sign-ins too.
+ */
+export type Machine = { id: string, name: string, state: MachineState, harnesses: Array<Harness>, sign_in?: Array<SignIn>, };
+
+export type MachineIn = { id: string, name: string, };
+
+/**
+ * The machine as it is now (R3: that one row, with its harness rows), after a write, or that
+ * it was written.
+ * A machine after a write (R3).
+ */
+export type MachineNow = { machine: Machine, };
+
+/**
+ * A machine's processes, its agents' output files and their total, the names of the agents
+ * they are of, and (the user's) its sweeps.
+ */
+export type MachineProcesses = { files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
+
+/**
+ * The same, with its machine: "needs you"'s row.
+ */
+export type MachineSignIn = { machine: string, harness: string, since_ms: number, agents: number, };
+
 export type MachineState = "active" | "removed";
+
+/**
+ * R3: the machines, and which is this one.
+ */
+export type Machines = { items: Array<Machine>, this: string, };
+
+export type MarkIn = { place: string, root?: string, upto: number, };
+
+/**
+ * W24 mark read: the place read up to `upto`, in a unit of the side chat names for read
+ * positions (never one the entry picks).
+ * A place marked read.
+ */
+export type Marked = { read: boolean, };
 
 /**
  * How a merge went in.
  */
 export type MergeHow = "fast_forward" | "merge_commit" | "other";
 
+/**
+ * A merge request after a write (R9).
+ */
+export type MergeNow = { merge_request: MergeRequest, };
+
+/**
+ * How a merge went: in as a commit, and how; or not, with why.
+ */
+export type MergeOutcome = { "merged": { sha: string, how: MergeHow, } } | { "failed": { note: string, } };
+
+/**
+ * A merge request as the page reads it.
+ */
+export type MergeRequest = { id: MergeRequestId, line: LineId, intent: string, repository: RepositoryId, branch: string, head_sha: string, state: MergeRequestState, result: MergeResult | null, shows: Shows, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type MergeRequestId = string;
+
+export type MergeRequestIn = { branch: string, head_sha: string, };
+
 export type MergeRequestState = "requested" | "withdrawn";
 
+export type MergeResult = { repository: RepositoryId, request_sha: string, outcome: MergeOutcome, };
+
+export type MergedIn = { sha: string, how: string, };
+
+/**
+ * A message as `chat`, `messages/{id}` and `messages?ids=` answer it (rule 1): what it holds
+ * (R14), its files, the record it shows (`record`), and its delivery's words when the caller
+ * may read them.
+ */
+export type Message = { id: string, project: string, place: Place, author: Author, kind: MessageKind, text: string, long: boolean, record: Record | null, 
+/**
+ * `human`, `manager`, `teamlead` or `agent:<id>`.
+ */
+recipient: string | null, created_at: string, pos: number, replies: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, };
+
+/**
+ * A list of messages with the names its texts use.
+ */
+export type MessageItems = { items: Array<Message>, names?: { [key in string]: Name }, };
+
+export type MessageKind = "text" | "system";
+
+/**
+ * One message whole (R14), and the names its text uses.
+ */
+export type MessageOne = { message: Message, names?: { [key in string]: Name }, };
+
+/**
+ * A page of messages with the names its texts use; `next` absent at the end.
+ */
+export type MessagePage = { items: Array<Message>, next?: string, names?: { [key in string]: Name }, };
+
+/**
+ * What an agent runs: its harness, and the model if one was named.
+ */
+export type Model = { harness: string, model: string | null, };
+
+export type ModelIn = { harness: string, model?: string, };
+
+/**
+ * What an id names (page.md 3.4): its kind, its page name, its title and whether it is an
+ * earlier attempt; or that it is not here.
+ */
+export type Name = { "kind": "intent", name: string, title: string, earlier: boolean, } | { "kind": "task", name: string, title: string, intent: string, earlier: boolean, } | { "kind": "agent", name: string, } | { "kind": "not_here" };
+
+/**
+ * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
+ * expired sign-ins.
+ */
+export type Needs = { gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, };
+
+export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type NoteId = string;
+
+/**
+ * A notice as it is sent (`change`): its kinds, and nothing of where.
+ */
+export type Notice = { kinds: Array<string>, };
+
+/**
+ * The first event of a stream (`stream`): its name.
+ */
+export type Opened = { stream: string, };
+
+/**
+ * A stop or a close the user ordered, with its delivery's state and words.
+ */
+export type Order = { id: string, kind: DeliveryKind, generation: number | null, turn: number | null, state: DeliveryState, reason: string | null, word: Word, };
+
+/**
+ * What the output route answers: a page, or one row.
+ */
+export type Output = OutputPage | OutputRow;
+
+/**
+ * An agent's output file and its size.
+ */
+export type OutputFile = { agent: string, size: number, };
+
+/**
+ * A row of an agent's output as the page draws it: whole (its frame as text when asked,
+ * page.md 5.3), larger than a page alone (its sizes), or unreadable (its place alone).
+ */
+export type OutputItem = { seq: number, generation: number, turn: number, kind: string, at: string, body: unknown, raw?: string, } | { seq: number, generation: number, turn: number, kind: string, at: string, large: LargeSizes, } | { seq: number, unreadable: boolean, };
+
+/**
+ * A page of an agent's output (R13): its rows, where it was read up to forward, the
+ * positions of more each way while more remains, and whether its file was replaced.
+ */
+export type OutputPage = { items: Array<OutputItem>, upto: string, older?: string, newer?: string, 
+/**
+ * There only when it was.
+ */
+file_changed?: boolean, };
+
+/**
+ * One row of the output with its frame.
+ */
+export type OutputRow = { item: OutputItem, };
+
+/**
+ * A page of a paged read: `next`, a position, absent at the end (rule 4).
+ */
+export type Page<T> = { items: Array<T>, next?: string, };
+
+/**
+ * A path the line changed, and git's letter for the change.
+ */
+export type PathChanged = { path: string, status: string, };
+
+/**
+ * Where a message is: its channel, and the thread's root when it is in one.
+ */
+export type Place = { channel: Channel, root: string | null, };
+
+/**
+ * A post's body (page.md 14.2): its place, at most one recipient (`human`, `manager`,
+ * `teamlead`, `agent:<id>`), its text, and the page's draft id.
+ */
+export type PostIn = { place: string, root?: string, to?: string, text: string, draft?: string, };
+
+/**
+ * A process as a close's or a sweep's outcome names it (runtime.md 5), as the sidecar's
+ * outcome does: its pid, its start, how it was found (a marker read, as `name=value`; empty
+ * for one tied without one) and, for one `unverifiable`, why (6.0, A1).
+ */
+export type Process = { pid: number, start: string, marker: string, why?: string, };
+
+/**
+ * The processes of an agent or a machine as listed: its entries, whether the list is
+ * whole, and (the user's) what it could not read.
+ */
+export type Processes = { items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
+
+export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
+
+export type ProjectEditIn = { title?: string, manager?: ModelIn, lead?: ModelIn, };
+
+export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
+
+/**
+ * A project as R1 lists it: its row, its manager's line, how many of its intents are under
+ * way and how many ended, and its needs-you number.
+ */
+export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
+
+/**
+ * R1: the open projects, and how many machines have a harness whose sign-in expired.
+ */
+export type ProjectList = { items: Array<ProjectLine>, signed_out_machines: number, };
+
+/**
+ * A merge request as R9 lists it: with its intent's number and title and its repository's
+ * name.
+ */
+export type ProjectMerge = { intent_no: number, intent_title: string, repository_name: string, id: MergeRequestId, line: LineId, intent: string, repository: RepositoryId, branch: string, head_sha: string, state: MergeRequestState, result: MergeResult | null, shows: Shows, };
+
+/**
+ * A project after a write (R2), and a start of its manager's try.
+ */
+export type ProjectNow = { project: Project, start_try?: number, };
+
+/**
+ * R2: a project, its manager's line, and (R2a, rule 1) its repositories.
+ */
+export type ProjectOne = { project: Project, manager: Agent, repositories?: Array<Repository>, };
+
 export type ProjectState = "open" | "archived";
+
+/**
+ * `GET /api/instance?nonce=<64 hex>` (public): this start's [`proof`] for the nonce, at the
+ * port this listener serves on. It carries no secret.
+ * This start's proof for a nonce.
+ */
+export type Proof = { proof: string, };
+
+/**
+ * A task of the request's line: its number, what it was started with and what it ran.
+ */
+export type Ran = { task: TaskId, no: number, asked: Model | null, ran_model: string | null, };
 
 /**
  * Why a gate answer is not accepted (inputs.md 1.2): what the gate's rows say in the unit
  * that writes the answer.
  */
 export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" | "not_waiting";
+
+/**
+ * A message's record (a card): its kind and id, and the record itself by its own row, each
+ * present only when that row allows the caller.
+ */
+export type Record = { kind: RecordKind, id: string, task?: Task, finding?: Finding, todo?: Todo, failed?: Failed, approval?: Approval, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -52,7 +707,99 @@ export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" 
  */
 export type RecordKind = "task" | "assigned" | "delivered" | "gate" | "gate_answered" | "finding" | "line" | "team" | "intent" | "todo" | "merge_request" | "merge_result" | "agent" | "approval" | "delivery_failed";
 
+/**
+ * Every refusal's body: `{ refused }`.
+ */
+export type RefusalBody = { refused: Refused, };
+
+/**
+ * A refusal as the wire has it: what it was, a stable code, its parameters, and the
+ * service's own sentence.
+ */
+export type Refused = { kind: string, code: string, params: { [key in string]: string }, message: string, };
+
+export type Repository = { id: RepositoryId, project: string, name: string, source: Source, state: RepositoryState, };
+
+export type RepositoryEditIn = { source: SourceIn, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type RepositoryId = string;
+
+export type RepositoryIn = { name: string, source: SourceIn, };
+
+/**
+ * A repository after a write (R2a).
+ */
+export type RepositoryNow = { repository: Repository, };
+
 export type RepositoryState = "active" | "removed";
+
+/**
+ * A request alone, without its answers: its options or its form, its state, its card ("needs
+ * you"'s row, which draws no answer; [`Approval`] adds them). No `expires`: the sidecar's
+ * frame does not carry it (page.md 14.1).
+ */
+export type Request = { id: ApprovalId, agent: string, generation: number, request: number, turn: number, source: string | null, 
+/**
+ * As the harness named it: shown as itself (wire.md 3).
+ */
+kind: string, summary: string, cwd: string | null, why: string | null, why_kind: string | null, state: RequestState, settled_how: SettledHow | null, card: string, options?: Array<Choice>, 
+/**
+ * A form as the harness gave it.
+ */
+form?: unknown, };
+
+/**
+ * The request's row, with the request it is.
+ */
+export type RequestRow = { approval: ApprovalId, seq: number, generation: number, turn: number, at: string, body: unknown, };
+
+/**
+ * Whether a request still waits for its answer.
+ */
+export type RequestState = "pending" | "settled";
+
+/**
+ * R11: the request whole; a file request's item too (R13), null while not recorded.
+ */
+export type RequestWhole = { request: RequestRow, item?: FileRow | null, };
+
+/**
+ * A typed name as it resolved (page.md 3.4 (b)): what it names, or that it names nothing
+ * here.
+ */
+export type Resolution = { "kind": "intent", name: string, id: string, title: string, } | { "kind": "task", name: string, id: string, title: string, } | { "kind": "not_here", name: string, };
+
+/**
+ * An agent's role. The chat crate's `Role` carries no wire type (it takes no serde): this is
+ * its spelling on the wire, one arm per role.
+ */
+export type Role = "manager" | "teamlead" | "worker";
+
+/**
+ * What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
+ */
+export type Said = { kind: DeliveryKind, agent: string, word: Word, reason: string | null, beside: Beside | null, 
+/**
+ * The row's time, as text: since when it waits or is in progress.
+ */
+since: string | null, take_back: TakeBack | null, };
+
+/**
+ * One sample, as the page draws it: a reading and when it was taken.
+ */
+export type Sample = { 
+/**
+ * When, in milliseconds since 1970.
+ */
+at: number, cpu: number | null, mem_used: number, mem_total: number, swap_used: number, swap_total: number, disks: Array<Disk>, };
+
+/**
+ * The session: it is the user's, on this machine, of this version.
+ */
+export type Session = { user: boolean, machine: ThisMachine, version: string, };
 
 /**
  * How a request ended (X19, X16).
@@ -60,23 +807,172 @@ export type RepositoryState = "active" | "removed";
 export type SettledHow = "answered" | "withdrawn" | "gone";
 
 /**
+ * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the
+ * reviews' findings counted.
+ */
+export type Shows = { implementations: Array<Ran>, reviews: Array<Ran>, findings: FindingCounts, };
+
+/**
+ * The sidebar: the intents under way, how many have ended, the other projects' needs-you
+ * number.
+ */
+export type Sidebar = { items: Array<SidebarIntent>, ended: number, others_need: number, };
+
+/**
+ * An intent under way as the sidebar lists it: its row and its needs-you number.
+ */
+export type SidebarIntent = { needs: number, id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
+
+/**
+ * A harness of a machine whose sign-in expired, while an agent there is not closed.
+ */
+export type SignIn = { harness: string, since_ms: number, agents: number, };
+
+/**
+ * `POST /api/sign-out`: the session that calls ends; it is nobody after, and its change
+ * streams end.
+ * Whether a session ended.
+ */
+export type SignedOut = { signed_out: boolean, };
+
+/**
+ * An agent's line by page.md 5.3's table: the first row that holds (its words and colour
+ * are the page's). Row 12 and 12a are not rows of their own here: a harness that cannot be
+ * used is the row's `unusable_reason` beside its state (the user: no logic of its own).
+ *
+ * On the wire by name (`row`, wire.md 2 item 5), not by the table's number; each variant's
+ * doc names its number.
+ */
+export type Situation = { "row": "close_unanswered" } | { "row": "close_harness_runs" } | { "row": "close_not_up" } | { "row": "closing" } | { "row": "closed_running", running: number, } | { "row": "closed", by: By | null, } | { "row": "starting" } | { "row": "unanswered" } | { "row": "harness_runs" } | { "row": "lost" } | { "row": "stopped" } | { "row": "blocked" } | { "row": "working" } | { "row": "idle" };
+
+/**
  * The size of a to-do or an intent (decision 130): shown, and read by no rule.
  */
 export type Size = "S" | "M" | "L";
+
+/**
+ * Where a repository's code is.
+ */
+export type Source = { "kind": "remote", url: string, } | { "kind": "local", path: string, machine: string, };
+
+export type SourceIn = { "kind": "remote", url: string, } | { "kind": "local", path: string, machine: string, };
+
+export type StopIn = { generation: number, turn: number, };
+
+/**
+ * A stop ordered: the delivery it waits on.
+ */
+export type Stopping = { waits: string, };
+
+/**
+ * A user's sweep with its receipt (inputs.md 2.4): the entries as ordered, and the machine's
+ * report once `confirmed`.
+ */
+export type Sweep = { id: InputId, machine: string, processes: Array<Listed>, progress: SweepProgress, report: CloseOutcome | null, word: Word, };
+
+/**
+ * W30's body: the entries the page listed, each whole.
+ */
+export type SweepIn = { processes: Array<Listed>, };
+
+/**
+ * A sweep written.
+ */
+export type SweepNow = { sweep: Sweep, };
+
+/**
+ * Whether a sweep's report is in: `accepted` until the machine reports, then `confirmed`.
+ */
+export type SweepProgress = "accepted" | "confirmed";
 
 /**
  * "Take back" on the user's own message (7.1; decision 111, 173).
  */
 export type TakeBack = "offered" | "asked" | "too_late";
 
+/**
+ * A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
+ */
+export type Task = { id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, text: string, state: TaskState, agent: string | null, blind: boolean, thread_root: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, after: Array<TaskId>, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
+/**
+ * A gate's answers, each with its receipt, when they are its part (R24).
+ */
+answers?: Array<GateAnswer>, };
+
+export type TaskEditIn = { title?: string, text?: string, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type TaskId = string;
+
+export type TaskIn = { kind: string, title: string, text: string, line?: string, blind: boolean, after: Array<string>, reviews?: string, cause?: string, };
+
 export type TaskKind = "implement" | "review" | "gate" | "research";
+
+/**
+ * A task named by its id and its name.
+ */
+export type TaskName = { id: TaskId, name: string, };
+
+/**
+ * A task after a write (R7).
+ */
+export type TaskNow = { task: Task, agent?: string, findings_made?: Array<FindingId>, evidence_made?: EvidenceId, note_made?: NoteId, };
+
+/**
+ * `GET /api/tasks/{id}` (R7; a blind worker's own task by R8, as `work` leaves it).
+ * A task (R7), with a gate's answers when they are its part.
+ */
+export type TaskOne = { task: Task, };
 
 /**
  * A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.
  */
 export type TaskState = "todo" | "doing" | "delivered" | "dropped" | "waiting" | "answered";
 
+/**
+ * A team, with `lead`, its intent's teamlead: the role's row, read by its role.
+ */
+export type Team = { id: string, intent: string, machine: string, state: TeamState, lead: string, tried: number, fail_reason: string | null, handoff: string | null, };
+
+/**
+ * A team after a write (R5): null when the intent has none.
+ */
+export type TeamNow = { team: Team | null, handoff?: string, };
+
 export type TeamState = "starting" | "working" | "finished" | "stopped" | "failed";
+
+export type TextIn = { text: string, };
+
+/**
+ * `GET /api/session`: the user, this machine, the version. What the sign-in page shows is
+ * not here: it is the page's own.
+ * This machine, by its id and name.
+ */
+export type ThisMachine = { id: string, name: string | null, };
+
+/**
+ * A to-do as R21 returns it: who added it, when it was made and last written (an archived
+ * one's `updated_at` is when it was archived).
+ */
+export type Todo = { id: TodoId, project: string, title: string, text: string, size: Size | null, rank: number, added_by: AddedBy, state: TodoState, intent: string | null, created_at: string, updated_at: string, };
+
+export type TodoEditIn = { title?: string, text?: string, size?: string | null, };
+
+/**
+ * On the wire, its text (wire.md 2 item 3).
+ */
+export type TodoId = string;
+
+export type TodoIn = { title: string, text: string, size?: string, };
+
+/**
+ * One to-do (R21); after `todo start`, the draft it became and its card too.
+ */
+export type TodoNow = { todo: Todo, intent?: Intent, card?: string, };
+
+export type TodoRankIn = { rank: number, };
 
 /**
  * A to-do's state (decision 132): it leaves the list `started` or `archived`, and an archived
@@ -85,6 +981,36 @@ export type TeamState = "starting" | "working" | "finished" | "stopped" | "faile
 export type TodoState = "open" | "started" | "archived";
 
 /**
+ * R21's lists: the open to-dos with the count of the archived ones, or the archived ones.
+ */
+export type Todos = { items: Array<Todo>, archived?: number, };
+
+/**
+ * `POST /api/sign-in` (public): a code given and not used, within its life, for a new
+ * session's token, in the answer's body. Any other code is refused, and a code is used up
+ * by its first exchange whatever it answers.
+ * A new session's token.
+ */
+export type Token = { token: string, };
+
+/**
+ * A message, an answer, a stop or a close that waits for an agent (R24's list).
+ */
+export type WaitingItem = { id: string, kind: DeliveryKind, sender: string, state: DeliveryState, message: string | null, first_line: string | null, generation: number | null, turn: number | null, created_at: string, begun_at: string | null, take_back: TakeBack | null, };
+
+/**
+ * What waits for an agent: the message it holds, and how many wait behind it.
+ */
+export type Waits = { held: Held | null, waiting: number, };
+
+/**
+ * One file of a reading, whole.
+ */
+export type WholeFile = { line: LineId, from: string, to: string, file: FilePatch, commit?: string, };
+
+/**
  * Section 9's words, one per state of a delivery.
  */
 export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "took_effect" | "did_not_take_effect" | "cannot_be_confirmed" | "taken_back";
+
+export type WorkerIn = { name: string, harness: string, model?: string, dir?: string, };

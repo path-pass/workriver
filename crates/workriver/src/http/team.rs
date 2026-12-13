@@ -10,18 +10,21 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::routing::post;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use super::Entry;
-use super::answer::{Answer, Called, Refusal, blocking, receipt};
+use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
 use super::projects::body;
-use super::wire::{self, id, word};
+use super::wire::agents::Agent;
+use super::wire::merges::MergeRequest;
+use super::wire::work::{Finding, Line, Task, Team};
+use super::wire::{id, word};
 use crate::access::Error;
 use crate::agents::CloseAccepted;
-use crate::ids::{AgentId, FindingId, IntentId, LineId, MergeRequestId, RepositoryId, TaskId};
+use crate::ids::{AgentId, EvidenceId, FindingId, IntentId, LineId, MergeRequestId, NoteId, RepositoryId, TaskId};
 use crate::merges::{self, Way};
 use crate::views;
 use crate::work::{self, Delivery, FindingState, Kind, Level, LineEdit, NewFinding, NewLine, NewTask, NewWorker, TaskEdit};
@@ -92,24 +95,39 @@ fn one_of<T: serde::Serialize + Copy>(given: &str, all: &[T], what: &str) -> Res
     })
 }
 
-/// What a write answers: under `key`, the row it wrote as the caller reads it now (`read`),
-/// with `more`, what the write says besides; or, when that read fails, that it was written.
-fn now(e: &Entry, key: &str, written: &str, more: Value, read: impl Fn(&Sqlite, &View<'_>) -> Result<Value, Error>) -> Answer {
+/// What a write answers: the row it wrote as the caller reads it now (`read`), with what
+/// the write says besides; or, when that read fails, that it was written (`written`).
+fn now<T>(e: &Entry, written: Written, read: impl Fn(&Sqlite, &View<'_>) -> Result<T, Error>) -> Answer<Receipt<T>> {
     let b = e.parts.b;
-    let with = |mut out: Value| {
-        if let (Some(o), Some(m)) = (out.as_object_mut(), more.as_object()) {
-            o.extend(m.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-        out
-    };
-    let read = b.read(|v| read(b, v)).map_err(Refusal::from).map(|row| with(json!({ key: row })));
-    receipt(with(json!({ key: written })), read)
+    receipt(written, b.read(|v| read(b, v)).map_err(Refusal::from))
 }
 
-fn team_now(e: &Entry, called: &Called, intent: &IntentId, more: Value) -> Answer {
-    now(e, "team", intent.as_str(), more, |b, v| match work::show_team(b, v, &called.caller, intent)? {
-        Some(t) => Ok(wire::team(&t, &lead_of(b, v, &t)?)),
-        None => Ok(Value::Null),
+/// A close's handoff, which `team finish` and `line close` write: its message.
+#[derive(Serialize, TS, Default)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Handoff {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    handoff: Option<String>,
+}
+
+/// A team after a write (R5): null when the intent has none.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct TeamNow {
+    team: Option<Team>,
+    #[serde(flatten)]
+    more: Handoff,
+}
+
+fn team_now(e: &Entry, called: &Called, intent: &IntentId, more: Handoff) -> Answer<Receipt<TeamNow>> {
+    let written = Written::of("team", intent.as_str()).with(&more);
+    now(e, written, |b, v| {
+        let team = match work::show_team(b, v, &called.caller, intent)? {
+            Some(t) => Some(Team::of(&t, &lead_of(b, v, &t)?)),
+            None => None,
+        };
+        Ok(TeamNow { team, more: Handoff { handoff: more.handoff.clone() } })
     })
 }
 
@@ -120,46 +138,131 @@ pub(super) fn lead_of(b: &Sqlite, v: &View<'_>, t: &work::Team) -> Result<AgentI
     Ok(crate::agents::role(b, v, &i.project, Some(&t.intent))?.ok_or_else(|| broken(format!("intent {} has no teamlead's row", t.intent)))?.id)
 }
 
-fn line_now(e: &Entry, called: &Called, line: &LineId, more: Value) -> Answer {
-    now(e, "line", line.as_str(), more, |b, v| Ok(wire::line(&work::show_line(b, v, &called.caller, line)?)))
+/// A line after a write (R6).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct LineNow {
+    line: Line,
+    #[serde(flatten)]
+    more: Handoff,
 }
 
-fn task_now(e: &Entry, called: &Called, task: &TaskId, more: Value) -> Answer {
-    now(e, "task", task.as_str(), more, |b, v| Ok(wire::task(&work::show_task(b, v, e.parts.work.others, &called.caller, task)?)))
+fn line_now(e: &Entry, called: &Called, line: &LineId, more: Handoff) -> Answer<Receipt<LineNow>> {
+    now(e, Written::of("line", line).with(&more), |b, v| Ok(LineNow { line: (&work::show_line(b, v, &called.caller, line)?).into(), more: Handoff { handoff: more.handoff.clone() } }))
 }
 
-fn finding_now(e: &Entry, called: &Called, finding: &FindingId) -> Answer {
-    now(e, "finding", finding.as_str(), json!({}), |b, v| Ok(wire::finding(&work::show_finding(b, v, &called.caller, finding)?)))
+/// What a write of a task says besides the task: the worker it started, the findings, the
+/// evidence or the note it made.
+#[derive(Serialize, TS, Default, Clone)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct TaskMore {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    findings_made: Option<Vec<FindingId>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    evidence_made: Option<EvidenceId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    note_made: Option<NoteId>,
 }
 
-fn merge_now(e: &Entry, called: &Called, request: &MergeRequestId) -> Answer {
-    now(e, "merge_request", request.as_str(), json!({}), |b, v| Ok(wire::merge_request(&merges::show(b, v, &called.caller, request)?)))
+/// A task after a write (R7).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct TaskNow {
+    task: Task,
+    #[serde(flatten)]
+    more: TaskMore,
 }
 
-fn agent_now(e: &Entry, called: &Called, agent: &AgentId, more: Value) -> Answer {
-    now(e, "agent", agent.as_str(), more, |b, v| Ok(wire::agent_parts(&views::agent(b, v, &called.caller, e.parts.agents.looks, std::time::Instant::now(), agent)?)))
+fn task_now(e: &Entry, called: &Called, task: &TaskId, more: TaskMore) -> Answer<Receipt<TaskNow>> {
+    now(e, Written::of("task", task).with(&more), |b, v| Ok(TaskNow { task: (&work::show_task(b, v, e.parts.work.others, &called.caller, task)?).into(), more: more.clone() }))
 }
 
-#[derive(Deserialize)]
+/// A finding after its decision.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct FindingNow {
+    finding: Finding,
+}
+
+fn finding_now(e: &Entry, called: &Called, finding: &FindingId) -> Answer<Receipt<FindingNow>> {
+    now(e, Written::of("finding", finding), |b, v| Ok(FindingNow { finding: (&work::show_finding(b, v, &called.caller, finding)?).into() }))
+}
+
+/// A merge request after a write (R9).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct MergeNow {
+    merge_request: MergeRequest,
+}
+
+fn merge_now(e: &Entry, called: &Called, request: &MergeRequestId) -> Answer<Receipt<MergeNow>> {
+    now(e, Written::of("merge_request", request), |b, v| Ok(MergeNow { merge_request: (&merges::show(b, v, &called.caller, request)?).into() }))
+}
+
+/// A stop ordered: the delivery it waits on.
+#[derive(Serialize, TS, Clone)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Stopping {
+    waits: String,
+}
+
+/// What a write of an agent says besides the agent: the stop it ordered, how its close was
+/// taken, the generation it resumed as.
+#[derive(Serialize, TS, Default, Clone)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct AgentMore {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    stopping: Option<Stopping>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    closing: Option<CloseAccepted>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    generation: Option<u32>,
+}
+
+/// An agent after a write (R12, with R19's part as the caller may read it).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct AgentNow {
+    agent: Agent,
+    #[serde(flatten)]
+    more: AgentMore,
+}
+
+fn agent_now(e: &Entry, called: &Called, agent: &AgentId, more: AgentMore) -> Answer<Receipt<AgentNow>> {
+    now(e, Written::of("agent", agent.as_str()).with(&more), |b, v| Ok(AgentNow { agent: (&views::agent(b, v, &called.caller, e.parts.agents.looks, std::time::Instant::now(), agent)?).into(), more: more.clone() }))
+}
+
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct HandoffIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct HandoffIn {
     handoff: String,
 }
 
 /// T1 `team finish`.
-async fn finish(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn finish(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TeamNow>> {
     let id = intent_id(&id)?;
     let x: HandoffIn = body(&b)?;
     blocking(move || {
         let handoff = e.parts.work.finish_team(&called.caller, &id, &x.handoff)?;
-        team_now(&e, &called, &id, json!({"handoff": handoff.as_str()}))
+        team_now(&e, &called, &id, Handoff { handoff: Some(handoff.to_string()) })
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct LineIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct LineIn {
     title: String,
     #[serde(default)]
     repository: Option<String>,
@@ -172,21 +275,22 @@ struct LineIn {
 }
 
 /// T2 `line add`.
-async fn add_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn add_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<LineNow>> {
     let id = intent_id(&id)?;
     let x: LineIn = body(&b)?;
     let repository = x.repository.as_deref().map(repository_id).transpose()?;
     let new = NewLine { title: x.title, repository, branch: x.branch, base: x.base, worktree: x.worktree };
     blocking(move || {
         let made = e.parts.work.add_line(&called.caller, &id, &new)?;
-        line_now(&e, &called, &made, json!({}))
+        line_now(&e, &called, &made, Handoff::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct LineEditIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct LineEditIn {
     title: Option<String>,
     branch: Option<String>,
     base: Option<String>,
@@ -194,51 +298,52 @@ struct LineEditIn {
 }
 
 /// T2 `line edit`.
-async fn edit_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn edit_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<LineNow>> {
     let id = line_id(&id)?;
     let x: LineEditIn = body(&b)?;
     let edit = LineEdit { title: x.title, branch: x.branch, base: x.base, worktree: x.worktree };
     blocking(move || {
         e.parts.work.edit_line(&called.caller, &id, &edit)?;
-        line_now(&e, &called, &id, json!({}))
+        line_now(&e, &called, &id, Handoff::default())
     })
     .await
 }
 
 /// T3 `line close`.
-async fn close_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn close_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<LineNow>> {
     let id = line_id(&id)?;
     let x: HandoffIn = body(&b)?;
     blocking(move || {
         let handoff = e.parts.work.close_line(&called.caller, &id, &x.handoff)?;
-        line_now(&e, &called, &id, json!({"handoff": handoff.as_str()}))
+        line_now(&e, &called, &id, Handoff { handoff: Some(handoff.to_string()) })
     })
     .await
 }
 
 /// T3 `line drop`.
-async fn drop_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn drop_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<LineNow>> {
     let id = line_id(&id)?;
     blocking(move || {
         e.parts.work.drop_line(&called.caller, &id)?;
-        line_now(&e, &called, &id, json!({}))
+        line_now(&e, &called, &id, Handoff::default())
     })
     .await
 }
 
 /// T4 `line reopen`.
-async fn reopen_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn reopen_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<LineNow>> {
     let id = line_id(&id)?;
     blocking(move || {
         e.parts.work.reopen_line(&called.caller, &id)?;
-        line_now(&e, &called, &id, json!({}))
+        line_now(&e, &called, &id, Handoff::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct TaskIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct TaskIn {
     kind: String,
     title: String,
     text: String,
@@ -255,7 +360,7 @@ struct TaskIn {
 }
 
 /// T5 `task add`.
-async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = intent_id(&id)?;
     let x: TaskIn = body(&b)?;
     let new = NewTask {
@@ -270,51 +375,54 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     };
     blocking(move || {
         let made = e.parts.work.add_task(&called.caller, &id, &new)?;
-        task_now(&e, &called, &made, json!({}))
+        task_now(&e, &called, &made, TaskMore::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct TaskEditIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct TaskEditIn {
     title: Option<String>,
     text: Option<String>,
 }
 
 /// T5 `task edit`.
-async fn edit_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn edit_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: TaskEditIn = body(&b)?;
     let edit = TaskEdit { title: x.title, text: x.text };
     blocking(move || {
         e.parts.work.edit_task(&called.caller, &id, &edit)?;
-        task_now(&e, &called, &id, json!({}))
+        task_now(&e, &called, &id, TaskMore::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct AssignIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct AssignIn {
     agent: String,
 }
 
 /// T6 `task assign`.
-async fn assign(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn assign(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: AssignIn = body(&b)?;
     let agent = agent_id(&x.agent)?;
     blocking(move || {
         e.parts.work.assign(&called.caller, &id, &agent)?;
-        task_now(&e, &called, &id, json!({}))
+        task_now(&e, &called, &id, TaskMore::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct WorkerIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct WorkerIn {
     name: String,
     harness: String,
     #[serde(default)]
@@ -330,46 +438,48 @@ impl From<WorkerIn> for NewWorker {
 }
 
 /// T6a `task assign --new`: the blind review's worker is made, and it is given the review.
-async fn assign_new(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn assign_new(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let new: NewWorker = body::<WorkerIn>(&b)?.into();
     blocking(move || {
         let made = e.parts.work.assign_new(&called.caller, &id, &new)?;
-        task_now(&e, &called, &id, json!({"agent": made.as_str()}))
+        task_now(&e, &called, &id, TaskMore { agent: Some(made.to_string()), ..TaskMore::default() })
     })
     .await
 }
 
 /// T7 `task drop`.
-async fn drop_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn drop_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     blocking(move || {
         e.parts.work.drop_task(&called.caller, &id)?;
-        task_now(&e, &called, &id, json!({}))
+        task_now(&e, &called, &id, TaskMore::default())
     })
     .await
 }
 
 /// T8 `task start`.
-async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     blocking(move || {
         e.parts.work.start_task(&called.caller, &id)?;
-        task_now(&e, &called, &id, json!({}))
+        task_now(&e, &called, &id, TaskMore::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct FindingIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct FindingIn {
     level: String,
     text: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct DeliverIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct DeliverIn {
     note: String,
     #[serde(default)]
     findings: Vec<FindingIn>,
@@ -378,63 +488,66 @@ struct DeliverIn {
 }
 
 /// T9 `task deliver`.
-async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: DeliverIn = body(&b)?;
     let findings = x.findings.into_iter().map(|f| Ok(NewFinding { level: one_of(&f.level, &[Level::P1, Level::P2, Level::P3], "finding level")?, text: f.text })).collect::<Result<_, Refusal>>()?;
     let d = Delivery { note: x.note, findings, reviewed_sha: x.reviewed_sha };
     blocking(move || {
         let found = e.parts.work.deliver(&called.caller, &id, &d)?;
-        task_now(&e, &called, &id, json!({"findings_made": found.iter().map(|f| f.as_str()).collect::<Vec<_>>()}))
+        task_now(&e, &called, &id, TaskMore { findings_made: Some(found), ..TaskMore::default() })
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct EvidenceIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct EvidenceIn {
     command: String,
     result: String,
 }
 
 /// T10 `task evidence`.
-async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: EvidenceIn = body(&b)?;
     blocking(move || {
         let made = e.parts.work.add_evidence(&called.caller, &id, &x.command, &x.result)?;
-        task_now(&e, &called, &id, json!({"evidence_made": made.as_str()}))
+        task_now(&e, &called, &id, TaskMore { evidence_made: Some(made), ..TaskMore::default() })
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct NoteIn {
+#[ts(export_to = "wire.ts", rename = "TextIn", optional_fields)]
+pub(super) struct NoteIn {
     text: String,
 }
 
 /// T10 `task note`.
-async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<TaskNow>> {
     let id = task_id(&id)?;
     let x: NoteIn = body(&b)?;
     blocking(move || {
         let made = e.parts.work.add_note(&called.caller, &id, &x.text)?;
-        task_now(&e, &called, &id, json!({"note_made": made.as_str()}))
+        task_now(&e, &called, &id, TaskMore { note_made: Some(made), ..TaskMore::default() })
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct DecideIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct DecideIn {
     decision: String,
     #[serde(default)]
     note: Option<String>,
 }
 
 /// T11 `finding accept|reject|defer`.
-async fn decide(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn decide(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<FindingNow>> {
     let id = finding_id(&id)?;
     let x: DecideIn = body(&b)?;
     let decision = one_of(&x.decision, &[FindingState::Accepted, FindingState::Rejected, FindingState::Deferred], "decision")?;
@@ -445,15 +558,16 @@ async fn decide(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct RequestIn {
+#[ts(export_to = "wire.ts", rename = "MergeRequestIn", optional_fields)]
+pub(super) struct RequestIn {
     branch: String,
     head_sha: String,
 }
 
 /// T12 `merge request`.
-async fn request_merge(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn request_merge(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<MergeNow>> {
     let id = line_id(&id)?;
     let x: RequestIn = body(&b)?;
     blocking(move || {
@@ -464,7 +578,7 @@ async fn request_merge(State(e): State<Arc<Entry>>, called: Called, Path(id): Pa
 }
 
 /// T13 `merge withdraw`.
-async fn withdraw(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn withdraw(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<MergeNow>> {
     let id = merge_id(&id)?;
     blocking(move || {
         e.parts.merges.withdraw(&called.caller, &id)?;
@@ -473,15 +587,16 @@ async fn withdraw(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct DoneIn {
+#[ts(export_to = "wire.ts", rename = "MergedIn", optional_fields)]
+pub(super) struct DoneIn {
     sha: String,
     how: String,
 }
 
 /// T13a `merge done`.
-async fn merged(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn merged(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<MergeNow>> {
     let id = merge_id(&id)?;
     let x: DoneIn = body(&b)?;
     let how = one_of(&x.how, &[Way::FastForward, Way::MergeCommit, Way::Other], "way of merging")?;
@@ -493,7 +608,7 @@ async fn merged(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
 }
 
 /// T13a `merge failed`.
-async fn merge_failed(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn merge_failed(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<MergeNow>> {
     let id = merge_id(&id)?;
     let x: NoteIn = body(&b)?;
     blocking(move || {
@@ -504,63 +619,59 @@ async fn merge_failed(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
 }
 
 /// T14 `agent start`: a worker of the intent.
-async fn start_worker(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn start_worker(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<AgentNow>> {
     let id = intent_id(&id)?;
     let new: NewWorker = body::<WorkerIn>(&b)?.into();
     blocking(move || {
         let made = e.parts.agents.start_worker(&called.caller, &id, &new)?;
-        agent_now(&e, &called, &made, json!({}))
+        agent_now(&e, &called, &made, AgentMore::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct StopIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct StopIn {
     generation: u32,
     turn: u32,
 }
 
 /// T15 `agent stop`, and W28 the user's: the turn named.
-async fn stop(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn stop(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<AgentNow>> {
     let id = agent_id(&id)?;
     let x: StopIn = body(&b)?;
     blocking(move || {
         let action = e.parts.agents.stop_turn(&called.caller, &id, x.generation, x.turn)?;
-        let stopping = json!({"waits": action.as_str()});
-        agent_now(&e, &called, &id, json!({"stopping": stopping}))
+        agent_now(&e, &called, &id, AgentMore { stopping: Some(Stopping { waits: action.to_string() }), ..AgentMore::default() })
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct CloseIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct CloseIn {
     generation: u32,
 }
 
 /// T16 `agent close`, and W29 the user's: the generation named.
-async fn close(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn close(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<AgentNow>> {
     let id = agent_id(&id)?;
     let x: CloseIn = body(&b)?;
     blocking(move || {
         let accepted = e.parts.agents.close(&called.caller, &id, x.generation)?;
-        let closing = match accepted {
-            CloseAccepted::Waits => "waits",
-            CloseAccepted::AlreadyClosed => "already_closed",
-            CloseAccepted::Over => "over",
-        };
-        agent_now(&e, &called, &id, json!({"closing": closing}))
+        agent_now(&e, &called, &id, AgentMore { closing: Some(accepted), ..AgentMore::default() })
     })
     .await
 }
 
 /// T17 `agent resume`.
-async fn resume(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn resume(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<AgentNow>> {
     let id = agent_id(&id)?;
     blocking(move || {
         let generation = e.parts.agents.resume(&called.caller, &id)?;
-        agent_now(&e, &called, &id, json!({"generation": generation}))
+        agent_now(&e, &called, &id, AgentMore { generation: Some(generation), ..AgentMore::default() })
     })
     .await
 }

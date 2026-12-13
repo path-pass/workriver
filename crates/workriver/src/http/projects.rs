@@ -10,14 +10,18 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use workriver_unit::{Backend, Fault};
 
 use super::Entry;
-use super::answer::{Answer, Called, Refusal, blocking, receipt};
-use super::wire::{self, id};
+use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
+use super::wire::agents::Agent;
+use super::wire::merges::MergeRequest;
+use super::wire::projects::{Machine, Project, Repository};
+use super::wire::work::Intent;
+use super::wire::{self, Items, id};
 use crate::agents::{self, AgentState};
 use crate::ids::{MachineId, ProjectId, RepositoryId};
 use crate::access::Role;
@@ -76,87 +80,119 @@ fn repository_id(s: &str) -> Result<RepositoryId, Refusal> {
 /// `manager`, its model), how many of its intents are under way and how many ended, and its
 /// needs-you number;
 /// and how many machines have a harness whose sign-in expired (section 4's footer).
-async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer {
+async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer<ProjectList> {
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
         let all = b.read(|v| views::projects(b, v, e.parts.chat, &called.caller, e.parts.agents.looks, now))?;
-        let items: Vec<Value> = all
+        let items = all
             .items
             .iter()
-            .map(|r| {
-                let mut p = wire::project(&r.project);
-                p["manager_agent"] = wire::agent_parts(&r.manager);
-                p["under_way"] = json!(r.under_way);
-                p["ended"] = json!(r.ended);
-                p["needs"] = json!(r.needs);
-                p
-            })
+            .map(|r| ProjectLine { project: (&r.project).into(), manager_agent: (&r.manager).into(), under_way: r.under_way, ended: r.ended, needs: r.needs })
             .collect();
-        Ok(axum::Json(json!({"items": items, "signed_out_machines": all.signed_out_machines})))
+        Ok(axum::Json(ProjectList { items, signed_out_machines: all.signed_out_machines }))
     })
     .await
 }
 
+/// A project as R1 lists it: its row, its manager's line, how many of its intents are under
+/// way and how many ended, and its needs-you number.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ProjectLine {
+    #[serde(flatten)]
+    project: Project,
+    manager_agent: Agent,
+    under_way: u32,
+    ended: u32,
+    needs: u32,
+}
+
+/// R1: the open projects, and how many machines have a harness whose sign-in expired.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ProjectList {
+    items: Vec<ProjectLine>,
+    signed_out_machines: u32,
+}
+
+/// R2: a project, its manager's line, and (R2a, rule 1) its repositories.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ProjectOne {
+    project: Project,
+    manager: Agent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    repositories: Option<Vec<Repository>>,
+}
+
 /// `GET /api/projects/{id}` (R2; its manager's line, R12; its repositories R2a, rule 1).
-async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<ProjectOne> {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
         let now = Instant::now();
         let parts = b.read(|v| views::project(b, v, &called.caller, e.parts.agents.looks, now, &id))?;
-        let mut out = json!({"project": wire::project(&parts.project), "manager": wire::agent_parts(&parts.manager)});
-        if let Some(r) = parts.repositories {
-            out["repositories"] = Value::Array(r.iter().map(wire::repository).collect());
-        }
-        Ok(axum::Json(out))
+        Ok(axum::Json(ProjectOne { project: (&parts.project).into(), manager: (&parts.manager).into(), repositories: parts.repositories.as_ref().map(|r| r.iter().map(Repository::from).collect()) }))
     })
     .await
 }
 
 /// `GET /api/projects/{id}/repositories` (R2a).
-async fn repositories(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn repositories(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Items<Repository>> {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
         let r = b.read(|v| projects::repositories(b, v, &called.caller, &id))?;
-        Ok(axum::Json(json!({"items": r.iter().map(wire::repository).collect::<Vec<_>>()})))
+        Ok(axum::Json(Items::of(&r)))
     })
     .await
 }
 
 /// R4's two lists of a project's intents, whole: under way (the sidebar, R1 and R4: the
 /// user's alone) and ended.
-fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase) -> Answer {
+fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase) -> Answer<Items<Intent>> {
     let b = e.parts.b;
     let all = b.read(|v| work::intents_of(b, v, &called.caller, project, Some(phase)))?;
-    Ok(axum::Json(json!({"items": all.iter().map(wire::intent).collect::<Vec<_>>()})))
+    Ok(axum::Json(Items::of(&all)))
+}
+
+/// An intent under way as the sidebar lists it: its row and its needs-you number.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct SidebarIntent {
+    #[serde(flatten)]
+    intent: Intent,
+    needs: u32,
+}
+
+/// The sidebar: the intents under way, how many have ended, the other projects' needs-you
+/// number.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Sidebar {
+    items: Vec<SidebarIntent>,
+    ended: u32,
+    others_need: u32,
 }
 
 /// `GET /api/projects/{id}/sidebar` (R1, R4): the intents under way, in rank order, each
 /// with its needs-you number; how many have ended; and the other projects' needs-you number
 /// (14.1).
-async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Sidebar> {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
         let got = b.read(|v| views::sidebar(b, v, e.parts.chat, &called.caller, &id))?;
-        let items: Vec<Value> = got
-            .intents
-            .iter()
-            .map(|(i, n)| {
-                let mut out = wire::intent(i);
-                out["needs"] = json!(n);
-                out
-            })
-            .collect();
-        Ok(axum::Json(json!({"items": items, "ended": got.ended, "others_need": got.others})))
+        let items = got.intents.iter().map(|(i, n)| SidebarIntent { intent: i.into(), needs: *n }).collect();
+        Ok(axum::Json(Sidebar { items, ended: got.ended, others_need: got.others }))
     })
     .await
 }
 
 /// `GET /api/projects/{id}/intents?state=ended` (R4).
-async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer {
+async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer<Items<Intent>> {
     let id = project_id(&id)?;
     if q.get("state").map(String::as_str) != Some("ended") {
         return Err(Refusal::invalid("http.bad_state", "this list is of `state=ended`; those under way are the sidebar"));
@@ -167,41 +203,53 @@ async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 /// `GET /api/projects/{id}/merges` (R9): every request of the project by its intent's rank,
 /// then by request id (`views::project_merges`), whole; each with its intent's number and
 /// title and its repository's name.
-async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Items<ProjectMerge>> {
     let id = project_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
         let all = b.read(|v| views::project_merges(b, v, &called.caller, &id))?;
-        let items: Vec<Value> = all
-            .iter()
-            .map(|m| {
-                let mut v = wire::merge_request(&m.merge);
-                v["intent_no"] = json!(m.intent_no);
-                v["intent_title"] = json!(m.intent_title);
-                v["repository_name"] = json!(m.repository_name);
-                v
-            })
-            .collect();
-        Ok(axum::Json(json!({"items": items})))
+        let items = all.iter().map(|m| ProjectMerge { request: (&m.merge).into(), intent_no: m.intent_no, intent_title: m.intent_title.clone(), repository_name: m.repository_name.clone() }).collect();
+        Ok(axum::Json(Items { items }))
     })
     .await
 }
 
+/// A merge request as R9 lists it: with its intent's number and title and its repository's
+/// name.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ProjectMerge {
+    #[serde(flatten)]
+    request: MergeRequest,
+    intent_no: i64,
+    intent_title: String,
+    repository_name: String,
+}
+
+/// R3: the machines, and which is this one.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Machines {
+    items: Vec<Machine>,
+    this: String,
+}
+
 /// `GET /api/machines` (R3): the machines with their harness rows. Output sizes (R13) are
 /// `machines/{id}/processes`'.
-async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer {
+async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer<Machines> {
     blocking(move || {
         let b = e.parts.b;
         let all = b.read(|v| views::machines(b, v, &called.caller))?;
-        Ok(axum::Json(json!({"items": all.iter().map(wire::machine).collect::<Vec<_>>(), "this": e.parts.me.as_str()})))
+        Ok(axum::Json(Machines { items: all.iter().map(Machine::from).collect(), this: e.parts.me.to_string() }))
     })
     .await
 }
 
 // --- writes (W1 to W3, W5 to W7): one POST per act, each answering the row it wrote ---
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
+#[ts(export_to = "wire.ts", optional_fields)]
 pub struct ModelIn {
     pub harness: String,
     #[serde(default)]
@@ -214,28 +262,39 @@ impl From<ModelIn> for Model {
     }
 }
 
+/// A project after a write (R2), and a start of its manager's try.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ProjectNow {
+    project: Project,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    start_try: Option<i64>,
+}
+
 /// The project as the caller reads it now (R2), after a write.
-fn project_now(e: &Entry, called: &Called, id: &ProjectId) -> Result<Value, Refusal> {
+fn project_now(e: &Entry, called: &Called, id: &ProjectId) -> Result<ProjectNow, Refusal> {
     let b = e.parts.b;
     let p = b.read(|v| projects::show_project(b, v, &called.caller, id))?;
-    Ok(json!({"project": wire::project(&p)}))
+    Ok(ProjectNow { project: (&p).into(), start_try: None })
 }
 
 /// What a write of a project answers: the project, or that it was written.
-fn project_receipt(e: &Entry, called: &Called, id: &ProjectId) -> Answer {
-    receipt(json!({"project": id.as_str()}), project_now(e, called, id))
+fn project_receipt(e: &Entry, called: &Called, id: &ProjectId) -> Answer<Receipt<ProjectNow>> {
+    receipt(Written::of("project", id.as_str()), project_now(e, called, id))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct ProjectIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct ProjectIn {
     title: String,
     manager: ModelIn,
     lead: ModelIn,
 }
 
 /// W1 `project add`.
-async fn add(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
+async fn add(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer<Receipt<ProjectNow>> {
     let p: ProjectIn = body(&b)?;
     let new = NewProject { title: p.title, manager: p.manager.into(), lead: p.lead.into() };
     blocking(move || {
@@ -245,16 +304,17 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct ProjectEditIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct ProjectEditIn {
     title: Option<String>,
     manager: Option<ModelIn>,
     lead: Option<ModelIn>,
 }
 
 /// W2 `project edit`.
-async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<ProjectNow>> {
     let id = project_id(&id)?;
     let p: ProjectEditIn = body(&b)?;
     let edit = ProjectEdit { title: p.title, manager: p.manager.map(Into::into), lead: p.lead.map(Into::into) };
@@ -266,7 +326,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
 }
 
 /// W5 `project archive`.
-async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<ProjectNow>> {
     let id = project_id(&id)?;
     blocking(move || {
         projects::archive_project(e.parts.b, &called.caller, &id)?;
@@ -278,7 +338,7 @@ async fn archive(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 /// W6 `project start-again`: when the project's manager on this machine is closed or stopped,
 /// or there is none. Read from `agents`' list of live agents as the caller (R12), in the
 /// write's unit.
-async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<ProjectNow>> {
     let id = project_id(&id)?;
     blocking(move || {
         let (b, me) = (e.parts.b, e.parts.me);
@@ -291,18 +351,16 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
             Ok(!live.iter().any(|a| a.role() == Role::Manager && a.machine.as_ref() == Some(me) && !matches!(a.state, AgentState::Closed | AgentState::Stopped)))
         };
         let tried = projects::start_manager_again(b, caller, &id, ended)?;
-        let read = project_now(&e, &called, &id).map(|mut out| {
-            out["start_try"] = json!(tried);
-            out
-        });
-        receipt(json!({"project": id.as_str(), "start_try": tried}), read)
+        let read = project_now(&e, &called, &id).map(|out| ProjectNow { start_try: Some(tried), ..out });
+        receipt(Written::of("project", id.as_str()).and("start_try", tried), read)
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
-enum SourceIn {
+#[ts(export_to = "wire.ts")]
+pub(super) enum SourceIn {
     Remote { url: String },
     Local { path: String, machine: String },
 }
@@ -314,16 +372,17 @@ fn source(s: SourceIn) -> Result<Source, Refusal> {
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct RepositoryIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct RepositoryIn {
     name: String,
     source: SourceIn,
 }
 
 /// The repository as it is now, after a write (R2a, through its project's list), or that it
 /// was written.
-fn repository_now(e: &Entry, called: &Called, id: &RepositoryId) -> Answer {
+fn repository_now(e: &Entry, called: &Called, id: &RepositoryId) -> Answer<Receipt<RepositoryNow>> {
     let b = e.parts.b;
     let read = b
         .read(|v| {
@@ -331,12 +390,19 @@ fn repository_now(e: &Entry, called: &Called, id: &RepositoryId) -> Answer {
             let all = projects::repositories(b, v, &called.caller, &r.project)?;
             Ok::<_, Refusal>(all.into_iter().find(|x| &x.id == id).unwrap_or(r))
         })
-        .map(|r| json!({"repository": wire::repository(&r)}));
-    receipt(json!({"repository": id.as_str()}), read)
+        .map(|r| RepositoryNow { repository: (&r).into() });
+    receipt(Written::of("repository", id), read)
+}
+
+/// A repository after a write (R2a).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct RepositoryNow {
+    repository: Repository,
 }
 
 /// W3 `project repo add`.
-async fn add_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn add_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<RepositoryNow>> {
     let id = project_id(&id)?;
     let r: RepositoryIn = body(&b)?;
     let src = source(r.source)?;
@@ -347,9 +413,10 @@ async fn add_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): P
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct RepositoryEditIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct RepositoryEditIn {
     source: SourceIn,
 }
 
@@ -358,7 +425,7 @@ fn open_line(b: &crate::store::Sqlite) -> impl Fn(&<crate::store::Sqlite as Back
 }
 
 /// W3 `project repo edit`.
-async fn edit_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn edit_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<RepositoryNow>> {
     let id = repository_id(&id)?;
     let r: RepositoryEditIn = body(&b)?;
     let src = source(r.source)?;
@@ -370,7 +437,7 @@ async fn edit_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): 
 }
 
 /// W3 `project repo remove`.
-async fn remove_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn remove_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<RepositoryNow>> {
     let id = repository_id(&id)?;
     blocking(move || {
         projects::remove_repository(e.parts.b, &called.caller, &id, open_line(e.parts.b))?;
@@ -379,23 +446,31 @@ async fn remove_repository(State(e): State<Arc<Entry>>, called: Called, Path(id)
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct MachineIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct MachineIn {
     id: String,
     name: String,
 }
 
 /// The machine as it is now (R3: that one row, with its harness rows), after a write, or that
 /// it was written.
-fn machine_now(e: &Entry, called: &Called, id: &MachineId) -> Answer {
+/// A machine after a write (R3).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct MachineNow {
+    machine: Machine,
+}
+
+fn machine_now(e: &Entry, called: &Called, id: &MachineId) -> Answer<Receipt<MachineNow>> {
     let b = e.parts.b;
-    let read = b.read(|v| views::machine(b, v, &called.caller, id)).map_err(Refusal::from).map(|m| json!({"machine": wire::machine(&m)}));
-    receipt(json!({"machine": id.as_str()}), read)
+    let read = b.read(|v| views::machine(b, v, &called.caller, id)).map_err(Refusal::from).map(|m| MachineNow { machine: (&m).into() });
+    receipt(Written::of("machine", id.as_str()), read)
 }
 
 /// W7 `machine add`.
-async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer {
+async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer<Receipt<MachineNow>> {
     let m: MachineIn = body(&b)?;
     let id = machine_id(&m.id)?;
     blocking(move || {
@@ -406,7 +481,7 @@ async fn add_machine(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> A
 }
 
 /// W7 `machine remove`.
-async fn remove_machine(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn remove_machine(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<MachineNow>> {
     let id = machine_id(&id)?;
     blocking(move || {
         projects::remove_machine(e.parts.b, &called.caller, e.parts.me, &id)?;

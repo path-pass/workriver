@@ -53,13 +53,13 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
   // A teamlead's (W13) while its team allows it; the manager's (W6) on its own line, closed or stopped.
   const startAgain = (): Act[] => ((a.role === 'teamlead' && teamAllows(team)) || a.role === 'manager' ? ['startAgain'] : [])
   switch (s.row) {
-    case 1:
+    case 'close_unanswered':
       return { ...base, says: { key: 'row.closeUnanswered' }, tone: 'hold', acts: ['endIts'] }
-    case 2:
+    case 'close_harness_runs':
       return { ...base, says: { key: 'row.closeHarnessRuns' }, tone: 'hold', acts: ['endIts'] }
-    case 3:
+    case 'close_not_up':
       return { ...base, says: { key: 'row.closeNotUp' }, tone: 'hold', acts: ['endIts'] }
-    case 4:
+    case 'closing':
       return {
         ...base,
         says: { key: a.state === 'starting' ? 'row.closingWhenStarted' : 'row.closing' },
@@ -67,9 +67,9 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
         acts: [],
         closing: a.orders?.find(o => o.kind === 'close') ?? null,
       }
-    case 5:
+    case 'closed_running':
       return { ...base, says: { key: 'row.closedRunning', values: { count: s.running } }, tone: 'hold', acts: ['endThese'] }
-    case 6: {
+    case 'closed': {
       const note = a.role === 'worker' ? { key: 'note.staysClosed' } : null
       const acts = a.role === 'worker' ? [] : startAgain()
       if (s.by === null) return { ...base, says: null, tone: 'neutral', acts, note }
@@ -83,15 +83,15 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
               : { key: 'row.closedBy', values: { who: nameOf(s.by.agent) } }
       return { ...base, says, tone: 'neutral', acts, note }
     }
-    case 7:
+    case 'starting':
       return { ...base, says: { key: 'row.starting' }, tone: 'amber', acts: ['close'] }
-    case 8:
+    case 'unanswered':
       return { ...base, says: { key: 'row.unanswered' }, tone: 'hold', acts: ['close'] }
-    case 9:
+    case 'harness_runs':
       return { ...base, says: { key: 'row.harnessRuns' }, tone: 'hold', acts: ['close'] }
-    case 10:
+    case 'lost':
       return { ...base, says: { key: 'row.lost', values: { since: a.state_since_ms } }, tone: 'hold', acts: ['close'] }
-    case 11:
+    case 'stopped':
       return {
         ...base,
         says: a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
@@ -99,11 +99,11 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
         acts: [...(a.role === 'worker' ? [] : startAgain()), 'close'],
         note: a.role === 'worker' ? { key: 'note.leadCanResume' } : null,
       }
-    case 13:
+    case 'blocked':
       return { ...base, says: { key: 'row.blocked' }, tone: 'you', acts: stoppable(a, ['stop', 'close']) }
-    case 14:
+    case 'working':
       return { ...base, says: a.turn !== null ? { key: 'row.workingTurn', values: { turn: a.turn } } : { key: 'row.working' }, tone: 'amber', acts: stoppable(a, ['stop', 'close']) }
-    case 15:
+    case 'idle':
       return { ...base, says: { key: 'row.idle', values: { since: a.state_since_ms } }, tone: 'neutral', acts: ['close'] }
   }
 }

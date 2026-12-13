@@ -111,24 +111,19 @@ impl fmt::Display for Fail {
 /// A process as a close's or a sweep's outcome names it (runtime.md 5), as the sidecar's
 /// outcome does: its pid, its start, how it was found (a marker read, as `name=value`; empty
 /// for one tied without one) and, for one `unverifiable`, why (6.0, A1).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
 pub struct Process {
     pub pid: u32,
     pub start: String,
     pub marker: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub why: Option<String>,
 }
 
 impl Process {
-    fn json(&self) -> serde_json::Value {
-        let mut v = serde_json::json!({ "pid": self.pid, "start": self.start, "marker": self.marker });
-        if let Some(why) = &self.why {
-            v["why"] = why.as_str().into();
-        }
-        v
-    }
-
-    /// The process [`Process::json`] wrote, or one written before `why` was kept; none for
+    /// The process as its serialized form wrote it, or one written before `why` was kept; none for
     /// anything else.
     fn of_json(v: &serde_json::Value) -> Option<Process> {
         let o = v.as_object()?;
@@ -146,7 +141,8 @@ impl Process {
 /// What a close found, in runtime.md 5's three kinds (data.md 6.2, `close_outcome`), and what
 /// it needed and could not read (6.0, A4: `incomplete`), by name; empty for one that looked
 /// everywhere.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
 pub struct CloseOutcome {
     /// The processes it ended.
     pub ended: Vec<Process>,
@@ -163,15 +159,9 @@ impl CloseOutcome {
         self.ended.is_empty() && self.alive.is_empty() && self.unverifiable.is_empty() && self.incomplete.is_empty()
     }
 
-    /// As `agent.close_outcome` keeps it.
+    /// As `agent.close_outcome` keeps it: through a JSON value, so its keys are in order.
     pub fn json(&self) -> String {
-        self.value().to_string()
-    }
-
-    /// As the API answers it: the three lists and `incomplete`.
-    pub fn value(&self) -> serde_json::Value {
-        let list = |v: &[Process]| v.iter().map(Process::json).collect::<Vec<_>>();
-        serde_json::json!({ "ended": list(&self.ended), "alive": list(&self.alive), "unverifiable": list(&self.unverifiable), "incomplete": self.incomplete })
+        serde_json::to_value(self).expect("an outcome has only text and numbers").to_string()
     }
 
     /// The outcome [`CloseOutcome::json`] kept, or one kept before `incomplete` was (its
@@ -193,8 +183,9 @@ impl CloseOutcome {
 }
 
 /// How an entry of the list was found (sidecar.md 6.3): one field, two forms.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum Found {
     /// Our marker read from its environment, as `name=value`.
     Marker(String),
@@ -204,8 +195,9 @@ pub enum Found {
 }
 
 /// As what an entry is listed (sidecar.md 6.3): the page's grouping, never what a sweep does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum ListedAs {
     /// A process of the agent's present generation.
     Generation,
@@ -245,9 +237,10 @@ pub struct Listed {
 
 /// An entry as the page shows it and a sweep's order carries it, whole (inputs.md 2.4): one
 /// form for the request, the row and the answer. The agent is its id's text.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
-struct ListedForm {
+#[ts(rename = "Listed", export_to = "wire.ts")]
+pub struct ListedForm {
     pid: u32,
     start: u64,
     boot: String,
@@ -263,10 +256,15 @@ struct ListedForm {
 }
 
 impl Listed {
-    pub fn value(&self) -> serde_json::Value {
+    /// The entry's form, as the page shows it.
+    pub fn form(&self) -> ListedForm {
         let e = &self.entry;
-        let form = ListedForm { pid: e.pid, start: e.start, boot: e.boot.clone(), found: e.found.clone(), agent: e.agent.as_str().to_string(), sidecar: e.sidecar, fence: e.fence, command: e.command.clone(), listed: self.listed };
-        serde_json::to_value(form).expect("an entry's form has only text, numbers and flags")
+        ListedForm { pid: e.pid, start: e.start, boot: e.boot.clone(), found: e.found.clone(), agent: e.agent.as_str().to_string(), sidecar: e.sidecar, fence: e.fence, command: e.command.clone(), listed: self.listed }
+    }
+
+    /// The entry's form as a JSON value, as a sweep's row keeps it.
+    pub fn value(&self) -> serde_json::Value {
+        serde_json::to_value(self.form()).expect("an entry's form has only text, numbers and flags")
     }
 
     /// The entry [`Listed::value`] wrote; why not, for anything else.

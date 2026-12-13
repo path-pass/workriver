@@ -10,14 +10,16 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use workriver_unit::Backend;
 
 use super::Entry;
-use super::answer::{Answer, Called, Refusal, blocking, receipt};
+use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
 use super::projects::{ModelIn, body};
-use super::wire::{self, id};
+use super::wire::merges::MergeRequest;
+use super::wire::work::{Intent, Line, Task, TaskCounts, Team, task_counts};
+use super::wire::{Items, id};
 use crate::ids::{IntentId, MachineId, ProjectId, TaskId};
 use crate::views;
 use crate::work::{self, IntentEdit, NewIntent};
@@ -45,55 +47,76 @@ fn intent_id(s: &str) -> Result<IntentId, Refusal> {
 
 /// `GET /api/intents/{id}`: the intent (R4); its team (R5), its lines (R6), its merge
 /// requests with their results (R9), each present only when the caller's row gives it.
-async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+/// An intent (R4) with its team (R5: null when there is none), its lines (R6), its merge
+/// requests (R9) and its tasks counted by state (R7), each present only when the caller's row
+/// gives it.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct IntentOne {
+    intent: Intent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    team: Option<Option<Team>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    lines: Option<Vec<Line>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    merge_requests: Option<Vec<MergeRequest>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    task_counts: Option<TaskCounts>,
+}
+
+async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<IntentOne> {
     let id = intent_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
         let (parts, team) = b.read(|v| {
             let parts = views::intent(b, v, &called.caller, &id)?;
             let team = match &parts.team {
-                Some(Some(t)) => Some(wire::team(t, &super::team::lead_of(b, v, t)?)),
-                Some(None) => Some(Value::Null),
+                Some(Some(t)) => Some(Some(Team::of(t, &super::team::lead_of(b, v, t)?))),
+                Some(None) => Some(None),
                 None => None,
             };
             Ok::<_, crate::access::Error>((parts, team))
         })?;
-        let mut out = json!({"intent": wire::intent(&parts.intent)});
-        if let Some(team) = team {
-            out["team"] = team;
-        }
-        if let Some(lines) = parts.lines {
-            out["lines"] = Value::Array(lines.iter().map(wire::line).collect());
-        }
-        if let Some(merges) = parts.merges {
-            out["merge_requests"] = Value::Array(merges.iter().map(wire::merge_request).collect());
-        }
-        if let Some(counts) = parts.task_counts {
-            out["task_counts"] = wire::task_counts(&counts);
-        }
-        Ok(axum::Json(out))
+        Ok(axum::Json(IntentOne {
+            intent: (&parts.intent).into(),
+            team,
+            lines: parts.lines.as_ref().map(|l| l.iter().map(Line::from).collect()),
+            merge_requests: parts.merges.as_ref().map(|m| m.iter().map(MergeRequest::from).collect()),
+            task_counts: parts.task_counts.as_deref().map(task_counts),
+        }))
     })
     .await
 }
 
 /// `GET /api/intents/{id}/tasks` (R7), whole, in its order.
-async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Items<Task>> {
     let id = intent_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
         let all = b.read(|v| work::tasks(b, v, e.parts.work.others, &called.caller, &id))?;
-        Ok(axum::Json(json!({"items": all.iter().map(wire::task).collect::<Vec<_>>()})))
+        Ok(axum::Json(Items::of(&all)))
     })
     .await
 }
 
 /// `GET /api/tasks/{id}` (R7; a blind worker's own task by R8, as `work` leaves it).
-async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+/// A task (R7), with a gate's answers when they are its part.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct TaskOne {
+    task: Task,
+}
+
+async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<TaskOne> {
     let id = id_task(&id)?;
     blocking(move || {
         let b = e.parts.b;
         let t = b.read(|v| views::task(b, v, e.parts.work.others, &called.caller, &id))?;
-        Ok(axum::Json(json!({"task": wire::task_parts(&t)})))
+        Ok(axum::Json(TaskOne { task: (&t).into() }))
     })
     .await
 }
@@ -106,27 +129,44 @@ fn id_task(s: &str) -> Result<TaskId, Refusal> {
 
 /// The intent as the caller reads it now (R4), after a write; with `more`, what the write
 /// says besides; or, when the read fails, that it was written.
-fn intent_now(e: &Entry, called: &Called, id: &IntentId, more: Value) -> Answer {
+fn intent_now(e: &Entry, called: &Called, id: &IntentId, more: More) -> Answer<Receipt<IntentNow>> {
     let b = e.parts.b;
-    let read = b.read(|v| work::show_intent(b, v, &called.caller, id)).map_err(Refusal::from).map(|i| {
-        let mut out = json!({"intent": wire::intent(&i)});
-        merge(&mut out, &more);
-        out
-    });
-    let mut written = json!({"intent": id.as_str()});
-    merge(&mut written, &more);
+    let mut written = Written::of("intent", id.as_str());
+    if let Some(t) = more.start_try {
+        written = written.and("start_try", t);
+    }
+    if let Some(s) = &more.superseded {
+        written = written.and("superseded", s);
+    }
+    let read = b.read(|v| work::show_intent(b, v, &called.caller, id)).map_err(Refusal::from).map(|i| IntentNow { intent: (&i).into(), more });
     receipt(written, read)
 }
 
-fn merge(into: &mut Value, more: &Value) {
-    if let (Some(into), Some(more)) = (into.as_object_mut(), more.as_object()) {
-        into.extend(more.iter().map(|(k, v)| (k.clone(), v.clone())));
-    }
+/// What a write of an intent says besides the intent: W13's try, W15's old intent.
+#[derive(Serialize, TS, Default)]
+#[ts(export_to = "wire.ts", rename = "IntentMore")]
+pub(super) struct More {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    start_try: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    superseded: Option<String>,
 }
 
-#[derive(Deserialize)]
+/// An intent after a write (R4), with what the write says besides.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct IntentNow {
+    intent: Intent,
+    #[serde(flatten)]
+    more: More,
+}
+
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct IntentIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct IntentIn {
     title: String,
     goal: String,
     #[serde(default)]
@@ -145,7 +185,7 @@ impl IntentIn {
 }
 
 /// W8 `intent add`.
-async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<String>, b: Bytes) -> Answer {
+async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let project = id(&project, ProjectId::parse, "project id")?;
     let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     if note.is_some() {
@@ -153,14 +193,15 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<St
     }
     blocking(move || {
         let made = e.parts.work.add_intent(&called.caller, &project, &new)?;
-        intent_now(&e, &called, &made, json!({}))
+        intent_now(&e, &called, &made, More::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct EditIn {
+#[ts(export_to = "wire.ts", rename = "IntentEditIn", optional_fields)]
+pub(super) struct EditIn {
     title: Option<String>,
     goal: Option<String>,
     brief: Option<String>,
@@ -169,48 +210,50 @@ struct EditIn {
 }
 
 /// W9 `intent edit`.
-async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let x: EditIn = body(&b)?;
     let edit = IntentEdit { title: x.title, goal: x.goal, brief: x.brief, size: super::todos::size_edit(x.size)? };
     blocking(move || {
         e.parts.work.edit_intent(&called.caller, &id, &edit)?;
-        intent_now(&e, &called, &id, json!({}))
+        intent_now(&e, &called, &id, More::default())
     })
     .await
 }
 
 /// W10 `intent edit --lead-harness/--lead-model`.
-async fn lead(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn lead(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let m: ModelIn = body(&b)?;
     blocking(move || {
         e.parts.work.set_lead(&called.caller, &id, &m.into())?;
-        intent_now(&e, &called, &id, json!({}))
+        intent_now(&e, &called, &id, More::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct RankIn {
+#[ts(export_to = "wire.ts", rename = "IntentRankIn", optional_fields)]
+pub(super) struct RankIn {
     rank: i64,
 }
 
 /// W11 `intent rank`.
-async fn rank(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn rank(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let r: RankIn = body(&b)?;
     blocking(move || {
         e.parts.work.rank_intent(&called.caller, &id, r.rank)?;
-        intent_now(&e, &called, &id, json!({}))
+        intent_now(&e, &called, &id, More::default())
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct DelegateIn {
+#[ts(export_to = "wire.ts", optional_fields)]
+pub(super) struct DelegateIn {
     machine: String,
     #[serde(default)]
     lead: Option<ModelIn>,
@@ -219,31 +262,32 @@ struct DelegateIn {
 }
 
 /// W12 `intent delegate --machine`.
-async fn delegate(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn delegate(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let d: DelegateIn = body(&b)?;
     let machine = super::wire::id(&d.machine, MachineId::parse, "machine id")?;
     let lead = d.lead.map(Into::into);
     blocking(move || {
         e.parts.work.delegate(&called.caller, &id, &machine, lead.as_ref(), d.brief.as_deref())?;
-        intent_now(&e, &called, &id, json!({}))
+        intent_now(&e, &called, &id, More::default())
     })
     .await
 }
 
 /// W13 `intent start-again`.
-async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
+async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     blocking(move || {
         let tried = e.parts.work.start_team_again(&called.caller, &id)?;
-        intent_now(&e, &called, &id, json!({"start_try": tried}))
+        intent_now(&e, &called, &id, More { start_try: Some(tried), superseded: None })
     })
     .await
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, TS)]
 #[serde(deny_unknown_fields)]
-struct NoteIn {
+#[ts(export_to = "wire.ts", rename = "IntentNoteIn", optional_fields)]
+pub(super) struct NoteIn {
     #[serde(default)]
     note: Option<String>,
 }
@@ -254,29 +298,29 @@ fn note(b: &Bytes) -> Result<NoteIn, Refusal> {
 }
 
 /// W14 `intent abandon`.
-async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn abandon(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let n = note(&b)?;
     blocking(move || {
         e.parts.work.abandon(&called.caller, &id, n.note.as_deref())?;
-        intent_now(&e, &called, &id, json!({}))
+        intent_now(&e, &called, &id, More::default())
     })
     .await
 }
 
 /// W15 `intent supersede`: answers the new intent, with the old one's id.
-async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn supersede(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     blocking(move || {
         let made = e.parts.work.supersede(&called.caller, &id, &new, note.as_deref())?;
-        intent_now(&e, &called, &made, json!({"superseded": id.as_str()}))
+        intent_now(&e, &called, &made, More { start_try: None, superseded: Some(id.to_string()) })
     })
     .await
 }
 
 /// W16 `intent split`: answers the new intent.
-async fn split(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn split(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let (new, note) = body::<IntentIn>(&b)?.into_parts()?;
     if note.is_some() {
@@ -284,18 +328,18 @@ async fn split(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
     }
     blocking(move || {
         let made = e.parts.work.split(&called.caller, &id, &new)?;
-        intent_now(&e, &called, &made, json!({}))
+        intent_now(&e, &called, &made, More::default())
     })
     .await
 }
 
 /// W17 `intent done`.
-async fn done(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer {
+async fn done(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let n = note(&b)?;
     blocking(move || {
         e.parts.work.done(&called.caller, &id, n.note.as_deref())?;
-        intent_now(&e, &called, &id, json!({}))
+        intent_now(&e, &called, &id, More::default())
     })
     .await
 }

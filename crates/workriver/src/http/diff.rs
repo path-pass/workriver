@@ -16,7 +16,8 @@ use serde_json::json;
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
 use super::projects::{Params, limit};
-use super::wire::{self, id};
+use super::wire::code::{Commit, FilePatch, LineDiff, PathChanged, WholeFile};
+use super::wire::{self, Page, id};
 use crate::ids::LineId;
 use crate::views::diff::{self, DiffAt};
 
@@ -48,7 +49,7 @@ fn commit_id(s: &str) -> Result<String, Refusal> {
 }
 
 /// `GET /api/lines/{id}/diff?commit=&after=&limit=` (R17).
-async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, Query(q): Params) -> Answer {
+async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, Query(q): Params) -> Answer<LineDiff> {
     let line = id(&line, LineId::parse, "line id")?;
     let commit = q.get("commit").map(|c| commit_id(c)).transpose()?;
     let place = place(&line, commit.as_deref());
@@ -57,27 +58,22 @@ async fn line(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Stri
     blocking(move || {
         let p = &e.parts;
         let d = diff::line(p.b, &called.caller, p.me, p.data, &line, commit.as_deref(), after.as_ref(), limit)?;
-        let files = wire::page(d.files.iter().map(wire::file_patch).collect(), d.next.as_ref().map(|a| wire::position("diff", &place, at(a))));
+        let files = Page { items: d.files.iter().map(FilePatch::from).collect(), next: d.next.as_ref().map(|a| wire::position("diff", &place, at(a))) };
         // Where this reading is, for a file read whole in it (`whole`): its two commits.
         let reading = wire::position("diff", &place, at(&DiffAt { from: d.from.clone(), to: d.to.clone(), given: 0 }));
-        let mut out = json!({"line": line.as_str(), "from": d.from, "to": d.to, "reading": reading, "files": files});
-        if let Some(l) = d.listed {
-            out["commits"] = json!(l.commits.iter().map(wire::named).collect::<Vec<_>>());
-            out["more_commits"] = json!(l.more_commits);
-            out["paths"] = json!(l.paths.into_iter().map(|(path, status)| json!({"path": path, "status": status})).collect::<Vec<_>>());
-            out["more_paths"] = json!(l.more_paths);
-        }
-        if let Some(c) = d.commit {
-            out["commit"] = json!(c);
-        }
-        Ok(axum::Json(out))
+        let listed = d.listed.map(|l| (l.commits.iter().map(Commit::from).collect(), l.more_commits, l.paths.into_iter().map(|(path, status)| PathChanged { path, status }).collect(), l.more_paths));
+        let (commits, more_commits, paths, more_paths) = match listed {
+            Some((c, mc, p, mp)) => (Some(c), Some(mc), Some(p), Some(mp)),
+            None => (None, None, None, None),
+        };
+        Ok(axum::Json(LineDiff { line, from: d.from, to: d.to, reading, files, commits, more_commits, paths, more_paths, commit: d.commit }))
     })
     .await
 }
 
 /// `GET /api/lines/{id}/whole?commit=&reading=&path=` (R17): the one changed file `path` of the
 /// reading `reading` names (the first page's), with every line as context.
-async fn whole(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, Query(q): Params) -> Answer {
+async fn whole(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<String>, Query(q): Params) -> Answer<WholeFile> {
     let line = id(&line, LineId::parse, "line id")?;
     let commit = q.get("commit").map(|c| commit_id(c)).transpose()?;
     let place = place(&line, commit.as_deref());
@@ -86,11 +82,7 @@ async fn whole(State(e): State<Arc<Entry>>, called: Called, Path(line): Path<Str
     blocking(move || {
         let p = &e.parts;
         let f = diff::whole(p.b, &called.caller, p.me, p.data, &line, commit.as_deref(), &reading, &path)?;
-        let mut out = json!({"line": line.as_str(), "from": reading.from, "to": reading.to, "file": wire::file_patch(&f)});
-        if let Some(c) = commit {
-            out["commit"] = json!(c);
-        }
-        Ok(axum::Json(out))
+        Ok(axum::Json(WholeFile { line, from: reading.from, to: reading.to, file: (&f).into(), commit }))
     })
     .await
 }

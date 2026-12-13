@@ -16,15 +16,109 @@ fn committed() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/web/src/next/api/wire.ts")
 }
 
-/// Every type of the wire, each with what it names (ts-rs follows those into the same file).
+/// Every type of the wire, each with what it names (ts-rs follows those into the same file):
+/// what each route answers, what each route takes, and the states the page reads by name.
 fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
-    use crate::{agents, delivery, inputs, merges, projects, views, work};
+    use super::super::{agents as a, answer, changes, chat, inputs as i, intents, needs, projects as p, session, team, todos};
+    use super::{Items, Page, agents::*, chat::*, code::*, projects::*, work::*};
+    use crate::{delivery, inputs, merges, projects, views, work};
+    // What the routes answer.
+    answer::RefusalBody::export_all(cfg)?;
+    Items::<Agent>::export_all(cfg)?;
+    Page::<FilePatch>::export_all(cfg)?;
+    a::AgentOne::export_all(cfg)?;
+    Output::export_all(cfg)?;
+    WaitingItem::export_all(cfg)?;
+    Processes::export_all(cfg)?;
+    MachineProcesses::export_all(cfg)?;
+    Load::export_all(cfg)?;
+    changes::Opened::export_all(cfg)?;
+    changes::Notice::export_all(cfg)?;
+    chat::Conversation::export_all(cfg)?;
+    chat::MessageOne::export_all(cfg)?;
+    chat::Marked::export_all(cfg)?;
+    MessagePage::export_all(cfg)?;
+    MessageItems::export_all(cfg)?;
+    Resolution::export_all(cfg)?;
+    LineDiff::export_all(cfg)?;
+    WholeFile::export_all(cfg)?;
+    i::SweepNow::export_all(cfg)?;
+    i::InputOne::export_all(cfg)?;
+    i::GateAnswered::export_all(cfg)?;
+    i::ApprovalOne::export_all(cfg)?;
+    i::RequestWhole::export_all(cfg)?;
+    i::ApprovalAnswered::export_all(cfg)?;
+    intents::IntentOne::export_all(cfg)?;
+    intents::TaskOne::export_all(cfg)?;
+    intents::IntentNow::export_all(cfg)?;
+    Intent::export_all(cfg)?;
+    Task::export_all(cfg)?;
+    needs::Needs::export_all(cfg)?;
+    p::ProjectList::export_all(cfg)?;
+    p::ProjectOne::export_all(cfg)?;
+    p::Sidebar::export_all(cfg)?;
+    p::ProjectMerge::export_all(cfg)?;
+    p::Machines::export_all(cfg)?;
+    p::ProjectNow::export_all(cfg)?;
+    p::RepositoryNow::export_all(cfg)?;
+    p::MachineNow::export_all(cfg)?;
+    Repository::export_all(cfg)?;
+    session::Session::export_all(cfg)?;
+    session::Proof::export_all(cfg)?;
+    session::Code::export_all(cfg)?;
+    session::Token::export_all(cfg)?;
+    session::SignedOut::export_all(cfg)?;
+    team::TeamNow::export_all(cfg)?;
+    team::LineNow::export_all(cfg)?;
+    team::TaskNow::export_all(cfg)?;
+    team::FindingNow::export_all(cfg)?;
+    team::MergeNow::export_all(cfg)?;
+    team::AgentNow::export_all(cfg)?;
+    todos::Todos::export_all(cfg)?;
+    todos::TodoNow::export_all(cfg)?;
+    // What the routes take.
+    chat::MarkIn::export_all(cfg)?;
+    chat::PostIn::export_all(cfg)?;
+    i::SweepIn::export_all(cfg)?;
+    i::GateIn::export_all(cfg)?;
+    i::AnswerIn::export_all(cfg)?;
+    intents::IntentIn::export_all(cfg)?;
+    intents::EditIn::export_all(cfg)?;
+    intents::RankIn::export_all(cfg)?;
+    intents::DelegateIn::export_all(cfg)?;
+    intents::NoteIn::export_all(cfg)?;
+    p::ProjectIn::export_all(cfg)?;
+    p::ProjectEditIn::export_all(cfg)?;
+    p::RepositoryIn::export_all(cfg)?;
+    p::RepositoryEditIn::export_all(cfg)?;
+    p::MachineIn::export_all(cfg)?;
+    session::Exchange::export_all(cfg)?;
+    team::HandoffIn::export_all(cfg)?;
+    team::LineIn::export_all(cfg)?;
+    team::LineEditIn::export_all(cfg)?;
+    team::TaskIn::export_all(cfg)?;
+    team::TaskEditIn::export_all(cfg)?;
+    team::AssignIn::export_all(cfg)?;
+    team::WorkerIn::export_all(cfg)?;
+    team::FindingIn::export_all(cfg)?;
+    team::DeliverIn::export_all(cfg)?;
+    team::EvidenceIn::export_all(cfg)?;
+    team::NoteIn::export_all(cfg)?;
+    team::DecideIn::export_all(cfg)?;
+    team::RequestIn::export_all(cfg)?;
+    team::DoneIn::export_all(cfg)?;
+    team::StopIn::export_all(cfg)?;
+    team::CloseIn::export_all(cfg)?;
+    todos::TodoIn::export_all(cfg)?;
+    todos::EditIn::export_all(cfg)?;
+    todos::RankIn::export_all(cfg)?;
+    // The states, each read by name.
     projects::ProjectState::export_all(cfg)?;
     projects::RepositoryState::export_all(cfg)?;
     projects::MachineState::export_all(cfg)?;
     projects::Size::export_all(cfg)?;
     projects::TodoState::export_all(cfg)?;
-    agents::AgentState::export_all(cfg)?;
+    crate::agents::AgentState::export_all(cfg)?;
     merges::RequestState::export_all(cfg)?;
     merges::Way::export_all(cfg)?;
     work::IntentState::export_all(cfg)?;
@@ -41,6 +135,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     delivery::State::export_all(cfg)?;
     views::said::Word::export_all(cfg)?;
     views::said::TakeBack::export_all(cfg)?;
+    views::agent::Situation::export_all(cfg)?;
     inputs::Settled::export_all(cfg)?;
     Ok(())
 }

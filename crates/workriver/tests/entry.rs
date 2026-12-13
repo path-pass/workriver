@@ -4364,12 +4364,12 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
     // SAFETY: processes of this test's own daemon, by their pids just listed.
     assert_eq!(unsafe { libc::kill(harness, libc::SIGSTOP) }, 0);
     assert_eq!(unsafe { libc::kill(sidecar, libc::SIGKILL) }, 0);
-    while row() != json!(10) {
+    while row() != json!("lost") {
         assert!(Instant::now() < until, "never lost: row {}", row());
         std::thread::sleep(Duration::from_millis(100));
     }
     drain(&mut stream, Duration::from_millis(1000));
-    assert_eq!(row(), json!(10), "the looks stay unsure while its folder cannot be read");
+    assert_eq!(row(), json!("lost"), "the looks stay unsure while its folder cannot be read");
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     loop {
         if drain(&mut stream, Duration::from_millis(100)).iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("agents"))) {
@@ -4377,7 +4377,7 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
         }
         assert!(Instant::now() < until, "no notice of the look; row {}", row());
     }
-    assert_eq!(row(), json!(9), "the notice is the look's");
+    assert_eq!(row(), json!("harness_runs"), "the notice is the look's");
 }
 
 // --- A4: what waits for an agent (R24 widened) ---
@@ -4460,24 +4460,24 @@ fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
     let read = |token: &str| agent_as(&s, &fx.worker_id, token).unwrap();
     for (who, token) in [("the user", user.as_str()), ("the teamlead of its intent", fx.teamlead.as_str())] {
         let a = read(token);
-        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": 15}), json!(2)), "{who}: {a}");
+        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": "idle"}), json!(2)), "{who}: {a}");
     }
     let a = read(&fx.manager);
-    assert_eq!((a["situation"].clone(), a.get("leftovers")), (json!({"row": 15}), None), "the manager: R12 alone: {a}");
+    assert_eq!((a["situation"].clone(), a.get("leftovers")), (json!({"row": "idle"}), None), "the manager: R12 alone: {a}");
     // Closed, its own close's outcome listing them: row 5 for R19, row 6 for anyone else.
     set("UPDATE agent SET state = 'closed', closed_generation = generation WHERE id = ?1");
     for (who, token) in [("the user", user.as_str()), ("the teamlead of its intent", fx.teamlead.as_str())] {
         let a = read(token);
-        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": 5, "running": 2}), json!(0)), "{who}: {a}");
+        assert_eq!((a["situation"].clone(), a["leftovers"].clone()), (json!({"row": "closed_running", "running": 2}), json!(0)), "{who}: {a}");
     }
     let a = read(&fx.manager);
-    assert_eq!(a["situation"], json!({"row": 6, "by": {"kind": "workriver"}}), "the manager: {a}");
+    assert_eq!(a["situation"], json!({"row": "closed", "by": {"kind": "workriver"}}), "the manager: {a}");
     assert!(!a.to_string().contains("4243"), "{a}");
     // The list says the same, by the same rows.
     let (p, i) = (fx.w.project.as_str(), fx.team.intent.as_str());
     let listed = |token: &str| ok(get(s.port, &format!("/api/agents?project={p}&intent={i}&state=closed"), token))["items"].as_array().unwrap().iter().find(|a| a["id"] == json!(w)).cloned().expect("listed");
-    assert_eq!(listed(&user)["situation"], json!({"row": 5, "running": 2}));
-    assert_eq!(listed(&fx.manager)["situation"], json!({"row": 6, "by": {"kind": "workriver"}}));
+    assert_eq!(listed(&user)["situation"], json!({"row": "closed_running", "running": 2}));
+    assert_eq!(listed(&fx.manager)["situation"], json!({"row": "closed", "by": {"kind": "workriver"}}));
 }
 
 // --- A4: an agent's and a machine's processes, output files and sweeps not final ---

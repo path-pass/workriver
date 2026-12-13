@@ -58,7 +58,7 @@ vi.mock('./output/Output', async () => {
 const a1: Agent = {
   id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 2, turn: 7,
   state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 15 },
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
 }
 
 let root: Root, host: HTMLDivElement
@@ -168,7 +168,7 @@ describe("the agents view's reads", () => {
 
 describe("the agents view's closed ones", () => {
   it("are the conversation's one read of its names, of this intent and closed; unfolding reads nothing", async () => {
-    const closed = { ...a1, id: 'c1', name: 'worker-9', state: 'closed' as const, closed_generation: 1, situation: { row: 6 as const, by: { kind: 'workriver' as const } } }
+    const closed = { ...a1, id: 'c1', name: 'worker-9', state: 'closed' as const, closed_generation: 1, situation: { row: 'closed' as const, by: { kind: 'workriver' as const } } }
     named = [a1, closed, { ...closed, id: 'c2', name: 'worker-8', intent: 'other' }]
     svc.live = [a1]
     svc.reads = { agents: 0, tasks: 0, closed: 0 }

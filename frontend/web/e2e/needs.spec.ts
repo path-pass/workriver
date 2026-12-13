@@ -148,8 +148,8 @@ test("a request that comes while the page is open sounds and notifies once; it w
   let lead: { id: string; intent: string } | undefined
   await expect
     .poll(async () => {
-      const agents = await d.api.get<{ items: { id: string; role: string; intent: string | null; situation: { row: number }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 15 && x.unusable_reason === null)
+      const agents = await d.api.get<{ items: { id: string; role: string; intent: string | null; situation: { row: string }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null)
       lead = a && { id: a.id, intent: a.intent! }
       return lead !== undefined
     }, { timeout: 30_000 })
@@ -201,8 +201,8 @@ test("a command with no space in a long run, and where it runs, break inside the
   let lead: { intent: string } | undefined
   await expect
     .poll(async () => {
-      const agents = await d.api.get<{ items: { role: string; intent: string | null; situation: { row: number }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 15 && x.unusable_reason === null)
+      const agents = await d.api.get<{ items: { role: string; intent: string | null; situation: { row: string }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null)
       lead = a && { intent: a.intent! }
       return lead !== undefined
     }, { timeout: 30_000 })

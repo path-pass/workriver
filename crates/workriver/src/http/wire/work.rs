@@ -1,0 +1,246 @@
+//! An intent's work as the API answers it: the intent (R4), its team (R5), its lines (R6),
+//! its tasks with what they hold (R7), and a gate's answers (R24).
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use super::inputs::GateAnswer;
+use super::projects::Model;
+use crate::ids::{EvidenceId, FindingId, LineId, NoteId, TaskId};
+use crate::projects::Size;
+use crate::views::TaskParts;
+use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, TaskDetail, TaskState, TeamState};
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Intent {
+    pub id: String,
+    pub project: String,
+    pub no: i64,
+    pub title: String,
+    pub goal: String,
+    pub state: IntentState,
+    pub rank: i64,
+    pub size: Option<Size>,
+    pub machine: Option<String>,
+    pub brief: Option<String>,
+    pub lead: Model,
+    pub supersedes: Option<String>,
+    pub split_from: Option<String>,
+    pub close_note: Option<String>,
+}
+
+impl From<&work::Intent> for Intent {
+    fn from(i: &work::Intent) -> Intent {
+        Intent {
+            id: i.id.to_string(),
+            project: i.project.to_string(),
+            no: i.no,
+            title: i.title.clone(),
+            goal: i.goal.clone(),
+            state: i.state,
+            rank: i.rank,
+            size: i.size,
+            machine: i.machine.as_ref().map(ToString::to_string),
+            brief: i.brief.clone(),
+            lead: (&i.lead).into(),
+            supersedes: i.supersedes.as_ref().map(ToString::to_string),
+            split_from: i.split_from.as_ref().map(ToString::to_string),
+            close_note: i.close_note.clone(),
+        }
+    }
+}
+
+/// A team, with `lead`, its intent's teamlead: the role's row, read by its role.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Team {
+    pub id: String,
+    pub intent: String,
+    pub machine: String,
+    pub state: TeamState,
+    pub lead: String,
+    pub tried: i64,
+    pub fail_reason: Option<String>,
+    pub handoff: Option<String>,
+}
+
+impl Team {
+    pub fn of(t: &work::Team, lead: &crate::ids::AgentId) -> Team {
+        Team {
+            id: t.id.to_string(),
+            intent: t.intent.to_string(),
+            machine: t.machine.to_string(),
+            state: t.state,
+            lead: lead.to_string(),
+            tried: t.tried,
+            fail_reason: t.fail_reason.clone(),
+            handoff: t.handoff.as_ref().map(ToString::to_string),
+        }
+    }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Line {
+    pub id: LineId,
+    pub intent: String,
+    pub no: i64,
+    pub title: String,
+    pub repository: Option<String>,
+    pub branch: Option<String>,
+    pub base: Option<String>,
+    pub worktree: Option<String>,
+    pub state: LineState,
+    pub handoff: Option<String>,
+}
+
+impl From<&work::Line> for Line {
+    fn from(l: &work::Line) -> Line {
+        Line {
+            id: l.id.clone(),
+            intent: l.intent.to_string(),
+            no: l.no,
+            title: l.title.clone(),
+            repository: l.repository.as_ref().map(ToString::to_string),
+            branch: l.branch.clone(),
+            base: l.base.clone(),
+            worktree: l.worktree.clone(),
+            state: l.state,
+            handoff: l.handoff.as_ref().map(ToString::to_string),
+        }
+    }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Evidence {
+    pub id: EvidenceId,
+    pub task: TaskId,
+    pub by: String,
+    pub command: String,
+    pub result: String,
+}
+
+impl From<&work::Evidence> for Evidence {
+    fn from(e: &work::Evidence) -> Evidence {
+        Evidence { id: e.id.clone(), task: e.task.clone(), by: e.by.to_string(), command: e.command.clone(), result: e.result.clone() }
+    }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Finding {
+    pub id: FindingId,
+    pub task: TaskId,
+    pub no: i64,
+    pub level: Level,
+    pub text: String,
+    pub state: FindingState,
+    pub decided_note: Option<String>,
+    pub fix_task: Option<TaskId>,
+}
+
+impl From<&work::Finding> for Finding {
+    fn from(f: &work::Finding) -> Finding {
+        Finding { id: f.id.clone(), task: f.task.clone(), no: f.no, level: f.level, text: f.text.clone(), state: f.state, decided_note: f.decided_note.clone(), fix_task: f.fix_task.clone() }
+    }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Note {
+    pub id: NoteId,
+    pub intent: String,
+    pub task: Option<TaskId>,
+    pub by: String,
+    pub text: String,
+}
+
+impl From<&work::Note> for Note {
+    fn from(n: &work::Note) -> Note {
+        Note { id: n.id.clone(), intent: n.intent.to_string(), task: n.task.clone(), by: n.by.to_string(), text: n.text.clone() }
+    }
+}
+
+/// A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Task {
+    pub id: TaskId,
+    pub intent: String,
+    pub no: i64,
+    pub line: Option<LineId>,
+    pub kind: Kind,
+    pub title: String,
+    pub text: String,
+    pub state: TaskState,
+    pub agent: Option<String>,
+    pub blind: bool,
+    pub thread_root: String,
+    pub reviews: Option<TaskId>,
+    pub reviewed_sha: Option<String>,
+    pub cause: Option<FindingId>,
+    pub asked: Option<Model>,
+    pub ran_model: Option<String>,
+    pub delivery: Option<String>,
+    pub result: Option<GateResult>,
+    pub after: Vec<TaskId>,
+    pub delivery_note: Option<String>,
+    pub evidence: Vec<Evidence>,
+    pub findings: Vec<Finding>,
+    pub notes: Vec<Note>,
+    pub predecessor_dropped: bool,
+    /// A gate's answers, each with its receipt, when they are its part (R24).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answers: Option<Vec<GateAnswer>>,
+}
+
+impl From<&TaskDetail> for Task {
+    fn from(d: &TaskDetail) -> Task {
+        let t = &d.task;
+        Task {
+            id: t.id.clone(),
+            intent: t.intent.to_string(),
+            no: t.no,
+            line: t.line.clone(),
+            kind: t.kind,
+            title: t.title.clone(),
+            text: t.text.clone(),
+            state: t.state,
+            agent: t.agent.as_ref().map(ToString::to_string),
+            blind: t.blind,
+            thread_root: t.thread_root.to_string(),
+            reviews: t.reviews.clone(),
+            reviewed_sha: t.reviewed_sha.clone(),
+            cause: t.cause.clone(),
+            asked: t.asked.as_ref().map(Model::from),
+            ran_model: t.ran_model.clone(),
+            delivery: t.delivery.as_ref().map(ToString::to_string),
+            result: t.result,
+            after: d.after.clone(),
+            delivery_note: d.delivery_note.clone(),
+            evidence: d.evidence.iter().map(Evidence::from).collect(),
+            findings: d.findings.iter().map(Finding::from).collect(),
+            notes: d.notes.iter().map(Note::from).collect(),
+            predecessor_dropped: d.predecessor_dropped,
+            answers: None,
+        }
+    }
+}
+
+impl From<&TaskParts> for Task {
+    fn from(t: &TaskParts) -> Task {
+        Task { answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()), ..Task::from(&t.detail) }
+    }
+}
+
+/// An intent's tasks counted by state (R7): each state it has.
+pub type TaskCounts = BTreeMap<TaskState, i64>;
+
+pub fn task_counts(counts: &[(TaskState, i64)]) -> TaskCounts {
+    counts.iter().copied().collect()
+}

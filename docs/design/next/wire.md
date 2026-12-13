@@ -66,7 +66,10 @@ and of `Option` ([docs.rs, the `TS` derive](https://docs.rs/ts-rs/12.0.1/ts_rs/t
    text is needed (a map's key, a refusal's list of words) and goes with the last `json!`.
    The store keeps its own spelling tables; the two are separate. `Role` is the chat crate's
    (`workriver-chat`), where the orphan rule keeps the derive: that crate takes ts-rs too,
-   or the wire holds a `Role` of its own with a `From`; W1b decides, with the ids.
+   or the wire holds a `Role` of its own with a `From`. W1b decided the second
+   (`B/http/wire/agents.rs`): the chat crate takes no serde at all, and an exhaustive `From`
+   fails to build when a role is added. The ids of other crates (`MachineId`, `ProjectId`,
+   a chat `MessageId`) are the same case: a wire struct holds their text.
 3. **Ids**: the `id!` macro (`B/ids.rs`) gives each id `Serialize` as its text and
    `#[ts(type = "string")]`; an id of another crate (`MachineId`, a chat `MessageId`) is a
    field `#[ts(as = "String")]`.
