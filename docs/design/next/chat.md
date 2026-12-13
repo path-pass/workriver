@@ -88,7 +88,7 @@ Two orders, each its own. **[one-way]**
 
 | Order | What it decides | Given by |
 |---|---|---|
-| Per agent | Which of its messages an agent's sidecar writes to the harness next | Two stored integers, compared in the sidecar and nowhere else: the smaller order number first, then the smaller written number ([delivery.md](delivery.md) R4). Nothing else: no channel head, no `created_at`, no `id` |
+| Per agent | Which of its messages an agent's sidecar writes to the harness next | Two stored integers, by which the sidecar alone decides: the smaller order number first, then the smaller written number ([delivery.md](delivery.md) R4; the data service sorts by the same two to show a waiting message's place, and decides nothing by them). Nothing else: no channel head, no `created_at`, no `id` |
 | Publication | Where a message stands in its channel | `pos` |
 
 ### 3.1 Publication
@@ -355,7 +355,7 @@ backend when it supplies `team_of` (`Chat::<Sqlite>::new(b, work::team_of::<Sqli
 | Work rules, merges | `post_to` or `post_quiet` with a record, inside their own transaction | Every notice (section 7); they store the returned id in their own row |
 | Work rules, for a list of tasks | `beginnings`, with the reader's scope | The texts of the messages their rows name |
 | Input handlers | `post_to` or `post_quiet` with a record, inside their own transaction | A gate answered, an approval settled |
-| `delivery`, recording an end | `post_to` or `post_quiet` with a record, in the unit that records it | An agent stopped or closed: the message a stop or a close that took effect leaves in the agent's place (for a close the machine service ended, in the unit that records its report); the notice to the sender of what ended `not_done` or `unknown` |
+| `delivery`, recording an end | `post_to` or `post_quiet` with a record, in the unit that records it | The notice to the sender of what ended `not_done` or `unknown`. (The message a close leaves in the agent's place is written by `agents`, in the unit that records the agent closed, also for a close the machine service ended; a stop that took effect leaves none as built: [permissions.md](permissions.md) X7) |
 | `delivery` | `Addressed`, through the `Deliver` it built; `form`; `Places::holds` for the recipient's scope | A message's delivery row, in its unit; the prompt's text when it is given |
 | `node` | `new` with `work`'s `team_of` and `delivery::deliverer`; `reader` for the modules not built yet | Assemble |
 | `access` | builds `Scope` (the caller's, or an agent's from its row) and the routing (`Routed`) | Section 5 |
@@ -410,7 +410,7 @@ only from a credential.
 | Delivery | `task deliver` | System message: the delivery note | The teamlead |
 | Findings | The review's delivery, one each | Record cards: system messages with no recipient | Nobody (the delivery's message prompts the teamlead once) |
 | A gate waiting / answered | The system | System message | Waiting: the user. Answered: the teamlead |
-| A reminder, a quota notice, a stop or a close | The system | System message | [runtime.md](runtime.md) section 6 |
+| A reminder, a quota notice, a close (a stop leaves no message as built, [permissions.md](permissions.md) X7) | The system | System message | [runtime.md](runtime.md) section 6 |
 
 ## 7. Every notice is a message with an @
 
@@ -438,15 +438,37 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A merge request | The intent channel | The manager |
 | A merge's result (merged, or failed and why) | The intent channel | The manager |
 | A gate waiting | The task's thread | The user |
-| An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel | The user |
-| An approval settled; a classifier's refusal | The same place | None |
-| An agent stopped, closed, recovered, waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user |
+| An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | The user |
+| An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
+| An agent stopped, closed, recovered, waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **Not written while that teamlead or manager is closed** (below) |
 | An expired sign-in (its harness cannot be used, reason `sign_in`) | No message: a fact on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6) | — |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |
 | Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
+
+**A system message is a fixed sentence and carries no text an agent wrote** (the user,
+2026-12-13, «a»). Its words are workriver's own, chosen by a code of its record (a
+delivery's reason code, a kind of failure); what a harness, a sidecar or a model wrote
+stays in the record's row, where the page reads it. **The message of an approval says only
+that one waits**: the command or the question asked is drawn by the page, on the card, from
+the approval's row, which the message names (`record_kind`, `record_id`). A reason code
+workriver does not know gets the sentence without a reason. **As built on this branch
+three messages still carry such text** (the reason a sidecar stated for a delivery that
+did not get through; a harness's own start error; an approval's summary): they are changed
+to this with the unit that builds the rule, and until then the rule is not held.
+
+**A role that is closed is not written the system's notices of that time** (the user,
+2026-12-12, «a», after asking what the rule adds). The row "an agent stopped, closed,
+recovered, waiting for quota" has a role as its recipient; while that manager or teamlead
+is closed (its close accounted for), the notice is not written: one check, where the
+system writes such a notice. Nothing is kept to send later. At its next start the role's
+brief lists each of its agents with its present state, so it learns what is so and not
+what happened one notice at a time. A message of the user or of an agent to a closed role
+still waits for it (decision 171). The test: a teamlead closed while thirty workers stop
+gets none of those notices, and its brief shows all thirty stopped. **As built on this
+branch the notices are written and wait**; the same unit changes it.
 
 **A handoff is a message.** A task's, a line's and a team's rows hold only the id of the
 message. The three commands write it themselves, in their own transaction, and store its

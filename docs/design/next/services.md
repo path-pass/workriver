@@ -212,6 +212,12 @@ code, the instance secret and its challenge, sessions that end with the process,
 `WORKRIVER_USER`, and everything of the client that found and ran the workriver
 executable or signed in by itself.
 
+**Built before the cutover** (the user, 2026-12-12, «a»). As built on this branch the
+password is not there and what "goes" still is: a standing token, a one-time code and its
+exchange, sessions that end at each start. The change that builds the password removes
+them, the development build signing in with the password like the product, so that there
+is never a second way in.
+
 ### 4.3 Lists and change notices (U8, U21)
 
 | | Is read |
@@ -630,6 +636,15 @@ is is open (the manager's or the user's).
 Segment N5 (the connection and the exchange) is replaced by steps 5 to 8. Of N6, offline
 is section 9; supersede and split stay as they are; changing the page machine and the
 upgrade between machines go.
+
+### 11.4 The cutover to main (the user, 2026-12-12)
+
+| The user | What it decides |
+|---|---|
+| «一起做完» | **Several machines are built before the cutover.** Steps 5 to 9 are done first; `next` replaces `main` once, with several machines working. Nothing is built for a time with one machine only (no refusal of a delegation to another machine) |
+| «a» | **Sign-in by password is built before the cutover** (section 4.2) |
+| «a» | **On the day the old system is wound down first.** Its agents, on every machine, deliver or stop, and what is open is written down; the old service is stopped; the new one is started; projects and open work are entered again by hand. The two systems never run side by side |
+| «b，旧文件手动放到其他backup的地方» | **The new system uses the same data directory as the old.** On the day the user first moves the old system's files to a backup place by hand. The manager's reading of it: the data service then starts on an empty directory, nothing is built to read or to step around old files ([data.md](data.md) 6.4), a directory that holds files not the store's own still refuses the start where the store checks ([data.md](data.md) 6.1, `attachments`), and the day's written steps name what to move |
 
 ## 12. What is still open
 

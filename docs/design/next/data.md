@@ -71,6 +71,16 @@ names it. **[one-way]**
   5); for an agent's output the order of its files and the `seq` in each (section 6.2).
   There is no tie-break by `created_at` or `id` anywhere. **[one-way]**
 
+  **Open, the user's to decide; the rule above stands until then.** As built the rule is
+  not held: 43 `ORDER BY` in the store's SQL name `created_at`, `updated_at` or `id`, and
+  where one of them ends in `LIMIT 1` the clock or the id picks the row. The rule was
+  written for several writers, and there is one now (section 4). Two readings:
+
+  | Reading | What it says | What follows |
+  |---|---|---|
+  | **Held** | As written: an order that matters is a stored integer, and neither an id nor a clock orders anything | Each of those reads gets a stored number or is shown not to matter; `gate_answer.no` and `sweep.no` stay |
+  | **Relaxed** | With one writer, the order of ids is the order of writing, and a read may order by `id` | The reads stand as built; `gate_answer.no` and `sweep.no` can go. The first bullet's limit then matters: across a restart of the data service while the clock steps back, an id made later can sort before an earlier one. `created_at` and `updated_at` are clocks under either reading |
+
 ## 4. Transactions
 
 These are the rules of the SQLite backend. A domain reaches them through its storage port and
@@ -490,7 +500,9 @@ loses its content (decision 178).
 ### 6.4 What does not exist
 
 Nothing reads, imports or converts the present system's data, and no column or table is kept
-for it.
+for it. The new system uses the same data directory as the old one, after the user moved
+the old system's files away by hand on the day of the cutover (the user, 2026-12-12;
+[services.md](services.md) 11.4): nothing is built for old files found there.
 
 An intent has no tags and no kind, and a line has no kind (decisions 130 and 131): the kind
 of work is the prefix of a line's branch. There is no backlog beside the to-dos.
