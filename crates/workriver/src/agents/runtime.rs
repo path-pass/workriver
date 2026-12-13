@@ -92,6 +92,7 @@ impl fmt::Debug for Launch {
 
 /// Why the sidecar child could not be started.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Fail {
     /// The harness is not installed on this machine.
     HarnessMissing,
@@ -113,6 +114,7 @@ impl fmt::Display for Fail {
 /// for one tied without one) and, for one `unverifiable`, why (6.0, A1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]
+#[cfg_attr(feature = "stand-in", derive(serde::Deserialize))]
 pub struct Process {
     pub pid: u32,
     pub start: String,
@@ -318,6 +320,7 @@ pub struct Seen {
 
 /// What a sweep did to one process (inputs.md 1.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProcessOutcome {
     Ended,
     Alive,
@@ -435,6 +438,7 @@ pub trait Runtime: Send + Sync {
 
 /// What [`Runtime::kill`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Killed {
     /// It holds no child of that generation that has not exited: nothing was sent.
     NoChild,
@@ -448,6 +452,7 @@ pub enum Killed {
 /// What a look that cannot say a start is dead saw (sidecar.md 2.6), for the page (page.md
 /// 5.3 rows 1, 2, 8 and 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Unknown {
     /// The instance lock is held (by its sidecar, or by nothing identified).
     Held,
@@ -462,6 +467,7 @@ pub enum Unknown {
 /// What this machine shows of a generation with no connection (runtime.md 12.2). `alive` is
 /// not asked: it is the binding the consumer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Observed {
     Dead,
     NotKnown(Unknown),

@@ -364,6 +364,12 @@ impl Handle {
         self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Swept(s) if &s.action == action))
     }
 
+    /// The process test runs the local runtime in its own process, without a consumer.
+    #[cfg(feature = "stand-in")]
+    pub fn next_report(&self) -> Event {
+        self.shared.next().expect("the test machine does not stop its queue")
+    }
+
     /// Every `Swept` of `action` that waits in the queue (a runtime's test).
     #[cfg(test)]
     pub fn swept(&self, action: &ActionId) -> Vec<crate::agents::runtime::Swept> {

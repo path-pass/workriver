@@ -1,0 +1,485 @@
+//! L1, machines.md 12.1. Run with --link control, --link D-A1 etc. or --link all.
+//! The controls run the same scenario and checks without a kill. Keep the controls
+//! and the cuts together when moving a row into the daily cases at its step.
+use super::*;
+use std::fs;
+use std::os::unix::net::UnixListener;
+use std::os::unix::process::ExitStatusExt;
+use workriver_sidecar::process::start;
+
+mod local;
+pub use local::{Remote, machine_end};
+
+struct Row {
+    point: &'static str,
+    step: u8,
+    data: Option<&'static str>,
+    machine: Option<&'static str>,
+}
+
+const ROWS: &[Row] = &[
+    Row { point: "A1", step: 3, data: Some("D-A1"), machine: Some("M-A1") },
+    Row { point: "A2", step: 3, data: Some("D-A2"), machine: Some("M-A2") },
+    Row { point: "A3", step: 7, data: Some("D-A3"), machine: Some("M-A3") },
+    Row { point: "A4", step: 6, data: Some("D-A4"), machine: Some("M-A4") },
+    Row { point: "A5", step: 6, data: Some("D-A5"), machine: Some("M-A5") },
+    Row { point: "T1", step: 7, data: Some("D-T1"), machine: Some("M-T1") },
+    Row { point: "T2", step: 7, data: Some("D-T2"), machine: Some("M-T2") },
+    Row { point: "P1", step: 6, data: Some("D-P1"), machine: Some("M-P1") },
+    Row { point: "P2", step: 6, data: Some("D-P2"), machine: Some("M-P2") },
+    Row { point: "C1", step: 6, data: Some("D-C1"), machine: Some("M-C1") },
+    Row { point: "C2", step: 6, data: Some("D-C2"), machine: Some("M-C2") },
+    Row { point: "C3", step: 7, data: Some("D-C3"), machine: Some("M-C3") },
+    Row { point: "C4", step: 7, data: Some("D-C4"), machine: Some("M-C4") },
+    Row { point: "C5", step: 7, data: Some("D-C5"), machine: Some("M-C5") },
+    Row { point: "A6", step: 8, data: None, machine: Some("M-A6") },
+    Row { point: "T3", step: 7, data: Some("D-T3"), machine: None },
+];
+
+pub fn cases(args: &[String]) -> i32 {
+    let mut results = Vec::new();
+    for row in ROWS {
+        let selected = |name: &str| args.iter().any(|a| a == name || a == "all");
+        let cuts: Vec<_> = [row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
+        if cuts.is_empty() && !selected(row.point) && !selected("control") {
+            continue;
+        }
+        let control = std::panic::catch_unwind(|| run(row.point, None)).is_ok();
+        // The local runtime has the return here, but no durable result to lose yet.
+        // Switch these gates to the committed result with M8 (step 7).
+        let durable = !matches!(row.point, "A3" | "T2");
+        println!(
+            "control {} ... {}",
+            row.point,
+            if !control {
+                "FAILED"
+            } else if durable {
+                "ok"
+            } else {
+                "return only, no M8 record"
+            }
+        );
+        results.push(control);
+        for name in cuts {
+            let step = if name.starts_with('M') { row.step.max(8) } else { row.step };
+            let ok = control && durable && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
+            println!(
+                "test {name} (step {step}) ... {}",
+                if !control || !durable {
+                    "NO CONTROL"
+                } else if ok {
+                    "ok"
+                } else {
+                    "FAILED"
+                }
+            );
+            results.push(ok);
+        }
+    }
+    assert!(!results.is_empty(), "choose control, a point, a cell or all");
+    i32::from(results.contains(&false))
+}
+
+struct End {
+    child: Child,
+    born: Option<u64>,
+}
+
+impl End {
+    fn start(root: &Path, role: &str, port: u16, point: &str) -> Self {
+        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point).spawn().unwrap();
+        let end = Self { born: start(child.id()), child };
+        assert!(end.born.is_some(), "the new child's start time");
+        end
+    }
+
+    fn check(&mut self) {
+        assert_eq!(self.child.try_wait().unwrap(), None, "an end exited");
+        assert_eq!(start(self.child.id()), self.born);
+    }
+
+    fn kill(&mut self) {
+        self.check();
+        self.child.kill().unwrap();
+        assert_eq!(self.child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            // No other waiter: even if the first read failed the unreaped
+            // child cannot have given its number to another process.
+            if self.born.is_none_or(|born| alive(self.child.id(), born)) {
+                drop(self.child.kill());
+            }
+            if self.child.wait().is_err() {
+                report("could not reap an end".into());
+            }
+        }
+    }
+}
+
+// The gate is one shot. A restart never has to pass its own gate again.
+fn hold(root: &Path, point: &str) {
+    if fs::rename(root.join(point), root.join("held")).is_ok() {
+        let mut s = std::os::unix::net::UnixStream::connect(root.join("gate")).unwrap();
+        s.set_read_timeout(Some(BOUND)).unwrap();
+        s.read_exact(&mut [0]).expect("the test releases the gate");
+    }
+}
+
+pub fn host(dir: &Path) {
+    let root = dir.parent().unwrap().parent().unwrap().parent().unwrap();
+    hold(root, "A6");
+    if root.join("C1").exists() {
+        fs::write(root.join("machine/pause-close"), "").unwrap();
+    }
+}
+
+pub fn data_end(args: &[String]) -> i32 {
+    let root = Path::new(&args[0]);
+    let data = root.join("data");
+    let port = args[1].parse().unwrap();
+    let point = args[2].as_str();
+    let up = open(&data, port, &Opts::default()).unwrap();
+    let remote = Remote::new(root, &up.spy);
+    assert!(up.spy.remote.set(remote).is_ok());
+    if data.join("names.json").exists() {
+        let _case = Case::from_up(up, &data, port);
+        fs::write(root.join("reopened"), "").unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+    let mut c = Case::build(up, data, port, None, false, true);
+    if point == "A5" {
+        let u = c.users.as_ref().unwrap();
+        workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
+        c.until("manager up", || c.state(&u.manager) == AgentState::Idle);
+    }
+    fs::write(root.join(point), "").unwrap();
+    let x = c.start_x_unwaited();
+    let dir = root.join("machine/agents").join(x.as_str());
+    if point == "A2" {
+        c.until("Before", || root.join("held").exists());
+        c.close(&x, 1);
+    } else if !matches!(point, "A1" | "A3" | "A4" | "A6" | "T1" | "T2" | "T3") {
+        c.until("worker up", || c.state(&x) == AgentState::Idle);
+        if point.starts_with('C') {
+            if matches!(point, "C3" | "C4" | "C5") {
+                if point == "C4" {
+                    fs::write(dir.join("shapes"), "far").unwrap();
+                    let msg = thing(&c.post(&x, "spawn"));
+                    c.until("the prompt begun", || c.dstate(&msg).0 == State::Begun);
+                    let mut shapes = Shapes::new(&dir.join("spawned-1"));
+
+                    shapes.read();
+                    assert!(shapes.alive("far"));
+                    std::mem::forget(shapes);
+                }
+                crash(&dir, 1);
+                c.until("worker stopped", || c.state(&x) == AgentState::Stopped);
+            }
+            c.close(&x, 1);
+        } else {
+            c.post(&x, if point == "A5" { "released" } else { "reply" });
+        }
+    }
+    fs::write(root.join("prepared"), "").unwrap();
+    loop {
+        std::thread::park();
+    }
+}
+
+fn prompts(dir: &Path, id: &str) -> usize {
+    fs::read_to_string(dir.join("harness.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("whole") && l.contains("\"t\":\"prompt\"") && l.contains(id))
+        .count()
+}
+
+fn entry(dir: &Path, kind: &str, state: &str) -> bool {
+    use workriver::store::rusqlite::{Connection, OpenFlags};
+    let f = Connection::open_with_flags(dir.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    f.query_row("SELECT EXISTS(SELECT 1 FROM entry WHERE kind=?1 AND state=?2)", [kind, state], |r| r.get(0)).unwrap()
+}
+
+struct ShapeGuard(PathBuf);
+impl Drop for ShapeGuard {
+    fn drop(&mut self) {
+        if let Ok(dirs) = fs::read_dir(self.0.join("agents")) {
+            for dir in dirs.flatten().filter(|d| node::procs::instance(&d.path())) {
+                drop(Shapes::new(&dir.path().join("spawned-1")));
+            }
+        }
+        let left = left_made();
+        if !left.is_empty() {
+            report(format!("left: {left:?}"));
+        }
+    }
+}
+
+fn run(point: &str, cut: Option<&str>) {
+    let mut owner = Owner::new();
+    let root = owner.data.parent().unwrap().to_owned();
+    let data = owner.data.clone();
+    owner.data = root.join("machine");
+    let machine_dir = &owner.data;
+    let port = free_port();
+    #[cfg(target_os = "macos")]
+    assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
+    let gate = UnixListener::bind(root.join("gate")).unwrap();
+
+    let _shapes = (point == "C4").then(|| ShapeGuard(machine_dir.clone()));
+    let mut m = End::start(&root, "--link-machine", port, point);
+    until("machine listening", || {
+        m.check();
+        root.join("ready").exists().then_some(())
+    });
+    let mut d = End::start(&root, "--link-data", port, point);
+    let limit = if point.starts_with('T') { Duration::from_secs(123) } else { BOUND };
+
+    until("worker named", || {
+        d.check();
+        m.check();
+        root.join("prepared").exists().then_some(())
+    });
+    let names = Names::read(&data);
+    let manager = || {
+        let id: String = ro(&data).query_row("SELECT id FROM agent WHERE role='manager'", [], |r| r.get(0)).unwrap();
+        AgentId::parse(&id).unwrap()
+    };
+    let manager = manager();
+    let manager_before = ro_agent(&data, &manager).unwrap();
+    let lead_before = ro_agent(&data, &names.lead).unwrap().0;
+    let manager_dir = machine_dir.join("agents").join(manager.as_str());
+    let manager_pid = sidecar_of(&manager_dir);
+    if point == "A5" {
+        assert!(manager_pid.is_some());
+    } else {
+        assert_eq!(manager_before.1, "closed");
+        assert!(manager_pid.is_none());
+    }
+    let x = names.x.unwrap();
+    let dir = machine_dir.join("agents").join(x.as_str());
+    let close = point.starts_with('C') || point == "A2";
+    let message = matches!(point, "A5" | "P1" | "P2");
+    let thing = (close || message).then(|| {
+        let id: String = ro(&data)
+            .query_row(
+                "SELECT thing_id FROM delivery WHERE agent_id=?1 AND kind=?2",
+                [x.as_str(), if close { "close" } else { "message" }],
+                |r| r.get(0),
+            )
+            .unwrap();
+        ThingId::parse(&id).unwrap()
+    });
+    let prompt = message.then(|| workriver::delivery::prompt_id(thing.as_ref().unwrap(), &Recipient::Agent(x.clone()).code()));
+    let mut held = None;
+    if point == "C1" {
+        until("close begun", || entry(&dir, "close", "begun").then_some(()));
+    } else if point == "A5" {
+        until("one actual input before output", || {
+            (prompts(&dir, prompt.as_ref().unwrap()) == 1 && ro_state(&data, thing.as_ref().unwrap()).as_deref() == Some("begun")).then_some(())
+        });
+    } else {
+        let mut fd = libc::pollfd { fd: gate.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one descriptor, borrowed from gate until poll returns.
+        assert_eq!(unsafe { libc::poll(&mut fd, 1, limit.as_millis() as i32) }, 1, "{point}: no gate");
+        held = Some(gate.accept().unwrap().0);
+        d.check();
+        m.check();
+    }
+    let old = [sidecar_of(&dir), harness_of(&dir)];
+    let old_lead = sidecar_of(&machine_dir.join("agents").join(names.lead.as_str())).unwrap();
+    let current = || ro_agent(&data, &x).unwrap();
+    let action = ActionId::launch(&x, 1);
+    let tokens =
+        || ro(&data).query_row("SELECT COUNT(*) FROM token WHERE agent_id=?1 AND generation=1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    let state = || ro_state(&data, thing.as_ref().unwrap()).unwrap();
+    let count = || prompts(&dir, prompt.as_ref().unwrap());
+    let session = || ro(&data).query_row("SELECT session FROM agent WHERE id=?1", [x.as_str()], |r| r.get::<_, Option<String>>(0)).unwrap();
+    let previous_session = session();
+    match point {
+        "A1" => {
+            assert_eq!(tokens(), 2);
+            assert!(old[0].is_none());
+        }
+        "A2" => {
+            assert_eq!(state(), "waiting");
+            assert!(old[0].is_none());
+        }
+        "A3" | "A4" | "A6" => assert_eq!(current(), (1, "starting".into())),
+        "A5" => {
+            until("the turn in progress", || (current().1 == "working").then_some(()));
+            assert!(previous_session.is_some());
+        }
+        "P1" => {
+            assert_eq!(state(), "waiting");
+            assert_eq!(count(), 0);
+        }
+        "P2" => {
+            assert_ne!(state(), "effect");
+            assert_eq!(count(), 1);
+        }
+        "C1" | "C2" => {
+            assert_ne!(state(), "effect");
+            if point == "C2" {
+                assert!(file_rows(&dir).iter().any(|r| r.kind == "closed"));
+            }
+        }
+        "C3" | "C4" | "C5" => {
+            let id = workriver::delivery::close_id(thing.as_ref().unwrap());
+            let record = machine(machine_dir).into_iter().find(|a| a.id == id);
+            assert_eq!(
+                record.map(|r| r.state),
+                match point {
+                    "C3" => None,
+                    "C4" => Some("possibly_issued".into()),
+                    _ => Some("done".into()),
+                }
+            );
+        }
+        "T1" | "T2" | "T3" => assert_eq!(current().1, "starting"),
+        _ => unreachable!(),
+    }
+    let deadline = || {
+        use workriver::store::rusqlite::{Connection, OpenFlags};
+        Connection::open_with_flags(machine_dir.join("agents/machine.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row("SELECT deadline FROM beside WHERE id=?1", [&action.0], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let at = (point == "A4").then(deadline);
+    println!("{point} reached");
+    let machine_kill = cut.is_some_and(|n| n.starts_with('M'));
+    if machine_kill {
+        m.kill();
+        d.check();
+        fs::remove_file(root.join("ready")).unwrap();
+        m = End::start(&root, "--link-machine", port, point);
+        until("machine listening again", || {
+            m.check();
+            root.join("ready").exists().then_some(())
+        });
+        d.check();
+    } else if cut.is_some() {
+        d.kill();
+        m.check();
+        d = End::start(&root, "--link-data", port, point);
+        until("data reopened", || {
+            d.check();
+            root.join("reopened").exists().then_some(())
+        });
+    }
+    if let Some(mut s) = held {
+        // A gate in the killed process has no reader.
+        if let Err(e) = s.write_all(&[1]) {
+            assert!(cut.is_some() && e.kind() == std::io::ErrorKind::BrokenPipe, "{e}");
+        }
+    }
+    if point == "C1" {
+        fs::write(dir.join("resume"), "").unwrap();
+    }
+    if machine_kill {
+        assert!(!alive(old_lead.0, old_lead.1), "machine accepted work with the old teamlead sidecar still alive");
+        if let Some((pid, born)) = manager_pid {
+            assert!(!alive(pid, born));
+        }
+        for (pid, born) in old.into_iter().flatten() {
+            until("old worker gone", || (!alive(pid, born)).then_some(()));
+        }
+    } else {
+        assert!(alive(old_lead.0, old_lead.1));
+    }
+    let g = if machine_kill && !close { 2 } else { 1 };
+    if close {
+        until("close accounted", || {
+            assert!(matches!(state().as_str(), "waiting" | "begun" | "effect"));
+            (current() == (1, "closed".into()) && state() == "effect").then_some(())
+        });
+        let outcome: String =
+            ro(&data).query_row("SELECT close_outcome FROM agent WHERE id=?1 AND closed_generation=1", [x.as_str()], |r| r.get(0)).unwrap();
+        if point == "A2" {
+            assert!(!dir.join("harness.log").exists() && harness_of(&dir).is_none());
+        }
+        if matches!(point, "C3" | "C4" | "C5") {
+            let id = workriver::delivery::close_id(thing.as_ref().unwrap());
+            let actions = machine(machine_dir);
+            let done = actions.iter().find(|a| a.id == id).expect("the original close id");
+            assert_eq!(done.state, "done");
+            assert_eq!(done.generation, 1);
+        }
+        if point == "C4" && machine_kill {
+            assert!(outcome.contains("interrupted"));
+        }
+    } else if point.starts_with('T') {
+        until("launch settled with exit evidence", || {
+            let (generation, state) = current();
+            assert_eq!(generation, g);
+            (state == if machine_kill { "idle" } else { "stopped" }).then_some(())
+        });
+        let signals = fs::read_to_string(root.join("signals")).unwrap_or_default();
+        assert_eq!(signals.lines().count(), usize::from(!(machine_kill && point == "T1")));
+        if let Some((pid, born)) = old[0] {
+            assert!(!alive(pid, born));
+        }
+    } else {
+        until("worker bound and up", || {
+            let (generation, state) = current();
+            assert!(!matches!(state.as_str(), "closed" | "stopped"), "{state}");
+            (generation == g && matches!(state.as_str(), "idle" | "working")).then_some(())
+        });
+        if !machine_kill {
+            if point == "A1" {
+                assert_eq!(tokens(), 2, "X25 reissued the pair");
+            }
+            for (before, after) in old.into_iter().zip([sidecar_of(&dir), harness_of(&dir)]) {
+                if let Some(id) = before {
+                    assert_eq!(Some(id), after);
+                    assert!(alive(id.0, id.1));
+                }
+            }
+        }
+        if message {
+            if point == "A5" && !machine_kill {
+                assert_eq!(state(), "begun");
+                fs::write(dir.join("release"), "").unwrap();
+            }
+            let expected = if point == "A5" && machine_kill { "unknown" } else { "effect" };
+            until("the message settled", || {
+                let s = state();
+                assert!(s == expected || matches!(s.as_str(), "waiting" | "begun"), "{s}");
+                (s == expected).then_some(())
+            });
+            assert_eq!(count(), 1);
+        }
+        assert_eq!(machine(machine_dir).iter().filter(|a| a.id == ActionId::launch(&x, g).0 && a.marked).count(), 1);
+    }
+    if !machine_kill {
+        assert!(machine(machine_dir).iter().any(|a| a.id == action.0));
+    }
+    if !machine_kill && let Some(at) = at {
+        assert_eq!(deadline(), at);
+    }
+    if point == "A5" {
+        assert_eq!(session(), previous_session);
+        let (pid, born) = manager_pid.unwrap();
+        if !machine_kill {
+            assert!(alive(pid, born));
+        }
+        until("manager resumed once", || {
+            (ro_agent(&data, &manager) == Some((manager_before.0 + u32::from(machine_kill), "idle".into()))).then_some(())
+        });
+    } else {
+        assert_eq!(ro_agent(&data, &manager), Some(manager_before));
+        assert!(sidecar_of(&manager_dir).is_none());
+    }
+    until("teamlead reconnected", || {
+        (ro_agent(&data, &names.lead) == Some((lead_before + u32::from(machine_kill), "idle".into()))).then_some(())
+    });
+    d.check();
+    m.check();
+}

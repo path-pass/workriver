@@ -11,6 +11,7 @@
 //! also when the case fails; ports are chosen by the system and never 47820.
 
 mod node;
+mod link;
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd;
@@ -91,6 +92,9 @@ fn main() {
         }
         Some("--host") => host(&args[2..]),
         Some("--shape") => program::shape(&args[2..]),
+        Some("--link") => link::cases(&args[2..]),
+        Some("--link-data") => link::data_end(&args[2..]),
+        Some("--link-machine") => link::machine_end(&args[2..]),
         Some("--daemon") => daemon(&args[2..]),
         Some("--named") => named(&args[2..]),
         Some("--linger") => linger(Path::new(&args[2])),
@@ -114,6 +118,7 @@ fn host(args: &[String]) -> i32 {
     }
     let data = dir.parent().and_then(Path::parent).expect("the data directory").to_path_buf();
     let generation = serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("launch.json")).unwrap_or_default()).ok().and_then(|v| v["generation"].as_u64()).unwrap_or(0);
+    if args.iter().any(|a| a == "--link-host") { link::host(&dir); }
     // SAFETY: one thread runs in this process yet.
     unsafe {
         // The script `spawn` (sidecar.md 14.1.2): its shapes in `shapes`, what it started in
@@ -124,7 +129,7 @@ fn host(args: &[String]) -> i32 {
             std::env::set_var("FAKE_OTHER_AGENT", other.trim());
         }
         // Its loop holds while `freeze-<generation>` exists (the case's `freeze`).
-        std::env::set_var(workriver_sidecar::host::FAIL, "files");
+        std::env::set_var(workriver_sidecar::host::FAIL, if data.join("pause-close").exists() { "pause:close" } else { "files" });
         std::env::set_var("FAKE_END", data.join("end"));
         std::env::set_var("FAKE_LOG", dir.join("harness.log"));
         std::env::set_var("FAKE_RELEASE", dir.join("release"));
@@ -1012,6 +1017,7 @@ fn free_port() -> u16 {
 /// one for everything, and records or waits around the calls only.
 #[derive(Default)]
 struct Spy {
+    remote: std::sync::OnceLock<link::Remote>,
     /// Each spawn: the agent's name, its id, the generation, and how many passes had ended.
     spawns: Mutex<Vec<(String, AgentId, u32, u64)>>,
     /// Each observation and what it answered.
@@ -1136,7 +1142,7 @@ impl Runtime for Spied {
         if let Some(f) = guard(&self.spy.at_spawn).as_ref() {
             f();
         }
-        let r = self.inner.spawn(launch);
+        let r = match self.spy.remote.get() { Some(m) => m.spawn(launch), None => self.inner.spawn(launch) };
         guard(&self.spy.spawned).push((launch.agent.clone(), launch.generation, r.as_ref().map(|_| ()).map_err(|e| format!("{e:?}"))));
         r
     }
@@ -1146,10 +1152,11 @@ impl Runtime for Spied {
         if self.spy.kills_not_now.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
             return Killed::NotNow("the test's runtime cannot show the child's identity now".into());
         }
-        self.inner.kill(agent, generation)
+        match self.spy.remote.get() { Some(m) => m.kill(agent, generation), None => self.inner.kill(agent, generation) }
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); }
         self.inner.publish(to, frame)
     }
 
@@ -1165,7 +1172,7 @@ impl Runtime for Spied {
     }
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
-        let o = self.inner.observe(agent, generation);
+        let o = match self.spy.remote.get() { Some(m) => m.observe(agent, generation), None => self.inner.observe(agent, generation) };
         guard(&self.spy.observed).push((agent.clone(), generation, o));
         o
     }
@@ -1175,6 +1182,7 @@ impl Runtime for Spied {
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
+        if let Some(m) = self.spy.remote.get() { return m.deadline(agent, generation); }
         let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
         guard(&self.spy.deadlines).push((agent.clone(), generation, r.clone(), Instant::now()));
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
@@ -1200,7 +1208,7 @@ impl Runtime for Spied {
         }
         guard(&self.spy.asked).push((action.clone(), target.clone()));
         guard(&self.spy.asked_at).push((action.0.clone(), Instant::now()));
-        self.inner.sweep(action, target)
+        match self.spy.remote.get() { Some(m) => m.sweep(action, target), None => self.inner.sweep(action, target) }
     }
 }
 
@@ -1218,6 +1226,7 @@ impl Attach for Spied {
                 spy.in_slow_frame.store(false, Ordering::SeqCst);
             }
             let r = authenticate(conn, frame);
+            if let (Some(m), Ok(e)) = (spy.remote.get(), &r) { m.notice(e); }
             if let Ok(Event::Connected { agent, .. }) = &r {
                 guard(&spy.hellos).push((agent.clone(), conn));
             }
