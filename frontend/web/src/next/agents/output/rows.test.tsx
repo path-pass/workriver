@@ -190,6 +190,18 @@ describe('the harness text drawn as text', () => {
     expect(JSON.parse(o.querySelector('[data-plain]')!.textContent!)).toEqual(['a', 'native', 'frame'])
   })
 
+  it('a body of another shape is drawn as the JSON it came as before any kind reads it, a kind with a drawing too: a damaged notice keeps its words (wire.md 3)', () => {
+    for (const kind of ['notice', 'message', 'reasoning', 'tool', 'delta', 'turn', 'request'] as const) {
+      act(() => root.render(<></>))
+      draw([{ ...row(kind, {}), body: 'damaged record' } as unknown as OutputItem])
+      const b = host.querySelector(`[data-kind="${kind}"]`)
+      expect(b, kind).not.toBeNull()
+      expect(b!.textContent).toContain(kind)
+      act(() => b!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+      expect(JSON.parse(b!.querySelector('[data-plain]')!.textContent!)).toBe('damaged record')
+    }
+  })
+
   it(`a long line is folded by characters as well as lines; a text over ${LARGE} characters is shown folded as plain text, with its size and show all`, () => {
     draw([row('tool', codex.command('call_1', 'completed', { output: 'y'.repeat(100_000), exit: 0 }))])
     expect(host.querySelectorAll('[data-plain]')[1]!.textContent!.length).toBe(FOLD_CHARS)

@@ -142,6 +142,19 @@ describe('a form or an answer of a shape the page cannot read is shown as the JS
     }
   })
 
+  it('a question with no option and no free text cannot be answered: its form is its JSON; one with free text alone is asked as text', async () => {
+    for (const form of [{ questions: [{ id: 'q', text: 'Pick', other: false }] }, { questions: [{ id: 'q', text: 'Pick' }] }, { questions: [{ id: 'q', text: 'Pick', other: false, options: [] }] }]) {
+      const a = { ...approvalOf(cardOf('question')), options: undefined, form } as unknown as Approval
+      await draw(withApproval(cardOf('question'), a))
+      expect(card().querySelector('[data-form]')).toBeNull()
+      expect([...card().querySelectorAll('pre')].some(p => sameJson(p.textContent, form))).toBe(true)
+    }
+    const text = { questions: [{ id: 'q', text: 'Why?', other: true }] }
+    const a = { ...approvalOf(cardOf('question')), options: undefined, form: text } as unknown as Approval
+    await draw(withApproval(cardOf('question'), a))
+    expect(card().querySelector('[data-question="q"] input[type="text"]')).not.toBeNull()
+  })
+
   it("an answer given of another shape is said as its JSON; one naming an option no longer offered, as its id", async () => {
     const q = approvalOf(cardOf('question'))
     const odd = { ...q, state: 'settled', settled_how: 'answered', answers: [{ ...(q.answers[0] ?? {}), id: 'x1', option: undefined, answer: { shade: 'Blue' }, said: null, delivery: { state: 'effect' } }] } as unknown as Approval

@@ -147,9 +147,15 @@ end at a start only through the development entry (`access::end_sessions`, calle
   difference the page stops, keeps what is on screen and shows one fixed line with a
   reload control; it never loads the document again by itself (an automatic reload
   discards unsent text and can loop). **The manager's decision of 2026-12-13**, which the
-  user let go on as it is for now («14条 先这么推进»). Stopped, it hands that answer and
-  every later one to no one (a request's promise never settles), sends nothing more and
-  opens no stream; the line is "workriver was updated: reload this page". A sign-in
+  user let go on as it is for now («14条 先这么推进»). Stopped, it hands on no answer whose
+  headers come after the stop, whatever build they name (its request's promise never
+  settles); after the stop no new request is sent (no sign-in either: a code that comes
+  later stays in the address, for the reload to exchange) and no stream is opened or
+  reopened; an answer whose headers named this page's build before the stop is still
+  delivered to its caller, its body read to its end (**the manager's decision** of
+  2026-12-13, not the user's, from the re-check of W1c: that answer is this build's data,
+  and the stop is against another build's). The line is "workriver was updated: reload
+  this page". A sign-in
   answered by another build keeps the session it gave (the code is spent; the next
   document uses it) and stops. Under `vite serve` the page's id is `dev` and is not
   compared (that page is no build). **C3 merges after W1c.** As

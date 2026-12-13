@@ -42,7 +42,10 @@ export interface Question {
 
 const optional = (v: unknown, type: 'string' | 'boolean') => v === undefined || typeof v === type
 
-/** A question as the page draws it, or null for a value of another shape. */
+/**
+ * A question as the page draws it, or null for a value of another shape, or for one with no
+ * way to be answered (no option and no free text): that form is shown as its JSON.
+ */
 function questionOf(v: unknown): Question | null {
   const q = fieldsOf(v)
   if (typeof q.id !== 'string' || typeof q.text !== 'string' || !optional(q.header, 'string') || !optional(q.other, 'boolean') || !optional(q.multi, 'boolean')) return null
@@ -56,6 +59,7 @@ function questionOf(v: unknown): Question | null {
       options.push(f.description === undefined ? { label: f.label } : { label: f.label, description: f.description as string })
     }
   }
+  if (q.other !== true && (options === undefined || options.length === 0)) return null
   return { id: q.id, text: q.text, other: q.other === true, ...(q.header !== undefined && { header: q.header as string }), ...(options && { options }), ...(q.multi !== undefined && { multi: q.multi as boolean }) }
 }
 
@@ -102,10 +106,16 @@ export type OutputKind =
  */
 export type DeltaOf = 'message' | 'reasoning' | 'input' | 'output'
 
-/** An output row with its body (sidecar.md 4.3): the body as it came, and its fields for the readers of known kinds. */
-export type OutputRead = Extract<OutputItem, { body: unknown }> & { fields: Record<string, unknown> }
+/** An output row with its body (sidecar.md 4.3). */
+export type OutputRow = Extract<OutputItem, { body: unknown }>
 
-/** `x` with its body's fields beside it; the body itself stays as it came, whatever it is. */
-export function outputRead(x: Extract<OutputItem, { body: unknown }>): OutputRead {
-  return { ...x, fields: fieldsOf(x.body) }
+/** An output row whose body is an object, as every kind's is: the body as it came, and its fields for the readers of known kinds. */
+export type OutputRead = OutputRow & { fields: Record<string, unknown> }
+
+/**
+ * `x` with its body's fields beside it, or null for a body of another shape (no object): that
+ * row is drawn as it came, its kind and its body's JSON, before any kind takes a field of it.
+ */
+export function outputRead(x: OutputRow): OutputRead | null {
+  return x.body !== null && typeof x.body === 'object' && !Array.isArray(x.body) ? { ...x, fields: x.body as Record<string, unknown> } : null
 }

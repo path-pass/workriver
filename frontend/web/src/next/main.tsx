@@ -94,7 +94,7 @@ function after(x: Exchange, code: string) {
   signIn({ why: 'unreachable', retry })
 }
 
-/** A code that came to this document after it loaded (a new `open` link in this tab). */
+/** A code that came to this document after it loaded (a new `open` link in this tab); a stopped page takes none and posts nothing (session.ts). */
 async function fresh() {
   const code = takeCode(d)
   if (!code || posted.has(code)) return

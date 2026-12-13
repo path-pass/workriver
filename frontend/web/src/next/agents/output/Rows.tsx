@@ -6,7 +6,7 @@ import { hasText } from '@/i18n/next'
 import { cn } from '@/lib/utils'
 import * as calls from '../../api/calls'
 import type { OutputItem } from '../../api/wire'
-import type { OutputRead } from '../../api/harness'
+import type { OutputRead, OutputRow } from '../../api/harness'
 import { useRefusalWords } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { useMinute } from '../../lib/clock'
@@ -47,12 +47,14 @@ export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
         return <Unreadable />
       case 'row':
         return <One row={b.row} onMessage={onMessage} />
+      case 'came':
+        return <AsCame row={b.row} />
     }
   })()
   // "The harness's own frame" on a row: none for a block of deltas alone (decision 99).
-  const raw = b.kind === 'text' || b.kind === 'thinking' || b.kind === 'tool' ? b.raw : b.kind === 'row' ? b.row.seq : null
+  const raw = b.kind === 'text' || b.kind === 'thinking' || b.kind === 'tool' ? b.raw : b.kind === 'row' || b.kind === 'came' ? b.row.seq : null
   return (
-    <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' ? b.row.kind : undefined} data-seq={b.from}>
+    <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' || b.kind === 'came' ? b.row.kind : undefined} data-seq={b.from}>
       {body}
       {/* Keyed by its row: a block whose last row changed offers that row's frame afresh. */}
       {raw !== null && <Raw key={raw} agent={agent} seq={raw} />}
@@ -123,13 +125,18 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
         </Folded>
       )
     default:
-      // A kind the page has no drawing of (wire.md 3): its name, its body as the JSON it came as.
-      return (
-        <Folded label={shownText((row as Read).kind)}>
-          <Plain text={JSON.stringify((row as Read).body, null, 2) ?? String((row as Read).body)} />
-        </Folded>
-      )
+      // A kind the page has no drawing of (wire.md 3).
+      return <AsCame row={row as Read} />
   }
+}
+
+/** A row as it came (wire.md 3): its kind's name, its body as the JSON it is, whatever value. */
+function AsCame({ row }: { row: OutputRow }) {
+  return (
+    <Folded label={shownText(row.kind)}>
+      <Plain text={JSON.stringify(row.body, null, 2) ?? String(row.body)} />
+    </Folded>
+  )
 }
 
 /** A turn's divider: started, or ended with how, its usage and its diff when given. */

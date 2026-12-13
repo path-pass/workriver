@@ -43,11 +43,12 @@ export interface Deps {
 
 /**
  * Takes a sign-in fragment out of the address, before anything else is done with it, and gives
- * its code (none when it holds none). Any other fragment, such as a message's anchor, stays.
+ * its code (none when it holds none). Any other fragment, such as a message's anchor, stays. A
+ * stopped page (build.ts) takes none: the code stays in the address, for the reload to exchange.
  */
-export function takeCode(d: Deps): string | null {
+export function takeCode(d: Deps, b: Builds = { build: BUILD, stop: STOP }): string | null {
   const hash = d.location.hash
-  if (!isSignIn(hash)) return null
+  if (b.stop.stopped || !isSignIn(hash)) return null
   d.replace(d.location.pathname + d.location.search)
   return codeIn(hash)
 }
@@ -64,9 +65,11 @@ export interface Builds {
 /**
  * Posts a code for a session; its token is kept in this origin's storage. An answer of another
  * build stops the page (build.ts) and is acted on in one way only: a token it carries is kept,
- * for the code was spent and the document the user loads next signs in with it.
+ * for the code was spent and the document the user loads next signs in with it. A page already
+ * stopped posts nothing.
  */
 export async function exchange(d: Deps, code: string, b: Builds = { build: BUILD, stop: STOP }): Promise<Exchange> {
+  if (b.stop.stopped) return { stopped: true }
   let r: Response
   try {
     r = await d.fetch('/api/sign-in', {
@@ -103,7 +106,7 @@ export type Start = { kind: 'session'; token: string } | { kind: 'none' } | { ki
  * is added to `posted`, the codes this document has posted.
  */
 export async function startSession(d: Deps, posted?: Set<string>, b?: Builds): Promise<Start> {
-  const code = takeCode(d)
+  const code = takeCode(d, b)
   if (code) {
     posted?.add(code)
     const x = await exchange(d, code, b)
