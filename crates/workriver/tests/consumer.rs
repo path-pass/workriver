@@ -1930,3 +1930,77 @@ fn a_binding_again_forgets_what_the_looks_saw() {
     assert_eq!(t.looks.of(&x, 1), agents::looks::Look::default());
     t.no_failures();
 }
+
+// ---- the consumer's restart on the real thread and queue (runtime.md 12.7) -----------------
+
+/// A sidecar's frame whose unit panics, every time, on the daemon's real thread and queue:
+/// each panic hangs every connection up and begins the consumer again after a pause. The
+/// other sidecars' events (their `hello`s, here ends of connections it does not know) and the
+/// frame again come in at once after each hang-up, and are handled; still the next hang-up
+/// comes only after a pause that doubles up to its bound. Once the consumer has run a
+/// pause's length with no panic, the pause starts again from the first.
+#[test]
+fn a_unit_that_panics_for_ever_hangs_the_others_up_at_most_once_per_pause_and_the_pause_grows() {
+    use std::time::{Duration, Instant};
+    use workriver::agents::{Conn, Daemon, Timings};
+    let t = T::new();
+    let (first, most) = (Duration::from_millis(50), Duration::from_millis(800));
+    let poison = Conn(u64::MAX);
+    *t.m.poison.lock().unwrap() = Some(poison);
+    let hung = || t.m.all_hung_up.lock().unwrap().clone();
+    let mut d = Daemon::start_with(t.ag(), Timings { begin_again: first, begin_most: most, ..Timings::default() });
+    let others = |d: &Daemon| (0..19).for_each(|n| d.put(Event::Disconnected { conn: Conn(1000 + n) }));
+    let feed = |d: &Daemon| {
+        others(d);
+        d.put(Event::Frame { conn: poison, frame: ToDaemon::Head { head: 0 } });
+    };
+    // The pauses: 50, 100, 200, 400, 800, 800 ms.
+    feed(&d);
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut seen = 0;
+    while hung().len() < 7 {
+        assert!(Instant::now() < until, "seven restarts within 30 s: {:?}", hung());
+        let n = hung().len();
+        if n > seen {
+            seen = n;
+            feed(&d);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let at = hung();
+    for (k, w) in at.windows(2).enumerate() {
+        let want = (first * 2u32.pow(k as u32)).min(most);
+        assert!(w[1] - w[0] >= want, "restart {} came {:?} after the one before, within its pause {want:?}: {at:?}", k + 1, w[1] - w[0]);
+    }
+    assert!(at[6] - at[5] < most * 2, "the pause stops at its bound: {:?}", at[6] - at[5]);
+    // No panic for longer than the pause since the consumer began again, while the others'
+    // events are handled: the next panic's pause is the first again.
+    *t.m.poison.lock().unwrap() = None;
+    let begun = d.begun();
+    while d.begun() == begun {
+        assert!(Instant::now() < until, "the consumer began again: {:?}", hung());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let calm = Instant::now() + most + Duration::from_millis(100);
+    while Instant::now() < calm {
+        others(&d);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    *t.m.poison.lock().unwrap() = Some(poison);
+    let before = d.begun();
+    d.put(Event::Frame { conn: poison, frame: ToDaemon::Head { head: 0 } });
+    let until = Instant::now() + Duration::from_secs(5);
+    while hung().len() < 8 {
+        assert!(Instant::now() < until, "the panic restarted the consumer");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let panicked = *hung().last().unwrap();
+    while d.begun() == before {
+        assert!(Instant::now() < until, "the consumer began again");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The pause and the consumer's begin: well within the bound it had reached.
+    let rested = panicked.elapsed();
+    assert!(rested < most, "after a calm longer than the pause, the next pause is the first: {rested:?}");
+    d.stop().unwrap();
+}

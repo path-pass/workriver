@@ -544,7 +544,7 @@ What a side does with something it does not know is 3.2.
 | The machine service's buffer of frames to one sidecar | 256 frames; the first `give` of a binding is always admitted | The connection is dropped (runtime.md 12.1 item 2) |
 | A connection's share of the machine service's queue | 64 notices | Its reader waits; the sidecar's sends slow down. Nothing is dropped |
 | The sidecar's reconnect | 250 ms doubling to 5 s | — |
-| The consumer's pause after a panic | 1 s doubling to 60 s | — |
+| The consumer's pause after a panic | 200 ms doubling to 30 s; back to 200 ms only once the consumer has run that long since it began again | — |
 
 In the terms of liveness's three answers (runtime.md 12.2): `alive` is a binding;
 every expiry above ends at most a binding; `dead` comes only from section 2.6.

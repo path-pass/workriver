@@ -53,6 +53,10 @@ pub struct Machine {
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
     pub running: Mutex<HashSet<String>>,
+    /// A connection whose hang-up panics: the unit of its frame panics, every time.
+    pub poison: Mutex<Option<Conn>>,
+    /// When every connection was hung up (a consumer's restart), in order.
+    pub all_hung_up: Mutex<Vec<Instant>>,
 }
 
 impl Runtime for Machine {
@@ -73,10 +77,15 @@ impl Runtime for Machine {
     }
 
     fn hang_up(&self, conn: Conn) {
+        if *self.poison.lock().unwrap() == Some(conn) {
+            panic!("the test's machine was told to panic as connection {conn:?} is hung up");
+        }
         self.out.lock().unwrap().push(Out::HangUp(conn));
     }
 
-    fn hang_up_all(&self) {}
+    fn hang_up_all(&self) {
+        self.all_hung_up.lock().unwrap().push(Instant::now());
+    }
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         let key = (agent.clone(), generation);
@@ -228,9 +237,12 @@ impl T {
         t
     }
 
-    pub fn ag(&self) -> Agents<'_, Sqlite> {
-        let n = &self.k.w.n;
-        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks }
+    /// `agents` over this world; all of it lives as long as the test, so a daemon's thread
+    /// can be given it.
+    pub fn ag(&self) -> Agents<'static, Sqlite> {
+        let k: &'static Keeper = self.k;
+        let n = &k.w.n;
+        Agents { b: n.b, here: &k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks }
     }
 
     pub fn x(&self) -> AgentId {

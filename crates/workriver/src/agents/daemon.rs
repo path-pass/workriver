@@ -23,7 +23,10 @@
 //! - **A consumer that panics**, as it begins or while it handles an event, is a daemon
 //!   restart without the process ending (runtime.md 12.7): the queue and the consumer's memory
 //!   are dropped whole, every sidecar connection is hung up, and a new consumer begins as at
-//!   the daemon's start, after a pause that grows while it keeps failing.
+//!   the daemon's start, after a pause that grows while it keeps failing. The pause is waited
+//!   out whatever comes into the queue meanwhile, and starts again from the first only once
+//!   the consumer has handled events for a pause's length since it began: the sidecars'
+//!   `hello`s, handled after each restart, do not make it short again.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -53,11 +56,13 @@ pub struct Timings {
     pub pass_again: Duration,
     /// The first pause before a consumer is begun again; it doubles while it keeps failing.
     pub begin_again: Duration,
+    /// The longest that pause grows to ([`MOST_PAUSE`]).
+    pub begin_most: Duration,
 }
 
 impl Default for Timings {
     fn default() -> Timings {
-        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200) }
+        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), begin_most: MOST_PAUSE }
     }
 }
 
@@ -547,6 +552,8 @@ where
 {
     let mut consumer: Option<Consumer> = None;
     let mut pause = t.begin_again;
+    // When the present consumer began.
+    let mut began = Instant::now();
     loop {
         if consumer.is_none() {
             if shared.lock().stop {
@@ -555,18 +562,19 @@ where
             match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents, Instant::now()))) {
                 Ok(Ok((c, h))) => {
                     consumer = Some(c);
+                    began = Instant::now();
                     shared.begun.fetch_add(1, Ordering::SeqCst);
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                     shared.after(h, &t, true);
                 }
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "the agents' consumer could not begin; it tries again");
-                    rest(shared, &mut pause);
+                    rest(shared, &mut pause, t.begin_most);
                     continue;
                 }
                 Err(_) => {
                     tracing::error!("the agents' consumer panicked as it began; its queue is dropped and it begins again");
-                    restart(shared, &agents, &mut pause);
+                    restart(shared, &agents, &mut pause, t.begin_most);
                     continue;
                 }
             }
@@ -579,13 +587,15 @@ where
                 if pass {
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                 }
-                pause = t.begin_again;
+                if began.elapsed() >= pause {
+                    pause = t.begin_again;
+                }
                 shared.after(h, &t, pass);
             }
             Err(_) => {
                 tracing::error!("the agents' consumer panicked; its queue and memory are dropped and it begins again");
                 consumer = None;
-                restart(shared, &agents, &mut pause);
+                restart(shared, &agents, &mut pause, t.begin_most);
             }
         }
     }
@@ -595,23 +605,30 @@ where
 /// it began or as it handled an event. The queue and its timers go whole and every
 /// connection is hung up, bound or not (each sidecar says `hello` again to the next
 /// consumer, which gives it every delivery not ended); then a pause.
-fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: &mut Duration)
+fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: &mut Duration, most: Duration)
 where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     shared.drop_all();
     agents.runtime.hang_up_all();
-    rest(shared, pause);
+    rest(shared, pause, most);
 }
 
-/// A pause before the consumer is begun again, longer each time while it keeps failing; it
-/// ends early when the daemon stops.
-fn rest(shared: &Shared, pause: &mut Duration) {
-    let s = shared.lock();
-    if !s.stop {
-        drop(shared.ready.wait_timeout(s, *pause).unwrap_or_else(PoisonError::into_inner));
+/// A pause before the consumer is begun again, longer each time while it keeps failing. It is
+/// waited out whatever is put in the queue meanwhile (each put wakes this thread); it ends
+/// early only when the daemon stops.
+fn rest(shared: &Shared, pause: &mut Duration, most: Duration) {
+    let until = Instant::now() + *pause;
+    let mut s = shared.lock();
+    while !s.stop {
+        let now = Instant::now();
+        if now >= until {
+            break;
+        }
+        s = shared.ready.wait_timeout(s, until - now).unwrap_or_else(PoisonError::into_inner).0;
     }
-    *pause = (*pause * 2).min(MOST_PAUSE);
+    drop(s);
+    *pause = (*pause * 2).min(most);
 }
 
 #[cfg(test)]
