@@ -18,7 +18,9 @@ pub struct Model {
     pub model: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum ProjectState {
     Open,
     Archived,
@@ -46,7 +48,9 @@ pub enum Source {
     Local { path: String, machine: MachineId },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum RepositoryState {
     Active,
     Removed,
@@ -62,7 +66,9 @@ pub struct Repository {
     pub state: RepositoryState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum MachineState {
     Active,
     Removed,
@@ -77,7 +83,8 @@ pub struct Machine {
 }
 
 /// The size of a to-do or an intent (decision 130): shown, and read by no rule.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
 pub enum Size {
     S,
     M,
@@ -107,7 +114,9 @@ impl Size {
 
 /// A to-do's state (decision 132): it leaves the list `started` or `archived`, and an archived
 /// one comes back `open` (decision 135). A started one is not written again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum TodoState {
     Open,
     Started,

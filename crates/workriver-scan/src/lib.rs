@@ -1,12 +1,10 @@
-//! What workriver reads from git: a unit's commits with each file's text before and after,
-//! the uncommitted work on a branch, and a repository's file tree. Plain `git` processes.
-mod files;
+//! What the code view reads from git: what changed between two commits, git's own patch of
+//! it, and the commits of a range. Plain `git` processes on this machine.
 mod history;
 mod runner;
 
-pub use files::*;
 pub use history::*;
-pub use runner::*;
+use runner::*;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

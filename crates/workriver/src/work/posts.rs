@@ -13,37 +13,58 @@ use crate::access::{AgentRef, Error};
 use crate::ids::{IntentId, LineId, MessageId, TaskId, TeamId, TodoId};
 use crate::projects::ProjectsStore;
 
-/// Which event of a task a message shows (page.md 8.1), as its record's kind: the card names
-/// the event, not only the task, so the page draws it without reading who sent it to whom.
-/// Each carries the task (R7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaskPost {
-    /// The task made: its thread's root.
-    Made,
+/// The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
+/// names it: one list, of every module's posts. A task's kinds name its event, not only the
+/// task, so the page draws the card without reading who sent it to whom; each carries the
+/// task (R7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum RecordKind {
+    /// A task made: its thread's root.
+    Task,
     Assigned,
     Delivered,
     /// A gate waits for the user.
     Gate,
     /// A gate answered, to the teamlead.
     GateAnswered,
+    Finding,
+    /// A line closed, with its handoff.
+    Line,
+    /// A team finished, with its handoff.
+    Team,
+    Intent,
+    /// A to-do started.
+    Todo,
+    MergeRequest,
+    MergeResult,
+    /// A system message about an agent.
+    Agent,
+    Approval,
+    /// Something the user sent that did not get through.
+    DeliveryFailed,
 }
 
-impl TaskPost {
-    pub const ALL: [TaskPost; 5] = [TaskPost::Made, TaskPost::Assigned, TaskPost::Delivered, TaskPost::Gate, TaskPost::GateAnswered];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            TaskPost::Made => "task",
-            TaskPost::Assigned => "assigned",
-            TaskPost::Delivered => "delivered",
-            TaskPost::Gate => "gate",
-            TaskPost::GateAnswered => "gate_answered",
-        }
+impl RecordKind {
+    /// Its name, as stored and as on the wire: serde's, the one spelling.
+    pub fn code(self) -> String {
+        serde_json::to_value(self).ok().and_then(|v| v.as_str().map(str::to_string)).expect("a unit variant is written as its name")
     }
 
-    /// The event a record's kind names, if it is a task's.
-    pub fn of(kind: &str) -> Option<TaskPost> {
-        TaskPost::ALL.into_iter().find(|p| p.code() == kind)
+    /// The kind a stored name is, if it is one.
+    pub fn of(code: &str) -> Option<RecordKind> {
+        serde_json::from_value(serde_json::Value::String(code.to_string())).ok()
+    }
+
+    /// The record of this kind with this id, as a message carries it.
+    pub fn record(self, id: impl ToString) -> RecordRef {
+        RecordRef { kind: self.code(), id: id.to_string() }
+    }
+
+    /// One of a task's events, whose card carries the task.
+    pub fn is_task(self) -> bool {
+        matches!(self, RecordKind::Task | RecordKind::Assigned | RecordKind::Delivered | RecordKind::Gate | RecordKind::GateAnswered)
     }
 }
 
@@ -58,7 +79,7 @@ struct Post<'p> {
     place: &'p Place,
     agent: Option<&'p AgentRef>,
     text: &'p str,
-    kind: &'static str,
+    kind: RecordKind,
     id: String,
 }
 
@@ -71,48 +92,48 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
             Channel::Project(_) => None,
         };
         let routed = chat::routing(&by.scope, p.place, Some(&to), &PlaceFacts { team }, p.agent)?;
-        let record = RecordRef { kind: p.kind.into(), id: p.id };
+        let record = p.kind.record(p.id);
         Ok(routed.post(self.chat, unit, &by.scope, p.place.clone(), p.text, Some(record), None)?)
     }
 
     /// A record card, to the user or to nobody: no delivery.
     fn card(&self, unit: &mut B::Unit<'_>, by: &Poster, to: Quiet, p: Post<'_>) -> Result<MessageId, Error> {
-        let record = RecordRef { kind: p.kind.into(), id: p.id };
+        let record = p.kind.record(p.id);
         Ok(self.chat.post_quiet(unit, &by.scope, p.place.clone(), p.text, to, Some(record), None)?)
     }
 }
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
     fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text: title, kind: TaskPost::Made.code(), id: task.to_string() })
+        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text: title, kind: RecordKind::Task, id: task.to_string() })
     }
 
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text: "Assigned to you.", kind: TaskPost::Assigned.code(), id: task.to_string() })
+        self.post(unit, by, Recipient::Agent(agent.id.clone()), Post { place: thread, agent: Some(agent), text: "Assigned to you.", kind: RecordKind::Assigned, id: task.to_string() })
     }
 
     fn delivered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, note: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text: note, kind: TaskPost::Delivered.code(), id: task.to_string() })
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text: note, kind: RecordKind::Delivered, id: task.to_string() })
     }
 
     fn finding(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, _: &TaskId, finding: &Finding) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: thread, agent: None, text: &finding.text, kind: "finding", id: finding.id.to_string() })
+        self.card(unit, by, Quiet::Nobody, Post { place: thread, agent: None, text: &finding.text, kind: RecordKind::Finding, id: finding.id.to_string() })
     }
 
     fn line_closed(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, line: &LineId, handoff: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Manager, Post { place: channel, agent: None, text: handoff, kind: "line", id: line.to_string() })
+        self.post(unit, by, Recipient::Manager, Post { place: channel, agent: None, text: handoff, kind: RecordKind::Line, id: line.to_string() })
     }
 
     fn team_finished(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, team: &TeamId, handoff: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Manager, Post { place: channel, agent: None, text: handoff, kind: "team", id: team.to_string() })
+        self.post(unit, by, Recipient::Manager, Post { place: channel, agent: None, text: handoff, kind: RecordKind::Team, id: team.to_string() })
     }
 
     fn gate_waits(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Human, Post { place: thread, agent: None, text: "A gate waits for you.", kind: TaskPost::Gate.code(), id: task.to_string() })
+        self.card(unit, by, Quiet::Human, Post { place: thread, agent: None, text: "A gate waits for you.", kind: RecordKind::Gate, id: task.to_string() })
     }
 
     fn gate_answered(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, text: &str) -> Result<MessageId, Error> {
-        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: TaskPost::GateAnswered.code(), id: task.to_string() })
+        self.post(unit, by, Recipient::Teamlead, Post { place: thread, agent: None, text, kind: RecordKind::GateAnswered, id: task.to_string() })
     }
 
     fn intent_ended(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, intent: &IntentId, superseded_by: Option<&IntentId>) -> Result<MessageId, Error> {
@@ -120,10 +141,10 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
             Some(n) => format!("The intent is superseded by intent {n}."),
             None => "The intent is abandoned.".to_string(),
         };
-        self.post(unit, by, Recipient::Teamlead, Post { place: channel, agent: None, text: &text, kind: "intent", id: intent.to_string() })
+        self.post(unit, by, Recipient::Teamlead, Post { place: channel, agent: None, text: &text, kind: RecordKind::Intent, id: intent.to_string() })
     }
 
     fn todo_started(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, todo: &TodoId, text: &str) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text, kind: "todo", id: todo.to_string() })
+        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text, kind: RecordKind::Todo, id: todo.to_string() })
     }
 }

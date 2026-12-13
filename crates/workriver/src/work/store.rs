@@ -14,7 +14,9 @@ use crate::ids::{AgentId, EvidenceId, FindingId, InputId, IntentId, LineId, Mach
 pub struct Own(pub(in crate::work) ());
 use crate::projects::{Model, Size};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum IntentState {
     Draft,
     Delegated,
@@ -76,7 +78,9 @@ pub struct Intent {
     pub close_note: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum TeamState {
     Starting,
     Working,
@@ -100,7 +104,9 @@ pub struct Team {
     pub handoff: Option<MessageId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum LineState {
     Open,
     Closed,
@@ -125,7 +131,9 @@ pub struct Line {
     pub handoff: Option<MessageId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "TaskKind", export_to = "wire.ts")]
 pub enum Kind {
     Implement,
     Review,
@@ -134,7 +142,9 @@ pub enum Kind {
 }
 
 /// A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum TaskState {
     Todo,
     Doing,
@@ -144,7 +154,9 @@ pub enum TaskState {
     Answered,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum GateResult {
     Pass,
     Fail,
@@ -168,7 +180,9 @@ impl Verdict {
 
 /// Why a gate answer is not accepted (inputs.md 1.2): what the gate's rows say in the unit
 /// that writes the answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "ReceiptCode", export_to = "wire.ts")]
 pub enum GateRefusal {
     NoTarget,
     IntentAbandoned,
@@ -224,14 +238,18 @@ pub struct Task {
     pub card: Option<MessageId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "FindingLevel", export_to = "wire.ts")]
 pub enum Level {
     P1,
     P2,
     P3,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum FindingState {
     Open,
     Accepted,

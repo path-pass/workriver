@@ -30,7 +30,9 @@ pub enum Offer {
 }
 
 /// How a request ended (X19, X16).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "SettledHow", export_to = "wire.ts")]
 pub enum Settled {
     Answered,
     Withdrawn,

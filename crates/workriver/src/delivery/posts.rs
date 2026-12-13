@@ -9,7 +9,7 @@
 //! written. Every record it reads is named by a row of ours: one that is not there, or does
 //! not fit, is a fault, and the statement that ends the delivery is not applied at all.
 
-use workriver_chat::{Author, Channel, Chat, ChatStore, Place, RecordRef, Recipient};
+use workriver_chat::{Author, Channel, Chat, ChatStore, Place, Recipient};
 use workriver_unit::{Fault, FaultKind};
 
 use super::row::{Kind, Sender, State, reason};
@@ -18,7 +18,7 @@ use crate::access::chat::{self, PlaceFacts};
 use crate::access::{self, Facts, Principal};
 use crate::ids::MessageId;
 use crate::projects::ProjectsStore;
-use crate::work::{WorkStore, team_of};
+use crate::work::{RecordKind, WorkStore, team_of};
 
 /// `delivery`'s notices written through chat, with the agents' rows for routing to an agent
 /// and where an agent is. `node` puts it together.
@@ -92,7 +92,7 @@ impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B>
         };
         // Every row routing reads is here: what it refuses is wrong.
         let routed = chat::routing(&scope, &place, Some(&to), &PlaceFacts { team }, agent.as_ref()).map_err(fault)?;
-        let record = RecordRef { kind: "delivery_failed".into(), id: d.thing.to_string() };
+        let record = RecordKind::DeliveryFailed.record(&d.thing);
         routed.post(self.chat, unit, &scope, place, &text(d), Some(record), None).map(drop).map_err(|e| fault(e.into()))
     }
 }
