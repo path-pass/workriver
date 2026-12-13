@@ -7,9 +7,11 @@ command is typed by hand. Everything it makes carries one tag, `wr-accept=<run>`
 recorded in a manifest as it is made; it destroys from the manifest, after checking the tag.
 
 A run has one mode, given to `create`: **the Codex half** (Codex on Bedrock Mantle, which needs
-no secret; run, section 3.1 of accept.md) or **the Claude half** (Claude Code on Anthropic's API
-through the key broker of section 2.2: built, not yet run). Section 4 is the Codex half's run,
-4.1 the Claude half's.
+no secret; run, section 3.1 of accept.md), **the Claude half** (Claude Code on Anthropic's API
+through the key broker of section 2.2: built, not yet run), or **signin** (what the Claude CLI
+does when its subscription sign-in expires and comes back, measured offline against a local
+fixture with made-up logins: no key, no secret, no model; section 9: built, not yet run).
+Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
 
 ## 1. What is made
 
@@ -445,7 +447,7 @@ region, account or name, under a KMS key of its own, or missing.
 - Anything without the tag `wr-accept=<run>`: other instances, groups, roles, buckets.
 - No secret but the Claude half's one (`workriver/accept/anthropic-key`): its value is read on
   the machine by root, never by `ec2.sh`, and no secret is made, changed or deleted. The Codex
-  half reads none.
+  half and the signin mode read none.
 - The default VPC, its subnets and routes; no other region; no key pair; no account setting;
   no Bedrock model access or quota setting (if the first prompt is refused for access, that is
   the user's decision, not the run's).
@@ -535,3 +537,154 @@ measured live and against the stand-ins. That budget is the built-in provider's
 `stream_max_retries`, which its configuration cannot set (accept.md section 3, Retries). The
 manager accepted it: a refused request costs nothing. Case `unauthorized` asserts the six.
 
+
+## 9. The signin mode: Claude's subscription sign-in, offline (built, not yet run)
+
+The user decided on 2026-12-13 that before the cutover "needs you" says when Claude's sign-in
+has expired (or its limit is used up), and that the agents stopped by it go on once the sign-in
+is back; both rest on a measurement. Nothing of a subscription login was measured for Claude
+(sidecar.md 5A measured an API key only). This mode measures it on a throwaway machine, against
+a local fixture, with made-up logins: **no key, no secret, no real account, no model**. Its
+method is the unit's research (an offline Linux machine; the two names mapped to 127.0.0.1; a
+throwaway CA given by `NODE_EXTRA_CA_CERTS`; a made-up `.credentials.json` under a temporary
+`CLAUDE_CONFIG_DIR`; positive controls first; then the refusals and the return). What the CLI
+answers is the measurement; nothing of it becomes product code or an expected list here.
+
+### 9.1 What is made, and the secret
+
+The same things as section 1 (bucket, role, profile, group, instance, the tag, the lifetime),
+in a run of its own with its own `W`. The role differs: `TheBundle` and `TheEvidence` alone
+(section 2.1's last two statements): **no secret is looked up, read or granted**, nothing of
+Bedrock. Nothing is paid but the instance's hours (2.3: a `t4g.small` for about an hour; the
+public address and the disk, cents). The user prepares nothing.
+
+### 9.2 The run
+
+```bash
+E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
+W=.local/accept/runs/<new folder>     # missing or empty
+
+bash $E $W bundle            # as for the other modes (no AWS call)
+bash $E $W create signin     # bucket, role (the bundle and the evidence alone), profile, group,
+                             # instance; no Secrets Manager call
+bash $E $W run setup         # free: setup.sh as for the others, then signin.sh setup: Claude Code
+                             # 2.1.346 beside setup.sh's 2.1.340, and openssl
+bash $E $W run measure       # free: the controls, then the cases; at most 50 minutes (the driver's deadline)
+bash $E $W open measure      # the report: accept-claude-signin/summary.md first
+bash $E $W destroy
+bash $E $W verify
+```
+
+`measure` needs `setup` passed, and runs once on a machine (its archive's name is the run's and
+the step's). Its one verdict is the controls' (`run: verdict controls PASS|FAIL|STOPPED`): the
+cases measure and have none. Besides it, `$W/steps/measure.out` holds one line a case in fixed
+words (`run: signin GROUP CASE alive=... next=...`) and the count of unexpected routes.
+
+### 9.3 What `measure` does (`signin.sh measure`, as root)
+
+- **The way out, closed.** The proxy and the broker are stopped. The rig's user `wrrig`, who
+  runs the fixture and the CLI, is held by section 2.4's rule (its loopback ports alone, no name
+  lookup); checked as that user before anything runs, each refusal beside a control: root's
+  listeners on 127.0.0.1 and ::1, an outside address (v4, v6), the metadata service (v4, v6), the
+  proxy's and the broker's ports all refused; `example.com`, `claude.ai`,
+  `console.anthropic.com`, `statsig.anthropic.com`, `downloads.claude.ai` and the npm registry
+  not looked up (root's own lookup of `example.com` succeeds); the two names resolve to
+  127.0.0.1 alone. A failed check stops the run, exit 5. Root keeps its own way (SSM carries the
+  command, S3 the evidence); the machine holds no secret and its role reads none. So "cut" is the
+  measured user's, not the machine's: a machine without a network could not be reached by SSM.
+- **The names.** Two lines added to `/etc/hosts` for the run (`platform.claude.com` and
+  `api.anthropic.com` at 127.0.0.1) and one nat rule (the rig's user's connections to
+  127.0.0.1:443 led to the fixture's port, 47943, in the rig's range); both restored on every
+  exit and checked restored. A hosts file that names them already refuses the run (exit 2).
+- **The CA.** Made on the machine for the run, it signs one certificate for both names, and its
+  key is deleted at once. The CLI gets it only through `NODE_EXTRA_CA_CERTS` (the documented
+  way, network-config); the system's trust is not touched.
+- **The fixture** (`signin_fixture.py`, Python's standard library, run by the driver in a
+  thread as `wrrig`): `POST /v1/oauth/token` at `platform.claude.com` (per refresh token: a new
+  pair, 200, or `invalid_grant`, 400); `POST /v1/messages` (any query) and
+  `POST /v1/messages/count_tokens` at `api.anthropic.com` (per access token: an "OK" message,
+  streamed when asked, or 401 `authentication_error`; or 429 `rate_limit_error` while a limit is
+  set). Anything else is refused 404 and counted as unexpected. Every request is logged: time,
+  host, method, path, route, status, which made-up token by label (never by value), how often
+  each turn's mark stands in a Messages body, and the refresh's grant type and token label.
+- **The driver** (`signin_cases.py`, as `wrrig`, its environment built from nothing). First its
+  probe: each name reached over TLS through the hosts file and the nat rule, its certificate
+  checked against the CA, the fixture's answer seen (failed: exit 5). Then four groups, each a
+  CLI version (2.1.340, the pinned one; 2.1.346, npm's latest on 2026-12-13) in an environment
+  (`product`: the product's; `quiet`: with the rig's three switches of tests/claude/home.rs).
+  Every case runs in a fresh `HOME`, `CLAUDE_CONFIG_DIR`, `TMPDIR`, XDG folders and project,
+  with the product's line (sidecar.md 5B.1: `-p --input-format stream-json --output-format
+  stream-json --verbose --include-partial-messages --replay-user-messages
+  --permission-prompt-tool stdio --permission-mode auto --append-system-prompt <guide>
+  --session-id <uuid>`, or `--resume <uuid>` alone), stdin kept open: `initialize`, then one
+  `user` line a turn (`priority: "later"`), each turn waited to its `result` (at most 180 s).
+- **The controls, first, in each group.** `control_valid`: a valid made-up login (expiry in
+  6 h) gets OK, with its token on Messages. `control_refresh`: an expired one (an hour ago) is
+  refreshed (its refresh token seen at the token endpoint), then OK with the new token, twice;
+  whether the file was rewritten is recorded. `control_no_login`: no credentials file, no OK. **A
+  group whose controls do not all pass is not believed: none of its cases runs**, and the run
+  says so (`... the fixture is NOT believed`). No group believed: the controls' verdict is
+  `STOPPED`, exit 3; some: `FAIL`, exit 1. (The task asked that a failed control stop the run;
+  it stops its group, so that a fault of one environment, an unexpected route the product's
+  environment asks for, say, does not cost the others' measurements. Said here as a choice.)
+- **The cases**, in each believed group:
+
+| Case | The login and the fixture | Recorded |
+|---|---|---|
+| `refresh_refused_before` | Expired an hour ago; the refresh refused (`invalid_grant`); its access token refused (401) if it is sent | The turn's error, before any Messages request or after |
+| `api401_then_refused` | Valid for 6 h, but Messages answers 401; the refresh refused | The order of the 401 and the refresh, the error |
+| `running_refused` | Valid; turn 1 OK; then the token refused (401) and the refresh refused; turn 2 | The error of a conversation's later turn; the process alive or not |
+| `return_in_place` | As `running_refused`; then, the process still running and its input open, a new login (`C`, valid) renamed over the file (0600); 10 s watched for a request nobody asked for; turn 3 once | `next`: `in place` when turn 3 is OK with `C` in the same process |
+| `return_no_replace` | As `return_in_place` with no new login (the control of the one above) | Turn 3 must fail: an OK here means the return above proves nothing |
+| `return_resume` | As `running_refused`; the new login renamed in; the process closed; a new one with `--resume <uuid>` alone; `initialize`; turn 3 | `next`: `after resume`; how often each earlier mark stands in what the resumed process sent |
+| `limit_429_plain` | Valid; every Messages request 429 `rate_limit_error` with `retry-after: 1`, no unified headers; then OK; turn 2 | The error, the requests (the CLI's retries), OK after |
+| `limit_429_unified` | The same 429 with `anthropic-ratelimit-unified-status: rejected`, `-reset` (now + 30 s), `-representative-claim: five_hour`, no `retry-after`; after the reset, OK; turn 2 | The error, `rate_limit_event` frames, OK after the reset |
+
+- **The report** (`accept-claude-signin/`, in the archive `accept-claude-signin-<run>-measure.tar.gz`):
+  per case (`cases/<version>-<env>/<case>/`) every stdout frame verbatim with its time and its
+  process (`stdout.jsonl`), what was written to stdin (`stdin.jsonl`), stderr (`stderr.txt`),
+  the fixture's log (`fixture.jsonl`, its times also on the case's clock), and `case.json` (the
+  turns: sent and ended times, the result's subtype, `is_error` and words, the assistant
+  frames' `error` and text, `rate_limit_event`s, the requests; the processes' PIDs and how each
+  ended; the credentials file's labels and expiry after each step; the events). Then
+  `summary.json` and `summary.md`, the short table: case → the error class and its exact words
+  → the process alive after the failure → the next message works in place / after resume /
+  not. Every file is scrubbed before it is written (the made-up tokens by value as
+  `<token-A>` and so on, the run's temporary paths, the host's names, the shapes and the runs
+  of twelve digits root's scan refuses): nothing else of a frame is changed. Root copies,
+  checks and scans the archive as for the rig (section 3) before it leaves.
+
+### 9.4 Proved before a machine, and GUESSED until one runs
+
+`signin_test.py` (from the test `accept_machine`) runs the driver and the fixture on 127.0.0.1
+against a fake CLI (`__fixtures__/fake_claude`, a script that signs in, refreshes and fails as it
+is written to: nothing it prints is a measurement): the probe; the controls passing; every case
+with its turns, refusals and next message; a fake that reads its login only at its start shown
+`not in place` and `after resume` (the table follows the CLI, it is not written in); a fake that
+never sends its token failing the controls (exit 3, no case run); a failed probe (exit 5); an
+unexpected route refused and counted; the report's files and table; the archive passing
+`scan.py` with no token or temporary path in it. `ec2_test.sh` walks `create signin`, `setup`,
+`measure`, `destroy` and `verify` against the stand-in AWS CLI, with the role's two statements and
+no Secrets Manager call. `signin.sh` itself (root, the hosts file, the nat rule, the cut's
+checks) is checked for syntax only: it needs the machine. The bundle's container proof (section
+7) does not run it: that would start the real CLI on the developer's machine.
+
+GUESSED until `measure` has run, each shown by the controls or the report:
+
+- The credentials file's shape (`claudeAiOauth` with `accessToken`, `refreshToken`, `expiresAt`
+  in ms, `scopes`, `subscriptionType`, `rateLimitTier`: read from the binary's strings, not a
+  documented contract) and the tokens' form (`sk-ant-oat01-…`, `sk-ant-ort01-…`, made up).
+- That the CLI (a compiled binary) reads `/etc/hosts` and honours `NODE_EXTRA_CA_CERTS`; that its
+  refresh goes to `platform.claude.com/v1/oauth/token` (the string in 2.1.346) and how it
+  encodes the request (JSON or a form: the fixture takes both).
+- The fixture's answers: the 401 and `invalid_grant` bodies, the token response's fields, the
+  stream of events, the unified headers. A control that fails shows the first of them wrong.
+- Which other routes the CLI asks of the two names (a profile, a hello): refused 404 and
+  counted; one the CLI cannot do without fails the controls of that group, and the report names
+  the route.
+- Timing: the CLI's retries of a 429 (the plain case's `retry-after: 1` keeps them short) and
+  the 180 s a turn is given.
+
+Not learnt this way (the method's limits): the real service's payloads and words, the real
+limit's semantics and reset, a browser sign-in's side effects, macOS's keychain, and whether a
+real refresh token expires as the made-up one is refused.

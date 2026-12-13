@@ -7,7 +7,7 @@
 # It walks one whole run of each mode (bundle files made here, create, every step in order,
 # destroy, verify) and the refusals: a paid step out of order or twice, another mode's step,
 # another account's role, an AWS refusal, a create that lost its answer, a secret that is not the
-# one (another region, a key of its own, none).
+# one (another region, a key of its own, none); and the signin mode's run.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/ec2_test.XXXXXX")
@@ -265,6 +265,46 @@ W=$t/claude-none; export FAKE_AWS_STATE=$t/stateCN.json
 bundle "$W"
 FAKE_FAIL="secretsmanager describe-secret=ResourceNotFoundException" refused "describe-secret" "$W" create claude
 ok "a secret of another region, account or name, under a key of its own, or none: refused before the role's policy"
+
+# 7. The signin mode: no secret, nothing of Bedrock; setup adds the second CLI version; one free
+# step, measure, whose one verdict is the controls'; its archive collected under its own name.
+W=$t/signin; export FAKE_AWS_STATE=$t/stateS.json
+bundle "$W"
+n=$(wc -l < "$t/log")
+ec2 "$W" create signin >/dev/null
+tail -n +"$((n + 1))" "$t/log" | grep -q '^secretsmanager ' && fail "the signin mode touched Secrets Manager"
+grep -q '^secret=' "$W/manifest" && fail "the signin mode recorded a secret"
+python3 -I - "$FAKE_AWS_STATE" <<'PY3' || fail "the signin mode's policy is not the bundle and the evidence alone"
+import json, sys
+p = json.load(open(sys.argv[1]))["policy"]
+assert sorted(s["Action"] for s in p["Statement"]) == ["s3:GetObject", "s3:PutObject"], p
+assert "bedrock" not in json.dumps(p) and "secretsmanager" not in json.dumps(p)
+PY3
+ok "create signin: the role reads the bundle and writes the evidence, nothing else; no secret looked up"
+[ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup measure " ] \
+  || fail "signin's status does not list its own steps alone: $(ec2 "$W" status)"
+for s in dry-claude dry-codex paid-1; do refused "no step" "$W" run "$s"; done
+refused "may not run" "$W" run measure
+out=$(ec2 "$W" run setup)
+grep -q "setup: done; next: .* run measure$" <<<"$out" || fail "signin's setup does not name measure next: $out"
+grep -q 'bash /opt/accept/machine/signin.sh setup' "$t/log" || fail "signin's setup does not install the second version"
+out=$(ec2 "$W" run measure)
+grep -q "measure: passed" <<<"$out" && grep -q "no further step may run" <<<"$out" || fail "signin's measure: $out"
+grep -q 'bash /opt/accept/machine/signin.sh measure' "$t/log" || fail "measure did not run signin.sh"
+grep -q 'run.sh .*signin\|signin.sh measure.*run.sh' "$t/log" && fail "measure ran the rig"
+[ -f "$W/out/accept-claude-signin-$(sed -n 's/^run=//p' "$W/manifest")-measure.tar.gz" ] || fail "measure's archive is not collected under its own name"
+n=$(wc -l < "$t/log")
+ec2 "$W" destroy >/dev/null
+first=$(tail -n +"$((n + 1))" "$t/log" | grep -v -e '^sts ' -e ' list-' -e ' get-' -e ' describe-' -e ' head-' | head -n 1)
+case "$first" in "iam delete-role-policy "*) ;; *) fail "signin's destroy: the first change is not the role's policy: $first" ;; esac
+ec2 "$W" verify >/dev/null
+W=$t/signin2; export FAKE_AWS_STATE=$t/stateS2.json
+bundle "$W"
+ec2 "$W" create signin >/dev/null
+ec2 "$W" run setup >/dev/null
+out=$(FAKE_VERDICTS=controls=STOPPED ec2 "$W" run measure || true)
+grep -q '^verdict.controls=STOPPED$' "$W/steps/measure.rec" && grep -q "measure: not passed" <<<"$out" || fail "a fixture not believed is not said: $out"
+ok "signin: setup (with the second version), measure (free, its verdict the controls'), collected; destroy, verify"
 
 # 4. Another account's credentials: refused before anything.
 W=$t/run1

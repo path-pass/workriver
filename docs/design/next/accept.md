@@ -202,7 +202,10 @@ scripts: nothing is compiled on the small instance), `setup.sh` (users, the pinn
 the rule, the proxy), `run.sh` (one run, dry or live, as the unprivileged user; the archive
 checked by root), `upload.py` (root's checked copy to the bucket) and `ec2.sh` (every AWS call
 of a run, for the manager: `ec2_test.sh` runs it against a stand-in AWS CLI, from the test
-`accept_machine`). The runbook is [accept-ec2.md](accept-ec2.md).
+`accept_machine`). The signin mode adds `signin.sh` (root's side of one measurement of
+Claude's subscription sign-in, offline), `signin_fixture.py` and `signin_cases.py` (the fixture
+and the case driver: `signin_test.py` runs them against a fake CLI, from the same test). The
+runbook is [accept-ec2.md](accept-ec2.md).
 
 ### 3.1 The runs (measured)
 

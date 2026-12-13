@@ -4,7 +4,7 @@
 #
 #   ec2.sh WORK bundle                 build the Linux arm64 bundle into WORK/bundle and prove it
 #                                      in a container (container.sh; no AWS call)
-#   ec2.sh WORK create codex|claude    make the bucket, role, profile, group and instance
+#   ec2.sh WORK create codex|claude|signin   make the bucket, role, profile, group and instance
 #   ec2.sh WORK run STEP               run one step on the machine, then collect its archive
 #   ec2.sh WORK collect STEP           collect a step's archive again (when that part failed)
 #   ec2.sh WORK open STEP              list a collected archive and extract it, safely (the only
@@ -26,7 +26,10 @@
 #   (workriver/accept/anthropic-key, its ARN looked up by `create` and granted exactly), and
 #   nothing of Bedrock. This script never reads the secret's value: root on the machine does, for
 #   a live Claude step, and hands it to the broker.
-# Either way the proxy opens Mantle's host alone.
+# - `signin`: what the Claude CLI does when its subscription sign-in expires and comes back,
+#   measured against a local fixture with made-up logins (accept-ec2.md section 9). No key, no
+#   secret, no model: the role reads the bundle and writes the evidence, nothing else.
+# In the first two the proxy opens Mantle's host alone; `signin` stops it for its run.
 #
 # Steps, in order (each needs the ones it names; `status` says which may run). codex:
 #   setup      the bundle fetched by the role, its SHA-256 checked, unpacked, setup.sh  (free)
@@ -43,6 +46,9 @@
 #   paid-2     the agent's own workriver command, the guide as it is (case own_cli)     (paid)
 #   paid-3     the rest of the first batch (approve, question, stop, decline, cancel,
 #              file)                                                                    (paid)
+# signin:
+#   setup      as above, and the second CLI version (signin.sh setup)                   (free)
+#   measure    the controls, then the cases, both versions, offline (signin.sh measure) (free)
 # A paid step runs once. Before it, every earlier step's archive must be collected and its
 # needs met: paid-1 needs the mode's dry step passed; paid-2 needs paid-1's tool PASS; paid-3
 # needs paid-2 ended with a verdict (a FAIL there is the finding); codex's paid-4 needs paid-3
@@ -81,6 +87,7 @@ rec() { printf '%s=%s\n' "$1" "$2" >> "$M"; }
 # The run's steps, by its mode (a run without a manifest has none yet).
 case "$(m mode)" in
   claude) STEPS="setup dry-claude paid-1 paid-2 paid-3" ;;
+  signin) STEPS="setup measure" ;;
   *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4" ;;
 esac
 
@@ -179,8 +186,8 @@ do_bundle() {
 do_create() {
   local mode=${1:-}
   case "$mode" in
-    codex|claude) ;;
-    *) die "create codex, or create claude" ;;
+    codex|claude|signin) ;;
+    *) die "create codex, create claude, or create signin" ;;
   esac
   local b=$WORK/bundle/$BUNDLE
   [ -f "$b" ] && [ -f "$WORK/bundle/accept-bundle-arm64.sha256" ] || die "no bundle: run '$0 $WORK bundle' first"
@@ -252,7 +259,8 @@ codex = [
   {"Sid": "ShortTermKeysOnly", "Effect": "Allow", "Action": "bedrock-mantle:CallWithBearerToken", "Resource": "*",
    "Condition": {"StringEquals": {"bedrock-mantle:BearerTokenType": "SHORT_TERM"}}}]
 claude = [{"Sid": "TheKey", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": secret}]
-print(json.dumps({"Version": "2012-10-17", "Statement": (codex if mode == "codex" else claude) + [
+# signin: the bundle and the evidence alone (no secret, nothing of Bedrock).
+print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude": claude, "signin": []}[mode] + [
   {"Sid": "TheBundle", "Effect": "Allow", "Action": "s3:GetObject",
    "Resource": f"arn:aws:s3:::{b}/bundle/accept-bundle-arm64.tar.gz"},
   {"Sid": "TheEvidence", "Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{b}/out/{r}/*"}]}))' \
@@ -370,6 +378,7 @@ srec() { mkdir -p "$WORK/steps"; printf '%s=%s\n' "$2" "$3" >> "$WORK/steps/$1.r
 
 step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
   PAID=0 NEEDS=""
+  case " $STEPS " in *" $1 "*) ;; *) die "no step $1 (steps: $STEPS)" ;; esac
   case "$(m mode)/$1" in
     */setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
     */dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
@@ -381,6 +390,8 @@ step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
     codex/paid-2) HARNESS=codex MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;
     codex/paid-3) HARNESS=codex MODE=live CASES=own_cli_hint SECS=900 PAID=1 NEEDS="paid-1:pass paid-2:ended" ;;
     codex/paid-4) HARNESS=codex MODE=live CASES=escalate,question,stop,file SECS=1800 PAID=1 NEEDS="paid-1:pass paid-3:ended" ;;
+    # One verdict: the controls (the fixture believed); the cases measure and have none.
+    signin/measure) HARNESS=claude MODE=signin CASES=controls SECS=3600 NEEDS="setup:pass" ;;
     *) die "no step $1 (steps: $STEPS)" ;;
   esac
 }
@@ -442,18 +453,22 @@ do_run() {
       "echo '$(m bundle_sha)  /root/$BUNDLE' | sha256sum -c -" \
       'test ! -e /opt/accept' \
       "tar --no-same-owner -xzf /root/$BUNDLE -C /opt" \
-      'bash /opt/accept/machine/setup.sh'
+      'bash /opt/accept/machine/setup.sh' \
+      "$( [ "$(m mode)" = signin ] && echo 'bash /opt/accept/machine/signin.sh setup' || echo true)"
     srec setup status "$STATUS"; srec setup code "${CODE:-none}"
     tail -n 5 "$WORK/steps/setup.out"
-    # The mode's own dry step comes next.
-    judge setup pass >/dev/null && say "setup: done; next: $0 $WORK run dry-$(m mode)" || die "setup did not pass: read $WORK/steps/setup.out"
+    # The mode's own first step comes next.
+    local first; first=$(cut -d' ' -f2 <<<"$STEPS")
+    judge setup pass >/dev/null && say "setup: done; next: $0 $WORK run $first" || die "setup did not pass: read $WORK/steps/setup.out"
     return 0
   fi
   local rid="$RUN-$step" log="/var/lib/accept/$RUN-$step.log"
   [ "$PAID" = 1 ] && say "$step is PAID: $MODE $HARNESS, cases $CASES"
-  # Root keeps the whole log on the machine; only run.sh's own lines come back.
+  local script="run.sh $MODE $HARNESS $CASES"
+  [ "$MODE" != signin ] || script="signin.sh measure"
+  # Root keeps the whole log on the machine; only the script's own lines come back.
   send "$step" "$SECS" 'install -d -m 0700 /var/lib/accept' \
-    "ACCEPT_RUN_ID=$rid bash /opt/accept/machine/run.sh $MODE $HARNESS $CASES > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
+    "ACCEPT_RUN_ID=$rid bash /opt/accept/machine/$script > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
   srec "$step" status "$STATUS"; srec "$step" code "${CODE:-none}"
   # Nothing free-form is taken from the machine's output: a verdict is a fixed word for an asked
   # case, once; the archive's name must be the one derived from the run and the step, its digest

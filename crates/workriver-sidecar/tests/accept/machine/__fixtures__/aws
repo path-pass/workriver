@@ -285,6 +285,18 @@ def send(st, a):
         assert hashlib.sha256(st["archives"][name].encode()).hexdigest() == sha
         st["buckets"][bucket]["objects"][f"out/{run}/{name}"] = sha
         out = f"upload: out/{run}/{name} sha256 {sha}"
+    elif "signin.sh measure" in text:
+        # The signin mode's one verdict (the controls) and its archive.
+        rid = text.split("ACCEPT_RUN_ID=", 1)[1].split()[0]
+        over = dict(x.split("=") for x in os.environ.get("FAKE_VERDICTS", "").split(",") if x)
+        v = over.get("controls", "PASS")
+        name = f"accept-claude-signin-{rid}.tar.gz"
+        st["archives"][name] = f"an archive of {name}"
+        sha = hashlib.sha256(st["archives"][name].encode()).hexdigest()
+        code = {"PASS": 0, "FAIL": 1, "STOPPED": 3}[v]
+        out = "\n".join([f"run: verdict controls {v}", "run: signin 2.1.340-product return_in_place alive=yes next=in_place",
+                         f"run: evidence {name} sha256 {sha}", f"run: exit {code}"])
+        status = "Success" if code == 0 else "Failed"
     elif "run.sh" in text:
         words = text.replace(";", " ").split()
         rid = [w for w in words if w.startswith("ACCEPT_RUN_ID=")][0].split("=", 1)[1]
