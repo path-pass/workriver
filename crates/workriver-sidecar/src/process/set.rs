@@ -844,12 +844,16 @@ impl Set {
             let live = held.as_ref().and_then(|h| h.child.live());
             (Listing::new(rows, &self.look, &self.boot, live.as_ref()), live.as_ref().map(Live::pid))
         };
-        // The entries already taken, by identity, indexed once.
+        // The entries already taken, by identity, indexed once; and the held leader's own, whose
+        // start may not have been read: while it is held its pid is the child's, so its row is
+        // that entry's, completed from the row, never a second one.
         let known: HashMap<(u32, u64), usize> = self.entries.iter().enumerate().map(|(k, e)| ((e.id.pid, e.id.start), k)).collect();
+        let unstarted = top.and_then(|t| self.entries.iter().position(|e| e.held() && e.id.pid == t)).filter(|_| held.as_ref().is_some_and(|h| h.start.is_none()));
         let mut pending = std::collections::HashSet::new();
         let mut merge = HashMap::new();
         for b in &l.order {
-            let existing = known.get(&(b.pid, b.start)).copied();
+            let existing = known.get(&(b.pid, b.start)).copied().or(unstarted.filter(|&k| self.entries[k].id.pid == b.pid));
+            let completes = existing.is_some_and(|k| self.entries[k].id.start != b.start);
             // The account first (6.0, A2): another account's row is never a candidate, and an
             // entry it shows is held, read and signalled no more.
             if !b.mine {
@@ -860,7 +864,7 @@ impl Set {
                 }
                 continue;
             }
-            if existing.is_some_and(|k| !(lost && self.bare(&self.entries[k]))) {
+            if existing.is_some_and(|k| !completes && !(lost && self.bare(&self.entries[k]))) {
                 continue;
             }
             if let Some(k) = existing {
@@ -939,7 +943,8 @@ impl Set {
     }
 
     /// An entry a scan found: a new one, or what it proves of `existing` (a held leader whose
-    /// wait failed, now taken by a fact of its own).
+    /// wait failed, now taken by a fact of its own; or the held leader whose start was not
+    /// read, its identity now the row's), its signals had kept.
     fn take(&mut self, found: Entry, existing: Option<usize>) {
         let Some(k) = existing else {
             self.entries.push(found);
@@ -1127,8 +1132,12 @@ impl Set {
     /// reads named: one that differs between them names none; a later read that listed
     /// nothing, or could not name it, leaves what an earlier read named ([`Named`]).
     pub fn join(&mut self, later: Set) {
+        // The held leader is one entry whatever each read knew of its start, while it is held
+        // (its pid the child's); once reaped or lost, an identity is compared whole.
+        let held = self.look.held.as_ref().filter(|h| h.child.held()).map(Held::pid);
         for e in later.entries {
-            if let Some(mine) = self.entries.iter_mut().find(|m| m.id.pid == e.id.pid && m.id.start == e.id.start) {
+            let same = |m: &Entry| m.id.pid == e.id.pid && (m.id.start == e.id.start || (m.held() && e.held() && held == Some(m.id.pid)));
+            if let Some(mine) = self.entries.iter_mut().find(|m| same(m)) {
                 for t in e.ties {
                     if !mine.ties.contains(&t) {
                         mine.ties.push(t);

@@ -2273,3 +2273,33 @@ fn a_candidate_seen_as_another_accounts_is_not_sent_to() {
         assert_eq!(sends, want, "change {change}: {:?}", t.trace());
     }
 }
+
+// ---- the held leader is one entry, its start read or not (code review P2-1) -------------
+
+/// The held leader's start could not be read at its start, and the first listing failed: the
+/// set holds it alone, its start unknown. A later listing shows its row: that is the same
+/// child while it is held, its entry completed from the row, never a second entry: TERM and
+/// KILL once each, and one line of it in the outcome. Control: its start known.
+#[test]
+fn a_held_leader_without_its_start_is_one_entry() {
+    for (known, joined) in [(true, false), (false, false), (false, true)] {
+        let t = world();
+        t.edit(HARNESS, |p| p.dies_at = Some(libc::SIGKILL));
+        t.unlist(true);
+        let mut lk = look();
+        lk.held.as_mut().unwrap().start = known.then_some(20);
+        let mut set = crate::host::tied::snapshot(&t, lk.clone(), None);
+        t.unlist(false);
+        if joined {
+            // A close that joins: its own read lists the leader's row.
+            set.join(crate::host::tied::snapshot(&t, lk, None));
+        }
+        for sig in [libc::SIGTERM, libc::SIGKILL] {
+            crate::host::ending::give(&mut set, &t, sig, Instant::now() + Duration::from_secs(3600), None);
+        }
+        let out = set.outcome(&t);
+        assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL], "known {known}, joined {joined}: {:?}", t.trace());
+        let lines = out.ended.iter().chain(&out.alive).chain(&out.unverifiable).filter(|p| p.pid == HARNESS).count();
+        assert_eq!(lines, 1, "known {known}, joined {joined}: {out:?}");
+    }
+}
