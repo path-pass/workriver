@@ -3,7 +3,7 @@
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
 import type { Page } from '@playwright/test'
-import { expect, rewrite, test } from './fixtures'
+import { expect, rewrite, settled, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
@@ -262,8 +262,6 @@ test('a request and an output row of a kind the page has no drawing of are drawn
     }, { timeout: 30_000 })
     .toBe(true)
   const before = (await needs(d)).approvals.map(a => a.approval.id)
-  const errors: string[] = []
-  page.on('pageerror', e => errors.push(e.message))
   const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_unknown' })
   expect(sent.status).toBe(200)
   let id = ''
@@ -274,6 +272,10 @@ test('a request and an output row of a kind the page has no drawing of are drawn
     }, { timeout: 60_000 })
     .not.toBe('')
   await open(page, d)
+  // The page's errors from here: WebKit reports a read that a navigation cancels as one, and
+  // signing in navigates twice.
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
   // The row of "needs you": its kind as the harness named it.
   const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
   await expect(row.locator('[data-unknown-kind]')).toHaveText('hologram')
@@ -287,6 +289,8 @@ test('a request and an output row of a kind the page has no drawing of are drawn
   await expect(drawn.locator('[data-options] button')).toHaveCount(2)
   for (const b of await drawn.locator('[data-options] button').all()) await expect(b).toBeEnabled()
   // The agent's output: the row of that kind, its body the JSON it is, its markup never drawn.
+  // Nothing in flight first: WebKit reports a read the next document's load cancels as a page error.
+  await settled(page)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${lead!.intent}?view=agents&agent=${lead!.id}`)
   const holo = page.locator('[data-output-list] [data-block][data-kind="hologram"]').last()
   await expect(holo).toContainText('hologram')

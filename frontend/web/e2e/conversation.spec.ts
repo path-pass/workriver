@@ -364,9 +364,10 @@ test('a service of another build stops the page: what is on screen and the draft
   page.on('request', r => {
     if (other(new URL(r.url()))) sent.push(r.url())
   })
+  // Loads of the document itself; a tab's pushState is a navigation of the frame, not a load.
   let loads = 0
-  page.on('framenavigated', f => {
-    if (f === page.mainFrame()) loads += 1
+  page.on('load', () => {
+    loads += 1
   })
   const tabs = page.getByRole('tablist').first().getByRole('tab')
   await tabs.nth(2).click()
