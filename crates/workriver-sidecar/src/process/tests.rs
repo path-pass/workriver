@@ -2042,27 +2042,128 @@ fn what_the_whole_table_shows_is_proved_before_any_signal() {
     assert_eq!((sends, state), (vec![], false), "a member that changed parent later: {:?}", t.trace());
 }
 
-/// The one read gives no session: a scan whose time runs out before every row was read whole
-/// asks none of the unread for its environment (what its session ties is never asked, R1),
-/// and says what it did not read, apart from the markers it did not search.
+/// Each check of the proof on the whole table alone (code review P2-6): one change each, with
+/// nothing else that would refuse the candidate, so that each case fails when its one check is
+/// removed. None of them is asked for its environment.
 #[test]
-fn a_whole_table_scan_cut_short_says_what_it_did_not_read() {
+fn each_check_of_the_whole_tables_proof_holds_alone() {
+    // `unread`: its pid names another process, so nothing of it is read again (its marker
+    // included); a child whose link alone is not proved is still asked for its own marker.
+    let not_taken = |t: &Scripted, pid: u32, what: &str, unread: bool| {
+        let mut set = Set::read(t, look()).unwrap();
+        set.signal(t, libc::SIGTERM);
+        assert!(!set.entries().iter().any(|e| e.id().pid == pid), "{what}: {pid} taken: {:?}", t.trace());
+        assert_eq!(t.sends_to(pid), [] as [libc::c_int; 0], "{what}: {:?}", t.trace());
+        assert!(!unread || !t.trace().iter().any(|c| *c == format!("env {pid}")), "{what}: {pid} asked for its environment: {:?}", t.trace());
+    };
+    // Calls on 251's way (whole_world): `row 251` (its row), then its link: `row 250` (the
+    // parent read with it) and `row 251` (itself again). 250's own link was proved before:
+    // `row 200`, `row 250`.
+
+    // The parent exists: 250 is gone once its own link was proved, its child's row still
+    // naming it.
+    let t = whole_world();
+    t.at("row 250", Box::new(|_, _| {}));
+    t.at("row 250", Box::new(|p, _| {
+        p.remove(&250);
+    }));
+    not_taken(&t, 251, "a parent gone between its link and its child's", false);
+
+    // The parent's start: 250's pid is another process's once its own link was proved, its
+    // child's row still naming it.
+    let t = whole_world();
+    t.at("row 250", Box::new(|_, _| {}));
+    t.at("row 250", Box::new(|p, _| p.get_mut(&250).unwrap().row.start = 59));
+    not_taken(&t, 251, "a parent's pid reused between its link and its child's", false);
+
+    // The row's start: 251, listed outside the harness's tree and session, has its pid taken,
+    // before its row is read whole, by a process the daemon started in the harness's session
+    // (a tie of its own if its row were taken; and A2 is judged on the listing's row).
+    let t = whole_world();
+    t.edit(251, |p| p.row.parent = 1);
+    t.at("list", Box::new(|p, _| {
+        let r = &mut p.get_mut(&251).unwrap().row;
+        r.start = 58;
+        r.parent = DAEMON;
+        r.session = HARNESS;
+    }));
+    not_taken(&t, 251, "a child's pid reused before its row was read", true);
+
+    // The child's start at its link: 251's pid is another process's once its row was read,
+    // under the same parent, and that process shows our marker (a tie of its own if it were
+    // asked).
+    let t = whole_world();
+    t.at("row 251", Box::new(|p, _| {
+        let q = p.get_mut(&251).unwrap();
+        q.row.start = 58;
+        q.env = Some([(MARKER.to_string(), M.to_string())].into());
+    }));
+    not_taken(&t, 251, "a child's pid reused between its row and its link", true);
+}
+
+/// [`whole_world`] with 40 processes of this account after it in the listing (400 to 439),
+/// each a session of its own, our marker in each: nothing structural ties them, so a scan
+/// reads each row whole for its session and then asks it for its marker.
+fn crowded() -> Scripted {
     let t = whole_world();
     for pid in 400..440 {
         t.add(pid, 1, pid, pid, 40, Some(&[(MARKER, M)]));
     }
-    t.slow(Duration::from_millis(2));
-    let until = Instant::now() + Duration::from_millis(40);
-    let set = Set::read_within(&t, look(), Some(until)).unwrap();
-    let read: Vec<String> = t.trace().into_iter().filter(|c| c.starts_with("row 4")).collect();
-    let asked: Vec<String> = t.trace().into_iter().filter(|c| c.starts_with("env 4")).collect();
-    for a in &asked {
-        assert!(read.contains(&a.replace("env", "row")), "{a} asked with its row unread: {:?}", t.trace());
-    }
-    assert!(set.incomplete.iter().any(|w| w.contains("processes listed were not looked at")), "{:?}", set.incomplete);
-    for pid in [250, 251] {
-        assert!(set.entries().iter().any(|e| e.id().pid == pid), "{pid} not taken first: {:?}", set.entries());
-    }
+    t
+}
+
+/// The calls of `t` that read `what` (`row` or `env`) of the 40 processes after the world.
+fn of_the_crowd(t: &Scripted, what: &str) -> Vec<u32> {
+    t.trace().iter().filter_map(|c| c.strip_prefix(&format!("{what} "))?.parse().ok()).filter(|p| (400..440).contains(p)).collect()
+}
+
+/// A first look cut at its listing (its bound passes as the boot is read): nothing is listed,
+/// no row is read, the held leader alone is kept, and the cut is said.
+#[test]
+fn a_scan_cut_at_its_listing_reads_nothing() {
+    let t = crowded();
+    let lk = look();
+    let child = lk.held.as_ref().unwrap().child.clone();
+    let set = crate::host::tied::snapshot(&t, lk, Some(cut_at(&t, "boot")));
+    assert_eq!(t.trace(), ["boot"], "something was read after the cut");
+    assert_eq!(set.entries().iter().map(|e| e.id().pid).collect::<Vec<_>>(), [HARNESS]);
+    assert!(set.incomplete.iter().any(|w| w.contains("this look's time ran out: the processes were not listed")), "{:?}", set.incomplete);
+    assert!(child.live().is_some(), "the held leader's lock is still had");
+}
+
+/// A scan cut while it reads the rows nothing structural ties (its bound passes as the 11th,
+/// 410, is read): the tree was proved first; 400 to 410 were read, the 29 after them were not,
+/// none of the 40 was asked for its marker, none has an entry; the listing is read once.
+#[test]
+fn a_scan_cut_in_its_rows_says_what_it_did_not_read() {
+    let t = crowded();
+    let lk = look();
+    let child = lk.held.as_ref().unwrap().child.clone();
+    let set = Set::read_within(&t, lk, Some(cut_at(&t, "row 410"))).unwrap();
+    assert_eq!(of_the_crowd(&t, "row"), (400..=410).collect::<Vec<_>>(), "{:?}", t.trace());
+    assert_eq!(of_the_crowd(&t, "env"), [] as [u32; 0], "asked for a marker after the cut: {:?}", t.trace());
+    assert_eq!(t.trace().iter().filter(|c| *c == "list").count(), 1);
+    assert!(set.incomplete.iter().any(|w| w.contains("29 of the") && w.contains("were not looked at")), "{:?}", set.incomplete);
+    assert!(set.incomplete.iter().any(|w| w.contains("11 processes nothing structural ties were not looked at for a marker")), "{:?}", set.incomplete);
+    let pids: Vec<u32> = set.entries().iter().map(|e| e.id().pid).collect();
+    assert!(pids.contains(&250) && pids.contains(&251), "the tree not taken first: {pids:?}");
+    assert!(!pids.iter().any(|p| (400..440).contains(p)), "an entry made after the cut: {pids:?}");
+    assert!(child.live().is_some(), "the held leader's lock is still had");
+}
+
+/// A scan cut in its marker search (its bound passes as 410's environment is read): every
+/// row was read, 400 to 410 were asked for their marker and taken by it, the 29 after them
+/// were not asked and have no entry; the listing is read once.
+#[test]
+fn a_scan_cut_in_its_marker_search_says_what_it_did_not_ask() {
+    let t = crowded();
+    let set = Set::read_within(&t, look(), Some(cut_at(&t, "env 410"))).unwrap();
+    assert_eq!(of_the_crowd(&t, "row"), (400..440).collect::<Vec<_>>());
+    assert_eq!(of_the_crowd(&t, "env"), (400..=410).collect::<Vec<_>>(), "{:?}", t.trace());
+    assert_eq!(t.trace().iter().filter(|c| *c == "list").count(), 1);
+    assert!(set.incomplete.iter().any(|w| w.contains("29 processes nothing structural ties were not looked at for a marker")), "{:?}", set.incomplete);
+    let taken: Vec<u32> = set.entries().iter().map(|e| e.id().pid).filter(|p| (400..440).contains(p)).collect();
+    assert_eq!(taken, (400..=410).collect::<Vec<_>>());
 }
 
 // ---- the daemon a set named, kept as one value (code review P1-2) -----------------------

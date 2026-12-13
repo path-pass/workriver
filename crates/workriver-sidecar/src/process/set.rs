@@ -647,6 +647,10 @@ const LOST: &str = "its exit could not be observed: a wait for it failed";
 /// tie, in that scan.
 const FOREIGN: &str = "it is not this account's";
 
+/// Said of a candidate whose pid, read again, names another process or none: the process
+/// listed is gone, and nothing more is read of it in that scan.
+const GONE: &str = "its pid names another process now";
+
 /// Said of what the read's own rows give no end of a parent chain for.
 const ENDLESS: &str = "its parent chain in the listing does not end";
 
@@ -1394,7 +1398,7 @@ fn admit(look: &Look, boot: &str, named: &Named, table: &dyn Table, l: &mut List
                     Ok(true) => ties.push(Tie::Parent),
                     Ok(false) => {}
                     Err(why) if why == LATE && !look.late() => return Admitted::Unread,
-                    Err(why) if why == FOREIGN => return Admitted::Out,
+                    Err(why) if why == FOREIGN || why == GONE => return Admitted::Out,
                     Err(why) => unknown = Some(format!("whether it is under the harness could not be read: {why}")),
                 }
             }
@@ -1494,6 +1498,10 @@ fn under(by_pid: &HashMap<u32, Brief>, table: &dyn Table, edges: &mut HashMap<u3
                     // The candidate itself shown another account's: final (A2), whatever else
                     // would take it. An ancestor's row of another account is walked through.
                     Ok(Some(r)) if child.pid == pid && !r.mine && r.start == child.start => Err(FOREIGN.into()),
+                    // The candidate's pid names another process now, or none: the row listed is
+                    // gone, and nothing is read of what has its pid.
+                    Ok(Some(r)) if child.pid == pid && r.start != child.start => Err(GONE.into()),
+                    Ok(None) if child.pid == pid => Err(GONE.into()),
                     Ok(Some(r)) => Ok(!r.exited && r.start == child.start && r.parent == y),
                     Ok(None) => Ok(false),
                     Err(e) => Err(format!("a process of the chain cannot be read again: {e}")),
@@ -1504,6 +1512,7 @@ fn under(by_pid: &HashMap<u32, Brief>, table: &dyn Table, edges: &mut HashMap<u3
         // through a process read as another account's is not known.
         let edge = match edge {
             Err(why) if why == FOREIGN && x.pid != pid => Err(format!("its ancestor {} was read as another account's", x.pid)),
+            Err(why) if why == GONE && x.pid != pid => Ok(false),
             edge => edge,
         };
         if !edge? {

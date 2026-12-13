@@ -6,7 +6,7 @@ use std::io::Read as _;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::time::{Duration, Instant};
 
-use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM, Ending, TICK};
+use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM, Ending, FIRST_LOOK, TICK};
 use workriver_sidecar::host::input::Pipe;
 
 /// One look as the loop takes it, `gone` being what is read after its signals: the signals,
@@ -23,6 +23,39 @@ fn signals(acts: &(Vec<i32>, bool)) -> Vec<i32> {
 
 fn finished(acts: &(Vec<i32>, bool)) -> bool {
     acts.1
+}
+
+/// 6.1.1, the bounds a close's scans and sends are given, as absolute times of its end: the
+/// first look's 0.5 s (14.5); before TERM a scan looks until a look before the last look;
+/// after TERM until a look before KILL is due, and what TERM is given to yields at KILL's
+/// time; after KILL, until a look before the last look, nothing to yield to. A late look gives
+/// TERM and KILL at once, KILL's time a look before the deadline. A close that joins gets its
+/// own moments, within the deadline the join does not move.
+#[test]
+fn the_scan_bounds_are_the_designs_times() {
+    let t0 = Instant::now();
+    let last_scan = t0 + CLOSE_ALL - TICK - TICK;
+    assert_eq!(FIRST_LOOK, Duration::from_millis(500));
+    let mut e = Ending::new(t0, CLOSE_TERM);
+    assert_eq!((e.scan_until(), e.next_signal()), (last_scan, Some(t0 + CLOSE_TERM)));
+    assert_eq!(e.moment(t0 + CLOSE_TERM), [libc::SIGTERM]);
+    let kill = t0 + CLOSE_TERM + CLOSE_KILL;
+    assert_eq!((e.scan_until(), e.due_after(libc::SIGTERM), e.next_signal()), (kill - TICK, Some(kill), Some(kill)));
+    assert_eq!(e.moment(kill), [libc::SIGKILL]);
+    assert_eq!((e.scan_until(), e.due_after(libc::SIGKILL), e.next_signal()), (last_scan, None, None));
+
+    let mut late = Ending::new(t0, CLOSE_TERM);
+    assert_eq!(late.moment(t0 + CLOSE_ALL - TICK / 2), [libc::SIGTERM, libc::SIGKILL]);
+    assert_eq!(late.due_after(libc::SIGTERM), Some(t0 + CLOSE_ALL - TICK));
+
+    let mut joined = Ending::new(t0, CLOSE_TERM);
+    assert_eq!(joined.moment(t0 + CLOSE_TERM), [libc::SIGTERM]);
+    joined.join(t0 + Duration::from_secs(2));
+    assert_eq!(joined.deadline(), t0 + CLOSE_ALL);
+    assert_eq!(joined.next_signal(), Some(t0 + Duration::from_secs(2) + CLOSE_TERM));
+    assert_eq!(joined.moment(t0 + Duration::from_secs(3)), [libc::SIGTERM]);
+    let kill = t0 + CLOSE_ALL - TICK;
+    assert_eq!((joined.scan_until(), joined.due_after(libc::SIGTERM)), (kill - TICK, Some(kill)));
 }
 
 /// The loop was busy: its first look comes after the deadline. What is overdue is done, and
