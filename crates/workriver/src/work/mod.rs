@@ -175,7 +175,7 @@ pub struct NewWorker {
 pub trait Posts<B: Backend>: Send + Sync {
     /// The record card announcing a task in its intent's channel; its thread is the task's.
     /// No recipient.
-    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error>;
+    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId) -> Result<MessageId, Error>;
     /// "Assigned to you", in the task's thread, to `agent` (chat.md 6).
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error>;
     /// A delivery note, in the task's thread, to the teamlead.
@@ -882,7 +882,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             let id = TaskId::new();
             let no = next(self.b.last_task_no(O, view, intent)?, "the intent's task number")?;
             let sys = system()?;
-            let thread_root = self.posts.task_made(unit, &sys, &channel(&i), &id, &new.title)?;
+            let thread_root = self.posts.task_made(unit, &sys, &channel(&i), &id)?;
             let task = Task {
                 id: id.clone(),
                 intent: intent.clone(),
@@ -1188,10 +1188,10 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         task.answer = Some(answer.clone());
         self.b.update_task(O, unit, &task)?;
         let text = match verdict {
-            Verdict::Pass => "The user answered the gate: pass.".to_string(),
-            Verdict::Fail(why) => format!("The user answered the gate: fail.\n\n{why}"),
+            Verdict::Pass => "The user answered the gate: pass.",
+            Verdict::Fail(_) => "The user answered the gate: fail.",
         };
-        self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, &text)?;
+        self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, text)?;
         Ok(Ok(()))
     }
 

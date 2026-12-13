@@ -1147,7 +1147,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     claimed.launch_try = launch_try;
                     self.b.update_agent(O, unit, &claimed)?;
                 }
-                self.tell(unit, &claimed, &format!("Agent {} ({}) stopped and is being started again (generation {}).", claimed.name, claimed.id, claimed.generation))?;
+                self.tell(unit, &claimed, &format!("Agent {} stopped and is being started again (generation {}).", claimed.id, claimed.generation))?;
                 Ok::<_, Error>(())
             })
         };
@@ -1402,10 +1402,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 fn reminder_text(kind: ReminderKind, a: &Agent) -> String {
     match kind {
         ReminderKind::Task(Stage::First) => "Your task is still open and you have been idle for 10 minutes. If you are waiting for something, say what; else go on or deliver.".into(),
-        ReminderKind::Task(Stage::Second) => format!("Agent {} ({}) has been idle for 30 minutes on a task that is still open.", a.name, a.id),
+        ReminderKind::Task(Stage::Second) => format!("Agent {} has been idle for 30 minutes on a task that is still open.", a.id),
         ReminderKind::Lead(Stage::First) => "Your team is working and you have been idle for 10 minutes. If you are waiting for something, say what.".into(),
         ReminderKind::Lead(Stage::Second) => format!("Teamlead {} has been idle for 30 minutes while its team is working.", a.id),
-        ReminderKind::Free => format!("Worker {} ({}) has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.name, a.id),
+        ReminderKind::Free => format!("Worker {} has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.id),
     }
 }
 

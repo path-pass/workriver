@@ -25,6 +25,22 @@ use workriver_unit::Backend;
 // ---- frame → entry → row: one case per line of delivery.md sections 5 and 8 ----------------
 
 #[test]
+fn an_entry_keeps_an_unknown_reason_out_of_every_message() {
+    let t = up();
+    let m = message(&t, "one");
+    let why = "first line\nsecond line";
+    let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
+    t.handle(Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::NotDone, Some(why), Some(1)) });
+    t.no_failures();
+    assert_eq!(t.state(&m), (State::NotDone, Some(why.into())));
+    let n = &t.k.w.n;
+    let notices = n.posted("delivery_failed");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].text, format!("Your message {m} was not delivered."));
+    assert!(n.messages().iter().all(|m| !m.text.contains("first line") && !m.text.contains("second line")));
+}
+
+#[test]
 fn row_14_a_refused_message_is_no_effect_refused() {
     let t = up();
     let m = message(&t, "one");
@@ -1251,9 +1267,10 @@ fn a_failed_launch_may_be_claimed_again_at_once() {
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
-    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness".into()) } });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness\nfrom a path".into()) } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no harness"));
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no harness\nfrom a path"));
+    assert_eq!(t.k.w.n.posted("agent")[0].text, format!("Agent {x} could not start."));
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
 
@@ -1468,6 +1485,25 @@ fn reminded(t: &T) -> Vec<(String, String, u32)> {
 
 /// A little past a reminder's time.
 const PAST: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[test]
+fn a_workers_name_is_not_in_its_quota_reminder_or_close_notice() {
+    let t = up();
+    let x = t.x();
+    let n = &t.k.w.n;
+    n.raw().execute("UPDATE agent SET name = 'chosen name' WHERE id = ?1", [x.as_str()]).unwrap();
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    t.ag().close(&t.k.w.user, &x, 1).unwrap();
+    t.run();
+    t.no_failures();
+    let posts = n.posted("agent");
+    assert_eq!(posts.len(), 3, "{posts:?}");
+    for post in posts {
+        assert!(post.text.contains(x.as_str()) && !post.text.contains("chosen name"), "{}", post.text);
+    }
+}
 
 #[test]
 fn a_task_assigned_and_not_started_is_reminded_as_one_being_done() {

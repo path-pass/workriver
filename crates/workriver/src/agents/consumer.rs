@@ -1043,7 +1043,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     stopped(&mut a);
                     self.b.update_agent(O, unit, &a)?;
                     if !owed {
-                        self.tell(unit, &a, &format!("Agent {} ({}) stopped: its harness exited.", a.name, a.id))?;
+                        self.tell(unit, &a, &format!("Agent {} stopped: its harness exited.", a.id))?;
                     }
                 }
             }
@@ -1141,7 +1141,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             let h = self.b.harnesses(O, B::view(unit), self.me())?.into_iter().find(|h| a.start.as_ref().map(|s| &s.harness) == Some(&h.harness));
             let h = h.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("agent {} reports its harness {:?} out of quota, and this machine has no row of it", a.id, a.start.as_ref().map(|s| &s.harness)))))?;
             self.b.put_harness(O, unit, &Harness { quota_seen_at: Some(crate::ids::now()), ..h })?;
-            self.tell(unit, a, &format!("Agent {} ({}) cannot be used now: its harness is out of quota.", a.name, a.id))?;
+            self.tell(unit, a, &format!("Agent {} cannot be used now: its harness is out of quota.", a.id))?;
         }
         Ok(())
     }
@@ -1162,7 +1162,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 stopped(&mut a);
                 a.start_error = Some(why.clone());
                 self.b.update_agent(O, unit, &a)?;
-                self.tell(unit, &a, &format!("Agent {} ({}) could not start: {why}", a.name, a.id))?;
+                self.tell(unit, &a, &format!("Agent {} could not start.", a.id))?;
             }
         }
         match &a.scope {
@@ -1223,7 +1223,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             if closed.owed() {
                 return Ok(());
             }
-            self.tell(unit, &a, &format!("Agent {} ({}) stopped: its process is gone.", a.name, a.id))
+            self.tell(unit, &a, &format!("Agent {} stopped: its process is gone.", a.id))
         })
     }
 
@@ -1275,7 +1275,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         inputs::gone(self.b, unit, &a.id, generation)?;
         access::end(self.b, unit, &a.id, End::Closed)?;
         let left = outcome.alive.iter().chain(&outcome.unverifiable).map(|p| p.pid.to_string()).collect::<Vec<_>>();
-        let text = if left.is_empty() { format!("Agent {} ({}) was closed.", a.name, a.id) } else { format!("Agent {} ({}) was closed; still there: {}.", a.name, a.id, left.join(", ")) };
+        let text = if left.is_empty() { format!("Agent {} was closed.", a.id) } else { format!("Agent {} was closed; still there: {}.", a.id, left.join(", ")) };
         self.tell(unit, &a, &text)?;
         self.team_closed(unit, &a)
     }

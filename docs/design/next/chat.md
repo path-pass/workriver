@@ -448,6 +448,10 @@ request). A review's delivery is one notice and as many cards as it has findings
 | Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
+In the manager's reading (2026-12-14), the fixed sentence rule covers what workriver
+signs (`author = system`), while `kind = system` also marks cards an agent signs with
+its own words (a delivery, handoff, finding or merge).
+
 **A system message is a fixed sentence and carries no text an agent wrote** (the user,
 2026-12-13, «a»). Its words are workriver's own, chosen by a code of its record (a
 delivery's reason code, a kind of failure); what a harness, a sidecar or a model wrote

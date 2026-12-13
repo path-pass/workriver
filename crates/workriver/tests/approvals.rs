@@ -54,6 +54,9 @@ fn a_request_stated_opens_one_row_with_its_card_and_its_settling_ends_it() {
     assert_eq!((&c[0].0, c[0].2.as_deref()), (&r[0].4, Some("human")));
     let id: String = t.k.w.n.raw().query_row("SELECT id FROM approval", [], |r| r.get(0)).unwrap();
     assert_eq!(c[0].1, id, "the card shows the request");
+    let summary: String = t.k.w.n.raw().query_row("SELECT summary FROM approval WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+    assert_eq!(summary, "run it");
+    assert_eq!(t.k.w.n.posted("approval")[0].text, "An approval is waiting for you.");
     assert!(waits(&t, &x), "the agent waits on the user");
     // The harness withdraws it (it ended with nobody answering).
     t.line(&x, json!({"t": "resolved", "req": 7}));

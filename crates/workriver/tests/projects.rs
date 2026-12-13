@@ -515,7 +515,7 @@ fn start_is_one_unit() {
         )
         .unwrap();
     assert_eq!((channel == format!("{}/", w.project.as_str()), root, author.as_str(), kind.as_str(), record_kind.as_str(), record_id.as_str(), recipient), (true, None, "system", "system", "todo", t.as_str(), None));
-    assert_eq!(text, format!("<@human> started the to-do \u{201c}share notes\u{201d} as intent {}.", started.no));
+    assert_eq!(text, format!("<@human> started the to-do as intent {}.", started.intent));
 }
 
 /// What W18a's parts are given by: `work`'s draft, and a card that is refused.

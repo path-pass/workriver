@@ -104,8 +104,8 @@ impl<B: ChatStore + WorkStore + ProjectsStore> ChatPosts<'_, B> {
 }
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Posts<B> for ChatPosts<'_, B> {
-    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId, title: &str) -> Result<MessageId, Error> {
-        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text: title, kind: RecordKind::Task, id: task.to_string() })
+    fn task_made(&self, unit: &mut B::Unit<'_>, by: &Poster, channel: &Place, task: &TaskId) -> Result<MessageId, Error> {
+        self.card(unit, by, Quiet::Nobody, Post { place: channel, agent: None, text: "A task was created.", kind: RecordKind::Task, id: task.to_string() })
     }
 
     fn assigned(&self, unit: &mut B::Unit<'_>, by: &Poster, thread: &Place, task: &TaskId, agent: &AgentRef) -> Result<MessageId, Error> {

@@ -411,6 +411,8 @@ fn t5_a_task_is_announced_and_its_thread_is_under_that_message() {
     let d = task_of(&w, &t.tl, &second).unwrap();
     let announced = w.n.posted("task_made");
     assert_eq!(announced.len(), 2);
+    assert_eq!(d.task.title, "look");
+    assert_eq!(announced[1].text, "A task was created.");
     assert_eq!((&d.task.thread_root, announced[1].intent.as_ref(), announced[1].root.as_ref()), (&announced[1].id, Some(&t.intent), None));
     assert_eq!((d.task.no, d.task.state, d.after.clone()), (2, TaskState::Todo, vec![first.clone()]));
     // Only a review is blind or reviews.

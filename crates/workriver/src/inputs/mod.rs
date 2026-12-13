@@ -79,7 +79,7 @@ pub fn raise<B: InputsStore, E: From<Fault>>(
         return Ok(());
     }
     let id = ApprovalId::new();
-    let card = card(unit, &id, &format!("Waiting for your answer: {}", r.summary))?;
+    let card = card(unit, &id, "An approval is waiting for you.")?;
     let a = Approval {
         id,
         agent: agent.clone(),
