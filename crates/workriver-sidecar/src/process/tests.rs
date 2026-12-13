@@ -2162,3 +2162,40 @@ fn one_new_member_at_term_leaves_the_leaders_kill_on_time() {
 fn a_batch_of_new_members_at_term_does_not_keep_the_leaders_kill() {
     assert_eq!(a_batch_at_term(165), [libc::SIGTERM, libc::SIGKILL], "the held leader had no KILL");
 }
+
+// ---- a cut by a look's bound leaves the row unread (security P2-1) -----------------------
+
+/// A bound no handful of the scripted table's calls comes near: a test cuts a scan at a named
+/// call ([`cut_at`]) by waiting there until it has passed, never by how fast the calls run.
+const FAR: Duration = Duration::from_secs(2);
+
+/// A look's bound that passes at the first call `call` of `t`, at the latest: that call waits
+/// until it has. What a test asserts holds wherever the bound falls before it.
+fn cut_at(t: &Scripted, call: &str) -> Instant {
+    let until = Instant::now() + FAR;
+    t.at(call, Box::new(move |_, _| {
+        while Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }));
+    until
+}
+
+/// The first look's bound passes while the harness's child 250 is proved (after its own row,
+/// before its link): 250 and what comes after it are left unread, counted in that look's note,
+/// with no entry, so the next moment reads and proves them; only the close's deadline makes
+/// an entry `unverifiable` for lack of time.
+#[test]
+fn a_proof_cut_by_a_looks_bound_is_read_again_at_the_next_moment() {
+    let t = whole_world();
+    t.edit(HARNESS, |p| p.dies_at = Some(libc::SIGKILL));
+    let until = cut_at(&t, "row 250");
+    let mut set = Set::read_within(&t, look(), Some(until)).unwrap();
+    assert!(set.incomplete.iter().any(|w| w.contains("this look's time ran out")), "no cut: {:?} {:?}", set.incomplete, t.trace());
+    assert!(!set.entries().iter().any(|e| e.id().pid == 250), "250 was given an entry at the look that could not prove it: {:?}", set.entries());
+    for sig in [libc::SIGTERM, libc::SIGKILL] {
+        crate::host::ending::give(&mut set, &t, sig, Instant::now() + Duration::from_secs(3600), None);
+    }
+    assert_eq!(t.sends_to(250), [libc::SIGTERM], "the harness's child: {:?}", set.outcome(&t));
+    assert_eq!(t.sends_to(251), [libc::SIGTERM], "its child: {:?}", set.outcome(&t));
+}

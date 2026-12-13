@@ -881,6 +881,7 @@ impl Set {
                 match admit(&self.look, &self.boot, &self.named, table, &mut l, live.as_ref(), pid, until, &mut notes) {
                     Admitted::Entry(e) => self.take(e, merge.get(&pid).copied()),
                     Admitted::Untied(unknown) => untied.push((pid, unknown)),
+                    Admitted::Unread => unread += 1,
                     Admitted::Out => {}
                 }
             }
@@ -896,13 +897,18 @@ impl Set {
             }
         }
         // Last, what nothing structural ties: a complete read of its environment that shows
-        // our marker admits it (R2); none is asked whose structural ties were not read.
+        // our marker admits it (R2); none is asked whose structural ties were not read. One this
+        // look's bound leaves unread while the close's time remains is no entry: the next
+        // moment reads it.
         let mut unread = 0;
         for (pid, unknown) in untied {
             let env = if !self.look.by_marker {
                 None
             } else if late() {
                 unread += 1;
+                if !self.look.late() {
+                    continue;
+                }
                 None
             } else {
                 Some(table.env(pid, &[MARKER]))
@@ -1278,6 +1284,10 @@ enum Admitted {
     /// It is not the set's: the acting process, one that exited or is gone, the daemon and
     /// what stands under it.
     Out,
+    /// This look's bound came before it was proved, the close's time still running: no entry,
+    /// so the next moment's scan reads it (only the close's deadline makes one `unverifiable`
+    /// for lack of time).
+    Unread,
 }
 
 /// What row `pid` of a listing is to the set (6.0, A1, A2; 6.1 step 6): **the one admission of
@@ -1316,6 +1326,7 @@ fn admit(look: &Look, boot: &str, named: &Named, table: &dyn Table, l: &mut List
                 match under(&l.by_pid, table, &mut l.edges, pid, lv, h.start, until) {
                     Ok(true) => ties.push(Tie::Parent),
                     Ok(false) => {}
+                    Err(why) if why == LATE && !look.late() => return Admitted::Unread,
                     Err(why) => unknown = Some(format!("whether it is under the harness could not be read: {why}")),
                 }
             }
