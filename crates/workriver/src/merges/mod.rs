@@ -1,7 +1,7 @@
 //! `merges` (code.md 4.3): merge requests and their results (README 5.6).
 //!
-//! It owns `merge_request` and `merge_result`, the team's machine's: the team merges, so the
-//! team records. Its commands are permissions.md T12, T13 and T13a; its read is R9, with what
+//! It owns `merge_request` and `merge_result`: the team merges, so the team's teamlead
+//! records. Its commands are permissions.md T12, T13 and T13a; its read is R9, with what
 //! a request shows. There is no queue, no turn and no sending back: the manager answers a
 //! request in the intent's channel. Whether a commit was reviewed is shown, never enforced.
 
@@ -236,7 +236,7 @@ pub struct Shows {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeView {
     pub request: MergeRequest,
-    /// The result the request's own machine recorded.
+    /// The result the request's teamlead recorded.
     pub result: Option<MergeResult>,
     pub shows: Shows,
 }

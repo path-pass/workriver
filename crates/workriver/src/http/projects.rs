@@ -165,8 +165,8 @@ async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 }
 
 /// `GET /api/projects/{id}/merges` (R9): every request of the project by its intent's rank,
-/// then by request id (`merges::of_project`), whole; each with its intent's number and title
-/// and its repository's name.
+/// then by request id (`views::project_merges`), whole; each with its intent's number and
+/// title and its repository's name.
 async fn merges_of(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
     blocking(move || {
