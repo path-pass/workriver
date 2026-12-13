@@ -2568,7 +2568,7 @@ started, and one that exited and was reaped before the close (2.8), differ only 
 step 3 finds: nothing for the first; for the second the marker alone, and steps 6
 and 7 run on them. Steps 4 and 5 have nothing to ask or to wait for then.
 
-#### 6.1.1 Proposed changes to steps 3–8 — a slow process table
+#### 6.1.1 Steps 3–8 on a slow process table
 
 **What stands.** [Decisions 87 and 93](README.md) (2026-12-01), in the user's
 words and the record's words:
@@ -2584,12 +2584,14 @@ words and the record's words:
   processes, never a thing to signal.” The user on this fix:
   «修的时候提醒修根本原因 不要打补丁式修改».
 
-**What happens now.** The host waits for the snapshot before it closes the input.
-It waits for another listing before each signal, even for the child it holds.
-In a test with just the harness and its child, both ignored TERM. Holding the
-third listing past 5 s prevented both KILLs. The core wrote `closed` with both
-`unverifiable` while both ran. With the same listing returned at once, both were
-gone at 3.01 s.
+**What happened before.** The host waited for the snapshot before it closed the
+input. It waited for another listing before each signal, even for the child it
+held. In a test with just the harness and its child, both ignored TERM. Holding
+the third listing past 5 s prevented both KILLs. The core wrote `closed` with
+both `unverifiable` while both ran. With the same listing returned at once, both
+were gone at 3.01 s. The user confirmed this design for building on 2026-12-14
+(«这份设计可以开始实现-》 开始实现吧»); what follows is as built, and what is not
+built is marked so.
 
 **The user, 2026-12-14, on what the page shows** — «ui变化可以».
 While the close is owed and the machine sees the harness still running after
@@ -2598,123 +2600,125 @@ complete: its harness process is still running”.
 It becomes `closed` when the machine has established the harness is gone and
 the close has its receipt.
 
-> **Proposed.** Keep decisions 87 and 93, rule A, the one loop, the one send
-> and the one 5 s deadline, including for a close that joins an end under way.
+> **Built.** Decisions 87 and 93, rule A, the one loop, the one send and the
+> one 5 s deadline are kept, including for a close that joins an end under way.
 >
-> **Proposed.** Count the held leader from the start, keep the entries already
-> proved and take the snapshot before asking for normal exit, allowing it
-> at most the first 0.5 s from the close (14.5).
+> **Built.** The held leader counts from the start: the entries already proved
+> are kept, and the snapshot is taken before the harness is asked to exit in its
+> own way, looking for processes for at most the first 0.5 s from the close
+> (`FIRST_LOOK`, 14.5). A snapshot whose listing fails or runs out keeps the held
+> leader under the boot it read, so a later moment lists again.
 >
-> **Proposed.** As soon as the snapshot ends or its time is up, give the
-> harness its bounded `leave` and close the input before the first signal.
+> **Built.** When the snapshot ends or its time is up, the harness is given its
+> `leave` and its input is closed before the first signal (unchanged).
 >
-> **Proposed.** Keep TERM due at the leader's exit or 1 s from the close,
-> whichever comes first, and KILL due 2 s from the look that gives TERM,
-> at the latest one look (50 ms) before the deadline.
+> **Built.** TERM is due at the leader's exit or 1 s from the close, whichever
+> comes first; KILL 2 s from the look that gives TERM, at the latest one look
+> (50 ms) before the deadline (unchanged).
 >
-> **Proposed.** With no leader to wait for, TERM is due at once.
+> **Built.** With no leader to wait for, TERM is due at once (unchanged).
 >
-> **Proposed.** Give what is due at the first look at or after its time,
-> in order, while time remains (a call already running, the loop waking
-> late or the checks of the entries themselves can still take time).
+> **Built.** What is due is given at the first look at or after its time, in
+> order, while time remains (unchanged).
 >
-> **Proposed.** At each moment first signal the open entries already held,
-> leader first, then look for new ones and give them that same signal,
-> keeping what each identity has had so it gets each signal at most once.
+> **Built.** At each moment the open entries already held are signalled first,
+> the leader first, by the one send; then the table is listed for new ones and
+> they are given that same signal (`ending::give`). What each identity has had
+> is kept, so it gets each signal at most once.
 >
-> **Proposed.** Use step 6's proofs and A2 and A3 at every send, including
-> a fresh read of the machine service's identity and the checks of the
-> process and its tie, with the child's lock held against reap as today.
+> **Built.** Every send keeps step 6's proofs and A2 and A3, including a fresh
+> read of the machine service's identity and the checks of the process and its
+> tie, with the child's lock held against reap (unchanged).
 >
-> **Proposed.** Bound the TERM scan by the KILL due time and the KILL scan
-> by the last look (4.95 s for a full end), always leaving time inside
-> each interval to check what was read and signal what it added.
+> **Built.** A scan has a nearer bound than the deadline: the TERM's scan looks
+> until a look (50 ms) before KILL is due, the KILL's until a look before the
+> last look (4.90 s for a full end), so that what it read is checked and what it
+> added is signalled inside the interval (`Ending::scan_until`).
 >
-> **Proposed.** Check the nearer bound between calls and rows, give way
-> to a due signal before doing more discovery, and keep the end's own
-> deadline for the entries already held and for the last look.
+> **Built.** The nearer bound is checked before each call and each row: past it
+> nothing more is read and the due signal is given; the end's own deadline stays
+> for the entries already held and for the last look.
 >
-> **Proposed.** Keep A2's one whole listing at each scan, including
-> the parent links through other accounts, and keep the held leader
-> and earlier proofs even if that listing fails or runs out of time.
+> **Built.** Each scan has A2's one whole listing, with the parent links through
+> other accounts; the held leader and earlier proofs are kept when that listing
+> fails or runs out of time.
 >
-> **Proposed.** On macOS take pid, parent, start and account straight
-> from `KERN_PROC_ALL`, and group and exit state for this account,
-> without first reading each process separately.
+> **Built.** On macOS a scan takes pid, parent, start and account, and of this
+> account's processes group and exit state, straight from `KERN_PROC_ALL`
+> (`Table::brief`), without reading each process first.
 >
-> **Proposed.** Keep this listing for the close separate from the
-> full rows of 14.1.2's table, so a session still to be read can never
-> be mistaken for one the system gave.
+> **Built.** That listing (`Brief`) is kept apart from 14.1.2's full rows: it has
+> no session, so a session still to be read can never be taken for one the
+> system gave.
 >
-> **Proposed.** On Linux keep the read of each pid's record for the
-> listing (the directory gives only numbers), and keep the existing
-> fallback when macOS refuses the whole table.
+> **Built.** On Linux the listing reads each pid's record (the directory gives
+> only numbers), and so does macOS where the whole table is refused; there is
+> no Linux fast path.
 >
-> **Proposed.** Index the listing by pid and by parent and walk down
-> from the held leader in memory, so even a child in the last row
-> comes before the first unrelated process.
+> **Built.** The listing is indexed by pid and by parent and walked down from
+> the held leader in memory, so a child in the last row comes before the first
+> unrelated process.
 >
-> **Proposed.** Use the walk only to choose whom to check first:
-> apply A2 to the listing, read the candidate's own row with the same
-> start and account, and prove each link under the child's lock as in A1
-> before taking a tree tie.
+> **Built.** The walk only chooses whom to check first: A2 is applied to the
+> listing, the candidate's own row is read whole with the same start and account,
+> and each link is proved under the child's lock as A1 asks before a tree tie is
+> taken.
 >
-> **Proposed.** For A2 start the walk to the machine service at the
-> candidate's original row in that listing, even if a later read shows
-> a new parent.
+> **Built.** For A2 the walk to the machine service starts at the candidate's
+> row in that listing, whatever a later read shows of its parent.
 >
-> **Proposed.** A parent gone before the check gives no new tree
-> proof, a link that cannot be checked stays unknown, and a link
-> proved before the parent exited stands.
+> **Built.** A parent gone before the check gives no tree proof, a link that
+> cannot be checked stays unknown, and a link proved before the parent exited
+> stands.
 >
-> **Proposed.** Check the leader's group next, and at a signal moment
-> give the processes just proved their signal before searching the
-> remaining rows for session members.
+> **Built.** The leader's group is checked next. At a signal moment what each
+> step proved is given its signal before the next step reads further: the tree,
+> then the group, then the remaining rows for session members.
 >
-> **Proposed.** Take the lock for every use of the held pid and give it
-> up before calling the one send, which takes the lock itself (A3).
+> **Built.** The lock is taken for every use of the held pid in a step and given
+> up before the one send, which takes it itself (A3).
 >
-> **Proposed.** A group can point to a session member but misses other
-> groups in that session, so on macOS ask `getsid` of the remaining
-> eligible processes while time remains and confirm a match by reading
-> the session between two records of the same start.
+> **Built.** A group can point to a session member but misses other groups in
+> that session, so the remaining eligible processes are read while time remains:
+> on macOS a row is `getsid` between two records of the same start.
 >
-> **Proposed.** Use only the ties of the step at hand, checking the
-> session again at a send that relies on it, and search for markers
-> last among processes with no structural tie (A4).
+> **Built, in this form.** Each tie is taken from what was read whole of that
+> process in the step that read it: its proved tree link, its session, its
+> group, a recorded command's live session; never from the listing alone. A
+> session a send relies on is checked again at the send. Markers are searched
+> last, among processes no structural tie took, and only those whose row was
+> read (A4).
 >
-> **Proposed.** Give newly proved entries the signal of this moment
-> while time remains, still once per identity and signal.
+> **Built.** Entries a later step proves get the signal of this moment while
+> time remains, still once per identity and signal.
 >
-> **Proposed.** In `incomplete` distinguish a failed or unfinished
-> listing, candidate or session rows left unread and markers left
-> unsearched, with counts when known.
+> **Built.** `incomplete` says apart a listing that failed or was not finished,
+> processes under the harness left unread, processes not looked at and processes
+> not looked at for a marker, with counts.
 >
-> **Proposed.** Keep step 7's lists for identified processes only:
-> a process can survive unseen if its parent exits before the link is
-> proved, it appears after the last scan, the listing or remaining
-> searches run out of time, or it leaves the tree and session and
-> loses its marker.
+> **Built, a stated limit.** Step 7's lists name identified processes only: a
+> process can survive unseen if its parent exits before the link is proved, it
+> appears after the last scan, the listing or remaining searches run out of
+> time, or it leaves the tree and session and loses its marker.
 >
-> **Proposed.** Keep the earlier deadline and signals on a join, use
-> the same order at a failed start (TERM due at once), and leave a death
-> alone to 2.8's group rule.
+> **Built.** A join keeps the earlier deadline and signals; a failed start runs
+> the same order (TERM due at once); a death is left to 2.8's group rule.
 >
-> **Proposed.** Report `closed` and end the close `effect`, or report
-> `stopped` at a failed start, only when no leader was started or its
-> exit or reap is known, even if other processes remain.
+> **Built.** `closed` with the close `effect`, or `stopped` at a failed start, is
+> reported only when no leader was started or its exit or reap is known, by the
+> child's state, even if other processes remain.
 >
-> **Proposed.** Without that proof (a failed wait gives none), write
-> a warning with the lists and gaps, leave any close begun and exit on
-> time without either final notice.
+> **Built.** Without that proof (a failed wait gives none), the sidecar writes a
+> warning with the lists and gaps ("the harness's exit was not confirmed"),
+> leaves any close begun and exits on time without either final notice.
 >
-> **Proposed.** Let 2.6 and 6.5 take their usual course, with the lock
-> free and the recorded harness proved before any signal, then on
-> `Dead` let the existing marker sweep for an outstanding close give
-> its own receipt and settle it once ([delivery.md](delivery.md) R8).
+> **Built (nothing of the service changed).** 2.6 and 6.5 take their usual
+> course, with the lock free and the recorded harness proved before any signal;
+> on `Dead` the existing marker sweep for an outstanding close gives its own
+> receipt and settles it once ([delivery.md](delivery.md) R8).
 >
-> **Proposed.** With a signal alone and no recorded close, leave a death
-> confirmed later to the usual `stopped` and recovery rules (no R8).
+> **Built, not tested on its own.** With a signal alone and no recorded close, a
+> death confirmed later is left to the usual `stopped` and recovery rules (no R8).
 
 ### 6.2 The marker
 
@@ -3908,49 +3912,56 @@ never only a list.
 Already held and not repeated: a close of a running agent (14.1.1), which reads the
 outcome's lists.
 
-**Proposed tests for 6.1.1**
+**Tests for 6.1.1**
 
-> **Proposed.** Give the host a test table for the snapshot and both
-> moments, keeping real single reads and sends for a harness and its child
-> that ignore TERM and live past EOF.
+> **Built.** The host has a test table for the snapshot and both moments
+> (`tied::table`, by the launch's home; nothing of it in a product build),
+> keeping real single reads and sends for a harness and its child that ignore
+> TERM and live past EOF.
 >
-> **Proposed.** After a fast control, keep the macOS whole listing fast
-> and slow each separate read so reading every row would take over 5 s.
+> **Built, without the separate fast control.** The macOS whole listing is fast
+> and each separate read slowed, so reading every row would take over 5 s.
 >
-> **Proposed.** Put a child in its own session and its child at the
-> tail, have the harness fork again after EOF while it still lives, and
-> put a process tied only by its marker at the tail too.
+> **Built, but for the marker.** A child is in its own session and its child at
+> the tail, and the harness forks again after EOF while it still lives. **Not
+> built**: a process tied only by its marker at the tail.
 >
-> **Proposed.** Require one TERM and one KILL for each proved identity,
-> already held entries before that moment's listing and the new tree
-> member before the rest of the session search, with the harness and
-> all three descendants gone before 5 s and listed as `ended`.
+> **Built.** One TERM and one KILL for each proved identity, the entries already
+> held signalled before that moment's listing, with the harness and its three
+> descendants gone before 5 s and listed as `ended`. The new tree member before
+> the rest of the session search is held by the order of the steps, not by its
+> own assertion.
 >
-> **Proposed.** On a controlled clock check the snapshot limit, the
-> two due times, a late look, a joined end, a failed start and the last
-> look against the original deadline.
+> **Not built as new tests.** The snapshot limit, the two due times, a late look,
+> a joined end, a failed start and the last look on a controlled clock: the
+> existing tests of the end keep the due times, the join and the last look; the
+> order at a failed start is checked on a scripted table.
 >
-> **Proposed.** Cut the listing, the session search and the marker
-> search separately and check the distinct gaps, the lock released,
-> no second listing and no entry for a marker never reached.
+> **Partly built.** A scan cut short on the whole table asks no unread process
+> for its environment and says what it did not read. **Not built**: the listing,
+> the session search and the marker search each cut on its own, with the lock
+> released, no second listing and no entry for a marker never reached.
 >
-> **Proposed.** Cover a session member in another group after its
-> parent has exited, and a parent that exits before or after its link
-> is proved.
+> **Built.** A session member that changed session before the send, a parent
+> that exits before its link is proved, and one that exits after.
 >
-> **Proposed.** Give a process shown under the machine service a new
-> parent at the next read and require that the listing still excludes it.
+> **Built.** A process shown under the machine service, read again under the
+> harness, is still excluded by the listing.
 >
-> **Proposed.** Change a pid's start before TERM and separately before
-> KILL and require no signal to its new owner, covering also a missing
-> ancestor, a changed account, service, session or marker and a lost hold.
+> **Partly built.** A parent's or a child's pid that names another process after
+> the listing, a child read again with another parent: no signal to the new
+> owner. Changes between TERM and KILL, and a changed account, service or marker
+> or a lost hold, are held by the earlier tests of rule A.
 >
-> **Proposed.** Refuse the leader's KILL, fail its wait or fail its last
-> read and check the warning, no premature final notice, the outstanding
-> close, 6.5's sends to the proved harness alone and R8's one receipt.
+> **Built.** The leader's KILL refused: the warning, no final notice, the close
+> still begun; a failed start likewise. On the service's fixture, the sidecar's
+> signals to its harness refused: the row `lost`, the harness ended by the
+> machine service, then `closed` with the close's outcome and its `effect`.
+> **Not built**: that 6.5's sends go to the proved harness alone and that R8
+> gives exactly one receipt are not asserted there.
 >
-> **Proposed.** With only a known child left, require `closed` with
-> that child listed and no 6.5 send.
+> **Not built.** With only a known child left, `closed` with that child listed
+> and no 6.5 send.
 
 **Decided by the user while this was written**: 144 (before every spawn of an agent, what
 its earlier starts left is swept, a start after a recorded close included; what
@@ -5052,7 +5063,7 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 | The launch deadline, `T_launch`, 120 s | "Starting" that ends in a failed launch | No: nothing says "it will never come up" | **Kept**, one for the whole launch; recorded at the launch's ask (the sweep before its spawn first asked, B8) and read from that record by every reader (2.7) |
 | A message or a stop begun and without its evidence (was `T_confirm`, 60 s) | "Cannot be confirmed" | Yes: its evidence, an error, the turn's end, a death, the user's close (a stop settles no prompt: decision 137) | **Removed**; the page shows how long it has been in progress and that the agent is held at it (4.4) |
 | A close's forced end, `T_close` (was 10 s) | A close that reports what it could not end | Partly: a process's exit is an event and ends each wait early; a process that ignores a signal gives none | **Kept and shortened** to 5 s in all (6.1); a sweep's waits and 2.8 are the same |
-| **Proposed** first snapshot, 0.5 s from the close (6.1.1) | Earlier normal exit can cost a tree tie still unread | Yes, the snapshot finishing ends the wait early | **Proposed, the design's own number** inside the first second, leaving half for normal exit when the read is slow |
+| A close's first snapshot, 0.5 s from the close (6.1.1) | Earlier normal exit can cost a tree tie still unread | Yes, the snapshot finishing ends the wait early | **Added, the design's own number** (`FIRST_LOOK`): inside the first second, leaving half for normal exit when the read is slow |
 | A request called ended 5 s after its turn's end with no `resolved` | An approval card that closes as withdrawn | Yes: `resolved` itself (measured to come after the turn's end) | **Removed** (5.5) |
 | **A `denied` card nobody answers, 1 minute** (decision 100) | The card closes as "not approved in time: recorded as declined"; until then it is a pending approval with all that follows (5.5) | No: nothing of Codex ends the offer (measured), and the agent does not wait on it | **Added, as a deadline where no event can come.** The sidecar's timer, counted from the `request` row's time; one constant of the Codex adapter |
 | The sidecar's exit after its harness died (was 5 s) | An agent that becomes `stopped` | Yes: its report being written | **Replaced**; the forced end bounds it (2.8) |
