@@ -2654,7 +2654,11 @@ the close has its receipt.
 > An entry made from the hold alone, its start not read, is marked a placeholder:
 > an identity read whole completes it, and it never replaces one, so a joining
 > close whose own listing failed leaves the start the earlier read gave (the
-> re-check of 2026-12-13). A scan and a join find entries by one index of them.
+> re-check of 2026-12-13). The row a send reads of the held child under its
+> lock completes it too, with no second read, so a table that can never be
+> listed still gives the receipt the start that send proved; one no row ever
+> completed is listed with its start empty, not known, never 0 (the third check
+> of 2026-12-14). A scan and a join find entries by one index of them.
 >
 > **Built.** When the snapshot ends or its time is up, the harness is given its
 > `leave` and its input is closed before the first signal (unchanged).
@@ -2794,9 +2798,13 @@ the close has its receipt.
 > time, or it leaves the tree and session and loses its marker.
 >
 > **Built.** A join keeps the earlier deadline and signals; a failed start runs
-> the same order (TERM due at once), each of its looks deciding its finish and
-> its wait on the time after its work, never the time the look began at; a death
-> is left to 2.8's group rule.
+> the same order (TERM due at once), its deadline counted from before its
+> snapshot and its first look at the time after it, so the snapshot takes
+> nothing of the 2 s between TERM and KILL, and a look that comes that late
+> finds both due and gives them in turn; each of its looks decides its finish
+> and its wait on the time after its work, never the time the look began at.
+> The host's end and a failed start's give a look's signals and read what is
+> gone by one call (`Ending::act`). A death is left to 2.8's group rule.
 >
 > **Built.** `closed` with the close `effect`, or `stopped` at a failed start, is
 > reported only when no leader was started or its exit or reap is known, by the
@@ -4066,19 +4074,28 @@ outcome's lists.
 > past its scan bound lists nothing.
 >
 > **Built.** The listing, the step over the remaining rows and the marker search
-> each cut at a named call: what was read, the count not read, no environment
-> asked after the cut, no entry for what was not read, one listing, and the
-> held leader's lock free. A proof cut by a look's bound and a marker not asked
-> for it are each held alone: a member of the harness's session whose link was
-> cut, and a process whose link could not be read and whose marker was not
-> asked, each without an entry and given TERM at the next moment.
+> each cut at a named call, by the product's own snapshot: where the cut fell
+> before the listing (the boot's read the slow one), nothing read after the
+> boot, the held leader alone, the cut said; else what was read, the count not
+> read, no environment asked after the cut, no entry for what was not read, one
+> listing, and the held leader's lock free. A proof cut by a look's bound and a
+> marker not asked for it are each held alone: a member of the harness's
+> session whose link was cut, and a process whose link could not be read and
+> whose marker was not asked, each without an entry and given TERM at the next
+> moment; the tree's step counts each row under the harness it did not prove,
+> as the trace shows it.
 >
 > **Built.** On a close's own times (TERM at 1 s): its TERMs stop before the next
-> process once KILL is due, and so do the reads between the moments, each held
-> alone, the held leader having KILL next; a late look gives TERM and KILL in
-> turn, the leader first; a failed start's look whose work reached KILL's time
-> does not sleep. The cutoff of the machine service's read is asserted as a
-> value; the end waits for the harness's last line to be taken.
+> process once KILL is due, for the members held at the snapshot and for a
+> batch that joins after it, and so do the reads between the moments, each held
+> alone, the held leader having KILL next; a late look (the end's own, half a
+> look before its deadline) gives TERM and KILL in turn, the leader first; a
+> failed start's look whose work reached KILL's time does not sleep, and one
+> whose snapshot took until its deadline gives TERM then KILL. The cutoff of the
+> machine service's read is asserted as a value and as what the read waits by;
+> a join's completion of the held leader's start is asserted as the join
+> returns; the end waits for the harness's last line to be taken, not only for
+> its output to be closed.
 >
 > **Built.** Each check of the whole table's proof held alone (the parent gone,
 > the parent's start, the row's start, the child's start at its link), each case
