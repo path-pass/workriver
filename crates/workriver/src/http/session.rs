@@ -188,7 +188,7 @@ async fn code(State(e): State<Arc<Entry>>, called: Called) -> Answer<Code> {
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts")]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct Exchange {
     code: String,
 }

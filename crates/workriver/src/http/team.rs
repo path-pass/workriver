@@ -243,7 +243,7 @@ fn agent_now(e: &Entry, called: &Called, agent: &AgentId, more: AgentMore) -> An
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct HandoffIn {
     handoff: String,
 }
@@ -261,7 +261,7 @@ async fn finish(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct LineIn {
     title: String,
     #[serde(default)]
@@ -289,7 +289,7 @@ async fn add_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct LineEditIn {
     title: Option<String>,
     branch: Option<String>,
@@ -342,7 +342,7 @@ async fn reopen_line(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct TaskIn {
     kind: String,
     title: String,
@@ -350,8 +350,10 @@ pub(super) struct TaskIn {
     #[serde(default)]
     line: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     blind: bool,
     #[serde(default)]
+    #[ts(optional = nullable)]
     after: Vec<String>,
     #[serde(default)]
     reviews: Option<String>,
@@ -382,7 +384,7 @@ async fn add_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct TaskEditIn {
     title: Option<String>,
     text: Option<String>,
@@ -402,7 +404,7 @@ async fn edit_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<S
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct AssignIn {
     agent: String,
 }
@@ -421,7 +423,7 @@ async fn assign(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct WorkerIn {
     name: String,
     harness: String,
@@ -470,7 +472,7 @@ async fn start_task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct FindingIn {
     level: String,
     text: String,
@@ -478,10 +480,11 @@ pub(super) struct FindingIn {
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct DeliverIn {
     note: String,
     #[serde(default)]
+    #[ts(optional = nullable)]
     findings: Vec<FindingIn>,
     #[serde(default)]
     reviewed_sha: Option<String>,
@@ -502,7 +505,7 @@ async fn deliver(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct EvidenceIn {
     command: String,
     result: String,
@@ -521,7 +524,7 @@ async fn add_evidence(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "TextIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "TextIn", optional_fields = nullable)]
 pub(super) struct NoteIn {
     text: String,
 }
@@ -539,7 +542,7 @@ async fn add_note(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct DecideIn {
     decision: String,
     #[serde(default)]
@@ -560,7 +563,7 @@ async fn decide(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Stri
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "MergeRequestIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "MergeRequestIn", optional_fields = nullable)]
 pub(super) struct RequestIn {
     branch: String,
     head_sha: String,
@@ -589,7 +592,7 @@ async fn withdraw(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "MergedIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "MergedIn", optional_fields = nullable)]
 pub(super) struct DoneIn {
     sha: String,
     how: String,
@@ -631,7 +634,7 @@ async fn start_worker(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct StopIn {
     generation: u32,
     turn: u32,
@@ -650,7 +653,7 @@ async fn stop(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct CloseIn {
     generation: u32,
 }

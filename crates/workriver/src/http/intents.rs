@@ -165,7 +165,7 @@ pub(super) struct IntentNow {
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct IntentIn {
     title: String,
     goal: String,
@@ -200,12 +200,14 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<St
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "IntentEditIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "IntentEditIn", optional_fields = nullable)]
 pub(super) struct EditIn {
     title: Option<String>,
     goal: Option<String>,
     brief: Option<String>,
+    // Left out, or null to take the size away: the outer Option is the leaving out.
     #[serde(default, deserialize_with = "super::todos::present")]
+    #[ts(optional)]
     size: Option<Option<String>>,
 }
 
@@ -234,7 +236,7 @@ async fn lead(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "IntentRankIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "IntentRankIn", optional_fields = nullable)]
 pub(super) struct RankIn {
     rank: i64,
 }
@@ -252,7 +254,7 @@ async fn rank(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct DelegateIn {
     machine: String,
     #[serde(default)]
@@ -286,7 +288,7 @@ async fn start_again(State(e): State<Arc<Entry>>, called: Called, Path(id): Path
 
 #[derive(Deserialize, Default, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "IntentNoteIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "IntentNoteIn", optional_fields = nullable)]
 pub(super) struct NoteIn {
     #[serde(default)]
     note: Option<String>,

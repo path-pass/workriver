@@ -205,7 +205,7 @@ async fn beginnings(State(e): State<Arc<Entry>>, called: Called, Query(q): Param
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct MarkIn {
     place: String,
     #[serde(default)]
@@ -242,7 +242,7 @@ async fn mark_read(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Ans
 /// `teamlead`, `agent:<id>`), its text, and the page's draft id.
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct PostIn {
     place: String,
     root: Option<String>,

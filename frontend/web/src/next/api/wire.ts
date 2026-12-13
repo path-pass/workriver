@@ -40,7 +40,7 @@ export type AgentState = "starting" | "idle" | "working" | "blocked" | "lost" | 
 /**
  * W27's body: the option picked, or the form's answer; exactly one.
  */
-export type AnswerIn = { option?: string, answer: unknown, };
+export type AnswerIn = { option?: string | null, answer?: unknown, };
 
 /**
  * An answer to a request, with its delivery's state; R24's part (the user's) adds its words.
@@ -180,11 +180,11 @@ task: string | null, };
  */
 export type Conversation = { messages: Array<Message>, upto: string, older?: string, newer?: string, names?: { [key in string]: Name }, };
 
-export type DecideIn = { decision: string, note?: string, };
+export type DecideIn = { decision: string, note?: string | null, };
 
-export type DelegateIn = { machine: string, lead?: ModelIn, brief?: string, };
+export type DelegateIn = { machine: string, lead?: ModelIn | null, brief?: string | null, };
 
-export type DeliverIn = { note: string, findings: Array<FindingIn>, reviewed_sha?: string, };
+export type DeliverIn = { note: string, findings?: Array<FindingIn>, reviewed_sha?: string | null, };
 
 /**
  * A delivered input: its thing's id and its delivery's state.
@@ -343,11 +343,11 @@ export type InputOne = { input: Input, };
 
 export type Intent = { id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
 
-export type IntentEditIn = { title?: string, goal?: string, brief?: string, size?: string | null, };
+export type IntentEditIn = { title?: string | null, goal?: string | null, brief?: string | null, size?: string | null, };
 
-export type IntentIn = { title: string, goal: string, lead?: ModelIn, note?: string, size?: string, };
+export type IntentIn = { title: string, goal: string, lead?: ModelIn | null, note?: string | null, size?: string | null, };
 
-export type IntentNoteIn = { note?: string, };
+export type IntentNoteIn = { note?: string | null, };
 
 /**
  * An intent after a write (R4), with what the write says besides.
@@ -393,14 +393,14 @@ reading: string, files: Page<FilePatch>, commits?: Array<Commit>, more_commits?:
  */
 commit?: string, };
 
-export type LineEditIn = { title?: string, branch?: string, base?: string, worktree?: string, };
+export type LineEditIn = { title?: string | null, branch?: string | null, base?: string | null, worktree?: string | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
  */
 export type LineId = string;
 
-export type LineIn = { title: string, repository?: string, branch?: string, base?: string, worktree?: string, };
+export type LineIn = { title: string, repository?: string | null, branch?: string | null, base?: string | null, worktree?: string | null, };
 
 /**
  * A line after a write (R6).
@@ -464,7 +464,7 @@ export type MachineState = "active" | "removed";
  */
 export type Machines = { items: Array<Machine>, this: string, };
 
-export type MarkIn = { place: string, root?: string, upto: number, };
+export type MarkIn = { place: string, root?: string | null, upto: number, };
 
 /**
  * W24 mark read: the place read up to `upto`, in a unit of the side chat names for read
@@ -539,7 +539,7 @@ export type MessagePage = { items: Array<Message>, next?: string, names?: { [key
  */
 export type Model = { harness: string, model: string | null, };
 
-export type ModelIn = { harness: string, model?: string, };
+export type ModelIn = { harness: string, model?: string | null, };
 
 /**
  * What an id names (page.md 3.4): its kind, its page name, its title and whether it is an
@@ -625,7 +625,7 @@ export type Place = { channel: Channel, root: string | null, };
  * A post's body (page.md 14.2): its place, at most one recipient (`human`, `manager`,
  * `teamlead`, `agent:<id>`), its text, and the page's draft id.
  */
-export type PostIn = { place: string, root?: string, to?: string, text: string, draft?: string, };
+export type PostIn = { place: string, root?: string | null, to?: string | null, text: string, draft?: string | null, };
 
 /**
  * A process as a close's or a sweep's outcome names it (runtime.md 5), as the sidecar's
@@ -642,7 +642,7 @@ export type Processes = { items: Array<Listed>, complete: boolean, incomplete?: 
 
 export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
 
-export type ProjectEditIn = { title?: string, manager?: ModelIn, lead?: ModelIn, };
+export type ProjectEditIn = { title?: string | null, manager?: ModelIn | null, lead?: ModelIn | null, };
 
 export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
 
@@ -899,14 +899,14 @@ export type Task = { id: TaskId, intent: string, no: number, line: LineId | null
  */
 answers?: Array<GateAnswer>, };
 
-export type TaskEditIn = { title?: string, text?: string, };
+export type TaskEditIn = { title?: string | null, text?: string | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
  */
 export type TaskId = string;
 
-export type TaskIn = { kind: string, title: string, text: string, line?: string, blind: boolean, after: Array<string>, reviews?: string, cause?: string, };
+export type TaskIn = { kind: string, title: string, text: string, line?: string | null, blind?: boolean, after?: Array<string>, reviews?: string | null, cause?: string | null, };
 
 export type TaskKind = "implement" | "review" | "gate" | "research";
 
@@ -958,14 +958,14 @@ export type ThisMachine = { id: string, name: string | null, };
  */
 export type Todo = { id: TodoId, project: string, title: string, text: string, size: Size | null, rank: number, added_by: AddedBy, state: TodoState, intent: string | null, created_at: string, updated_at: string, };
 
-export type TodoEditIn = { title?: string, text?: string, size?: string | null, };
+export type TodoEditIn = { title?: string | null, text?: string | null, size?: string | null, };
 
 /**
  * On the wire, its text (wire.md 2 item 3).
  */
 export type TodoId = string;
 
-export type TodoIn = { title: string, text: string, size?: string, };
+export type TodoIn = { title: string, text?: string, size?: string | null, };
 
 /**
  * One to-do (R21); after `todo start`, the draft it became and its card too.
@@ -1013,4 +1013,4 @@ export type WholeFile = { line: LineId, from: string, to: string, file: FilePatc
  */
 export type Word = "not_delivered" | "not_delivered_ended" | "in_progress" | "took_effect" | "did_not_take_effect" | "cannot_be_confirmed" | "taken_back";
 
-export type WorkerIn = { name: string, harness: string, model?: string, dir?: string, };
+export type WorkerIn = { name: string, harness: string, model?: string | null, dir?: string | null, };

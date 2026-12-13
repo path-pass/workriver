@@ -119,10 +119,11 @@ fn todo_now(e: &Entry, called: &Called, id: &TodoId) -> Answer<Receipt<TodoNow>>
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct TodoIn {
     title: String,
     #[serde(default)]
+    #[ts(optional = nullable)]
     text: String,
     #[serde(default)]
     size: Option<String>,
@@ -142,11 +143,13 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, Path(project): Path<St
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "TodoEditIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "TodoEditIn", optional_fields = nullable)]
 pub(super) struct EditIn {
     title: Option<String>,
     text: Option<String>,
+    // Left out, or null to take the size away: the outer Option is the leaving out.
     #[serde(default, deserialize_with = "present")]
+    #[ts(optional)]
     size: Option<Option<String>>,
 }
 
@@ -164,7 +167,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", rename = "TodoRankIn", optional_fields)]
+#[ts(export_to = "wire.ts", rename = "TodoRankIn", optional_fields = nullable)]
 pub(super) struct RankIn {
     rank: i64,
 }

@@ -249,7 +249,7 @@ async fn machines(State(e): State<Arc<Entry>>, called: Called) -> Answer<Machine
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub struct ModelIn {
     pub harness: String,
     #[serde(default)]
@@ -286,7 +286,7 @@ fn project_receipt(e: &Entry, called: &Called, id: &ProjectId) -> Answer<Receipt
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct ProjectIn {
     title: String,
     manager: ModelIn,
@@ -306,7 +306,7 @@ async fn add(State(e): State<Arc<Entry>>, called: Called, b: Bytes) -> Answer<Re
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct ProjectEditIn {
     title: Option<String>,
     manager: Option<ModelIn>,
@@ -374,7 +374,7 @@ fn source(s: SourceIn) -> Result<Source, Refusal> {
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct RepositoryIn {
     name: String,
     source: SourceIn,
@@ -415,7 +415,7 @@ async fn add_repository(State(e): State<Arc<Entry>>, called: Called, Path(id): P
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct RepositoryEditIn {
     source: SourceIn,
 }
@@ -448,7 +448,7 @@ async fn remove_repository(State(e): State<Arc<Entry>>, called: Called, Path(id)
 
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct MachineIn {
     id: String,
     name: String,

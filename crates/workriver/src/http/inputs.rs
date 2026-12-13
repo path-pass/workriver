@@ -38,7 +38,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
 /// W30's body: the entries the page listed, each whole.
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts")]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct SweepIn {
     #[ts(as = "Vec<ListedForm>")]
     processes: Vec<Value>,
@@ -195,10 +195,10 @@ async fn request(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
 /// W27's body: the option picked, or the form's answer; exactly one.
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-#[ts(export_to = "wire.ts", optional_fields)]
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
 pub(super) struct AnswerIn {
     option: Option<String>,
-    #[ts(type = "unknown")]
+    #[ts(optional = nullable, type = "unknown")]
     answer: Option<Value>,
 }
 

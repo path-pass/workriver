@@ -78,9 +78,20 @@ and of `Option` ([docs.rs, the `TS` derive](https://docs.rs/ts-rs/12.0.1/ts_rs/t
    nullable addition (`team`: absent, or null when there is none) is `Option<Option<T>>`
    with the same two, so `t?: T | null`. A field given the first and not the second comes
    out `t: T | null`: the committed file shows it in the diff, which is where it is caught.
-   **A request body** is the other way round: an `Option` the page may leave out (`PostIn`'s
-   `root`, `to`, `draft`; the edits' fields) is `t?: T` by `#[ts(optional_fields)]` on the
-   request struct, once per struct.
+   **A request body** says what serde takes, no narrower. One rule, once per request
+   struct: `#[ts(optional_fields = nullable)]`, so every `Option` field is `t?: T | null`
+   (serde takes it left out or null). Two cases need a field attribute, because ts-rs
+   reads `#[serde(default)]` only together with `skip_serializing` (`optional.rs`, `apply`),
+   which a request has no reason to carry: a defaulted field that is not an `Option`
+   (`TaskIn`'s `blind`, `after`; `DeliverIn`'s `findings`; `TodoIn`'s `text`) takes
+   `#[ts(optional = nullable)]`, which leaves its type as it is, so `t?: T` (left out takes
+   the default, null is refused, as serde does); an edit's three-way field
+   (`Option<Option<T>>` read by `present`: left out, null, or a value) takes `#[ts(optional)]`,
+   so `t?: T | null`. A field whose type is overridden (`AnswerIn`'s `answer`, a JSON value)
+   names its optionality on itself, as the struct's rule does not reach a `type`.
+   The test is `W/api/__fixtures__/requests.ts`: the smallest lawful body of each request
+   type and each of its `Option` fields given as null, which only `tsc` reads; a declaration
+   narrower than the service fails to compile.
 5. **Tagged unions are struct variants.** serde's internal tag refuses a newtype variant of
    a number at run time ([serde](https://serde.rs/enum-representations.html): "works for
    struct variants, newtype variants containing structs or maps, and unit variants"). So
