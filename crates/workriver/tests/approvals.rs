@@ -225,9 +225,14 @@ fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
     let lead = t.crew.team.lead.id.clone();
     t.sidecar(&lead, t.agent(&lead).generation);
     t.run();
+    // Its first turn: W12's notice, which waited for its first start.
+    let first: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt")).map(|(v, _)| v["text"].to_string()).collect());
+    assert!(first.len() == 1 && first[0].ends_with("This intent is delegated to you.\""), "{first:?}");
+    t.turn_done(&lead, "h0");
     let w = &t.k.w;
     let gate = w.task(&t.crew.team, workriver::work::Kind::Gate, None);
-    assert!(w.work().make_gate_wait(&gate).unwrap());
+    // X17, in the pass the gate's commit starts.
+    t.run();
     inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Fail("the button does nothing".into())).unwrap();
     t.tell(Event::Changed);
     t.run();

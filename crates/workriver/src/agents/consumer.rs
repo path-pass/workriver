@@ -565,9 +565,10 @@ impl Consumer {
         self.ask(ag, ActionId::launch(id, g), SweepTarget::Before { agent: id.clone(), generation: g });
     }
 
-    /// "Rows changed" (runtime.md 12.1 item 4): `agents`'
-    /// reactions (a claim among them checks its conditions in its own unit, `may_claim`); then
-    /// each agent's step.
+    /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: `work`'s and
+    /// `agents`' reactions in the order of permissions.md 7.3 (X1, X2, X3, X17; then X10, X12,
+    /// X14), each target in a unit of its own (a claim among them checks its conditions in its
+    /// own unit, `may_claim`); then each agent's step, which spawns what they claimed.
     fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -575,7 +576,11 @@ impl Consumer {
         let failed_before = out.failures.len();
         let Some(ids) = pass_agents(ag, out) else { return };
         let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
+            ("start the teams", targets(ag.work.start_teams(), out)),
+            ("stop the teams", targets(ag.work.stop_teams(), out)),
             ("close a stopped team's agents", targets(ag.close_for_stopped(&ids), out)),
+            ("close the finished teams' teamleads", targets(ag.close_finished_teamleads(&ids), out)),
+            ("make the gates wait", targets(ag.work.make_gates_wait(), out)),
             ("recover", targets(ag.recover(), out)),
             ("start the managers", targets(ag.start_managers(), out)),
             ("stop the managers", targets(ag.stop_managers(false), out)),

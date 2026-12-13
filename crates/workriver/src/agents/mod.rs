@@ -6,8 +6,9 @@
 //! start by its teamlead, a stop of a turn, a close, a resume); its reactions X10 (recover a
 //! manager or teamlead), X11 (complete or fail a launch), X12 (managers), X13 (harnesses), X14
 //! (idle reminders), X18 (a sidecar's frames) and X25
-//! (spawn a claimed launch), with `agents`' part of X2 (close a stopped team's agents); its
-//! read R12, and R3's harness rows.
+//! (spawn a claimed launch), with `agents`' part of X2 (close a stopped team's agents) and X3
+//! (close a finished team's teamlead); its read R12, and R3's harness rows. Its consumer's pass
+//! runs `work`'s reactions too (X1, X2's first target, X17).
 //!
 //! Everything sent to an agent is a delivery (delivery.md): the delivery module is the only
 //! writer of a delivery's state. `agents` answers what delivery asks of a thing that is not a
@@ -20,7 +21,7 @@
 //! - **One queue, one consumer** (runtime.md 12.1 item 4, [`Consumer`]): every sidecar's
 //!   `hello` and frames, a connection's end, a child's exit, "rows changed", a deadline and a
 //!   sweep's completion go into the daemon's one queue; the one consumer handles each. "Rows
-//!   changed" names no agent: it starts a pass, which runs `agents`' reactions, the arrival of
+//!   changed" names no agent: it starts a pass, which runs `work`'s and `agents`' reactions, the arrival of
 //!   what this machine keeps, and for each agent the spawn of a claim (12.1 item 5) and what a
 //!   dead generation leaves (delivery.md R8). [`Daemon`] is the thread and queue around it;
 //!   the tests are the queue and call [`Consumer::handle`] one event at a time.
@@ -262,6 +263,8 @@ pub struct Agents<'a, B: ChatStore> {
     pub delivery: &'a Deliveries<'a, B>,
     /// What the machine last showed of each start with no binding, for the page.
     pub looks: &'a looks::Looks,
+    /// `work` on this machine: the consumer's pass runs its reactions (X1, X2, X17).
+    pub work: &'a work::Work<'a, B>,
 }
 
 impl<B: ChatStore> Clone for Agents<'_, B> {
@@ -1092,6 +1095,37 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             })
         };
         Ok(ids.iter().map(|id| each("close a stopped team's agent", id.clone(), one(id))).collect())
+    }
+
+    /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by
+    /// workriver once it is idle, none of its requests is pending and no delivery to it is
+    /// waiting or in progress (permissions.md 7.3; README 5.2), all read in its own unit. What
+    /// waits for it keeps it open: X3 runs again when that is settled. In the same unit, the
+    /// system's notice to the manager in the intent's channel that the intent can be done
+    /// (agents-cli.md 5.2). Run again, it closes none twice.
+    pub fn close_finished_teamleads(&self, ids: &[AgentId]) -> Result<Each<AgentId, bool>, Error> {
+        let one = |id: &AgentId| {
+            self.b.write(|unit| {
+                let view = B::view(unit);
+                let a = self.row(view, id)?;
+                let Some(intent) = a.intent().filter(|_| a.role() == Role::Teamlead) else { return Ok(false) };
+                if a.state != AgentState::Idle || a.machine.as_ref() != Some(self.me()) || closes(self.b, view, &a)?.closed() {
+                    return Ok(false);
+                }
+                if !work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
+                    return Ok(false);
+                }
+                if inputs::pending_of(self.b, view, id)? || !delivery::waiting(self.b, view, id)?.is_empty() {
+                    return Ok(false);
+                }
+                let g = a.generation;
+                self.write_local(unit, &a, g, Order::Close, Sender::System)?;
+                let channel = Place::main(Channel::Intent(intent.clone()));
+                post(self.b, self.chat, unit, &channel, Recipient::Manager, "The team is closed: the intent can be done.", work::RecordKind::Intent.record(intent))?;
+                Ok::<_, Error>(true)
+            })
+        };
+        Ok(ids.iter().map(|id| each("close a finished team's teamlead", id.clone(), one(id))).collect())
     }
 
     // --- X10, X12 ---

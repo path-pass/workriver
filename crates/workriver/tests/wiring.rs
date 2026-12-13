@@ -130,10 +130,11 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let me = w.n.me.clone();
 
     // The user makes an intent of the project it made and delegates it here; X1 starts its
-    // team (the agents' runtime stood in: its launch completes).
+    // team in a pass (the agents' runtime stood in: its launch completes).
     let intent = w.work().add_intent(&w.user, &w.project, &new_intent("wired")).unwrap();
     w.work().delegate(&w.user, &intent, &me, None, None).unwrap();
-    let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
+    w.pass();
+    let lead = w.n.b.read(|v| workriver::agents::role(w.n.b, v, &w.project, Some(&intent))).unwrap().expect("the teamlead's row").id;
     w.launched(&intent, Ok(()));
     w.n.set_life(&lead, "running", false);
     let tl = w.n.caller_of(&w.n.stand_agent(&lead));
@@ -165,9 +166,9 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // After it delivers it is still a blind worker: its scope is its thread.
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));
 
-    // A gate after the review waits for the user (X17).
+    // A gate after the review waits for the user (X17, in a pass).
     let gate = w.work().add_task(&tl, &intent, &NewTask { after: vec![review.clone()], ..new_task(Kind::Gate, "try it") }).unwrap();
-    assert!(w.work().make_gate_wait(&gate).unwrap());
+    w.pass();
 
     // The line closes with its handoff; its merge is requested, the manager answers in the
     // channel (README 5.6), and its result is recorded.
@@ -180,12 +181,14 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     let system = Author::System;
     let lead_author = Author::Agent(lead.clone());
 
-    // The intent's main line, in the order written (`pos`): the tasks' roots, the handoff, the
-    // request, the manager's answer (showing no record) and the result, each other showing
-    // its own record.
+    // The intent's main line, in the order written (`pos`): W12's notice to the teamlead, the
+    // tasks' roots, the handoff, the request, the manager's answer (showing no record) and the
+    // result, each other showing its own record.
     let main = all(w, &intent_channel(&intent));
     let shown: Vec<_> = main.iter().filter(|m| m.record.is_some()).map(|m| card(w, m)).collect();
+    assert_eq!(main[0].text.as_str(), "This intent is delegated to you.");
     assert_eq!(shown, vec![
+        ("intent", intent.as_str(), system.clone(), Some(Recipient::Teamlead), true),
         ("task", implement.as_str(), system.clone(), None, false),
         ("task", review.as_str(), system.clone(), None, false),
         ("task", gate.as_str(), system.clone(), None, false),
@@ -194,10 +197,10 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
         ("merge_result", request.as_str(), lead_author.clone(), Some(Recipient::Manager), true),
     ]);
     assert!(main.windows(2).all(|p| p[0].pos < p[1].pos), "in pos order");
-    let turn = &main[5];
+    let turn = &main[6];
     assert_eq!((turn.record.as_ref(), &turn.author, turn.recipient.as_ref(), has_row(w, &turn.id)), (None, &Author::Agent(w.manager.id.clone()), Some(&Recipient::Teamlead), true));
     // The tasks' threads are under their roots.
-    assert_eq!([&t_impl.thread_root, &t_review.thread_root, &t_gate.thread_root], [&main[0].id, &main[1].id, &main[2].id]);
+    assert_eq!([&t_impl.thread_root, &t_review.thread_root, &t_gate.thread_root], [&main[1].id, &main[2].id, &main[3].id]);
 
     // The implementation's thread: "assigned to you" to the worker, the delivery note to the
     // teamlead, which the task keeps as its delivery and reads back from chat.
@@ -228,20 +231,21 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // Nothing in the project's channel.
     assert!(all(w, &Place::main(Channel::Project(w.project.clone()))).is_empty());
 
-    // Hand-over, by (order number, arrival number) alone. The teamlead: the manager's answer
-    // (a manager's message) first, then its workers' notices in the order they arrived.
+    // Hand-over, by (order number, arrival number) alone. The teamlead: W12's notice (a
+    // system message), the manager's answer (a manager's message), then its workers' notices
+    // in the order they arrived.
     let to_lead = handed(&k, &lead);
     let got: Vec<_> = to_lead.iter().map(|(m, _)| m.clone()).collect();
-    assert_eq!(got, vec![turn.id.clone(), implement_thread[1].id.clone(), review_thread[1].id.clone()]);
-    assert_eq!(to_lead[1].1, format!("From agent {} (worker), in the channel of intent {intent}, in the thread of message {}; message {}.\n\nbuilt", worker.id, t_impl.thread_root, implement_thread[1].id));
-    assert!(to_lead[0].1.starts_with(&format!("From agent {} (manager)", w.manager.id)), "{}", to_lead[0].1);
+    assert_eq!(got, vec![main[0].id.clone(), turn.id.clone(), implement_thread[1].id.clone(), review_thread[1].id.clone()]);
+    assert_eq!(to_lead[2].1, format!("From agent {} (worker), in the channel of intent {intent}, in the thread of message {}; message {}.\n\nbuilt", worker.id, t_impl.thread_root, implement_thread[1].id));
+    assert!(to_lead[1].1.starts_with(&format!("From agent {} (manager)", w.manager.id)), "{}", to_lead[1].1);
     // The worker: its assignment, from the teamlead.
     let to_worker = handed(&k, &worker.id);
     assert_eq!(to_worker.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![implement_thread[0].id.clone()]);
     assert!(to_worker[0].1.starts_with(&format!("From agent {lead} (teamlead)")));
     // The manager: the handoff, the request, the result.
     let to_manager = handed(&k, &w.manager.id);
-    assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[3].id.clone(), main[4].id.clone(), main[6].id.clone()]);
+    assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[4].id.clone(), main[5].id.clone(), main[7].id.clone()]);
     // Nothing more waits for anyone; the user's is not a delivery.
     for a in [&lead, &worker.id, &reviewer.id, &w.manager.id] {
         assert!(hand_over(&k, a).is_none());
@@ -275,9 +279,9 @@ fn the_manager_s_answers_reach_a_live_teamlead_in_the_order_they_were_posted() {
         (manager.clone(), Some(Recipient::Teamlead), true, "Merge now."),
         (manager.clone(), Some(Recipient::Teamlead), true, "Wait: take main in first."),
     ]);
-    // The teamlead is handed both, in the order they were posted.
+    // The teamlead is handed both, in the order they were posted, after W12's notice.
     let to_lead: Vec<_> = handed(&k, &t.lead.id).into_iter().map(|(m, _)| m).collect();
-    assert_eq!(to_lead, vec![answers[0].id.clone(), answers[1].id.clone()]);
+    assert_eq!(to_lead, vec![main[0].id.clone(), answers[0].id.clone(), answers[1].id.clone()]);
 }
 
 #[test]
@@ -299,10 +303,9 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     ]);
     assert_eq!((card(w, from_above[1]).1, from_above[1].text.clone()), (t.intent.as_str(), format!("The intent is superseded by intent {next}.")));
 
-    // X2 stops the old team; what reaches its teamlead now is `delivery`'s and the agents'
-    // to decide (its object), not chat's.
-    assert!(w.work().teams_to_stop().unwrap().contains(&t.intent));
-    w.work().stop_team(&t.intent).unwrap();
+    // X2 stops the old team in a pass; what reaches its teamlead now is `delivery`'s and the
+    // agents' to decide (its object), not chat's.
+    w.pass();
     assert_eq!(w.n.b.read(|v| work::show_team(w.n.b, v, &w.user, &t.intent)).unwrap().map(|team| team.state), Some(TeamState::Stopped));
 }
 
@@ -363,8 +366,9 @@ fn a_teamlead_taking_an_unassigned_task_gets_the_assignment_reply_through_chat()
     let in_thread = replies(w, &t.intent, &task(w, &id).thread_root);
     let lead = Author::Agent(t.lead.id.clone());
     assert_eq!(in_thread.iter().map(|m| card(w, m)).collect::<Vec<_>>(), vec![("assigned", id.as_str(), lead, Some(Recipient::Agent(t.lead.id.clone())), true)]);
+    let delegated = all(w, &intent_channel(&t.intent))[0].id.clone();
     let to_lead: Vec<_> = handed(&k, &t.lead.id).into_iter().map(|(m, _)| m).collect();
-    assert_eq!(to_lead, vec![in_thread[0].id.clone()]);
+    assert_eq!(to_lead, vec![delegated, in_thread[0].id.clone()]);
 }
 
 #[test]

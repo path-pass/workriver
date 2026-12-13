@@ -149,6 +149,8 @@ pub struct T {
     pub d: &'static Deliveries<'static, Sqlite>,
     /// What the consumer noted of each start's looks.
     pub looks: &'static workriver::agents::looks::Looks,
+    /// `work` on this world's machine: the pass runs its reactions.
+    pub work: &'static workriver::work::Work<'static, Sqlite>,
     pub consumer: RefCell<Consumer>,
     /// The loop's time each event is handled at: moved by the test alone ([`T::handle`]).
     pub clock: Cell<Instant>,
@@ -220,6 +222,7 @@ impl T {
             m,
             d,
             looks: Box::leak(Box::default()),
+            work: Box::leak(Box::new(k.w.work())),
             consumer: RefCell::new(Consumer::default()),
             clock: Cell::new(Instant::now()),
             queue: RefCell::default(),
@@ -259,7 +262,7 @@ impl T {
     pub fn ag(&self) -> Agents<'static, Sqlite> {
         let k: &'static Keeper = self.k;
         let n = &k.w.n;
-        Agents { b: n.b, here: &k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks }
+        Agents { b: n.b, here: &k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks, work: self.work }
     }
 
     pub fn x(&self) -> AgentId {
@@ -539,6 +542,12 @@ impl T {
     pub fn line(&self, a: &AgentId, v: Value) {
         self.cars.borrow_mut().get_mut(a).unwrap().r.harness(v);
         self.run();
+    }
+
+    /// Agent `a`'s harness runs turn `h` for the prompt written last, and completes it.
+    pub fn turn_done(&self, a: &AgentId, h: &str) {
+        self.cars.borrow_mut().get_mut(a).unwrap().r.runs(h);
+        self.line(a, json!({"t": "ended", "turn": h, "how": "completed"}));
     }
 
     /// The agent's sidecar is killed: its connection ends, and the machine shows its

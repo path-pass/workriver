@@ -230,7 +230,7 @@ fn daemon(args: &[String]) -> i32 {
     };
     match world {
         Some(texts) => {
-            let mut c = Case::build(up, data.clone(), port, None, false);
+            let mut c = Case::build(up, data.clone(), port, None, false, true);
             let at = args.iter().position(|a| a == "--hold-at").map(|i| args[i + 1].clone());
             let ready: Vec<String> = if let Some(point) = at {
                 // V4: the worker's launch held at `point` (a sweep's or the spawn's) for the test
@@ -576,13 +576,24 @@ impl Case {
         let data = owner.data.clone();
         let port = free_port();
         let up = open(&data, port, &o).unwrap();
-        Case::build(up, data, port, Some(owner), true)
+        Case::build(up, data, port, Some(owner), true, true)
+    }
+
+    /// A daemon over a new data directory whose intent is a draft: no team, nothing started.
+    fn draft() -> Case {
+        let owner = Owner::new();
+        let data = owner.data.clone();
+        let port = free_port();
+        let up = open(&data, port, &Opts::default()).unwrap();
+        Case::build(up, data, port, Some(owner), true, false)
     }
 
     /// The world over a daemon put together and not started, then started. `moves`: every
     /// change of a delivery's state is logged behind the module's back, by triggers the store
-    /// will not open with again (a case whose daemon is started again has none).
-    fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool) -> Case {
+    /// will not open with again (a case whose daemon is started again has none). `delegated`:
+    /// the intent is delegated to this machine before the start, and the start brings its
+    /// teamlead up; otherwise it stays a draft.
+    fn build(up: Up, data: PathBuf, port: u16, owner: Option<Owner>, moves: bool, delegated: bool) -> Case {
         let parts = up.opened.parts();
         let n = node::Node::over(tempfile::tempdir_in(&data).unwrap(), node::mid(node::A), parts);
         if moves {
@@ -593,8 +604,12 @@ impl Case {
         let detected: Vec<Detected> = ["codex", "claude"].iter().map(|h| Detected { harness: (*h).into(), path: exe.clone(), version: Some("0.1".into()), models: None }).collect();
         agents::record_harnesses(w.n.b, &w.n.me, &detected).unwrap();
         let intent = w.intent("process");
-        w.work().delegate(&w.mc, &intent, &w.n.me, None, None).unwrap();
-        let lead = w.work().start_team(&intent).unwrap().expect("X1 starts the team");
+        if delegated {
+            w.work().delegate(&w.mc, &intent, &w.n.me, None, None).unwrap();
+        }
+        // X1 starts the team at the daemon's start, in its consumer's first pass: the
+        // teamlead is the row made with the intent.
+        let lead = w.n.b.read(|v| agents::role(w.n.b, v, &w.project, Some(&intent))).unwrap().expect("the teamlead's row").id;
         // The project's places on this machine, where its agents work: the teamlead's and the
         // manager's, which a start derives from this machine's data (runtime.md 7).
         std::fs::create_dir_all(workriver::projects::project_dir(&data, &w.project)).unwrap();
@@ -607,7 +622,9 @@ impl Case {
         let users = Some(Users { user, project, manager: manager.clone() });
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
-        c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
+        if delegated {
+            c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
+        }
         // The manager closed by the user stays closed: no generation of it is claimed, so no
         // sidecar of it runs or holds a connection, whatever its directory is on this machine.
         let m = c.agent(&manager);
@@ -879,6 +896,74 @@ impl Case {
 
     fn agent_token(&self, a: &AgentId) -> String {
         self.n.agent_token(&self.n.stand_agent(a))
+    }
+
+    /// The user's standing token, as the daemon's first start makes it.
+    fn user_token(&self) -> String {
+        access::standing(self.b(), access::Standing::User).unwrap().expose().to_string()
+    }
+
+    /// The intent's team as the user reads it.
+    fn team(&self) -> workriver::work::Team {
+        let user = self.n.user_of();
+        self.b().read(|v| workriver::work::show_team(self.b(), v, &user, &self.names.intent)).unwrap().expect("the intent has a team")
+    }
+
+    fn task_state(&self, t: &str) -> workriver::work::TaskState {
+        let (id, user) = (workriver::ids::TaskId::parse(t).unwrap(), self.n.user_of());
+        self.b().read(|v| workriver::work::show_task(self.b(), v, self.n.others, &user, &id)).unwrap().task.state
+    }
+
+    /// The service's answer to `method path` with `body`, as `token`'s holder: (status, JSON).
+    fn http(&self, method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -> (u16, serde_json::Value) {
+        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        s.set_read_timeout(Some(BOUND * 3)).unwrap();
+        let body = body.map(|b| b.to_string()).unwrap_or_default();
+        let port = self.port;
+        write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut raw = Vec::new();
+        s.read_to_end(&mut raw).unwrap();
+        let split = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("an answer's head");
+        let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+        let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let mut rest = &raw[split + 4..];
+        let mut out = Vec::new();
+        if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+            while let Some(end) = rest.windows(2).position(|w| w == b"\r\n") {
+                let n = usize::from_str_radix(String::from_utf8_lossy(&rest[..end]).trim(), 16).unwrap();
+                if n == 0 {
+                    break;
+                }
+                out.extend_from_slice(&rest[end + 2..end + 2 + n]);
+                rest = &rest[end + 2 + n + 2..];
+            }
+        } else {
+            out = rest.to_vec();
+        }
+        (status, serde_json::from_slice(&out).unwrap_or(serde_json::Value::Null))
+    }
+
+    /// The same, answered 200: its JSON.
+    fn ok(&self, method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -> serde_json::Value {
+        let (status, v) = self.http(method, path, token, body);
+        assert_eq!(status, 200, "{method} {path}: {v}\n{}", self.dump());
+        v
+    }
+
+    /// The closes of `a` workriver wrote (its own: by "workriver").
+    fn closes_by_workriver(&self, a: &AgentId) -> i64 {
+        self.n.raw().query_row(r#"SELECT count(*) FROM delivery WHERE kind = 'close' AND "by" = 'workriver' AND agent_id = ?1"#, [a.as_str()], |r| r.get(0)).unwrap()
+    }
+
+    /// Whether W12's notice was written to the teamlead's harness (its first turn).
+    fn given_delegated(&self) -> bool {
+        let m: String = self.n.raw().query_row("SELECT id FROM message WHERE text = 'This intent is delegated to you.'", [], |r| r.get(0)).unwrap();
+        let action = workriver::delivery::prompt_id(&ThingId::parse(&m).unwrap(), &Recipient::Teamlead.code());
+        self.prompts_of(&self.names.lead, &action) == 1
+    }
+
+    fn told(&self, text: &str) -> i64 {
+        self.n.raw().query_row("SELECT count(*) FROM message WHERE text = ?1", [text], |r| r.get(0)).unwrap()
     }
 }
 
@@ -1445,6 +1530,73 @@ fn upgrade_status(port: u16, token: Option<&str>) -> u16 {
 }
 
 // ---- the cases ---------------------------------------------------------------------------
+
+/// X1 through the product: the user delegates a draft through the HTTP API; the daemon's pass
+/// starts its team: the teamlead spawned once through a real sidecar, up, W12's notice its
+/// first turn, the team working. The user closes it and starts it again (W13): the pass reads
+/// the request (`start_try`) and starts it once more, and not again.
+fn x1_delegated() {
+    let c = Case::draft();
+    let (lead, id) = (c.names.lead.clone(), c.names.intent.clone());
+    let user = c.user_token();
+    c.settle();
+    assert_eq!(c.spy.spawns_of(&lead), 0, "a draft starts nothing");
+    c.ok("POST", &format!("/api/intents/{id}/delegate"), &user, Some(json!({"machine": node::mid(node::A).as_str()})));
+    c.until("the teamlead is up", || c.state(&lead) == AgentState::Idle);
+    c.until("W12's notice was its first turn", || c.given_delegated());
+    assert_eq!((c.spy.spawns_of(&lead), c.team().state), (1, workriver::work::TeamState::Working));
+    let g = c.agent(&lead).generation;
+    c.ok("POST", &format!("/api/agents/{lead}/close"), &user, Some(json!({"generation": g})));
+    c.until("the teamlead closed", || c.state(&lead) == AgentState::Closed);
+    let again = c.ok("POST", &format!("/api/intents/{id}/start-again"), &user, None);
+    assert_eq!(again["start_try"], json!(1), "{again}");
+    c.until("the teamlead up again", || c.state(&lead) == AgentState::Idle && c.agent(&lead).generation == g + 1);
+    c.settle();
+    let team = c.team();
+    assert_eq!((c.spy.spawns_of(&lead), team.state, team.tried), (2, workriver::work::TeamState::Working, 1), "one start for the one request");
+}
+
+/// X2 through the product: the user abandons the intent through the HTTP API; the pass stops
+/// its team and closes its teamlead and its worker, each once, by workriver.
+fn x2_abandoned() {
+    let c = Case::new();
+    let (lead, x, id) = (c.names.lead.clone(), c.x(), c.names.intent.clone());
+    c.ok("POST", &format!("/api/intents/{id}/abandon"), &c.user_token(), None);
+    c.until("the teamlead and the worker closed", || c.state(&lead) == AgentState::Closed && c.state(&x) == AgentState::Closed);
+    c.settle();
+    assert_eq!(c.team().state, workriver::work::TeamState::Stopped);
+    assert_eq!((c.closes_by_workriver(&lead), c.closes_by_workriver(&x)), (1, 1));
+}
+
+/// X17 and X3 through the product, by the routes the agents' commands use: the teamlead adds
+/// a task and a gate after it, takes the task and delivers it; the pass makes the gate wait
+/// and it is under "needs you". The user passes it; the teamlead finishes the team; once its
+/// turn is over the pass closes it (workriver's own close) and tells the manager, once.
+fn x17_x3_gate_and_finish() {
+    let c = Case::lead(Opts::default());
+    let (lead, id) = (c.names.lead.clone(), c.names.intent.clone());
+    let (user, tl) = (c.user_token(), c.agent_token(&lead));
+    c.until("W12's notice was its first turn", || c.given_delegated());
+    let task_id = |v: serde_json::Value| v["task"]["id"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+    let work = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "implement", "title": "build it", "text": "build it"}))));
+    let gate = task_id(c.ok("POST", &format!("/api/intents/{id}/tasks"), &tl, Some(json!({"kind": "gate", "title": "try it", "text": "try it", "after": [work]}))));
+    c.settle();
+    assert_eq!(c.task_state(&gate), workriver::work::TaskState::Todo, "its task is not delivered");
+    c.ok("POST", &format!("/api/tasks/{work}/start"), &tl, None);
+    c.ok("POST", &format!("/api/tasks/{work}/deliver"), &tl, Some(json!({"note": "built"})));
+    c.until("the gate waits", || c.task_state(&gate) == workriver::work::TaskState::Waiting);
+    let needs = c.ok("GET", "/api/needs", &user, None);
+    assert!(needs.to_string().contains(&gate), "the gate is under needs you: {needs}");
+    assert_eq!(c.count(&format!("SELECT count(*) FROM message WHERE record_kind = 'gate' AND record_id = '{gate}'")), 1);
+    c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "pass"})));
+    c.ok("POST", &format!("/api/intents/{id}/finish"), &tl, Some(json!({"handoff": "what the team did"})));
+    c.until("the teamlead closed", || c.state(&lead) == AgentState::Closed);
+    c.settle();
+    assert_eq!(c.team().state, workriver::work::TeamState::Finished);
+    assert_eq!((c.closes_by_workriver(&lead), c.told("The team is closed: the intent can be done.")), (1, 1));
+    let to: String = c.n.raw().query_row("SELECT recipient FROM message WHERE text = 'The team is closed: the intent can be done.'", [], |r| r.get(0)).unwrap();
+    assert_eq!(to, "manager");
+}
 
 /// E1: a message for a started agent.
 fn e1() {
@@ -4962,7 +5114,7 @@ fn h3() {
     none_left();
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3)];
+const CASES: &[(&str, fn())] = &[("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

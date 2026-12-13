@@ -323,7 +323,8 @@ impl Fx {
         let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
-        assert!(w.work().make_gate_wait(&gate).unwrap(), "the gate waits");
+        // X17, in a pass.
+        w.pass();
         let finished = w.team("finished");
         let _ = w.work().finish_team(&finished.tl, &finished.intent, "what the team did").unwrap();
         w.n.set_life(&finished.lead.id, "closed", false);
@@ -2059,7 +2060,8 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
     let (fx, s, user) = serve_fx(to_the_user(3));
     let i = fx.team.intent.as_str();
     let card = card_of(&fx, &fx.implement);
-    let around = format!("/api/chat?place=intent:{i}&around={card}&limit=5");
+    // Six: the page reaches the gate's card past W12's notice, the channel's first message.
+    let around = format!("/api/chat?place=intent:{i}&around={card}&limit=6");
     let one = |token: &str, id: &str| ok(get(s.port, &format!("/api/messages/{id}"), token))["message"].clone();
     for token in [&user, &fx.worker] {
         let page = ok(get(s.port, &around, token));
@@ -4015,7 +4017,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let _ = w.work().start_task(&worker_caller, &review).unwrap();
     let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some("a1".into()) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
-    assert!(w.work().make_gate_wait(&gate).unwrap());
+    w.pass();
     let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
     let kinds = |task: &TaskId| -> Vec<(String, Option<String>)> {
         let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, task)).unwrap().detail.task.thread_root;
@@ -4058,7 +4060,7 @@ fn the_names_of_a_page_cover_the_texts_its_cards_draw_from_their_records() {
     let team = w.team("first");
     let other = w.team("second");
     let gate = w.work().add_task(&team.tl, &team.intent, &NewTask { text: format!("try it after {} is merged", other.intent), ..new_task(Kind::Gate, "try it") }).unwrap();
-    assert!(w.work().make_gate_wait(&gate).unwrap());
+    w.pass();
     let root = w.n.b.read(|v| views::task(w.n.b, v, w.n.others, &w.user, &gate)).unwrap().detail.task.thread_root;
     let place = workriver_chat::Place::thread(workriver_chat::Channel::Intent(team.intent.clone()), root);
     let page = w

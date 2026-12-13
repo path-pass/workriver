@@ -4,7 +4,12 @@
 use workriver::access::{AgentRef, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
 use workriver::projects::{self, Here, Model, NewProject, Source};
-use workriver::agents::Detected;
+use std::time::{Duration, Instant};
+
+use workriver::agents::looks::Looks;
+use workriver::agents::{ActionId, AgentThings, Agents, ChildId, Conn, Consumer, Detected, Event, Fail, Killed, Launch, Observed, Runtime, SweepTarget};
+use workriver::delivery::{self, Deliveries};
+use workriver_sidecar::protocol::FromDaemon;
 use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
 use workriver::store::Sqlite;
 use workriver_unit::Backend;
@@ -89,16 +94,40 @@ impl World {
         self.n.b.write(|u| work::launched(self.n.b, u, &me, intent, outcome)).unwrap();
     }
 
-    /// An intent delegated here, its team started by X1 and its teamlead's launch complete.
+    /// An intent delegated here, its team started by X1 in a pass and its teamlead's launch
+    /// complete.
     pub fn team(&self, title: &str) -> Team {
         let intent = self.intent(title);
         self.work().delegate(&self.mc, &intent, &self.n.me, None, None).unwrap();
-        let lead = self.work().start_team(&intent).unwrap().expect("X1 starts the team");
+        self.pass();
+        let lead = self.n.b.read(|v| workriver::agents::role(self.n.b, v, &self.project, Some(&intent))).unwrap().expect("the teamlead's row, made with the intent").id;
+        assert_eq!(self.n.row_of(&lead).state, workriver::agents::AgentState::Starting, "X1 claimed the teamlead");
         self.launched(&intent, Ok(()));
         self.n.set_life(&lead, "running", false);
         let lead = self.n.stand_agent(&lead);
         let tl = self.n.caller_of(&lead);
         Team { intent, lead, tl }
+    }
+
+    /// One pass of the daemon's one consumer over this world, as "rows changed" runs it
+    /// (runtime.md 12.1 item 4): `work`'s and `agents`' reactions, then each agent's step,
+    /// with a runtime that starts nothing (a claim stays `starting`) and that the pass, which
+    /// observes nothing, never asks what it shows. Every reaction succeeds.
+    pub fn pass(&self) {
+        self.pass_on(&self.here);
+    }
+
+    /// [`World::pass`] by the daemon of machine `here`, over the same store.
+    pub fn pass_on(&self, here: &Here) {
+        let n = &self.n;
+        let things = AgentThings { b: n.b };
+        let notices = delivery::ChatNotices { b: n.b, chat: n.chat, facts: n.access, things: &things };
+        let deliveries = Deliveries { b: n.b, chat: n.chat, things: &things, notices: &notices, facts: n.access };
+        let looks = Looks::default();
+        let work = n.work(here);
+        let ag = Agents { b: n.b, here, data: n.dir.path(), runtime: &Quiet, chat: n.chat, delivery: &deliveries, looks: &looks, work: &work };
+        let h = Consumer::default().handle(&ag, Event::Changed, Instant::now());
+        assert!(h.failures.is_empty(), "the pass failed: {:?}", h.failures);
     }
 
     /// A worker of the team, running on this machine.
@@ -154,4 +183,40 @@ impl World {
         let _ = self.work().deliver(by, &task, &Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: sha.map(str::to_string) }).unwrap();
         task
     }
+}
+
+/// The runtime of [`World::pass`]: it starts, signals and reaches nothing. A pass asks it
+/// only to spawn a claim (after the sweep before it, which it never answers) and to sweep.
+struct Quiet;
+
+impl Runtime for Quiet {
+    fn spawn(&self, _: &Launch) -> Result<ChildId, Fail> {
+        panic!("a pass spawns only once the sweep before the spawn is answered, which this runtime never does")
+    }
+
+    fn kill(&self, _: &AgentId, _: u32) -> Killed {
+        Killed::Signalled
+    }
+
+    fn publish(&self, _: Conn, _: FromDaemon) -> bool {
+        false
+    }
+
+    fn hang_up(&self, _: Conn) {}
+
+    fn hang_up_all(&self) {}
+
+    fn observe(&self, _: &AgentId, _: u32) -> Observed {
+        panic!("a pass observes nothing")
+    }
+
+    fn processes(&self) -> Result<workriver::agents::Seen, String> {
+        Err("this runtime lists no processes".into())
+    }
+
+    fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
+        Ok(None)
+    }
+
+    fn sweep(&self, _: &ActionId, _: &SweepTarget) {}
 }

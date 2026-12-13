@@ -71,6 +71,9 @@ fn a_delivery_has_its_row_in_the_unit_that_writes_it() {
     let scope = workriver_chat::Scope { who: Who::Human, read: workriver_chat::Places::All, post: workriver_chat::Places::All };
     let place = workriver_chat::Place { channel: workriver_chat::Channel::Intent(c.team.intent.clone()), root: None };
     let seen = std::cell::RefCell::new(Vec::new());
+    // What the team's making wrote (W12's notice to the teamlead) is not this unit's.
+    let before = n.raw().query_row("SELECT count(*) FROM delivery", [], |r| r.get::<_, i64>(0)).unwrap();
+    let _ = k.told();
     let r = n.b.write(|u| {
         let m = node::post_to(n.chat, u, &scope, place.clone(), "in a unit that fails", x.clone()).map_err(|_| rollback())?;
         seen.borrow_mut().push(k.d().delivery(Sqlite::view(u), &thing(&m))?.map(|d| (d.kind, d.state)));
@@ -83,7 +86,7 @@ fn a_delivery_has_its_row_in_the_unit_that_writes_it() {
     assert!(r.is_err());
     assert_eq!(seen.into_inner(), [Kind::Message, Kind::Close, Kind::Stop, Kind::Answer].map(|kind| Some((kind, State::Waiting))).to_vec(), "each row is there in its own unit");
     assert!(k.told().is_empty(), "a unit rolled back raises nothing to give");
-    assert_eq!(n.raw().query_row("SELECT count(*) FROM delivery", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "nor leaves a row");
+    assert_eq!(n.raw().query_row("SELECT count(*) FROM delivery", [], |r| r.get::<_, i64>(0)).unwrap(), before, "nor leaves a row");
 }
 
 #[test]

@@ -301,7 +301,16 @@ impl Sim {
 fn run(seed: u64, steps: usize) {
     let k = Keeper::new();
     let c = k.crew();
-    let mut sim = Sim { k, c, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), rows: BTreeMap::new() };
+    // Before the history, the one row the team's making wrote: W12's notice to the teamlead
+    // (agents-cli.md 5.2), a system message, waiting.
+    let mut rows = BTreeMap::new();
+    for (t, s) in snapshot(&k) {
+        let text: String = k.w.n.raw().query_row("SELECT text FROM message WHERE id = ?1", [t.as_str()], |r| r.get(0)).unwrap();
+        assert_eq!((text.as_str(), s.agent.as_str(), s.state), ("This intent is delegated to you.", c.team.lead.id.as_str(), State::Waiting));
+        let id = prompt_id(&ThingId::parse(&t).unwrap(), &Recipient::Teamlead.code());
+        rows.insert(t, Row { id, agent: c.team.lead.id.clone(), kind: Kind::Message, told: None, state: s.state, reason: None, generation: None, turn: None, void: false, by_user: false });
+    }
+    let mut sim = Sim { k, c, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), rows };
     for i in 0..steps {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             sim.step();

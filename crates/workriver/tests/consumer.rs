@@ -482,8 +482,11 @@ impl There {
         There { here: workriver::projects::Here { me }, data: tempfile::TempDir::new().unwrap() }
     }
 
+    /// `agents` of this machine, its `work` this machine's too (leaked: it lives as long as
+    /// the test).
     fn ag<'a>(&'a self, t: &'a T) -> agents::Agents<'a, workriver::store::Sqlite> {
-        agents::Agents { here: &self.here, data: self.data.path(), ..t.ag() }
+        let work = Box::leak(Box::new(workriver::work::Work { b: t.work.b, here: &self.here, others: t.work.others, posts: t.work.posts }));
+        agents::Agents { here: &self.here, data: self.data.path(), work, ..t.ag() }
     }
 
     /// W2a, as its unit writes it: the manager's `machine_id` this machine, its `session`
@@ -541,9 +544,9 @@ fn a_dead_manager_moved_to_another_machine_is_recovered_there_in_that_machines_f
 
 /// X1 after X10, by order in time on one store: the user's start again of a working team's
 /// stopped teamlead is accepted (W13); X10's recovery claims the teamlead's next generation in
-/// its own unit; X1 comes after and meets the teamlead starting with `start_try` above
-/// `tried`. It takes `tried` up and claims nothing again: one generation for the one request,
-/// and the team is off the start list.
+/// its own unit; X1, in the pass that comes after, meets the teamlead starting with
+/// `start_try` above `tried`. It takes `tried` up and claims nothing again: one generation for
+/// the one request, and the team is off the start list (a pass again changes nothing).
 #[test]
 fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
     let t = up();
@@ -559,11 +562,12 @@ fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
         w.n.b.read(|v| workriver::work::show_team(w.n.b, v, &user, &intent)).unwrap().unwrap()
     };
     assert_eq!(team(w).tried, 0, "the request is not taken up yet");
-    assert_eq!(w.work().start_team(&intent).unwrap(), None, "no second claim");
+    // One pass, its spawn not answered yet: the teamlead stays `starting`.
+    t.handle(Event::Changed);
     assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)], "one generation for the one request");
     assert_eq!((team(w).state, team(w).tried), (workriver::work::TeamState::Working, 1), "the request is taken up");
-    assert_eq!(w.work().start_team(&intent).unwrap(), None, "off the start list");
-    assert_eq!(w.n.teamleads(&intent), vec![(lead, 2, workriver::work::Life::Starting)]);
+    t.handle(Event::Changed);
+    assert_eq!(w.n.teamleads(&intent), vec![(lead, 2, workriver::work::Life::Starting)], "off the start list");
 }
 
 #[test]
@@ -1425,6 +1429,11 @@ fn a_route_s_post_raises_its_thing_and_its_handling_gives_it_to_the_agent_s_side
 
 // ---- X14: idle reminders (runtime.md 6) -----------------------------------------------------
 
+/// A task's state as the user reads it.
+fn gate_state(w: &node::world::World, id: &workriver::ids::TaskId) -> workriver::work::TaskState {
+    w.n.b.read(|v| workriver::work::show_task(w.n.b, v, w.n.others, &w.user, id)).unwrap().task.state
+}
+
 /// What a run of the reminders at `at` sent, as (subject, kind with its stage).
 fn reminded(t: &T, at: std::time::SystemTime) -> Vec<(String, agents::ReminderKind)> {
     t.ag().remind(at).unwrap().sent.into_iter().map(|s| (s.subject, s.kind)).collect()
@@ -1471,7 +1480,8 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     let w = &t.k.w;
     let team = &t.crew.team;
     let gate = w.task(team, workriver::work::Kind::Gate, None);
-    assert!(w.work().make_gate_wait(&gate).unwrap());
+    t.handle(Event::Changed);
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the pass");
     let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
     w.work().assign(&team.tl, &after, &x).unwrap();
     let since = t.agent(&x).state_since;
@@ -1491,7 +1501,8 @@ fn a_waiting_gate_after_a_task_the_agent_delivered_does_not_hold_its_reminder() 
     let xc = w.n.agent_caller(&t.crew.x, None);
     let done = w.delivered(team, workriver::work::Kind::Implement, None, &x, &xc, None);
     let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![done], ..node::world::new_task(workriver::work::Kind::Gate, "try it") }).unwrap();
-    assert!(w.work().make_gate_wait(&gate).unwrap());
+    t.handle(Event::Changed);
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the pass");
     let since = t.agent(&x).state_since;
     assert_eq!(reminded(&t, since + agents::FIRST_REMINDER), vec![(x.to_string(), agents::ReminderKind::Free)]);
 }
@@ -2164,4 +2175,89 @@ fn on_the_real_daemon_a_unit_that_panics_for_ever_begins_the_consumer_again_and_
         t.state(&a).0 == State::NotDone && bound_now(&t, &x) && bound_now(&t, &manager)
     });
     d.stop().unwrap();
+}
+
+// ---- X3 and W12's notice through the consumer (permissions.md 7.3; agents-cli.md 5.2) -----
+
+/// The rows of `a`'s closes, by whom: workriver's own is "workriver".
+fn closes_by(t: &T, a: &AgentId) -> Vec<String> {
+    let raw = t.k.w.n.raw();
+    let mut q = raw.prepare(r#"SELECT "by" FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no"#).unwrap();
+    q.query_map([a.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+/// The team's workers closed, and the team finished by its teamlead (T1).
+fn finish(t: &T) {
+    let w = &t.k.w;
+    for x in [&t.crew.x.id, &t.crew.y.id] {
+        w.n.set_life(x, "closed", true);
+    }
+    let _ = w.work().finish_team(&t.crew.team.tl, &t.crew.team.intent, "what the team did").unwrap();
+}
+
+/// W12's notice waits for the teamlead's first start and is its first turn; X3 closes a
+/// finished team's teamlead only once that turn is over (nothing in progress or waiting for
+/// it), once, by workriver, and tells the manager in the intent's channel, once.
+#[test]
+fn x3_closes_a_finished_team_s_teamlead_once_its_turn_is_over_and_tells_the_manager() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    let prompts = |t: &T| t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt")).map(|(v, _)| v["text"].as_str().unwrap().to_string()).collect::<Vec<_>>());
+    assert_eq!(prompts(&t).len(), 1);
+    assert!(prompts(&t)[0].ends_with("\n\nThis intent is delegated to you."), "{:?}", prompts(&t));
+    finish(&t);
+    t.handle(Event::Changed);
+    t.run();
+    assert!(closes_by(&t, &lead).is_empty(), "its turn on W12's notice is in progress");
+    assert!(w.n.posted("team_closed").is_empty());
+    t.turn_done(&lead, "h0");
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!(closes_by(&t, &lead), ["workriver"]);
+    let told = w.n.posted("team_closed");
+    assert_eq!(told.iter().map(|m| (m.intent.clone(), m.root.clone(), m.recipient.as_deref(), m.author.as_str(), m.record.as_deref())).collect::<Vec<_>>(), vec![(Some(t.crew.team.intent.clone()), None, Some("manager"), "system", Some(t.crew.team.intent.as_str()))]);
+    // Run again, and its close done: nothing twice.
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!((closes_by(&t, &lead).len(), w.n.posted("team_closed").len()), (1, 1));
+    t.no_failures();
+}
+
+/// X3 leaves open a finished team's teamlead that a request of its own waits on (an approval
+/// pending with the user), and a teamlead the user closed is not closed again.
+#[test]
+fn x3_leaves_a_teamlead_with_a_pending_request_open_and_closes_none_the_user_closed() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    t.turn_done(&lead, "h0");
+    finish(&t);
+    t.cars.borrow_mut().get_mut(&lead).unwrap().r.runs("h1");
+    t.line(&lead, json!({"t": "request", "req": 3, "turn": "h1", "kind": "command", "summary": "run it", "options": ["accept", "decline"]}));
+    assert!(w.n.b.read(|v| workriver::inputs::pending_of(w.n.b, v, &lead)).unwrap(), "a request of its own is pending");
+    t.handle(Event::Changed);
+    t.run();
+    assert!(closes_by(&t, &lead).is_empty(), "a request of its own is pending");
+    assert!(w.n.posted("team_closed").is_empty());
+    // The request settled and its turn over: X3 closes it.
+    t.line(&lead, json!({"t": "resolved", "req": 3}));
+    t.line(&lead, json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!((closes_by(&t, &lead), w.n.posted("team_closed").len()), (vec!["workriver".to_string()], 1));
+    t.no_failures();
+
+    let u = up();
+    let lead = u.crew.team.lead.id.clone();
+    finish(&u);
+    u.k.w.n.set_life(&lead, "closed", true);
+    u.handle(Event::Changed);
+    u.run();
+    assert!(!closes_by(&u, &lead).contains(&"workriver".to_string()), "closed already: {:?}", closes_by(&u, &lead));
+    assert!(u.k.w.n.posted("team_closed").is_empty());
 }
