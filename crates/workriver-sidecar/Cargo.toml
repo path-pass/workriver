@@ -50,7 +50,8 @@ fastrand = "2.5.0"
 # The scripted Responses stream the real Codex is pointed at (sidecar.md 14.1.3, commit 4):
 # the daemon's own version, nothing added to the product.
 axum = "0.8.9"
-tokio = { version = "1.54.1", features = ["rt", "net", "sync", "time", "macros"] }
+# `test-util`: the host's last step on a paused clock, how long it waits read off that clock.
+tokio = { version = "1.54.1", features = ["rt", "net", "sync", "time", "macros", "test-util"] }
 # A case's frames keep a model request by its size and digest.
 sha2 = "0.11.1"
 # The privacy scan of a case's dump and the one place it is scrubbed (tests/codex/mod.rs).

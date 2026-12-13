@@ -950,7 +950,6 @@ impl Core {
             text.push_str(&format!("; {}", parts.join("; ")));
         }
         self.row("notice", json!({"text": text, "level": "warning", "show": true, "group": group}));
-        self.commit();
         self.flush();
         self.exit_status = Some(0);
     }

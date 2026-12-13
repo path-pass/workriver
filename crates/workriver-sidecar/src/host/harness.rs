@@ -127,19 +127,21 @@ pub fn environment(launch: &Launch, agent_token: &str) -> Environment {
     ])
 }
 
-/// A start that failed: why, what its end ended of the harness's group, and the harness's
-/// hold when one was started (its state says whether it is known gone); none when nothing was.
+/// A start that failed: why, what its end ended of the harness's group, the harness's hold
+/// when one was started (its state says whether it is known gone), and its end's deadline;
+/// none of the two when nothing was started.
 #[derive(Debug)]
 pub struct Failed {
     pub reason: String,
     pub group: CloseOutcome,
     pub leader: Option<process::ChildHold>,
+    pub by: Option<std::time::Instant>,
 }
 
 impl Failed {
     /// A start that failed before any harness was started.
     fn before_spawn(reason: String) -> Box<Failed> {
-        Box::new(Failed { reason, group: CloseOutcome::default(), leader: None })
+        Box::new(Failed { reason, group: CloseOutcome::default(), leader: None, by: None })
     }
 }
 
@@ -186,8 +188,8 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Envir
         // never left behind, nor anything its launch ties (6.1 step 3), each process by a
         // signal of its own (A5).
         Err(reason) => {
-            let group = end_failed(child, hold.clone(), start, launch, dir);
-            Err(Box::new(Failed { reason, group, leader: Some(hold) }))
+            let (group, by) = end_failed(child, hold.clone(), start, launch, dir);
+            Err(Box::new(Failed { reason, group, leader: Some(hold), by: Some(by) }))
         }
     }
 }
@@ -282,9 +284,9 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
 /// machine's moments, one process a signal, each moment's rescan with it, until it is gone or
 /// the forced end's time is up (never longer). The leader is reaped only once its exit
 /// is seen; one still there at the deadline is reported `alive` and reaped by a thread of its
-/// own when it exits, nothing more sent to it (lost). The outcome is the set's; whether the
-/// harness is known gone is its hold's.
-fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch, dir: &Path) -> CloseOutcome {
+/// own when it exits, nothing more sent to it (lost). The outcome is the set's, with the end's
+/// deadline; whether the harness is known gone is its hold's.
+fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch, dir: &Path) -> (CloseOutcome, std::time::Instant) {
     let pid = child.id();
     // The forced end's clock runs from before the snapshot: the snapshot counts.
     let began = std::time::Instant::now();
@@ -313,7 +315,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
         *hold.lock() = process::ChildState::Lost;
         wait_apart(child);
     }
-    out
+    (out, by)
 }
 
 /// Waits for `child` on a thread of its own: its exit was not seen, so a wait may block.
