@@ -1043,7 +1043,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     stopped(&mut a);
                     self.b.update_agent(O, unit, &a)?;
                     if !owed {
-                        self.tell(unit, &a, &format!("Agent {} stopped: its harness exited.", a.id))?;
+                        self.tell_stopped(unit, &a, "its harness exited")?;
                     }
                 }
             }
@@ -1223,8 +1223,24 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             if closed.owed() {
                 return Ok(());
             }
-            self.tell(unit, &a, &format!("Agent {} stopped: its process is gone.", a.id))
+            self.tell_stopped(unit, &a, "its process is gone")
         })
+    }
+
+    /// Only stop notices are skipped while their recipient's close is accounted for
+    /// (chat.md 7). The next start can read the current state of every worker.
+    fn tell_stopped(&self, unit: &mut B::Unit<'_>, a: &Agent, why: &'static str) -> Result<(), Error> {
+        let view = B::view(unit);
+        let (place, to) = place_for(self.b, view, a)?;
+        let closed = match to {
+            Recipient::Teamlead => role_row(self.b, view, &a.project, a.intent())?.accounted(),
+            Recipient::Manager => role_row(self.b, view, &a.project, None)?.accounted(),
+            _ => false,
+        };
+        if closed {
+            return Ok(());
+        }
+        self.post(unit, &place, to, &format!("Agent {} stopped: {why}.", a.id), a)
     }
 
     /// A claim whose close arrived before it was spawned: nothing of it ran, so it is known

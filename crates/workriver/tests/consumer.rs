@@ -1408,6 +1408,61 @@ fn given_on(t: &T, conn: agents::Conn, thing: &ThingId) -> bool {
 }
 
 #[test]
+fn a_teamlead_started_after_thirty_workers_stopped_gets_no_stop_notices() {
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let lead = &team.lead.id;
+    let mut workers = vec![t.crew.y.id.clone()];
+    workers.extend((0..28).map(|_| w.worker(team, &node::world::model("codex", None)).0.id));
+    for id in &workers {
+        t.sidecar(id, 1);
+    }
+    t.sidecar(lead, 1);
+    t.run();
+    t.turn_done(lead, "delegated");
+    t.ag().close(&w.user, lead, 1).unwrap();
+    t.run();
+    assert!(t.agent(lead).accounted());
+    let user = thing(&t.send(Who::Human, Recipient::Teamlead, "keep this"));
+    // One process gone, the other 29 harnesses reporting their own exit.
+    t.kill(&t.x());
+    for id in &workers {
+        let conn = t.consumer.borrow().bound(id).unwrap().0;
+        t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None } });
+    }
+    assert!(t.agent(lead).accounted());
+    assert_eq!(t.state(&user).0, State::Waiting);
+    w.work().start_team_again(&w.user, &team.intent).unwrap();
+    t.run();
+    t.no_failures();
+    assert_eq!(t.agent(lead).generation, 2);
+    assert!(t.consumer.borrow().bound(lead).is_some());
+    let caller = w.n.caller_of(&team.lead);
+    let rows = w.n.b.read(|v| agents::list_agents(w.n.b, v, &caller, &w.project, Some(&team.intent), false)).unwrap();
+    assert_eq!(rows.iter().filter(|a| a.role() == Role::Worker && a.state == AgentState::Stopped).count(), 30);
+    assert_eq!(t.state(&user).0, State::Begun);
+    assert_eq!(w.n.posted("agent").iter().filter(|m| m.recipient.as_deref() == Some("teamlead")).count(), 0);
+}
+
+#[test]
+fn a_closed_manager_gets_the_recovery_but_not_the_stop_of_its_teamlead() {
+    let t = up();
+    let (manager, _) = manager_closed_to_effect(&t, delivery::Sender::User);
+    assert!(t.agent(&manager).accounted());
+    let lead = &t.crew.team.lead.id;
+    t.sidecar(lead, 1);
+    t.run();
+    t.kill(lead);
+    t.run();
+    t.no_failures();
+    assert_eq!(t.agent(lead).generation, 2);
+    let posts: Vec<_> = t.k.w.n.posted("agent").into_iter().filter(|m| m.recipient.as_deref() == Some("manager")).collect();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(posts[0].text.contains("started again"));
+}
+
+#[test]
 fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next_turn() {
     let t = up();
     let x = t.x();
