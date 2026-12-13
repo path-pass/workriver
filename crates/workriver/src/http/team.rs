@@ -85,7 +85,7 @@ fn merge_id(s: &str) -> Result<MergeRequestId, Refusal> {
 }
 
 /// One of `all` by its name on the wire ([`word`]), or the one refusal of a body.
-fn one_of<T: std::fmt::Debug + Copy>(given: &str, all: &[T], what: &str) -> Result<T, Refusal> {
+fn one_of<T: serde::Serialize + Copy>(given: &str, all: &[T], what: &str) -> Result<T, Refusal> {
     all.iter().copied().find(|t| word(t) == given).ok_or_else(|| {
         let names: Vec<String> = all.iter().map(word).collect();
         Refusal::invalid("http.bad_body", format!("{given:?} is not a {what}: one of {}", names.join(", ")))

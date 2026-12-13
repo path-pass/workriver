@@ -28,7 +28,7 @@ use crate::ids::{AgentId, ApprovalId, FindingId, IntentId, MachineId, MessageId,
 use crate::inputs::{self, ApprovalView};
 use crate::merges::{self, MergeView};
 use crate::projects::{self, Machine, ProjectView, Repository, Todo};
-use crate::work::{self, Intent, Line, TaskDetail, TaskState, Team};
+use crate::work::{self, Intent, Line, RecordKind, TaskDetail, TaskState, Team};
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
@@ -394,23 +394,27 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
     let items = messages
         .into_iter()
         .map(|message| {
-            // The record a card's message names, by kind: an id that does not parse is a broken
-            // store, as one that names no record is (`card`).
-            let of = |kind: &str| message.record.as_ref().filter(|r| r.kind == kind);
+            // The record a card's message names, by kind: a kind that is none of ours, or an id
+            // that does not parse, is a broken store, as one that names no record is (`card`).
+            let kind = match &message.record {
+                Some(r) => Some(RecordKind::of(&r.kind).ok_or_else(|| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is of the kind {:?}", message.id, r.kind)))?),
+                None => None,
+            };
+            let of = |k: RecordKind| message.record.as_ref().filter(|_| kind == Some(k));
             let bad = |id: &str| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {id:?}", message.id));
-            let task = match message.record.as_ref().filter(|r| work::TaskPost::of(&r.kind).is_some()) {
+            let task = match message.record.as_ref().filter(|_| kind.is_some_and(RecordKind::is_task)) {
                 Some(r) => card(&message.id, task(b, view, others, c, &TaskId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
-            let finding = match of("finding") {
+            let finding = match of(RecordKind::Finding) {
                 Some(r) => card(&message.id, work::show_finding(b, view, c, &FindingId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
-            let todo = match of("todo") {
+            let todo = match of(RecordKind::Todo) {
                 Some(r) => card(&message.id, projects::show_todo(b, view, c, &TodoId::parse(&r.id).map_err(|_| bad(&r.id))?))?,
                 None => None,
             };
-            let approval = match of("approval") {
+            let approval = match of(RecordKind::Approval) {
                 Some(r) => match card(&message.id, inputs::show_approval(b, view, c, &ApprovalId::parse(&r.id).map_err(|_| bad(&r.id))?))? {
                     Some(request) => Some(approval_parts(b, view, c, request)?),
                     None => None,
@@ -427,7 +431,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
         .collect::<Result<Vec<_>, Error>>()?;
     // And the texts a card draws from its record by the Markdown renderer: a gate's text (its
     // message says only that it waits; a finding's message is the finding's text).
-    let gate = |p: &MessageParts| p.message.record.as_ref().is_some_and(|r| matches!(work::TaskPost::of(&r.kind), Some(work::TaskPost::Gate)));
+    let gate = |p: &MessageParts| p.message.record.as_ref().is_some_and(|r| RecordKind::of(&r.kind) == Some(RecordKind::Gate));
     let drawn = items.iter().filter(|p| gate(p)).filter_map(|p| p.task.as_ref().map(|t| t.detail.task.text.as_str()));
     let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(drawn).chain(also.iter().map(String::as_str)))?;
     Ok(Messages { items, names })

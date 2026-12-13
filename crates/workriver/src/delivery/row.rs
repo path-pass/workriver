@@ -5,7 +5,9 @@
 use crate::ids::{AgentId, ThingId};
 
 /// What is sent: a message, an answer to a request, a stop of a turn, a close of a start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "DeliveryKind", export_to = "wire.ts")]
 pub enum Kind {
     Close,
     Stop,
@@ -38,7 +40,9 @@ impl Kind {
 
 /// The row's state (delivery.md section 4): not ended (`waiting`, `begun`), or ended with its
 /// result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "DeliveryState", export_to = "wire.ts")]
 pub enum State {
     Waiting,
     Begun,

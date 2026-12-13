@@ -33,21 +33,10 @@ use crate::views::agent::Situation;
 use crate::views::{self, AgentParts, MachineParts, MessageParts, Messages, TaskParts};
 use crate::work::{Evidence, Finding, Intent, Line, Note, TaskDetail, TaskState, Team, Verdict};
 
-/// A unit-like enum's name as the wire spells it: its variant in snake case.
-pub fn word<T: std::fmt::Debug>(t: &T) -> String {
-    let name = format!("{t:?}");
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
+/// A unit-like state's name as the wire spells it: serde's, the spelling the page's generated
+/// types have (wire.md 2), where a name is needed as text (a map's key, a refusal's list).
+pub fn word<T: serde::Serialize>(t: &T) -> String {
+    serde_json::to_value(t).ok().and_then(|v| v.as_str().map(str::to_string)).expect("a unit-like state is written as its name")
 }
 
 /// A limit as asked, clamped to `1..=most`; `most` when none was asked.
@@ -170,7 +159,7 @@ fn opt<T: ToString>(t: &Option<T>) -> Value {
 }
 
 pub fn project(p: &ProjectView) -> Value {
-    json!({"id": p.id.as_str(), "title": p.title, "state": word(&p.state), "manager": model(&p.manager), "lead": model(&p.lead)})
+    json!({"id": p.id.as_str(), "title": p.title, "state": p.state, "manager": model(&p.manager), "lead": model(&p.lead)})
 }
 
 pub fn repository(r: &Repository) -> Value {
@@ -178,7 +167,7 @@ pub fn repository(r: &Repository) -> Value {
         Source::Remote { url } => json!({"kind": "remote", "url": url}),
         Source::Local { path, machine } => json!({"kind": "local", "path": path, "machine": machine.as_str()}),
     };
-    json!({"id": r.id.as_str(), "project": r.project.as_str(), "name": r.name, "source": source, "state": word(&r.state)})
+    json!({"id": r.id.as_str(), "project": r.project.as_str(), "name": r.name, "source": source, "state": r.state})
 }
 
 pub fn ms(t: &std::time::SystemTime) -> u64 {
@@ -200,7 +189,7 @@ fn harness(h: &Harness) -> Value {
 /// sign-ins too.
 pub fn machine(m: &MachineParts) -> Value {
     let x = &m.machine;
-    let mut v = json!({"id": x.id.as_str(), "name": x.name, "state": word(&x.state), "harnesses": m.harnesses.iter().map(harness).collect::<Vec<_>>()});
+    let mut v = json!({"id": x.id.as_str(), "name": x.name, "state": x.state, "harnesses": m.harnesses.iter().map(harness).collect::<Vec<_>>()});
     if let Some(s) = &m.sign_in {
         v["sign_in"] = s.iter().map(|r| json!({"harness": r.harness, "since_ms": ms(&r.since), "agents": r.agents})).collect();
     }
@@ -210,18 +199,18 @@ pub fn machine(m: &MachineParts) -> Value {
 pub fn intent(i: &Intent) -> Value {
     json!({
         "id": i.id.as_str(), "project": i.project.as_str(), "no": i.no, "title": i.title, "goal": i.goal,
-        "state": word(&i.state), "rank": i.rank, "size": i.size.map(Size::letter), "machine": opt(&i.machine), "brief": i.brief, "lead": model(&i.lead),
+        "state": i.state, "rank": i.rank, "size": i.size.map(Size::letter), "machine": opt(&i.machine), "brief": i.brief, "lead": model(&i.lead),
         "supersedes": opt(&i.supersedes), "split_from": opt(&i.split_from), "close_note": i.close_note,
     })
 }
 
 /// A team, with `lead`, its intent's teamlead: the role's row, read by its role ([`super::team::lead_of`]).
 pub fn team(t: &Team, lead: &ids::AgentId) -> Value {
-    json!({"id": t.id.as_str(), "intent": t.intent.as_str(), "machine": t.machine.as_str(), "state": word(&t.state), "lead": lead.as_str(), "tried": t.tried, "fail_reason": t.fail_reason, "handoff": opt(&t.handoff)})
+    json!({"id": t.id.as_str(), "intent": t.intent.as_str(), "machine": t.machine.as_str(), "state": t.state, "lead": lead.as_str(), "tried": t.tried, "fail_reason": t.fail_reason, "handoff": opt(&t.handoff)})
 }
 
 pub fn line(l: &Line) -> Value {
-    json!({"id": l.id.as_str(), "intent": l.intent.as_str(), "no": l.no, "title": l.title, "repository": opt(&l.repository), "branch": l.branch, "base": l.base, "worktree": l.worktree, "state": word(&l.state), "handoff": opt(&l.handoff)})
+    json!({"id": l.id.as_str(), "intent": l.intent.as_str(), "no": l.no, "title": l.title, "repository": opt(&l.repository), "branch": l.branch, "base": l.base, "worktree": l.worktree, "state": l.state, "handoff": opt(&l.handoff)})
 }
 
 fn evidence(e: &Evidence) -> Value {
@@ -229,7 +218,7 @@ fn evidence(e: &Evidence) -> Value {
 }
 
 pub fn finding(f: &Finding) -> Value {
-    json!({"id": f.id.as_str(), "task": f.task.as_str(), "no": f.no, "level": word(&f.level), "text": f.text, "state": word(&f.state), "decided_note": f.decided_note, "fix_task": opt(&f.fix_task)})
+    json!({"id": f.id.as_str(), "task": f.task.as_str(), "no": f.no, "level": f.level, "text": f.text, "state": f.state, "decided_note": f.decided_note, "fix_task": opt(&f.fix_task)})
 }
 
 fn note(n: &Note) -> Value {
@@ -253,9 +242,9 @@ pub fn gate_answer(a: &crate::inputs::GateAnswer) -> Value {
     };
     let (progress, reason) = match a.receipt {
         Ok(()) => ("confirmed", None),
-        Err(r) => ("not_accepted", Some(r.code())),
+        Err(r) => ("not_accepted", Some(r)),
     };
-    json!({"id": a.id.as_str(), "task": a.task.as_str(), "result": result, "text": text, "progress": progress, "reason": reason, "word": said::gate_answer(a).code()})
+    json!({"id": a.id.as_str(), "task": a.task.as_str(), "result": result, "text": text, "progress": progress, "reason": reason, "word": said::gate_answer(a)})
 }
 
 /// A user's sweep with its receipt (inputs.md 2.4): the entries as ordered, and the
@@ -266,13 +255,13 @@ pub fn sweep(s: &crate::inputs::Sweep) -> Value {
         None => ("accepted", Value::Null),
         Some(r) => ("confirmed", r.value()),
     };
-    json!({"id": s.id.as_str(), "machine": s.machine.as_str(), "processes": processes, "progress": progress, "report": report, "word": said::sweep(s).code()})
+    json!({"id": s.id.as_str(), "machine": s.machine.as_str(), "processes": processes, "progress": progress, "report": report, "word": said::sweep(s)})
 }
 
 /// One input as R24 gives it: its kind and its state, a delivery's or a receipt's, as codes.
 pub fn input(v: &crate::inputs::InputView) -> Value {
     match v {
-        crate::inputs::InputView::Delivery(d) => json!({"kind": d.kind.code(), "id": d.thing.as_str(), "state": d.state.code(), "reason": d.reason}),
+        crate::inputs::InputView::Delivery(d) => json!({"kind": d.kind, "id": d.thing.as_str(), "state": d.state, "reason": d.reason}),
         crate::inputs::InputView::Gate(g) => json!({"kind": "gate_answer", "gate_answer": gate_answer(g)}),
         crate::inputs::InputView::Sweep(s) => json!({"kind": "sweep", "sweep": sweep(s)}),
     }
@@ -281,10 +270,10 @@ pub fn input(v: &crate::inputs::InputView) -> Value {
 pub fn task(d: &TaskDetail) -> Value {
     let t = &d.task;
     json!({
-        "id": t.id.as_str(), "intent": t.intent.as_str(), "no": t.no, "line": opt(&t.line), "kind": word(&t.kind),
-        "title": t.title, "text": t.text, "state": word(&t.state), "agent": opt(&t.agent), "blind": t.blind,
+        "id": t.id.as_str(), "intent": t.intent.as_str(), "no": t.no, "line": opt(&t.line), "kind": t.kind,
+        "title": t.title, "text": t.text, "state": t.state, "agent": opt(&t.agent), "blind": t.blind,
         "thread_root": t.thread_root.as_str(), "reviews": opt(&t.reviews), "reviewed_sha": t.reviewed_sha, "cause": opt(&t.cause),
-        "asked": t.asked.as_ref().map(model), "ran_model": t.ran_model, "delivery": opt(&t.delivery), "result": t.result.as_ref().map(word),
+        "asked": t.asked.as_ref().map(model), "ran_model": t.ran_model, "delivery": opt(&t.delivery), "result": t.result,
         "after": d.after.iter().map(|a| a.as_str()).collect::<Vec<_>>(), "delivery_note": d.delivery_note,
         "evidence": d.evidence.iter().map(evidence).collect::<Vec<_>>(), "findings": d.findings.iter().map(finding).collect::<Vec<_>>(), "notes": d.notes.iter().map(note).collect::<Vec<_>>(),
         "predecessor_dropped": d.predecessor_dropped,
@@ -361,8 +350,8 @@ pub fn agent(a: &Agent) -> Value {
     let since = a.state_since.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     json!({
         "id": a.id.as_str(), "machine": opt(&a.machine), "project": a.project.as_str(), "intent": opt(&a.intent().cloned()),
-        "role": word(&a.role()), "name": a.name, "harness": a.start.as_ref().map(|s| &s.harness), "model": a.start.as_ref().and_then(|s| s.model.as_ref()), "runs_model": a.runs_model,
-        "runs_version": a.runs_version, "generation": a.generation, "turn": a.turn, "state": word(&a.state),
+        "role": a.role().as_str(), "name": a.name, "harness": a.start.as_ref().map(|s| &s.harness), "model": a.start.as_ref().and_then(|s| s.model.as_ref()), "runs_model": a.runs_model,
+        "runs_version": a.runs_version, "generation": a.generation, "turn": a.turn, "state": a.state,
         "state_since_ms": since, "unusable_reason": a.unusable_reason,
         "unusable_since_ms": a.unusable_since.as_ref().map(ms), "started_by": by, "closed_generation": a.closed_generation,
         "start_error": a.start_error, "blind": opt(&a.blind),
@@ -391,7 +380,7 @@ pub fn agent_parts(a: &AgentParts) -> Value {
     if let Some(orders) = &a.orders {
         out["orders"] = orders
             .iter()
-            .map(|d| json!({"id": d.thing.as_str(), "kind": d.kind.code(), "generation": d.generation, "turn": d.turn, "state": d.state.code(), "reason": d.reason, "word": said::word(d).code()}))
+            .map(|d| json!({"id": d.thing.as_str(), "kind": d.kind, "generation": d.generation, "turn": d.turn, "state": d.state, "reason": d.reason, "word": said::word(d)}))
             .collect();
     }
     out
@@ -433,7 +422,7 @@ pub fn attachment(a: &Attachment) -> Value {
 
 /// A delivery's state as its codes (inputs.md 1.2): the page's words are `views`' (A3b).
 pub fn delivery(d: &Delivery) -> Value {
-    json!({"state": d.state.code(), "reason": d.reason})
+    json!({"state": d.state, "reason": d.reason})
 }
 
 /// A request as R10 gives it: its options or its form, its state, its card, and its answers,
@@ -468,7 +457,7 @@ pub fn approval(parts: &views::ApprovalParts) -> Value {
 pub fn request(a: &Approval) -> Value {
     let (state, settled_how) = match a.state {
         ApprovalState::Pending => ("pending", None),
-        ApprovalState::Settled(how) => ("settled", Some(word(&how))),
+        ApprovalState::Settled(how) => ("settled", Some(how)),
     };
     let mut out = json!({
         "id": a.id.as_str(), "agent": a.agent.as_str(), "generation": a.generation, "request": a.request, "turn": a.turn,
@@ -485,11 +474,11 @@ pub fn request(a: &Approval) -> Value {
 /// What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
 fn said(s: &Said) -> Value {
     let beside = s.beside.as_ref().map(|b| match b {
-        Beside::Agent { state, started } => json!({"kind": "agent", "state": word(state), "started": started}),
+        Beside::Agent { state, started } => json!({"kind": "agent", "state": state, "started": started}),
         Beside::Unusable { reason, since } => json!({"kind": "unusable", "reason": reason, "since_ms": ms(since)}),
         Beside::Place(n) => json!({"kind": "place", "place": n}),
     });
-    json!({"kind": s.kind.code(), "agent": s.agent.as_str(), "word": s.word.code(), "reason": s.reason, "beside": beside, "since": s.since, "take_back": s.take_back.map(|t| word(&t))})
+    json!({"kind": s.kind, "agent": s.agent.as_str(), "word": s.word, "reason": s.reason, "beside": beside, "since": s.since, "take_back": s.take_back})
 }
 
 /// An intent's tasks counted by state (R7): each state it has, by its word.
@@ -539,6 +528,10 @@ pub fn file_patch(f: &workriver_scan::FilePatch) -> Value {
 pub fn named(n: &workriver_scan::Named) -> Value {
     json!({"hash": n.hash, "subject": n.subject, "author": n.author, "date": n.date, "task": n.task})
 }
+
+/// The page's copy of the wire's types, generated and held by a test (wire.md 2).
+#[cfg(test)]
+mod typescript;
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,12 @@
 // The records as the API answers them (crates/workriver/src/http/wire.rs). A response is a
 // base and named additions (page.md 21.2 rule 1): an addition the caller may not read, or
 // that no slice has built yet, is absent, so every addition here is optional.
+//
+// The states are the service's own, generated into `wire.ts` (docs/design/next/wire.md); the
+// records below are still written here until W1b.
+import type { AgentState, DeliveryKind, DeliveryState, FindingLevel, FindingState, GateResult, IntentState, LineState, MachineState, MergeHow, MergeRequestState, ProjectState, ReceiptCode, RecordKind, RepositoryState, SettledHow, Size, TakeBack, TaskKind, TaskState, TeamState, TodoState, Word } from './wire'
+
+export type { AgentState, DeliveryKind, DeliveryState, FindingLevel, FindingState, GateResult, IntentState, LineState, MachineState, MergeHow, MergeRequestState, ProjectState, ReceiptCode, RecordKind, RepositoryState, SettledHow, Size, TakeBack, TaskKind, TaskState, TeamState, TodoState, Word }
 
 export interface Model {
   harness: string
@@ -10,7 +16,7 @@ export interface Model {
 export interface Project {
   id: string
   title: string
-  state: 'open' | 'archived'
+  state: ProjectState
   manager: Model
   lead: Model
 }
@@ -31,7 +37,7 @@ export interface Repository {
   project: string
   name: string
   source: Source
-  state: 'active' | 'removed'
+  state: RepositoryState
 }
 
 export interface Harness {
@@ -54,17 +60,12 @@ export interface Harness {
 export interface Machine {
   id: string
   name: string
-  state: 'active' | 'removed'
+  state: MachineState
   harnesses: Harness[]
   /** Per harness, while an agent there, not closed, carries an expired sign-in: since when, how many agents.
    *  The user's answer only (R1's); the page reads as the user, so it is always there. */
   sign_in: { harness: string; since_ms: number; agents: number }[]
 }
-
-export type IntentState = 'draft' | 'delegated' | 'done' | 'abandoned'
-
-/** An intent's size (decision 130): shown, read by no rule. */
-export type Size = 'S' | 'M' | 'L'
 
 export interface Intent {
   id: string
@@ -85,8 +86,6 @@ export interface Intent {
   needs?: number
 }
 
-export type TeamState = 'starting' | 'working' | 'finished' | 'stopped' | 'failed'
-
 export interface Team {
   id: string
   intent: string
@@ -105,12 +104,11 @@ export interface Line {
   title: string
   repository: string | null
   branch: string | null
-  state: 'open' | 'closed' | 'dropped'
+  state: LineState
   /** A closed line's handoff: a message. */
   handoff: string | null
 }
 
-export type AgentState = 'starting' | 'idle' | 'working' | 'blocked' | 'lost' | 'stopped' | 'closed'
 export type Role = 'manager' | 'teamlead' | 'worker'
 
 export interface Agent {
@@ -183,12 +181,10 @@ export interface Waits {
   waiting: number
 }
 
-export type DeliveryState = 'waiting' | 'begun' | 'effect' | 'not_done' | 'unknown' | 'taken_back'
-
 /** One of the user's stops or closes of an agent. */
 export interface Order {
   id: string
-  kind: 'stop' | 'close'
+  kind: Extract<DeliveryKind, 'stop' | 'close'>
   generation: number | null
   turn: number | null
   state: DeliveryState
@@ -199,7 +195,7 @@ export interface Order {
 /** `GET /api/agents/{id}/waiting`: one thing that waits for the agent, in its sidecar's order. */
 export interface WaitingItem {
   id: string
-  kind: 'message' | 'answer' | 'stop' | 'close'
+  kind: DeliveryKind
   sender: string
   state: DeliveryState
   /** The message it is, for a message. */
@@ -210,7 +206,7 @@ export interface WaitingItem {
   created_at: string
   begun_at: string | null
   /** "Take back" on the user's own message, by the rule of its state (page.md 7.1): none for anything else. */
-  take_back: 'offered' | 'asked' | 'too_late' | null
+  take_back: TakeBack | null
 }
 
 /** A process as a list gives it, whole: a sweep takes it back as it came (inputs.md 2.4). */
@@ -299,9 +295,6 @@ export interface OutputPage {
   file_changed?: boolean
 }
 
-/** How a merge was made. */
-export type MergeHow = 'fast_forward' | 'merge_commit' | 'other'
-
 /** What one task of a line was started with, and what its harness reported it ran (none: not reported). */
 export interface Ran {
   task: string
@@ -329,7 +322,7 @@ export interface MergeRequest {
   branch: string
   head_sha: string
   machine: string
-  state: 'requested' | 'withdrawn'
+  state: MergeRequestState
   result: { machine: string; repository: string; request_sha: string; outcome: { merged: { sha: string; how: MergeHow } } | { failed: { note: string | null } } } | null
   shows: Shows
 }
@@ -350,10 +343,6 @@ export interface IntentParts {
   /** Its tasks counted by state (R7): each state it has. */
   task_counts?: Partial<Record<TaskState, number>>
 }
-
-export type TaskKind = 'implement' | 'review' | 'gate' | 'research'
-/** A gate's are `todo`, `waiting`, `answered`, `dropped`. */
-export type TaskState = 'todo' | 'doing' | 'delivered' | 'dropped' | 'waiting' | 'answered'
 
 /** A task as `GET /api/intents/{id}/tasks` gives it (R7): what the flow draws of it. */
 export interface Task {
@@ -413,9 +402,6 @@ export interface Attachment {
   size: number
 }
 
-/** Section 9's words, one per state of a delivery (views/said.rs `Word`). */
-export type Word = 'not_delivered' | 'not_delivered_ended' | 'in_progress' | 'took_effect' | 'did_not_take_effect' | 'cannot_be_confirmed' | 'taken_back'
-
 /** What stands beside the words, the first that holds (section 9). */
 export type Beside =
   | { kind: 'agent'; state: AgentState; started: boolean }
@@ -424,7 +410,7 @@ export type Beside =
 
 /** What a delivery says on the page (page.md section 9), as codes: the dictionaries hold the words. */
 export interface Said {
-  kind: 'message' | 'answer' | 'stop' | 'close'
+  kind: DeliveryKind
   /** The agent it is delivered to. */
   agent: string
   word: Word
@@ -434,18 +420,13 @@ export interface Said {
   /** Since when it waits, is in progress, or (cannot be confirmed) since when it was begun. */
   since: string | null
   /** On the user's own message: "take back" offered, asked, or asked too late. */
-  take_back: 'offered' | 'asked' | 'too_late' | null
+  take_back: TakeBack | null
 }
 
 /**
  * A card's record (`wire::message`): the kind the service posted it under, its id, and the
  * parts the caller may read (R7 a task, a finding; R10 an approval; R24 a notice's words).
  */
-/** The kinds of record a card is posted under, each an event (work/posts.rs, merges/posts.rs, agents/mod.rs, delivery/posts.rs). */
-export type RecordKind =
-  | 'task' | 'assigned' | 'delivered' | 'gate' | 'gate_answered' | 'finding' | 'line' | 'team' | 'intent' | 'todo'
-  | 'merge_request' | 'merge_result' | 'agent' | 'approval' | 'delivery_failed'
-
 export interface Record_ {
   kind: RecordKind
   id: string
@@ -461,9 +442,9 @@ export interface Finding {
   id: string
   task: string
   no: number
-  level: 'p1' | 'p2' | 'p3'
+  level: FindingLevel
   text: string
-  state: 'open' | 'accepted' | 'rejected' | 'deferred'
+  state: FindingState
   decided_note: string | null
   fix_task: string | null
 }
@@ -477,14 +458,11 @@ export interface Todo {
   size: Size | null
   rank: number
   added_by: { kind: 'user' } | { kind: 'agent'; agent: string }
-  state: 'open' | 'started' | 'archived'
+  state: TodoState
   intent: string | null
   created_at: string
   updated_at: string
 }
-
-/** Why the service wrote an answer `not_accepted` (inputs.md 1.2). */
-export type ReceiptCode = 'no_target' | 'intent_abandoned' | 'already_answered' | 'not_waiting'
 
 /** One answer written for a gate, with its receipt (R24). */
 export interface GateAnswer {
@@ -524,9 +502,6 @@ export interface Question {
 export interface Form {
   questions: Question[]
 }
-
-/** How a request ended (sidecar.md 5.5's `settled`). */
-export type SettledHow = 'answered' | 'withdrawn' | 'gone'
 
 /** One answer to a request: the option or the form's answer, its delivery, and (the user's) its words. */
 export interface ApprovalAnswer {
@@ -617,7 +592,7 @@ export interface TaskDetail extends Omit<Task, 'after'> {
   after: string[]
   delivery_note: string | null
   /** A gate's verdict once answered. */
-  result: 'pass' | 'fail' | null
+  result: GateResult | null
   evidence: Evidence[]
   findings: Finding[]
   /** A gate whose predecessor was dropped: said, and still answerable. */

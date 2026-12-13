@@ -17,7 +17,9 @@ use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 pub struct Own(pub(in crate::agents) ());
 
 /// Where an agent is (runtime.md 3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum AgentState {
     /// Its row is the launch's claim; nothing has confirmed a process yet.
     Starting,
