@@ -113,19 +113,28 @@ impl Daemon {
     }
 
     /// The daemon as it is named now, the read given the earlier of [`DAEMON_SHARE`] of what is
-    /// left before `by` and a look's bound `until` (6.1.1: the first look keeps its 0.5 s).
-    /// None when the look's bound came first, or an earlier read has not ended, with the
-    /// close's time still running: no answer yet, which a later look asks again.
+    /// left before `by` and a look's bound `until` (6.1.1: the first look keeps its 0.5 s), as
+    /// [`cutoff`] computes it once, now. None when the look's bound came first, or an earlier
+    /// read has not ended, with the close's time still running: no answer yet, which a later
+    /// look asks again.
     pub fn now_within(&self, by: Option<Instant>, until: Option<Instant>) -> Option<Result<Identity, String>> {
-        let Some(until) = until.filter(|u| by.is_none_or(|b| *u < b)) else { return Some(self.now_by(by)) };
-        let asked = Instant::now();
-        let share = by.map(|b| asked + b.saturating_duration_since(asked) / DAEMON_SHARE);
-        if asked >= until || self.busy.load(Ordering::SeqCst) {
+        self.within_at(Instant::now(), by, until)
+    }
+
+    /// The same, asked at `asked`.
+    pub(crate) fn within_at(&self, asked: Instant, by: Option<Instant>, until: Option<Instant>) -> Option<Result<Identity, String>> {
+        let cut = cutoff(asked, by, until);
+        if until.is_some() && cut != Cutoff::Late && self.busy.load(Ordering::SeqCst) {
             return None;
         }
-        match share {
-            Some(s) if s <= until => Some(self.now_by(by)),
-            _ => match self.read_by(until) {
+        match cut {
+            Cutoff::Unbounded => Some(self.now()),
+            Cutoff::Late => Some(Err(LATE.into())),
+            Cutoff::Cut => None,
+            // An answer is taken only when the read ended by then: one that ends later, however
+            // soon it is received, is a daemon that could not be read.
+            Cutoff::Share(c) => Some(self.read_by(c).map_err(|e| e.unwrap_or_else(|| format!("the daemon's identity was not read within its share of the close's time ({} ms)", (c - asked).as_millis())))),
+            Cutoff::Look(c) => match self.read_by(c) {
                 Ok(d) => Some(Ok(d)),
                 Err(Some(why)) => Some(Err(why)),
                 Err(None) => None,
@@ -134,21 +143,9 @@ impl Daemon {
     }
 
     /// The daemon as it is named now, the read given [`DAEMON_SHARE`] of what is left before
-    /// `by` (none: no bound). **The allowance is one point in time, taken before the reader
-    /// is started**, and an answer is taken only when the read ended by then (the reader
-    /// stamps the moment it ended): one that ends later, however soon it is received, is a
-    /// daemon that could not be read, and so is one a read still under way keeps from
-    /// starting.
+    /// `by` (none: no bound); a read still under way keeps a second from starting.
     pub fn now_by(&self, by: Option<Instant>) -> Result<Identity, String> {
-        let Some(by) = by else { return self.now() };
-        let asked = Instant::now();
-        let left = by.saturating_duration_since(asked);
-        if left.is_zero() {
-            return Err(LATE.into());
-        }
-        let cutoff = asked + left / DAEMON_SHARE;
-        let late = || format!("the daemon's identity was not read within its share of the close's time ({} ms)", (cutoff - asked).as_millis());
-        self.read_by(cutoff).map_err(|e| e.unwrap_or_else(late))
+        self.within_at(Instant::now(), by, None).unwrap_or_else(|| Err(LATE.into()))
     }
 
     /// One read, its answer taken only when it ended by `cutoff`: why not (none: it ran out).
@@ -175,6 +172,35 @@ impl Daemon {
             Ok((r, ended)) if ended <= cutoff => r.map_err(Some),
             _ => Err(None),
         }
+    }
+}
+
+/// When one read of the daemon's identity asked at `asked` must have ended (6.0, A2; 6.1.1),
+/// **computed once, from that one moment**: [`DAEMON_SHARE`] of what is left before the close's
+/// deadline `by`, or a look's bound `until` when that is earlier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cutoff {
+    /// No deadline and no look's bound: the read is not bounded.
+    Unbounded,
+    /// The close's time is up: nothing is read.
+    Late,
+    /// The look's bound has passed, the close's time still running: not read yet.
+    Cut,
+    /// Its share of what is left of the close.
+    Share(Instant),
+    /// The look's bound, earlier than the share.
+    Look(Instant),
+}
+
+pub(crate) fn cutoff(asked: Instant, by: Option<Instant>, until: Option<Instant>) -> Cutoff {
+    if by.is_some_and(|b| asked >= b) {
+        return Cutoff::Late;
+    }
+    let share = by.map(|b| asked + (b - asked) / DAEMON_SHARE);
+    match until.filter(|u| share.is_none_or(|s| *u < s)) {
+        Some(u) if asked >= u => Cutoff::Cut,
+        Some(u) => Cutoff::Look(u),
+        None => share.map_or(Cutoff::Unbounded, Cutoff::Share),
     }
 }
 
@@ -272,6 +298,9 @@ pub struct Entry {
     sends: u32,
     /// The signals it has had: each moment's signal reaches a process once (6.1).
     given: Vec<libc::c_int>,
+    /// Its identity is its hold's alone, its start not read ([`Set::leader`]; 0 stands for
+    /// none): a placeholder, which a whole identity completes and which never replaces one.
+    placeholder: bool,
 }
 
 impl Entry {
@@ -283,12 +312,12 @@ impl Entry {
                 ties.push(t);
             }
         }
-        Entry { id, ties, listed, state: State::Open, sends: 0, given: Vec::new() }
+        Entry { id, ties, listed, state: State::Open, sends: 0, given: Vec::new(), placeholder: false }
     }
 
     /// An entry shown and never signalled, and why.
     fn unverifiable(id: Identity, ties: Vec<Tie>, listed: String, why: String) -> Entry {
-        Entry { id, ties, listed, state: State::Unverifiable(why), sends: 0, given: Vec::new() }
+        Entry { id, ties, listed, state: State::Unverifiable(why), sends: 0, given: Vec::new(), placeholder: false }
     }
 
     pub fn id(&self) -> &Identity {
@@ -755,6 +784,7 @@ impl Set {
     fn leader(h: &Held, boot: String) -> Entry {
         let id = Identity { pid: h.pid(), start: h.start.unwrap_or_default(), boot };
         let mut e = Entry::open(id, Tie::Held, Vec::new(), String::new());
+        e.placeholder = h.start.is_none();
         match h.child.state() {
             ChildState::Running | ChildState::Exited => {}
             ChildState::Reaped => e.state = State::Ended,
@@ -808,7 +838,7 @@ impl Set {
         for k in entries {
             let Kept { id, ties, listed, state } = k;
             let entry = match state {
-                State::Ended => Entry { id, ties, listed, state: State::Ended, sends: 0, given: Vec::new() },
+                State::Ended => Entry { id, ties, listed, state: State::Ended, sends: 0, given: Vec::new(), placeholder: false },
                 State::Unverifiable(why) => Entry::unverifiable(id, ties, listed, why),
                 State::Open => {
                     let row = by_pid.get(&id.pid).filter(|r| r.start == id.start && id.boot == set.boot);
@@ -849,9 +879,9 @@ impl Set {
 
     /// The same, looking for processes no later than `until` (6.1.1: the next signal's due
     /// time, or the last look), the close's own deadline kept for its sends; with `give`, a
-    /// signal and when the next one is due, the processes it adds are given that signal (each
-    /// once) before it returns, as [`Set::signal_until`] gives it.
-    pub fn rescan_within(&mut self, table: &dyn Table, until: Option<Instant>, give: Option<(libc::c_int, Option<Instant>)>) {
+    /// moment's signals and when the next one is due, the processes it adds are given them (each
+    /// once) before it returns, as [`Set::signal_until`] gives them.
+    pub fn rescan_within(&mut self, table: &dyn Table, until: Option<Instant>, give: Option<(&[libc::c_int], Option<Instant>)>) {
         let until = nearer(until, self.look.by);
         if self.boot.is_empty() || !self.look.by_marker {
             return;
@@ -886,7 +916,7 @@ impl Set {
     /// its signals, which take it themselves (A3). What is in the set already is not looked for
     /// again, but a held leader whose wait failed, taken by nothing of its own, is: a fact of
     /// its own it shows now takes it as any process (A1), never as the child it was.
-    fn scan(&mut self, table: &dyn Table, rows: Rows, until: Option<Instant>, give: Option<(libc::c_int, Option<Instant>)>) {
+    fn scan(&mut self, table: &dyn Table, rows: Rows, until: Option<Instant>, give: Option<(&[libc::c_int], Option<Instant>)>) {
         let late = || until.is_some_and(|b| Instant::now() >= b);
         let held = self.look.held.clone();
         // Whether the leader's wait failed, asked before its lock is had (the lock is the
@@ -896,16 +926,14 @@ impl Set {
             let live = held.as_ref().and_then(|h| h.child.live());
             (Listing::new(rows, &self.look, &self.boot, live.as_ref()), live.as_ref().map(Live::pid))
         };
-        // The entries already taken, by identity, indexed once; and the held leader's own, whose
-        // start may not have been read: while it is held its pid is the child's, so its row is
-        // that entry's, completed from the row, never a second one.
-        let known: HashMap<(u32, u64), usize> = self.entries.iter().enumerate().map(|(k, e)| ((e.id.pid, e.id.start), k)).collect();
-        let unstarted = top.and_then(|t| self.entries.iter().position(|e| e.held() && e.id.pid == t)).filter(|_| held.as_ref().is_some_and(|h| h.start.is_none()));
+        // The entries already taken, indexed once ([`Ids`]): the held leader's row is its entry's,
+        // a placeholder completed from the row, never a second one.
+        let ids = self.ids();
         let mut pending = std::collections::HashSet::new();
         let mut merge = HashMap::new();
         for b in &l.order {
-            let existing = known.get(&(b.pid, b.start)).copied().or(unstarted.filter(|&k| self.entries[k].id.pid == b.pid));
-            let completes = existing.is_some_and(|k| self.entries[k].id.start != b.start);
+            let existing = ids.of(&self.entries, b.pid, b.start, top == Some(b.pid));
+            let completes = existing.is_some_and(|k| self.entries[k].placeholder);
             // The account first (6.0, A2): another account's row is never a candidate, and an
             // entry it shows is held, read and signalled no more.
             if !b.mine {
@@ -958,8 +986,8 @@ impl Set {
                     Step::Group | Step::Rest => format!("{CUT}: {unread} of the {total} processes listed were not looked at"),
                 });
             }
-            if let Some((sig, due)) = give {
-                self.signal_until(table, sig, due);
+            if let Some((sigs, due)) = give {
+                self.signal_until(table, sigs, due);
             }
         }
         // Last, what nothing structural ties: a complete read of its environment that shows
@@ -986,8 +1014,8 @@ impl Set {
         if unread > 0 {
             notes.push(format!("{CUT}: {unread} processes nothing structural ties were not looked at for a marker"));
         }
-        if let Some((sig, due)) = give {
-            self.signal_until(table, sig, due);
+        if let Some((sigs, due)) = give {
+            self.signal_until(table, sigs, due);
         }
         for why in notes {
             self.note(why);
@@ -1005,6 +1033,7 @@ impl Set {
         if found.state == State::Open {
             let e = &mut self.entries[k];
             e.id = found.id;
+            e.placeholder = false;
             for t in found.ties.into_iter().filter(Tie::own) {
                 if !e.ties.contains(&t) {
                     e.ties.push(t);
@@ -1016,6 +1045,15 @@ impl Set {
             if matches!(e.state, State::Unverifiable(_)) {
                 e.state = State::Open;
             }
+        }
+    }
+
+    /// The entries by identity, and the held leader's own ([`Ids`]).
+    fn ids(&self) -> Ids {
+        let held = self.look.held.as_ref().filter(|h| h.child.held()).map(Held::pid);
+        Ids {
+            by_id: self.entries.iter().enumerate().map(|(k, e)| ((e.id.pid, e.id.start), k)).collect(),
+            leader: held.and_then(|p| self.entries.iter().position(|e| e.held() && e.id.pid == p)),
         }
     }
 
@@ -1051,40 +1089,48 @@ impl Set {
     /// process a signal, each through [`send`]. What the close's time runs out on is
     /// `unverifiable`, and the outcome says so.
     pub fn signal(&mut self, table: &dyn Table, sig: libc::c_int) {
-        self.signal_until(table, sig, None);
+        self.signal_until(table, &[sig], None);
     }
 
-    /// The same, yielding to the next signal (6.1.1): before each process, once `due` (when the
-    /// next signal is due) has come, the rest are left as they stand, open and without `sig`,
-    /// so that the moment returns and the next signal reaches the held leader and what is known
-    /// first; what was not reached has that signal, and the outcome reads it.
-    pub fn signal_until(&mut self, table: &dyn Table, sig: libc::c_int, due: Option<Instant>) {
+    /// The same for a moment's signals `sigs`, in their order, each process given them in turn
+    /// (a late look's TERM and KILL: the held leader has both before the next process has any,
+    /// 6.1 step 5), yielding to the next signal (6.1.1): before each process, once `due` (when
+    /// the next signal is due) has come, the rest are left as they stand, open and without
+    /// them, so that the moment returns and the next signal reaches the held leader and what is
+    /// known first; what was not reached has that signal, and the outcome reads it.
+    pub fn signal_until(&mut self, table: &dyn Table, sigs: &[libc::c_int], due: Option<Instant>) {
         let mut missing = None;
         let mut late = false;
         for i in 0..self.entries.len() {
             let e = &self.entries[i];
-            if e.state != State::Open || e.given.contains(&sig) {
+            if e.state != State::Open || sigs.iter().all(|s| e.given.contains(s)) {
                 continue;
             }
             if due.is_some_and(|d| Instant::now() >= d) {
                 break;
             }
-            if self.look.late() {
-                late = true;
-                self.entries[i].state = State::Unverifiable(format!("the close's time ran out before it was sent signal {sig}"));
-                continue;
-            }
-            let result = send(table, &self.look, &self.boot, &self.named, e, sig, &mut missing);
-            let entry = &mut self.entries[i];
-            match result {
-                Sent::Sent => {
-                    entry.sends += 1;
-                    entry.given.push(sig);
+            for &sig in sigs {
+                let e = &self.entries[i];
+                if e.state != State::Open || e.given.contains(&sig) {
+                    continue;
                 }
-                Sent::Ended => entry.state = State::Ended,
-                Sent::Unverifiable(why) => entry.state = State::Unverifiable(why),
-                // Still there and not ended: it is `alive` at the end unless it goes.
-                Sent::Refused(_) => entry.given.push(sig),
+                if self.look.late() {
+                    late = true;
+                    self.entries[i].state = State::Unverifiable(format!("the close's time ran out before it was sent signal {sig}"));
+                    break;
+                }
+                let result = send(table, &self.look, &self.boot, &self.named, e, sig, &mut missing);
+                let entry = &mut self.entries[i];
+                match result {
+                    Sent::Sent => {
+                        entry.sends += 1;
+                        entry.given.push(sig);
+                    }
+                    Sent::Ended => entry.state = State::Ended,
+                    Sent::Unverifiable(why) => entry.state = State::Unverifiable(why),
+                    // Still there and not ended: it is `alive` at the end unless it goes.
+                    Sent::Refused(_) => entry.given.push(sig),
+                }
             }
         }
         if let Some(why) = missing {
@@ -1184,30 +1230,37 @@ impl Set {
     /// reads named: one that differs between them names none; a later read that listed
     /// nothing, or could not name it, leaves what an earlier read named ([`Named`]).
     pub fn join(&mut self, later: Set) {
-        // The held leader is one entry whatever each read knew of its start, while it is held
-        // (its pid the child's); once reaped or lost, an identity is compared whole.
-        let held = self.look.held.as_ref().filter(|h| h.child.held()).map(Held::pid);
+        let mut ids = self.ids();
         for e in later.entries {
-            let same = |m: &Entry| m.id.pid == e.id.pid && (m.id.start == e.id.start || (m.held() && e.held() && held == Some(m.id.pid)));
-            if let Some(mine) = self.entries.iter_mut().find(|m| same(m)) {
-                for t in e.ties {
-                    if !mine.ties.contains(&t) {
-                        mine.ties.push(t);
-                    }
-                }
-                if mine.listed.is_empty() {
-                    mine.listed = e.listed;
-                }
-                // Proved by the later read: its identity is that read's, the boot included (a
-                // placeholder of a read that failed knew none).
-                if e.state == State::Open {
-                    mine.id = e.id;
-                    if matches!(mine.state, State::Unverifiable(_)) {
-                        mine.state = State::Open;
-                    }
-                }
-            } else {
+            let Some(k) = ids.of(&self.entries, e.id.pid, e.id.start, e.held()) else {
+                ids.by_id.insert((e.id.pid, e.id.start), self.entries.len());
                 self.entries.push(e);
+                continue;
+            };
+            let mine = &mut self.entries[k];
+            for t in e.ties {
+                if !mine.ties.contains(&t) {
+                    mine.ties.push(t);
+                }
+            }
+            if mine.listed.is_empty() {
+                mine.listed = e.listed;
+            }
+            // Proved by the later read: what its identity knows completes what this one does not
+            // (a placeholder's start, a boot a read that failed knew none of), and never replaces
+            // what this one read.
+            if e.state == State::Open {
+                if mine.placeholder && !e.placeholder {
+                    mine.id.start = e.id.start;
+                    mine.placeholder = false;
+                    ids.by_id.insert((mine.id.pid, mine.id.start), k);
+                }
+                if mine.id.boot.is_empty() {
+                    mine.id.boot = e.id.boot;
+                }
+                if matches!(mine.state, State::Unverifiable(_)) {
+                    mine.state = State::Open;
+                }
             }
         }
         for why in later.incomplete {
@@ -1235,6 +1288,22 @@ impl Set {
     /// The boot this set compares under; empty when it could not be read.
     pub fn boot(&self) -> &str {
         &self.boot
+    }
+}
+
+/// A set's entries indexed once, for a scan and for a join (6.1.1): by identity, and the held
+/// leader's own entry while it is held, whatever each read knew of its start (its pid is the
+/// child's). Once the leader is reaped or lost, an identity is compared whole.
+struct Ids {
+    by_id: HashMap<(u32, u64), usize>,
+    leader: Option<usize>,
+}
+
+impl Ids {
+    /// Where the process `pid` started at `start` is in `entries`; `leader`: it is (or is the
+    /// row of) the held leader.
+    fn of(&self, entries: &[Entry], pid: u32, start: u64, leader: bool) -> Option<usize> {
+        self.by_id.get(&(pid, start)).copied().or(self.leader.filter(|&k| leader && entries[k].id.pid == pid))
     }
 }
 

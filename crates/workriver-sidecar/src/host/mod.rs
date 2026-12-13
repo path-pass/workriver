@@ -603,8 +603,8 @@ impl Host {
         self.leave_on();
         let e = self.ending.as_mut().expect("the end under way");
         let set = self.set.get_or_insert_with(|| tied::snapshot(table, tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by), None));
-        for sig in sigs {
-            ending::give(set, table, sig, e.scan_until(), e.due_after(sig));
+        if !sigs.is_empty() {
+            ending::give(set, table, &sigs, e.scan_until(), e.next_signal());
         }
         // Decided on what is read after this look's signals, yielding to the next signal.
         let gone = set.gone_until(table, e.next_signal());

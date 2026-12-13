@@ -689,14 +689,17 @@ impl History {
         }
         let left = end.e.deadline().saturating_duration_since(self.now);
         let held = self.started_harness && !self.reaped;
-        for sig in end.e.moment(self.now) {
+        let sigs = end.e.moment(self.now);
+        // As the loop gives them: what the set holds, then what a new listing adds.
+        if !sigs.is_empty() {
+            workriver_sidecar::host::ending::give(&mut end.set, &t, &sigs, end.e.scan_until(), end.e.next_signal());
+        }
+        for sig in sigs {
             if sig == libc::SIGKILL {
                 end.kill = true;
             } else {
                 end.term = true;
             }
-            // As the loop gives it: what the set holds, then what a new listing adds.
-            workriver_sidecar::host::ending::give(&mut end.set, &t, sig, end.e.scan_until(), end.e.due_after(sig));
             // The member, in the set and not sent this signal before, was due it: with no
             // daemon named it is not sent (sidecar.md 6).
             let due = self.h.member && end.set.entries().iter().any(|e| e.id().pid == MEMBER) && !end.sent.get(&MEMBER).is_some_and(|s| s.contains(&sig));

@@ -40,13 +40,13 @@ fn the_scan_bounds_are_the_designs_times() {
     assert_eq!((e.scan_until(), e.next_signal()), (last_scan, Some(t0 + CLOSE_TERM)));
     assert_eq!(e.moment(t0 + CLOSE_TERM), [libc::SIGTERM]);
     let kill = t0 + CLOSE_TERM + CLOSE_KILL;
-    assert_eq!((e.scan_until(), e.due_after(libc::SIGTERM), e.next_signal()), (kill - TICK, Some(kill), Some(kill)));
+    assert_eq!((e.scan_until(), e.next_signal()), (kill - TICK, Some(kill)));
     assert_eq!(e.moment(kill), [libc::SIGKILL]);
-    assert_eq!((e.scan_until(), e.due_after(libc::SIGKILL), e.next_signal()), (last_scan, None, None));
+    assert_eq!((e.scan_until(), e.next_signal()), (last_scan, None));
 
     let mut late = Ending::new(t0, CLOSE_TERM);
     assert_eq!(late.moment(t0 + CLOSE_ALL - TICK / 2), [libc::SIGTERM, libc::SIGKILL]);
-    assert_eq!(late.due_after(libc::SIGTERM), Some(t0 + CLOSE_ALL - TICK));
+    assert_eq!(late.next_signal(), None);
 
     let mut joined = Ending::new(t0, CLOSE_TERM);
     assert_eq!(joined.moment(t0 + CLOSE_TERM), [libc::SIGTERM]);
@@ -55,7 +55,7 @@ fn the_scan_bounds_are_the_designs_times() {
     assert_eq!(joined.next_signal(), Some(t0 + Duration::from_secs(2) + CLOSE_TERM));
     assert_eq!(joined.moment(t0 + Duration::from_secs(3)), [libc::SIGTERM]);
     let kill = t0 + CLOSE_ALL - TICK;
-    assert_eq!((joined.scan_until(), joined.due_after(libc::SIGTERM)), (kill - TICK, Some(kill)));
+    assert_eq!((joined.scan_until(), joined.next_signal()), (kill - TICK, Some(kill)));
 }
 
 /// The loop was busy: its first look comes after the deadline. What is overdue is done, and
@@ -249,7 +249,7 @@ fn a_failed_start_gives_term_first() {
     let t0 = Instant::now();
     let mut now = t0;
     let probe = t.clone();
-    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, || (!probe.alive(100)).then(|| "ended by signal 15".to_string()), |d| {
+    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, Duration::ZERO, || (!probe.alive(100)).then(|| "ended by signal 15".to_string()), |d| {
         now += d.max(Duration::from_millis(1));
         now
     });
@@ -284,7 +284,7 @@ fn at_each_moment_what_is_held_is_signalled_before_the_table_is_listed() {
     let t0 = Instant::now();
     let mut now = t0;
     let probe = t.clone();
-    workriver_sidecar::host::ending::drive(&t, &mut set, t0, || (!probe.alive(100)).then(|| "ended by signal 9".to_string()), |d| {
+    workriver_sidecar::host::ending::drive(&t, &mut set, t0, Duration::ZERO, || (!probe.alive(100)).then(|| "ended by signal 9".to_string()), |d| {
         now += d.max(Duration::from_millis(1));
         now
     });
@@ -310,7 +310,7 @@ fn at_each_moment_what_is_held_is_signalled_before_the_table_is_listed() {
 fn a_moment_past_its_scan_bound_lists_nothing() {
     let (t, mut set) = failed_start();
     t.clear_trace();
-    workriver_sidecar::host::ending::give(&mut set, &t, libc::SIGTERM, Instant::now(), None);
+    workriver_sidecar::host::ending::give(&mut set, &t, &[libc::SIGTERM], Instant::now(), None);
     let trace = t.trace();
     assert!(!trace.iter().any(|c| c == "list"), "{trace:?}");
     assert!(trace.iter().any(|c| c == "child 100"), "{trace:?}");
@@ -326,7 +326,7 @@ fn a_failed_start_ends_by_its_deadline() {
     t.refuse(101);
     let t0 = Instant::now();
     let mut now = t0;
-    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, || None, |d| {
+    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, Duration::ZERO, || None, |d| {
         now += d.max(Duration::from_millis(1));
         now
     });

@@ -303,7 +303,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
         std::thread::sleep(d);
         std::time::Instant::now()
     };
-    let (out, exit) = super::ending::drive(&*table, &mut set, began, exited, wait);
+    let (out, exit) = super::ending::drive(&*table, &mut set, began, std::time::Duration::ZERO, exited, wait);
     if exit.is_some() {
         let mut g = hold.lock();
         let _ = child.wait();
