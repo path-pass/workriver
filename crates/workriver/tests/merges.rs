@@ -88,6 +88,11 @@ fn who_may_do_what_of_a_merge() {
     // A teamlead of another intent may not read it (substitution).
     let u = w.team("two");
     not_allowed(w.n.b.read(|v| merges::show(w.n.b, v, &u.tl, &id)));
+    // Nor settle it (T13, T13a: the teamlead of its intent): on one machine, the intent's scope
+    // is what keeps two teams apart.
+    not_allowed(w.merges().withdraw(&u.tl, &id));
+    not_allowed(w.merges().done(&u.tl, &id, "b1", Way::FastForward));
+    not_allowed(w.merges().failed(&u.tl, &id, "x"));
 }
 
 #[test]
@@ -298,8 +303,8 @@ fn a_projects_requests_are_by_rank_then_request() {
     let q = w.merges().request(&low.tl, &closed_line(&w, &low, &w.remote), "q", "q1").unwrap();
     let a = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "a", "a1").unwrap();
     let b = w.merges().request(&high.tl, &closed_line(&w, &high, &w.remote), "b", "b1").unwrap();
-    let read = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();
-    assert_eq!(read.into_iter().map(|v| v.request.id).collect::<Vec<_>>(), vec![a, b, q]);
+    let read = w.n.b.read(|v| workriver::views::project_merges(w.n.b, v, &w.mc, &w.project)).unwrap();
+    assert_eq!(read.into_iter().map(|m| m.merge.request.id).collect::<Vec<_>>(), vec![a, b, q]);
     // R9: the project's manager and the user; a teamlead is refused.
     not_allowed(w.n.b.read(|v| merges::of_project(w.n.b, v, &high.tl, &w.project)));
     assert!(w.n.b.read(|v| merges::of_project(w.n.b, v, &w.user, &w.project)).is_ok());
@@ -352,8 +357,8 @@ fn at_equal_ranks_requests_are_by_their_id() {
     let x2 = w.merges().request(&x.tl, &closed_line(&w, &x, &w.remote), "x2", "x2").unwrap();
     let mut want = vec![x1, y1, x2];
     want.sort();
-    let seen = w.n.b.read(|v| merges::of_project(w.n.b, v, &w.mc, &w.project)).unwrap();
-    assert_eq!(seen.into_iter().map(|v| v.request.id).collect::<Vec<_>>(), want);
+    let seen = w.n.b.read(|v| workriver::views::project_merges(w.n.b, v, &w.mc, &w.project)).unwrap();
+    assert_eq!(seen.into_iter().map(|m| m.merge.request.id).collect::<Vec<_>>(), want);
 }
 
 /// README 9.1 item 12 covers the built-in guides and a new store's schema here. Next's merge

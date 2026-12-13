@@ -94,8 +94,10 @@ pub struct ProjectMerge {
     pub repository_name: String,
 }
 
-/// `projects/{id}/merges`: R9's list, each request named. An R9 reader of a project's list
-/// (the user, its manager) reads its intents and its repositories.
+/// `projects/{id}/merges`: R9's list, each request named, in one order (page.md 14.1 and
+/// 21.2): by its intent's rank, then by request id. Requests of intents of equal rank are one
+/// run by request id (the page groups them by intent itself, section 6.1). An R9 reader of a
+/// project's list (the user, its manager) reads its intents and its repositories.
 pub fn project_merges(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, project: &ProjectId) -> Result<Vec<ProjectMerge>, Error> {
     let list = merges::of_project(b, view, c, project)?;
     if list.is_empty() {
@@ -106,14 +108,17 @@ pub fn project_merges(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, proje
     ids.dedup();
     let intents: HashMap<IntentId, Intent> = work::intents_in(b, view, &ids)?.into_iter().map(|i| (i.id.clone(), i)).collect();
     let repositories: HashMap<RepositoryId, String> = projects::repositories(b, view, c, project)?.into_iter().map(|r| (r.id, r.name)).collect();
-    list.into_iter()
+    let mut named = list
+        .into_iter()
         .map(|merge| {
             let r = &merge.request;
             let i = intents.get(&r.intent).ok_or_else(|| Fault::new(FaultKind::Broken, format!("merge request {} names intent {}, which is not here", r.id, r.intent)))?;
             let repository_name = repositories.get(&r.repository).cloned().ok_or_else(|| Fault::new(FaultKind::Broken, format!("merge request {} names repository {}, which is not its project's", r.id, r.repository)))?;
-            Ok(ProjectMerge { intent_no: i.no, intent_title: i.title.clone(), repository_name, merge })
+            Ok((i.rank, ProjectMerge { intent_no: i.no, intent_title: i.title.clone(), repository_name, merge }))
         })
-        .collect()
+        .collect::<Result<Vec<_>, Error>>()?;
+    named.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.merge.request.id.cmp(&y.merge.request.id)));
+    Ok(named.into_iter().map(|(_, m)| m).collect())
 }
 
 /// `projects/{id}/sidebar` (R1, R4: the user's): the intents under way in rank order, each

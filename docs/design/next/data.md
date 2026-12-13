@@ -294,6 +294,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |
 | `result?`, `answer_id?` | A gate: `pass` / `fail`, and the answer that completed it |
+| `card_message_id?` | A gate: the message that shows it waiting to the user (its card, [page.md](page.md) 8.2), written in the unit that makes it wait. Chat's `message` is never read for it |
 
 Index (the SQLite backend's; **[two-way]**), beside those of the intent's tasks: (`updated_at`,
 `id`) where `kind = 'gate' and state = 'waiting'`, **the gates waiting for the user** across
@@ -321,7 +322,8 @@ attachments, not in N1; no column is kept for it now.
 (the first task made with this finding as its `cause`, for display; whether the finding is
 handled is read from the tasks whose `cause` it is, README section 5.6).
 
-**`merge_request`** `+u` — `line_id`, `intent_id`, **`repository_id`** (its line's),
+**`merge_request`** `+u` — `line_id`, `intent_id`, **`project_id`** (its intent's, which never
+changes: a project's requests are read without the intent), **`repository_id`** (its line's),
 `branch`, `head_sha` (the exact candidate commit), `state`: `requested` / `withdrawn`.
 
 **`merge_result`** — key: `request_id`. **`repository_id`**, `request_sha` (the

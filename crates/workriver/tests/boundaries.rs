@@ -267,3 +267,260 @@ fn no_sql_outside_the_store() {
     let found: Vec<_> = outside_the_store(&root()).into_iter().filter(|(_, text)| words(text).iter().any(|w| w == "rusqlite")).map(|(rel, _)| rel).collect();
     assert!(found.is_empty(), "rusqlite named outside the store: {found:?}");
 }
+
+/// What a stretch of Rust source is.
+#[derive(Clone, Copy, PartialEq)]
+enum Lexed {
+    Code,
+    /// A comment, or a char literal (`'"'`), which is no string.
+    Other,
+    /// A string literal, plain or raw; its content is between `.1` and `.2`.
+    Str(usize, usize),
+}
+
+/// The stretches of Rust source `s`, in order, as char ranges: code, comments and char
+/// literals, and string literals (plain, with their escapes as written, and raw). A lifetime
+/// (`'a`) is code.
+fn lex(s: &[char]) -> Vec<(Lexed, usize, usize)> {
+    let (mut out, mut i, mut code) = (Vec::new(), 0, 0);
+    let mut push = |out: &mut Vec<(Lexed, usize, usize)>, code: &mut usize, kind, start, end| {
+        if *code < start {
+            out.push((Lexed::Code, *code, start));
+        }
+        out.push((kind, start, end));
+        *code = end;
+    };
+    while i < s.len() {
+        let end = match s[i] {
+            '/' if s.get(i + 1) == Some(&'/') => Some((Lexed::Other, s[i..].iter().position(|&c| c == '\n').map_or(s.len(), |n| i + n))),
+            '/' if s.get(i + 1) == Some(&'*') => Some((Lexed::Other, (i + 2..s.len().saturating_sub(1)).find(|&j| s[j] == '*' && s[j + 1] == '/').map_or(s.len(), |j| j + 2))),
+            '\'' if s.get(i + 1) == Some(&'\\') => Some((Lexed::Other, (i + 2..s.len()).find(|&j| s[j] == '\'').map_or(s.len(), |j| j + 1))),
+            '\'' if s.get(i + 2) == Some(&'\'') => Some((Lexed::Other, i + 3)),
+            'r' if (i == 0 || !(s[i - 1].is_alphanumeric() || s[i - 1] == '_')) && matches!(s.get(i + 1), Some('"' | '#')) => {
+                let hashes = s[i + 1..].iter().take_while(|&&c| c == '#').count();
+                (s.get(i + 1 + hashes) == Some(&'"')).then(|| {
+                    let start = i + 2 + hashes;
+                    let close = (start..s.len()).find(|&j| s[j] == '"' && s[j + 1..].iter().take(hashes).filter(|&&c| c == '#').count() == hashes).unwrap_or(s.len());
+                    (Lexed::Str(start, close), (close + 1 + hashes).min(s.len()))
+                })
+            }
+            '"' => {
+                let mut j = i + 1;
+                while j < s.len() && s[j] != '"' {
+                    j += if s[j] == '\\' { 2 } else { 1 };
+                }
+                Some((Lexed::Str(i + 1, j.min(s.len())), (j + 1).min(s.len())))
+            }
+            _ => None,
+        };
+        match end {
+            Some((kind, end)) => {
+                push(&mut out, &mut code, kind, i, end);
+                i = end;
+            }
+            None => i += 1,
+        }
+    }
+    if code < s.len() {
+        out.push((Lexed::Code, code, s.len()));
+    }
+    out
+}
+
+/// `text` without the items compiled for tests only: each `#[cfg(test)]` in code and the item
+/// after it, to the end of its braces or its `;`, wherever it is in the file.
+fn without_tests(text: &str) -> String {
+    let s: Vec<char> = text.chars().collect();
+    // The code alone, the rest blanked, so that a brace or the attribute in a string or a
+    // comment counts for nothing.
+    let mut code: Vec<char> = vec![' '; s.len()];
+    for (kind, a, b) in lex(&s) {
+        if kind == Lexed::Code {
+            code[a..b].copy_from_slice(&s[a..b]);
+        }
+    }
+    let attr: Vec<char> = "#[cfg(test)]".chars().collect();
+    let mut cut = vec![false; s.len()];
+    let mut i = 0;
+    while i + attr.len() <= code.len() {
+        if code[i..i + attr.len()] != attr[..] {
+            i += 1;
+            continue;
+        }
+        let mut j = i + attr.len();
+        while j < code.len() && code[j] != '{' && code[j] != ';' {
+            j += 1;
+        }
+        if j < code.len() && code[j] == '{' {
+            let mut depth = 0;
+            while j < code.len() {
+                match code[j] {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+        }
+        let end = (j + 1).min(s.len());
+        cut[i..end].iter_mut().for_each(|c| *c = true);
+        i = end;
+    }
+    s.iter().zip(cut).filter(|(_, c)| !c).map(|(c, _)| c).collect()
+}
+
+/// The string literals of Rust source `text`, in order.
+fn literals(text: &str) -> Vec<String> {
+    let s: Vec<char> = text.chars().collect();
+    lex(&s).into_iter().filter_map(|(kind, _, _)| match kind {
+        Lexed::Str(a, b) => Some(s[a..b].iter().collect()),
+        _ => None,
+    }).collect()
+}
+
+/// The `const NAME: &str = "…";` of `text`, by name: what a `{NAME}` in a format string of the
+/// same file stands for.
+fn str_consts(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("const ") {
+        let rest = &text[at + "const ".len()..];
+        let Some((name, after)) = rest.split_once(':') else { continue };
+        if !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+            continue;
+        }
+        if let Some(value) = after.trim_start().strip_prefix("&str =").map(str::trim_start).filter(|v| v.starts_with('"') || v.starts_with('r')) {
+            if let Some(lit) = literals(value).into_iter().next() {
+                out.push((name.to_string(), lit));
+            }
+        }
+    }
+    out
+}
+
+/// The tables `sql` names: after a word that reads or writes one (`FROM`, `JOIN`, `INTO`,
+/// `UPDATE`, `REFERENCES`, `TABLE`), and the table of a `CREATE [UNIQUE] INDEX name ON`; lower
+/// case, with an `IF NOT EXISTS` skipped.
+fn tables_named(sql: &str) -> Vec<String> {
+    let w = words(sql);
+    let at = |n: usize| w.get(n).map(String::as_str);
+    let past_if_not_exists = |n: usize| if at(n) == Some("if") && at(n + 1) == Some("not") && at(n + 2) == Some("exists") { n + 3 } else { n };
+    let mut out = Vec::new();
+    for (n, word) in w.iter().enumerate() {
+        if ["from", "join", "into", "update", "references", "table"].contains(&word.as_str()) {
+            out.extend(w.get(past_if_not_exists(n + 1)).cloned());
+        } else if word == "index" && n > 0 && matches!(at(n - 1), Some("create" | "unique")) {
+            let name = past_if_not_exists(n + 1);
+            if at(name + 1) == Some("on") {
+                out.extend(w.get(name + 2).cloned());
+            }
+        }
+    }
+    out
+}
+
+/// The SQL of a store file: its literals, but those of its items for tests only (which make
+/// what they test with any statement), each `{NAME}` of a const of the file written out.
+fn sql_of(text: &str) -> Vec<String> {
+    let text = without_tests(text);
+    let consts = str_consts(&text);
+    literals(&text).into_iter().map(|l| consts.iter().fold(l, |l, (name, value)| l.replace(&format!("{{{name}}}"), value))).collect()
+}
+
+/// The tables `sql` creates.
+fn created(sql: &[String]) -> Vec<String> {
+    sql.iter()
+        .flat_map(|l| {
+            let w = words(l);
+            (0..w.len()).filter(|&n| w[n] == "create" && w.get(n + 1).map(String::as_str) == Some("table")).flat_map(|n| tables_named(&w[n..].join(" ")).into_iter().take(1)).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Each file's SQL that names a table another file creates: one line per (file, table).
+fn names_of_others(files: &[(String, String)]) -> Vec<String> {
+    let sql: Vec<(&String, Vec<String>)> = files.iter().map(|(rel, text)| (rel, sql_of(text))).collect();
+    let owners: Vec<(&String, Vec<String>)> = sql.iter().map(|(rel, s)| (*rel, created(s))).collect();
+    let mut found = Vec::new();
+    for (file, s) in &sql {
+        for table in s.iter().flat_map(|l| tables_named(l)) {
+            if let Some((other, _)) = owners.iter().find(|(rel, created)| rel != file && created.contains(&table)) {
+                found.push(format!("{file} names {table}, {other}'s"));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The modules of `store/` that only the development build compiles (`#[cfg(feature = "dev")]`
+/// on their `mod` line in `store/mod.rs`): the generator, which writes every owner's records.
+fn dev_only(mod_rs: &str) -> Vec<String> {
+    let lines: Vec<&str> = mod_rs.lines().map(str::trim).collect();
+    lines.windows(2).filter(|w| w[0] == "#[cfg(feature = \"dev\")]").filter_map(|w| w[1].strip_prefix("pub mod ").or_else(|| w[1].strip_prefix("mod "))?.strip_suffix(';').map(|m| format!("{m}.rs"))).collect()
+}
+
+/// code.md 4.1 rules 1 and 3: every table has one owner, and nobody else reads or writes it.
+/// In the store, each owner's adapter is its own file: no product file of `store/` (all but
+/// those of the development build) names in its SQL a table another file creates. Where a
+/// read needs another owner's record it goes through that owner's port, as `views` reads the
+/// intents of a project's merge requests through `work`'s.
+#[test]
+fn no_adapter_names_another_owners_table() {
+    let dir = root().join("crates/workriver/src/store");
+    let dev = dev_only(&std::fs::read_to_string(dir.join("mod.rs")).unwrap());
+    let files: Vec<(String, String)> = sources(&dir, &["rs"])
+        .into_iter()
+        .filter(|f| !dev.iter().any(|d| f.file_name().unwrap() == d.as_str()))
+        .map(|f| (f.strip_prefix(root()).unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&f).unwrap()))
+        .collect();
+    assert!(dev.contains(&"seed.rs".to_string()), "the generator is the development build's: {dev:?}");
+    let found = names_of_others(&files);
+    assert!(found.is_empty(), "another owner's table named:\n{}", found.join("\n"));
+}
+
+#[test]
+fn the_sql_of_a_store_file_is_its_literals_with_its_consts_written_out() {
+    let text = r####"
+        // a comment: "SELECT 1 FROM intent" is no SQL
+        const COLUMNS: &str = "r.id, i.machine_id";
+        const FROM: &str = "merge_request r JOIN intent i ON i.id = r.intent_id";
+        fn f() { let q = '"'; let b = '{'; let s: &'static str = r#"INSERT INTO task(id) VALUES (1)"#; format!("SELECT {COLUMNS} FROM {FROM}"); }
+        #[cfg(test)]
+        pub(crate) fn helper() { let _ = "SELECT 1 FROM message"; let _ = "}"; }
+        fn g() { let _ = "UPDATE line SET x = 1"; }
+        #[cfg(test)]
+        const T: &str = "SELECT 1 FROM agent";
+        #[cfg(test)]
+        mod tests { const T: &str = "SELECT 1 FROM message"; fn t() { if true { let _ = "FROM delivery"; } } }
+        fn h() { let _ = "DELETE FROM todo"; }
+    "####;
+    let sql = sql_of(text);
+    let named: Vec<String> = sql.iter().flat_map(|l| tables_named(l)).collect();
+    // A helper for tests in the middle of the file hides nothing after it.
+    assert_eq!(named, ["intent", "task", "merge_request", "intent", "line", "todo"], "{sql:?}");
+    assert_eq!(tables_named("CREATE TABLE IF NOT EXISTS beside(id TEXT)"), ["beside"]);
+    assert_eq!(tables_named("CREATE UNIQUE INDEX IF NOT EXISTS action_id ON action(id)"), ["action"]);
+}
+
+/// The counter-example the guard must catch: `work` creating an index on chat's `message`, as
+/// it once kept `message_gate` for a gate's card, is a table of another named.
+#[test]
+fn an_index_on_another_owners_table_is_a_name_of_it() {
+    let chat = ("store/chat.rs".to_string(), r#"fn v1() { "CREATE TABLE message(id TEXT, record_id TEXT)"; }"#.to_string());
+    let work = (
+        "store/work.rs".to_string(),
+        r#"fn v1() { "CREATE TABLE task(id TEXT);
+            CREATE INDEX message_gate ON message(record_id, created_at, id) WHERE record_kind = 'gate';"; }"#
+            .to_string(),
+    );
+    assert_eq!(names_of_others(&[chat.clone(), work]), ["store/work.rs names message, store/chat.rs's"]);
+    // A file that creates no table is looked at too.
+    let other = ("store/read.rs".to_string(), r#"fn r() { "SELECT id FROM message"; }"#.to_string());
+    assert_eq!(names_of_others(&[chat, other]), ["store/read.rs names message, store/chat.rs's"]);
+}

@@ -23,7 +23,6 @@ const PROJECT: Table = Table {
         "lead_harness",
         "lead_model",
         "start_try",
-        "machine_id",
     ],
     key: &["id"],
 };
@@ -51,7 +50,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             title TEXT NOT NULL, state TEXT NOT NULL,
             manager_harness TEXT NOT NULL, manager_model TEXT, lead_harness TEXT NOT NULL, lead_model TEXT,
-            start_try INTEGER NOT NULL, machine_id TEXT NOT NULL);
+            start_try INTEGER NOT NULL);
          CREATE TABLE repository(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             project_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -74,16 +73,16 @@ fn machine_id(table: &str, s: String) -> Result<MachineId, Fault> {
 
 // --- project ---
 
-const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, start_try, machine_id";
+const PROJECT_COLUMNS: &str = "id, title, state, manager_harness, manager_model, lead_harness, lead_model, start_try";
 
-type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, i64, String);
+type ProjectRow = (String, String, String, String, Option<String>, String, Option<String>, i64);
 
 fn project_row(r: &Row<'_>) -> SqlResult<ProjectRow> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
 }
 
 fn project(row: ProjectRow) -> Result<Project, Fault> {
-    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, start_try, machine) = row;
+    let (id_, title, state, manager_harness, manager_model, lead_harness, lead_model, start_try) = row;
     let state = match state.as_str() {
         "open" => ProjectState::Open,
         "archived" => ProjectState::Archived,
@@ -96,7 +95,6 @@ fn project(row: ProjectRow) -> Result<Project, Fault> {
         manager: Model { harness: manager_harness, model: manager_model },
         lead: Model { harness: lead_harness, model: lead_model },
         start_try,
-        machine: machine_id("project", machine)?,
     })
 }
 
@@ -233,8 +231,8 @@ impl Port for Sqlite {
             .execute(
                 &format!(
                     "INSERT INTO project(id, created_at, updated_at, title, state, manager_harness, manager_model,
-                                         lead_harness, lead_model, start_try, machine_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                                         lead_harness, lead_model, start_try)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
                 ),
                 params![
                     p.id.as_str(),
@@ -244,8 +242,7 @@ impl Port for Sqlite {
                     p.manager.model,
                     p.lead.harness,
                     p.lead.model,
-                    p.start_try,
-                    p.machine.as_str()
+                    p.start_try
                 ],
             )
             .map_err(fault)?;
@@ -414,5 +411,21 @@ impl Port for Sqlite {
                 f();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Decision 185 (data.md 2): a project is on no machine; the machine is its manager's.
+    /// Its row names none, as written and as registered.
+    #[test]
+    fn a_project_is_on_no_machine() {
+        let conn = Connection::open_in_memory().unwrap();
+        v1(&conn).unwrap();
+        let columns: Vec<String> = conn.prepare("SELECT name FROM pragma_table_info('project')").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<SqlResult<_>>().unwrap();
+        assert!(columns.iter().all(|c| !c.contains("machine")), "{columns:?}");
+        assert!(PROJECT.columns.iter().all(|c| !c.contains("machine")), "{:?}", PROJECT.columns);
     }
 }

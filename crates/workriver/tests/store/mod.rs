@@ -99,8 +99,8 @@ pub fn repository(c: &Connection, id: &str, project: &str, name: &str, kind: &st
 pub fn merge_request(c: &Connection, id: &str, line: &str, intent: &str, repository: &str, head: &str) {
     c.execute(
         &format!(
-            "INSERT INTO merge_request(id, created_at, updated_at, line_id, intent_id, repository_id, branch, head_sha, state)
-             VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, 'b', ?5, 'requested')"
+            "INSERT INTO merge_request(id, created_at, updated_at, line_id, intent_id, project_id, repository_id, branch, head_sha, state)
+             VALUES (?1, {NOW}, {NOW}, ?2, ?3, (SELECT project_id FROM intent WHERE id = ?3), ?4, 'b', ?5, 'requested')"
         ),
         [id, line, intent, repository, head],
     )
