@@ -1160,12 +1160,12 @@ mod tests {
 
         /// The whole table in one read, as the system gives it (macOS): the unrelated first,
         /// then ours, none of it delayed.
-        fn brief(&self, by: Option<std::time::Instant>) -> std::io::Result<Option<Vec<crate::process::Brief>>> {
+        fn listing(&self, by: Option<std::time::Instant>) -> std::io::Result<crate::process::Listed> {
+            let crate::process::Listed::Whole(real) = self.real.listing(by)? else { return Ok(crate::process::Listed::Rows(self.list(by)?)) };
             self.note("brief".into());
-            let Some(real) = self.real.brief(by)? else { return Ok(None) };
             let mut rows: Vec<crate::process::Brief> = self.shown.lock().unwrap().unrelated.iter().map(crate::process::Brief::from).collect();
             rows.extend(self.ours(&real, |r| r.pid, |r| r.parent));
-            Ok(Some(rows))
+            Ok(crate::process::Listed::Whole(rows))
         }
 
         fn row(&self, pid: u32) -> std::io::Result<Option<Row>> {

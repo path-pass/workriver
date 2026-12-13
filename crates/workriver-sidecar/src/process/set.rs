@@ -19,7 +19,7 @@ use crate::launch::MARKER;
 use crate::protocol::{CloseOutcome, Process};
 
 use super::{ChildHold, ChildState, Live};
-use super::table::{Brief, Env, Identity, LATE, Linked, NoHold, Row, Table};
+use super::table::{Brief, Env, Identity, LATE, Linked, Listed, NoHold, Row, Table};
 
 /// A parent chain is followed no further than this (the tie of the tree, [`under`]).
 const STEPS: usize = 64;
@@ -1173,9 +1173,9 @@ impl Set {
     }
 }
 
-/// One listing as a scan reads it ([`Table::brief`], else [`Table::list`]): what it gives of
-/// each process, and the rows it gives whole (the row-by-row listing's, Linux and where the
-/// whole table is refused); none of [`Brief`]'s.
+/// One listing as a scan reads it ([`Table::listing`]): what it gives of each process, and the
+/// rows it gives whole (the row-by-row listing's, Linux and where the whole table is refused);
+/// none of [`Brief`]'s.
 struct Rows {
     order: Vec<Brief>,
     whole: HashMap<u32, Row>,
@@ -1184,10 +1184,10 @@ struct Rows {
 impl Rows {
     /// The table listed once, no row of it begun past `until`.
     fn of(table: &dyn Table, until: Option<Instant>) -> std::io::Result<Rows> {
-        if let Some(order) = table.brief(until)? {
-            return Ok(Rows { order, whole: HashMap::new() });
-        }
-        let rows = table.list(until)?;
+        let rows = match table.listing(until)? {
+            Listed::Whole(order) => return Ok(Rows { order, whole: HashMap::new() }),
+            Listed::Rows(rows) => rows,
+        };
         Ok(Rows { order: rows.iter().map(Brief::from).collect(), whole: rows.into_iter().map(|r| (r.pid, r)).collect() })
     }
 }

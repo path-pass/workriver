@@ -211,14 +211,13 @@ pub trait Table: Send + Sync {
     /// hole in the chain: unknown). An error once `by` has passed, before the next row of this
     /// account is read.
     fn list(&self, by: Option<std::time::Instant>) -> io::Result<Vec<Row>>;
-    /// Every process the system shows, from **one read of the whole table** (6.1.1: macOS
-    /// `KERN_PROC_ALL`), each as [`Brief`] says, nothing read of it one by one. None where the
-    /// system has no such read (Linux) or refuses it (a macOS sandbox): then [`Table::list`]
-    /// reads each process. An error is the listing's, never an answer; none is begun once `by`
-    /// has passed.
-    fn brief(&self, by: Option<std::time::Instant>) -> io::Result<Option<Vec<Brief>>> {
-        let _ = by;
-        Ok(None)
+    /// The listing a scan reads (6.1.1), with **one attempt at the whole table**: where the
+    /// system gives it in one read (macOS `KERN_PROC_ALL`), every process it shows as [`Brief`]
+    /// says, nothing read of it one by one; where it has no such read (Linux) or refuses it (a
+    /// macOS sandbox), the rows as [`Table::list`] reads them, the whole table not asked again.
+    /// An error is the listing's, never an answer; none is begun once `by` has passed.
+    fn listing(&self, by: Option<std::time::Instant>) -> io::Result<Listed> {
+        Ok(Listed::Rows(self.list(by)?))
     }
     /// One process, read again; none when no process has that pid.
     fn row(&self, pid: u32) -> io::Result<Option<Row>>;
@@ -238,6 +237,15 @@ pub trait Table: Send + Sync {
     fn signal(&self, hold: &Hold, sig: libc::c_int) -> io::Result<bool>;
     /// One signal to a child this process holds unreaped: its pid names nothing else.
     fn signal_child(&self, pid: u32, sig: libc::c_int) -> io::Result<bool>;
+}
+
+/// One listing of a scan ([`Table::listing`]).
+#[derive(Clone, Debug)]
+pub enum Listed {
+    /// The whole table from one read.
+    Whole(Vec<Brief>),
+    /// Each process's row, read one by one.
+    Rows(Vec<Row>),
 }
 
 /// Said of what the close's time ran out on, before it was read or checked.
@@ -283,8 +291,8 @@ impl Table for System {
         list(by)
     }
 
-    fn brief(&self, by: Option<std::time::Instant>) -> io::Result<Option<Vec<Brief>>> {
-        brief(by)
+    fn listing(&self, by: Option<std::time::Instant>) -> io::Result<Listed> {
+        listing(by)
     }
 
     fn row(&self, pid: u32) -> io::Result<Option<Row>> {
@@ -321,8 +329,8 @@ impl Table for Until {
         list(Some(by.map_or(self.0, |b| b.min(self.0))))
     }
 
-    fn brief(&self, by: Option<std::time::Instant>) -> io::Result<Option<Vec<Brief>>> {
-        brief(Some(by.map_or(self.0, |b| b.min(self.0))))
+    fn listing(&self, by: Option<std::time::Instant>) -> io::Result<Listed> {
+        listing(Some(by.map_or(self.0, |b| b.min(self.0))))
     }
 
     fn row(&self, pid: u32) -> io::Result<Option<Row>> {
@@ -394,14 +402,23 @@ pub(super) fn listed(by: Option<std::time::Instant>, all: io::Result<Vec<libproc
     Ok(rows)
 }
 
-/// Every process the system shows from one read of the whole table ([`Table::brief`]); none
-/// where the system refuses that read.
+/// A scan's listing ([`Table::listing`]): the whole table from one read.
 #[cfg(target_os = "macos")]
-fn brief(by: Option<std::time::Instant>) -> io::Result<Option<Vec<Brief>>> {
+fn listing(by: Option<std::time::Instant>) -> io::Result<Listed> {
+    listing_by(by, &mut |by| records(by), &|by| own(by))
+}
+
+/// [`listing`] from `whole`, the one attempt at the whole table, and `own`, this account's rows
+/// alone, read only where that attempt was refused (a sandbox), and only before `by`.
+#[cfg(target_os = "macos")]
+pub(super) fn listing_by(by: Option<std::time::Instant>, whole: &mut dyn FnMut(Option<std::time::Instant>) -> io::Result<Vec<libproc::kinfo::KinfoProc>>, own: &dyn Fn(Option<std::time::Instant>) -> io::Result<Vec<Row>>) -> io::Result<Listed> {
     past(by)?;
-    match records(by) {
-        Ok(all) => Ok(Some(all.iter().map(brief_of).collect())),
-        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) => Ok(None),
+    match whole(by) {
+        Ok(all) => Ok(Listed::Whole(all.iter().map(brief_of).collect())),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) => {
+            past(by)?;
+            Ok(Listed::Rows(own(by)?))
+        }
         Err(e) => Err(e),
     }
 }
@@ -420,8 +437,8 @@ fn brief_of(k: &libproc::kinfo::KinfoProc) -> Brief {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn brief(_: Option<std::time::Instant>) -> io::Result<Option<Vec<Brief>>> {
-    Ok(None)
+fn listing(by: Option<std::time::Instant>) -> io::Result<Listed> {
+    Ok(Listed::Rows(list(by)?))
 }
 
 /// Every process of this account alone, each row read before `by` has passed.

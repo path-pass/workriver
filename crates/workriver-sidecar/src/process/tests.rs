@@ -2224,3 +2224,31 @@ fn a_deaths_look_reads_no_row_it_cannot_use() {
     assert!(unrelated.is_empty(), "rows a death's look cannot use were read: {unrelated:?}");
     assert_eq!(t.sends_to(201), [libc::SIGTERM], "{:?}", t.trace());
 }
+
+/// Code review P3-3, macOS: a scan's listing makes one attempt at the whole table; where it is
+/// refused, this account's rows are read once, the whole table not asked again; any other
+/// failure is the listing's.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_scans_listing_asks_the_whole_table_once() {
+    use std::cell::Cell;
+    use std::io::Error;
+    let own_rows = |_: Option<Instant>| Ok(vec![Row { pid: 7, start: 1, parent: 1, group: 7, session: 7, exited: false, mine: true, name: String::new() }]);
+    let (whole, own) = (Cell::new(0), Cell::new(0));
+    let counted = |_: Option<Instant>| {
+        own.set(own.get() + 1);
+        own_rows(None)
+    };
+    for errno in [libc::EPERM, libc::EACCES] {
+        let mut refused = |_: Option<Instant>| {
+            whole.set(whole.get() + 1);
+            Err(Error::from_raw_os_error(errno))
+        };
+        let got = super::table::listing_by(None, &mut refused, &counted).unwrap();
+        assert!(matches!(got, super::table::Listed::Rows(ref r) if r.len() == 1), "refused ({errno}): {got:?}");
+    }
+    assert_eq!((whole.get(), own.get()), (2, 2), "one attempt at the whole table and one fallback, each time");
+    let mut failed = |_: Option<Instant>| Err(Error::from_raw_os_error(libc::EIO));
+    assert!(super::table::listing_by(None, &mut failed, &counted).is_err(), "a failed read is no answer");
+    assert_eq!(own.get(), 2, "no fallback for a failure");
+}

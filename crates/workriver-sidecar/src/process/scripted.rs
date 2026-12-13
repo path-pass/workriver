@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::table::{Brief, Env, FileId, Hold, Holds, NoHold, Row, Table};
+use super::table::{Brief, Env, FileId, Hold, Holds, Listed, NoHold, Row, Table};
 
 /// One scripted process.
 #[derive(Clone, Debug)]
@@ -213,11 +213,12 @@ impl Table for Scripted {
         })
     }
 
-    fn brief(&self, by: Option<std::time::Instant>) -> io::Result<Option<Vec<Brief>>> {
+    fn listing(&self, by: Option<std::time::Instant>) -> io::Result<Listed> {
+        let rows = self.list(by)?;
         if !self.with(|i| i.whole) {
-            return Ok(None);
+            return Ok(Listed::Rows(rows));
         }
-        self.list(by).map(|rows| Some(rows.iter().map(|r| if r.mine { Brief::from(r) } else { Brief { group: 0, exited: false, ..Brief::from(r) } }).collect()))
+        Ok(Listed::Whole(rows.iter().map(|r| if r.mine { Brief::from(r) } else { Brief { group: 0, exited: false, ..Brief::from(r) } }).collect()))
     }
 
     fn row(&self, pid: u32) -> io::Result<Option<Row>> {

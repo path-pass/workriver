@@ -96,8 +96,8 @@ impl Table for Unkillable {
     fn list(&self, by: Option<Instant>) -> std::io::Result<Vec<crate::process::Row>> {
         self.0.list(by)
     }
-    fn brief(&self, by: Option<Instant>) -> std::io::Result<Option<Vec<crate::process::Brief>>> {
-        self.0.brief(by)
+    fn listing(&self, by: Option<Instant>) -> std::io::Result<crate::process::Listed> {
+        self.0.listing(by)
     }
     fn row(&self, pid: u32) -> std::io::Result<Option<crate::process::Row>> {
         self.0.row(pid)
