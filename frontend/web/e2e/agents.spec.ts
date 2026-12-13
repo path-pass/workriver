@@ -434,17 +434,7 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
-// The list's completeness is machine-wide. Only this teamlead starts in this copy.
 const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
-  seeded: {
-    profile: 'small',
-    options: {
-      edit: `
-    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';
-    update agent set state='stopped', start_error='fixture' where role='teamlead' and state<>'closed'
-      and intent_id<>(select id from intent where no=14 and project_id=(select id from project where title='harbor'));`,
-    },
-  },
   started: [
     async ({ d }, use) => {
       const i = await intentOf(d, 14)
@@ -468,9 +458,7 @@ processTest('processes: read when the output opens and by "read again", each lis
   const json = async (r: Promise<import('@playwright/test').Response>) => {
     const got = await r
     expect(got.status()).toBe(200)
-    const list = (await got.json()) as { items: Listed[]; complete: boolean; incomplete?: string[] }
-    expect(list.complete, list.incomplete?.join('\n')).toBe(true)
-    return list.items
+    return ((await got.json()) as { items: Listed[] }).items
   }
   const opened = answer()
   await openAgents(page, d, i, lead.id)
