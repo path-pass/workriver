@@ -64,6 +64,10 @@ pub struct Change<'a> {
     pub turn: Option<u32>,
 }
 
+/// What is called after a commit with the things it raised, each with the agent it is
+/// delivered to.
+pub type OnGiven = Box<dyn Fn(Vec<(ThingId, AgentId)>) + Send + Sync>;
+
 /// `delivery`'s port. Only `delivery` names it.
 pub trait Port: Backend {
     /// Writes a new row with the next written number. A message's order number is copied
@@ -91,5 +95,5 @@ pub trait Port: Backend {
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
     /// Calls `f` after every commit whose unit raised things ([`Port::raise`]), with each once,
     /// outside the unit.
-    fn raised(&self, own: Own, f: Box<dyn Fn(Vec<(ThingId, AgentId)>) + Send + Sync>);
+    fn raised(&self, own: Own, f: OnGiven);
 }

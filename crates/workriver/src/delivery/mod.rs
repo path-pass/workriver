@@ -27,7 +27,7 @@ pub(crate) mod store;
 
 pub use posts::ChatNotices;
 pub use row::{Kind, Sender, State, close_id, order_id, prompt_id, reason, thing_of};
-pub use store::{Delivery, Origin, Timed};
+pub use store::{Delivery, OnGiven, Origin, Timed};
 
 use std::collections::HashMap;
 
@@ -459,7 +459,7 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
 
     /// Calls `f` after every commit that raised things, with each once and the agent it is
     /// delivered to: what to give (R2).
-    pub fn on_given(&self, f: Box<dyn Fn(Vec<(ThingId, AgentId)>) + Send + Sync>) {
+    pub fn on_given(&self, f: OnGiven) {
         self.b.raised(O, f)
     }
 }

@@ -239,7 +239,7 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn raised(&self, _: Own, f: Box<dyn Fn(Vec<(ThingId, AgentId)>) + Send + Sync>) {
+    fn raised(&self, _: Own, f: crate::delivery::OnGiven) {
         self.on_commit(move |_, raised| {
             let things: std::collections::BTreeSet<(ThingId, AgentId)> = raised.of::<Give>().map(|g| (g.0.clone(), g.1.clone())).collect();
             if !things.is_empty() {
