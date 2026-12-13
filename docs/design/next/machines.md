@@ -448,11 +448,31 @@ Turned down:
 ### 5.3 The push
 
 ```text
-git -C <the repository's place> push --no-verify --force --atomic <mirror> \
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+GIT_ALTERNATE_OBJECT_DIRECTORIES=<the place's object directory> \
+git --git-dir=<a git directory of workriver's own> push --no-verify --force --atomic <mirror> \
     <head commit>:refs/workriver/lines/<line id>/head \
     <base commit>:refs/workriver/lines/<line id>/base
 ```
 
+- **The base rule: the place is never the git directory of a git that touches content or
+  pushes.** A repository's config, attributes and hooks are written by agents, and git
+  starts the programs they name (a filter, a diff driver, `url.<x>.insteadOf` to `ext::`,
+  `core.sshCommand`, `credential.helper`, `push.gpgSign` with `gpg.program`; `--no-verify`
+  covers the hook only). So the push runs from a git directory of workriver's own, with
+  its own config only (no global or system config), and the place's objects as an
+  alternate; the place's config is never parsed for it. What still runs in the place is
+  the look at its refs and `HEAD` (the two commits resolved, `merge_base`, as the diff
+  does today), under the fixed words every git of `workriver-scan` has
+  (`--no-lazy-fetch`, `core.fsmonitor=false`, `log.showSignature=false`,
+  `GIT_TERMINAL_PROMPT=0`), and the code view reads committed objects with plumbing only
+  (`diff-tree -p` with no external diff and no textconv, `rev-list`, `cat-file`). Run by
+  the security review of the repository-config fix: the push and `diff-tree -p` from an
+  own git directory with the place's objects as alternate worked with the place's config
+  broken; `git -C <place> push` with `url.<x>.insteadOf = ext::<program>` in the place's
+  config started the program. **Still open (deferred to L5):** reading the place's config
+  can block (an `include.path` naming a FIFO nobody writes), and no git of a read has a
+  time bound.
 - **Commits, not names, on the left**, resolved first. `head`: `git rev-parse --verify
   --end-of-options refs/heads/<branch>^{commit}`.
 - **`base` is resolved on the machine exactly as the diff resolves it today** (page.md
