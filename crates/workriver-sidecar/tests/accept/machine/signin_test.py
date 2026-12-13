@@ -5,7 +5,7 @@ test accept_machine (cargo test -p workriver-sidecar --test accept_machine), or 
 
     python3 -I crates/workriver-sidecar/tests/accept/machine/signin_test.py
 
-It proves the scripts, not the CLI: the probe; the controls passing with a fake that signs in
+It proves the scripts, not the CLI (each review finding of the mode has its section): the probe; the controls passing with a fake that signs in
 as it should, and failing (the group not believed, its cases not run, exit 3) with one that never
 sends its token; each case's turns, refusals, the return in place, the return by resume and the
 limits as the fake plays them; a CLI that reads its login once at start shown as not returning
@@ -14,13 +14,16 @@ table, and the archive passing root's scan (scan.py) with no made-up token or te
 it.
 """
 
+import http.client
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -140,10 +143,11 @@ def main():
             if [p["exit"]["how"] for p in rr["procs"]] != ["exited after its input closed"] * 2:
                 fail(f"the processes' ends: {rr['procs']}")
             lp = case(out, g, "limit_429_plain")
-            if lp["limited_requests"] != 4 or rw[(g, "limit_429_plain")]["next"] != "in place":
+            if lp["limited_requests"] != 4 or rw[(g, "limit_429_plain")]["next"] != "in place (a new message after the limit)":
                 fail(f"{g} plain limit: {lp['limited_requests']} limited, {rw[(g, 'limit_429_plain')]}")
             lu = rw[(g, "limit_429_unified")]
-            if "rate_limit_event x1" not in lu["class"] or lu["next"] != "in place" or case(out, g, "limit_429_unified")["limited_requests"] != 1:
+            if "rate_limit_event x1" not in lu["class"] or lu["next"] != "in place (a new message after the limit)" \
+                    or case(out, g, "limit_429_unified")["limited_requests"] != 1:
                 fail(f"{g} unified limit: {lu}")
         ok("each case's turns, refusals and next message, as the fake plays them")
 
@@ -202,6 +206,105 @@ def main():
         if r.returncode != 5 or s["rows"]:
             fail(f"a failed probe: exit {r.returncode}, {s and s['rows']}")
         ok("a failed probe: exit 5, nothing runs")
+        # 5. The turn's own result (P2-2, P2-3): a stray OK result before a turn's start is not
+        # taken for it; the no-login control still sees its failure; the cases still conclude.
+        r, s, out, _ = drive(d, "stray", fb, ["FAKE_CLAUDE_STRAY=1"], ["--envs", "quiet", "--cases", "refresh_refused_before,return_in_place"])
+        rw = rows(s) if s else {}
+        g = "9.9.1-quiet"
+        if r.returncode != 0 or rw[(g, "control_no_login")]["class"] != "passed" \
+                or rw[(g, "return_in_place")]["next"] != "in place" or "INCONCLUSIVE" in rw[(g, "refresh_refused_before")]["class"]:
+            fail(f"stray results: exit {r.returncode}, {rw}")
+        t = case(out, g, "control_no_login")["turns"][0]
+        if t["stray_results"] != ["success"] or t["ok"] or not t["failed"]:
+            fail(f"the stray OK was taken for the turn: {t}")
+        ok("a stray OK result before a turn's start is not the turn's: the controls and cases read their own")
+
+        # A refresh the CLI makes at its start, before initialize, counts for the control.
+        r, s, out, _ = drive(d, "early", fb, ["FAKE_CLAUDE_EARLY_REFRESH=1"], ["--envs", "quiet", "--cases", "refresh_refused_before"])
+        cr = case(out, g, "control_refresh") if s else {}
+        fx_lines = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", g, "control_refresh", "fixture.jsonl"))]
+        frames = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", g, "control_refresh", "stdout.jsonl"))]
+        answered = next(f["t_ms"] for f in frames if '"control_response"' in f["line"])
+        tok = [e for e in fx_lines if e["route"] == "token"]
+        if r.returncode != 0 or not cr.get("passed") or not tok or tok[0]["case_t_ms"] > answered:
+            fail(f"a refresh before initialize: exit {r.returncode}, {cr.get('why')}, {tok}, answered at {answered} ms")
+        ok("a refresh before initialize counts: the control reads the whole case's requests, in order")
+
+        # A CLI that answers nothing: initialize fails, the turn times out; no control passes.
+        r, s, out, _ = drive(d, "mute", fb, ["FAKE_CLAUDE_MUTE=1"], ["--envs", "quiet", "--init-s", "2", "--turn-s", "3"])
+        nl = rows(s).get((g, "control_no_login"), {}) if s else {}
+        if r.returncode != 3 or nl.get("class") != "FAILED" or "initialize did not succeed" not in nl.get("words", "") \
+                or "no terminal failure of MARK-1 seen (timeout)" not in nl.get("words", ""):
+            fail(f"a mute CLI: exit {r.returncode}, {nl}")
+        ok("a failed initialize and a timeout never pass a control (no login included)")
+
+        # A refused sign-in that never ends its turn: every return case says inconclusive.
+        r, s, out, _ = drive(d, "silent", fb, ["FAKE_CLAUDE_SILENT_FAIL=1"],
+                             ["--envs", "quiet", "--turn-s", "3", "--cases", "running_refused,return_in_place,return_no_replace,return_resume"])
+        rw = rows(s) if s else {}
+        for c in ("return_in_place", "return_no_replace", "return_resume"):
+            if rw.get((g, c), {}).get("next") != "inconclusive":
+                fail(f"silent {c}: {rw.get((g, c))}")
+        if "no terminal failure of MARK-2 (timeout)" not in rw[(g, "running_refused")]["class"] or r.returncode != 0:
+            fail(f"silent running_refused: exit {r.returncode}, {rw[(g, 'running_refused')]}")
+        if any(len(case(out, g, c)["turns"]) != 2 for c in ("return_in_place", "return_no_replace", "return_resume")):
+            fail("a return was tried on a turn that never failed")
+        ok("a timeout is never a failure seen: the returns are inconclusive and not tried")
+
+        # The output closed while the process runs: not an exit.
+        r, s, out, _ = drive(d, "closed", fb, ["FAKE_CLAUDE_CLOSE_STDOUT=1"], ["--envs", "quiet", "--turn-s", "5", "--cases", "running_refused"])
+        rr = case(out, g, "running_refused") if s else {}
+        if rr.get("failed_turn", {}).get("outcome") != "output-closed" or rr.get("alive_after_failure") is not True:
+            fail(f"an output closed: {rr.get('failed_turn', {}).get('outcome')}, alive {rr.get('alive_after_failure')}")
+        ok("the end of the output alone is no exit: output-closed, the process alive")
+
+        # 6. The unified limit ends at its reset on the fixture's clock (P2-4): a CLI that waits it
+        # out and asks again by itself gets OK, with no new message.
+        r, s, out, _ = drive(d, "reset", fb, ["FAKE_CLAUDE_WAIT_RESET=1"], ["--envs", "quiet", "--cases", "limit_429_unified"])
+        lu = rows(s).get((g, "limit_429_unified"), {}) if s else {}
+        lifted = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", g, "limit_429_unified", "fixture.jsonl"))]
+        if r.returncode != 0 or lu.get("next") != "by itself after the reset (no new message)" or not any(e.get("limit_lifted") for e in lifted):
+            fail(f"the reset: exit {r.returncode}, {lu}")
+        ok("the unified limit ends at its reset by itself; a retry after it is told apart from a new message")
+
+        # 7. The deadline bounds every wait (P2-5): a turn that never ends is cut, the run ends in
+        # time and says it is incomplete (exit 2).
+        t0 = time.monotonic()
+        r, s, out, _ = drive(d, "deadline", fb, ["FAKE_CLAUDE_SILENT_FAIL=1"],
+                             ["--envs", "quiet", "--turn-s", "120", "--cases", "running_refused,return_resume",
+                              "--deadline-s", "15", "--reserve-s", "1"])
+        took = time.monotonic() - t0
+        if r.returncode != 2 or not s or not s["deadline_hit"] or not s["incomplete"] or took > 45:
+            fail(f"the deadline: exit {r.returncode} after {took:.0f} s, {s and (s['deadline_hit'], s['incomplete'])}")
+        if "CUT by the deadline" not in open(os.path.join(out, "accept-claude-signin", "summary.md")).read():
+            fail("the table does not say a case was cut")
+        sys.path.insert(0, HERE)
+        sys.dont_write_bytecode = True
+        import signin_cases as sc
+        if sc.exit_code("PASS", [{"broken": True}], False) != 2 or sc.exit_code("PASS", [{}], False) != 0 \
+                or sc.exit_code("FAIL", [{"cut": True}], False) != 2 or sc.exit_code("STOPPED", [], True) != 3:
+            fail("the exit code of a broken or cut case")
+        ok(f"the deadline cut a turn that never ended; the run ended in {took:.0f} s, exit 2; a broken case is exit 2")
+
+        # 8. Any method reaches the fixture's handling (P3-2): PATCH and OPTIONS refused, logged,
+        # counted.
+        import signin_fixture as sf
+        f = sf.Fixture(0, os.path.join(d, "leaf.pem"), os.path.join(d, "leaf.key")).start()
+        try:
+            ctx = ssl.create_default_context(cafile=os.path.join(d, "ca.pem"))
+            for m in ("PATCH", "OPTIONS", "PROPFIND"):
+                c = http.client.HTTPSConnection("api.anthropic.com", context=ctx, timeout=10)
+                c.sock = ctx.wrap_socket(socket.create_connection(("127.0.0.1", f.port)), server_hostname="api.anthropic.com")
+                c.request(m, "/v1/anything")
+                if c.getresponse().status != 404:
+                    fail(f"{m} not refused by the fixture")
+                c.close()
+            got = [(e["method"], e["route"]) for e in f.entries()]
+            if got != [("PATCH", "unexpected"), ("OPTIONS", "unexpected"), ("PROPFIND", "unexpected")] or f.unexpected != 3:
+                fail(f"the methods' log: {got}, {f.unexpected}")
+        finally:
+            f.stop()
+        ok("any method is logged, refused and counted as unexpected")
     print("signin_test: all passed")
 
 

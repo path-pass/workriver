@@ -3,7 +3,9 @@
 //! (`accept/machine/ec2_test.sh`, `accept/machine/__fixtures__/aws`), and the Claude half's key
 //! broker runs against a stand-in upstream on 127.0.0.1 (`accept/machine/broker_test.py`), and the
 //! signin mode's fixture and case driver run against a fake Claude CLI on 127.0.0.1
-//! (`accept/machine/signin_test.py`, `accept/machine/__fixtures__/fake_claude`). No AWS call is
+//! (`accept/machine/signin_test.py`, `accept/machine/__fixtures__/fake_claude`), and what it
+//! changes on the machine is removed by its own tag against a hosts file and a fake iptables of
+//! the test's own (`accept/machine/signin_state_test.sh`). No AWS call is
 //! made, no key is real, no model runs, no real CLI starts.
 
 use std::path::{Path, PathBuf};
@@ -15,7 +17,7 @@ fn machine() -> PathBuf {
 
 #[test]
 fn every_script_parses() {
-    for s in ["bundle.sh", "container.sh", "setup.sh", "run.sh", "ec2.sh", "ec2_test.sh", "signin.sh"] {
+    for s in ["bundle.sh", "container.sh", "setup.sh", "run.sh", "ec2.sh", "ec2_test.sh", "signin.sh", "signin_state.sh", "signin_state_test.sh", "__fixtures__/iptables"] {
         let ok = Command::new("bash").arg("-n").arg(machine().join(s)).status().unwrap().success();
         assert!(ok, "{s} does not parse");
     }
@@ -50,4 +52,11 @@ fn the_signin_driver_measures_a_fake_cli_against_its_fixture() {
     let out = Command::new("python3").arg("-I").arg(machine().join("signin_test.py")).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("signin_test: all passed"), "{text}");
+}
+
+#[test]
+fn the_signin_state_is_found_by_its_tag_and_removed() {
+    let out = Command::new("bash").arg(machine().join("signin_state_test.sh")).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && text.contains("signin_state_test: all passed"), "{text}");
 }

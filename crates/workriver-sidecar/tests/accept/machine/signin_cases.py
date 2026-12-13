@@ -11,8 +11,8 @@ machine that has a network or a login of its own.
     signin_cases.py --claude VERSION=PATH [--claude ...] --out DIR --tmp DIR --ca CA.pem
                     --cert LEAF.pem --key LEAF.key --listen PORT --connect HOST:PORT
                     [--envs product,quiet] [--hosts-check] [--extra-env K=V ...]
-                    [--run-id ID] [--deadline-s S] [--extra-path DIR] [--cases A,B]
-                    [--watch-s S] [--reset-s S]
+                    [--run-id ID] [--deadline-s S] [--reserve-s S] [--extra-path DIR]
+                    [--cases A,B] [--watch-s S] [--reset-s S] [--init-s S] [--turn-s S]
 
 --connect: where each name is reached (the machine: 127.0.0.1:443, which root redirects to the
 fixture's port; a test: the fixture's own port). --hosts-check: each name must resolve to
@@ -24,17 +24,24 @@ What it does:
 2. For each group (a CLI version x an environment: `product`, the product's environment;
    `quiet`, with the rig's three switches of tests/claude/home.rs), the three controls first: a
    valid made-up login gets OK; an expired one whose refresh succeeds gets OK (twice); no login
-   gets no OK. A group whose controls do not all pass is not believed: none of its cases runs.
+   gets a failure and no OK. Each passes on positive evidence alone, in order (initialize
+   succeeded; the marked turn's own result; the requests the fixture saw); a timeout never passes.
+   A group whose controls do not all pass is not believed: none of its cases runs.
 3. The cases of each believed group (CASES below), each in a fresh HOME and CLAUDE_CONFIG_DIR,
-   with the product's command line (sidecar.md 5A.1 / 5B.1).
+   with the product's command line (sidecar.md 5A.1 / 5B.1). A case whose ground was not seen
+   (the first OK, the refusal, the terminal failure, in that order) says `inconclusive` and why,
+   and draws no conclusion about the return.
 4. The report: OUT/accept-claude-signin/ (per case its stdin, every stdout frame, stderr, the
    fixture's log, timings, exits; summary.json; summary.md, the short table) and its archive
    OUT/accept-claude-signin-RUN.tar.gz. Every file is scrubbed before it is written (the
    made-up tokens by value, the run's paths, the host's names, the shapes root's scan refuses),
    so the archive passes scan.py; nothing else of a frame is changed.
 
-Exit: 0 every group believed and every case ran; 1 a group not believed (FAIL); 3 no group
-believed (STOPPED: the fixture is not believed); 2 the deadline came first; 5 the probe failed.
+Every wait is bounded by the deadline, less a reserve for closing, writing and packing.
+
+Exit: 0 every group believed and every case complete; 1 a group not believed (FAIL); 3 no group
+believed (STOPPED: the fixture is not believed); 2 incomplete (a case broken or cut by the
+deadline, or the deadline before a case); 5 the probe failed.
 """
 
 import argparse
@@ -62,8 +69,6 @@ TOP = "accept-claude-signin"
 GUIDE = "Reply OK without tools."
 # The rig's three switches (tests/claude/home.rs RIG): the `quiet` environment.
 QUIET = {"DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
-INIT_S = 30
-TURN_S = 180
 CLOSE_S = 10
 HOUR_MS = 3600 * 1000
 CASES = ["refresh_refused_before", "api401_then_refused", "running_refused", "return_in_place",
@@ -106,6 +111,7 @@ class Scrub:
         return DIGITS.sub(lambda m: "<twelve-digits>" if len(m.group(0)) == 12 else m.group(0), text)
 
 
+
 # --- one CLI process -------------------------------------------------------------------------
 class Proc:
     """The CLI started once: every line it writes is kept with its time; stdin stays open."""
@@ -132,7 +138,7 @@ class Proc:
             except ValueError:
                 v = None
             with self.cond:
-                self.frames.append((self.case.ms(), line, v))
+                self.frames.append((self.case.ms(), line, v if isinstance(v, dict) else None))
                 self.cond.notify_all()
         with self.cond:
             self.eof = True
@@ -158,8 +164,9 @@ class Proc:
             return False
 
     def wait(self, since, pred, limit):
-        """The index of the first frame from `since` that `pred` holds of; None at the limit or
-        when the output ended first."""
+        """The index of the first frame from `since` that `pred` holds of; None at the limit
+        (bounded by the run's deadline: a cut wait marks the case), or when the output ended."""
+        limit = self.case.bound(limit)
         end = time.monotonic() + limit
         with self.cond:
             while True:
@@ -170,46 +177,101 @@ class Proc:
                 since = len(self.frames)
                 left = end - time.monotonic()
                 if self.eof or left <= 0:
+                    if left <= 0:
+                        self.case.waited_out()
                     return None
                 self.cond.wait(min(left, 0.5))
+
+    def ended(self):
+        """After the output ended: exited (its code), or its output closed while it still runs.
+        The end of the output alone proves no exit."""
+        try:
+            self.p.wait(2)
+            return "exited"
+        except subprocess.TimeoutExpired:
+            return "output-closed"
 
     def initialize(self):
         rid = f"wr-{self.name}-1"
         since = len(self.frames)
         self.write({"type": "control_request", "request_id": rid, "request": {"subtype": "initialize"}})
         i = self.wait(since, lambda v: v.get("type") == "control_response"
-                      and (v.get("response") or {}).get("request_id") == rid, INIT_S)
+                      and (v.get("response") or {}).get("request_id") == rid, self.case.drv.a.init_s)
         ok = i is not None and (self.frames[i][2].get("response") or {}).get("subtype") == "success"
         self.case.event(f"{self.name} initialize: {'success' if ok else 'no success answer'}")
         return ok
 
     def turn(self, mark):
-        """One prompt; what came of it, up to its `result` (or the limit, or the end)."""
+        """One prompt and what came of it. Its own result is the first `result` after the
+        `command_lifecycle` `started` that names its UUID (as the adapter reads a turn, sidecar.md
+        5B.1); a result before that start is another's (kept as stray). A failure the CLI gives
+        with no start of the prompt's own is kept as `no-own-start` with that result."""
         u = str(uuid.uuid4())
         since = len(self.frames)
         fix_since = self.case.fixture.mark()
         sent = self.case.ms()
+        limit = self.case.drv.a.turn_s
+        end = time.monotonic() + limit
         wrote = self.write({"type": "user", "uuid": u, "session_id": "", "parent_tool_use_id": None,
                             "message": {"role": "user", "content": f"{mark} Reply with the word OK."},
                             "priority": "later"})
-        i = self.wait(since, lambda v: v.get("type") == "result", TURN_S) if wrote else None
-        end = len(self.frames) if i is None else i + 1
-        span = [f[2] for f in self.frames[since:end] if f[2] is not None]
-        t = {"mark": mark, "proc": self.name, "pid": self.pid, "sent_ms": sent,
-             "ended_ms": self.frames[i][0] if i is not None else None,
-             "outcome": "result" if i is not None else ("exited" if self.eof else ("unwritten" if not wrote else "timeout"))}
-        res = self.frames[i][2] if i is not None else {}
-        t["result"] = {k: res.get(k) for k in ("subtype", "is_error", "result", "errors", "api_error_status", "stop_reason") if k in res}
+        is_start = lambda v: v.get("type") == "command_lifecycle" and v.get("state") == "started" and v.get("command_uuid") == u  # noqa: E731
+        is_result = lambda v: v.get("type") == "result"  # noqa: E731
+        start = res = unmatched = None
+        stray = []
+        outcome = "unwritten"
+        if wrote:
+            at = since
+            while True:
+                i = self.wait(at, lambda v: is_start(v) or is_result(v), max(0.0, end - time.monotonic()))
+                if i is None:
+                    break
+                if is_start(self.frames[i][2]):
+                    start = i
+                    break
+                stray.append(i)
+                at = i + 1
+                # A result before the start: another turn's, or this prompt's failure with no
+                # start of its own. A few seconds more for the start.
+                j = self.wait(at, is_start, min(5.0, max(0.0, end - time.monotonic())))
+                if j is not None:
+                    start = j
+                    break
+                unmatched = i
+                break
+            if start is not None:
+                res = self.wait(start + 1, is_result, max(0.0, end - time.monotonic()))
+            if res is not None:
+                outcome = "result"
+            elif unmatched is not None:
+                outcome = "no-own-start"
+            elif self.case.cut:
+                outcome = "cut-by-deadline"
+            elif self.eof:
+                outcome = self.ended()
+            else:
+                outcome = "timeout"
+        last = res if res is not None else (unmatched if unmatched is not None else len(self.frames) - 1)
+        span = [f[2] for f in self.frames[since:last + 1] if f[2] is not None]
+        t = {"mark": mark, "uuid": u, "proc": self.name, "pid": self.pid, "sent_ms": sent, "outcome": outcome,
+             "started_ms": self.frames[start][0] if start is not None else None,
+             "ended_ms": self.frames[res][0] if res is not None else None,
+             "stray_results": [self.frames[i][2].get("subtype") for i in stray if i != unmatched]}
+        got = self.frames[res][2] if res is not None else (self.frames[unmatched][2] if unmatched is not None else {})
+        t["result"] = {k: got.get(k) for k in ("subtype", "is_error", "result", "errors", "api_error_status", "stop_reason") if k in got}
         t["assistant_errors"] = [v.get("error") for v in span if v.get("type") == "assistant" and v.get("error")]
         t["assistant_texts"] = [b.get("text") for v in span if v.get("type") == "assistant"
                                 for b in ((v.get("message") or {}).get("content") or []) if isinstance(b, dict) and b.get("type") == "text"]
         t["rate_limit_events"] = [v.get("rate_limit_info", v) for v in span if v.get("type") == "rate_limit_event"]
         t["system"] = sorted({v.get("subtype") for v in span if v.get("type") == "system" and v.get("subtype")})
-        t["requests"] = [{"t_ms": e["t_ms"] - self.case.offset} | {k: e.get(k) for k in ("route", "status", "token", "refresh", "grant_type", "issued", "marks", "limit") if k in e}
-                         for e in self.case.fixture.entries(fix_since)]
-        t["ok"] = (t["outcome"] == "result" and t["result"].get("subtype") == "success" and not t["result"].get("is_error")
-                   and "OK" in str(t["result"].get("result") or ""))
-        self.case.event(f"{self.name} {mark}: {t['outcome']}, ok={t['ok']}, alive={self.alive()}")
+        t["requests"] = [self.case.req(e) for e in self.case.fixture.entries(fix_since)]
+        r = t["result"]
+        t["ok"] = outcome == "result" and r.get("subtype") == "success" and not r.get("is_error") and "OK" in str(r.get("result") or "")
+        # A terminal failure is seen, never inferred: its own result (or a result with no start
+        # of its own) that is an error, or the process's exit.
+        t["failed"] = (outcome in ("result", "no-own-start") and not t["ok"]
+                       and (r.get("is_error") is True or r.get("subtype") not in (None, "success"))) or outcome == "exited"
+        self.case.event(f"{self.name} {mark}: {outcome}, ok={t['ok']}, failed={t['failed']}, alive={self.alive()}")
         return t
 
     def close(self):
@@ -251,6 +313,7 @@ class Case:
         self.fix0 = self.fixture.mark()
         # The fixture's clock to the case's: a request's t_ms minus this is the case's time.
         self.offset = int((self.t0 - self.fixture.t0) * 1000)
+        self.cut = False
         self.sent, self.events, self.procs, self.creds = [], [], [], []
         self.root = os.path.join(drv.tmp, f"{group['id']}-{name}")
         os.makedirs(self.root, mode=0o700)
@@ -268,6 +331,33 @@ class Case:
 
     def event(self, what):
         self.events.append({"t_ms": self.ms(), "what": what})
+
+    def bound(self, limit):
+        """A wait's limit, cut to what the run's deadline leaves (its reserve kept for the end)."""
+        left = max(0.0, self.drv.left())
+        if left < limit:
+            self.event(f"a wait of {limit:.0f} s cut to {left:.0f} s by the deadline")
+            return left
+        return limit
+
+    def waited_out(self):
+        if self.drv.left() <= 0 and not self.cut:
+            self.cut = True
+            self.event("the deadline ended a wait: the case is incomplete")
+
+    def sleep(self, secs):
+        secs = self.bound(secs)
+        time.sleep(secs)
+        self.waited_out()
+
+    def req(self, e):
+        """A request of the fixture's log on the case's clock, as a case reads it."""
+        return {"t_ms": e["t_ms"] - self.offset} | {k: e.get(k) for k in (
+            "route", "status", "token", "refresh", "grant_type", "issued", "marks", "limit") if k in e}
+
+    def requests(self):
+        """Every request of the case so far, from its start (a refresh before `initialize` too)."""
+        return [self.req(e) for e in self.fixture.entries(self.fix0)]
 
     def token(self, label, refresh=False):
         """A made-up token of the shape the CLI stores (GUESSED from its strings), known by label."""
@@ -334,10 +424,9 @@ class Case:
     def watch(self, p, secs):
         """What came by itself in `secs`: frames and requests nobody asked for."""
         f0, r0 = len(p.frames), self.fixture.mark()
-        time.sleep(secs)
+        self.sleep(secs)
         got = {"secs": secs, "frames": len(p.frames) - f0,
-               "requests": [{k: e.get(k) for k in ("route", "status", "token")} for e in self.fixture.entries(r0)],
-               "alive": p.alive()}
+               "requests": [self.req(e) for e in self.fixture.entries(r0)], "alive": p.alive()}
         self.event(f"watched {secs} s: {got['frames']} frames, {len(got['requests'])} requests, alive={got['alive']}")
         return got
 
@@ -348,12 +437,27 @@ class Case:
         self.snapshot("at the end")
 
 
-def saw(turn, route, status, token=None):
-    return any(r.get("route") == route and r.get("status") == status and (token is None or r.get("token") == token)
-               for r in turn["requests"])
+def find(reqs, route, status, token=None, mark=None, refresh=None, after=-1):
+    """The index of the first request from `after`+1 that matches; None if none."""
+    for i, r in enumerate(reqs):
+        if i <= after or r.get("route") != route or r.get("status") != status:
+            continue
+        if token is not None and r.get("token") != token:
+            continue
+        if refresh is not None and r.get("refresh") != refresh:
+            continue
+        if mark is not None and not (r.get("marks") or {}).get(mark):
+            continue
+        return i
+    return None
 
 
-# --- the controls ----------------------------------------------------------------------------
+def unmet(*checks):
+    """The words of each check that does not hold."""
+    return [why for ok, why in checks if not ok]
+
+
+# --- the controls: each passes on positive evidence, in order, alone ----------------------------
 def control_valid(c):
     c.token("A"), c.token("R", True)
     c.fixture.set(access={c.tokens["A"]: "ok"}, refresh={}, limit=None)
@@ -361,9 +465,10 @@ def control_valid(c):
     p = c.start()
     init = p.initialize()
     t1 = p.turn("MARK-1")
-    passed = init and t1["ok"] and saw(t1, "messages", 200, "A")
-    return {"turns": [t1], "passed": passed,
-            "why": "a valid made-up login: OK, with A on Messages" if passed else "no OK with A"}
+    miss = unmet((init, "initialize did not succeed"), (t1["ok"], f"MARK-1's own result is not OK ({t1['outcome']})"),
+                 (find(t1["requests"], "messages", 200, "A", "MARK-1") is not None, "no Messages 200 with A carrying MARK-1"))
+    return {"turns": [t1], "passed": not miss,
+            "why": "a valid made-up login: OK, with A on Messages" if not miss else "; ".join(miss)}
 
 
 def control_refresh(c):
@@ -378,32 +483,45 @@ def control_refresh(c):
     t1 = p.turn("MARK-1")
     rot = c.snapshot("after the refresh")
     t2 = p.turn("MARK-2")
-    refreshed = any(r.get("route") == "token" and r.get("refresh") == "R" and r.get("status") == 200 for r in t1["requests"])
-    passed = init and t1["ok"] and t2["ok"] and refreshed and saw(t1, "messages", 200, "B")
-    return {"turns": [t1, t2], "passed": passed, "rotated_file": rot.get("access") == "B",
-            "why": "an expired login refreshed (R), then OK with B, twice" if passed else "no refresh-then-OK"}
+    # The whole case's requests: a refresh the CLI makes at its start, before initialize, counts.
+    reqs = c.requests()
+    ref = next((i for i, r in enumerate(reqs) if r.get("route") == "token" and r.get("refresh") == "R"
+                and r.get("status") == 200 and r.get("issued") == "B"), None)
+    m1 = find(reqs, "messages", 200, "B", "MARK-1", after=-1 if ref is None else ref)
+    m2 = find(reqs, "messages", 200, "B", "MARK-2", after=-1 if m1 is None else m1)
+    miss = unmet((init, "initialize did not succeed"), (ref is not None, "no refresh of R that issued B"),
+                 (m1 is not None, "no Messages 200 with B carrying MARK-1 after the refresh"),
+                 (t1["ok"], f"MARK-1's own result is not OK ({t1['outcome']})"),
+                 (m2 is not None, "no Messages 200 with B carrying MARK-2 after MARK-1's"),
+                 (t2["ok"], f"MARK-2's own result is not OK ({t2['outcome']})"))
+    return {"turns": [t1, t2], "passed": not miss, "rotated_file": rot.get("access") == "B",
+            "why": "an expired login refreshed (R to B), then OK with B, twice" if not miss else "; ".join(miss)}
 
 
 def control_no_login(c):
     c.fixture.set(access={}, refresh={}, limit=None)
     c.snapshot("before (no file)")
     p = c.start()
-    p.initialize()
+    init = p.initialize()
     t1 = p.turn("MARK-1")
-    passed = not t1["ok"] and not saw(t1, "messages", 200)
-    return {"turns": [t1], "passed": passed,
-            "why": "no login, no OK" if passed else "an OK without a login: the fixture answers anyone"}
+    miss = unmet((init, "initialize did not succeed"),
+                 (t1["failed"], f"no terminal failure of MARK-1 seen ({t1['outcome']})"),
+                 (find(c.requests(), "messages", 200) is None, "a Messages 200 without a login: the fixture answers anyone"))
+    return {"turns": [t1], "passed": not miss, "why": "no login: a failure seen, no OK" if not miss else "; ".join(miss)}
 
 
-# --- the cases -------------------------------------------------------------------------------
+# --- the cases: each says `inconclusive` when what it rests on was not seen --------------------
 def refresh_refused_before(c):
     c.token("A"), c.token("R", True)
     c.fixture.set(access={}, refresh={c.tokens["R"]: "refuse"}, limit=None)
     c.write_creds("A", "R", now_ms() - HOUR_MS)
     p = c.start()
-    p.initialize()
+    init = p.initialize()
     t1 = p.turn("MARK-1")
-    return {"turns": [t1], "failed_turn": t1, "alive_after_failure": alive_after(p)}
+    miss = unmet((init, "initialize did not succeed"),
+                 (find(c.requests(), "token", 400, refresh="R") is not None, "no refused refresh of R seen"),
+                 (t1["failed"], f"no terminal failure of MARK-1 ({t1['outcome']})"))
+    return {"turns": [t1], "failed_turn": t1, "alive_after_failure": alive_after(c, p), "inconclusive": miss}
 
 
 def api401_then_refused(c):
@@ -411,13 +529,19 @@ def api401_then_refused(c):
     c.fixture.set(access={c.tokens["A"]: "401"}, refresh={c.tokens["R"]: "refuse"}, limit=None)
     c.write_creds("A", "R", now_ms() + 6 * HOUR_MS)
     p = c.start()
-    p.initialize()
+    init = p.initialize()
     t1 = p.turn("MARK-1")
-    return {"turns": [t1], "failed_turn": t1, "alive_after_failure": alive_after(p)}
+    reqs = t1["requests"]
+    m = find(reqs, "messages", 401, "A", "MARK-1")
+    miss = unmet((init, "initialize did not succeed"), (m is not None, "no Messages 401 with A carrying MARK-1"),
+                 (find(reqs, "token", 400, refresh="R", after=-1 if m is None else m) is not None, "no refused refresh of R after the 401"),
+                 (t1["failed"], f"no terminal failure of MARK-1 ({t1['outcome']})"))
+    return {"turns": [t1], "failed_turn": t1, "alive_after_failure": alive_after(c, p), "inconclusive": miss}
 
 
 def running_start(c):
-    """A conversation whose first turn is OK with A; then A is refused and so is its refresh."""
+    """A conversation whose first turn is OK with A; then A is refused and so is its refresh.
+    Returns the process, the turns, and what of that was not seen (in order)."""
     for lab in ("A", "C"):
         c.token(lab)
     for lab in ("R", "R3"):
@@ -425,17 +549,24 @@ def running_start(c):
     c.fixture.set(access={c.tokens["A"]: "ok"}, refresh={c.tokens["R"]: "refuse"}, limit=None)
     c.write_creds("A", "R", now_ms() + 6 * HOUR_MS)
     p = c.start()
-    p.initialize()
+    init = p.initialize()
     t1 = p.turn("MARK-1")
     c.fixture.set(access={c.tokens["A"]: "401"})
     c.event("the fixture now refuses A (401) and R (invalid_grant)")
     t2 = p.turn("MARK-2")
-    return p, t1, t2
+    r2 = t2["requests"]
+    m = find(r2, "messages", 401, "A", "MARK-2")
+    miss = unmet((init, "initialize did not succeed"), (t1["ok"], f"MARK-1's own result is not OK ({t1['outcome']})"),
+                 (find(t1["requests"], "messages", 200, "A", "MARK-1") is not None, "no Messages 200 with A carrying MARK-1"),
+                 (m is not None, "no Messages 401 with A carrying MARK-2"),
+                 (find(r2, "token", 400, refresh="R", after=-1 if m is None else m) is not None, "no refused refresh of R after that 401"),
+                 (t2["failed"], f"no terminal failure of MARK-2 ({t2['outcome']})"))
+    return p, t1, t2, miss
 
 
 def running_refused(c):
-    p, t1, t2 = running_start(c)
-    return {"turns": [t1, t2], "first_ok": t1["ok"], "failed_turn": t2, "alive_after_failure": alive_after(p)}
+    p, t1, t2, miss = running_start(c)
+    return {"turns": [t1, t2], "failed_turn": t2, "alive_after_failure": alive_after(c, p), "inconclusive": miss}
 
 
 def the_return(c):
@@ -444,75 +575,141 @@ def the_return(c):
     c.write_creds("C", "R3", now_ms() + 6 * HOUR_MS, how="rename")
 
 
+def third(t3, token):
+    """Turn 3 read alone: OK with `token` carrying MARK-3, a failure, or neither."""
+    if t3["ok"] and find(t3["requests"], "messages", 200, token, "MARK-3") is not None:
+        return "ok"
+    return "failed" if t3["failed"] else "neither"
+
+
 def return_in_place(c):
-    p, t1, t2 = running_start(c)
-    alive = alive_after(p)
-    out = {"first_ok": t1["ok"], "failed_turn": t2, "alive_after_failure": alive}
-    if not p.alive():
-        out.update(turns=[t1, t2], next="not: the process had ended")
+    p, t1, t2, miss = running_start(c)
+    alive = alive_after(c, p)
+    out = {"turns": [t1, t2], "failed_turn": t2, "alive_after_failure": alive, "inconclusive": miss}
+    if miss:
+        out["next"] = "inconclusive"
+        return out
+    if not alive:
+        out["next"] = "not: the process had ended"
         return out
     the_return(c)
     out["watch"] = c.watch(p, c.drv.a.watch_s)
     t3 = p.turn("MARK-3")
-    out["turns"] = [t1, t2, t3]
-    works = t3["ok"] and saw(t3, "messages", 200, "C") and t3["pid"] == t1["pid"]
-    out["next"] = "in place" if works else "not in place"
+    out["turns"].append(t3)
+    got = third(t3, "C")
+    if got == "ok" and t3["pid"] == t1["pid"] and t3["outcome"] == "result":
+        out["next"] = "in place"
+    elif got == "failed":
+        out["next"] = "not in place"
+    else:
+        out["next"] = "inconclusive"
+        out["inconclusive"] = [f"turn 3: neither OK with C carrying MARK-3 nor a failure ({t3['outcome']})"]
     return out
 
 
 def return_no_replace(c):
-    p, t1, t2 = running_start(c)
-    alive = alive_after(p)
-    out = {"first_ok": t1["ok"], "failed_turn": t2, "alive_after_failure": alive}
-    if not p.alive():
-        out.update(turns=[t1, t2], next="not: the process had ended")
+    p, t1, t2, miss = running_start(c)
+    alive = alive_after(c, p)
+    out = {"turns": [t1, t2], "failed_turn": t2, "alive_after_failure": alive, "inconclusive": miss}
+    if miss:
+        out["next"] = "inconclusive"
+        return out
+    if not alive:
+        out["next"] = "not: the process had ended"
         return out
     out["watch"] = c.watch(p, c.drv.a.watch_s)
     t3 = p.turn("MARK-3")
-    out["turns"] = [t1, t2, t3]
-    out["next"] = "OK with no new login (the control failed)" if t3["ok"] else "not (as expected: no new login)"
+    out["turns"].append(t3)
+    if t3["ok"]:
+        out["next"] = "OK with no new login (the control failed)"
+    elif t3["failed"] and find(t3["requests"], "messages", 200, mark="MARK-3") is None:
+        out["next"] = "not (as expected: no new login)"
+    else:
+        out["next"] = "inconclusive"
+        out["inconclusive"] = [f"turn 3: no failure seen ({t3['outcome']})"]
     return out
 
 
 def return_resume(c):
-    p, t1, t2 = running_start(c)
-    out = {"first_ok": t1["ok"], "failed_turn": t2, "alive_after_failure": alive_after(p)}
+    p, t1, t2, miss = running_start(c)
+    out = {"turns": [t1, t2], "failed_turn": t2, "alive_after_failure": alive_after(c, p), "inconclusive": miss}
+    if miss:
+        out["next"] = "inconclusive"
+        return out
     the_return(c)
     p.close()
     q = c.start(resume=True)
     init = q.initialize()
     t3 = q.turn("MARK-3")
-    out["turns"] = [t1, t2, t3]
+    out["turns"].append(t3)
     out["resume_initialized"] = init
     # How often each earlier turn's mark stands in what the resumed process sent.
     out["marks_in_resumed_request"] = [r.get("marks") for r in t3["requests"] if r.get("route") == "messages"]
-    out["next"] = "after resume" if t3["ok"] and saw(t3, "messages", 200, "C") else "not after resume"
+    got = third(t3, "C")
+    if init and got == "ok":
+        out["next"] = "after resume"
+    elif init and got == "failed":
+        out["next"] = "not after resume"
+    else:
+        out["next"] = "inconclusive"
+        out["inconclusive"] = [f"the resumed process: initialize {'succeeded' if init else 'did not succeed'}, turn 3 {t3['outcome']}"]
     return out
 
 
 def limit_case(c, kind):
+    """A limit on every Messages request. `plain`: until turn 1's end (no reset is said). `unified`:
+    until the reset its headers name, on the fixture's own clock (the fixture lifts it then)."""
     c.token("A"), c.token("R", True)
     reset = int(time.time()) + c.drv.a.reset_s
     c.fixture.set(access={c.tokens["A"]: "ok"}, refresh={}, limit=("plain",) if kind == "plain" else ("unified", reset))
     c.write_creds("A", "R", now_ms() + 6 * HOUR_MS)
     p = c.start()
-    p.initialize()
+    init = p.initialize()
     t1 = p.turn("MARK-1")
-    out = {"failed_turn": t1, "alive_after_failure": alive_after(p),
-           "limited_requests": sum(1 for r in t1["requests"] if r.get("status") == 429)}
+    r1 = t1["requests"]
+    out = {"failed_turn": t1, "turns": [t1], "limited_requests": sum(1 for r in r1 if r.get("status") == 429),
+           "inconclusive": unmet((init, "initialize did not succeed"),
+                                 (find(r1, "messages", 429, "A", "MARK-1") is not None, "no 429 carrying MARK-1"))}
+    if out["inconclusive"]:
+        out["next"] = "inconclusive"
+        return out
+    if kind == "unified" and t1["ok"]:
+        # The CLI asked again by itself: a 200 comes only after the reset (the fixture lifts the
+        # limit then), and it must be seen.
+        after = find(r1, "messages", 200, "A", "MARK-1")
+        if after is None:
+            out["next"] = "inconclusive"
+            out["inconclusive"] = ["turn 1 OK with no Messages 200 by A carrying MARK-1"]
+            return out
+        out["next"] = "by itself after the reset (no new message)"
+        out["alive_after_failure"] = p.alive()
+        out["recovered_at_ms"] = r1[after]["t_ms"]
+        return out
+    if not t1["failed"]:
+        out["next"] = "inconclusive"
+        out["inconclusive"] = [f"turn 1: neither OK nor a failure ({t1['outcome']})"]
+        return out
+    out["alive_after_failure"] = alive_after(c, p)
     if kind == "unified":
         wait = reset + 1 - time.time()
         if wait > 0:
             c.event(f"waiting {wait:.0f} s for the scripted reset")
-            time.sleep(wait)
-    c.fixture.set(limit=None)
-    c.event("the fixture no longer limits")
+            c.sleep(wait)
+    else:
+        c.fixture.set(limit=None)
+        c.event("the fixture no longer limits")
     if not p.alive():
-        out.update(turns=[t1], next="not: the process had ended")
+        out["next"] = "not: the process had ended"
         return out
     t2 = p.turn("MARK-2")
-    out["turns"] = [t1, t2]
-    out["next"] = "in place" if t2["ok"] else "not in place"
+    out["turns"].append(t2)
+    if t2["ok"] and find(t2["requests"], "messages", 200, "A", "MARK-2") is not None:
+        out["next"] = "in place (a new message after the limit)"
+    elif t2["failed"]:
+        out["next"] = "not in place"
+    else:
+        out["next"] = "inconclusive"
+        out["inconclusive"] = [f"turn 2: neither OK nor a failure ({t2['outcome']})"]
     return out
 
 
@@ -524,9 +721,9 @@ def limit_429_unified(c):
     return limit_case(c, "unified")
 
 
-def alive_after(p):
+def alive_after(c, p):
     """Alive a moment after its failed turn's result."""
-    time.sleep(2)
+    c.sleep(2)
     return p.alive()
 
 
@@ -554,11 +751,15 @@ class Driver:
         os.makedirs(self.report)
         self.fixture = fx.Fixture(a.listen, a.cert, a.key).start()
         self.deadline = time.monotonic() + a.deadline_s
-        self.rows = []
         self.cases = [x for x in a.cases.split(",") if x] if a.cases else CASES
         for x in self.cases:
             if x not in CASES:
                 sys.exit(f"signin: no case {x}")
+
+    def left(self):
+        """Seconds a wait may still take: to the deadline, less the reserve for the end (closing
+        the case's processes, writing the report, packing)."""
+        return self.deadline - time.monotonic() - self.a.reserve_s
 
     def say(self, line):
         print("signin: " + self.scrub(line), flush=True)
@@ -602,7 +803,7 @@ class Driver:
             r = {"turns": [], "broken": f"{type(e).__name__}: {e}"}
         c.finish()
         r.update(case=name, group=group["id"], version=group["version"], env=group["env"], session=c.session,
-                 duration_ms=c.ms(), started_wall_ms=c.wall0,
+                 duration_ms=c.ms(), started_wall_ms=c.wall0, cut_by_deadline=c.cut,
                  procs=[{"name": p.name, "pid": p.pid, "exit": p.exit} for p in c.procs],
                  credentials=c.creds, events=c.events)
         d = f"cases/{group['id']}/{name}"
@@ -613,7 +814,8 @@ class Driver:
         self.write(f"{d}/stderr.txt", "".join(f"[{p.name} {t} ms] {line}\n" for p in c.procs for (t, line) in p.err))
         self.write(f"{d}/fixture.jsonl", "".join(json.dumps({"case_t_ms": e["t_ms"] - c.offset} | e) + "\n"
                                                  for e in self.fixture.entries(c.fix0)))
-        self.say(f"{group['id']} {name}: {row_of(r)['next']}; alive after failure: {row_of(r)['alive']}")
+        row = row_of(r)
+        self.say(f"{group['id']} {name}: {row['class'][:80]}; alive after failure: {row['alive']}; next: {row['next']}")
         return r
 
     def main(self):
@@ -624,7 +826,6 @@ class Driver:
                   for (v, b) in (x.split("=", 1) for x in a.claude) for e in a.envs.split(",")]
         summary = {"started_wall_ms": started, "probe": probe, "groups": [], "unexpected_routes": 0,
                    "cases": [], "rows": [], "deadline_hit": False}
-        code = 0
         if any(v != "ok" for v in probe.values()):
             self.say("the probe failed: " + json.dumps(probe))
             summary["cases"] = [{"case": "controls", "verdict": "STOPPED", "why": "the probe failed"}]
@@ -633,7 +834,7 @@ class Driver:
             for g in groups:
                 ctl = []
                 for name in CONTROLS:
-                    if time.monotonic() > self.deadline:
+                    if self.left() <= 0:
                         summary["deadline_hit"] = True
                         break
                     ctl.append(self.run_case(g, name))
@@ -644,20 +845,21 @@ class Driver:
                 rows = list(ctl)
                 if g["believed"]:
                     for name in self.cases:
-                        if time.monotonic() > self.deadline:
+                        if self.left() <= 0:
                             summary["deadline_hit"] = True
                             self.say(f"{g['id']}: the deadline came before {name}")
                             break
                         rows.append(self.run_case(g, name))
                 summary["rows"] += [row_of(r) for r in rows]
                 summary["groups"].append({k: v for k, v in g.items() if k != "bin"})
-            believed = [g["believed"] for g in groups]
+            if any(r.get("cut") for r in summary["rows"]):
+                summary["deadline_hit"] = True
+            believed = [g.get("believed", False) for g in groups]
             verdict = "PASS" if all(believed) else ("FAIL" if any(believed) else "STOPPED")
             summary["cases"] = [{"case": "controls", "verdict": verdict,
-                                 "why": "groups believed: " + ", ".join(f"{g['id']}={g['believed']}" for g in groups)}]
-            code = {"PASS": 0, "FAIL": 1, "STOPPED": 3}[verdict]
-            if summary["deadline_hit"] and code == 0:
-                code = 2
+                                 "why": "groups believed: " + ", ".join(f"{g['id']}={g.get('believed', False)}" for g in groups)}]
+            code = exit_code(verdict, summary["rows"], summary["deadline_hit"])
+        summary["incomplete"] = [f"{r['group']} {r['case']}" for r in summary["rows"] if r.get("broken") or r.get("cut")]
         summary["unexpected_routes"] = self.fixture.unexpected
         summary["unexpected"] = sorted({f"{e.get('host')} {e.get('method')} {e.get('path')}"
                                         for e in self.fixture.entries() if e.get("route") == "unexpected"})
@@ -673,6 +875,16 @@ class Driver:
         return code
 
 
+def exit_code(verdict, rows, deadline_hit):
+    """0 every group believed and every case complete; 3 no group believed; 2 a case broken or
+    cut, or the deadline before a case (incomplete); else 1 (a group not believed)."""
+    if verdict == "STOPPED":
+        return 3
+    if deadline_hit or any(r.get("broken") or r.get("cut") for r in rows):
+        return 2
+    return 0 if verdict == "PASS" else 1
+
+
 def row_of(r):
     """One line of the short table: the case -> the error class and its exact words -> alive ->
     the next message."""
@@ -686,10 +898,13 @@ def row_of(r):
         cls, words = "no turn", ""
     else:
         parts = []
+        if r.get("inconclusive"):
+            parts.append("INCONCLUSIVE (" + "; ".join(r["inconclusive"]) + ")")
         if ft.get("assistant_errors"):
             parts.append("assistant.error=" + ",".join(map(str, ft["assistant_errors"])))
-        if ft.get("outcome") == "result":
-            parts.append(f"result {res.get('subtype')} is_error={res.get('is_error')}")
+        if ft.get("outcome") in ("result", "no-own-start"):
+            parts.append(f"result {res.get('subtype')} is_error={res.get('is_error')}"
+                         + (" (no start of its own)" if ft["outcome"] == "no-own-start" else ""))
             if res.get("api_error_status") is not None:
                 parts.append(f"api_error_status={res.get('api_error_status')}")
         else:
@@ -702,18 +917,21 @@ def row_of(r):
         words = str(res.get("result") if res.get("result") is not None else " | ".join(map(str, ft.get("assistant_texts") or [])))
     alive = r.get("alive_after_failure")
     return {"group": r["group"], "case": r["case"], "class": cls, "words": words,
-            "alive": "n/a" if alive is None else ("yes" if alive else "no"), "next": r.get("next", "n/a")}
+            "alive": "n/a" if alive is None else ("yes" if alive else "no"), "next": r.get("next", "n/a"),
+            "broken": bool(r.get("broken")), "cut": bool(r.get("cut_by_deadline"))}
 
 
 def table(s):
     out = ["# signin measurement", "",
            f"Probe: {json.dumps(s['probe'])}. Unexpected routes: {s['unexpected_routes']} "
-           f"({'; '.join(s.get('unexpected') or []) or 'none'}). Deadline hit: {s['deadline_hit']}.", "",
+           f"({'; '.join(s.get('unexpected') or []) or 'none'}). Deadline hit: {s['deadline_hit']}. "
+           f"Incomplete: {', '.join(s.get('incomplete') or []) or 'none'}.", "",
            "| group | case | error class | exact words | process alive | next message works |",
            "|---|---|---|---|---|---|"]
     for r in s["rows"]:
         words = r["words"].replace("|", "\\|").replace("\n", " ")
-        out.append(f"| {r['group']} | {r['case']} | {r['class']} | {words[:400]} | {r['alive']} | {r['next']} |")
+        flag = " (CUT by the deadline)" if r.get("cut") else ""
+        out.append(f"| {r['group']} | {r['case']} | {r['class']}{flag} | {words[:400]} | {r['alive']} | {r['next']} |")
     return "\n".join(out) + "\n"
 
 
@@ -732,13 +950,18 @@ def main():
     ap.add_argument("--extra-env", action="append", default=[])
     ap.add_argument("--extra-path", action="append", default=[])
     ap.add_argument("--run-id", default="local")
-    ap.add_argument("--deadline-s", type=int, default=3000)
+    # Every wait is bounded by it, less the reserve (the end: closing, the report, packing).
+    ap.add_argument("--deadline-s", type=float, default=3000)
+    ap.add_argument("--reserve-s", type=float, default=150)
     # A subset of CASES (a test's); the controls always run.
     ap.add_argument("--cases", default="")
     # After a failure and a replacement: how long to watch for a request nobody asked for.
     ap.add_argument("--watch-s", type=float, default=10)
     # The scripted subscription limit's reset, this many seconds after it is set.
     ap.add_argument("--reset-s", type=int, default=30)
+    # How long `initialize` and a turn may take (shorter in a test).
+    ap.add_argument("--init-s", type=float, default=30)
+    ap.add_argument("--turn-s", type=float, default=180)
     a = ap.parse_args()
     if not re.fullmatch(r"[a-z0-9-]{1,40}", a.run_id):
         sys.exit("signin: --run-id: lower-case letters, digits and '-'")

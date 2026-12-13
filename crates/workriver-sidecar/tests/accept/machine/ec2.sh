@@ -3,7 +3,11 @@
 # accept-ec2.md): every AWS call of a run is in here, so no command is typed by hand.
 #
 #   ec2.sh WORK bundle                 build the Linux arm64 bundle into WORK/bundle and prove it
-#                                      in a container (container.sh; no AWS call)
+#                                      in a container (container.sh; no AWS call): setup.sh and
+#                                      both harnesses dry, the real Claude Code CLI included
+#   ec2.sh WORK bundle signin          the same bundle, its proof the signin mode's alone: the
+#                                      driver, the fixture and the state code against a fake CLI;
+#                                      no setup.sh, no real harness (for `create signin` only)
 #   ec2.sh WORK create codex|claude|signin   make the bucket, role, profile, group and instance
 #   ec2.sh WORK run STEP               run one step on the machine, then collect its archive
 #   ec2.sh WORK collect STEP           collect a step's archive again (when that part failed)
@@ -65,6 +69,9 @@ MODEL_ID=openai.gpt-6-luna
 # approval_review_preferred_model() (accept-ec2.md section 2.1). No setting chooses another.
 REVIEW_MODEL_ID=openai.gpt-5.6-luna
 LIFETIME_MIN=180
+# AWS's managed policy for SSM, which no role of a run carries any more (it allows
+# ssm:GetParameter(s) on every parameter of the account: accept-ec2.md section 2.5). Named only so
+# that destroy detaches it from a role made before that change.
 ROLE_SSM=arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 BUNDLE=accept-bundle-arm64.tar.gz
 AMI_PARAM=/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
@@ -174,12 +181,19 @@ load() {
 
 # --- bundle ------------------------------------------------------------------------------------
 do_bundle() {
-  [ ! -e "$WORK/bundle/accept-bundle-arm64.proved" ] || die "$WORK/bundle has a proved bundle already"
+  local proof=${1:-}
+  case "$proof" in
+    ""|signin) ;;
+    *) die "bundle, or bundle signin" ;;
+  esac
+  [ ! -e "$WORK/bundle/accept-bundle-arm64.proved" ] && [ ! -e "$WORK/bundle/accept-bundle-arm64.proved-signin" ] \
+    || die "$WORK/bundle has a proved bundle already"
   # A bundle left by a failed proof is built again.
   rm -f "$WORK/bundle/$BUNDLE" "$WORK/bundle/accept-bundle-arm64.sha256"
   bash "$HERE/bundle.sh" "$WORK/bundle" arm64
-  # Its proof in a container, as on the machine (dry, both harnesses; no AWS host reached).
-  bash "$HERE/container.sh" "$WORK/bundle" arm64
+  # Its proof in a container, as on the machine (no AWS host reached): dry, both harnesses; or
+  # the signin mode's, a fake CLI alone.
+  bash "$HERE/container.sh" "$WORK/bundle" arm64 $proof
 }
 
 # --- create ------------------------------------------------------------------------------------
@@ -193,8 +207,11 @@ do_create() {
   [ -f "$b" ] && [ -f "$WORK/bundle/accept-bundle-arm64.sha256" ] || die "no bundle: run '$0 $WORK bundle' first"
   local sha; sha=$(cat "$WORK/bundle/accept-bundle-arm64.sha256")
   [ "$(sha256 "$b")" = "$sha" ] || die "the bundle is not the one its SHA-256 names"
-  [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved" 2>/dev/null)" = "$sha" ] \
-    || die "the bundle has not passed its proof in a container: run '$0 $WORK bundle' again"
+  # codex and claude need the whole proof; signin either (its own proves what signin runs).
+  if [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved" 2>/dev/null)" = "$sha" ]; then :
+  elif [ "$mode" = signin ] && [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved-signin" 2>/dev/null)" = "$sha" ]; then :
+  else die "the bundle has not passed its proof in a container: run '$0 $WORK bundle' again"
+  fi
   if [ -f "$M" ]; then
     [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
     [ -z "$(m created)" ] || die "created already (status, run, destroy)"
@@ -245,7 +262,10 @@ do_create() {
 
   # The role: EC2 only; the one bundle read, the run's evidence written; for codex inference on
   # the run's model and its review's, short-term keys only, no secret (accept-ec2.md section
-  # 2.1); for claude the one secret's value, nothing of Bedrock (section 2.2). No Get*/List*.
+  # 2.1); for claude the one secret's value, nothing of Bedrock (section 2.2). No Get*/List* of
+  # Bedrock or S3.
+  # Every mode: what SSM's agent needs to be reached by Run Command, and nothing it could read
+  # the account with (section 2.5): no managed policy is attached.
   local trust policy
   trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
   policy=$(python3 -I -c 'import json,sys
@@ -259,8 +279,16 @@ codex = [
   {"Sid": "ShortTermKeysOnly", "Effect": "Allow", "Action": "bedrock-mantle:CallWithBearerToken", "Resource": "*",
    "Condition": {"StringEquals": {"bedrock-mantle:BearerTokenType": "SHORT_TERM"}}}]
 claude = [{"Sid": "TheKey", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": secret}]
+# The SSM agent (accept-ec2.md 2.5): its heartbeat, its channels to the service (Run Command
+# and Session Manager), and the older way Run Command reaches it, the message delivery service.
+agent = [{"Sid": "TheAgent", "Effect": "Allow", "Resource": "*", "Action": [
+  "ssm:UpdateInstanceInformation",
+  "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+  "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel",
+  "ec2messages:AcknowledgeMessage", "ec2messages:DeleteMessage", "ec2messages:FailMessage",
+  "ec2messages:GetEndpoint", "ec2messages:GetMessages", "ec2messages:SendReply"]}]
 # signin: the bundle and the evidence alone (no secret, nothing of Bedrock).
-print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude": claude, "signin": []}[mode] + [
+print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude": claude, "signin": []}[mode] + agent + [
   {"Sid": "TheBundle", "Effect": "Allow", "Action": "s3:GetObject",
    "Resource": f"arn:aws:s3:::{b}/bundle/accept-bundle-arm64.tar.gz"},
   {"Sid": "TheEvidence", "Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{b}/out/{r}/*"}]}))' \
@@ -274,8 +302,6 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
   tagged_role "$NAME" || die "the role $NAME does not carry $TAGK=$RUN: not used"
   must iam put-role-policy --role-name "$NAME" --policy-name "$NAME" --policy-document "$policy"
   rec role.policy 1
-  must iam attach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM"
-  rec role.ssm 1
   if [ -z "$(m profile.made)" ]; then
     if call iam get-instance-profile --instance-profile-name "$NAME"; then die "an instance profile $NAME exists already: not this run's"; fi
     gone || die "iam get-instance-profile: ${ERR:0:200}"
@@ -643,6 +669,7 @@ do_destroy() {
   else die "the instance profile $NAME does not carry $TAGK=$RUN: not touched"; fi
   if tagged_role "$NAME"; then
     call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
+    # A role made before no managed policy was attached may still carry it.
     call iam detach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM" || gone || die "detach-role-policy: ${ERR:0:300}"
     retry_until 120 "delete the role" iam delete-role --role-name "$NAME"
     say "role deleted"
@@ -721,7 +748,7 @@ do_verify() {
 }
 
 case "$verb" in
-  bundle) do_bundle ;;
+  bundle) do_bundle "${3:-}" ;;
   create) do_create "${3:-}" ;;
   run) do_run "${3:-}" ;;
   collect) do_collect "${3:-}" ;;

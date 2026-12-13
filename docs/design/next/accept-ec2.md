@@ -24,7 +24,7 @@ Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
 | Image | Ubuntu Server 24.04 LTS arm64, from Canonical's public SSM parameter | It ships the SSM agent |
 | Access | No inbound rule at all, no key pair: SSM Run Command | Nothing listens to the outside |
 | Lifetime | The instance shuts itself down after 180 minutes and is then terminated (`--instance-initiated-shutdown-behavior terminate`). `create` checks both after launch: the attribute reads `terminate`, and the machine has its shutdown scheduled (`/run/systemd/shutdown/scheduled`), whose time it records. `run` refuses a step that would not end before it. The manager destroys after the run anyway; there is no second mechanism | A forgotten instance ends anyway |
-| Role | One instance role: section 2.1's policy and SSM's managed policy | |
+| Role | One instance role, one inline policy: section 2.1's statements (or 2.2's, or 9.1's) and `TheAgent`, what the SSM agent needs (section 2.5); no managed policy | |
 | Bucket | One S3 bucket, public access blocked, only this run's (none of the name before `create`): the bundle goes in, the evidence comes back | The role reads the one bundle object (`s3:GetObject`) and writes under `out/<run>/`: no pre-signed URL in the command history |
 | Tag | `wr-accept=<run>` on every item, given at creation (the bucket's right after it) | `destroy` touches nothing that does not carry it |
 
@@ -103,8 +103,8 @@ authorized to perform: bedrock-mantle:CreateInference", and each failure was a d
 No `Get*` or `List*`: the run is not shown to need one (GetModel, ListModels, GetProject and
 ListProjects each need `project*`). If the first paid step's evidence shows Codex asking for one
 (a refusal naming it), the manager adds that one action. No `secretsmanager` statement: the
-Codex half reads no secret. And SSM's managed policy (`AmazonSSMManagedInstanceCore`), for
-Run Command. The Claude half's role is another (section 2.2).
+Codex half reads no secret. And `TheAgent`, what the SSM agent needs for Run Command (section
+2.5), in every mode's role. The Claude half's role is another (section 2.2).
 
 **No spend mechanism is built.** The bounds are: the prompt count (one prompt in paid-1, one
 each in paid-2 and paid-3, four in paid-4: seven in all); no retry by the rig (the run ends at
@@ -197,8 +197,8 @@ alone), and the proxy does not open `api.anthropic.com`.
   (the bundle, Node's) as root's own files (`tar --no-same-owner`), and `setup.sh` checks that
   nothing under `/opt/accept`, which root and the broker run, is `wrrig`'s or writable by it.
 - **The role** for the Claude half (`ec2.sh`, `create claude`): `TheKey`
-  (`secretsmanager:GetSecretValue` on the one secret's ARN, no wildcard), `TheBundle` and
-  `TheEvidence` as in 2.1; nothing of Bedrock Mantle. `destroy` removes it first, as for the
+  (`secretsmanager:GetSecretValue` on the one secret's ARN, no wildcard), `TheBundle`,
+  `TheEvidence` and `TheAgent` as in 2.1; nothing of Bedrock Mantle. `destroy` removes it first, as for the
   Codex half: the machine can then read the key no more. The key itself stays valid until the
   user revokes it, which 4.1 asks after every run.
 - **Not known before the first paid step.** Whether Claude Code 2.1.340, its base URL on
@@ -256,6 +256,42 @@ succeeds: root's own listeners on 127.0.0.1 and ::1 answer root and refuse `wrri
 outside, v4 and v6, refused; the metadata service, v4 and v6, refused; a lookup of the Mantle
 host succeeds for root and fails for `wrrig`; the proxy answers another host with its own 403;
 one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, nothing runs.
+
+### 2.5 The SSM agent: one statement, no managed policy
+
+Every mode's role is made by the same code (`ec2.sh`, `create`), and until 2026-12-13 it also
+carried AWS's managed policy `AmazonSSMManagedInstanceCore`, for Run Command. That policy
+(version 2) allows, on `*`, besides the agent's own calls, `ssm:GetParameter`,
+`ssm:GetParameters`, `ssm:GetDocument`, `ssm:DescribeDocument`, `ssm:GetManifest`,
+`ssm:PutInventory` and the association calls
+(<https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonSSMManagedInstanceCore.html>):
+root on the machine could read any Parameter Store value of the account, subject to its KMS key.
+So no mode's role carries it any more; each gets one inline statement, `TheAgent`, on `*`:
+
+| Action | Why |
+|---|---|
+| `ssm:UpdateInstanceInformation` | The agent's heartbeat. AWS: "SSM Agent calls the Systems Manager service in the cloud every 5 minutes to provide heartbeat information. This call is necessary to maintain a heartbeat with the agent." |
+| `ssmmessages:CreateControlChannel`, `ssmmessages:CreateDataChannel`, `ssmmessages:OpenControlChannel`, `ssmmessages:OpenDataChannel` | The agent's channels to the service. AWS: "If you provide access to `ssmmessages:*` in your … IAM permission policies, SSM Agent connects to the `ssmmessages:*` endpoint", used for "Operations from Run Command"; and "If the `ssmmessages:OpenControlChannel` permission is removed … SSM Agent on the managed node loses connectivity to the Systems Manager service in the cloud." |
+| `ec2messages:AcknowledgeMessage`, `ec2messages:DeleteMessage`, `ec2messages:FailMessage`, `ec2messages:GetEndpoint`, `ec2messages:GetMessages`, `ec2messages:SendReply` | Run Command's other way to the agent. AWS: "If connectivity is allowed, SSM Agent receives `Command` documents through Amazon Message Gateway Service. If connectivity is not allowed, SSM Agent receives `Command` documents through Amazon Message Delivery Service." These carry commands and their replies; none reads the account's data |
+
+Sources: <https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-setting-up-messageAPIs.html>
+(the quotes on `ssm:UpdateInstanceInformation`, `ssmmessages` and `ec2messages`) and
+<https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-create-iam-instance-profile.html>,
+whose policy for "permissions for only Session Manager actions on your instances" is the first
+five actions above (and `kms:Decrypt`, which it says to remove "If you won't use AWS KMS
+encryption for your session data": no run encrypts its sessions with a key of its own).
+<https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-instance-permissions.html>
+recommends "custom policies that reflect your system needs and security requirements"; AWS
+publishes no single minimum for Run Command, so the six `ec2messages` actions are kept as its
+fallback path (the managed policy's own six, and that page's "supported only in AWS Regions that
+launched before 2024" includes us-east-1). Not `ssm:GetParameter(s)`, `ssm:GetDocument`,
+`ssm:DescribeDocument`, `ssm:GetManifest`, inventory, compliance, patching or associations: a
+run sends `AWS-RunShellScript` from the manager's side and installs nothing through SSM.
+`destroy` still detaches the managed policy if it finds it (a role made before), tolerating its
+absence. `ec2_test.sh` checks, for each mode, the whole of what the role may do (every
+statement's actions, exactly) and that no managed policy is attached. GUESSED until the first
+`run setup`: that the agent registers and takes commands with these alone (a role short of one
+fails `setup` with the instance never online, no cost but the instance's minutes).
 
 ## 3. What root does on the machine
 
@@ -409,7 +445,9 @@ machine's lifetime.
 
 - **Create** requires the bundle's proof (`accept-bundle-arm64.proved`, written by
   `container.sh` only when both dry runs passed, holding the digest it proved, which must be the
-  bundle's); a bundle left by a failed proof is refused, and `bundle` builds it again. It records
+  bundle's; for `create signin` also `accept-bundle-arm64.proved-signin`, the signin mode's own
+  proof, section 7, which the other modes refuse); a bundle left by a failed proof is refused,
+  and `bundle` builds it again. It records
   each thing in `$W/manifest` as soon as it exists (with the account and the region; the names
   are there from the first line), and refuses a name that exists before it: the bucket
   (`head-bucket` must say 404), the role, the profile, the group. Interrupted, it is run again
@@ -437,7 +475,8 @@ machine's lifetime.
   evidence is kept where it belongs before `$W` is deleted.
 
 `ec2_test.sh` runs the script against a stand-in AWS CLI (`__fixtures__/aws`), from the test
-`accept_machine`: a whole run of each mode, and each refusal above; for the Claude half also the
+`accept_machine`: a whole run of each mode, and each refusal above; for each mode the whole of
+what its role may do (no managed policy, `TheAgent` exactly); for the Claude half also the
 role's statements (the one secret by its exact ARN, nothing of Bedrock), no Secrets Manager call
 but `describe-secret`, and a secret refused before the role's policy when it is of another
 region, account or name, under a KMS key of its own, or missing.
@@ -466,7 +505,17 @@ npm registry instead (`ACCEPT_PROXY_HOST`, which only this proof sets, and with 
 is refused), and the container's own resolver stands in for the VPC's (`ACCEPT_RESOLVER`, only
 this proof sets it). When both dry runs pass it writes the digest it proved
 (`accept-bundle-arm64.proved`), which `create` requires. `bundle` in `ec2.sh` runs both, before
-`create`.
+`create`. **This proof starts the real Codex and Claude Code CLIs** in the container (installed
+by `setup.sh`; dry, against the stand-ins: no key, no account, no model).
+
+`bundle signin` (`container.sh BUNDLE_DIR arm64 signin`) is the signin mode's proof, for a
+manager who starts no real CLI locally: the same bundle unpacked in the same container, python3
+and openssl installed from Ubuntu's archive, then the bundle's own `signin_test.py` (the driver
+and the fixture against the fake CLI, loopback) and `signin_state_test.sh` (the hosts file and
+nat rule code against a fake iptables). No `setup.sh`, no real harness. It writes
+`accept-bundle-arm64.proved-signin`, which `create signin` accepts and `create codex` and
+`create claude` refuse. Not yet run in a container (it needs Docker); the same two tests pass
+from a folder holding only the bundle's files.
 
 Measured once (an arm64 host, Docker, 4 jobs, a cold Cargo cache): the build took 372 s with a
 peak of 2,071 MiB in its container, and the bundle is 7.7 MB. The proof took 102 s (setup and
@@ -553,9 +602,9 @@ answers is the measurement; nothing of it becomes product code or an expected li
 ### 9.1 What is made, and the secret
 
 The same things as section 1 (bucket, role, profile, group, instance, the tag, the lifetime),
-in a run of its own with its own `W`. The role differs: `TheBundle` and `TheEvidence` alone
-(section 2.1's last two statements): **no secret is looked up, read or granted**, nothing of
-Bedrock. Nothing is paid but the instance's hours (2.3: a `t4g.small` for about an hour; the
+in a run of its own with its own `W`. The role differs: `TheBundle`, `TheEvidence` (section
+2.1's last two statements) and `TheAgent` (section 2.5) alone: **no secret is looked up, read or
+granted**, no Parameter Store value either, nothing of Bedrock. Nothing is paid but the instance's hours (2.3: a `t4g.small` for about an hour; the
 public address and the disk, cents). The user prepares nothing.
 
 ### 9.2 The run
@@ -564,12 +613,14 @@ public address and the disk, cents). The user prepares nothing.
 E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
 W=.local/accept/runs/<new folder>     # missing or empty
 
-bash $E $W bundle            # as for the other modes (no AWS call)
-bash $E $W create signin     # bucket, role (the bundle and the evidence alone), profile, group,
+bash $E $W bundle signin     # the bundle, proved with the fake CLI alone (no AWS call, no real
+                             # CLI started here; `bundle` also serves, but starts both CLIs dry)
+bash $E $W create signin     # bucket, role (the bundle, the evidence, the SSM agent), profile, group,
                              # instance; no Secrets Manager call
 bash $E $W run setup         # free: setup.sh as for the others, then signin.sh setup: Claude Code
                              # 2.1.346 beside setup.sh's 2.1.340, and openssl
-bash $E $W run measure       # free: the controls, then the cases; at most 50 minutes (the driver's deadline)
+bash $E $W run measure       # free: the controls, then the cases; at most 50 minutes (the driver's
+                             # deadline bounds every wait; SSM's limit for the step is 60)
 bash $E $W open measure      # the report: accept-claude-signin/summary.md first
 bash $E $W destroy
 bash $E $W verify
@@ -578,7 +629,10 @@ bash $E $W verify
 `measure` needs `setup` passed, and runs once on a machine (its archive's name is the run's and
 the step's). Its one verdict is the controls' (`run: verdict controls PASS|FAIL|STOPPED`): the
 cases measure and have none. Besides it, `$W/steps/measure.out` holds one line a case in fixed
-words (`run: signin GROUP CASE alive=... next=...`) and the count of unexpected routes.
+words (`run: signin GROUP CASE alive=... next=...`), the count of unexpected routes and of
+incomplete cases. The step passes only when the driver exits 0: a case broken or cut by the
+deadline, or a case the deadline kept from starting, is exit 2 (incomplete), whatever the
+controls said.
 
 ### 9.3 What `measure` does (`signin.sh measure`, as root)
 
@@ -592,10 +646,16 @@ words (`run: signin GROUP CASE alive=... next=...`) and the count of unexpected 
   127.0.0.1 alone. A failed check stops the run, exit 5. Root keeps its own way (SSM carries the
   command, S3 the evidence); the machine holds no secret and its role reads none. So "cut" is the
   measured user's, not the machine's: a machine without a network could not be reached by SSM.
-- **The names.** Two lines added to `/etc/hosts` for the run (`platform.claude.com` and
-  `api.anthropic.com` at 127.0.0.1) and one nat rule (the rig's user's connections to
-  127.0.0.1:443 led to the fixture's port, 47943, in the rig's range); both restored on every
-  exit and checked restored. A hosts file that names them already refuses the run (exit 2).
+- **The names.** One line added to `/etc/hosts` for the run (`platform.claude.com` and
+  `api.anthropic.com` at 127.0.0.1, the line ending `# wr-accept-signin`) and one nat rule (the
+  rig's user's connections to 127.0.0.1:443 led to the fixture's port, 47943, in the rig's range,
+  carrying the comment `wr-accept-signin`); `signin_state.sh`. Each is found by its own tag,
+  never by a copy made before: the run's start removes what a killed run left (no exit trap runs
+  on SIGKILL), its end and every exit remove both, and each removal is read back. A failed read
+  (the hosts file, `iptables -S`) or delete is a failure, exit 2, never "nothing there"; what a
+  failed end leaves, the next start removes, and `destroy` terminates the machine that holds it
+  (nothing of it is outside the instance). The hosts file is rewritten whole and renamed over
+  (its mode kept). A line not of this mode's that maps either name refuses the run (exit 2).
 - **The CA.** Made on the machine for the run, it signs one certificate for both names, and its
   key is deleted at once. The CLI gets it only through `NODE_EXTRA_CA_CERTS` (the documented
   way, network-config); the system's trust is not touched.
@@ -617,13 +677,27 @@ words (`run: signin GROUP CASE alive=... next=...`) and the count of unexpected 
   stream-json --verbose --include-partial-messages --replay-user-messages
   --permission-prompt-tool stdio --permission-mode auto --append-system-prompt <guide>
   --session-id <uuid>`, or `--resume <uuid>` alone), stdin kept open: `initialize`, then one
-  `user` line a turn (`priority: "later"`), each turn waited to its `result` (at most 180 s).
-- **The controls, first, in each group.** `control_valid`: a valid made-up login (expiry in
-  6 h) gets OK, with its token on Messages. `control_refresh`: an expired one (an hour ago) is
-  refreshed (its refresh token seen at the token endpoint), then OK with the new token, twice;
-  whether the file was rewritten is recorded. `control_no_login`: no credentials file, no OK. **A
-  group whose controls do not all pass is not believed: none of its cases runs**, and the run
-  says so (`... the fixture is NOT believed`). No group believed: the controls' verdict is
+  `user` line a turn (`priority: "later"`, its own UUID). A turn is read as the adapter reads
+  one (sidecar.md 5B.1): it starts at the `command_lifecycle` frame `started` that names its
+  UUID, and its result is the first `result` after that start; a `result` before it is another's
+  (kept as stray). A turn gets 180 s. Its outcome is its own result, a failure with no start of
+  its own (a `result` and no start within 5 s), the process's exit (the output ended and the
+  process reaped: an end of output alone is `output-closed`, not an exit), or a timeout. OK is
+  the own result's success with "OK" in it; a failure seen is an own error result, an error
+  result with no start, or the exit. **A timeout is never OK and never a failure seen.**
+- **The deadline** (3000 s) bounds every wait: each turn, `initialize`, the watch, the limit's
+  reset, less a reserve (150 s) kept for closing, the report and the archive. A wait the
+  deadline cuts marks its case cut, and the table says so; no case starts once it is spent.
+- **The controls, first, in each group.** Each passes on positive evidence alone, in order;
+  what is missing is written in its row. `control_valid`: `initialize` succeeded; `MARK-1`'s own
+  result OK; a Messages 200 with `A` carrying `MARK-1`. `control_refresh` (an expired login, an
+  hour ago), from the case's first request on, a refresh at the CLI's start included: a refresh of
+  `R` answered 200 issuing `B`; after it a Messages 200 with `B` carrying `MARK-1`; then one with
+  `B` carrying `MARK-2`; both turns' own results OK; `initialize` succeeded. Whether the file was
+  rewritten is recorded. `control_no_login` (no credentials file): `initialize` succeeded;
+  `MARK-1` failed (seen, not a timeout); no Messages 200 at all. **A group whose controls do not
+  all pass is not believed: none of its cases runs**, and the run says so (`... the fixture is
+  NOT believed`). No group believed: the controls' verdict is
   `STOPPED`, exit 3; some: `FAIL`, exit 1. (The task asked that a failed control stop the run;
   it stops its group, so that a fault of one environment, an unexpected route the product's
   environment asks for, say, does not cost the others' measurements. Said here as a choice.)
@@ -631,14 +705,14 @@ words (`run: signin GROUP CASE alive=... next=...`) and the count of unexpected 
 
 | Case | The login and the fixture | Recorded |
 |---|---|---|
-| `refresh_refused_before` | Expired an hour ago; the refresh refused (`invalid_grant`); its access token refused (401) if it is sent | The turn's error, before any Messages request or after |
-| `api401_then_refused` | Valid for 6 h, but Messages answers 401; the refresh refused | The order of the 401 and the refresh, the error |
-| `running_refused` | Valid; turn 1 OK; then the token refused (401) and the refresh refused; turn 2 | The error of a conversation's later turn; the process alive or not |
-| `return_in_place` | As `running_refused`; then, the process still running and its input open, a new login (`C`, valid) renamed over the file (0600); 10 s watched for a request nobody asked for; turn 3 once | `next`: `in place` when turn 3 is OK with `C` in the same process |
-| `return_no_replace` | As `return_in_place` with no new login (the control of the one above) | Turn 3 must fail: an OK here means the return above proves nothing |
-| `return_resume` | As `running_refused`; the new login renamed in; the process closed; a new one with `--resume <uuid>` alone; `initialize`; turn 3 | `next`: `after resume`; how often each earlier mark stands in what the resumed process sent |
-| `limit_429_plain` | Valid; every Messages request 429 `rate_limit_error` with `retry-after: 1`, no unified headers; then OK; turn 2 | The error, the requests (the CLI's retries), OK after |
-| `limit_429_unified` | The same 429 with `anthropic-ratelimit-unified-status: rejected`, `-reset` (now + 30 s), `-representative-claim: five_hour`, no `retry-after`; after the reset, OK; turn 2 | The error, `rate_limit_event` frames, OK after the reset |
+| `refresh_refused_before` | Expired an hour ago; the refresh refused (`invalid_grant`); its access token refused (401) if it is sent | The turn's error. `INCONCLUSIVE` (and why) unless `initialize` succeeded, a refused refresh of `R` was seen and `MARK-1` failed |
+| `api401_then_refused` | Valid for 6 h, but Messages answers 401; the refresh refused | The order of the 401 and the refresh, the error. `INCONCLUSIVE` unless a 401 with `A` carrying `MARK-1`, then a refused refresh, then `MARK-1`'s failure, were seen |
+| `running_refused` | Valid; turn 1 OK; then the token refused (401) and the refresh refused; turn 2 | The error of a conversation's later turn; the process alive or not. Its ground, in order: `initialize` succeeded; `MARK-1` OK with a Messages 200 by `A` carrying it; a 401 with `A` carrying `MARK-2`; a refused refresh of `R` after it; `MARK-2` failed. Anything missing: `INCONCLUSIVE` |
+| `return_in_place` | As `running_refused`; then, the process still running and its input open, a new login (`C`, valid) renamed over the file (0600); 10 s watched for a request nobody asked for; turn 3 once | `next`: `in place` only when the ground above holds and `MARK-3`'s own result is OK with a Messages 200 by `C` carrying `MARK-3`, in the same process; `not in place` when `MARK-3` failed; else `inconclusive`. Without its ground no return is tried |
+| `return_no_replace` | As `return_in_place` with no new login (the control of the one above) | `not (as expected: no new login)` only when `MARK-3` failed; an OK here means the return above proves nothing; a timeout is `inconclusive` |
+| `return_resume` | As `running_refused`; the new login renamed in; the process closed; a new one with `--resume <uuid>` alone; `initialize`; turn 3 | `next`: `after resume` when the new process's `initialize` succeeded and `MARK-3` is OK with `C` carrying it; `not after resume` when it failed; else `inconclusive`. How often each earlier mark stands in what the resumed process sent |
+| `limit_429_plain` | Valid; every Messages request 429 `rate_limit_error` with `retry-after: 1`, no unified headers, until turn 1 has ended; turn 2 | The error, the requests (the CLI's retries). `INCONCLUSIVE` without a 429 carrying `MARK-1`; `in place (a new message after the limit)` when `MARK-2` is OK with `A` carrying it |
+| `limit_429_unified` | The same 429 with `anthropic-ratelimit-unified-status: rejected`, `-reset` (now + 30 s), `-representative-claim: five_hour`, no `retry-after`; the fixture lifts the limit itself at that reset, on its own clock; turn 2 after the reset | The error, `rate_limit_event` frames. `by itself after the reset (no new message)` when `MARK-1` itself ends OK (the CLI asked again); else, after a failure seen, `in place (a new message after the limit)` when `MARK-2` is OK |
 
 - **The report** (`accept-claude-signin/`, in the archive `accept-claude-signin-<run>-measure.tar.gz`):
   per case (`cases/<version>-<env>/<case>/`) every stdout frame verbatim with its time and its
@@ -658,16 +732,29 @@ words (`run: signin GROUP CASE alive=... next=...`) and the count of unexpected 
 
 `signin_test.py` (from the test `accept_machine`) runs the driver and the fixture on 127.0.0.1
 against a fake CLI (`__fixtures__/fake_claude`, a script that signs in, refreshes and fails as it
-is written to: nothing it prints is a measurement): the probe; the controls passing; every case
-with its turns, refusals and next message; a fake that reads its login only at its start shown
-`not in place` and `after resume` (the table follows the CLI, it is not written in); a fake that
-never sends its token failing the controls (exit 3, no case run); a failed probe (exit 5); an
-unexpected route refused and counted; the report's files and table; the archive passing
-`scan.py` with no token or temporary path in it. `ec2_test.sh` walks `create signin`, `setup`,
-`measure`, `destroy` and `verify` against the stand-in AWS CLI, with the role's two statements and
-no Secrets Manager call. `signin.sh` itself (root, the hosts file, the nat rule, the cut's
-checks) is checked for syntax only: it needs the machine. The bundle's container proof (section
-7) does not run it: that would start the real CLI on the developer's machine.
+is written to, with `command_lifecycle` frames as the real CLI writes them: nothing it prints is
+a measurement): the probe; the controls passing; every case with its turns, refusals and next
+message; a fake that reads its login only at its start shown `not in place` and `after resume`
+(the table follows the CLI, it is not written in); a fake that never sends its token failing the
+controls (exit 3, no case run); a failed probe (exit 5); an unexpected route refused and
+counted; the report's files and table; the archive passing `scan.py` with no token or temporary
+path in it. And for each rule above, a fake that breaks it: a stray OK result before each turn's
+start (not taken for the turn); a refresh at the CLI's start, before its `initialize` answer
+(the refresh control passes); a CLI that answers nothing (no control passes: a failed
+`initialize` and a timeout are no failure seen); a refused sign-in that never ends its turn
+(every return `inconclusive`, none tried); an output closed by a process still running
+(`output-closed`, alive); a CLI that waits out the unified reset (the fixture lifts the limit,
+`by itself after the reset`); a turn that never ends under a 15 s deadline (cut, the run ends in
+time, exit 2; a broken case is exit 2 too); PATCH, OPTIONS and an unknown method refused,
+logged and counted. `signin_state_test.sh` runs `signin_state.sh` against a hosts file and a
+fake iptables (`__fixtures__/iptables`): a killed run's line and rules removed by their tag at
+the next start and nothing else touched; add and clear leaving all as it was; a failed list, a
+failed delete and an unreadable file failing; another's mapping of a service seen.
+`ec2_test.sh` walks `create signin`, `setup`, `measure`, `destroy` and `verify` against the
+stand-in AWS CLI, with the role's whole grant (the bundle, the evidence, `TheAgent`; no managed
+policy) and no Secrets Manager call, and `bundle signin`'s proof accepted by `create signin`
+alone. The rest of `signin.sh` (root, the cut's checks) is checked for syntax only: it needs the
+machine.
 
 GUESSED until `measure` has run, each shown by the controls or the report:
 
@@ -682,8 +769,11 @@ GUESSED until `measure` has run, each shown by the controls or the report:
 - Which other routes the CLI asks of the two names (a profile, a hello): refused 404 and
   counted; one the CLI cannot do without fails the controls of that group, and the report names
   the route.
-- Timing: the CLI's retries of a 429 (the plain case's `retry-after: 1` keeps them short) and
-  the 180 s a turn is given.
+- Timing: the CLI's retries of a 429 (the plain case's `retry-after: 1` keeps them short), the
+  180 s a turn is given, and whether 50 minutes hold all four groups.
+- That the real CLI writes `command_lifecycle` `started` with the prompt's UUID in `-p` stream
+  mode (the adapter relies on it, sidecar.md 5B.1). If it does not, every turn reads as a timeout
+  or `no-own-start`, the controls fail, and the report says which.
 
 Not learnt this way (the method's limits): the real service's payloads and words, the real
 limit's semantics and reset, a browser sign-in's side effects, macOS's keychain, and whether a

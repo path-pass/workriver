@@ -10,9 +10,11 @@
 #
 # What `measure` does, and where:
 # - Root writes only under a runtime folder of its own (/run/accept.XXXXXX, 0711) and, for the
-#   run alone, two things it restores on every exit: two lines added to /etc/hosts (the two names
-#   at 127.0.0.1) and one nat rule (the rig's user's connections to 127.0.0.1:443 redirected to
-#   the fixture's port, in the rig's range).
+#   run alone, two things (signin_state.sh): a line added to /etc/hosts (the two names at
+#   127.0.0.1) and one nat rule (the rig's user's connections to 127.0.0.1:443 redirected to the
+#   fixture's port, in the rig's range). Each carries its own tag and is found by it: what a killed
+#   run left is removed at the next run's start, and both are removed and checked gone at the end
+#   (and on every exit). A failed read of either is a failure (exit 2), never "nothing there".
 # - A throwaway CA is made here, signs one certificate for the two names, and its key is deleted
 #   at once. The CLI is given the CA only through NODE_EXTRA_CA_CERTS; the system's trust is not
 #   touched.
@@ -27,8 +29,9 @@
 #   into its own folder, checks and scans it (scan.py) as run.sh does, and prints the verdict of
 #   the controls, one line a case (fixed words) and the evidence line.
 #
-# Exit: the driver's (0 every group believed and every case ran, 1 a group not believed, 2 the
-# deadline came first, 3 no group believed, 5 its probe failed), 2 the machine is not as it must
+# Exit: the driver's (0 every group believed and every case complete, 1 a group not believed, 2
+# incomplete: a case broken or cut by the deadline, or the deadline before a case; 3 no group
+# believed, 5 its probe failed), 2 the machine is not as it must
 # be, 4 refused evidence, 5 the cut does not hold, 6 refused here.
 set -euo pipefail
 
@@ -41,8 +44,6 @@ CURRENT=2.1.346
 FIXTURE_PORT=47943
 CONTROL_PORT=47899
 EVIDENCE=/var/lib/accept/evidence
-NAMES="platform.claude.com api.anthropic.com"
-MARK="# wr-accept signin"
 
 verb=${1:?setup or measure}
 [ "$(id -u)" = 0 ] || { echo "signin: as root" >&2; exit 6; }
@@ -76,14 +77,19 @@ run_id=${ACCEPT_RUN_ID:-$(date -u +%Y%m%d-%H%M%S)-$(od -An -N3 -tx1 /dev/urandom
 [[ "$run_id" =~ ^[a-z0-9-]{1,40}$ ]] || { echo "signin: ACCEPT_RUN_ID must be lower-case letters, digits and '-'" >&2; exit 6; }
 archive="accept-claude-signin-$run_id.tar.gz"
 [ ! -e "$EVIDENCE/$archive" ] || { echo "signin: $archive exists already" >&2; exit 6; }
-if grep -qE "platform\.claude\.com|api\.anthropic\.com" /etc/hosts; then
-  echo "signin: /etc/hosts names the services already (a run before did not restore it)" >&2; exit 2
-fi
+# shellcheck source=signin_state.sh
+. "$ROOT/machine/signin_state.sh"
+# What a killed run left (its tagged hosts line, its nat rule): removed, and checked gone.
+state_clear || { echo "signin: what a run before left could not be removed" >&2; exit 2; }
+s=0; hosts_foreign || s=$?
+case "$s" in
+  1) ;;
+  0) echo "signin: /etc/hosts maps a service on a line not of this mode's" >&2; exit 2 ;;
+  *) echo "signin: /etc/hosts cannot be read" >&2; exit 2 ;;
+esac
 
 RT=$(mktemp -d /run/accept.XXXXXX)
 chmod 0711 "$RT"
-cp -p /etc/hosts "$RT/hosts.orig"
-NAT=(OUTPUT -m owner --uid-owner "$(id -u wrrig)" -d 127.0.0.1/32 -p tcp --dport 443 -m comment --comment wr-accept-signin -j REDIRECT --to-ports "$FIXTURE_PORT")
 control_pids=()
 end_rig() {
   local i s
@@ -94,15 +100,10 @@ end_rig() {
   done
   return 1
 }
-restore() {
-  # Written back in place (the same file), then checked.
-  cat "$RT/hosts.orig" > /etc/hosts
-  while iptables -t nat -C "${NAT[@]}" 2>/dev/null; do iptables -t nat -D "${NAT[@]}"; done
-}
 cleanup() {
   for p in "${control_pids[@]}"; do kill "$p" 2>/dev/null || true; done
   end_rig || true
-  restore || echo "signin: /etc/hosts or the nat rule could not be restored" >&2
+  state_clear || echo "signin: /etc/hosts or the nat rule could not be restored: the next run's start removes them" >&2
   rm -rf "$RT"
 }
 trap cleanup EXIT
@@ -140,8 +141,8 @@ install -m 0644 "$RT/tls/ca.pem" "$RT/pub/ca.pem"
 install -o wrrig -g wrrig -m 0600 "$RT/tls/leaf.pem" "$RT/tls/leaf.key" "$RT/rig/tls/"
 
 # The two names at 127.0.0.1, and the rig's user's 443 there led to the fixture's port.
-printf '%s\n127.0.0.1 %s\n' "$MARK" "$NAMES" >> /etc/hosts
-iptables -t nat -A "${NAT[@]}"
+hosts_add || exit 2
+nat_add "$(id -u wrrig)" "$FIXTURE_PORT" || exit 2
 
 echo "run: signin: checking the cut as wrrig"
 fail_cut() { echo "run: signin: the cut does not hold: $*" >&2; exit 5; }
@@ -169,7 +170,7 @@ getent hosts example.com >/dev/null || fail_cut "root's control lookup of exampl
 for n in example.com claude.ai console.anthropic.com statsig.anthropic.com downloads.claude.ai registry.npmjs.org; do
   if as_rig getent hosts "$n" >/dev/null 2>&1; then fail_cut "wrrig looked $n up"; fi
 done
-for n in $NAMES; do
+for n in $SIGNIN_NAMES; do
   got=$(as_rig getent ahosts "$n" | awk '{print $1}' | sort -u | tr '\n' ' ')
   [ "$got" = "127.0.0.1 " ] || fail_cut "$n is not 127.0.0.1 alone for wrrig ($got)"
 done
@@ -202,9 +203,8 @@ as_rig /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RT/rig/home" LANG=C.UTF-8 /usr/
 code=$?
 set -e
 end_rig || echo "signin: the rig's user's processes do not end" >&2
-restore
-grep -qE "platform\.claude\.com|api\.anthropic\.com" /etc/hosts && { echo "signin: /etc/hosts was not restored" >&2; exit 2; }
-echo "run: signin: /etc/hosts and the nat rule restored"
+state_clear || { echo "signin: /etc/hosts or the nat rule could not be restored" >&2; exit 2; }
+echo "run: signin: /etc/hosts and the nat rule restored (checked)"
 
 if [ ! -e "$RT/rig/out/$archive" ] && [ ! -L "$RT/rig/out/$archive" ]; then
   echo "run: no archive; exit $code"
@@ -229,6 +229,7 @@ word = lambda v: re.sub(r"[^a-z0-9_.:/-]+", "_", str(v).lower())[:40]
 for r in s["rows"]:
     print("run: signin", word(r["group"]), word(r["case"]), "alive=" + word(r["alive"]), "next=" + word(r["next"]))
 print("run: signin unexpected routes", int(s["unexpected_routes"]))
+print("run: signin incomplete", len(s.get("incomplete") or []), "deadline_hit=" + word(s.get("deadline_hit")))
 PY
 echo "run: evidence $archive sha256 $sha"
 echo "run: exit $code"

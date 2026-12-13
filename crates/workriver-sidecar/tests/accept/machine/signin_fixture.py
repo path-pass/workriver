@@ -14,7 +14,8 @@ Routes, by the request's Host and path (any query allowed):
                                                           for every token while a limit is set
     api.anthropic.com    POST /v1/messages/count_tokens  per access token, a count or 401
 
-Anything else is refused, 404 with a body of the fixture's own, and counted as unexpected. Every
+Anything else (any method, any path) is refused, 404 with a body of the fixture's own, and
+counted as unexpected. A unified limit ends at the reset its headers name. Every
 request is logged (Fixture.log): its time, host, method, path, the route, the status, which
 made-up token it carried (by label, never by value), how often each turn's mark stands in its
 body, and for the refresh its grant type and refresh token's label.
@@ -29,6 +30,7 @@ import http.server
 import json
 import re
 import ssl
+import sys
 import threading
 import time
 
@@ -50,7 +52,8 @@ class Policy:
         self.access = {}
         # Refresh token value -> ("ok", access, refresh, expires_in) or "refuse".
         self.refresh = {}
-        # None, or a limit every Messages request meets: ("plain",) or ("unified", reset_epoch_s).
+        # None, or a limit every Messages request meets: ("plain",), until the driver lifts it, or
+        # ("unified", reset_epoch_s), which the fixture lifts itself at its reset (its own clock).
         self.limit = None
 
 
@@ -83,20 +86,12 @@ class Fixture:
                 self.request.do_handshake()
                 super().setup()
 
-            def do_GET(self):
-                fixture.handle(self)
-
-            def do_POST(self):
-                fixture.handle(self)
-
-            def do_PUT(self):
-                fixture.handle(self)
-
-            def do_DELETE(self):
-                fixture.handle(self)
-
-            def do_HEAD(self):
-                fixture.handle(self)
+            def __getattr__(self, name):
+                # Every method (PATCH, OPTIONS, any token) reaches the same handling: logged,
+                # and refused and counted when it is not a route of the fixture's.
+                if name.startswith("do_"):
+                    return lambda: fixture.handle(self)
+                raise AttributeError(name)
 
         class Server(http.server.ThreadingHTTPServer):
             daemon_threads = True
@@ -107,9 +102,15 @@ class Fixture:
                 return ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
 
             def handle_error(self, request, client_address):
-                # A TLS failure or a dropped connection: logged as such, never printed.
+                # A connection the client closed (between requests, too) is no error. Anything
+                # else (a TLS refusal: a CA the client does not trust, say) is logged by its type,
+                # never printed.
+                e = sys.exc_info()[1]
+                if isinstance(e, (ConnectionError, ssl.SSLEOFError, ssl.SSLZeroReturnError, TimeoutError)):
+                    return
                 with fixture.lock:
-                    fixture.log.append({"t_ms": fixture.ms(), "route": "connection-error", "status": 0})
+                    fixture.log.append({"t_ms": fixture.ms(), "route": "connection-error", "status": 0,
+                                        "why": f"{type(e).__name__}: {e}"[:200]})
 
         self.server = Server((host, port), Handler)
         self.port = self.server.server_address[1]
@@ -224,6 +225,10 @@ class Fixture:
         with self.lock:
             ok = tok is not None and self.policy.access.get(tok) == "ok"
             limit = self.policy.limit
+            if limit is not None and limit[0] == "unified" and time.time() >= limit[1]:
+                # The reset its headers named has come: the limit ends, as they said.
+                self.policy.limit = limit = None
+                entry["limit_lifted"] = True
         if not ok:
             entry["status"] = 401
             self.answer(h, 401, error("authentication_error", "OAuth access token has expired"), entry)

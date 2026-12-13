@@ -1,0 +1,23 @@
+#!/bin/bash
+# A stand-in for iptables, for signin_state_test.sh alone: the nat table's OUTPUT chain kept in a
+# file (FAKE_IPT_STATE, one rule a line as `iptables -S` prints it). It answers `-t nat -S OUTPUT`,
+# `-t nat -A OUTPUT ...` and `-t nat -D OUTPUT ...` (the first rule of exactly those words; none:
+# status 1, as iptables says "Bad rule"). FAKE_IPT_FAIL=list or delete makes that one fail
+# (status 4, iptables' "resource problem").
+set -u
+[ "$1 $2" = "-t nat" ] || { echo "fake iptables: only the nat table" >&2; exit 2; }
+op=$3; shift 3
+touch "$FAKE_IPT_STATE"
+case "$op" in
+  -S)
+    [ "${FAKE_IPT_FAIL:-}" != list ] || { echo "iptables: resource problem" >&2; exit 4; }
+    echo "-P OUTPUT ACCEPT"; cat "$FAKE_IPT_STATE" ;;
+  -A) echo "-A $*" >> "$FAKE_IPT_STATE" ;;
+  -D)
+    [ "${FAKE_IPT_FAIL:-}" != delete ] || { echo "iptables: resource problem" >&2; exit 4; }
+    rule="-A $*"
+    n=$(grep -nxF -- "$rule" "$FAKE_IPT_STATE" | head -n 1 | cut -d: -f1)
+    [ -n "$n" ] || { echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; }
+    sed -i.bak "${n}d" "$FAKE_IPT_STATE" && rm -f "$FAKE_IPT_STATE.bak" ;;
+  *) echo "fake iptables: no $op" >&2; exit 2 ;;
+esac

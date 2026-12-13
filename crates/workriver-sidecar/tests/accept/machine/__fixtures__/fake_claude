@@ -8,9 +8,15 @@ real CLI.
 Its environment: CLAUDE_CONFIG_DIR, NODE_EXTRA_CA_CERTS (the fixture's CA), FAKE_CLAUDE_ORIGIN
 (HOST:PORT where both names are reached), and its variants: FAKE_CLAUDE_STICKY=1 reads the
 credentials once, at its start (so a login renamed in while it runs is not seen: only a resume
-sees it); FAKE_CLAUDE_BROKEN=1 never sends its token (so no control can pass). Without
+sees it); FAKE_CLAUDE_BROKEN=1 never sends its token (so no control can pass); FAKE_CLAUDE_MUTE=1
+answers nothing at all; FAKE_CLAUDE_EARLY_REFRESH=1 refreshes an expired login at its start,
+before it reads its input; FAKE_CLAUDE_SILENT_FAIL=1 gives no result for a failed sign-in (the
+turn never ends); FAKE_CLAUDE_STRAY=1 writes a stray OK result before each turn's start;
+FAKE_CLAUDE_CLOSE_STDOUT=1 closes its output at a failed sign-in and goes on running;
+FAKE_CLAUDE_WAIT_RESET=1 waits out a unified limit's reset and asks again by itself. Without
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC it asks GET /api/hello first, a route the fixture does
-not serve.
+not serve. Each prompt's turn starts with `command_lifecycle` `started` naming its UUID and ends
+with its `result` (as the real CLI does, sidecar.md 5B.1).
 """
 
 import http.client
@@ -26,8 +32,9 @@ CFG = os.environ["CLAUDE_CONFIG_DIR"]
 CREDS = os.path.join(CFG, ".credentials.json")
 HOST, PORT = os.environ["FAKE_CLAUDE_ORIGIN"].rsplit(":", 1)
 CTX = ssl.create_default_context(cafile=os.environ["NODE_EXTRA_CA_CERTS"])
-STICKY = os.environ.get("FAKE_CLAUDE_STICKY") == "1"
-BROKEN = os.environ.get("FAKE_CLAUDE_BROKEN") == "1"
+V = lambda n: os.environ.get(f"FAKE_CLAUDE_{n}") == "1"  # noqa: E731
+STICKY, BROKEN, MUTE, EARLY, SILENT, STRAY, CLOSE, WAIT_RESET = (
+    V(n) for n in ("STICKY", "BROKEN", "MUTE", "EARLY_REFRESH", "SILENT_FAIL", "STRAY", "CLOSE_STDOUT", "WAIT_RESET"))
 
 
 def out(obj):
@@ -84,7 +91,14 @@ def refresh(o):
     return True
 
 
-def fail(session, kind, words):
+def fail(session, kind, words, refused=True):
+    # The variants touch a refused sign-in alone, not a missing one.
+    if refused and SILENT:
+        return
+    if refused and CLOSE:
+        sys.stdout.flush()
+        os.close(1)
+        time.sleep(3600)
     out({"type": "assistant", "session_id": session, "error": kind,
          "message": {"role": "assistant", "content": [{"type": "text", "text": words}]}})
     out({"type": "result", "subtype": "success", "is_error": True, "result": words, "session_id": session})
@@ -93,7 +107,7 @@ def fail(session, kind, words):
 def turn(session, transcript, held):
     o = held if STICKY else load()
     if o is None:
-        return fail(session, "authentication_failed", "Not logged in · Please run /login")
+        return fail(session, "authentication_failed", "Not logged in · Please run /login", refused=False)
     if o["expiresAt"] < time.time() * 1000 and not refresh(o):
         return fail(session, "authentication_failed", "Failed to authenticate: OAuth session expired and could not be refreshed")
     tries = 0
@@ -112,6 +126,10 @@ def turn(session, transcript, held):
             if refresh(o):
                 continue
             return fail(session, "authentication_failed", "Failed to authenticate: OAuth session expired and could not be refreshed")
+        if st == 429 and "anthropic-ratelimit-unified-status" in h and WAIT_RESET and tries == 0:
+            tries += 1
+            time.sleep(max(0.0, int(h["anthropic-ratelimit-unified-reset"]) - time.time()) + 0.5)
+            continue
         if st == 429 and "anthropic-ratelimit-unified-status" in h:
             out({"type": "rate_limit_event", "session_id": session,
                  "rate_limit_info": {"status": h["anthropic-ratelimit-unified-status"], "resetsAt": int(h["anthropic-ratelimit-unified-reset"])}})
@@ -129,6 +147,12 @@ def main():
     store = os.path.join(CFG, f"fake-session-{session}.json")
     transcript = json.load(open(store)) if "--resume" in a and os.path.exists(store) else []
     held = load()
+    if MUTE:
+        for _ in sys.stdin:
+            pass
+        return
+    if EARLY and held and held["expiresAt"] < time.time() * 1000:
+        refresh(held)
     if os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") != "1":
         try:
             call(API, "GET", "/api/hello")
@@ -142,7 +166,12 @@ def main():
             transcript.append(v["message"]["content"])
             with open(store, "w") as f:
                 json.dump(transcript, f)
+            out({**v, "isReplay": True})
+            if STRAY:
+                out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
+            out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
             turn(session, transcript, held)
+            out({"type": "command_lifecycle", "state": "completed", "command_uuid": v["uuid"]})
 
 
 if __name__ == "__main__":
