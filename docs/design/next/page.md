@@ -597,7 +597,8 @@ name; each a line: the agent's mark, its name, its role (teamlead, worker, blind
 its state in words, **its start number** (`agent.generation`, the count of its starts; decision 186), and its actions. On hover or focus: its harness, the model asked and
 what it really runs (`runs_model`, `runs_version`; "not reported"), the session mode it
 reports when it reports one (`runs_mode`), since
-when. "copy id". A click shows its output beside the list. **As built (P5)**: the facts are
+when. Agent rows already have "copy id". The remaining "copy id" buttons are due after the
+cutover (section 8). Clicking the agent row shows its output beside the list. **As built (P5)**: the facts are
 the name's hint, on hover and on keyboard focus, beside a "copy id" button on the line (the
 manager's decision F); the service gives no `runs_mode` yet, so none is drawn. The closed
 agents are folded under the live ones, read with the conversation's names, not again (the
@@ -860,7 +861,8 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
 - **One card per machine**: name, version, connection ("connected", or "cut off since
   14:02" in orange: the time it was last heard, [services.md](services.md) 6.3); "add
   harness" (W33: the user's design of 2026-12-13, replacing "detect again"; not built yet), "remove" (W7, asked once; not offered on the always-on machine's own
-  card, which the service refuses too), "copy id". One card is open; others are
+  card, which the service refuses too). Machine cards already have "copy id". The remaining
+  "copy id" buttons are due after the cutover (section 8). One card is open; others are
   folded. In N4 the card shows no version and no connection, and no word "connected":
   neither is recorded yet, and the connection is N5's (the manager's answer for P7). **Remove** asks once, saying only what happens: the machine is marked removed and nothing
   is given to it any more. Services.md 6.5's unit (its agents closed, its starts ended) is
@@ -920,9 +922,10 @@ conversation stays the one that was open.
   reported it ran ("not reported"), its evidence (no word says who reported it). A task the
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
   of it. Then the root (the task made), and the
-  replies: the worker's questions, the delivery card (its note **expanded whole** by
-  default here, before the cutover: the user, 2026-12-13, «a»; perf.md 3.4's "a task's detail shows delivery notes whole" is met in the
-  thread), the findings' cards, the gate's card, the approvals' cards. A blind review's
+  replies: the worker's questions, the delivery card, the findings' cards, the gate's card,
+  the approvals' cards. Before the cutover the thread must show the **whole delivery note
+  by default** (the user, 2026-12-13, «a», and perf.md 3.4). **Not built yet.** Today a
+  long note shows only its beginning until the reader presses "show all". A blind review's
   head names the worker made for it.
 - **Messages** are real rows: each one the list holds is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
@@ -1179,8 +1182,9 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 
 A card is a system message drawn by its record, in its place in the conversation (chat.md
 7). A gate is answered on its card or on its row in "needs you", the same input; a request
-only on its card, where it is shown whole (7.2). Every card has
-"copy id".
+only on its card, where it is shown whole (7.2). Every conversation card already has "copy id" for its
+record. Machine cards and agent rows also have it. The remaining "copy id" buttons are
+due after the cutover (the user, 2026-12-13, «a»).
 
 ### 8.1 Records that are only shown
 
@@ -1198,7 +1202,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | Record | The card |
 |---|---|
 | A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in the thread's head |
-| A task's delivery | "i14#12 delivered by worker-3", the note (whole in a task's thread, its beginning elsewhere), for a review the commit and the findings' count |
+| A task's delivery | "i14#12 delivered by worker-3", the note and, for a review, the commit and the findings' count. Today a long note shows its beginning and "show all" even in the thread. Showing it whole by default in the thread is due before the cutover and not built yet. |
 | A finding | Its level, text, state, the teamlead's decision |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1232,6 +1236,7 @@ still answerable.
   other, every option the harness states enabled with its own label, with no extra notice
   line (the user, 2026-12-13, «b»; the notice line the manager had added was withdrawn by
   the user the same day: «为什么要workriver认不认识这个处理»).
+  **Not built yet.** The card still expects a known kind for its heading and body.
 - **Body**: the summary (the command; the file and its diff, drawn, or as raw text
   when it cannot be drawn; the permissions asked), and **where it runs, where the harness
   says it**: the request's `cwd` (sidecar.md 4.3), a path beside the command, never guessed
@@ -1259,7 +1264,8 @@ still answerable.
   harness is used directly (the user, 2026-12-13, «b», against the manager's rule of
   2026-12-11 that kept it off). Whether the page knows an option or a request's kind decides
   only how it is drawn; no enabling and no notice depends on it (the user's answers of
-  2026-12-13: «b» twice, and «为什么要workriver认不认识这个处理»).
+  2026-12-13: «b» twice, and «为什么要workriver认不认识这个处理»). **Not built yet.**
+  The card still disables these options.
   **An option that accepts is enabled only when
   everything that decides what accepting does is on the card, whole; one that refuses or
   cancels (decline, cancel, deny) always is** (the manager, 2026-12-11, from the code review
