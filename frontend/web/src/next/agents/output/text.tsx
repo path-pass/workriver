@@ -5,9 +5,10 @@
 // and the decoded text) as written: HTML shown as the text it is, no diagram drawn, no chip.
 // What one row costs is bounded: a text is drawn again only when it changed, folded by lines
 // and characters, and one over `LARGE` is shown folded as plain text with its size.
-import { lazy, memo, Suspense, useState, type ReactNode } from 'react'
+import { createContext, lazy, memo, Suspense, useContext, useState, type ReactNode } from 'react'
 import { contentLang } from '@/i18n'
 import { visible } from '@/content/visible'
+import { Opened, useOpenedIn } from '../../chat/opened'
 import { useAgentsText } from '../text'
 
 const MarkdownView = lazy(() => import('@/content/Markdown'))
@@ -16,6 +17,15 @@ const MarkdownView = lazy(() => import('@/content/Markdown'))
 export const LARGE = 50_000
 /** A folded text shows at most this many characters (and its lines, where it is folded by lines). */
 export const FOLD_CHARS = 2_000
+
+export const FoldRow = createContext<{ opened: Opened; id: string } | null>(null)
+
+/** Outside the output list (e.g. an approval's diff), each part keeps its own choice. */
+function useFold(part: string) {
+  const row = useContext(FoldRow)
+  const [opened] = useState(() => row?.opened ?? new Opened())
+  return useOpenedIn(opened, row?.id ?? '', part, false)
+}
 
 /** A size in bytes, in the page's language. */
 export function useBytes() {
@@ -30,10 +40,10 @@ export function useBytes() {
  * A text as it is, preformatted. Folded to `lines` lines and `FOLD_CHARS` characters with "show
  * all" when it is longer; one over `LARGE` is folded whatever `lines` says, and says its size.
  */
-export const Plain = memo(function Plain({ text, lines }: { text: string; lines?: number }) {
+export const Plain = memo(function Plain({ text, lines, part = 'text' }: { text: string; lines?: number; part?: string }) {
   const { t } = useAgentsText()
   const bytes = useBytes()
-  const [all, setAll] = useState(false)
+  const [all, setAll] = useFold(part)
   const large = text.length > LARGE
   const cut = !all && (lines !== undefined || large) ? cutAt(text, lines ?? Infinity, FOLD_CHARS) : null
   return (
@@ -77,10 +87,10 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
 
 /** A folded part: its label, and what it holds once opened. */
 export function Folded({ label, children }: { label: ReactNode; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useFold('fold')
   return (
     <div>
-      <button type="button" className="text-xs text-ink-2 underline decoration-dotted underline-offset-2" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button type="button" className="text-xs text-ink-2 underline decoration-dotted underline-offset-2" aria-expanded={open} onClick={() => setOpen(!open)}>
         {label}
       </button>
       {open && <div className="mt-1">{children}</div>}

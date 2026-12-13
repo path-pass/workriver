@@ -1,7 +1,7 @@
 // An output's blocks as page.md 5.3's second table draws them. Every text of a row is the
 // harness's: text nodes only, with its controls visible (text.tsx), never markup. A code of the
 // harness's the dictionary does not know (a tool's kind, how a turn ended) is drawn as the code.
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { hasText } from '@/i18n/next'
 import { cn } from '@/lib/utils'
 import * as calls from '../../api/calls'
@@ -9,12 +9,13 @@ import type { OutputItem } from '../../api/wire'
 import type { OutputRead, OutputRow } from '../../api/harness'
 import { useRefusalWords } from '../../app/frames'
 import { TONE } from '../../app/roles'
+import type { Opened } from '../../chat/opened'
 import { useMinute } from '../../lib/clock'
 import { useAgentsText, useSince } from '../text'
 import { promptMessage, type Block, type OwnRow } from './blocks'
 import { Diff } from './Diff'
 import { visible } from '@/content/visible'
-import { Folded, Plain, Prose, useBytes } from './text'
+import { Folded, FoldRow, Plain, Prose, useBytes } from './text'
 
 type Read = OutputRead
 
@@ -32,7 +33,8 @@ export interface RowsProps {
   onMessage: (message: string) => void
 }
 
-export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
+export function BlockRow({ b, opened, agent, onMessage }: { b: Block; opened?: Opened } & RowsProps) {
+  const row = useMemo(() => opened ? { opened, id: String(b.from) } : null, [opened, b.from])
   const body = (() => {
     switch (b.kind) {
       case 'text':
@@ -55,9 +57,11 @@ export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
   const raw = b.kind === 'text' || b.kind === 'thinking' || b.kind === 'tool' ? b.raw : b.kind === 'row' || b.kind === 'came' ? b.row.seq : null
   return (
     <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' || b.kind === 'came' ? b.row.kind : undefined} data-seq={b.from}>
-      {body}
-      {/* Keyed by its row: a block whose last row changed offers that row's frame afresh. */}
-      {raw !== null && <Raw key={raw} agent={agent} seq={raw} />}
+      <FoldRow.Provider value={row}>
+        {body}
+        {/* Keyed by its row: a block whose last row changed offers that row's frame afresh. */}
+        {raw !== null && <Raw key={raw} agent={agent} seq={raw} />}
+      </FoldRow.Provider>
     </div>
   )
 }
@@ -217,12 +221,12 @@ function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { ki
       </p>
       {input && (
         <div data-input="">
-          <Plain text={input} />
+          <Plain text={input} part="input" />
         </div>
       )}
       {output && (
         <div data-output="">
-          <Plain text={output} lines={OUTPUT_LINES} />
+          <Plain text={output} lines={OUTPUT_LINES} part="output" />
         </div>
       )}
       {typeof b.diff === 'string' && b.diff && <Diff text={b.diff} />}
@@ -277,7 +281,7 @@ function Raw({ agent, seq }: { agent: string; seq: number }) {
       ) : item === undefined ? null : 'large' in item ? (
         <p className="text-xs text-ink-2">{t('out.large', { kind: item.kind, body: bytes(item.large.body), raw: bytes(item.large.raw) })}</p>
       ) : 'raw' in item && item.raw !== undefined ? (
-        <Plain text={item.raw} />
+        <Plain text={item.raw} part={`raw-${seq}`} />
       ) : (
         <p className="text-xs text-ink-2">{t('out.noRaw')}</p>
       )}

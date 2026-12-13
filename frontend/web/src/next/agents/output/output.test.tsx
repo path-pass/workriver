@@ -1,0 +1,97 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { VirtuosoMockContext } from 'react-virtuoso'
+import { expect, it, vi } from 'vitest'
+import '@/i18n'
+import '@/i18n/next'
+import { Live } from '../../api/live'
+import { LiveContext } from '../../api/useLive'
+import type { Agent, OutputPage } from '../../api/wire'
+import { Output } from './Output'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const agent: Agent = {
+  id: 'a', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker', harness: 'codex', model: null, generation: 1, turn: 1,
+  state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
+}
+const row = (seq: number, kind: string, body: unknown) => ({ seq, generation: 1, turn: 1, kind, at: '2026-12-10T00:00:00Z', body })
+const pages: OutputPage[] = []
+vi.mock('../../api/calls', () => ({
+  agentProcesses: async () => ({ items: [], complete: true }),
+  output: async () => pages.shift()!,
+}))
+
+it('keeps the opened parts of an output row when it scrolls out of the window and back', async () => {
+  const output = 'line\n'.repeat(12) + 'last line'
+  const input = 'x'.repeat(50_001) + 'input end'
+  const items = [
+    row(1, 'unknown', { detail: 'kept' }),
+    row(2, 'tool', { item: 'run', tool: 'command', phase: 'completed', input, output, exit: 0 }),
+    ...Array.from({ length: 60 }, (_, i) => row(i + 3, 'notice', { text: `note ${i}`, level: 'info' })),
+  ]
+  pages.push({ items, upto: 'first' })
+  const live = new Live({ hidden: () => false }, () => 0)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  vi.useFakeTimers()
+  try {
+    await act(async () => root.render(
+      <LiveContext.Provider value={live}>
+        <VirtuosoMockContext.Provider value={{ viewportHeight: 200, itemHeight: 40 }}>
+          <Output agent={agent} tasks={[]} intentNo={1} nameOf={id => id} waiting={false} onWaiting={() => {}} onMessage={() => {}} />
+        </VirtuosoMockContext.Provider>
+      </LiveContext.Provider>,
+    ))
+    // Drain Virtuoso's initial positioning and the live reader's clock without waiting.
+    const drain = () => act(() => { vi.runAllTimers() })
+    const scroll = (top: number) => act(() => {
+      const list = host.querySelector<HTMLElement>('[data-virtuoso-scroller]')!
+      list.scrollTop = top
+      list.dispatchEvent(new Event('scroll'))
+    })
+    drain()
+    scroll(0)
+    const fold = () => host.querySelector<HTMLButtonElement>('[data-seq="1"] button[aria-expanded]')!
+    const showAll = () => host.querySelector<HTMLButtonElement>('[data-tool] [data-output] button')
+    expect(fold().getAttribute('aria-expanded')).toBe('false')
+    expect(host.textContent).not.toContain('last line')
+    act(() => fold().click())
+    act(() => showAll()!.click())
+    expect(host.textContent).toContain('kept')
+    expect(host.textContent).toContain('last line')
+
+    scroll(1200)
+    expect(host.querySelector('[data-seq="1"], [data-seq="2"]')).toBeNull()
+    expect(host.textContent).toContain('note 30')
+    pages.push({ items: [row(63, 'notice', { text: 'new', level: 'info' })], upto: 'next' })
+    await act(async () => live.notice({ kinds: ['output'] }))
+    expect(host.querySelector('[data-output-list]')!.getAttribute('data-count')).toBe('63')
+    scroll(0)
+    expect(fold().getAttribute('aria-expanded')).toBe('true')
+    expect(host.textContent).toContain('kept')
+    expect(host.textContent).toContain('last line')
+    expect(host.textContent).not.toContain('input end')
+
+    act(() => fold().click())
+    scroll(1200)
+    scroll(0)
+    expect(fold().getAttribute('aria-expanded')).toBe('false')
+    expect(host.textContent).toContain('last line')
+
+    // A new file can reuse every sequence number.
+    pages.push({ items, upto: 'replaced', file_changed: true })
+    drain()
+    await act(async () => live.notice({ kinds: ['output'] }))
+    drain()
+    scroll(0)
+    expect(showAll()).not.toBeNull()
+    expect(host.textContent).not.toContain('last line')
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    vi.useRealTimers()
+  }
+})

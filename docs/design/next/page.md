@@ -773,7 +773,9 @@ the message's own place are how it shows.
 - **As built (P5)**: the output is read by the page's one protocol (rule 4): the last rows
   when the view opens, `older` when the list nears its top, and on the output notice the
   reader catches up from the position held, page after page until no `newer`; a page with
-  `file_changed` replaces the list. Its reads are their own module, beside the
+  `file_changed` replaces the list. Each list remembers up to 500 open parts by the block's
+  first `seq` and the part's name, oldest forgotten first, across scrolling and new rows.
+  Its reads are their own module, beside the
   conversation's (the manager's decision 2). Opened at its end, the list holds its bottom
   as the conversation's does (3.4): whenever its rows or its view change size it is put at
   its real bottom again, until the reader moves it away (the wheel, a touch, a key, a

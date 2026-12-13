@@ -10,6 +10,7 @@ import type { Reader } from '../../api/live'
 import type { Agent, TaskRow } from '../../api/wire'
 import { useLiveContext } from '../../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../../app/frames'
+import { Opened } from '../../chat/opened'
 import { usePlace, type Place } from '../../lib/place'
 import { itsTask, type NameOf } from '../line'
 import { useAgentsText } from '../text'
@@ -83,6 +84,8 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
 
 function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: number) => void }) {
   const { t } = useAgentsText()
+  // The list is keyed by held.made. Remember as many open parts as a page can have rows.
+  const [opened] = useState(() => new Opened(500))
   const drawn = useMemo(() => blocks(held.items), [held.items])
   const first = useFirst(drawn)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
@@ -110,7 +113,7 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         rangeChanged={r => {
           if (r.startIndex - first < NEAR) older(held.items[0]!.seq)
         }}
-        itemContent={(_, b) => <BlockRow b={b} agent={agent.id} onMessage={onMessage} />}
+        itemContent={(_, b) => <BlockRow b={b} opened={opened} agent={agent.id} onMessage={onMessage} />}
       />
     </div>
   )
