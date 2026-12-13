@@ -1974,7 +1974,9 @@ Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
     settings, a question, or an MCP form; a command the prompt asked for runs with no card
     (5A.3 row 8). A user who wants a card before some commands puts ask rules in their own
     Claude settings (s4). Said in the getting-started text at the cutover, not before (the
-    manager's decision).
+    manager's decision). **The user, 2026-12-12 («a»): a Claude agent goes on reading the
+    settings and hooks of the folder it works in**, as it does today; workriver fixes no
+    settings sources for it ([permissions.md](permissions.md) 1.1).
 13. A request Claude withdraws (at a stop) closes its card as withdrawn by the harness, the
     general sentence of 5.5.
 
