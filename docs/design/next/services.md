@@ -641,7 +641,7 @@ upgrade between machines go.
 
 | The user | What it decides |
 |---|---|
-| «一起做完» | **Several machines are built before the cutover.** Steps 5 to 9 are done first; `next` replaces `main` once, with several machines working. Nothing is built for a time with one machine only (no refusal of a delegation to another machine) |
+| «一起做完» | **Several machines are built before the cutover.** `next` replaces `main` once, with several machines working. The decision is of N5, which is steps 5 to 8 ([README.md](README.md) section 9.2). That step 9 (the systemd units, the configuration file and its directories) is also done before the day is the cutover plan's own prerequisite, not the user's word: the always-on machine is started by those units and a machine is joined by that file. Nothing is built for a time with one machine only (no refusal of a delegation to another machine) |
 | «a» | **Sign-in by password is built before the cutover** (section 4.2) |
 | «a» | **On the day the old system is wound down first.** Its agents, on every machine, deliver or stop, and what is open is written down; the old service is stopped; the new one is started; projects and open work are entered again by hand. The two systems never run side by side |
 | «b，旧文件手动放到其他backup的地方» | **The new system uses the same data directory as the old.** On the day the user first moves the old system's files to a backup place by hand. The manager's reading of it: the data service then starts on an empty directory, nothing is built to read or to step around old files ([data.md](data.md) 6.4), a directory that holds files not the store's own still refuses the start where the store checks ([data.md](data.md) 6.1, `attachments`), and the day's written steps name what to move |

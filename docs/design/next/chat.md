@@ -440,7 +440,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | A gate waiting | The task's thread | The user |
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | The user |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
-| An agent stopped, closed, recovered, waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **Not written while that teamlead or manager is closed** (below) |
+| An agent stopped, closed, recovered, waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below) |
 | An expired sign-in (its harness cannot be used, reason `sign_in`) | No message: a fact on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6) | — |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
@@ -455,20 +455,33 @@ stays in the record's row, where the page reads it. **The message of an approval
 that one waits**: the command or the question asked is drawn by the page, on the card, from
 the approval's row, which the message names (`record_kind`, `record_id`). A reason code
 workriver does not know gets the sentence without a reason. **As built on this branch
-three messages still carry such text** (the reason a sidecar stated for a delivery that
-did not get through; a harness's own start error; an approval's summary): they are changed
-to this with the unit that builds the rule, and until then the rule is not held.
+four things still put such text into a message**: the reason a sidecar stated for a
+delivery that did not get through; a harness's own start error; an approval's summary; and
+**a worker's name**, which the teamlead that made the worker chose (`agent add`) and which
+every notice about that agent carries ("Agent <name> (<id>) stopped", "was closed", "cannot
+be used now", "could not start", "has been idle"). All four are changed with the unit that
+builds the rule (a notice names its agent by the record it carries, and the page draws the
+name), and until then the rule is not held.
 
-**A role that is closed is not written the system's notices of that time** (the user,
-2026-12-12, «a», after asking what the rule adds). The row "an agent stopped, closed,
-recovered, waiting for quota" has a role as its recipient; while that manager or teamlead
-is closed (its close accounted for), the notice is not written: one check, where the
-system writes such a notice. Nothing is kept to send later. At its next start the role's
-brief lists each of its agents with its present state, so it learns what is so and not
-what happened one notice at a time. A message of the user or of an agent to a closed role
-still waits for it (decision 171). The test: a teamlead closed while thirty workers stop
-gets none of those notices, and its brief shows all thirty stopped. **As built on this
-branch the notices are written and wait**; the same unit changes it.
+**A role that is closed is not written the system's "an agent stopped" notices of that
+time** (the user, 2026-12-12, «a», after asking what the rule adds). The decision is of
+those notices and of no other: that an agent of the role's stopped (its harness exited;
+its process is gone). While the manager or teamlead that would receive one is closed (its
+close accounted for), it is not written: one check, where the system writes that notice.
+Nothing is kept to send later. At its next start the role's brief lists each of its agents
+with its present state, so it learns what is so and not what happened one notice at a
+time. A message of the user or of an agent to a closed role still waits for it (decision
+171). The test: a teamlead closed while thirty workers stop gets none of those notices,
+and its brief shows all thirty stopped. **As built on this branch those notices are
+written and wait**; the unit that builds the fixed sentences changes it.
+
+**The other notices of that row are not in the decision, and as built they are written to
+a closed role and wait for it like any message**: an agent was closed, stopped and is
+being started again, cannot be used now (quota), could not start; and so do an idle
+reminder and the notice of the role's own delivery that did not get through. **Open, not
+the user's word**: whether any of these is to be held back from a closed role too. The
+brief's list of present states would cover "closed", "started again" and "out of quota"
+as it covers "stopped"; it would not cover a delivery of the role's own that failed.
 
 **A handoff is a message.** A task's, a line's and a team's rows hold only the id of the
 message. The three commands write it themselves, in their own transaction, and store its

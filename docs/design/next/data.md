@@ -72,8 +72,10 @@ names it. **[one-way]**
   There is no tie-break by `created_at` or `id` anywhere. **[one-way]**
 
   **Open, the user's to decide; the rule above stands until then.** As built the rule is
-  not held: 43 `ORDER BY` in the store's SQL name `created_at`, `updated_at` or `id`, and
-  where one of them ends in `LIMIT 1` the clock or the id picks the row. The rule was
+  not held: 43 `ORDER BY` in the store's SQL name `created_at`, `updated_at` or `id`.
+  Eight of them end in `LIMIT 1`. In two of those a stored number leads (`ORDER BY no,
+  id`): the number picks the row and `id` only breaks a tie between equal numbers. In the other six the clock or the id picks the row (`created_at, id`;
+  `id`; `created_at DESC, id DESC`; `created_at, secret`). The rule was
   written for several writers, and there is one now (section 4). Two readings:
 
   | Reading | What it says | What follows |

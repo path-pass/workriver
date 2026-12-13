@@ -75,9 +75,12 @@ the detail, it is named.
   ([chat.md](chat.md) section 7). It holds for every system message: what a harness or a
   sidecar said (a reason, a start error, a request's summary) stays in its row and is not
   put into a sentence signed by workriver.
-- **A role that is closed is not written the system's notices of that time**
-  (2026-12-12, «a»): no "an agent stopped" and the like is written to a manager or a
-  teamlead while it is closed, by one check where the system writes such a notice. At its
+- **A role that is closed is not written the system's "an agent stopped" notices of
+  that time** (2026-12-12, «a»): none is written to a manager or a teamlead while it is
+  closed, by one check where the system writes that notice. The decision names those
+  notices only; the others about an agent (closed, started again, quota, could not start)
+  are written and wait as built, and whether they follow is open, not the user's word
+  ([chat.md](chat.md) section 7). At its
   next start its brief lists each of its agents with its present state. Messages of the
   user and of agents still wait for it ([delivery.md](delivery.md) section 8, decision
   171). Its test: a teamlead closed while thirty workers stop gets none of those notices,
@@ -262,10 +265,11 @@ R7). The connection it comes on is still the one bound for the agent's present s
 Both tokens end when the close is accounted for. **What each notice may then change, and
 what it must match first (its turn, the row's state), is the table of
 [runtime.md](runtime.md) section 12.3**: a notice of an earlier turn, or a repeated one,
-does not move the row. **A delivery's state is written only by the data service, only
-from an `entry` ([delivery.md](delivery.md) R6) or, for a close of a start whose sidecar
-is dead, the machine service's report (R8), and a sidecar's `entry` can change only a
-delivery of its own agent that is not ended**: the row is looked up by the connection's
+does not move the row. **A delivery's state is written only by the data service: from an `entry`; by the unit
+that writes a message its recipient may not read (`not_done`, `not_visible`, X5); and, for
+the closes of a start, by the unit that accounts for that start, on its sidecar's `closed`
+or on the machine service's report (R8) ([delivery.md](delivery.md) R6 lists the three).
+A sidecar's `entry` can change only a delivery of its own agent that is not ended**: the row is looked up by the connection's
 agent and the id the entry names ([data.md](data.md) `delivery`), so one that names
 another agent's delivery finds no row and changes nothing; an id that is of no form the
 data service gives is a fault that ends the connection ([delivery.md](delivery.md) R6). Each write is made by the reaction named,
@@ -334,7 +338,7 @@ Each calls its own module's write, reads the present state, and is safe to run a
 | X3 | Close a finished team's teamlead | A `finished` team's teamlead | Idle, **none of its requests pending, and no delivery waiting or in progress for it** (what waits for a closed agent stays waiting: [delivery.md](delivery.md) section 8) (the card of a denial under `auto` is pending for at most its 1 minute, [sidecar.md](sidecar.md) section 5.5) | The agent closed |
 | X5 | Write what is sent to an agent | A message, an answer, a stop or a close, in the unit that writes it | **Nothing about any agent's state is read** | Its `delivery` row with its written number: `waiting`; or, for a recipient that may not read the message's place, `not_done`, `not_visible` ([delivery.md](delivery.md) section 4), and then, in the same unit, the one system message to its sender ([delivery.md](delivery.md) section 9). A close: its row is the record that it was asked. A gate answer and a sweep have a receipt instead, in their own rows (`gate_answer`, `sweep`), a gate also its task and its message |
 | X6 | Give to a sidecar | An agent whose sidecar is connected | After the unit that writes a delivery or sets its message's `void_at` ([chat.md](chat.md) section 2): `give` with that delivery. At each `hello`: `give` with every delivery of the agent that is not ended. Nothing is kept of what was sent. By the dispatch, a step of the data service's one consumer; sent to that agent's connection and to no other ([runtime.md](runtime.md) section 12.1). A sweep is the machine service's own | Nothing; sends to the sidecar and does not wait |
-| X7 | Write what is stated | A delivery that is not ended: on an `entry` of its agent's sidecar; for a close of a start whose sidecar is known dead, on the machine service's report (O2a) | — | That delivery, by [delivery.md](delivery.md) R6; for a close, the agent's row; **for a delivery that ended `not_done` or `unknown`, one system message to its sender in the same unit** ([delivery.md](delivery.md) section 9); a close leaves its message in the agent's place ([inputs.md](inputs.md) section 2.4), written by X18 in the unit that records the agent `closed` (S7), not here. **A stop that ended `effect` leaves no message: not built**; the agent's line shows "stop sent" ([page.md](page.md) section 9) |
+| X7 | Write what is stated | A delivery that is not ended: on an `entry` of its agent's sidecar; for a close of a start whose sidecar is known dead, on the machine service's report (O2a) | — | That delivery, by [delivery.md](delivery.md) R6; for a close, the agent's row; **for a delivery that ended `not_done` or `unknown`, one system message to its sender in the same unit, unless the system itself sent it: then nobody is told** ([delivery.md](delivery.md) section 9); a close leaves its message in the agent's place ([inputs.md](inputs.md) section 2.4), written by X18 in the unit that records the agent `closed` (S7), not here. **A stop that ended `effect` leaves no message: not built**; the agent's line shows "stop sent" ([page.md](page.md) section 9) |
 | X9 | Post a message for a record | The record just written (for S2: `unusable` with the reason `quota`, when the fact is set) | In that record's transaction, by the reaction or command that writes the record | `message` |
 | X10 | Recover an agent | A manager or teamlead whose process died: its row is `stopped`, never `lost`. **A worker ended by its machine service's restart is not this row's**: its new start is claimed in the unit that records the deaths (M1), for each such worker this row's conditions allow ([services.md](services.md) 5.3) | The team working (a manager: its project open); **no close of it was written**. Leave a teamlead whose last start failed (`team.fail_reason` set) to `intent start-again`. A manager whose launch failed waits for `project start-again` | The agent's row, a new start |
 | X11 | Complete or fail a launch | An agent row `starting` for a start | Still `starting` for that start. The first `hello` only binds and gets its `give`. A close in it is carried out before starting a harness. Otherwise the first report that the harness is up completes the launch no close reached with its session, model and version. A spawn failure, `state stopped` or the present child's exit before that report fails the launch. On success the agent takes the reported running state and turn. For a teamlead, change the team to `working` only if it is still `starting`. On failure the agent is `stopped`, and for a teamlead, **when the team is `starting`**, `team.failed` with the reason; **a `working` team stays `working`, with the reason in `team.fail_reason`** (shown as Stuck). **A `hello` for a start with a close not ended is bound and given it; one for a start the row has left is refused** | The agent's row; the team's row |

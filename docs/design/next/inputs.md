@@ -50,7 +50,7 @@ machine's. A message alone has `void_at?`, the user's request to take it back (1
 
 | The page | A delivery ([delivery.md](delivery.md) section 4) | A receipt (a gate answer, a sweep) |
 |---|---|---|
-| **not delivered** (with what stands beside it: the agent's state when it is not running, the machine cut off, its place among the agent's waiting messages and how long it has waited) | `waiting` | — |
+| **not delivered** (with what stands beside it, the first that holds: the agent's state when it is not running; that its harness cannot be used, with the reason and since when; for a message, its place among the agent's waiting messages and how long it has waited. An answer, a stop and a close have no place. "The machine is cut off" comes first of all once there is a second machine: not built before N5) | `waiting` | — |
 | **not delivered**, ended, with the reason | `not_done` with any reason but `refused` and `no_output` | — |
 | **in progress** | `begun` | `accepted` (a sweep only) |
 | **took effect** (an approval's answer reads "answered: <option>": the answer's exchange with the harness is complete (for a reply: its write is done), or the harness said the request is over; nothing of what came of it, sidecar.md 5.5) | `effect` | `confirmed`, with the result |
