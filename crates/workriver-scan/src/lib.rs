@@ -1,10 +1,10 @@
 //! What the code view reads from git: what changed between two commits, git's own patch of
-//! it, and the commits of a range. Plain `git` processes, here or over ssh.
+//! it, and the commits of a range. Plain `git` processes on this machine.
 mod history;
 mod runner;
 
 pub use history::*;
-pub use runner::*;
+use runner::*;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

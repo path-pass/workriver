@@ -5,12 +5,12 @@ use crate::*;
 
 /// The sizes of the objects `specs` names, in one call (`cat-file --batch-check`), in order;
 /// None for one git does not have.
-pub(crate) fn blob_sizes(at: &Runner, dir: &Path, specs: &[String]) -> Result<Vec<Option<u64>>> {
+pub(crate) fn blob_sizes(dir: &Path, specs: &[String]) -> Result<Vec<Option<u64>>> {
     if specs.is_empty() {
         return Ok(vec![]);
     }
     let input = specs.iter().map(|s| format!("{s}\n")).collect::<String>().into_bytes();
-    let out = run_with(at, dir, &["cat-file", "--batch-check"], &[], Some(input))?;
+    let out = run_with(dir, &["cat-file", "--batch-check"], &[], Some(input))?;
     let mut found: Vec<Option<u64>> = String::from_utf8_lossy(&out).lines().map(|l| l.rsplit(' ').next().and_then(|n| n.parse().ok()).filter(|_| !l.ends_with(" missing"))).collect();
     found.resize(specs.len(), None);
     Ok(found)
@@ -18,58 +18,58 @@ pub(crate) fn blob_sizes(at: &Runner, dir: &Path, specs: &[String]) -> Result<Ve
 
 /// Where two commits meet: their merge base, None when they never do. Each rev is resolved
 /// first (`resolve`): merge-base is given commit ids only.
-fn meet(at: &Runner, repo: &Path, revs: &[&str]) -> Result<Option<String>> {
-    let ids = revs.iter().map(|r| resolve(at, repo, r)).collect::<Result<Vec<_>>>()?;
+fn meet(repo: &Path, revs: &[&str]) -> Result<Option<String>> {
+    let ids = revs.iter().map(|r| resolve(repo, r)).collect::<Result<Vec<_>>>()?;
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let out = run(at, repo, &[&["merge-base", "--end-of-options"][..], &ids].concat(), &[1])?;
+    let out = run(repo, &[&["merge-base", "--end-of-options"][..], &ids].concat(), &[1])?;
     Ok(Some(String::from_utf8_lossy(&out).trim().to_string()).filter(|h| !h.is_empty()))
 }
 
 /// Where `tip` and its base meet, as `git diff base...tip` takes it: the newest commit of
 /// `tip`'s history that the base has, or its upstream when it has one (a branch made from a
 /// newer `origin/main` than the local `main`). None when they never do.
-pub fn merge_base(at: &Runner, repo: &Path, base: &str, tip: &str) -> Result<Option<String>> {
+pub fn merge_base(repo: &Path, base: &str, tip: &str) -> Result<Option<String>> {
     let upstream = format!("{base}@{{upstream}}");
     let mut revs = vec![tip, base];
-    if has_rev(at, repo, &upstream) {
+    if has_rev(repo, &upstream) {
         revs.push(&upstream);
     }
     // With three, git's merge base of the first and a merge of the other two.
-    meet(at, repo, &revs)
+    meet(repo, &revs)
 }
 
 /// What changed from commit `from` to commit `to` (two ids), by git's entries alone and in
 /// git's order: no text is read. One git call.
-pub fn changed(at: &Runner, repo: &Path, from: &str, to: &str) -> Result<Vec<Raw>> {
-    Ok(raw(&run(at, repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?))
+pub fn changed(repo: &Path, from: &str, to: &str) -> Result<Vec<Raw>> {
+    Ok(raw(&run(repo, &["diff-tree", "-r", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", from, to], &[])?))
 }
 
 /// What commit `hash` (an id) changed, as git reads one commit's change: against its first
 /// parent, and a root's against nothing (`--root`, whatever the repository's hash). One git
 /// call; entries alone, as [`changed`] gives them.
-pub fn changed_in(at: &Runner, repo: &Path, hash: &str) -> Result<Vec<Raw>> {
-    Ok(raw(&run(at, repo, &["diff-tree", "-r", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", hash], &[])?))
+pub fn changed_in(repo: &Path, hash: &str) -> Result<Vec<Raw>> {
+    Ok(raw(&run(repo, &["diff-tree", "-r", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames", "-z", "--raw", "--no-abbrev", "--end-of-options", hash], &[])?))
 }
 
 /// The newest commits of `from..to` (two ids, first parent), newest first, at most `most`.
-pub fn newest(at: &Runner, repo: &Path, from: &str, to: &str, most: usize) -> Result<Vec<Named>> {
+pub fn newest(repo: &Path, from: &str, to: &str, most: usize) -> Result<Vec<Named>> {
     let not = format!("^{from}");
-    named(at, repo, &["-n", &most.to_string(), "--end-of-options", to, &not])
+    named(repo, &["-n", &most.to_string(), "--end-of-options", to, &not])
 }
 
 /// Whether commit `hash` is one of `from..to` (two ids, first parent), however far back: git
 /// lists the range newest first and the list is read as it comes, one id held at a time, and
 /// left as soon as `hash` is in it.
-pub fn in_range(at: &Runner, repo: &Path, from: &str, to: &str, hash: &str) -> Result<bool> {
+pub fn in_range(repo: &Path, from: &str, to: &str, hash: &str) -> Result<bool> {
     let not = format!("^{from}");
-    run_until(at, repo, &["rev-list", "--first-parent", "--end-of-options", to, &not, "--"], |id| id == hash)
+    run_until(repo, &["rev-list", "--first-parent", "--end-of-options", to, &not, "--"], |id| id == hash)
 }
 
 /// The commits `args` name, first parent, by name only: plumbing's list (`rev-list`), which
 /// reads none of `log`'s settings.
-fn named(at: &Runner, repo: &Path, args: &[&str]) -> Result<Vec<Named>> {
+fn named(repo: &Path, args: &[&str]) -> Result<Vec<Named>> {
     let fmt = "--format=%H%x00%aI%x00%an%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s";
-    let out = git(at, repo, &[&["rev-list", "--no-commit-header", "--first-parent", fmt][..], args, &["--"]].concat())?;
+    let out = git(repo, &[&["rev-list", "--no-commit-header", "--first-parent", fmt][..], args, &["--"]].concat())?;
     Ok(out
         .lines()
         .filter_map(|l| {

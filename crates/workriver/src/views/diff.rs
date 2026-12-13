@@ -26,7 +26,7 @@
 
 use std::path::{Path, PathBuf};
 
-use workriver_scan::{self as scan, Diffed, FilePatch, Named, Runner};
+use workriver_scan::{self as scan, Diffed, FilePatch, Named};
 use crate::store::Sqlite;
 use workriver_unit::Backend;
 
@@ -93,30 +93,29 @@ pub struct Diff {
 #[allow(clippy::too_many_arguments)]
 pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId, commit: Option<&str>, at: Option<&DiffAt>, limit: u32) -> Result<Diff, Error> {
     let code = b.read(|v| code(b, v, c, me, data, id))?;
-    let git = Runner::Local;
     let repo = code.repo.as_path();
     let unreadable = |e: scan::Error| unreadable(id, e);
     let (from, to) = match at {
         Some(a) => (a.from.clone(), a.to.clone()),
         None => {
-            let to = scan::resolve(&git, repo, &code.branch).map_err(unreadable)?;
-            let from = scan::merge_base(&git, repo, &code.base, &to).map_err(unreadable)?.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", code.branch, code.base)).with("line", id)))?;
+            let to = scan::resolve(repo, &code.branch).map_err(unreadable)?;
+            let from = scan::merge_base(repo, &code.base, &to).map_err(unreadable)?.ok_or_else(|| Error::Invalid(Why::new("diff.no_base", format!("line {id}'s branch {} never meets its base {}", code.branch, code.base)).with("line", id)))?;
             (from, to)
         }
     };
-    let entries = changed(&git, repo, id, &from, &to, commit)?;
+    let entries = changed(repo, id, &from, &to, commit)?;
     let given = at.map_or(0, |p| p.given) as usize;
     // A position past the end of the list it names is not one of its places (rule 4).
     entries.get(given..).ok_or_else(|| Error::Invalid(Why::new("position.invalid", "the row this position was read up to is no longer in this list: read the list again from its start")))?;
     let of = diffed(&from, &to, commit);
-    let items = scan::patches(&git, repo, of, &entries, given, limit as usize, PAGE_BYTES).map_err(unreadable)?;
+    let items = scan::patches(repo, of, &entries, given, limit as usize, PAGE_BYTES).map_err(unreadable)?;
     let reached = given + items.len();
     let total = entries.len();
     let next = (reached < entries.len()).then(|| DiffAt { from: from.clone(), to: to.clone(), given: reached as u64 });
     let listed = match at {
         Some(_) => None,
         None => {
-            let mut commits = scan::newest(&git, repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
+            let mut commits = scan::newest(repo, &from, &to, COMMITS_LISTED + 1).map_err(unreadable)?;
             let more_commits = commits.len() > COMMITS_LISTED;
             commits.truncate(COMMITS_LISTED);
             let paths = listed(entries);
@@ -135,12 +134,11 @@ pub fn line(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id:
 #[allow(clippy::too_many_arguments)]
 pub fn whole(b: &Sqlite, c: &Caller<'_, Sqlite>, me: &MachineId, data: &Path, id: &LineId, commit: Option<&str>, at: &DiffAt, path: &str) -> Result<FilePatch, Error> {
     let code = b.read(|v| code(b, v, c, me, data, id))?;
-    let git = Runner::Local;
     let repo = code.repo.as_path();
-    let entries = changed(&git, repo, id, &at.from, &at.to, commit)?;
+    let entries = changed(repo, id, &at.from, &at.to, commit)?;
     // Among the names as they are: a name that is not UTF-8 may read, its bytes replaced, as another's.
     let k = entries.iter().position(|e| e.exact && e.path == path).ok_or_else(|| Error::Missing(Why::new("diff.not_changed", format!("{path:?} is not a changed file of line {id}'s reading")).with("line", id).with("path", &path)))?;
-    scan::whole(&git, repo, diffed(&at.from, &at.to, commit), &entries, k).map_err(|e| unreadable(id, e))
+    scan::whole(repo, diffed(&at.from, &at.to, commit), &entries, k).map_err(|e| unreadable(id, e))
 }
 
 /// The first of `entries` that make at most [`TREE_ROWS`] rows of the tree: each a row, and
@@ -170,14 +168,14 @@ fn unreadable(id: &LineId, e: scan::Error) -> Error {
 /// The changed files of a reading: from `from` to `to`, or the one `commit`'s own. A commit is
 /// of the line when it is in the line's range, however old: the range decides, not the
 /// commits listed. Its change is read as git reads one commit's.
-fn changed(git: &Runner, repo: &Path, id: &LineId, from: &str, to: &str, commit: Option<&str>) -> Result<Vec<scan::Raw>, Error> {
+fn changed(repo: &Path, id: &LineId, from: &str, to: &str, commit: Option<&str>) -> Result<Vec<scan::Raw>, Error> {
     match commit {
-        None => scan::changed(git, repo, from, to),
+        None => scan::changed(repo, from, to),
         Some(h) => {
-            if !scan::in_range(git, repo, from, to, h).map_err(|e| unreadable(id, e))? {
+            if !scan::in_range(repo, from, to, h).map_err(|e| unreadable(id, e))? {
                 return Err(Error::Missing(Why::new("diff.not_in_line", format!("{h} is not one of line {id}'s commits")).with("line", id).with("commit", h)));
             }
-            scan::changed_in(git, repo, h)
+            scan::changed_in(repo, h)
         }
     }
     .map_err(|e| unreadable(id, e))

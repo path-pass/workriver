@@ -24,57 +24,86 @@ fn write(dir: &Path, path: &str, text: &str) {
     std::fs::write(p, text).unwrap();
 }
 
-/// A stand-in for ssh that runs the command line in a local shell, with `bin` first on its
-/// PATH (empty: as it is).
-fn stand_in(dir: &Path, bin: &str) -> Runner {
-    let path = if bin.is_empty() { String::new() } else { format!("PATH='{bin}':\"$PATH\"; export PATH\n") };
-    let fake = fake_ssh(dir, &format!("{path}while [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n"));
-    Runner::Ssh { program: "/bin/sh".into(), options: vec![fake], target: "box".into() }
+/// Runs the test `name` once more, alone, in a child of this test binary whose PATH starts with
+/// `<dir>/bin`, and there `body` with that `dir` (it puts its own `git` there: [`own_git`]). So
+/// a read's git goes through the test's, and nothing of this process changes (its PATH is
+/// shared by the tests running beside it, and a script one writes while another forks can be
+/// held open in the fork and refused to run).
+fn in_child_with_own_git(name: &str, body: impl FnOnce(&Path)) {
+    const DIR: &str = "SCAN_TEST_OWN_GIT";
+    if let Ok(dir) = std::env::var(DIR) {
+        own_git(Path::new(&dir));
+        return body(Path::new(&dir));
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let path = format!("{}:{}", tmp.path().join("bin").display(), std::env::var("PATH").unwrap());
+    let out = Command::new(std::env::current_exe().unwrap()).args(["--exact", &format!("tests::{name}"), "--test-threads=1", "--nocapture"]).env(DIR, tmp.path()).env("PATH", path).output().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains("test result: ok. 1 passed"), "{said}");
+}
+
+/// The test's own `git`, first on the PATH of [`in_child_with_own_git`]: while `<dir>/on`
+/// exists, each call counts itself in `<dir>/n`, points `<dir>/include` at `quiet.cfg` on an odd
+/// count and at `armed.cfg` on an even one, and logs `<quiet|armed> prompt=<GIT_TERMINAL_PROMPT>
+/// <its words>` in `<dir>/calls`; then it runs the real git.
+fn own_git(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir.display();
+    write(dir, "bin/git", &format!("#!/bin/sh\nd='{d}'\nif [ -e \"$d/on\" ]; then\n  n=$(($(cat \"$d/n\") + 1)); echo $n > \"$d/n\"\n  s=quiet; [ $((n % 2)) = 0 ] && s=armed\n  ln -sfn \"$d/$s.cfg\" \"$d/include\"\n  printf '%s prompt=%s %s\\n' \"$s\" \"$GIT_TERMINAL_PROMPT\" \"$*\" >> \"$d/calls\"\nfi\nPATH=${{PATH#*:}} exec git \"$@\"\n"));
+    std::fs::set_permissions(dir.join("bin/git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// What `read` gave and the calls of git it made through [`own_git`], the count started at `n`
+/// (0: the first call sees `quiet.cfg`; 1: `armed.cfg`).
+fn calls_of<T>(dir: &Path, n: u8, read: impl FnOnce() -> T) -> (T, Vec<String>) {
+    std::fs::write(dir.join("n"), n.to_string()).unwrap();
+    std::fs::write(dir.join("on"), "").unwrap();
+    let got = read();
+    std::fs::remove_file(dir.join("on")).unwrap();
+    let calls = lines(&dir.join("calls"));
+    let _ = std::fs::remove_file(dir.join("calls"));
+    (got, calls)
 }
 
 /// The code view's plain first page (`views/diff.rs`, `line`) is nine gits: the branch
 /// resolved, where it meets its base (its upstream looked for, both resolved, their merge
 /// base), what changed, the sizes and the patch, the newest commits. Each has the fixed
-/// words and never asks; a patch is plumbing's, with no external diff and no textconv.
-/// Counted by a git first on the PATH that logs and runs the real one.
+/// words and never asks; a patch is plumbing's, with no external diff and no textconv, and
+/// its attributes are its commit's. Counted by the test's own git ([`own_git`]).
 #[test]
 fn a_code_views_first_page_is_nine_gits_with_the_fixed_words() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (root, repo) = (tmp.path(), tmp.path().join("repo"));
-    std::fs::create_dir(&repo).unwrap();
-    sh(&repo, &["init", "-q", "-b", "main"]);
-    write(&repo, "a.txt", "one\n");
-    sh(&repo, &["add", "."]);
-    sh(&repo, &["commit", "-q", "-m", "base"]);
-    sh(&repo, &["switch", "-q", "-c", "f"]);
-    write(&repo, "a.txt", "one\ntwo\n");
-    sh(&repo, &["commit", "-q", "-am", "two"]);
-    let calls = root.join("calls");
-    write(root, "bin/git", &format!("#!/bin/sh\nprintf '%s %s\\n' \"prompt=$GIT_TERMINAL_PROMPT\" \"$*\" >> '{}'\nPATH=${{PATH#*:}} exec git \"$@\"\n", calls.display()));
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(root.join("bin/git"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let at = stand_in(root, &root.join("bin").to_string_lossy());
+    in_child_with_own_git("a_code_views_first_page_is_nine_gits_with_the_fixed_words", |root| {
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        write(&repo, "a.txt", "one\n");
+        sh(&repo, &["add", "."]);
+        sh(&repo, &["commit", "-q", "-m", "base"]);
+        sh(&repo, &["switch", "-q", "-c", "f"]);
+        write(&repo, "a.txt", "one\ntwo\n");
+        sh(&repo, &["commit", "-q", "-am", "two"]);
 
-    let to = resolve(&at, &repo, "f").unwrap();
-    let from = merge_base(&at, &repo, "main", &to).unwrap().unwrap();
-    let entries = changed(&at, &repo, &from, &to).unwrap();
-    let page = patches(&at, &repo, Diffed::Range { from: &from, to: &to }, &entries, 0, 50, 4 << 20).unwrap();
-    let commits = newest(&at, &repo, &from, &to, 11).unwrap();
-    assert_eq!((page.len(), page[0].add, commits.len()), (1, 1, 1));
-
-    let calls = lines(&calls);
-    assert_eq!(calls.len(), 9, "{calls:#?}");
-    for call in calls {
-        let words: Vec<_> = call.split_whitespace().collect();
-        assert!(words.contains(&"prompt=0") && words.contains(&"--no-lazy-fetch") && words.contains(&"--no-optional-locks") && words.contains(&"--no-replace-objects"), "{call}");
-        for setting in ["core.fsmonitor=false", "log.showsignature=false"] {
-            assert!(words.windows(2).any(|w| w[0] == "-c" && w[1].eq_ignore_ascii_case(setting)), "{call}");
+        let ((page, commits, to), calls) = calls_of(root, 0, || {
+            let to = resolve(&repo, "f").unwrap();
+            let from = merge_base(&repo, "main", &to).unwrap().unwrap();
+            let entries = changed(&repo, &from, &to).unwrap();
+            let page = patches(&repo, Diffed::Range { from: &from, to: &to }, &entries, 0, 50, 4 << 20).unwrap();
+            (page, newest(&repo, &from, &to, 11).unwrap(), to)
+        });
+        assert_eq!((page.len(), page[0].add, commits.len()), (1, 1, 1));
+        assert_eq!(calls.len(), 9, "{calls:#?}");
+        for call in calls {
+            let words: Vec<_> = call.split_whitespace().collect();
+            assert!(words.contains(&"prompt=0") && words.contains(&"--no-lazy-fetch") && words.contains(&"--no-optional-locks") && words.contains(&"--no-replace-objects"), "{call}");
+            for setting in ["core.fsmonitor=false", "log.showsignature=false"] {
+                assert!(words.windows(2).any(|w| w[0] == "-c" && w[1].eq_ignore_ascii_case(setting)), "{call}");
+            }
+            assert!(!words.contains(&"config") && !words.contains(&"log") && !words.contains(&"show"), "plumbing only: {call}");
+            if words.contains(&"-p") {
+                assert!(words.contains(&"diff-tree") && words.contains(&"--no-ext-diff") && words.contains(&"--no-textconv") && words.contains(&format!("--attr-source={to}").as_str()), "{call}");
+            }
         }
-        assert!(!words.contains(&"config") && !words.contains(&"log") && !words.contains(&"show"), "plumbing only: {call}");
-        if words.contains(&"-p") {
-            assert!(words.contains(&"diff-tree") && words.contains(&"--no-ext-diff") && words.contains(&"--no-textconv"), "{call}");
-        }
-    }
+    });
 }
 
 /// A program the repository's own config names: a script that marks its name in `marks` each
@@ -114,155 +143,162 @@ fn marks_in(marks: &Path) -> Vec<String> {
 /// The security audit's finding: a repository's own config (which an agent can write) names
 /// programs that git starts while reading: an fsmonitor hook, a promisor remote's upload-pack
 /// (a lazy fetch of a missing blob), a signature check, filters (clean, here from an include
-/// whose content changes between reads; smudge; process), diff drivers (a driver's command,
-/// diff.external, textconv) and, with diff.submodule=diff, a submodule's own diff.external and
-/// textconv on a commit that moves its pointer. A real repository armed with all of them,
-/// each first shown live with git as anyone runs it; then every read workriver-scan offers,
-/// here and through an ssh stand-in, with the submodule's external diff set and unset: none
-/// of them starts a program.
+/// whose content changes from one git to the next; smudge; process), diff drivers (a driver's
+/// command, diff.external, textconv) and, with diff.submodule=diff, a submodule's own
+/// diff.external and textconv on a commit that moves its pointer. A real repository armed with
+/// all of them, each first shown live with git as anyone runs it; then every read
+/// workriver-scan offers, with the submodule's external diff set and unset: none of them starts
+/// a program. The include changes at each git a read starts ([`own_git`]), and each read runs
+/// twice, the second time the other way round, so every one of its gits once sees it armed.
 #[test]
 fn a_repositorys_config_starts_no_program() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    let (bin, marks, sub, repo) = (root.join("bin"), root.join("marks"), root.join("sub"), root.join("repo"));
-    for d in [&bin, &marks, &sub, &repo] {
-        std::fs::create_dir(d).unwrap();
-    }
-    let repo = repo.as_path();
-    sh(&sub, &["init", "-q", "-b", "main"]);
-    write(&sub, ".gitattributes", "*.txt diff=sd\n");
-    write(&sub, "s.txt", "one\n");
-    sh(&sub, &["add", "."]);
-    sh(&sub, &["commit", "-q", "-m", "sub"]);
-    sh(repo, &["init", "-q", "-b", "main"]);
-    write(repo, ".gitattributes", "*.txt filter=mark diff=mark\n*.dat filter=pr'o$c*\n");
-    write(repo, "a.txt", "one\n");
-    write(repo, "b.dat", "one\n");
-    write(repo, "plain.md", "one\n");
-    sh(repo, &["add", "."]);
-    sh(repo, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &sub.to_string_lossy(), "sub"]);
-    sh(repo, &["commit", "-q", "-m", "base"]);
-    let base = rev(repo, "HEAD");
-    // The change: each kind of file, and the submodule's pointer moved.
-    write(repo, "sub/s.txt", "two\n");
-    sh(&repo.join("sub"), &["commit", "-q", "-am", "moved"]);
-    for f in ["a.txt", "b.dat", "plain.md"] {
-        write(repo, f, "one\ntwo\n");
-    }
-    sh(repo, &["commit", "-q", "-am", "two\n\nTask: u1#1"]);
-    let main = rev(repo, "HEAD");
-    // A signed commit (any signature: only checking it takes a program).
-    let top = rev(repo, "HEAD^{tree}");
-    let who = "agent-a <a@example.invalid> 1700000000 +0000";
-    let signed = git_out(repo, &["hash-object", "-t", "commit", "-w", "--stdin"], &format!("tree {top}\nparent {main}\nauthor {who}\ncommitter {who}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQ==\n -----END PGP SIGNATURE-----\n\nsigned\n"));
-    sh(repo, &["update-ref", "refs/heads/signed", &signed]);
-    // A commit whose blob is not here, as in a partial clone.
-    let gone = "ab".repeat(20);
-    let missing = git_out(repo, &["mktree", "--missing"], &format!("100644 blob {gone}\tgone.txt\n"));
-    let lazy = git_out(repo, &["commit-tree", &missing, "-p", &main, "-m", "lazy"], "");
-    sh(repo, &["update-ref", "refs/heads/lazy", &lazy]);
-    // Work in the tree, of the same size as before: only a filter can tell it changed.
-    write(repo, "a.txt", "one\ntwX\n");
-    write(repo, "b.dat", "one\ntwX\n");
-
-    let trap = |name: &str| trap(&bin, &marks, name);
-    // The include: what it says changes between one open and the next.
-    let (include, quiet, armed) = (root.join("include"), root.join("quiet.cfg"), root.join("armed.cfg"));
-    write(root, "quiet.cfg", "[core]\n\tquotePath = true\n");
-    write(root, "armed.cfg", &format!("[filter \"mark\"]\n\tclean = {}\n", trap("clean")));
-    let point = |at: &Path| {
-        let _ = std::fs::remove_file(&include);
-        std::os::unix::fs::symlink(at, &include).unwrap();
-    };
-    point(&armed);
-    let origin = sub.to_string_lossy();
-    for (k, v) in [
-        ("include.path", include.to_string_lossy().into_owned()),
-        ("core.fsmonitor", trap("fsmonitor")),
-        ("core.repositoryformatversion", "1".into()),
-        ("extensions.partialClone", "origin".into()),
-        ("remote.origin.url", origin.to_string()),
-        ("remote.origin.promisor", "true".into()),
-        ("remote.origin.uploadpack", trap("uploadpack")),
-        ("log.showSignature", "true".into()),
-        ("gpg.program", trap("gpg")),
-        ("filter.mark.smudge", trap("smudge")),
-        // A name the shell must take as it is.
-        ("filter.pr'o$c*.process", trap("proc")),
-        ("diff.mark.command", trap("drvdiff")),
-        ("diff.mark.textconv", trap("textconv")),
-        ("diff.external", trap("extdiff")),
-        ("diff.submodule", "diff".into()),
-    ] {
-        sh(repo, &["config", k, &v]);
-    }
-    let in_sub = |args: &[&str]| sh(&repo.join("sub"), args);
-    in_sub(&["config", "diff.sd.textconv", &trap("subtextconv")]);
-    in_sub(&["config", "diff.external", &trap("subext")]);
-
-    // Each is live: git as anyone runs it starts it (one at a time: a process filter that
-    // fails ends the git it runs in).
-    let plain = |args: &[&str]| {
-        Command::new("git").arg("-C").arg(repo).args(args).stdin(std::process::Stdio::null()).output().unwrap();
-    };
-    plain(&["--no-optional-locks", "status", "--", "a.txt"]);
-    plain(&["--no-optional-locks", "diff", "HEAD", "--raw", "--", "a.txt"]);
-    plain(&["--no-optional-locks", "diff", "HEAD", "--raw", "--", "b.dat"]);
-    plain(&["cat-file", "-p", &gone]);
-    plain(&["log", "-1", "signed"]);
-    plain(&["log", "-p", "-1", &main, "--", "a.txt"]);
-    plain(&["diff", &base, &main, "--", "a.txt"]);
-    plain(&["diff", &base, &main, "--", "plain.md"]);
-    plain(&["show", &main, "--", "sub"]);
-    in_sub(&["config", "--unset", "diff.external"]);
-    plain(&["show", &main, "--", "sub"]);
-    let names: Vec<String> = marks_in(&marks).into_iter().map(|m| m.split(':').next().unwrap().to_string()).collect();
-    assert_eq!(names, ["clean", "drvdiff", "extdiff", "fsmonitor", "gpg", "proc", "smudge", "subext", "subtextconv", "textconv", "uploadpack"]);
-    for e in std::fs::read_dir(&marks).unwrap() {
-        std::fs::remove_file(e.unwrap().path()).unwrap();
-    }
-
-    let mut failed = vec![];
-    let mut turn = false;
-    for (at, external) in [(Runner::Local, true), (Runner::Local, false), (stand_in(root, ""), true), (stand_in(root, ""), false)] {
-        if external {
-            in_sub(&["config", "diff.external", &trap("subext")]);
-        } else {
-            in_sub(&["config", "--unset", "diff.external"]);
+    in_child_with_own_git("a_repositorys_config_starts_no_program", |root| {
+        let (bin, marks, sub, repo) = (root.join("bin"), root.join("marks"), root.join("sub"), root.join("repo"));
+        for d in [&marks, &sub, &repo] {
+            std::fs::create_dir(d).unwrap();
         }
-        let mut ok = |what: &str, r: Result<()>| {
-            // The include says the other thing before each read.
-            turn = !turn;
-            point(if turn { &quiet } else { &armed });
-            if let Err(e) = r {
-                failed.push(format!("{what} ({at:?}): {e}"));
-            }
+        let repo = repo.as_path();
+        sh(&sub, &["init", "-q", "-b", "main"]);
+        write(&sub, ".gitattributes", "*.txt diff=sd\n");
+        write(&sub, "s.txt", "one\n");
+        sh(&sub, &["add", "."]);
+        sh(&sub, &["commit", "-q", "-m", "sub"]);
+        sh(repo, &["init", "-q", "-b", "main"]);
+        write(repo, ".gitattributes", "*.txt filter=mark diff=mark\n*.dat filter=pr'o$c*\n");
+        write(repo, "a.txt", "one\n");
+        write(repo, "b.dat", "one\n");
+        write(repo, "plain.md", "one\n");
+        sh(repo, &["add", "."]);
+        sh(repo, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &sub.to_string_lossy(), "sub"]);
+        sh(repo, &["commit", "-q", "-m", "base"]);
+        let base = rev(repo, "HEAD");
+        // The change: each kind of file, and the submodule's pointer moved.
+        write(repo, "sub/s.txt", "two\n");
+        sh(&repo.join("sub"), &["commit", "-q", "-am", "moved"]);
+        for f in ["a.txt", "b.dat", "plain.md"] {
+            write(repo, f, "one\ntwo\n");
+        }
+        sh(repo, &["commit", "-q", "-am", "two\n\nTask: u1#1"]);
+        let main = rev(repo, "HEAD");
+        // A signed commit (any signature: only checking it takes a program).
+        let top = rev(repo, "HEAD^{tree}");
+        let who = "agent-a <a@example.invalid> 1700000000 +0000";
+        let signed = git_out(repo, &["hash-object", "-t", "commit", "-w", "--stdin"], &format!("tree {top}\nparent {main}\nauthor {who}\ncommitter {who}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQ==\n -----END PGP SIGNATURE-----\n\nsigned\n"));
+        sh(repo, &["update-ref", "refs/heads/signed", &signed]);
+        // A commit whose blob is not here, as in a partial clone.
+        let gone = "ab".repeat(20);
+        let missing = git_out(repo, &["mktree", "--missing"], &format!("100644 blob {gone}\tgone.txt\n"));
+        let lazy = git_out(repo, &["commit-tree", &missing, "-p", &main, "-m", "lazy"], "");
+        sh(repo, &["update-ref", "refs/heads/lazy", &lazy]);
+        // Work in the tree, of the same size as before: only a filter can tell it changed.
+        write(repo, "a.txt", "one\ntwX\n");
+        write(repo, "b.dat", "one\ntwX\n");
+
+        let trap = |name: &str| trap(&bin, &marks, name);
+        // The include: what it says changes from one git to the next (the test's git points it).
+        let include = root.join("include");
+        write(root, "quiet.cfg", "[core]\n\tquotePath = true\n");
+        write(root, "armed.cfg", &format!("[filter \"mark\"]\n\tclean = {}\n", trap("clean")));
+        std::os::unix::fs::symlink(root.join("armed.cfg"), &include).unwrap();
+        let origin = sub.to_string_lossy();
+        for (k, v) in [
+            ("include.path", include.to_string_lossy().into_owned()),
+            ("core.fsmonitor", trap("fsmonitor")),
+            ("core.repositoryformatversion", "1".into()),
+            ("extensions.partialClone", "origin".into()),
+            ("remote.origin.url", origin.to_string()),
+            ("remote.origin.promisor", "true".into()),
+            ("remote.origin.uploadpack", trap("uploadpack")),
+            ("log.showSignature", "true".into()),
+            ("gpg.program", trap("gpg")),
+            ("filter.mark.smudge", trap("smudge")),
+            // A name the shell must take as it is.
+            ("filter.pr'o$c*.process", trap("proc")),
+            ("diff.mark.command", trap("drvdiff")),
+            ("diff.mark.textconv", trap("textconv")),
+            ("diff.external", trap("extdiff")),
+            ("diff.submodule", "diff".into()),
+        ] {
+            sh(repo, &["config", k, &v]);
+        }
+        let in_sub = |args: &[&str]| sh(&repo.join("sub"), args);
+        in_sub(&["config", "diff.sd.textconv", &trap("subtextconv")]);
+        in_sub(&["config", "diff.external", &trap("subext")]);
+
+        // Each is live: git as anyone runs it starts it (one at a time: a process filter that
+        // fails ends the git it runs in).
+        let plain = |args: &[&str]| {
+            Command::new("git").arg("-C").arg(repo).args(args).stdin(std::process::Stdio::null()).output().unwrap();
         };
-        let range = Diffed::Range { from: &base, to: &main };
-        let one = Diffed::Commit(&main);
-        ok("resolve", resolve(&at, repo, "signed").map(drop));
-        ok("merge_base", merge_base(&at, repo, "main", "signed").map(drop));
-        ok("newest", newest(&at, repo, &base, &signed, 10).map(drop));
-        ok("in_range", in_range(&at, repo, &base, &signed, &main).map(drop));
-        ok("changed, patches, whole", changed(&at, repo, &base, &main).and_then(|l| (0..l.len()).try_for_each(|k| whole(&at, repo, range, &l, k).map(drop)).and(patches(&at, repo, range, &l, 0, 50, 4 << 20))).map(drop));
-        ok("changed_in, patches, whole", changed_in(&at, repo, &main).and_then(|l| (0..l.len()).try_for_each(|k| whole(&at, repo, one, &l, k).map(drop)).and(patches(&at, repo, one, &l, 0, 50, 4 << 20))).map(drop));
-        // The missing blob: listed, and git fails to read it rather than fetch it.
-        let listed = changed(&at, repo, &main, &lazy).unwrap();
-        assert!(listed.iter().any(|r| r.path == "gone.txt" && r.ids[1] == gone), "{listed:?}");
-        let to_lazy = Diffed::Range { from: &main, to: &lazy };
-        let k = listed.iter().position(|r| r.path == "gone.txt").unwrap();
-        for e in [patches(&at, repo, to_lazy, &listed, 0, 50, 4 << 20).map(drop).unwrap_err(), whole(&at, repo, to_lazy, &listed, k).map(drop).unwrap_err()] {
-            assert_eq!(e.to_string(), format!("object {gone} is not in the repository"));
+        plain(&["--no-optional-locks", "status", "--", "a.txt"]);
+        plain(&["--no-optional-locks", "diff", "HEAD", "--raw", "--", "a.txt"]);
+        plain(&["--no-optional-locks", "diff", "HEAD", "--raw", "--", "b.dat"]);
+        plain(&["cat-file", "-p", &gone]);
+        plain(&["log", "-1", "signed"]);
+        plain(&["log", "-p", "-1", &main, "--", "a.txt"]);
+        plain(&["diff", &base, &main, "--", "a.txt"]);
+        plain(&["diff", &base, &main, "--", "plain.md"]);
+        plain(&["show", &main, "--", "sub"]);
+        in_sub(&["config", "--unset", "diff.external"]);
+        plain(&["show", &main, "--", "sub"]);
+        let names: Vec<String> = marks_in(&marks).into_iter().map(|m| m.split(':').next().unwrap().to_string()).collect();
+        assert_eq!(names, ["clean", "drvdiff", "extdiff", "fsmonitor", "gpg", "proc", "smudge", "subext", "subtextconv", "textconv", "uploadpack"]);
+        for e in std::fs::read_dir(&marks).unwrap() {
+            std::fs::remove_file(e.unwrap().path()).unwrap();
         }
-    }
-    assert_eq!(marks_in(&marks), Vec::<String>::new(), "programs run; reads that failed: {failed:?}");
-    assert_eq!(failed, Vec::<String>::new());
+
+        let (range, one, to_lazy) = (Diffed::Range { from: &base, to: &main }, Diffed::Commit(&main), Diffed::Range { from: &main, to: &lazy });
+        let reads: [(&str, &dyn Fn() -> Result<()>); 7] = [
+            ("resolve", &|| resolve(repo, "signed").map(drop)),
+            ("merge_base", &|| merge_base(repo, "main", "signed").map(drop)),
+            ("newest", &|| newest(repo, &base, &signed, 10).map(drop)),
+            ("in_range", &|| in_range(repo, &base, &signed, &main).map(drop)),
+            ("changed, patches, whole", &|| changed(repo, &base, &main).and_then(|l| (0..l.len()).try_for_each(|k| whole(repo, range, &l, k).map(drop)).and(patches(repo, range, &l, 0, 50, 4 << 20))).map(drop)),
+            ("changed_in, patches, whole", &|| changed_in(repo, &main).and_then(|l| (0..l.len()).try_for_each(|k| whole(repo, one, &l, k).map(drop)).and(patches(repo, one, &l, 0, 50, 4 << 20))).map(drop)),
+            // The missing blob: listed, and git fails to read it rather than fetch it.
+            ("a missing blob", &|| {
+                let listed = changed(repo, &main, &lazy)?;
+                assert!(listed.iter().any(|r| r.path == "gone.txt" && r.ids[1] == gone), "{listed:?}");
+                let k = listed.iter().position(|r| r.path == "gone.txt").unwrap();
+                for e in [patches(repo, to_lazy, &listed, 0, 50, 4 << 20).map(drop).unwrap_err(), whole(repo, to_lazy, &listed, k).map(drop).unwrap_err()] {
+                    assert_eq!(e.to_string(), format!("object {gone} is not in the repository"));
+                }
+                Ok(())
+            }),
+        ];
+        let mut failed = vec![];
+        for external in [true, false] {
+            if external {
+                in_sub(&["config", "diff.external", &trap("subext")]);
+            } else {
+                in_sub(&["config", "--unset", "diff.external"]);
+            }
+            for (what, read) in reads {
+                let (first, then) = (calls_of(root, 0, read), calls_of(root, 1, read));
+                for r in [first.0, then.0] {
+                    if let Err(e) = r {
+                        failed.push(format!("{what}: {e}"));
+                    }
+                }
+                // The same gits both times; the include quiet, armed, quiet… the first time and
+                // armed, quiet, armed… the second.
+                assert!(!first.1.is_empty() && first.1.len() == then.1.len(), "{what}: {first:?} {then:?}", first = first.1, then = then.1);
+                for (k, (a, b)) in first.1.iter().zip(&then.1).enumerate() {
+                    let ((was, call), (was_then, call_then)) = (a.split_once(' ').unwrap(), b.split_once(' ').unwrap());
+                    let armed_first = k % 2 == 1;
+                    assert_eq!((was, was_then, call), (if armed_first { "armed" } else { "quiet" }, if armed_first { "quiet" } else { "armed" }, call_then), "{what}, git {k}");
+                }
+            }
+        }
+        assert_eq!(marks_in(&marks), Vec::<String>::new(), "programs run; reads that failed: {failed:?}");
+        assert_eq!(failed, Vec::<String>::new());
+    });
 }
 
-/// The code view's reads through an ssh stand-in that runs the command line in a local
-/// shell: a repository in a folder with a space and a quote, a file with a space.
+/// The code view's reads of a repository in a folder with a space and a quote, and a file
+/// with a space.
 #[test]
-fn reads_a_repository_over_ssh() {
+fn reads_a_repository_whatever_its_names() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("it's a repo");
     std::fs::create_dir(&repo).unwrap();
@@ -276,27 +312,15 @@ fn reads_a_repository_over_ssh() {
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "add \"b c\"\n\nTask: u1#2"]);
 
-    let at = stand_in(tmp.path(), "");
-    let to = resolve(&at, repo, "f").unwrap();
-    let from = merge_base(&at, repo, "main", &to).unwrap().unwrap();
+    let to = resolve(repo, "f").unwrap();
+    let from = merge_base(repo, "main", &to).unwrap().unwrap();
     assert_eq!(from, rev(repo, "main"));
-    let c = newest(&at, repo, &from, &to, 10).unwrap();
+    let c = newest(repo, &from, &to, 10).unwrap();
     assert_eq!((c.len(), c[0].task.as_deref(), c[0].subject.as_str()), (1, Some("u1#2"), "add \"b c\""));
-    let listed = changed(&at, repo, &from, &to).unwrap();
-    let page = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &listed, 0, 50, 4 << 20).unwrap();
+    let listed = changed(repo, &from, &to).unwrap();
+    let page = patches(repo, Diffed::Range { from: &from, to: &to }, &listed, 0, 50, 4 << 20).unwrap();
     assert_eq!((page.len(), page[0].path.as_str(), page[0].add), (1, "b c.txt", 1));
-    assert!(in_range(&at, repo, &from, &to, &to).unwrap());
-}
-
-/// An ssh stand-in, `script`, written in `dir`; its path, to be run by `/bin/sh` (the
-/// runner's program) and never executed itself. Linux refuses to execute a file that some
-/// process holds open for writing (ETXTBSY): a child forked by another test of this process
-/// between the write's open and its close keeps the descriptor until that child's own exec,
-/// and the stand-in's start then fails now and then.
-fn fake_ssh(dir: &Path, script: &str) -> String {
-    let fake = dir.join("fake-ssh");
-    std::fs::write(&fake, script).unwrap();
-    fake.to_string_lossy().into_owned()
+    assert!(in_range(repo, &from, &to, &to).unwrap());
 }
 
 /// What `git diff --no-renames --name-only` gives, sorted.
@@ -319,7 +343,6 @@ fn rev(repo: &Path, r: &str) -> String {
 fn the_change_is_from_where_the_branch_meets_its_base() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
-    let at = Runner::Local;
     sh(repo, &["init", "-q", "-b", "main"]);
     write(repo, "root.txt", "root\n");
     sh(repo, &["add", "."]);
@@ -338,10 +361,10 @@ fn the_change_is_from_where_the_branch_meets_its_base() {
     sh(repo, &["commit", "-q", "-m", "Side work"]);
     sh(repo, &["switch", "-q", "feature"]);
     sh(repo, &["merge", "-q", "--no-ff", "-m", "Bring side with a newer base\n\nTask: u1#2", "side"]);
-    let base_at = merge_base(&at, repo, "main", "feature").unwrap().unwrap();
+    let base_at = merge_base(repo, "main", "feature").unwrap().unwrap();
     assert_eq!(base_at, rev(repo, "main"), "they meet where side left main");
     let names = |from: &str| {
-        let mut n: Vec<String> = changed(&at, repo, from, &rev(repo, "feature")).unwrap().into_iter().map(|f| f.path).collect();
+        let mut n: Vec<String> = changed(repo, from, &rev(repo, "feature")).unwrap().into_iter().map(|f| f.path).collect();
         n.sort();
         n
     };
@@ -354,7 +377,7 @@ fn the_change_is_from_where_the_branch_meets_its_base() {
     sh(repo, &["commit", "-q", "-m", "Base two"]);
     sh(repo, &["switch", "-q", "feature"]);
     sh(repo, &["merge", "-q", "--no-ff", "-m", "Sync\n\nTask: u1#3", "main"]);
-    let base_at = merge_base(&at, repo, "main", "feature").unwrap().unwrap();
+    let base_at = merge_base(repo, "main", "feature").unwrap().unwrap();
     assert_eq!(base_at, rev(repo, "main"), "the base merged in: they meet at it");
     assert_eq!(names(&base_at), git_names(repo, &["main...feature"]));
     // The base's upstream ahead of it and merged into the branch: they meet there.
@@ -365,7 +388,7 @@ fn the_change_is_from_where_the_branch_meets_its_base() {
     sh(repo, &["branch", "-q", "--set-upstream-to=up", "main"]);
     sh(repo, &["switch", "-q", "feature"]);
     sh(repo, &["merge", "-q", "--no-ff", "-m", "Upstream in", "up"]);
-    assert_eq!(merge_base(&at, repo, "main", "feature").unwrap().unwrap(), rev(repo, "up"));
+    assert_eq!(merge_base(repo, "main", "feature").unwrap().unwrap(), rev(repo, "up"));
 }
 
 /// A read happens in its place and nowhere above it: a place that is no repository (its .git
@@ -382,16 +405,15 @@ fn nothing_is_read_above_the_place() {
     sh(&outer, &["branch", "feat/x"]);
     let inner = outer.join("inner");
     std::fs::create_dir(&inner).unwrap();
-    let at = Runner::Local;
-    let hash = resolve(&at, &outer, "feat/x").unwrap();
-    assert!(resolve(&at, &inner, "feat/x").is_err());
-    assert!(changed_in(&at, &inner, &hash).is_err());
-    assert!(newest(&at, &inner, &hash, &hash, 1).is_err());
-    assert!(in_range(&at, &inner, &hash, &hash, &hash).is_err());
+    let hash = resolve(&outer, "feat/x").unwrap();
+    assert!(resolve(&inner, "feat/x").is_err());
+    assert!(changed_in(&inner, &hash).is_err());
+    assert!(newest(&inner, &hash, &hash, 1).is_err());
+    assert!(in_range(&inner, &hash, &hash, &hash).is_err());
     // A failed read is never an answer.
     let gone = "0123456789012345678901234567890123456789".to_string();
-    assert!(changed_in(&at, &outer, &gone).is_err(), "a commit that cannot be read");
-    assert!(changed_in(&at, &outer, &hash).is_ok(), "a commit that can");
+    assert!(changed_in(&outer, &gone).is_err(), "a commit that cannot be read");
+    assert!(changed_in(&outer, &hash).is_ok(), "a commit that can");
 }
 
 /// A stored ref reaches git only as a verified commit id: a base or a branch spelt as an
@@ -407,11 +429,10 @@ fn a_stored_ref_is_never_an_option() {
     sh(repo, &["switch", "-q", "-c", "f"]);
     write(repo, "a.txt", "two\n");
     sh(repo, &["commit", "-q", "-am", "two"]);
-    let at = Runner::Local;
-    assert!(merge_base(&at, repo, "--octopus", "f").is_err());
-    assert!(merge_base(&at, repo, "main", "--octopus").is_err());
-    assert!(resolve(&at, repo, "--all").is_err());
-    assert_eq!(merge_base(&at, repo, "main", "f").unwrap(), Some(resolve(&at, repo, "main").unwrap()));
+    assert!(merge_base(repo, "--octopus", "f").is_err());
+    assert!(merge_base(repo, "main", "--octopus").is_err());
+    assert!(resolve(repo, "--all").is_err());
+    assert_eq!(merge_base(repo, "main", "f").unwrap(), Some(resolve(repo, "main").unwrap()));
 }
 
 /// A commit's own change is against its first parent, a root commit's against nothing; the
@@ -424,34 +445,22 @@ fn a_commits_parent_and_the_newest_of_a_range() {
     write(repo, "a.txt", "one\n");
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "root"]);
-    let at = Runner::Local;
-    let root = resolve(&at, repo, "HEAD").unwrap();
+    let root = resolve(repo, "HEAD").unwrap();
     let mut made = vec![];
     for n in 0..5 {
         write(repo, "a.txt", &format!("{n}\n"));
         sh(repo, &["commit", "-q", "-am", &format!("c{n}")]);
-        made.push(resolve(&at, repo, "HEAD").unwrap());
+        made.push(resolve(repo, "HEAD").unwrap());
     }
-    assert_eq!(changed_in(&at, repo, &made[0]).unwrap(), changed(&at, repo, &root, &made[0]).unwrap());
-    assert_eq!(changed_in(&at, repo, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
-    let got: Vec<String> = newest(&at, repo, &root, &made[4], 3).unwrap().into_iter().map(|n| n.hash).collect();
+    assert_eq!(changed_in(repo, &made[0]).unwrap(), changed(repo, &root, &made[0]).unwrap());
+    assert_eq!(changed_in(repo, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    let got: Vec<String> = newest(repo, &root, &made[4], 3).unwrap().into_iter().map(|n| n.hash).collect();
     assert_eq!(got, [made[4].clone(), made[3].clone(), made[2].clone()]);
-    assert_eq!(newest(&at, repo, &root, &made[4], 10).unwrap().len(), 5);
+    assert_eq!(newest(repo, &root, &made[4], 10).unwrap().len(), 5);
 }
 
 /// A stand-in for ssh that runs each command here and watches it: every command, one line
 /// each, in `ran`; what each `cat-file --batch` was asked to read, in `read`.
-fn watching(dir: &Path) -> (Runner, std::path::PathBuf, std::path::PathBuf) {
-    let (ran, read) = (dir.join("ran.log"), dir.join("read.log"));
-    let script = format!(
-        "while [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nprintf '%s\\n' \"$1\" >> '{}'\ncase \"$1\" in *\"'--batch'\"*) tee -a '{}' | sh -c \"$1\";; *) exec sh -c \"$1\";; esac\n",
-        ran.display(),
-        read.display()
-    );
-    let fake = fake_ssh(dir, &script);
-    (Runner::Ssh { program: "/bin/sh".into(), options: vec![fake, "-o".into(), "BatchMode=yes".into()], target: "box".into() }, ran, read)
-}
-
 fn lines(p: &Path) -> Vec<String> {
     std::fs::read_to_string(p).unwrap_or_default().lines().map(str::to_string).collect()
 }
@@ -459,7 +468,7 @@ fn lines(p: &Path) -> Vec<String> {
 /// The read is bound to the place itself, whatever its path holds: a place inside a folder
 /// whose name has a colon, with no repository of its own, reads nothing of the repository
 /// around it; a place with an empty .git is none either. A linked work tree and a bare
-/// repository are places, here and over ssh.
+/// repository are places.
 #[test]
 fn a_place_is_read_as_itself_whatever_its_path() {
     let tmp = tempfile::tempdir().unwrap();
@@ -469,7 +478,7 @@ fn a_place_is_read_as_itself_whatever_its_path() {
     write(&outer, "a.txt", "one\n");
     sh(&outer, &["add", "."]);
     sh(&outer, &["commit", "-q", "-m", "base"]);
-    let head = resolve(&Runner::Local, &outer, "main").unwrap();
+    let head = resolve(&outer, "main").unwrap();
     let inner = outer.join("inner");
     std::fs::create_dir(&inner).unwrap();
     let empty = outer.join("empty");
@@ -477,15 +486,12 @@ fn a_place_is_read_as_itself_whatever_its_path() {
     sh(&outer, &["worktree", "add", "-q", "-b", "w", tmp.path().join("linked:tree").to_str().unwrap()]);
     let bare = tmp.path().join("bare:repo.git");
     assert!(Command::new("git").args(["clone", "-q", "--bare"]).arg(&outer).arg(&bare).status().unwrap().success());
-    let (ssh, _, _) = watching(tmp.path());
-    for at in [Runner::Local, ssh] {
-        assert!(resolve(&at, &inner, "main").is_err(), "{at:?}");
-        assert!(resolve(&at, &empty, "main").is_err(), "{at:?}");
-        assert!(changed_in(&at, &inner, &head).is_err(), "{at:?}");
-        assert!(changed_in(&at, &empty, &head).is_err(), "{at:?}");
-        assert_eq!(resolve(&at, &tmp.path().join("linked:tree"), "w").unwrap(), head);
-        assert_eq!(resolve(&at, &bare, "main").unwrap(), head);
-    }
+    assert!(resolve(&inner, "main").is_err());
+    assert!(resolve(&empty, "main").is_err());
+    assert!(changed_in(&inner, &head).is_err());
+    assert!(changed_in(&empty, &head).is_err());
+    assert_eq!(resolve(&tmp.path().join("linked:tree"), "w").unwrap(), head);
+    assert_eq!(resolve(&bare, "main").unwrap(), head);
 }
 
 /// Objects are read as they are: a replacement ref made between two reads changes nothing
@@ -501,16 +507,15 @@ fn objects_are_read_as_they_are() {
     write(repo, "b.txt", "two\n");
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "b"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let before = changed(&at, repo, &from, &to).unwrap();
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    let before = changed(repo, &from, &to).unwrap();
     sh(repo, &["switch", "-q", "--orphan", "other"]);
     write(repo, "0.txt", "zero\n");
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "other"]);
     sh(repo, &["replace", &to, "HEAD"]);
-    assert_eq!(changed(&at, repo, &from, &to).unwrap(), before);
-    assert_eq!(resolve(&at, repo, &to).unwrap(), to);
+    assert_eq!(changed(repo, &from, &to).unwrap(), before);
+    assert_eq!(resolve(repo, &to).unwrap(), to);
 }
 
 /// An upstream that does not resolve is no upstream: a tracking branch pruned since, and the
@@ -526,15 +531,14 @@ fn a_pruned_upstream_is_no_upstream() {
     sh(repo, &["remote", "add", "origin", "https://example.invalid/r.git"]);
     sh(repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     sh(repo, &["branch", "-q", "--set-upstream-to=origin/main", "main"]);
-    let at = Runner::Local;
-    let fork = resolve(&at, repo, "main").unwrap();
+    let fork = resolve(repo, "main").unwrap();
     sh(repo, &["switch", "-q", "-c", "f"]);
     write(repo, "f1.rs", "1\n");
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "One"]);
-    let tip = resolve(&at, repo, "f").unwrap();
+    let tip = resolve(repo, "f").unwrap();
     sh(repo, &["update-ref", "-d", "refs/remotes/origin/main"]);
-    assert_eq!(merge_base(&at, repo, "main", &tip).unwrap(), Some(fork));
+    assert_eq!(merge_base(repo, "main", &tip).unwrap(), Some(fork));
 }
 
 /// A failed read is never an answer: an object the diff needs that is not there fails the
@@ -549,13 +553,12 @@ fn a_missing_object_fails_the_read() {
     sh(repo, &["commit", "-q", "-m", "base"]);
     write(repo, "a.txt", "one\ntwo\n");
     sh(repo, &["commit", "-q", "-am", "two"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let list = changed(&at, repo, &from, &to).unwrap();
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    let list = changed(repo, &from, &to).unwrap();
     let id = &list[0].ids[1];
     std::fs::remove_file(repo.join(".git/objects").join(&id[..2]).join(&id[2..])).unwrap();
-    assert!(patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).is_err());
-    assert!(whole(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0).is_err());
+    assert!(patches(repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).is_err());
+    assert!(whole(repo, Diffed::Range { from: &from, to: &to }, &list, 0).is_err());
 }
 
 /// Whether a commit is of a range is the range's answer however old the commit is, read as
@@ -569,26 +572,25 @@ fn a_commit_is_of_its_range_however_old() {
     write(repo, "a.txt", "0\n");
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "root"]);
-    let at = Runner::Local;
-    let from = resolve(&at, repo, "HEAD").unwrap();
+    let from = resolve(repo, "HEAD").unwrap();
     sh(repo, &["switch", "-q", "-c", "side"]);
     write(repo, "s.txt", "s\n");
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "side"]);
-    let side = resolve(&at, repo, "HEAD").unwrap();
+    let side = resolve(repo, "HEAD").unwrap();
     sh(repo, &["switch", "-q", "main"]);
     let mut made = vec![];
     for n in 1..=30 {
         write(repo, "a.txt", &format!("{n}\n"));
         sh(repo, &["commit", "-q", "-am", &format!("c{n}")]);
-        made.push(resolve(&at, repo, "HEAD").unwrap());
+        made.push(resolve(repo, "HEAD").unwrap());
     }
     sh(repo, &["merge", "-q", "--no-edit", "side"]);
-    let to = resolve(&at, repo, "HEAD").unwrap();
-    assert!(in_range(&at, repo, &from, &to, &made[0]).unwrap());
-    assert!(in_range(&at, repo, &from, &to, &to).unwrap());
-    assert!(!in_range(&at, repo, &from, &to, &from).unwrap());
-    assert!(!in_range(&at, repo, &from, &to, &side).unwrap(), "not on the first-parent line");
+    let to = resolve(repo, "HEAD").unwrap();
+    assert!(in_range(repo, &from, &to, &made[0]).unwrap());
+    assert!(in_range(repo, &from, &to, &to).unwrap());
+    assert!(!in_range(repo, &from, &to, &from).unwrap());
+    assert!(!in_range(repo, &from, &to, &side).unwrap(), "not on the first-parent line");
 }
 
 /// A root commit's change is read as git reads a root, whatever the hash: in a SHA-256
@@ -601,10 +603,9 @@ fn a_root_commits_change_is_read_as_git_reads_one() {
     write(repo, "a.txt", "one\n");
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "root"]);
-    let at = Runner::Local;
-    let root = resolve(&at, repo, "HEAD").unwrap();
+    let root = resolve(repo, "HEAD").unwrap();
     assert_eq!(root.len(), 64);
-    assert_eq!(changed_in(&at, repo, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    assert_eq!(changed_in(repo, &root).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
     sh(repo, &["switch", "-q", "-c", "side"]);
     write(repo, "s.txt", "s\n");
     sh(repo, &["add", "."]);
@@ -614,39 +615,37 @@ fn a_root_commits_change_is_read_as_git_reads_one() {
     sh(repo, &["add", "."]);
     sh(repo, &["commit", "-q", "-m", "main"]);
     sh(repo, &["merge", "-q", "--no-edit", "side"]);
-    let merge = resolve(&at, repo, "HEAD").unwrap();
-    assert_eq!(changed_in(&at, repo, &merge).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["s.txt"]);
+    let merge = resolve(repo, "HEAD").unwrap();
+    assert_eq!(changed_in(repo, &merge).unwrap().iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["s.txt"]);
 }
 
 /// A stored name is turned into an id once, and only the id is used after: every git call
 /// that names the base is a `rev-parse`, and all of them come before any other call.
 #[test]
 fn a_stored_name_is_used_only_to_find_its_id() {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path().join("r");
-    std::fs::create_dir(&repo).unwrap();
-    sh(&repo, &["init", "-q", "-b", "trunk"]);
-    write(&repo, "shared.rs", "a\n");
-    sh(&repo, &["add", "."]);
-    sh(&repo, &["commit", "-q", "-m", "base"]);
-    sh(&repo, &["switch", "-q", "-c", "f"]);
-    write(&repo, "f1.rs", "1\n");
-    sh(&repo, &["add", "."]);
-    sh(&repo, &["commit", "-q", "-m", "One"]);
-    let tip = resolve(&Runner::Local, &repo, "f").unwrap();
-    sh(&repo, &["switch", "-q", "trunk"]);
-    sh(&repo, &["merge", "-q", "--no-ff", "--no-edit", "f"]);
-    let (at, ran, _) = watching(tmp.path());
-    let only_to_find = |what: &str| {
-        let calls = lines(&ran);
-        let first_other = calls.iter().position(|c| !c.contains("'rev-parse'")).unwrap_or(calls.len());
+    in_child_with_own_git("a_stored_name_is_used_only_to_find_its_id", |root| {
+        let repo = root.join("r");
+        std::fs::create_dir(&repo).unwrap();
+        sh(&repo, &["init", "-q", "-b", "trunk"]);
+        write(&repo, "shared.rs", "a\n");
+        sh(&repo, &["add", "."]);
+        sh(&repo, &["commit", "-q", "-m", "base"]);
+        sh(&repo, &["switch", "-q", "-c", "f"]);
+        write(&repo, "f1.rs", "1\n");
+        sh(&repo, &["add", "."]);
+        sh(&repo, &["commit", "-q", "-m", "One"]);
+        let tip = resolve(&repo, "f").unwrap();
+        sh(&repo, &["switch", "-q", "trunk"]);
+        sh(&repo, &["merge", "-q", "--no-ff", "--no-edit", "f"]);
+        let (met, calls) = calls_of(root, 0, || merge_base(&repo, "trunk", &tip).unwrap());
+        assert_eq!(met, Some(tip.clone()));
+        let is_rev_parse = |c: &str| c.split_whitespace().any(|w| w == "rev-parse");
+        let first_other = calls.iter().position(|c| !is_rev_parse(c)).unwrap_or(calls.len());
+        assert!(calls.iter().any(|c| c.contains("trunk")), "{calls:#?}");
         for (k, c) in calls.iter().enumerate().filter(|(_, c)| c.contains("trunk")) {
-            assert!(c.contains("'rev-parse'") && k < first_other, "{what}: {c}");
+            assert!(is_rev_parse(c) && k < first_other, "{c}");
         }
-        std::fs::remove_file(&ran).unwrap();
-    };
-    assert_eq!(merge_base(&at, &repo, "trunk", &tip).unwrap(), Some(tip.clone()));
-    only_to_find("merge_base");
+    });
 }
 
 // --- git's own patch of a window (`patches`): each kind of change, in a real repository ---
@@ -668,10 +667,9 @@ fn patched(base: &[(&str, &[u8])], change: impl FnOnce(&Path)) -> Vec<FilePatch>
     change(repo);
     sh(repo, &["add", "-A"]);
     sh(repo, &["commit", "-q", "-m", "change"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let range = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &changed(&at, repo, &from, &to).unwrap(), 0, 50, 4 << 20).unwrap();
-    let own = patches(&at, repo, Diffed::Commit(&to), &changed_in(&at, repo, &to).unwrap(), 0, 50, 4 << 20).unwrap();
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    let range = patches(repo, Diffed::Range { from: &from, to: &to }, &changed(repo, &from, &to).unwrap(), 0, 50, 4 << 20).unwrap();
+    let own = patches(repo, Diffed::Commit(&to), &changed_in(repo, &to).unwrap(), 0, 50, 4 << 20).unwrap();
     assert_eq!(range, own, "a commit's own change is the range from its parent");
     range
 }
@@ -723,10 +721,9 @@ fn a_submodules_pointer_moves_as_its_commit_lines() {
     sh(repo, &["commit", "-q", "-m", "added"]);
     sh(repo, &["update-index", "--cacheinfo", &format!("160000,{two_id},sub")]);
     sh(repo, &["commit", "-q", "-m", "moved"]);
-    let at = Runner::Local;
     let own = |rev: &str| {
-        let c = resolve(&at, repo, rev).unwrap();
-        patches(&at, repo, Diffed::Commit(&c), &changed_in(&at, repo, &c).unwrap(), 0, 50, 4 << 20).unwrap()
+        let c = resolve(repo, rev).unwrap();
+        patches(repo, Diffed::Commit(&c), &changed_in(repo, &c).unwrap(), 0, 50, 4 << 20).unwrap()
     };
     let added = own("HEAD~1");
     let (_, status, add, del, patch) = one(&added);
@@ -811,14 +808,13 @@ fn names_are_taken_as_they_are_and_a_window_is_cut() {
     write(repo, "c.txt", "0123456789\n");
     sh(repo, &["add", "-A"]);
     sh(repo, &["commit", "-q", "-m", "three"]);
-    let at = Runner::Local;
-    let to = resolve(&at, repo, "HEAD").unwrap();
-    let list = changed_in(&at, repo, &to).unwrap();
-    let paths = |most: usize, bytes: u64| patches(&at, repo, Diffed::Commit(&to), &list, 0, most, bytes).unwrap().into_iter().map(|f| f.path).collect::<Vec<_>>();
+    let to = resolve(repo, "HEAD").unwrap();
+    let list = changed_in(repo, &to).unwrap();
+    let paths = |most: usize, bytes: u64| patches(repo, Diffed::Commit(&to), &list, 0, most, bytes).unwrap().into_iter().map(|f| f.path).collect::<Vec<_>>();
     assert_eq!(paths(2, 1 << 20), ["a.txt", "b.txt"]);
     assert_eq!(paths(50, 22), ["a.txt", "b.txt"], "11 bytes a text");
     assert_eq!(paths(50, 0), ["a.txt"], "at least one");
-    assert_eq!(patches(&at, repo, Diffed::Commit(&to), &list, 2, 50, 1 << 20).unwrap()[0].path, "c.txt");
+    assert_eq!(patches(repo, Diffed::Commit(&to), &list, 2, 50, 1 << 20).unwrap()[0].path, "c.txt");
 }
 
 /// One file's patch with every line as context (the code view's "show" and "whole file",
@@ -835,11 +831,10 @@ fn wholed(base: &[(&str, &[u8])], change: impl FnOnce(&Path), path: &str) -> Fil
     change(repo);
     sh(repo, &["add", "-A"]);
     sh(repo, &["commit", "-q", "-m", "change"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let read = |of: Diffed<'_>, list: Vec<Raw>| whole(&at, repo, of, &list, list.iter().position(|e| e.path == path).unwrap()).unwrap();
-    let range = read(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap());
-    let own = read(Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap());
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    let read = |of: Diffed<'_>, list: Vec<Raw>| whole(repo, of, &list, list.iter().position(|e| e.path == path).unwrap()).unwrap();
+    let range = read(Diffed::Range { from: &from, to: &to }, changed(repo, &from, &to).unwrap());
+    let own = read(Diffed::Commit(&to), changed_in(repo, &to).unwrap());
     assert_eq!(range, own, "a commit's own change is the range from its parent");
     range
 }
@@ -901,13 +896,12 @@ fn a_path_that_is_not_utf8_is_listed_and_not_read() {
     let info = [format!("100644,{},", blob.trim()).as_bytes(), b"same\xff.txt"].concat();
     assert!(Command::new("git").current_dir(repo).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&info)).status().unwrap().success());
     sh(repo, &["commit", "-q", "-m", "change"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap())] {
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(repo, &to).unwrap())] {
         assert_eq!(list.iter().map(|e| (e.path.as_str(), e.exact)).collect::<Vec<_>>(), vec![("ok.txt", true), ("same\u{fffd}.txt", false)]);
-        let files = patches(&at, repo, of, &list, 0, 50, 4 << 20).unwrap();
+        let files = patches(repo, of, &list, 0, 50, 4 << 20).unwrap();
         assert_eq!(files.iter().map(|f| (f.path.as_str(), f.omitted, f.patch.is_some())).collect::<Vec<_>>(), vec![("ok.txt", false, true), ("same\u{fffd}.txt", true, false)]);
-        let whole = whole(&at, repo, of, &list, 1).unwrap();
+        let whole = whole(repo, of, &list, 1).unwrap();
         assert_eq!((whole.omitted, whole.patch), (true, None));
     }
 }
@@ -938,12 +932,11 @@ fn a_file_and_a_folder_of_one_name_give_only_what_is_asked() {
     write(repo, "b", "now a file\n");
     sh(repo, &["add", "-A"]);
     sh(repo, &["commit", "-q", "-m", "change"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap())] {
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(repo, &to).unwrap())] {
         let names: Vec<(&str, &str)> = list.iter().map(|e| (e.path.as_str(), e.status.as_str())).collect();
         assert_eq!(names, vec![("a", "D"), ("a.txt", "M"), ("a/big", "A"), ("a/small", "A"), ("b", "A"), ("b/x", "D")]);
-        let files = patches(&at, repo, of, &list, 0, 50, 4 << 20).unwrap();
+        let files = patches(repo, of, &list, 0, 50, 4 << 20).unwrap();
         let read: Vec<(&str, bool)> = files.iter().map(|f| (f.path.as_str(), f.omitted)).collect();
         assert_eq!(read, vec![("a", false), ("a.txt", false), ("a/big", true), ("a/small", false), ("b", false), ("b/x", false)]);
         // What git wrote: each file's own patch, the 700,000 bytes nowhere.
@@ -951,10 +944,10 @@ fn a_file_and_a_folder_of_one_name_give_only_what_is_asked() {
         assert!(wrote < 2_000, "{wrote} bytes of patch");
         assert!(files[0].patch.as_ref().unwrap().contains("-file a") && !files[0].patch.as_ref().unwrap().contains("small"));
         // A window that ends between a file and its folder, and one that begins inside it.
-        assert_eq!(patches(&at, repo, of, &list, 0, 1, 4 << 20).unwrap().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a"]);
-        assert_eq!(patches(&at, repo, of, &list, 3, 2, 4 << 20).unwrap().iter().map(|f| (f.path.as_str(), f.omitted)).collect::<Vec<_>>(), vec![("a/small", false), ("b", false)]);
+        assert_eq!(patches(repo, of, &list, 0, 1, 4 << 20).unwrap().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["a"]);
+        assert_eq!(patches(repo, of, &list, 3, 2, 4 << 20).unwrap().iter().map(|f| (f.path.as_str(), f.omitted)).collect::<Vec<_>>(), vec![("a/small", false), ("b", false)]);
         for k in [0, 4] {
-            let w = whole(&at, repo, of, &list, k).unwrap();
+            let w = whole(repo, of, &list, k).unwrap();
             assert!(!w.omitted && w.patch.as_ref().unwrap().matches("diff --git").count() == 1, "{w:?}");
         }
     }
@@ -963,11 +956,11 @@ fn a_file_and_a_folder_of_one_name_give_only_what_is_asked() {
     let info = [format!("100644,{},", String::from_utf8(blob.stdout).unwrap().trim()).as_bytes(), b"a/\xff"].concat();
     assert!(Command::new("git").current_dir(repo).args(["update-index", "--add", "--cacheinfo"]).arg(std::ffi::OsStr::from_bytes(&info)).status().unwrap().success());
     sh(repo, &["commit", "-q", "-m", "a name not UTF-8"]);
-    let (from, to) = (resolve(&at, repo, "HEAD~2").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let list = changed(&at, repo, &from, &to).unwrap();
-    let files = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).unwrap();
+    let (from, to) = (resolve(repo, "HEAD~2").unwrap(), resolve(repo, "HEAD").unwrap());
+    let list = changed(repo, &from, &to).unwrap();
+    let files = patches(repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).unwrap();
     assert_eq!(files.iter().map(|f| (f.path.as_str(), f.omitted)).collect::<Vec<_>>(), vec![("a", true), ("a.txt", false), ("a/big", true), ("a/small", false), ("a/\u{fffd}", true), ("b", false), ("b/x", false)]);
-    assert!(whole(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0).unwrap().omitted);
+    assert!(whole(repo, Diffed::Range { from: &from, to: &to }, &list, 0).unwrap().omitted);
 }
 
 /// The review's case: a file replaced by a folder of 4,000 files of long names
@@ -991,15 +984,14 @@ fn a_file_replaced_by_a_folder_of_thousands_of_long_names_is_read() {
     }
     sh(repo, &["add", "-A"]);
     sh(repo, &["commit", "-q", "-m", "change"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let list = changed(&at, repo, &from, &to).unwrap();
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    let list = changed(repo, &from, &to).unwrap();
     assert_eq!((list.len(), list[0].path.as_str(), list[0].status.as_str()), (4_001, "dir", "D"));
     let of = Diffed::Range { from: &from, to: &to };
-    let w = whole(&at, repo, of, &list, 0).unwrap();
+    let w = whole(repo, of, &list, 0).unwrap();
     let patch = w.patch.unwrap();
     assert!(patch.contains("-file dir") && patch.matches("diff --git").count() == 1, "{patch}");
-    let files = patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 2, 4 << 20).unwrap();
+    let files = patches(repo, Diffed::Range { from: &from, to: &to }, &list, 0, 2, 4 << 20).unwrap();
     assert_eq!(files.iter().map(|f| (f.path.as_str(), f.patch.as_ref().map(|p| p.matches("diff --git").count()))).collect::<Vec<_>>(), vec![("dir", Some(1)), (list[1].path.as_str(), Some(1))]);
     assert!(files[1].patch.as_ref().unwrap().contains(&format!("+{}\n", list[1].path.rsplit(&b).next().unwrap())));
 }
@@ -1027,17 +1019,16 @@ fn a_type_change_is_both_of_its_sections() {
     std::fs::remove_file(repo.join("s")).unwrap();
     sh(repo, &["update-index", "--cacheinfo", &format!("160000,{},s", "1".repeat(40))]);
     sh(repo, &["commit", "-q", "-m", "kinds"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(&at, repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(&at, repo, &to).unwrap())] {
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    for (of, list) in [(Diffed::Range { from: &from, to: &to }, changed(repo, &from, &to).unwrap()), (Diffed::Commit(&to), changed_in(repo, &to).unwrap())] {
         assert_eq!(list.iter().map(|e| (e.path.as_str(), e.status.as_str())).collect::<Vec<_>>(), vec![("f", "T"), ("l", "T"), ("s", "T"), ("z", "M")]);
-        let files = patches(&at, repo, of, &list, 0, 50, 4 << 20).unwrap();
+        let files = patches(repo, of, &list, 0, 50, 4 << 20).unwrap();
         let got: Vec<(&str, u32, u32, usize)> = files.iter().map(|f| (f.path.as_str(), f.add, f.del, f.patch.as_deref().unwrap().matches("diff --git ").count())).collect();
         assert_eq!(got, vec![("f", 1, 2, 2), ("l", 1, 1, 2), ("s", 1, 1, 2), ("z", 1, 1, 1)]);
         assert!(files[0].patch.as_deref().unwrap().contains("deleted file mode 100644\n") && files[0].patch.as_deref().unwrap().contains("new file mode 120000\n"));
         assert!(files[2].patch.as_deref().unwrap().contains(&format!("+Subproject commit {}", "1".repeat(40))));
         for (k, file) in files.iter().enumerate().take(3) {
-            let w = whole(&at, repo, of, &list, k).unwrap();
+            let w = whole(repo, of, &list, k).unwrap();
             assert_eq!((w.omitted, w.add, w.del, w.patch.as_deref().unwrap().matches("diff --git ").count()), (false, file.add, file.del, 2), "{w:?}");
         }
     }
@@ -1057,10 +1048,46 @@ fn a_blank_context_line_keeps_its_mark_whatever_git_is_set_to() {
     write(repo, "f", "one\n\nthree now\n");
     sh(repo, &["add", "-A"]);
     sh(repo, &["commit", "-q", "-m", "change"]);
-    let at = Runner::Local;
-    let (from, to) = (resolve(&at, repo, "HEAD~1").unwrap(), resolve(&at, repo, "HEAD").unwrap());
-    let list = changed(&at, repo, &from, &to).unwrap();
-    for f in [patches(&at, repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).unwrap().remove(0), whole(&at, repo, Diffed::Commit(&to), &list, 0).unwrap()] {
+    let (from, to) = (resolve(repo, "HEAD~1").unwrap(), resolve(repo, "HEAD").unwrap());
+    let list = changed(repo, &from, &to).unwrap();
+    for f in [patches(repo, Diffed::Range { from: &from, to: &to }, &list, 0, 50, 4 << 20).unwrap().remove(0), whole(repo, Diffed::Commit(&to), &list, 0).unwrap()] {
         assert!(f.patch.as_deref().unwrap().contains("\n one\n \n-three\n+three now\n"), "{:?}", f.patch);
     }
+}
+
+/// A patch of committed code is the commits' own: an attributes file in the work tree or the
+/// index, which nobody committed, changes nothing of it; one the commit holds does. (What a
+/// patch still takes from outside the commits is said at `git_patch`.)
+#[test]
+fn a_patch_follows_the_attributes_of_its_commit_and_not_the_work_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, "f", "a\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "one"]);
+    write(repo, "f", "b\n");
+    sh(repo, &["commit", "-q", "-am", "two"]);
+    let (from, to) = (rev(repo, "HEAD~1"), rev(repo, "HEAD"));
+    let read = |from: &str, to: &str| -> Vec<(u32, u32, String)> {
+        let (range, one) = (Diffed::Range { from, to }, Diffed::Commit(to));
+        let (listed, own) = (changed(repo, from, to).unwrap(), changed_in(repo, to).unwrap());
+        let (k, j) = (listed.iter().position(|e| e.path == "f").unwrap(), own.iter().position(|e| e.path == "f").unwrap());
+        [patches(repo, range, &listed, k, 1, 4 << 20).unwrap().remove(0), whole(repo, range, &listed, k).unwrap(), patches(repo, one, &own, j, 1, 4 << 20).unwrap().remove(0), whole(repo, one, &own, j).unwrap()]
+            .into_iter()
+            .map(|f| (f.add, f.del, f.patch.unwrap()))
+            .collect()
+    };
+    let text = read(&from, &to);
+    assert!(text.iter().all(|(add, del, p)| (*add, *del) == (1, 1) && p.contains("-a\n+b\n")), "{text:?}");
+    write(repo, ".gitattributes", "f -diff\n");
+    assert_eq!(read(&from, &to), text, "an untracked attributes file");
+    sh(repo, &["add", ".gitattributes"]);
+    std::fs::remove_file(repo.join(".gitattributes")).unwrap();
+    assert_eq!(read(&from, &to), text, "an attributes file in the index alone");
+    sh(repo, &["checkout", "-q", "--", ".gitattributes"]);
+    write(repo, "f", "c\n");
+    sh(repo, &["commit", "-q", "-am", "three"]);
+    let marked = read(&to, &rev(repo, "HEAD"));
+    assert!(marked.iter().all(|(add, del, p)| (*add, *del) == (0, 0) && p.contains("Binary files a/f and b/f differ")), "{marked:?}");
 }

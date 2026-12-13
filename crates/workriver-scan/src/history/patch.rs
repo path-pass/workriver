@@ -53,10 +53,10 @@ pub enum Diffed<'a> {
 /// patch is then at most about its texts' bytes and a byte a line. Two git calls: the sizes,
 /// then one patch of the window's files (a second when the window holds a file and files under
 /// its name: [`patch_of`]).
-pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], from: usize, most_files: usize, most_bytes: u64) -> Result<Vec<FilePatch>> {
+pub fn patches(repo: &Path, of: Diffed<'_>, listed: &[Raw], from: usize, most_files: usize, most_bytes: u64) -> Result<Vec<FilePatch>> {
     let entries = &listed[from..listed.len().min(from + most_files)];
     let specs: Vec<String> = entries.iter().flat_map(texted_ids).collect();
-    let sizes: std::collections::HashMap<String, Option<u64>> = specs.iter().cloned().zip(blob_sizes(at, repo, &specs)?).collect();
+    let sizes: std::collections::HashMap<String, Option<u64>> = specs.iter().cloned().zip(blob_sizes(repo, &specs)?).collect();
     let mut taken = Vec::new();
     let mut bytes = 0u64;
     for f in entries {
@@ -71,7 +71,7 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], from: u
         taken.push((f, unread));
     }
     let asked: Vec<&Raw> = taken.iter().filter(|(_, unread)| !unread).map(|(f, _)| *f).collect();
-    let mut read = patch_of(at, repo, of, &asked, listed, None)?.into_iter();
+    let mut read = patch_of(repo, of, &asked, listed, None)?.into_iter();
     Ok(taken.into_iter().map(|(f, unread)| with_patch(f, (!unread).then(|| read.next().expect("one patch for each file asked")))).collect())
 }
 
@@ -81,18 +81,18 @@ pub fn patches(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], from: u
 /// sides' sizes are asked first, a side over the size limit of a text, or a path git cannot be
 /// asked by alone, makes it `omitted` and costs nothing more; the context asked is the larger side's size in bytes and one, never
 /// fewer than its lines. Two git calls.
-pub fn whole(at: &Runner, repo: &Path, of: Diffed<'_>, listed: &[Raw], k: usize) -> Result<FilePatch> {
+pub fn whole(repo: &Path, of: Diffed<'_>, listed: &[Raw], k: usize) -> Result<FilePatch> {
     let f = &listed[k];
     if !askable(listed, f) {
         return Ok(with_patch(f, None));
     }
     let specs = texted_ids(f);
-    let sides = blob_sizes(at, repo, &specs)?.into_iter().zip(&specs).map(|(n, id)| n.ok_or_else(|| Error::Git(format!("object {id} is not in the repository")))).collect::<Result<Vec<u64>>>()?;
+    let sides = blob_sizes(repo, &specs)?.into_iter().zip(&specs).map(|(n, id)| n.ok_or_else(|| Error::Git(format!("object {id} is not in the repository")))).collect::<Result<Vec<u64>>>()?;
     if sides.iter().any(|n| *n > MAX_TEXT as u64) {
         return Ok(with_patch(f, None));
     }
     let context = sides.iter().max().copied().unwrap_or(0) + 1;
-    let read = patch_of(at, repo, of, &[f], listed, Some(context))?;
+    let read = patch_of(repo, of, &[f], listed, Some(context))?;
     Ok(with_patch(f, read.into_iter().next()))
 }
 
@@ -146,12 +146,12 @@ fn askable(listed: &[Raw], f: &Raw) -> bool {
 /// in its call: one git call, two when a page holds a file and files under its name (no path is
 /// a file on both sides with files under it, so never more). Each call gives exactly the
 /// sections its files have, or the read fails.
-fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, asked: &[&Raw], listed: &[Raw], context: Option<u64>) -> Result<Vec<Vec<u8>>> {
+fn patch_of(repo: &Path, of: Diffed<'_>, asked: &[&Raw], listed: &[Raw], context: Option<u64>) -> Result<Vec<Vec<u8>>> {
     let mut got: std::collections::HashMap<&str, Vec<u8>> = std::collections::HashMap::new();
     let mut left: Vec<&Raw> = asked.to_vec();
     while !left.is_empty() {
         let (now, later): (Vec<&Raw>, Vec<&Raw>) = left.iter().partition(|f| !left.iter().any(|a| inside(&f.path, &a.path)));
-        let read = split(&git_patch(at, repo, of, &now, listed, context)?);
+        let read = split(&git_patch(repo, of, &now, listed, context)?);
         let wanted: usize = now.iter().map(|f| sections(f)).sum();
         if read.len() != wanted {
             return Err(Error::Git(format!("git's patch has {} sections where {wanted} were asked", read.len())));
@@ -166,14 +166,23 @@ fn patch_of(at: &Runner, repo: &Path, of: Diffed<'_>, asked: &[&Raw], listed: &[
 }
 
 /// The most bytes of paths one git call of [`git_patch`] is given: workriver's own bound, under
-/// every system's bound for a process's arguments (macOS's 1 MiB in all; over ssh, the whole
-/// command is one argument, which Linux bounds at 128 KiB), so a read too wide for it fails the
-/// same everywhere.
+/// every system's bound for a process's arguments (macOS's 1 MiB in all, Linux's 128 KiB for one
+/// argument), so a read too wide for it fails the same everywhere.
 const MAX_SPEC_BYTES: usize = 64 << 10;
 
 /// One git call of [`patch_of`]: `files`, none under another. Its paths over
 /// [`MAX_SPEC_BYTES`] fail the read before git runs.
-fn git_patch(at: &Runner, repo: &Path, of: Diffed<'_>, files: &[&Raw], listed: &[Raw], context: Option<u64>) -> Result<Vec<u8>> {
+///
+/// **A file's attributes are its commit's** (`--attr-source=<to>`, the commit itself for one
+/// commit's own change): a `.gitattributes` in the work tree or the index, which no commit
+/// holds, changes nothing of the patch. `--attr-source` is git 2.41's (the fixed words already
+/// ask 2.45's `--no-lazy-fetch`); an older git refuses the option and the read fails. Not
+/// covered by it (gitattributes(5) of git 2.49, and run): the repository's own
+/// `info/attributes` and the attributes files of the config (`core.attributesFile`, the
+/// system's), which git reads whatever the source. They can turn a text's patch into
+/// `Binary files … differ` or change its hunks' headers; they start no program here (no
+/// external diff, no textconv).
+fn git_patch(repo: &Path, of: Diffed<'_>, files: &[&Raw], listed: &[Raw], context: Option<u64>) -> Result<Vec<u8>> {
     let mut specs: Vec<String> = files.iter().map(|f| format!(":(literal){}", f.path)).collect();
     let mut out = std::collections::BTreeSet::new();
     for f in files {
@@ -188,7 +197,11 @@ fn git_patch(at: &Runner, repo: &Path, of: Diffed<'_>, files: &[&Raw], listed: &
         return Err(Error::Git(format!("git would be given {bytes} bytes of paths, over {MAX_SPEC_BYTES}")));
     }
     let unified = context.map(|n| format!("-U{n}"));
-    let mut args = vec!["-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
+    let attributes = format!("--attr-source={}", match of {
+        Diffed::Range { to, .. } => to,
+        Diffed::Commit(hash) => hash,
+    });
+    let mut args = vec![attributes.as_str(), "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-p", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
     args.extend(unified.as_deref());
     match of {
         Diffed::Range { from, to } => args.extend(["--end-of-options", from, to]),
@@ -196,7 +209,7 @@ fn git_patch(at: &Runner, repo: &Path, of: Diffed<'_>, files: &[&Raw], listed: &
     }
     args.push("--");
     args.extend(specs.iter().map(String::as_str));
-    run(at, repo, &args, &[])
+    run(repo, &args, &[])
 }
 
 /// A patch of several files cut into each file's: each begins with a line `diff --git `. No

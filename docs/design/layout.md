@@ -133,16 +133,18 @@ workriver/
 │   │       │   └── tests.rs          # Append-only, replay rebuilds the same state, and the stored
 │   │       │                         # half of the replay guard.
 │   │       └── tests.rs              # The port's contract on this backend.
-│   └── workriver-scan/               # S: what the code view reads from git, here or over ssh; no core dependency.
+│   └── workriver-scan/               # S: what the code view reads from git on this machine; no core dependency.
 │       └── src/
 │           ├── lib.rs                # Public exports, Error, Result.
-│           ├── runner.rs             # Local/SSH Runner; every git bound to its place with the fixed
-│           │                         # words (no fsmonitor, no lazy fetch, no signature check, no prompt).
+│           ├── runner.rs             # Every git bound to its place with the fixed words (no fsmonitor,
+│           │                         # no lazy fetch, no signature check, no prompt).
 │           ├── history/
 │           │   ├── mod.rs            # A stored name resolved to a commit id; Named.
 │           │   ├── commits.rs        # Where a branch meets its base, what changed (Raw), a range's commits.
-│           │   └── patch.rs          # git's own patch of a window of files, and of one whole file.
-│           └── tests.rs              # Git fixture tests; the proof that the place's config starts no program.
+│           │   └── patch.rs          # git's own patch of a window of files, and of one whole file,
+│           │                         # with its commit's attributes.
+│           └── tests.rs              # Git fixture tests; the proof that the place's config starts no
+│                                     # program (the test's own git first on a child's PATH).
 ```
 
 `Body` and `State` are the domain vocabulary and the aggregate. `records::State::prepare`
