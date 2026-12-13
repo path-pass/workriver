@@ -224,6 +224,16 @@ pub enum Reaction {
     SpawnLaunch,
 }
 
+/// One run of a reaction over its targets: each target's outcome, its fault or refusal leaving
+/// that one for the next run (code.md 2 rule 7). The pass, which runs every reaction, reports
+/// the failures under the reaction's name.
+pub type Each<K> = Vec<(K, Result<(), Error>)>;
+
+/// The reactions of permissions.md 7.3 in the order the consumer's pass takes them in.
+pub fn reactions() -> impl Iterator<Item = Reaction> {
+    INVENTORY.iter().filter_map(|r| r.reaction)
+}
+
 impl Reaction {
     /// The reaction as permissions.md names it.
     pub fn name(self) -> &'static str {
@@ -430,7 +440,7 @@ pub fn authorize(p: &Principal<'_>, action: Action, target: &Target) -> Result<&
     Ok(row)
 }
 
-/// The whole inventory, in the order of permissions.md.
+/// The whole inventory, with reactions in pass order.
 pub fn rows() -> &'static [Row] {
     INVENTORY
 }
@@ -603,9 +613,11 @@ static INVENTORY: &[Row] = &[
     reaction("X11", R::CompleteLaunch),
     reaction("X12", R::StartStopManagers),
     reaction("X13", R::DetectHarnesses),
+    // X17 must precede X14: a gate made to wait in this pass holds back the idle
+    // reminder for a worker whose task depends on that gate.
+    reaction("X17", R::MakeGateWait),
     reaction("X14", R::SendReminder),
     reaction("X16", R::MarkRequestsGone),
-    reaction("X17", R::MakeGateWait),
     reaction("X18", R::RecordSidecarNotice),
     reaction("X19", R::OpenSettleApproval),
     reaction("X22", R::RecordCheck),

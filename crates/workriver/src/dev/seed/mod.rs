@@ -171,6 +171,15 @@ fn m<T, E: std::fmt::Display>(what: &str, r: Result<T, E>) -> anyhow::Result<T> 
     r.map_err(|e| anyhow!("{what}: {e}"))
 }
 
+/// A reaction run over all its targets, as the daemon's pass runs it (the seed writes with
+/// no daemon): every target done, or the first failure.
+fn ran<K: std::fmt::Display>(what: &str, r: Result<access::Each<K>, access::Error>) -> anyhow::Result<()> {
+    for (k, r) in m(what, r)? {
+        m(&format!("{what}: {k}"), r)?;
+    }
+    Ok(())
+}
+
 /// `total` split into `n` parts that differ by at most one, the larger first.
 fn split(total: usize, n: usize) -> Vec<usize> {
     if n == 0 {
@@ -655,10 +664,12 @@ impl Gen {
         let x = plan.machine;
         let xme = self.machines[x].me.clone();
         m("delegate", self.machines[0].work().delegate(&mc_c, &intent, &xme, None, Some(&words::sentence(&mut self.r, 14))))?;
-        // The team, on its machine: X1 claims the teamlead, its launch completes.
+        // The team, on its machine: X1 claims the teamlead (the row made with the intent), its
+        // launch completes.
         let session = format!("session-{}", self.r.u32(..));
         let mx = &self.machines[x];
-        let lead = m("team start", mx.work().start_team(&intent))?.ok_or_else(|| anyhow!("no teamlead claimed"))?;
+        ran("team start", mx.work().start_teams(&mx.me))?;
+        let lead = m("teamlead", mx.b.read(|v| agents::role(mx.b, v, &project, Some(&intent))))?.ok_or_else(|| anyhow!("no teamlead row"))?.id;
         m("launched", mx.b.write(|u| work::launched(mx.b, u, &mx.me, &intent, Ok(()))))?;
         let mut la = mx.agent(&lead)?;
         la.state = AgentState::Idle;
@@ -789,7 +800,8 @@ impl Gen {
             let mx = &self.machines[x];
             let new = NewTask { kind: Kind::Gate, title: "Try the build on a real device".into(), text: "Run `/usr/local/bin/app --check` and say what it prints.".into(), line: None, blind: false, after: Vec::new(), reviews: None, cause: None };
             let gate = m("gate add", mx.work().add_task(&tl.c, intent, &new))?;
-            m("gate waits", mx.work().make_gate_wait(&gate))?;
+            ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
+            let _ = gate;
         }
         Ok(())
     }

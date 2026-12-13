@@ -262,11 +262,14 @@ alone: it reads the teamlead's row and its `Closes` and does **not** call
 | `finished` | `team.finished`, intent delegated | `team.state` | the reactions unit |
 | `under_way` | `team.working` | `team.state` | the reactions unit |
 
-"The reactions unit" is the one that makes the consumer's pass run `work`'s reactions X1,
-X2, X17 and X3: today a team row is written only by `work::start_team`, which only the seed
-and tests call (`B/work/mod.rs:673`, `B/dev/seed/mod.rs:661`), and so is a waiting gate.
-**A product build today draws four words**: `draft`, `abandoned`, `waiting_to_start` and
-`needs_you` (by a message alone); the other seven and the act `done` wait on that unit.
+"The reactions unit" is the daemon's consumer's pass, which runs the reactions X1, X2,
+X3 and X17 (permissions.md 7.3; code.md 2): X1 writes the team row and claims its
+teamlead, X17 makes a gate wait, X2 stops an abandoned intent's team and closes its agents,
+X3 closes a finished team's teamlead. These reactions supply the team, gate and agent
+states used in the table and let a finished team meet W17's close requirement. The page
+already offers `done` for a finished team. Its left column shows only `draft`, `delegated`,
+`done` and `abandoned`. W1 still has to draw the detailed states of a delegated intent
+listed above, except for `cut_off`, which comes with L4.
 
 The match is exhaustive over the team's state; a delegated intent whose team is `stopped`
 cannot be written (X2 stops only an abandoned intent's team, `B/work/mod.rs:744`), and is

@@ -197,9 +197,9 @@ impl Node {
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
         let runtime: &'static dyn Runtime = &**rt;
         let looks: &'static agents::looks::Looks = leak(agents::looks::Looks::default());
-        let agents = Agents { b, here, data, runtime, chat, delivery: deliveries, looks };
         let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { b, chat, data });
         let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others, posts: leak(work::ChatPosts { b, chat }) });
+        let agents = Agents { b, here, data, runtime, chat, delivery: deliveries, looks, work };
         let merges: &'static Merges<'static, Sqlite> = leak(Merges { b, here, posts: leak(crate::merges::ChatPosts { b, chat }) });
         let wake = handle.clone();
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));

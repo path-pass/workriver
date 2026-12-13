@@ -228,8 +228,8 @@ fn needs_you_reads_its_rows_together_however_many() {
         w.work().assign(&t.tl, &doing, &x.id).unwrap();
         w.work().start_task(&xc, &doing).unwrap();
         let line = w.line(&t, None);
-        let gate = w.task(&t, Kind::Gate, Some(&line));
-        assert!(w.work().make_gate_wait(&gate).unwrap());
+        let _gate = w.task(&t, Kind::Gate, Some(&line));
+        w.pass();
         let id = w.n.ask_offer(&x.id, x.generation, 1, Offer::Options(vec![Choice { id: "accept".into(), label: None }]));
         answer(&w, &w.user, &id, Answer::Option("accept".into())).unwrap();
         let unread = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap().messages.items;
@@ -369,10 +369,11 @@ fn answer_gate(w: &World, c: &Calling, gate: &TaskId, v: Verdict) -> Result<inpu
     inputs::answer_gate(w.n.b, &w.work(), c, gate, v)
 }
 
-/// A gate of `t` made to wait, with nothing before it.
+/// A gate of `t` made to wait by a pass (X17), with nothing before it.
 fn waiting_gate(w: &World, t: &Team) -> TaskId {
     let gate = w.task(t, Kind::Gate, None);
-    assert!(w.work().make_gate_wait(&gate).unwrap());
+    w.pass();
+    assert_eq!(task_now(w, &gate).state, TaskState::Waiting);
     gate
 }
 
@@ -448,7 +449,8 @@ fn w26_each_refusal_is_a_row_not_accepted_with_its_reason_and_nothing_else_chang
     // Not waiting: one still `todo` behind a task not delivered, and one dropped.
     let before = w.task(&c.t, Kind::Implement, None);
     let todo = w.work().add_task(&c.t.tl, &c.t.intent, &NewTask { after: vec![before], ..new_task(Kind::Gate, "later") }).unwrap();
-    assert!(!w.work().make_gate_wait(&todo).unwrap());
+    w.pass();
+    assert_eq!(task_now(w, &todo).state, TaskState::Todo);
     refused(&todo, GateRefusal::NotWaiting);
     let dropped = waiting_gate(w, &c.t);
     w.work().drop_task(&c.t.tl, &dropped).unwrap();
@@ -471,7 +473,7 @@ fn w26_a_waiting_gate_of_an_abandoned_intent_is_intent_abandoned_before_and_afte
     w.work().abandon(&w.mc, &c.t.intent, None).unwrap();
     let row = answer_gate(w, &w.user, &gate, Verdict::Pass).unwrap();
     assert_eq!(row.receipt, Err(GateRefusal::IntentAbandoned), "the team still working");
-    let _ = w.work().stop_team(&c.t.intent).unwrap();
+    w.pass();
     let team: String = w.n.raw().query_row("SELECT state FROM team WHERE intent_id = ?1", [c.t.intent.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(team, "stopped");
     let row = answer_gate(w, &w.user, &gate, Verdict::Fail("too late".into())).unwrap();

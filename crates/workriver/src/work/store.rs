@@ -329,8 +329,9 @@ pub trait Port: Backend {
     fn intents_in(&self, own: Own, view: &Self::View<'_>, ids: &[IntentId]) -> Result<Vec<Intent>, Fault>;
     /// The present attempt of a project's intent number `no`: the one no intent supersedes.
     fn intent_by_no(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, no: i64) -> Result<Option<Intent>, Fault>;
-    /// The intents delegated to `machine` and not ended, in the order they were made.
-    fn delegated_to(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault>;
+    /// The ids of the intents delegated to `machine` and not ended, in the order they were
+    /// made: the ids alone, so a row that cannot be read fails only its own target (X1).
+    fn delegated_to(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<IntentId>, Fault>;
 
     /// Writes a team. Its machine is its intent's and is not written.
     fn insert_team(&self, own: Own, unit: &mut Self::Unit<'_>, team: &Team) -> Result<(), Fault>;
@@ -338,9 +339,9 @@ pub trait Port: Backend {
     /// The team of `intent`, if one is here and `intent` is delegated to `machine`.
     /// Needs: read in a unit, it cannot change before that unit commits (the fence).
     fn team(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, machine: &MachineId) -> Result<Option<Team>, Fault>;
-    /// The teams of the intents delegated to `machine` that are in one of `states`, in the
-    /// order they were made.
-    fn teams_in(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, states: &[TeamState]) -> Result<Vec<Team>, Fault>;
+    /// The intents whose team is of `machine` and live (`starting`, `working` or `failed`), in
+    /// the order the teams were made: the ids alone (X2).
+    fn live_teams_of(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<IntentId>, Fault>;
 
     fn insert_line(&self, own: Own, unit: &mut Self::Unit<'_>, line: &Line) -> Result<(), Fault>;
     /// Writes the fields of a line that change: its title, branch, base, worktree, state and
@@ -383,8 +384,8 @@ pub trait Port: Backend {
     /// Needs: read in a unit, no other unit adds or reopens one before it commits (`team
     /// finish`).
     fn unsettled_task(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Option<Task>, Fault>;
-    /// The `todo` gates of an intent, by number.
-    fn todo_gates(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault>;
+    /// The `todo` gates of the intents delegated to `machine`: the ids alone (X17).
+    fn todo_gates_on(&self, own: Own, view: &Self::View<'_>, machine: &MachineId) -> Result<Vec<TaskId>, Fault>;
     /// The delivered reviews of each (line, commit) pair: the reviews of those commits alone.
     fn reviews_of(&self, own: Own, view: &Self::View<'_>, commits: &[(LineId, String)]) -> Result<Vec<Task>, Fault>;
     /// The implementation tasks of each of `lines`, by line, then number, then id.
@@ -521,8 +522,8 @@ mod tests {
         b.read(|v| {
             assert_eq!(b.team(O, v, &intent.id, &b_)?, Some(working.clone()));
             assert_eq!(b.team(O, v, &intent.id, &a)?, None);
-            assert_eq!(b.teams_in(O, v, &b_, &[TeamState::Working])?, vec![working.clone()]);
-            assert!(b.teams_in(O, v, &a, &[TeamState::Working])?.is_empty());
+            assert_eq!(b.live_teams_of(O, v, &b_)?, vec![intent.id.clone()]);
+            assert!(b.live_teams_of(O, v, &a)?.is_empty());
             Ok::<_, Fault>(())
         })
         .unwrap();

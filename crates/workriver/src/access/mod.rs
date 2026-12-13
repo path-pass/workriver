@@ -25,7 +25,7 @@ use std::marker::PhantomData;
 
 use workriver_unit::{Backend, Fault, FaultKind};
 
-pub use inventory::{Action, AgentRef, Reaction, Row, Scope, Section, TaskRef, Target, authorize, rows};
+pub use inventory::{Action, AgentRef, Each, Reaction, Row, Scope, Section, TaskRef, Target, authorize, reactions, rows};
 /// An agent's role, as its row says: chat's, one type for both.
 pub use workriver_chat::Role;
 pub use store::{AccessChanged, Bound, Standing, Token};

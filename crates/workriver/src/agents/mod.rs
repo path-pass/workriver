@@ -6,8 +6,9 @@
 //! start by its teamlead, a stop of a turn, a close, a resume); its reactions X10 (recover a
 //! manager or teamlead), X11 (complete or fail a launch), X12 (managers), X13 (harnesses), X14
 //! (idle reminders), X18 (a sidecar's frames) and X25
-//! (spawn a claimed launch), with `agents`' part of X2 (close a stopped team's agents); its
-//! read R12, and R3's harness rows.
+//! (spawn a claimed launch), with `agents`' part of X2 (close a stopped team's agents) and X3
+//! (close a finished team's teamlead); its read R12, and R3's harness rows. Its consumer's pass
+//! runs `work`'s reactions too (X1, X2's first target, X17).
 //!
 //! Everything sent to an agent is a delivery (delivery.md): the delivery module is the only
 //! writer of a delivery's state. `agents` answers what delivery asks of a thing that is not a
@@ -20,7 +21,7 @@
 //! - **One queue, one consumer** (runtime.md 12.1 item 4, [`Consumer`]): every sidecar's
 //!   `hello` and frames, a connection's end, a child's exit, "rows changed", a deadline and a
 //!   sweep's completion go into the daemon's one queue; the one consumer handles each. "Rows
-//!   changed" names no agent: it starts a pass, which runs `agents`' reactions, the arrival of
+//!   changed" names no agent: it starts a pass, which runs `work`'s and `agents`' reactions, the arrival of
 //!   what this machine keeps, and for each agent the spawn of a claim (12.1 item 5) and what a
 //!   dead generation leaves (delivery.md R8). [`Daemon`] is the thread and queue around it;
 //!   the tests are the queue and call [`Consumer::handle`] one event at a time.
@@ -66,7 +67,7 @@ use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self as access_chat, Channel, Place, PlaceFacts, Recipient, Scope};
 use crate::delivery::{self, Deliveries, DeliveryStore, New, Order, Origin, Sender, Things};
-use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, End, Error, Principal, Role, Target, Who, authorize};
+use crate::access::{self, AccessStore, Action, AgentRef, AgentRow, BlindTask, Caller, Each, End, Error, Principal, Role, Target, Who, authorize};
 use crate::ids::{AgentId, ApprovalId, Fresh, IntentId, MachineId, MessageId, ProjectId, TaskId, ThingId};
 use crate::inputs::{self, InputsStore};
 use crate::projects::{self, Here, Model, Project, ProjectState, ProjectsStore};
@@ -262,6 +263,8 @@ pub struct Agents<'a, B: ChatStore> {
     pub delivery: &'a Deliveries<'a, B>,
     /// What the machine last showed of each start with no binding, for the page.
     pub looks: &'a looks::Looks,
+    /// `work` on this machine: the consumer's pass runs its reactions (X1, X2, X17).
+    pub work: &'a work::Work<'a, B>,
 }
 
 impl<B: ChatStore> Clone for Agents<'_, B> {
@@ -333,18 +336,6 @@ fn listing(rows: &[Agent], seen: Seen) -> Listing {
         out.entries.push(entry(id, &d.agent, Found::Record, ListedAs::HarnessLeft, command));
     }
     out
-}
-
-/// One pass's outcome for each of its targets: what it came to, or the fault or refusal that
-/// leaves that one for the next run (code.md 2 rule 7).
-pub type Each<K, T> = Vec<(K, Result<T, Error>)>;
-
-/// Logs what failed for one target of a pass and hands it back with the others.
-fn each<K: std::fmt::Display, T>(pass: &str, key: K, r: Result<T, Error>) -> (K, Result<T, Error>) {
-    if let Err(e) = &r {
-        tracing::warn!(pass, target = %key, error = %e, "left for the next run");
-    }
-    (key, r)
 }
 
 /// An agent as a target names it.
@@ -907,20 +898,11 @@ pub enum CloseAccepted {
     Over,
 }
 
-/// One reminder sent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sent {
-    /// The task for a task's reminder, the agent for the others.
-    pub subject: String,
-    pub agent: AgentId,
-    pub kind: ReminderKind,
-}
-
-/// What a run of X14 did, and when it is to run again: the deadline of the earliest reminder
-/// not due yet (a timer that something owns, not a poll).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Reminding {
-    pub sent: Vec<Sent>,
+/// What a run of X14 came to for each idle agent, and when it is to run again: the deadline of
+/// the earliest reminder not due yet (a timer that something owns, not a poll).
+#[derive(Debug, Default)]
+pub(crate) struct Reminding {
+    pub each: Each<AgentId>,
     pub next: Option<SystemTime>,
 }
 
@@ -1078,22 +1060,53 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     // --- closes and managers ---
 
-    /// `agents`' part of X2's second target: each agent `work` named of a `stopped` team gets
-    /// workriver's own close. Run again, it closes none twice.
-    pub fn close_for_stopped(&self, ids: &[AgentId]) -> Result<Each<AgentId, bool>, Error> {
+    /// X2's second target: each agent among `ids` (this machine's rows the pass read) of a
+    /// `stopped` team gets workriver's own close. Run again, it closes none twice.
+    #[deny(dead_code)]
+    pub(crate) fn close_for_stopped(&self, ids: &[AgentId]) -> Result<Each<AgentId>, Error> {
         let one = |id: &AgentId| {
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
                 if a.state == AgentState::Closed || a.machine.as_ref() != Some(self.me()) || closes(self.b, view, &a)?.closed() || !self.team_stopped(view, &a)? {
-                    return Ok(false);
+                    return Ok(());
                 }
                 let g = a.generation;
                 self.write_local(unit, &a, g, Order::Close, Sender::System)?;
-                Ok::<_, Error>(true)
+                Ok::<_, Error>(())
             })
         };
-        Ok(ids.iter().map(|id| each("close a stopped team's agent", id.clone(), one(id))).collect())
+        Ok(ids.iter().map(|id| (id.clone(), one(id))).collect())
+    }
+
+    /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by
+    /// workriver once it is idle, none of its requests is pending and no delivery to it is
+    /// waiting or in progress (permissions.md 7.3; README 5.2), all read in its own unit. What
+    /// waits for it keeps it open: X3 runs again when that is settled. The manager is told
+    /// when the close is accounted, not here ([`Agents::team_closed`]). Run again, it closes
+    /// none twice.
+    #[deny(dead_code)]
+    pub(crate) fn close_finished_teamleads(&self, ids: &[AgentId]) -> Result<Each<AgentId>, Error> {
+        let one = |id: &AgentId| {
+            self.b.write(|unit| {
+                let view = B::view(unit);
+                let a = self.row(view, id)?;
+                let Some(intent) = a.intent().filter(|_| a.role() == Role::Teamlead) else { return Ok(()) };
+                if a.state != AgentState::Idle || a.machine.as_ref() != Some(self.me()) || closes(self.b, view, &a)?.closed() {
+                    return Ok(());
+                }
+                if !work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
+                    return Ok(());
+                }
+                if inputs::pending_of(self.b, view, id)? || !delivery::waiting(self.b, view, id)?.is_empty() {
+                    return Ok(());
+                }
+                let g = a.generation;
+                self.write_local(unit, &a, g, Order::Close, Sender::System)?;
+                Ok::<_, Error>(())
+            })
+        };
+        Ok(ids.iter().map(|id| (id.clone(), one(id))).collect())
     }
 
     // --- X10, X12 ---
@@ -1105,26 +1118,27 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// `intent start-again`); a manager only while its project is open and its last launch did
     /// not fail (that one waits for `project start-again`: X12). A worker is not recovered: its
     /// teamlead decides. For each, whether it was recovered.
-    pub fn recover(&self) -> Result<Each<AgentId, bool>, Error> {
+    #[deny(dead_code)]
+    pub(crate) fn recover(&self) -> Result<Each<AgentId>, Error> {
         let dead = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Stopped])?))?;
         let one = |id: &AgentId| {
             self.b.write(|unit| {
                 let view = B::view(unit);
                 let a = self.row(view, id)?;
                 if a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
-                    return Ok(false);
+                    return Ok(());
                 }
                 let launch_try = match &a.scope {
                     RoleScope::Teamlead(i) => match work::team(self.b, view, i, self.me())? {
                         Some(t) if t.state == TeamState::Working && t.fail_reason.is_none() => None,
-                        _ => return Ok(false),
+                        _ => return Ok(()),
                     },
                     RoleScope::Manager => match projects::project(self.b, view, &a.project)? {
                         Some(pr) if pr.state == ProjectState::Open => Some(pr.start_try),
-                        _ => return Ok(false),
+                        _ => return Ok(()),
                     },
                     // Its teamlead starts a worker again (T17), never the recovery.
-                    RoleScope::Worker(_) => return Ok(false),
+                    RoleScope::Worker(_) => return Ok(()),
                 };
                 let start = a.start.clone().expect("a stopped row was started: only a row at generation 0 has no start (checked at its read)");
                 let start = Start { dir: role_dir(self.data, &a), ..start };
@@ -1134,10 +1148,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     self.b.update_agent(O, unit, &claimed)?;
                 }
                 self.tell(unit, &claimed, &format!("Agent {} ({}) stopped and is being started again (generation {}).", claimed.name, claimed.id, claimed.generation))?;
-                Ok::<_, Error>(true)
+                Ok::<_, Error>(())
             })
         };
-        Ok(dead.into_iter().filter(|a| a.role() != Role::Worker).map(|a| each("recover", a.id.clone(), one(&a.id))).collect())
+        Ok(dead.into_iter().filter(|a| a.role() != Role::Worker).map(|a| (a.id.clone(), one(&a.id))).collect())
     }
 
     /// X12, the start: each manager whose row names this machine (its `machine_id`, which
@@ -1148,7 +1162,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// it, when it was never started or is closed with its close accounted for, or of one whose
     /// launch failed once `project start-again` raised the try past that launch's. One that
     /// runs, starts, is lost, owes a close or died is left to itself and to X10.
-    pub fn start_managers(&self) -> Result<Each<ProjectId, Option<AgentId>>, Error> {
+    #[deny(dead_code)]
+    pub(crate) fn start_managers(&self) -> Result<Each<ProjectId>, Error> {
         let me = self.me();
         let here = self.b.read(|view| Ok::<_, Error>(self.b.managers(O, view, me)?))?;
         let one = |project: &ProjectId| {
@@ -1178,13 +1193,14 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 }
             })
         };
-        Ok(here.into_iter().map(|m| each("start a manager", m.project.clone(), one(&m.project))).collect())
+        Ok(here.into_iter().map(|m| (m.project.clone(), one(&m.project).map(drop))).collect())
     }
 
-    /// X12, the stop: the managers of this machine are closed by workriver: all of them when
-    /// the page service stops (`all`), else those of a project that is no longer open. Each
-    /// close arrives in a unit of its own.
-    pub fn stop_managers(&self, all: bool) -> Result<Each<AgentId, bool>, Error> {
+    /// X12, the stop: the managers of this machine of a project that is no longer open are
+    /// closed by workriver, each close arriving in a unit of its own. (A restart of the
+    /// service stops no agent: sidecar.md 3.)
+    #[deny(dead_code)]
+    pub(crate) fn stop_managers(&self) -> Result<Each<AgentId>, Error> {
         let live = self.b.read(|view| {
             let mut out = Vec::new();
             for a in self.b.managers(O, view, self.me())? {
@@ -1199,15 +1215,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 let view = B::view(unit);
                 let a = self.row(view, &m.id)?;
                 let open = projects::project(self.b, view, &a.project)?.is_some_and(|pr| pr.state == ProjectState::Open);
-                if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() || (!all && open) {
-                    return Ok(false);
+                if a.state == AgentState::Closed || closes(self.b, view, &a)?.closed() || open {
+                    return Ok(());
                 }
                 let g = a.generation;
                 self.write_local(unit, &a, g, Order::Close, Sender::System)?;
-                Ok::<_, Error>(true)
+                Ok::<_, Error>(())
             })
         };
-        Ok(live.iter().map(|m| each("stop a manager", m.id.clone(), one(m))).collect())
+        Ok(live.iter().map(|m| (m.id.clone(), one(m))).collect())
     }
 
     // --- the entry's part (X18) ---
@@ -1299,14 +1315,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// that were not sent for this idle period, each one ordinary message with its one
     /// recipient and a `reminder` row, in one unit that checks everything again. Returns what
     /// it sent and the deadline of the next one.
-    pub fn remind(&self, now: SystemTime) -> Result<Reminding, Error> {
+    #[deny(dead_code)]
+    pub(crate) fn remind(&self, now: SystemTime) -> Result<Reminding, Error> {
         let idle = self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &[AgentState::Idle])?))?;
         let mut out = Reminding::default();
         for a in idle {
             let plan = match self.b.read(|view| self.plan(view, &a)) {
                 Ok(p) => p,
                 Err(e) => {
-                    let _ = each("remind", a.id.clone(), Err::<(), _>(e));
+                    out.each.push((a.id.clone(), Err(e)));
                     continue;
                 }
             };
@@ -1331,14 +1348,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                     self.post(unit, &d.place, d.to.clone(), &reminder_text(d.kind, &row), &row)?;
                     Ok::<_, Error>(true)
                 });
-                match sent {
-                    Ok(true) => {
-                        out.sent.push(Sent { subject: d.subject, agent: a.id.clone(), kind: d.kind });
-                    }
-                    Ok(false) => {}
-                    Err(e) => {
-                        let _ = each("remind", a.id.clone(), Err::<(), _>(e));
-                    }
+                if let Err(e) = sent {
+                    out.each.push((a.id.clone(), Err(e)));
                 }
             }
         }

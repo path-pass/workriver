@@ -63,10 +63,13 @@ store uses read-only connections for them.
    says where to look, like a change notice; a reaction run again after that return was
    lost finds the same work in the rows. `work` finds what follows from a team's state.
    `agents` finds what follows from an agent's row.
-7. **A pass treats each target on its own.** A reaction that goes over several rows (the
-   claims to spawn, the agents to remind) decides for each from that row as
-   read in the unit that acts on it, never from the list. A fault or a refusal for one is
-   logged and leaves that one for the next run; the others are still done. Two runs of a
+7. **A pass decides on each target in the unit that acts on it.** In `work`, X1,
+   X2's first step (stopping teams) and X17 list only ids and read each target in
+   its own unit. A row that cannot be decoded then fails only that target. In
+   `agents`, X10, X12 and X14 list whole agent rows, so a decoding failure can
+   stop the reaction before it reaches any target. Once listed, a fault or refusal
+   on one target leaves it for the next run and the pass continues with the others.
+   The pass alone logs failures under the reaction's name. Two runs of a
    reaction cannot act twice on an agent: each only writes a row in a unit that
    reads what it needs; a delivery may be given any number of times and its sidecar keeps it once, by its id ([delivery.md](delivery.md) R3). **`agents`' own reactions never run twice
    at once**: they are the pass of the data service's one consumer, which takes "rows
@@ -78,11 +81,11 @@ store uses read-only connections for them.
 |---|---|---|
 | `work` | Also at the data service's start: an intent delegated with no team, or with `start_try` above `team.tried`. **Not while a close of the teamlead is owed or its row is `lost`: then nothing, and `tried` is left** ([runtime.md](runtime.md) section 12.4) | Writes `team`; writes the teamlead's row `starting` (the launch's claim) through `agents`, in the same unit. **It spawns nothing: the claim is found by `agents`** (below). While the teamlead's row is already `starting` it only takes `tried` up: no second claim |
 | | A live team whose intent is abandoned | `team.stopped`, and nothing else in that unit |
-| | Also at the data service's start: a `stopped` team with an agent that is not `closed` | Asks `agents` to close each; writes nothing. Run again it names only those still not closed |
-| | A finished team whose teamlead is idle, has no request pending and has no delivery waiting or in progress | Closes the teamlead |
 | | A gate whose predecessors are all delivered, its intent delegated and its team `working` | Makes it wait and posts to the user |
 | `inputs` | The approvals of an agent that closed or started again | Marks them gone |
-| `agents` | `Give`: a delivery written or voided, naming its thing and its agent as the unit that wrote it raised them, that agent's sidecar bound (the consumer; [runtime.md](runtime.md) 12.1 item 4) | Sends `give`. Nothing is written |
+| `agents` | Also at the data service's start: an agent that is not `closed` of a `stopped` team (the team read through `work`) | Writes workriver's own close of each (X2's second target). Run again it closes none twice |
+| | A finished team's teamlead that is idle, has no request pending and has no delivery waiting or in progress (the team read through `work`) | Writes workriver's own close of it (X3). The unit that accounts a teamlead's close (S7: its `closed`, or the sweep of a start known dead) writes, only when its team is `finished` and its intent is still delegated to this machine, the notice to the manager that the intent can be done ([agents-cli.md](agents-cli.md) 5.2) |
+| | `Give`: a delivery written or voided, naming its thing and its agent as the unit that wrote it raised them, that agent's sidecar bound (the consumer; [runtime.md](runtime.md) 12.1 item 4) | Sends `give`. Nothing is written |
 | | A `hello` that binds (the consumer) | After S1's unit, `give`: every delivery of that agent that is not ended, to that agent's connection alone |
 | | An agent row `starting` whose start has no sidecar yet. Its team, if any, is not `stopped`; no close of that start was written | Issues the tokens in that unit. The order to start a sidecar is owed to the agent's machine from that row, given at every connection and acted on once per agent and start number ([services.md](services.md) 6.2) |
 | | For a row `starting`, the first report after the binding that the harness is up; a spawn error, `state stopped` or the child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |
@@ -93,7 +96,15 @@ store uses read-only connections for them.
 | page service | Any change | Tells subscribed pages the kind |
 
 Every reaction, its target, the state it needs and what it may write is a row of
-[permissions.md](permissions.md) section 7.3.
+[permissions.md](permissions.md) section 7.3. **The pass is tied to that table by the
+compiler**: it goes over the reactions in inventory order with a `match` that
+has no wildcard, an arm that runs each of the pass's own (X1, X2, X3, X10, X12, X17, X14)
+and one arm that names the others and where each runs. A reaction added to the table does
+not compile until it is placed. Each reaction's function is crate-private under
+`#[deny(dead_code)]`, so the pass is its one caller: no test or seed keeps a reaction alive
+that the product does not run, and the seed, which writes with no daemon, calls the same
+functions over all their targets. The pass names the machine it runs for (`ag.me()`); the
+reactions of `work` take it from there and hold none of their own.
 
 ## 3. The present code: material, and what goes (direction)
 
@@ -215,7 +226,7 @@ the page service, and the machine service on every machine. Every module below b
 | `store` | The data service's two files, the main data and the output ([data.md](data.md) section 1), `meta` in each; the machine service's `machine.sqlite` (data.md section 6.3), a schema of its own. Why apart: the write rule must exist once and be unavoidable, and all SQL is in one place ([services.md](services.md) U6) | Open, with the checks of [data.md](data.md) section 4 item 4; every table's registered shape; a write giving a unit; a read handle; the tables each commit changed. **Every port's SQLite implementation**, chat's included, with its SQL. **And the SQLite backend**: `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | The owners, through their ports; `node` (section 4.5) |
 | `access` | `token`, `account`, `session` | A session or a token → principal: the user is whoever holds a session of the page ([services.md](services.md) 4.2); an agent by its token (a blind worker from `agent.blind_task_id`, never from a task's state); a machine by its id. `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and the routing (`Routed`); the one function that says what a blind worker may reach | The entry; every module's write and read |
 | `projects` | `machine`, `project`, `repository`, `todo` | The project-level commands; the machines: joined, removed, last heard, the start of a machine service last handled, how far its kept commands are applied and their one outcome ([services.md](services.md) 5.1); reads for the sidebar and the machine page | The entry |
-| `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail | The entry; its own reactions |
+| `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail; its reactions X1, X2's first target and X17, for the machine the caller names | The entry; `agents`' consumer (its pass runs the reactions) |
 | `merges` | `merge_request`, `merge_result` | Request, withdraw, result (the team's); what a merge request shows | The entry; `work` (a team's finish) |
 | `inputs` | `gate_answer` and `sweep` (each with its receipt), `approval`, `approval_answer` | Write an input: the user's post, a gate answer, an approval answer and its delivery, a sweep; request a take-back; the gate predicate; settle an approval from the runtime's events | The entry; its own reactions; `agents`; `delivery` |
 | `delivery` | `delivery`; `counter` (the written number) | **Everything sent to an agent** ([delivery.md](delivery.md)): the row written in the thing's unit; what to give an agent (its rows that are not ended); recording what an `entry` states; the failure notice (through chat's `post`); the reads the page needs (a thing's state, a waiting message's place and wait, an agent's hold); a teamlead's stop and close. It names no harness and no connection | `agents` (the consumer); the entry (T15, T16; the page's reads) |

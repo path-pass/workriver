@@ -455,17 +455,17 @@ fn closes(t: &T, a: &AgentId) -> Vec<State> {
 }
 
 #[test]
-fn the_page_service_stop_closes_its_manager() {
+fn x12_closes_an_archived_project_s_manager_once_and_writes_no_fence_at_arrival() {
     let t = up();
-    let manager = t.k.w.manager.id.clone();
-    let r = t.ag().stop_managers(true).unwrap();
-    let (_, result) = r.iter().find(|(id, _)| id == &manager).expect("the manager is named");
-    assert!(result.is_ok(), "{result:?}");
+    let w = &t.k.w;
+    let manager = w.manager.id.clone();
+    workriver::projects::archive_project(w.n.b, &w.user, &w.project).unwrap();
+    t.handle(Event::Changed);
+    t.no_failures();
     assert_eq!(closes(&t, &manager).len(), 1, "its close arrived");
     assert_eq!(t.agent(&manager).closed_generation, None, "no fence is written at arrival");
     // Run again, it closes none twice.
-    let r = t.ag().stop_managers(true).unwrap();
-    assert!(r.iter().all(|(_, r)| r.as_ref().is_ok_and(|closed| !closed)), "{r:?}");
+    t.handle(Event::Changed);
     assert_eq!(closes(&t, &manager).len(), 1);
 }
 
@@ -482,8 +482,15 @@ impl There {
         There { here: workriver::projects::Here { me }, data: tempfile::TempDir::new().unwrap() }
     }
 
+    /// `agents` of this machine.
     fn ag<'a>(&'a self, t: &'a T) -> agents::Agents<'a, workriver::store::Sqlite> {
         agents::Agents { here: &self.here, data: self.data.path(), ..t.ag() }
+    }
+
+    /// This machine's daemon starting: its consumer's first pass.
+    fn pass(&self, t: &T) {
+        let (_, h) = agents::Consumer::begin(&self.ag(t), t.clock.get()).unwrap();
+        assert!(h.failures.is_empty(), "{:?}", h.failures);
     }
 
     /// W2a, as its unit writes it: the manager's `machine_id` this machine, its `session`
@@ -506,16 +513,19 @@ fn a_manager_moved_to_another_machine_is_started_there_in_that_machines_folder()
     let w = &t.k.w;
     let new = workriver::projects::NewProject { title: "two".into(), manager: node::world::model("claude", None), lead: node::world::model("codex", None) };
     let p = workriver::projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &new).unwrap();
-    let claimed = |r: agents::Each<workriver::ids::ProjectId, Option<AgentId>>| r.into_iter().find(|(id, _)| id == &p).and_then(|(_, r)| r.unwrap());
-    let m = claimed(t.ag().start_managers().unwrap()).expect("its row names this machine: its manager is claimed");
-    assert_eq!(t.agent(&m).start.unwrap().dir, manager_dir(w.n.dir.path(), &p));
+    let m = w.n.b.read(|v| agents::role(w.n.b, v, &p, None)).unwrap().expect("the project's manager row").id;
+    t.handle(Event::Changed);
+    t.no_failures();
+    let row = t.agent(&m);
+    assert_eq!((row.generation, row.machine.as_ref()), (1, Some(&w.here.me)), "its row names this machine: its manager is claimed");
+    assert_eq!(row.start.unwrap().dir, manager_dir(w.n.dir.path(), &p));
     // Closed by workriver, its close accounted for; then the user moves it.
     w.n.set_life(&m, "closed", false);
     let there = There::new();
     there.moved(&t, &m);
-    assert_eq!(claimed(t.ag().start_managers().unwrap()), None, "the machine it left does not claim it");
-    assert_eq!(t.agent(&m).generation, 1);
-    assert_eq!(claimed(there.ag(&t).start_managers().unwrap()), Some(m.clone()), "the machine its row names claims it");
+    t.handle(Event::Changed);
+    assert_eq!((t.agent(&m).generation, t.agent(&m).state), (1, AgentState::Closed), "the machine it left does not claim it");
+    there.pass(&t);
     let row = t.agent(&m);
     assert_eq!((row.generation, row.machine.as_ref(), row.state), (2, Some(&there.here.me), AgentState::Starting));
     assert_eq!(row.start.unwrap().dir, manager_dir(there.data.path(), &p), "derived on the machine that starts it");
@@ -531,19 +541,20 @@ fn a_dead_manager_moved_to_another_machine_is_recovered_there_in_that_machines_f
     w.n.raw().execute("UPDATE agent SET state = 'stopped' WHERE id = ?1", [m.as_str()]).unwrap();
     let there = There::new();
     there.moved(&t, &m);
-    let recovered = |r: agents::Each<AgentId, bool>| r.into_iter().find(|(id, _)| id == &m).map(|(_, r)| r.unwrap());
-    assert_eq!(recovered(t.ag().recover().unwrap()), None, "the machine it left does not hold it");
-    assert_eq!(recovered(there.ag(&t).recover().unwrap()), Some(true), "the machine its row names starts it again");
+    t.handle(Event::Changed);
+    assert_eq!((t.agent(&m).generation, t.agent(&m).state), (1, AgentState::Stopped), "the machine it left does not hold it");
+    there.pass(&t);
     let row = t.agent(&m);
     assert_eq!((row.generation, row.machine.as_ref()), (2, Some(&there.here.me)));
     assert_eq!(row.start.unwrap().dir, manager_dir(there.data.path(), &w.project), "derived on the machine that starts it");
 }
 
 /// X1 after X10, by order in time on one store: the user's start again of a working team's
-/// stopped teamlead is accepted (W13); X10's recovery claims the teamlead's next generation in
-/// its own unit; X1 comes after and meets the teamlead starting with `start_try` above
-/// `tried`. It takes `tried` up and claims nothing again: one generation for the one request,
-/// and the team is off the start list.
+/// stopped teamlead is accepted (W13); in a pass whose X1 fails for the team (a store fault),
+/// X10's recovery claims the teamlead's next generation in its own unit; X1, in the pass that
+/// comes after, meets the teamlead starting with `start_try` above `tried`. It takes `tried`
+/// up and claims nothing again: one generation for the one request, and the team is off the
+/// start list (a pass again changes nothing).
 #[test]
 fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
     let t = up();
@@ -551,19 +562,22 @@ fn x1_after_x10_claimed_the_teamlead_takes_tried_up_and_claims_nothing_again() {
     let (intent, lead) = (t.crew.team.intent.clone(), t.crew.team.lead.id.clone());
     w.n.set_life(&lead, "stopped", false);
     assert_eq!(w.work().start_team_again(&w.user, &intent).unwrap(), 1);
-    let recovered = t.ag().recover().unwrap().into_iter().find(|(id, _)| id == &lead).map(|(_, r)| r.unwrap());
-    assert_eq!(recovered, Some(true), "X10 claims the teamlead's next generation");
-    assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)]);
+    fault_on(&t, "team", "x1_fails", Some("1"));
+    t.handle(Event::Changed);
+    fault_on(&t, "team", "x1_fails", None);
+    assert!(t.failures.borrow_mut().drain(..).any(|f| f.starts_with("start a team: ") && f.contains("a fault the test makes")), "X1 failed for the team");
+    assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)], "X10 claims the teamlead's next generation");
     let team = |w: &node::world::World| {
         let user = w.n.user_of();
         w.n.b.read(|v| workriver::work::show_team(w.n.b, v, &user, &intent)).unwrap().unwrap()
     };
     assert_eq!(team(w).tried, 0, "the request is not taken up yet");
-    assert_eq!(w.work().start_team(&intent).unwrap(), None, "no second claim");
+    // One pass, its spawn not answered yet: the teamlead stays `starting`.
+    t.handle(Event::Changed);
     assert_eq!(w.n.teamleads(&intent), vec![(lead.clone(), 2, workriver::work::Life::Starting)], "one generation for the one request");
     assert_eq!((team(w).state, team(w).tried), (workriver::work::TeamState::Working, 1), "the request is taken up");
-    assert_eq!(w.work().start_team(&intent).unwrap(), None, "off the start list");
-    assert_eq!(w.n.teamleads(&intent), vec![(lead, 2, workriver::work::Life::Starting)]);
+    t.handle(Event::Changed);
+    assert_eq!(w.n.teamleads(&intent), vec![(lead, 2, workriver::work::Life::Starting)], "off the start list");
 }
 
 #[test]
@@ -629,7 +643,8 @@ fn a_manager_s_failed_closed_frame_leaves_neither_its_row_nor_its_close() {
     assert!(t.consumer.borrow().bound(&manager).is_some(), "the manager's sidecar is bound");
     // The manager's `closed` is one unit, its row and its close: the close's write fails.
     fault(&t, "close_effect", Some("NEW.kind = 'close' AND NEW.state = 'effect'"));
-    let _ = t.ag().stop_managers(true).unwrap();
+    workriver::projects::archive_project(t.k.w.n.b, &t.k.w.user, &t.k.w.project).unwrap();
+    t.handle(Event::Changed);
     t.run_for(200);
     assert!(!t.agent(&manager).accounted(), "the row does not show generation {g} closed");
     assert_eq!(closes(&t, &manager)[0], State::Begun, "and the close is not taken");
@@ -1425,10 +1440,34 @@ fn a_route_s_post_raises_its_thing_and_its_handling_gives_it_to_the_agent_s_side
 
 // ---- X14: idle reminders (runtime.md 6) -----------------------------------------------------
 
-/// What a run of the reminders at `at` sent, as (subject, kind with its stage).
-fn reminded(t: &T, at: std::time::SystemTime) -> Vec<(String, agents::ReminderKind)> {
-    t.ag().remind(at).unwrap().sent.into_iter().map(|s| (s.subject, s.kind)).collect()
+/// A task's state as the user reads it.
+fn gate_state(w: &node::world::World, id: &workriver::ids::TaskId) -> workriver::work::TaskState {
+    w.n.b.read(|v| workriver::work::show_task(w.n.b, v, w.n.others, &w.user, id)).unwrap().task.state
 }
+
+/// `a` idle (or in its state) for `d` by now: its `state_since` moved back, as the pass reads
+/// the time from the one clock.
+fn idle_for(t: &T, a: &AgentId, d: std::time::Duration) {
+    let since = humantime::format_rfc3339_micros(std::time::SystemTime::now() - d).to_string();
+    t.k.w.n.raw().execute("UPDATE agent SET state_since = ?1 WHERE id = ?2", [since.as_str(), a.as_str()]).unwrap();
+}
+
+/// A pass, and when it asks to run the reminders again.
+fn pass_reminding(t: &T) -> Option<std::time::SystemTime> {
+    let mut h = t.consumer.borrow_mut().handle(&t.ag(), Event::Changed, t.clock.get());
+    assert!(h.failures.is_empty(), "{:?}", h.failures);
+    h.remind_at.take()
+}
+
+/// The reminders sent, as (subject, kind, stage), in the order written.
+fn reminded(t: &T) -> Vec<(String, String, u32)> {
+    let raw = t.k.w.n.raw();
+    let mut st = raw.prepare("SELECT subject_id, kind, stage FROM reminder ORDER BY rowid").unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+}
+
+/// A little past a reminder's time.
+const PAST: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[test]
 fn a_task_assigned_and_not_started_is_reminded_as_one_being_done() {
@@ -1437,9 +1476,10 @@ fn a_task_assigned_and_not_started_is_reminded_as_one_being_done() {
     let w = &t.k.w;
     let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
     w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
-    let a = t.agent(&x);
-    assert_eq!(a.state, AgentState::Idle);
-    assert_eq!(reminded(&t, a.state_since + agents::FIRST_REMINDER), vec![(id.to_string(), agents::ReminderKind::Task(agents::Stage::First))], "the todo task's first reminder, to it in the task's thread");
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![(id.to_string(), "task".into(), 1)], "the todo task's first reminder, to it in the task's thread");
 }
 
 #[test]
@@ -1450,16 +1490,19 @@ fn an_idle_agent_whose_harness_cannot_be_used_is_reminded_of_nothing_until_it_ca
     let a = t.agent(&x);
     assert_eq!(a.state, AgentState::Idle);
     t.handle(Event::Frame { conn, frame: ToDaemon::Unusable { seq: 100, reason: "quota".into(), text: None } });
-    let late = a.state_since + agents::FIRST_REMINDER * 4;
-    let r = t.ag().remind(late).unwrap();
-    assert!(r.sent.is_empty() && r.next.is_none(), "{r:?}");
+    idle_for(&t, &x, agents::FIRST_REMINDER * 4);
+    assert_eq!(pass_reminding(&t), None, "no reminder to come while it cannot be used");
+    assert!(reminded(&t).is_empty());
+    let before = t.agent(&x).state_since;
     t.handle(Event::Frame { conn, frame: ToDaemon::Usable { seq: 101 } });
+    assert!(t.agent(&x).state_since > before, "the idle time counts from when the harness can be used again");
+    idle_for(&t, &x, agents::FIRST_REMINDER - std::time::Duration::from_secs(60));
     let back = t.agent(&x).state_since;
-    assert!(back > a.state_since);
-    let r = t.ag().remind(back + agents::FIRST_REMINDER - std::time::Duration::from_secs(1)).unwrap();
-    assert!(r.sent.is_empty(), "the idle time counts from when the harness can be used again: {r:?}");
-    assert_eq!(r.next, Some(back + agents::FIRST_REMINDER));
-    assert_eq!(reminded(&t, back + agents::FIRST_REMINDER), vec![(x.to_string(), agents::ReminderKind::Free)]);
+    assert_eq!(pass_reminding(&t), Some(back + agents::FIRST_REMINDER), "the reminder's deadline, not yet due");
+    assert!(reminded(&t).is_empty());
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
 }
 
 /// runtime.md 6, the manager's reading: an agent whose task comes after a waiting gate waits
@@ -1471,14 +1514,15 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     let w = &t.k.w;
     let team = &t.crew.team;
     let gate = w.task(team, workriver::work::Kind::Gate, None);
-    assert!(w.work().make_gate_wait(&gate).unwrap());
     let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
     w.work().assign(&team.tl, &after, &x).unwrap();
-    let since = t.agent(&x).state_since;
-    let r = t.ag().remind(since + agents::FIRST_REMINDER * 4).unwrap();
-    assert!(r.sent.is_empty(), "waiting on the user: {r:?}");
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the same pass");
+    assert_eq!(reminded(&t).len(), 0, "waiting on the user");
     workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
-    assert_eq!(reminded(&t, since + agents::FIRST_REMINDER), vec![(after.to_string(), agents::ReminderKind::Task(agents::Stage::First))]);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)]);
 }
 
 /// A gate after a task the agent delivered is not of its task: the agent is reminded.
@@ -1491,9 +1535,11 @@ fn a_waiting_gate_after_a_task_the_agent_delivered_does_not_hold_its_reminder() 
     let xc = w.n.agent_caller(&t.crew.x, None);
     let done = w.delivered(team, workriver::work::Kind::Implement, None, &x, &xc, None);
     let gate = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![done], ..node::world::new_task(workriver::work::Kind::Gate, "try it") }).unwrap();
-    assert!(w.work().make_gate_wait(&gate).unwrap());
-    let since = t.agent(&x).state_since;
-    assert_eq!(reminded(&t, since + agents::FIRST_REMINDER), vec![(x.to_string(), agents::ReminderKind::Free)]);
+    t.handle(Event::Changed);
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the pass");
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), vec![(x.to_string(), "free".into(), 1)]);
 }
 
 // ---- delivery.md R2, R6 and R8 through the consumer ------------------------------------------
@@ -2164,4 +2210,135 @@ fn on_the_real_daemon_a_unit_that_panics_for_ever_begins_the_consumer_again_and_
         t.state(&a).0 == State::NotDone && bound_now(&t, &x) && bound_now(&t, &manager)
     });
     d.stop().unwrap();
+}
+
+// ---- X3 and W12's notice through the consumer (permissions.md 7.3; agents-cli.md 5.2) -----
+
+/// The rows of `a`'s closes, by whom: workriver's own is "workriver".
+fn closes_by(t: &T, a: &AgentId) -> Vec<String> {
+    let raw = t.k.w.n.raw();
+    let mut q = raw.prepare(r#"SELECT "by" FROM delivery WHERE kind = 'close' AND agent_id = ?1 ORDER BY no"#).unwrap();
+    q.query_map([a.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+/// The team's workers closed, and the team finished by its teamlead (T1).
+fn finish(t: &T) {
+    let w = &t.k.w;
+    for x in [&t.crew.x.id, &t.crew.y.id] {
+        w.n.set_life(x, "closed", true);
+    }
+    let _ = w.work().finish_team(&t.crew.team.tl, &t.crew.team.intent, "what the team did").unwrap();
+}
+
+/// W12's notice waits for the teamlead's first start and is its first turn; X3 closes a
+/// finished team's teamlead only once that turn is over (nothing in progress or waiting for
+/// it), once, by workriver, and tells the manager in the intent's channel, once.
+#[test]
+fn x3_closes_a_finished_team_s_teamlead_once_its_turn_is_over_and_tells_the_manager() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    let prompts = |t: &T| t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt")).map(|(v, _)| v["text"].as_str().unwrap().to_string()).collect::<Vec<_>>());
+    assert_eq!(prompts(&t).len(), 1);
+    assert!(prompts(&t)[0].ends_with("\n\nThis intent is delegated to you."), "{:?}", prompts(&t));
+    finish(&t);
+    t.handle(Event::Changed);
+    t.run();
+    assert!(closes_by(&t, &lead).is_empty(), "its turn on W12's notice is in progress");
+    assert!(w.n.posted("team_closed").is_empty());
+    t.turn_done(&lead, "h0");
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!(closes_by(&t, &lead), ["workriver"]);
+    let told = w.n.posted("team_closed");
+    assert_eq!(told.iter().map(|m| (m.intent.clone(), m.root.clone(), m.recipient.as_deref(), m.author.as_str(), m.record.as_deref())).collect::<Vec<_>>(), vec![(Some(t.crew.team.intent.clone()), None, Some("manager"), "system", Some(t.crew.team.intent.as_str()))]);
+    // Run again, and its close done: nothing twice.
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!((closes_by(&t, &lead).len(), w.n.posted("team_closed").len()), (1, 1));
+    t.no_failures();
+}
+
+fn awaiting_teamlead_close(t: &T) -> AgentId {
+    let w = &t.k.w;
+    let (lead, manager) = (t.crew.team.lead.id.clone(), w.manager.id.clone());
+    t.sidecar(&manager, t.agent(&manager).generation);
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    t.turn_done(&lead, "h0");
+    t.hold.set(true);
+    finish(t);
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!(closes_by(t, &lead), ["workriver"], "X3 asked for the close");
+    assert_ne!(t.agent(&lead).state, AgentState::Closed, "its sidecar has not closed it yet");
+    assert!(w.n.posted("team_closed").is_empty(), "the manager is not told before the teamlead is closed");
+    lead
+}
+
+#[test]
+fn x3_closes_the_teamlead_without_a_notice_if_the_intent_was_abandoned_before_delivery() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = awaiting_teamlead_close(&t);
+    w.work().abandon(&w.user, &t.crew.team.intent, None).unwrap();
+    t.hold.set(false);
+    t.deliver();
+    assert_eq!(t.agent(&lead).state, AgentState::Closed);
+    assert_eq!(w.n.posted("team_closed").len(), 0);
+    t.no_failures();
+}
+
+#[test]
+fn x3_s_notice_is_written_when_the_teamlead_s_close_is_accounted_not_when_it_is_asked() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = awaiting_teamlead_close(&t);
+    t.hold.set(false);
+    t.deliver();
+    assert_eq!(t.agent(&lead).state, AgentState::Closed);
+    let told = w.n.posted("team_closed");
+    assert_eq!(told.iter().map(|m| (m.intent.clone(), m.recipient.as_deref(), m.author.as_str())).collect::<Vec<_>>(), vec![(Some(t.crew.team.intent.clone()), Some("manager"), "system")], "told once it is closed");
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!(w.n.posted("team_closed").len(), 1);
+    t.no_failures();
+}
+
+/// X3 leaves open a finished team's teamlead that a request of its own waits on (an approval
+/// pending with the user), and a teamlead the user closed is not closed again.
+#[test]
+fn x3_leaves_a_teamlead_with_a_pending_request_open_and_closes_none_the_user_closed() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = t.crew.team.lead.id.clone();
+    t.sidecar(&lead, t.agent(&lead).generation);
+    t.run();
+    t.turn_done(&lead, "h0");
+    finish(&t);
+    t.cars.borrow_mut().get_mut(&lead).unwrap().r.runs("h1");
+    t.line(&lead, json!({"t": "request", "req": 3, "turn": "h1", "kind": "command", "summary": "run it", "options": ["accept", "decline"]}));
+    assert!(w.n.b.read(|v| workriver::inputs::pending_of(w.n.b, v, &lead)).unwrap(), "a request of its own is pending");
+    t.handle(Event::Changed);
+    t.run();
+    assert!(closes_by(&t, &lead).is_empty(), "a request of its own is pending");
+    assert!(w.n.posted("team_closed").is_empty());
+    // The request settled and its turn over: X3 closes it.
+    t.line(&lead, json!({"t": "resolved", "req": 3}));
+    t.line(&lead, json!({"t": "ended", "turn": "h1", "how": "completed"}));
+    t.handle(Event::Changed);
+    t.run();
+    assert_eq!((closes_by(&t, &lead), w.n.posted("team_closed").len()), (vec!["workriver".to_string()], 1));
+    t.no_failures();
+
+    let u = up();
+    let lead = u.crew.team.lead.id.clone();
+    finish(&u);
+    u.k.w.n.set_life(&lead, "closed", true);
+    u.handle(Event::Changed);
+    u.run();
+    assert!(!closes_by(&u, &lead).contains(&"workriver".to_string()), "closed already: {:?}", closes_by(&u, &lead));
+    assert!(u.k.w.n.posted("team_closed").is_empty());
 }

@@ -2,7 +2,7 @@
 //! `agents::dev`, the one writer of agents' rows in any state, and its close's row through
 //! `delivery::dev`; read what chat stored.
 
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use workriver::access::{AgentRef, Caller, Connection, Role};
 use workriver::agents::{self, Agent, AgentState, By, RoleScope, Start};
@@ -24,8 +24,9 @@ pub struct Msg {
     pub id: MessageId,
     /// Which of the posts of `work` and `merges` wrote it: `task_made`, `assigned`,
     /// `delivered`, `gate_waits`, `finding`, `line_closed`, `team_finished`,
-    /// `intent_ended`, `merge_requested`, `merge_result`, and `inputs`' `approval` (a request's card); read from its record's kind and its
-    /// recipient; `text` for a message with no record.
+    /// `intent_ended`, `delegated`, `team_closed`, `merge_requested`, `merge_result`, and
+    /// `inputs`' `approval` (a request's card); read from its record's kind, its recipient and
+    /// (an intent's notices) its sentence; `text` for a message with no record.
     pub kind: String,
     pub intent: Option<IntentId>,
     pub root: Option<MessageId>,
@@ -39,8 +40,11 @@ pub struct Msg {
 }
 
 /// Which post wrote a message, from its record's kind as stored.
-fn post_kind(record: Option<&str>, recipient: Option<&str>) -> &'static str {
+fn post_kind(record: Option<&str>, recipient: Option<&str>, text: &str) -> &'static str {
     match (record, recipient) {
+        // An intent's three notices, told apart by their fixed sentences.
+        (Some("intent"), _) if text == "This intent is delegated to you." => "delegated",
+        (Some("intent"), _) if text == "The team is closed: the intent can be done." => "team_closed",
         (Some("task"), _) => "task_made",
         (Some("delivered"), _) => "delivered",
         (Some("gate"), _) => "gate_waits",
@@ -54,6 +58,7 @@ fn post_kind(record: Option<&str>, recipient: Option<&str>) -> &'static str {
         (Some("merge_result"), _) => "merge_result",
         (Some("delivery_failed"), _) => "delivery_failed",
         (Some("approval"), _) => "approval",
+        (Some("agent"), _) => "agent",
         (Some(other), _) => panic!("a record kind no post writes: {other}"),
         (None, _) => "text",
     }
@@ -129,7 +134,9 @@ impl Node {
                 turn: 0,
                 ended_turn: None,
                 state: AgentState::Idle,
-                state_since: UNIX_EPOCH + Duration::from_secs(1_767_225_600),
+                // Idle since it is put, as a start leaves it: an agent of the stand is due no
+                // idle reminder while a test runs (a pass sends those, X14).
+                state_since: SystemTime::now(),
                 unusable_reason: None,
                 unusable_since: None,
                 closed_generation: None,
@@ -289,7 +296,7 @@ impl Node {
                 let text: String = r.get(6)?;
                 Ok(Msg {
                     id: MessageId::parse(&r.get::<_, String>(0)?).unwrap(),
-                    kind: post_kind(record_kind.as_deref(), recipient.as_deref()).to_string(),
+                    kind: post_kind(record_kind.as_deref(), recipient.as_deref(), &text).to_string(),
                     intent: r.get::<_, Option<String>>(2)?.map(|i: String| IntentId::parse(&i).unwrap()),
                     root: r.get::<_, Option<String>>(3)?.map(|i: String| MessageId::parse(&i).unwrap()),
                     author: r.get(4)?,
