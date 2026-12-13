@@ -11,19 +11,6 @@ import { Opened, OpenedContext, useOpened } from './opened'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 describe('a row’s opened parts (page.md 7.1)', () => {
-  it('a bounded list forgets the oldest choice only when another open part needs its place', () => {
-    const opened = new Opened(2)
-    opened.set('1', 'body', true)
-    opened.set('2', 'input', true)
-    opened.set('2', 'input', undefined)
-    opened.set('2', 'output', true)
-    expect(opened.get('1', 'body')).toBe(true)
-    opened.set('2', 'input', true)
-    expect(opened.get('1', 'body')).toBeUndefined()
-    expect(opened.get('2', 'output')).toBe(true)
-    expect(opened.get('2', 'input')).toBe(true)
-  })
-
   it('a part opened and closed again keeps nothing', () => {
     const opened = new Opened()
     let set: (v: boolean) => void = () => {}

@@ -15,9 +15,9 @@ type Large = Extract<OutputItem, { large: unknown }>
 export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'reasoning' | 'tool' | 'frame'> }
 
 /** An agent's text (a message, Markdown) or its thinking (folded): its deltas joined, or its whole row. */
-type Text = { kind: 'text' | 'thinking'; from: number; text: string; raw: number | null }
+type Text = { kind: 'text' | 'thinking'; id: string; from: number; text: string; raw: number | null }
 /** A tool's item: its first and last rows, its input and output as they streamed, its turn, and whether that turn is still open. */
-type Tool = { kind: 'tool'; from: number; started: Read | null; last: Read | null; streamed: { input: string; output: string }; raw: number | null; turn: string; open: boolean }
+type Tool = { kind: 'tool'; id: string; from: number; started: Read | null; last: Read | null; streamed: { input: string; output: string }; raw: number | null; turn: string; open: boolean }
 
 export type Block =
   | Text
@@ -27,6 +27,8 @@ export type Block =
   | { kind: 'came'; from: number; row: OutputRow }
   | { kind: 'large'; from: number; row: Large }
   | { kind: 'unreadable'; from: number }
+
+export const blockId = (b: Block): string => 'id' in b ? b.id : `seq:${b.from}`
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -41,19 +43,21 @@ export function blocks(items: OutputItem[]): Block[] {
   const tools = new Map<string, Tool>()
   const ended = new Set<string>()
   const text = (x: Read, kind: Text['kind'], key: string): Text => {
-    let b = texts.get(`${kind}:${key}`)
+    const id = `${kind}:${key}`
+    let b = texts.get(id)
     if (!b) {
-      b = { kind, from: x.seq, text: '', raw: null }
-      texts.set(`${kind}:${key}`, b)
+      b = { kind, id, from: x.seq, text: '', raw: null }
+      texts.set(id, b)
       out.push(b)
     }
     return b
   }
   const tool = (x: Read, key: string) => {
-    let b = tools.get(key)
+    const id = `tool:${key}`
+    let b = tools.get(id)
     if (!b) {
-      b = { kind: 'tool', from: x.seq, started: null, last: null, streamed: { input: '', output: '' }, raw: null, open: true, turn: turnOf(x) }
-      tools.set(key, b)
+      b = { kind: 'tool', id, from: x.seq, started: null, last: null, streamed: { input: '', output: '' }, raw: null, open: true, turn: turnOf(x) }
+      tools.set(id, b)
       out.push(b)
     }
     return b

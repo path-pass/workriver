@@ -17,21 +17,13 @@ const agent: Agent = {
   runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
 }
 const row = (seq: number, kind: string, body: unknown) => ({ seq, generation: 1, turn: 1, kind, at: '2026-12-10T00:00:00Z', body })
-const pages: OutputPage[] = []
+const pages: (OutputPage | Promise<OutputPage>)[] = []
 vi.mock('../../api/calls', () => ({
   agentProcesses: async () => ({ items: [], complete: true }),
   output: async () => pages.shift()!,
 }))
 
-it('keeps the opened parts of an output row when it scrolls out of the window and back', async () => {
-  const output = 'line\n'.repeat(12) + 'last line'
-  const input = 'x'.repeat(50_001) + 'input end'
-  const items = [
-    row(1, 'unknown', { detail: 'kept' }),
-    row(2, 'tool', { item: 'run', tool: 'command', phase: 'completed', input, output, exit: 0 }),
-    ...Array.from({ length: 60 }, (_, i) => row(i + 3, 'notice', { text: `note ${i}`, level: 'info' })),
-  ]
-  pages.push({ items, upto: 'first' })
+async function withOutput(check: (view: { host: HTMLElement; live: Live; drain: () => void; scroll: (top: number) => void }) => Promise<void>) {
   const live = new Live({ hidden: () => false }, () => 0)
   const host = document.createElement('div')
   document.body.append(host)
@@ -54,6 +46,49 @@ it('keeps the opened parts of an output row when it scrolls out of the window an
     })
     drain()
     scroll(0)
+    await check({ host, live, drain, scroll })
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    pages.length = 0
+    vi.useRealTimers()
+  }
+}
+
+it('keeps a reasoning block open when an older page supplies its first row', async () => {
+  const delta = (seq: number, text: string) => row(seq, 'delta', { item: 'r1', of: 'reasoning', text })
+  const items = [
+    delta(5, 'second half '), delta(6, 'more'),
+    ...Array.from({ length: 60 }, (_, i) => row(i + 7, 'notice', { text: `note ${i}`, level: 'info' })),
+  ]
+  let giveOlder!: (page: OutputPage) => void
+  pages.push({ items, upto: 'first', older: 'o1' }, new Promise<OutputPage>(resolve => { giveOlder = resolve }))
+  await withOutput(async ({ host, drain, scroll }) => {
+    const thinking = () => host.querySelector<HTMLElement>('[data-block="thinking"]')!
+    const fold = () => thinking().querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(thinking().dataset.seq).toBe('5')
+    act(() => fold().click())
+    expect(fold().getAttribute('aria-expanded')).toBe('true')
+
+    await act(async () => giveOlder({ items: [delta(4, 'first half ')], upto: 'o0' }))
+    drain()
+    scroll(0)
+    expect(thinking().dataset.seq).toBe('4')
+    expect(fold().getAttribute('aria-expanded')).toBe('true')
+    expect(thinking().textContent).toContain('first half second half more')
+  })
+})
+
+it('keeps the opened parts of an output row when it scrolls out of the window and back', async () => {
+  const output = 'line\n'.repeat(12) + 'last line'
+  const input = 'x'.repeat(50_001) + 'input end'
+  const items = [
+    row(1, 'unknown', { detail: 'kept' }),
+    row(2, 'tool', { item: 'run', tool: 'command', phase: 'completed', input, output, exit: 0 }),
+    ...Array.from({ length: 60 }, (_, i) => row(i + 3, 'notice', { text: `note ${i}`, level: 'info' })),
+  ]
+  pages.push({ items, upto: 'first' })
+  await withOutput(async ({ host, live, drain, scroll }) => {
     const fold = () => host.querySelector<HTMLButtonElement>('[data-seq="1"] button[aria-expanded]')!
     const showAll = () => host.querySelector<HTMLButtonElement>('[data-tool] [data-output] button')
     expect(fold().getAttribute('aria-expanded')).toBe('false')
@@ -89,9 +124,5 @@ it('keeps the opened parts of an output row when it scrolls out of the window an
     scroll(0)
     expect(showAll()).not.toBeNull()
     expect(host.textContent).not.toContain('last line')
-  } finally {
-    act(() => root.unmount())
-    host.remove()
-    vi.useRealTimers()
-  }
+  })
 })

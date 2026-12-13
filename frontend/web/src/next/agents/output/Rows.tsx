@@ -12,7 +12,7 @@ import { TONE } from '../../app/roles'
 import type { Opened } from '../../chat/opened'
 import { useMinute } from '../../lib/clock'
 import { useAgentsText, useSince } from '../text'
-import { promptMessage, type Block, type OwnRow } from './blocks'
+import { blockId, promptMessage, type Block, type OwnRow } from './blocks'
 import { Diff } from './Diff'
 import { visible } from '@/content/visible'
 import { Folded, FoldRow, Plain, Prose, useBytes } from './text'
@@ -34,7 +34,8 @@ export interface RowsProps {
 }
 
 export function BlockRow({ b, opened, agent, onMessage }: { b: Block; opened?: Opened } & RowsProps) {
-  const row = useMemo(() => opened ? { opened, id: String(b.from) } : null, [opened, b.from])
+  const id = blockId(b)
+  const row = useMemo(() => opened ? { opened, id } : null, [opened, id])
   const body = (() => {
     switch (b.kind) {
       case 'text':

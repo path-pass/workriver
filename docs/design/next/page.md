@@ -742,7 +742,8 @@ the message's own place are how it shows.
   agent's machine**, and only while that machine can be reached; while it is cut off, "the
   machine is cut off" ([services.md](services.md) 6.4, 8.2). It is shown as text; a delta
   row has none (decision 99); a row of the sidecar's own (`launch`, `state`) has none either,
-  and says so.
+  and says so. When the row leaves the view and unmounts, its raw frame is discarded.
+  On returning to the row, the reader can request the frame again.
 - **Every text of a row is the harness's and is drawn as text, never as markup** (the
   manager's decision C): an agent's `message` and `delta` text is Markdown, drawn by the page's
   one renderer (`content/Markdown.tsx`, with the conversation's links, images and text rules)
@@ -773,8 +774,11 @@ the message's own place are how it shows.
 - **As built (P5)**: the output is read by the page's one protocol (rule 4): the last rows
   when the view opens, `older` when the list nears its top, and on the output notice the
   reader catches up from the position held, page after page until no `newer`; a page with
-  `file_changed` replaces the list. Each list remembers up to 500 open parts by the block's
-  first `seq` and the part's name, oldest forgotten first, across scrolling and new rows.
+  `file_changed` replaces the list. Each list remembers every fold choice for its lifetime,
+  across scrolling and reads of older and newer rows. The key combines the part's name with
+  the block's identity. For text, thinking and tools, the identity uses the block kind,
+  generation, turn and item. A standalone row uses its sequence number. Closing or replacing
+  the list discards its choices.
   Its reads are their own module, beside the
   conversation's (the manager's decision 2). Opened at its end, the list holds its bottom
   as the conversation's does (3.4): whenever its rows or its view change size it is put at
