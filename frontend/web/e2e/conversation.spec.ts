@@ -347,3 +347,44 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
   await r.locator('[data-chip="task"]').click()
   await expect(page).toHaveURL(new RegExp(`task=${task.id}`))
 })
+
+test('a service of another build stops the page: what is on screen and the draft stay, nothing more is sent, one line says so, and only its reload loads the page again (wire.md 3)', async ({ page, d }) => {
+  const b = await busy(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  await box(page).fill('a draft the stop keeps')
+  const rows = await page.locator('[data-conversation-list] [data-message]').count()
+  expect(rows).toBeGreaterThan(0)
+  // From here the service names another build on every answer.
+  const other = (u: URL) => u.pathname === '/api' || u.pathname.startsWith('/api/')
+  await page.route(other, async r => {
+    const response = await r.fetch()
+    await r.fulfill({ response, headers: { ...response.headers(), 'x-workriver-build': 'another-build' } })
+  })
+  const sent: string[] = []
+  page.on('request', r => {
+    if (other(new URL(r.url()))) sent.push(r.url())
+  })
+  let loads = 0
+  page.on('framenavigated', f => {
+    if (f === page.mainFrame()) loads += 1
+  })
+  const tabs = page.getByRole('tablist').first().getByRole('tab')
+  await tabs.nth(2).click()
+  const line = page.locator('[data-connection="updated"]')
+  await expect(line).toBeVisible()
+  await expect(line).toContainText('workriver was updated: reload this page')
+  // Stopped: what was shown stays, the draft too; another view's read sends nothing.
+  await expect(box(page)).toHaveValue('a draft the stop keeps')
+  expect(await page.locator('[data-conversation-list] [data-message]').count()).toBe(rows)
+  const before = sent.length
+  await tabs.nth(1).click()
+  await page.waitForTimeout(1500)
+  expect(sent.slice(before)).toEqual([])
+  expect(loads).toBe(0)
+  // The user's reload: the service is this page's build again, and the page goes on.
+  await page.unroute(other)
+  await line.getByRole('button').click()
+  await expect(page.locator('[data-conversation-list]')).toBeVisible()
+  await expect(page.locator('[data-connection="updated"]')).toHaveCount(0)
+  expect(loads).toBeGreaterThan(0)
+})

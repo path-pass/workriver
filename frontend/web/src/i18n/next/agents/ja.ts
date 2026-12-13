@@ -28,7 +28,6 @@ const ja: OneForm<typeof en> = {
     stopped: '停止',
     stoppedWhy: '停止：{{why}}',
     blocked: 'あなたを待っています',
-    working: '作業中',
     workingTurn: '作業中、ターン {{turn}}',
     idle: '{{since}} から待機中',
   },
@@ -39,6 +38,7 @@ const ja: OneForm<typeof en> = {
   beside: {
     quota: 'クォータ待ち、{{since}} から',
     signIn: 'サインインの期限切れ、{{since}} から',
+    other: '使用できません（{{reason}}）、{{since}} から',
   },
   lessThanMinute: '1分未満',
   held: '未確認のメッセージで {{time}} 止まっています',

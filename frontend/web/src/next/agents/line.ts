@@ -100,24 +100,25 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
         note: a.role === 'worker' ? { key: 'note.leadCanResume' } : null,
       }
     case 'blocked':
-      return { ...base, says: { key: 'row.blocked' }, tone: 'you', acts: stoppable(a, ['stop', 'close']) }
+      return { ...base, says: { key: 'row.blocked' }, tone: 'you', acts: ['stop', 'close'] }
     case 'working':
-      return { ...base, says: a.turn !== null ? { key: 'row.workingTurn', values: { turn: a.turn } } : { key: 'row.working' }, tone: 'amber', acts: stoppable(a, ['stop', 'close']) }
+      return { ...base, says: { key: 'row.workingTurn', values: { turn: a.turn } }, tone: 'amber', acts: ['stop', 'close'] }
     case 'idle':
       return { ...base, says: { key: 'row.idle', values: { since: a.state_since_ms } }, tone: 'neutral', acts: ['close'] }
+    default:
+      // The service's own rows: one it does not send is its fault, thrown to the row's boundary.
+      throw new Error(`an agent's row the service does not send: ${(s satisfies never as { row: string }).row}`)
   }
-}
-
-/** A stop names the turn the line showed: none without one. */
-function stoppable(a: Agent, acts: Act[]): Act[] {
-  return a.turn === null ? acts.filter(x => x !== 'stop') : acts
 }
 
 /** Beside the state: that its harness cannot be used, why and since when (rows 12, 12a). */
 export function unusable(a: Agent): (Words & { tone: Tone }) | null {
   if (a.unusable_reason === null || a.unusable_since_ms === null) return null
   const values = { since: a.unusable_since_ms }
-  return a.unusable_reason === 'quota' ? { key: 'beside.quota', values, tone: 'neutral' } : { key: 'beside.signIn', values, tone: 'you' }
+  // A reason the harness states: the two the page has words for, any other as it came.
+  if (a.unusable_reason === 'quota') return { key: 'beside.quota', values, tone: 'neutral' }
+  if (a.unusable_reason === 'sign_in') return { key: 'beside.signIn', values, tone: 'you' }
+  return { key: 'beside.other', values: { ...values, reason: a.unusable_reason }, tone: 'hold' }
 }
 
 /** How long a begun message may stay unconfirmed before the line hints "may be stuck" (decision 149: the manager's estimate). */

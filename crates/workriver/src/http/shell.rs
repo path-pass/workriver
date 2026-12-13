@@ -17,7 +17,7 @@
 //!
 //! **One build** (wire.md 3): `vite build` writes its id beside the page (`build.txt`);
 //! [`build`] reads it from the embedded build, and every API answer ([`answer::guard`]) and the
-//! change stream's first event name it, so a page of another build loads the document again.
+//! change stream's first event name it, so a page of another build stops and says so.
 
 use std::sync::OnceLock;
 
@@ -64,7 +64,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
 
 async fn shell(uri: Uri) -> Response {
     let path = uri.path();
-    if path == "/api" || path.starts_with("/api/") {
+    if super::answer::is_api(path) {
         return Refusal::missing("http.no_route", format!("no route {path}")).into_response();
     }
     serve::<Build>(path)

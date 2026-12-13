@@ -9,7 +9,8 @@ import { useEffect, useRef, useState } from 'react'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
 import { Refused } from '../api/client'
-import type { Harness, Load as LoadRead, Machine } from '../api/wire'
+import type { UserMachine as Machine } from '../api/calls'
+import type { Harness, Load as LoadRead } from '../api/wire'
 import { FailedRead, Placeholder } from '../app/frames'
 import { TONE } from '../app/roles'
 import { shortTime } from '../agents/line'
@@ -33,8 +34,7 @@ export function Card({ machine: m }: { machine: Machine }) {
 /** The harnesses, a table that scrolls sideways when narrow: executable and version, the behaviour test, quota as last seen, an expired sign-in. */
 function Harnesses({ machine: m }: { machine: Machine }) {
   const { t, lang } = useMachinesText()
-  // The user's addition (R1): the page reads as the user, so it is there.
-  const signIns = m.sign_in ?? []
+  const signIns = m.sign_in
   const signIn = (h: string) => signIns.find(r => r.harness === h)
   const known = new Set(m.harnesses.map(h => h.harness))
   // A sign-in row of a harness the machine's rows do not name is still said.

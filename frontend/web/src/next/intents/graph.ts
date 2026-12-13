@@ -58,6 +58,9 @@ export function look(state: TaskState): Look {
       return 'dropped'
     case 'todo':
       return 'todo'
+    default:
+      // The service's own states: one it does not send is its fault, thrown to the row's boundary.
+      throw new Error(`a task state the service does not send: ${state satisfies never}`)
   }
 }
 

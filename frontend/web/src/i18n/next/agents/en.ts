@@ -28,7 +28,6 @@ const en = {
     stopped: 'stopped',
     stoppedWhy: 'stopped: {{why}}',
     blocked: 'waiting for you',
-    working: 'working',
     workingTurn: 'working, turn {{turn}}',
     idle: 'idle since {{since}}',
   },
@@ -39,6 +38,7 @@ const en = {
   beside: {
     quota: 'waiting for quota, since {{since}}',
     signIn: 'its sign-in expired, since {{since}}',
+    other: 'cannot be used ({{reason}}), since {{since}}',
   },
   lessThanMinute: 'less than a minute',
   held: 'held at an unconfirmed message for {{time}}',

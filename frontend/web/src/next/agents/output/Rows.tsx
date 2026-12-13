@@ -70,7 +70,7 @@ function useCode() {
 function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => void }) {
   const { t } = useAgentsText()
   const code = useCode()
-  const b = row.body
+  const b = row.fields
   const quiet = (text: string, tone?: string) => <p className={cn('text-xs', tone ?? 'text-ink-2')}>{text}</p>
   switch (row.kind) {
     case 'prompt': {
@@ -119,14 +119,14 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
     case 'other':
       return (
         <Folded label={t('out.other')}>
-          <Plain text={JSON.stringify(b.native ?? b, null, 2)} />
+          <Plain text={JSON.stringify(b.native ?? row.body, null, 2)} />
         </Folded>
       )
     default:
-      // A kind the page does not know (wire.md 3): its name, its body as the JSON it is.
+      // A kind the page has no drawing of (wire.md 3): its name, its body as the JSON it came as.
       return (
         <Folded label={shownText((row as Read).kind)}>
-          <Plain text={JSON.stringify(b, null, 2)} />
+          <Plain text={JSON.stringify((row as Read).body, null, 2) ?? String((row as Read).body)} />
         </Folded>
       )
   }
@@ -136,7 +136,7 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
 function Turn({ row }: { row: Read }) {
   const { t, num: n } = useAgentsText()
   const code = useCode()
-  const b = row.body
+  const b = row.fields
   const turn = row.turn ?? ''
   if (b.phase === 'started')
     return (
@@ -187,17 +187,17 @@ function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { ki
   const code = useCode()
   // A tool's block has a row once its first came; a delta of it alone has none yet.
   const first = started ?? last
-  const b = last?.body ?? {}
+  const b = last?.fields ?? {}
   const done = b.phase === 'completed'
   const exit = num(b.exit)
-  const input = shown(b.input ?? started?.body.input) ?? (streamed.input || null)
+  const input = shown(b.input ?? started?.fields.input) ?? (streamed.input || null)
   const output = shown(b.output) ?? (streamed.output || null)
-  const kind = str(b.tool ?? started?.body.tool)
+  const kind = str(b.tool ?? started?.fields.tool)
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
       <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
         <span className="text-ink-2">{code('out.tool', kind)}</span>
-        <span className="min-w-0 font-mono break-all">{shownText(b.title) || shownText(started?.body.title)}</span>
+        <span className="min-w-0 font-mono break-all">{shownText(b.title) || shownText(started?.fields.title)}</span>
         {done ? (
           <span className={cn(exit !== null && exit !== 0 ? TONE.hold : 'text-ink-2')} data-exit={exit ?? undefined}>
             {exit !== null ? t('out.exit', { code: exit }) : t('out.completed')}

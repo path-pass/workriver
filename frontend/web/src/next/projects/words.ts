@@ -28,6 +28,8 @@ export function intentLine(i: Intent): Said {
       return { key: 'intent.done', tone: 'water' }
     case 'abandoned':
       return { key: 'intent.abandoned', tone: 'neutral' }
+    default:
+      throw new Error(`an intent state the service does not send: ${i.state satisfies never}`)
   }
 }
 

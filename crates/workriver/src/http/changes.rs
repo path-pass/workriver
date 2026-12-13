@@ -197,7 +197,7 @@ fn events(held: Held, first: String) -> impl Stream<Item = Result<Event, Infalli
 }
 
 /// The first event of a stream (`stream`): its name, and the page build this service holds
-/// (wire.md 3: a page of another build loads the document again).
+/// (wire.md 3: a page of another build stops).
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct Opened {

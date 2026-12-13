@@ -795,13 +795,19 @@ fn no_cross_origin_header_is_sent() {
 
 #[test]
 fn every_api_answer_names_the_build_the_stream_names() {
-    // wire.md 3: a page of another build loads the document again, from any answer or the
+    // wire.md 3: a page of another build stops, from any answer or the
     // stream's first event; so every API answer, a refusal and an unknown route included,
     // names the one build. The page's own files do not.
     let (fx, s, user) = served();
     let build = Stream::open(s.port, &session(&s)).ok().unwrap().next().1["build"].as_str().unwrap().to_string();
     let bearer = format!("Bearer {user}");
-    let mut answers = vec![request(s.port, "GET", "/api/no-such-route", &[("Authorization", bearer.as_str())], None), request(s.port, "GET", "/api/session", &[], None)];
+    let mut answers = vec![
+        request(s.port, "GET", "/api/no-such-route", &[("Authorization", bearer.as_str())], None),
+        request(s.port, "GET", "/api", &[("Authorization", bearer.as_str())], None),
+        request(s.port, "GET", "/api/session", &[], None),
+        // The change stream refused: the page reads the build before it drops a session.
+        request(s.port, "GET", "/api/changes", &[], None),
+    ];
     for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
         answers.push(request(s.port, method, &path, &[("Authorization", bearer.as_str())], None));
     }

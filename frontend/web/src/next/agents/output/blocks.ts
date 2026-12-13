@@ -66,7 +66,7 @@ export function blocks(items: OutputItem[]): Block[] {
       continue
     }
     const x = outputRead(row)
-    const item = str(x.body.item)
+    const item = str(x.fields.item)
     // An item's rows join only within their turn; a row that names no item is a block of its own.
     const key = item ? `${turnOf(x)}/${item}` : `seq:${x.seq}`
     switch (x.kind) {
@@ -74,17 +74,17 @@ export function blocks(items: OutputItem[]): Block[] {
         continue
       case 'delta': {
         // A delta adds what came since; it has no frame of its own (decision 99).
-        const of = x.body.of as DeltaOf
+        const of = x.fields.of as DeltaOf
         switch (of) {
           case 'input':
           case 'output':
-            tool(x, key).streamed[of] += str(x.body.text)
+            tool(x, key).streamed[of] += str(x.fields.text)
             continue
           case 'message':
-            text(x, 'text', key).text += str(x.body.text)
+            text(x, 'text', key).text += str(x.fields.text)
             continue
           case 'reasoning':
-            text(x, 'thinking', key).text += str(x.body.text)
+            text(x, 'thinking', key).text += str(x.fields.text)
             continue
           default:
             return notOurs(of, x.seq)
@@ -94,19 +94,19 @@ export function blocks(items: OutputItem[]): Block[] {
       case 'reasoning': {
         // A whole row is the item's text.
         const b = text(x, x.kind === 'message' ? 'text' : 'thinking', key)
-        b.text = str(x.body.text)
+        b.text = str(x.fields.text)
         b.raw = x.seq
         continue
       }
       case 'tool': {
         const b = tool(x, key)
-        if (b.started === null && x.body.phase === 'started') b.started = x
+        if (b.started === null && x.fields.phase === 'started') b.started = x
         b.last = x
         b.raw = x.seq
         continue
       }
       case 'turn':
-        if (x.body.phase === 'ended') ended.add(turnOf(x))
+        if (x.fields.phase === 'ended') ended.add(turnOf(x))
         out.push({ kind: 'row', from, row: x as OwnRow })
         continue
       default:

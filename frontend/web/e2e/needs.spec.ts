@@ -250,7 +250,7 @@ test("a command with no space in a long run, and where it runs, break inside the
   expect((await drawn.locator('[data-cwd] span').evaluate(last)).inside).toBe(true)
 })
 
-test('a request and an output row of a kind the page does not know are drawn as themselves: the kind as its text, the body as its JSON (wire.md 3)', async ({ page, d }) => {
+test('a request and an output row of a kind the page has no drawing of are drawn as they came, and the request is answered as any other (wire.md 3)', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   let lead: { id: string; intent: string } | undefined
   await expect
@@ -279,12 +279,13 @@ test('a request and an output row of a kind the page does not know are drawn as 
   await expect(row.locator('[data-unknown-kind]')).toHaveText('hologram')
   const card = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card
   await row.getByRole('button').click()
-  // The card: its kind and what it asks as text; what accepting does is not on it, so only declining is offered.
+  // The card: its kind as its head, the request whole as text, and every option it offers on.
   const drawn = page.locator(`[data-message="${card}"] [data-card="approval"]`)
   await expect(drawn.locator('[data-unknown-kind]')).toHaveText('hologram')
   await expect(drawn.locator('pre').first()).toHaveText('project the hologram')
-  await expect(drawn.getByRole('button', { name: /^decline$/i })).toBeEnabled()
-  await expect(drawn.locator('[data-options] button').first()).toBeDisabled()
+  await expect(drawn.locator('pre', { hasText: 'item/hologram/requestApproval' })).toBeVisible()
+  await expect(drawn.locator('[data-options] button')).toHaveCount(2)
+  for (const b of await drawn.locator('[data-options] button').all()) await expect(b).toBeEnabled()
   // The agent's output: the row of that kind, its body the JSON it is, its markup never drawn.
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${lead!.intent}?view=agents&agent=${lead!.id}`)
   const holo = page.locator('[data-output-list] [data-block][data-kind="hologram"]').last()

@@ -16,7 +16,11 @@ export type ApprovalKind = 'command' | 'file' | 'permissions' | 'tool' | 'questi
 
 const APPROVAL_KINDS: Record<ApprovalKind, true> = { command: true, file: true, permissions: true, tool: true, question: true, denied: true }
 
-/** An approval's kind as the page understands it, or null for one it does not know (drawn as its own text). */
+/**
+ * An approval's kind as the page has a drawing of, or null for one it has none of: that one is
+ * drawn as it came (its kind as the head, the request whole as text). Knowing a kind decides
+ * only how it is drawn, never what may be answered.
+ */
 export function approvalKind(kind: string): ApprovalKind | null {
   return Object.hasOwn(APPROVAL_KINDS, kind) ? (kind as ApprovalKind) : null
 }
@@ -36,14 +40,55 @@ export interface Question {
   multi?: boolean
 }
 
+const optional = (v: unknown, type: 'string' | 'boolean') => v === undefined || typeof v === type
+
+/** A question as the page draws it, or null for a value of another shape. */
+function questionOf(v: unknown): Question | null {
+  const q = fieldsOf(v)
+  if (typeof q.id !== 'string' || typeof q.text !== 'string' || !optional(q.header, 'string') || !optional(q.other, 'boolean') || !optional(q.multi, 'boolean')) return null
+  let options: Question['options']
+  if (q.options !== undefined) {
+    if (!Array.isArray(q.options)) return null
+    options = []
+    for (const o of q.options) {
+      const f = fieldsOf(o)
+      if (typeof f.label !== 'string' || !optional(f.description, 'string')) return null
+      options.push(f.description === undefined ? { label: f.label } : { label: f.label, description: f.description as string })
+    }
+  }
+  return { id: q.id, text: q.text, other: q.other === true, ...(q.header !== undefined && { header: q.header as string }), ...(options && { options }), ...(q.multi !== undefined && { multi: q.multi as boolean }) }
+}
+
 /** An approval's form (`Approval.form`, a JSON value on the wire). */
 export interface Form {
   questions: Question[]
 }
 
-/** An approval's form as the page draws it, or null for a value that is none. */
+/**
+ * An approval's form as the page draws it, every field it reads checked, or null for a value of
+ * another shape: that one is shown as the JSON it is.
+ */
 export function formOf(v: unknown): Form | null {
-  return Array.isArray(fieldsOf(v).questions) ? (v as Form) : null
+  const qs = fieldsOf(v).questions
+  if (!Array.isArray(qs)) return null
+  const questions: Question[] = []
+  for (const x of qs) {
+    const q = questionOf(x)
+    if (q === null) return null
+    questions.push(q)
+  }
+  return { questions }
+}
+
+/** A form's answer as the page reads it (each question's id with the texts given), or null for another shape. */
+export function formAnswerOf(v: unknown): Record<string, string[]> | null {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
+  const out: Record<string, string[]> = {}
+  for (const [k, x] of Object.entries(v)) {
+    if (!Array.isArray(x) || !x.every(t => typeof t === 'string')) return null
+    out[k] = x
+  }
+  return out
 }
 
 /** The kinds of an output's rows the page draws (sidecar.md 4.3); another is drawn as its own text. */
@@ -57,10 +102,10 @@ export type OutputKind =
  */
 export type DeltaOf = 'message' | 'reasoning' | 'input' | 'output'
 
-/** An output row with its body (sidecar.md 4.3), its body read as an object's fields. */
-export type OutputRead = Extract<OutputItem, { body: unknown }> & { body: Record<string, unknown> }
+/** An output row with its body (sidecar.md 4.3): the body as it came, and its fields for the readers of known kinds. */
+export type OutputRead = Extract<OutputItem, { body: unknown }> & { fields: Record<string, unknown> }
 
-/** `x` with its body read as an object's fields: itself when it is one (a row's body always is). */
+/** `x` with its body's fields beside it; the body itself stays as it came, whatever it is. */
 export function outputRead(x: Extract<OutputItem, { body: unknown }>): OutputRead {
-  return (x.body !== null && typeof x.body === 'object' && !Array.isArray(x.body) ? x : { ...x, body: {} }) as OutputRead
+  return { ...x, fields: fieldsOf(x.body) }
 }

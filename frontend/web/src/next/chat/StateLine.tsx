@@ -78,6 +78,8 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
         const ord = new Intl.PluralRules(lang, { type: 'ordinal' }).select(b.place)
         return t(`place.${ord === 'one' || ord === 'two' || ord === 'few' ? ord : 'other'}`, { n: b.place })
       }
+      default:
+        throw new Error(`a fact beside a state the service does not send: ${(b satisfies never as Beside).kind}`)
     }
   }
 }

@@ -4,6 +4,7 @@
 // answer's body carries in this origin's storage. Every request to /api sends it as
 // `Authorization: Bearer`; nothing is a cookie, and no address carries a credential.
 import { recall } from '@/lib/storage'
+import { BUILD, BUILD_HEADER, STOP, type Stop } from './build'
 
 /** Where the session's token is kept: this origin's own storage. */
 export const TOKEN_KEY = 'workriver.session'
@@ -51,11 +52,21 @@ export function takeCode(d: Deps): string | null {
   return codeIn(hash)
 }
 
-/** What an exchange of a code came to. */
-export type Exchange = { token: string } | { refused: true } | { unreachable: true }
+/** What an exchange of a code came to; `stopped`: the service is another build (build.ts). */
+export type Exchange = { token: string } | { refused: true } | { unreachable: true } | { stopped: true }
 
-/** Posts a code for a session; its token is kept in this origin's storage. */
-export async function exchange(d: Deps, code: string): Promise<Exchange> {
+/** The page's build and its stop (build.ts). */
+export interface Builds {
+  readonly build: string
+  readonly stop: Stop
+}
+
+/**
+ * Posts a code for a session; its token is kept in this origin's storage. An answer of another
+ * build stops the page (build.ts) and is acted on in one way only: a token it carries is kept,
+ * for the code was spent and the document the user loads next signs in with it.
+ */
+export async function exchange(d: Deps, code: string, b: Builds = { build: BUILD, stop: STOP }): Promise<Exchange> {
   let r: Response
   try {
     r = await d.fetch('/api/sign-in', {
@@ -67,13 +78,15 @@ export async function exchange(d: Deps, code: string): Promise<Exchange> {
   } catch {
     return { unreachable: true }
   }
-  if (!r.ok) return r.status >= 500 ? { unreachable: true } : { refused: true }
+  const other = b.stop.met(b.build, r.headers.get(BUILD_HEADER))
+  if (!r.ok) return other ? { stopped: true } : r.status >= 500 ? { unreachable: true } : { refused: true }
   try {
-    const { token } = (await r.json()) as { token: string }
+    const { token } = (await r.json()) as { token: unknown }
+    if (typeof token !== 'string') return other ? { stopped: true } : { unreachable: true }
     d.storage.setItem(TOKEN_KEY, token)
-    return { token }
+    return other ? { stopped: true } : { token }
   } catch {
-    return { unreachable: true }
+    return other ? { stopped: true } : { unreachable: true }
   }
 }
 
@@ -82,18 +95,19 @@ export async function exchange(d: Deps, code: string): Promise<Exchange> {
  * failed (the sign-in page, with the reason; a code that got no answer is held for a retry,
  * never put back in the address).
  */
-export type Start = { kind: 'session'; token: string } | { kind: 'none' } | { kind: 'failed'; why: 'refused' | 'unreachable'; code: string | null }
+export type Start = { kind: 'session'; token: string } | { kind: 'none' } | { kind: 'failed'; why: 'refused' | 'unreachable'; code: string | null } | { kind: 'stopped' }
 
 /**
  * The session's token: the one a code in the address is exchanged for (a sign-in fragment is
  * taken out of the address first, whatever the exchange answers), else the one kept. The code
  * is added to `posted`, the codes this document has posted.
  */
-export async function startSession(d: Deps, posted?: Set<string>): Promise<Start> {
+export async function startSession(d: Deps, posted?: Set<string>, b?: Builds): Promise<Start> {
   const code = takeCode(d)
   if (code) {
     posted?.add(code)
-    const x = await exchange(d, code)
+    const x = await exchange(d, code, b)
+    if ('stopped' in x) return { kind: 'stopped' }
     if ('token' in x) return { kind: 'session', token: x.token }
     if ('unreachable' in x) return { kind: 'failed', why: 'unreachable', code }
     const kept = d.storage.getItem(TOKEN_KEY)

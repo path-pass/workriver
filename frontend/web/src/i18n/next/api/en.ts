@@ -4,6 +4,7 @@ const en = {
   signedOut: 'the session ended; sign in again',
   sessionMoved: 'this browser signed in again meanwhile; nothing was sent, try again',
   unknown: 'something went wrong',
+  broken: 'the service answered without {{field}}',
   codes: {
     work_intent_not_draft: 'This intent is no longer a draft.',
     work_intent_not_delegated: 'This intent is not delegated.',

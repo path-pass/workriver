@@ -45,6 +45,8 @@ const zhCN: OneForm<typeof en> = {
   },
   lost: '未连接：显示的内容可能已过时。正在重试…',
   lostSince: '自 {{time}} 起未连接：显示的内容可能已过时。正在重试…',
+  updated: 'workriver 已更新：请重新加载此页面',
+  reload: '重新加载',
   counts: { doing: '进行中 {{count}}', waiting: '等你 {{count}}', todo: '待做 {{count}}', delivered: '已交付 {{count}}', answered: '已回答 {{count}}', dropped: '已放弃 {{count}}' },
 }
 export default zhCN

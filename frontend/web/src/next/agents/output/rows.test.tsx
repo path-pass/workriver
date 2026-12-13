@@ -175,6 +175,21 @@ describe('the harness text drawn as text', () => {
     expect(unknown.querySelector('b')).toBeNull()
   })
 
+  it('a body that is no object keeps its value: drawn as the JSON it came as, never as {} (wire.md 3)', () => {
+    for (const body of ['plain words', [1, 'two'], 42, null, true]) {
+      act(() => root.render(<></>))
+      draw([{ ...row('notice', {}), kind: 'hologram', body } as unknown as OutputItem])
+      const b = host.querySelector('[data-kind="hologram"]')!
+      act(() => b.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+      expect(JSON.parse(b.querySelector('[data-plain]')!.textContent!)).toEqual(body)
+    }
+    act(() => root.render(<></>))
+    draw([{ ...row('other', {}), body: ['a', 'native', 'frame'] } as unknown as OutputItem])
+    const o = host.querySelector('[data-kind="other"]')!
+    act(() => o.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    expect(JSON.parse(o.querySelector('[data-plain]')!.textContent!)).toEqual(['a', 'native', 'frame'])
+  })
+
   it(`a long line is folded by characters as well as lines; a text over ${LARGE} characters is shown folded as plain text, with its size and show all`, () => {
     draw([row('tool', codex.command('call_1', 'completed', { output: 'y'.repeat(100_000), exit: 0 }))])
     expect(host.querySelectorAll('[data-plain]')[1]!.textContent!.length).toBe(FOLD_CHARS)

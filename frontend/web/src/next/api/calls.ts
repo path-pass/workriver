@@ -1,15 +1,27 @@
 // The calls of the page (page.md 14.1, 14.2; 21.2's A1 row), each one request (a list whole:
 // services.md 4.3). One POST per act of the user, naming the exact target.
-import { http, type Receipt } from './client'
+import { Broken, http, notRead, type Receipt } from './client'
 import { withQuery } from './pages'
 import type {
-  Agent, AgentNow, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
+  Agent, AgentNow, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
   Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
 } from './wire'
 
 const enc = encodeURIComponent
+
+/**
+ * A field the route always sends to this caller, though the answer's type serves others too
+ * (wire.md 3): missing, the answer is the service's fault and is refused, never filled in.
+ */
+function sent<T>(v: T | null | undefined, field: string): T {
+  if (v === undefined || v === null) throw new Broken(field)
+  return v
+}
+
+/** A machine as the user reads it: with its expired sign-ins (the user's alone). */
+export type UserMachine = Omit<Machine, 'sign_in'> & { sign_in: SignIn[] }
 
 export const session = () => http().get<Session>('/api/session')
 
@@ -75,7 +87,11 @@ export const agentProcesses = (agent: string) => http().get<Processes>(`/api/age
 export const lineDiff = (line: string, way: { commit?: string; after?: string } = {}) => http().get<LineDiff>(withQuery(`/api/lines/${enc(line)}/diff`, way))
 export const lineWhole = (line: string, way: { commit?: string; reading: string; path: string }) => http().get<WholeFile>(withQuery(`/api/lines/${enc(line)}/whole`, way))
 
-export const machines = () => http().get<Machines>('/api/machines')
+/** The machines, as the user reads them (R18): each with its expired sign-ins. */
+export const machines = (): Promise<Omit<Machines, 'items'> & { items: UserMachine[] }> =>
+  http()
+    .get<Machines>('/api/machines')
+    .then(r => ({ ...r, items: r.items.map(m => ({ ...m, sign_in: sent(m.sign_in, 'sign_in') })) }))
 
 /** A machine's agents' processes and leftovers, its output files, its sweeps not final, read from it now (R19, R13, R24). */
 export const machineProcesses = (machine: string) => http().get<MachineProcesses>(`/api/machines/${enc(machine)}/processes`)
@@ -87,7 +103,10 @@ export const load = (machine: string) => http().get<Load>(`/api/machines/${enc(m
 export const merges = (project: string) => http().get<Items<ProjectMerge>>(`/api/projects/${enc(project)}/merges`).then(r => r.items)
 
 /** A project's open to-dos in rank order, and how many are archived (R21). */
-export const todos = (project: string) => http().get<Todos>(`/api/projects/${enc(project)}/todos`)
+export const todos = (project: string): Promise<Omit<Todos, 'archived'> & { archived: number }> =>
+  http()
+    .get<Todos>(`/api/projects/${enc(project)}/todos`)
+    .then(r => ({ ...r, archived: sent(r.archived, 'archived') }))
 
 /** A project's archived to-dos, newest first (R21). */
 export const archivedTodos = (project: string) => http().get<Todos>(`/api/projects/${enc(project)}/todos?state=archived`).then(r => r.items)
@@ -160,7 +179,10 @@ export const rankTodo = (id: string, r: TodoRankIn): Promise<TodoReceipt> => htt
 export const archiveTodo = (id: string): Promise<TodoReceipt> => http().post(`/api/todos/${enc(id)}/archive`)
 export const restoreTodo = (id: string): Promise<TodoReceipt> => http().post(`/api/todos/${enc(id)}/restore`)
 /** W18a: the to-do started, the draft it became and its record card. */
-export const startTodo = (id: string): Promise<TodoReceipt> => http().post(`/api/todos/${enc(id)}/start`)
+export const startTodo = (id: string): Promise<Receipt<Omit<TodoNow, 'intent'> & { intent: Intent }>> =>
+  http()
+    .post<TodoNow>(`/api/todos/${enc(id)}/start`)
+    .then(r => (notRead(r) ? r : { ...r, intent: sent(r.intent, 'intent') }))
 
 // --- writes: W25 (a message), W28 to W30 (an agent) ---
 

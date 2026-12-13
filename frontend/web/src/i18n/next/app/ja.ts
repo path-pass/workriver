@@ -45,6 +45,8 @@ const ja: OneForm<typeof en> = {
   },
   lost: '未接続：表示内容は古い可能性があります。再試行中…',
   lostSince: '{{time}} から未接続：表示内容は古い可能性があります。再試行中…',
+  updated: 'workriver が更新されました：このページを再読み込みしてください',
+  reload: '再読み込み',
   counts: { doing: '作業中 {{count}}', waiting: 'あなた待ち {{count}}', todo: '未着手 {{count}}', delivered: '納品済み {{count}}', answered: '回答済み {{count}}', dropped: '取りやめ {{count}}' },
 }
 export default ja

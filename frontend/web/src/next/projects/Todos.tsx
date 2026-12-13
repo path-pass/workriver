@@ -134,8 +134,7 @@ export function Todos({ project }: { project: string }) {
             }}
           />
         )}
-        {/* The open list's addition: always there for it. */}
-        <Archived project={project} count={live.data.archived ?? 0} />
+        <Archived project={project} count={live.data.archived} />
       </div>
     </div>
   )
@@ -182,7 +181,7 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
           void w.run(async () => {
             const r = await calls.startTodo(todo.id)
             // The user's own start picks the new draft (the user, 2026-12-02).
-            const intent = notRead(r) ? (typeof r.written.intent === 'string' ? r.written.intent : null) : (r.intent?.id ?? null)
+            const intent = notRead(r) ? (typeof r.written.intent === 'string' ? r.written.intent : null) : r.intent.id
             if (intent) go({ kind: 'intent', project: todo.project, intent })
           })
         }

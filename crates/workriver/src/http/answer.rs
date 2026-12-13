@@ -272,7 +272,7 @@ async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap) -> Result<(usiz
 /// the one shape. Every API answer carries [`API_POLICY`], beside any policy of its own (an
 /// attachment's `sandbox`), so that one that is ever a document loads and frames nothing.
 pub async fn guard(state: State<Arc<Entry>>, request: Request, next: Next) -> Response {
-    let api = request.uri().path().starts_with("/api/");
+    let api = is_api(request.uri().path());
     let mut response = checked(state, request, next).await;
     let h = response.headers_mut();
     h.remove(header::SET_COOKIE);
@@ -287,13 +287,18 @@ pub async fn guard(state: State<Arc<Entry>>, request: Request, next: Next) -> Re
     }
     if api {
         h.append(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(API_POLICY));
-        // The page build this service holds: a page of another build loads the document again
-        // (wire.md 3).
+        // The page build this service holds: a page of another build stops (wire.md 3).
         if let Ok(build) = HeaderValue::from_str(super::shell::build()) {
             h.insert(super::shell::BUILD_HEADER, build);
         }
     }
     response
+}
+
+/// Whether `path` is the API's: `/api` itself or under it. The guard, its checks and the shell
+/// ask this one question.
+pub(super) fn is_api(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
 }
 
 /// The guard's checks and the route: every answer, the guard's own refusals included, then
@@ -303,7 +308,7 @@ async fn checked(State(e): State<Arc<Entry>>, request: Request, next: Next) -> R
     if !host.is_some_and(loopback) {
         return Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.host_not_loopback", "this service answers only to 127.0.0.1, localhost or [::1]").into_response();
     }
-    let api = request.uri().path().starts_with("/api/");
+    let api = is_api(request.uri().path());
     let (most, within) = match budget(&e, request.uri().path(), request.headers()).await {
         Ok(b) => b,
         Err(refused) => return refused.into_response(),

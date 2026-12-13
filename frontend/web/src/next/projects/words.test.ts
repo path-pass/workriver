@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Agent, Intent, Team } from '../api/wire'
-import { actsOf, managerStartable, rankFor, stateAct } from './words'
+import type { Agent, Intent, TaskState, Team } from '../api/wire'
+import { look } from '../intents/graph'
+import { actsOf, intentLine, managerStartable, rankFor, stateAct } from './words'
 
 const agent = (state: Agent['state'], more: Partial<Agent> = {}): Agent => ({
   id: 'a', machine: 'm', project: 'p', intent: null, role: 'manager', name: 'mgr', harness: 'codex', model: null, generation: 2, turn: 0,
@@ -111,5 +112,12 @@ describe('ranking in one write (W11)', () => {
         expect(list.map(i => i.id)).toEqual(want)
       }
     }
+  })
+})
+
+describe("the service's own values: one a switch does not name is the service's fault, thrown (wire.md 3)", () => {
+  it('an intent state or a task state the service does not send throws, for the row to fall to its boundary', () => {
+    expect(() => intentLine({ state: 'paused' } as unknown as Intent)).toThrow(/paused/)
+    expect(() => look('new' as unknown as TaskState)).toThrow(/new/)
   })
 })

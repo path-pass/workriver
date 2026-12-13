@@ -79,6 +79,8 @@ function label(n: Name, t: ReturnType<typeof useChatText>['t']): string {
       return n.name
     case 'not_here':
       return t('chip.notHere')
+    default:
+      throw new Error(`a name the service does not send: ${(n satisfies never as Name).kind}`)
   }
 }
 
@@ -96,6 +98,8 @@ function target(n: Name, id: string, l: Lookup): Address | undefined {
     }
     case 'not_here':
       return undefined
+    default:
+      throw new Error(`a name the service does not send: ${(n satisfies never as Name).kind}`)
   }
 }
 

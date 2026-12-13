@@ -84,7 +84,8 @@ function signIn(failed?: Failed) {
 
 /** What an exchange of `code` came to, for a page not running yet. */
 function after(x: Exchange, code: string) {
-  if ('token' in x) return run()
+  // Another build: the page runs stopped, saying so (build.ts); it reads and sends nothing.
+  if ('token' in x || 'stopped' in x) return run()
   if ('refused' in x) return signIn({ why: 'refused' })
   const retry = () => {
     signIn({ why: 'unreachable', retry, busy: true })
@@ -106,7 +107,7 @@ async function fresh() {
 async function start() {
   window.addEventListener('hashchange', () => void fresh())
   const s = await startSession(d, posted)
-  if (s.kind === 'session') return run()
+  if (s.kind === 'session' || s.kind === 'stopped') return run()
   if (s.kind === 'failed' && s.why === 'unreachable' && s.code) {
     const x: Exchange = { unreachable: true }
     return after(x, s.code)

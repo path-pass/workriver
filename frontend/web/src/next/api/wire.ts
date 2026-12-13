@@ -573,7 +573,7 @@ export type Notice = { kinds: Array<string>, };
 
 /**
  * The first event of a stream (`stream`): its name, and the page build this service holds
- * (wire.md 3: a page of another build loads the document again).
+ * (wire.md 3: a page of another build stops).
  */
 export type Opened = { stream: string, build: string, };
 
