@@ -77,10 +77,11 @@ pub fn table(launch: &Launch, by: Instant) -> Box<dyn Table> {
     Box::new(Until(by))
 }
 
-/// The set of one read of `table`: a table that cannot be read gives the held leader alone,
-/// and why (6.0, A4).
-pub fn snapshot(table: &dyn Table, look: Look) -> Set {
-    Set::read(table, look.clone()).unwrap_or_else(|why| Set::held_only(look, why))
+/// The set of one read of `table`, looking for processes no later than `until` (6.1.1): a
+/// table that cannot be listed by then gives the held leader alone, and why (6.0, A4), under
+/// the boot when that is read, so that a later moment lists it again.
+pub fn snapshot(table: &dyn Table, look: Look, until: Option<Instant>) -> Set {
+    Set::read_within(table, look.clone(), until).unwrap_or_else(|why| Set::held_only_on(table, look, why))
 }
 
 #[cfg(test)]

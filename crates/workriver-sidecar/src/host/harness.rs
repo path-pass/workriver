@@ -262,7 +262,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
     let began = std::time::Instant::now();
     let by = began + super::ending::CLOSE_ALL;
     let table = super::tied::table(launch, by);
-    let mut set = super::tied::snapshot(&*table, super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, by));
+    let mut set = super::tied::snapshot(&*table, super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, by), Some(began + super::ending::FIRST_LOOK));
     let exited = || {
         let how = process::exited(pid).ok().flatten()?;
         let mut g = hold.lock();

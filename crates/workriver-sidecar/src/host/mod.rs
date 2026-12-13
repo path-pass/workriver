@@ -353,7 +353,7 @@ impl Host {
                     let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                     let daemon = tied::reader(None, &self.launch, by);
                     let table = tied::table(&self.launch, by);
-                    self.set = Some(tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Died, by)));
+                    self.set = Some(tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Died, by), None));
                     self.ending = Some(Ending::new(now, Duration::ZERO).within(by));
                 }
                 if let Some(e) = &mut self.ending {
@@ -531,7 +531,9 @@ impl Host {
                 // reads by that end's reader (6.0, A2).
                 let daemon = tied::reader(self.set.as_ref(), &self.launch, by);
                 let table = tied::table(&self.launch, by);
-                let snap = tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, by));
+                // Within the first moments of the close (6.1.1): the harness is asked to exit in
+                // its own way however slow the table is.
+                let snap = tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, by), Some(self.began + ending::FIRST_LOOK));
                 match &mut self.set {
                     Some(set) => set.join(snap),
                     None => self.set = Some(snap),
@@ -585,9 +587,9 @@ impl Host {
         h.go_on_leaving();
     }
 
-    /// The end under way: at each moment the set is scanned again for its markers and
-    /// signalled, one process a signal (TERM, then KILL); then the leader is reaped and the
-    /// outcome is the set's (2.8, 6.1 steps 5 to 7).
+    /// The end under way: at each moment the set is signalled and then scanned again for what
+    /// is new, which is signalled too, one process a signal (TERM, then KILL; [`ending::give`]);
+    /// then the leader is reaped and the outcome is the set's (2.8, 6.1 steps 5 to 7).
     fn tick_ending(&mut self, now: Instant) {
         let Some(e) = self.ending.as_mut() else { return };
         let by = e.deadline();
@@ -598,10 +600,9 @@ impl Host {
         // `leave` written, this look's moment decided first (its TERM 1 s after step 4).
         self.leave_on();
         let e = self.ending.as_mut().expect("the end under way");
-        let set = self.set.get_or_insert_with(|| tied::snapshot(table, tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by)));
+        let set = self.set.get_or_insert_with(|| tied::snapshot(table, tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by), None));
         for sig in sigs {
-            set.rescan(table);
-            set.signal(table, sig);
+            ending::give(set, table, sig, e.scan_until());
         }
         // Decided on what is read after this look's signals. With no harness there is
         // no output to wait for.

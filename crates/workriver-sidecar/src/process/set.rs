@@ -586,6 +586,14 @@ fn released(child: &ChildHold) -> Sent {
     }
 }
 
+/// The earlier of two bounds; none when neither is.
+fn nearer(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Said of what was still open when the close's time ran out, not read again.
 const LATE_END: &str = "the close's time ran out before it was seen ended";
 
@@ -607,6 +615,9 @@ pub struct Set {
     pub(crate) entries: Vec<Entry>,
     /// What it needed and could not read, by name.
     pub incomplete: Vec<String>,
+    /// Whether a listing was read into it: a set of the held leader alone, its listing failed
+    /// or out of time ([`Set::held_only`]), names the daemon at its next scan.
+    listed: bool,
 }
 
 impl Set {
@@ -614,6 +625,14 @@ impl Set {
     /// as a whole cannot be read: nothing compares then, and nothing but a held child may be
     /// signalled ([`Set::held_only`]).
     pub fn read(table: &dyn Table, look: Look) -> Result<Set, String> {
+        Set::read_within(table, look, None)
+    }
+
+    /// The same, looking for processes no later than `until` (6.1.1: the first snapshot's
+    /// nearer bound), the close's own deadline kept for everything else.
+    pub fn read_within(table: &dyn Table, look: Look, until: Option<Instant>) -> Result<Set, String> {
+        let until = nearer(until, look.by);
+        let late = || until.is_some_and(|b| Instant::now() >= b);
         if look.late() {
             return Err(format!("{LATE}: the processes were not listed"));
         }
@@ -621,11 +640,11 @@ impl Set {
         if look.late() {
             return Err(format!("{LATE}: the processes were not listed"));
         }
-        let rows = table.list(look.by).map_err(|e| format!("the processes cannot be listed: {e}"))?;
+        let rows = table.list(until).map_err(|e| format!("the processes cannot be listed: {e}"))?;
         // The daemon, asked for only while time remains (a listing may have taken it all),
         // within its share of what is left.
         let named = if look.late() { Err(LATE.to_string()) } else { look.daemon.now_by(look.by) };
-        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new() };
+        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new(), listed: true };
         if let Err(why) = &set.named {
             set.note(format!("the daemon's identity: {why}"));
         }
@@ -637,13 +656,13 @@ impl Set {
         let mut notes = Vec::new();
         let mut looked = 0;
         for r in &rows {
-            // The deadline is asked before each row's reads: past it, nothing more is read, and
+            // The bound is asked before each row's reads: past it, nothing more is read, and
             // the leader's lock is let go.
-            if set.look.late() {
+            if late() {
                 break;
             }
             looked += 1;
-            if let Some(e) = admit(&set.look, &set.boot, &set.named, table, &mut listing, live.as_ref(), r, &mut notes) {
+            if let Some(e) = admit(&set.look, &set.boot, &set.named, table, &mut listing, live.as_ref(), r, until, &mut notes) {
                 set.entries.push(e);
             }
         }
@@ -705,11 +724,11 @@ impl Set {
             Err(e) => {
                 let why = format!("the boot cannot be read: {e}");
                 let entries = entries.into_iter().map(|k| Entry::unverifiable(k.id, k.ties, k.listed, why.clone())).collect();
-                return Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why] };
+                return Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why], listed: true };
             }
         };
         let named = look.daemon.now_by(look.by);
-        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new() };
+        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new(), listed: true };
         if let Err(why) = &set.named {
             set.note(format!("the daemon's identity: {why}"));
         }
@@ -753,7 +772,21 @@ impl Set {
     /// When nothing could be read: the held child alone, and why (6.0, A4).
     pub fn held_only(look: Look, why: String) -> Set {
         let entries = look.held.iter().map(|h| Set::leader(h, String::new())).collect();
-        Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why] }
+        Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why], listed: false }
+    }
+
+    /// The held child alone, its listing failed or out of time, under the boot `table` reads
+    /// now (6.1.1: the held leader is kept, and a later moment lists the table again and names
+    /// the daemon then). None read: nothing compares, as [`Set::held_only`].
+    pub fn held_only_on(table: &dyn Table, look: Look, why: String) -> Set {
+        let mut set = Set::held_only(look, why);
+        if let Ok(boot) = table.boot() {
+            for e in &mut set.entries {
+                e.id.boot = boot.clone();
+            }
+            set.boot = boot;
+        }
+        set
     }
 
     /// A new scan at a moment (6.1 step 6): what is not in the set yet, taken by [`admit`],
@@ -762,20 +795,44 @@ impl Set {
     /// by a complete read of its environment (R2); what stands under the daemon the read named
     /// left out, and what is not known to stand outside it listed `unverifiable`.
     pub fn rescan(&mut self, table: &dyn Table) {
+        self.rescan_within(table, None, None);
+    }
+
+    /// The same, looking for processes no later than `until` (6.1.1: the next signal's due
+    /// time, or the last look), the close's own deadline kept for its sends; with `give`, the
+    /// processes it adds are given that signal (each once) before it returns.
+    pub fn rescan_within(&mut self, table: &dyn Table, until: Option<Instant>, give: Option<libc::c_int>) {
+        self.discover(table, nearer(until, self.look.by));
+        if let Some(sig) = give {
+            self.signal(table, sig);
+        }
+    }
+
+    fn discover(&mut self, table: &dyn Table, until: Option<Instant>) {
+        let late = || until.is_some_and(|b| Instant::now() >= b);
         if self.boot.is_empty() || !self.look.by_marker {
             return;
         }
-        if self.look.late() {
+        if late() {
             self.note(format!("{LATE}: a later moment's processes were not listed"));
             return;
         }
-        let rows = match table.list(self.look.by) {
+        let rows = match table.list(until) {
             Ok(r) => r,
             Err(e) => {
                 self.note(format!("the processes could not be listed at a later moment: {e}"));
                 return;
             }
         };
+        // A set that had no listing names the daemon now, at its first scan that lists (A2).
+        if !self.listed {
+            self.listed = true;
+            self.named = if self.look.late() { Err(LATE.to_string()) } else { self.look.daemon.now_by(self.look.by) };
+            if let Err(why) = &self.named {
+                let why = format!("the daemon's identity: {why}");
+                self.note(why);
+            }
+        }
         let held = self.look.held.clone();
         // Whether the leader's wait failed, asked before its lock is had for the scan (the
         // lock is the child's state's own).
@@ -785,7 +842,7 @@ impl Set {
         let mut notes = Vec::new();
         let mut looked = 0;
         for r in &rows {
-            if self.look.late() {
+            if late() {
                 break;
             }
             looked += 1;
@@ -806,7 +863,7 @@ impl Set {
             if existing.is_some_and(|k| !(lost && self.bare(&self.entries[k]))) {
                 continue;
             }
-            let Some(found) = admit(&self.look, &self.boot, &self.named, table, &mut listing, live.as_ref(), r, &mut notes) else { continue };
+            let Some(found) = admit(&self.look, &self.boot, &self.named, table, &mut listing, live.as_ref(), r, until, &mut notes) else { continue };
             let Some(k) = existing else {
                 self.entries.push(found);
                 continue;
@@ -1008,6 +1065,7 @@ impl Set {
         if self.boot.is_empty() {
             self.boot = later.boot;
         }
+        self.listed |= later.listed;
         self.named = match (&self.named, later.named) {
             (Ok(a), Ok(b)) if *a != b => Err("the daemon <data>/lock names changed between two reads".into()),
             (_, b) => b,
@@ -1067,7 +1125,7 @@ impl Listing {
 /// exempt: the sidecar made it); a recorded command's shell gone; a chain to the harness not
 /// read to its end. What it could not read goes into `notes`.
 #[allow(clippy::too_many_arguments)]
-fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn Table, l: &mut Listing, live: Option<&Live>, r: &Row, notes: &mut Vec<String>) -> Option<Entry> {
+fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn Table, l: &mut Listing, live: Option<&Live>, r: &Row, until: Option<Instant>, notes: &mut Vec<String>) -> Option<Entry> {
     let leader_row = live.is_some_and(|lv| lv.pid() == r.pid);
     // Another account's row is in the listing for the walk to the daemon alone: never a
     // candidate, and nothing else of it is read (A2).
@@ -1086,7 +1144,7 @@ fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn 
             ties.push(Tie::Held);
         } else {
             if h.tree {
-                match under(&l.by_pid, table, &mut l.edges, r.pid, lv, h.start, look.by) {
+                match under(&l.by_pid, table, &mut l.edges, r.pid, lv, h.start, until) {
                     Ok(true) => ties.push(Tie::Parent),
                     Ok(false) => {}
                     Err(why) => unknown = Some(format!("whether it is under the harness could not be read: {why}")),
@@ -1109,7 +1167,7 @@ fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn 
         // Nothing structural ties it: only a complete read of its environment that shows our
         // marker admits it (R2).
         if look.by_marker {
-            if look.late() {
+            if until.is_some_and(|b| Instant::now() >= b) {
                 notes.push(format!("{LATE}: what nothing structural ties was not looked at for a marker"));
             } else {
                 let env = table.env(r.pid, &[MARKER]);

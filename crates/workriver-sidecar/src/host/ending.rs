@@ -24,6 +24,10 @@ pub const CLOSE_TERM: Duration = Duration::from_secs(1);
 pub const CLOSE_KILL: Duration = Duration::from_secs(2);
 /// How often what is ended is looked at.
 pub const TICK: Duration = Duration::from_millis(50);
+/// The first snapshot of a close looks for processes for at most this long from the close
+/// (6.1.1, 14.5: the design's own number), so that the harness is asked to exit in its own way
+/// within the first second however slow the table is.
+pub const FIRST_LOOK: Duration = Duration::from_millis(500);
 
 /// How the end was left; what it ended is the set's to say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -132,6 +136,18 @@ impl Ending {
         sigs
     }
 
+    /// Until when a scan at this look may look for new processes (6.1.1): the next signal's
+    /// due time (KILL, after TERM), or the last look before the deadline; a look before that,
+    /// so that what it adds is signalled and the due signal is not kept waiting.
+    pub fn scan_until(&self) -> Instant {
+        let last = self.limit.checked_sub(TICK).unwrap_or(self.limit);
+        let next = match self.kill_at {
+            Some(k) if !self.killed => k,
+            _ => last,
+        };
+        next.checked_sub(TICK).unwrap_or(next)
+    }
+
     /// Whether the end finishes at this look, `gone` read **after** its signals: when
     /// the leader and everything the set holds are gone and the output is closed; or at the
     /// deadline, whatever is still there (it is listed `alive`).
@@ -162,8 +178,7 @@ pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::S
             exit = Some(how);
         }
         for sig in end.moment(now) {
-            set.rescan(table);
-            set.signal(table, sig);
+            give(set, table, sig, end.scan_until());
         }
         let gone = set.gone(table);
         if end.finish(Instant::now().max(now), gone, true).is_some() {
@@ -171,4 +186,13 @@ pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::S
         }
         now = wait(end.next_due().saturating_duration_since(now).min(TICK));
     }
+}
+
+/// One moment's signal `sig` (6.1 step 5; 6.1.1), the same at every end: what the set holds
+/// first, the held leader first, so no listing comes between a process already proved and its
+/// signal; then the table listed for what is new, no later than `until`, each process it adds
+/// given the same signal. Each process has each signal at most once.
+pub fn give(set: &mut crate::process::set::Set, table: &dyn crate::process::Table, sig: libc::c_int, until: Instant) {
+    set.signal(table, sig);
+    set.rescan_within(table, Some(until), Some(sig));
 }
