@@ -1514,13 +1514,12 @@ fn an_agent_whose_task_comes_after_a_waiting_gate_is_reminded_only_once_the_gate
     let w = &t.k.w;
     let team = &t.crew.team;
     let gate = w.task(team, workriver::work::Kind::Gate, None);
-    t.handle(Event::Changed);
-    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the pass");
     let after = w.work().add_task(&team.tl, &team.intent, &workriver::work::NewTask { after: vec![gate.clone()], ..node::world::new_task(workriver::work::Kind::Implement, "after the gate") }).unwrap();
     w.work().assign(&team.tl, &after, &x).unwrap();
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
     pass_reminding(&t);
-    assert!(reminded(&t).is_empty(), "waiting on the user");
+    assert_eq!(gate_state(w, &gate), workriver::work::TaskState::Waiting, "X17 in the same pass");
+    assert_eq!(reminded(&t).len(), 0, "waiting on the user");
     workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();
     pass_reminding(&t);
     assert_eq!(reminded(&t), vec![(after.to_string(), "task".into(), 1)]);
@@ -2262,12 +2261,7 @@ fn x3_closes_a_finished_team_s_teamlead_once_its_turn_is_over_and_tells_the_mana
     t.no_failures();
 }
 
-/// X3's notice to the manager is written when the teamlead's close is accounted (S7, its
-/// `closed`), not when X3 asks for the close: while the close waits on the teamlead's
-/// sidecar, the manager, bound, is told nothing; once the teamlead is closed, once.
-#[test]
-fn x3_s_notice_is_written_when_the_teamlead_s_close_is_accounted_not_when_it_is_asked() {
-    let t = up();
+fn awaiting_teamlead_close(t: &T) -> AgentId {
     let w = &t.k.w;
     let (lead, manager) = (t.crew.team.lead.id.clone(), w.manager.id.clone());
     t.sidecar(&manager, t.agent(&manager).generation);
@@ -2275,12 +2269,33 @@ fn x3_s_notice_is_written_when_the_teamlead_s_close_is_accounted_not_when_it_is_
     t.run();
     t.turn_done(&lead, "h0");
     t.hold.set(true);
-    finish(&t);
+    finish(t);
     t.handle(Event::Changed);
     t.run();
-    assert_eq!(closes_by(&t, &lead), ["workriver"], "X3 asked for the close");
+    assert_eq!(closes_by(t, &lead), ["workriver"], "X3 asked for the close");
     assert_ne!(t.agent(&lead).state, AgentState::Closed, "its sidecar has not closed it yet");
     assert!(w.n.posted("team_closed").is_empty(), "the manager is not told before the teamlead is closed");
+    lead
+}
+
+#[test]
+fn x3_closes_the_teamlead_without_a_notice_if_the_intent_was_abandoned_before_delivery() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = awaiting_teamlead_close(&t);
+    w.work().abandon(&w.user, &t.crew.team.intent, None).unwrap();
+    t.hold.set(false);
+    t.deliver();
+    assert_eq!(t.agent(&lead).state, AgentState::Closed);
+    assert_eq!(w.n.posted("team_closed").len(), 0);
+    t.no_failures();
+}
+
+#[test]
+fn x3_s_notice_is_written_when_the_teamlead_s_close_is_accounted_not_when_it_is_asked() {
+    let t = up();
+    let w = &t.k.w;
+    let lead = awaiting_teamlead_close(&t);
     t.hold.set(false);
     t.deliver();
     assert_eq!(t.agent(&lead).state, AgentState::Closed);

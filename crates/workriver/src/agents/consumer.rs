@@ -566,8 +566,8 @@ impl Consumer {
     }
 
     /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: every reaction
-    /// of permissions.md 7.3 that is the pass's, in the table's order (X1, X2, X3, X10, X12,
-    /// X14, X17), for this machine (`ag.me()`, the one holder of it), each target in a unit
+    /// of permissions.md 7.3 that is the pass's, in inventory order (X1, X2, X3, X10, X12,
+    /// X17, X14), for this machine (`ag.me()`, the one holder of it), each target in a unit
     /// of its own (a claim among them checks its conditions in its own unit, `may_claim`);
     /// then each agent's step, which spawns what they claimed. The match over the reactions
     /// has no wildcard: a reaction added to the table does not compile until it is placed, in
@@ -594,6 +594,7 @@ impl Consumer {
                     report(name, ag.start_managers(), out);
                     report(name, ag.stop_managers(), out);
                 }
+                MakeGateWait => report(name, ag.work.make_gates_wait(me), out),
                 SendReminder => {
                     let r = ag.remind(crate::ids::now()).map(|r| {
                         out.remind_at = r.next;
@@ -601,7 +602,6 @@ impl Consumer {
                     });
                     report(name, r, out);
                 }
-                MakeGateWait => report(name, ag.work.make_gates_wait(me), out),
                 // Not the pass's. In the unit that writes their record: X5, X9, X16, X19, X23.
                 // At a frame or an event of this consumer: X6, X7, X11, X18; X25 at an agent's
                 // step below. At a machine service's report: X13, X22.
@@ -1283,11 +1283,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// The notice of a finished team closed (agents-cli.md 5.2), in the unit that accounts
     /// its teamlead's close (S7, [`Agents::closed_in`]): a teamlead of a team of this machine
     /// that is `finished` (X3's close, or the user's) tells the manager in the intent's
-    /// channel that the intent can be done, as W17 now takes it. Once: a generation's close is
+    /// channel that the intent can be done only if it is still delegated here. A generation's close is
     /// accounted once, and no teamlead of a finished team starts again.
     fn team_closed(&self, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Error> {
         let Some(intent) = a.intent().filter(|_| a.role() == Role::Teamlead) else { return Ok(()) };
-        if !work::team(self.b, B::view(unit), intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
+        let view = B::view(unit);
+        if !work::team(self.b, view, intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
+            return Ok(());
+        }
+        if !work::intent(self.b, view, intent)?.is_some_and(|i| i.state == work::IntentState::Delegated && i.machine.as_ref() == Some(self.me())) {
             return Ok(());
         }
         let channel = Place::main(Channel::Intent(intent.clone()));

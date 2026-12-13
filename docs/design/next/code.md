@@ -63,12 +63,13 @@ store uses read-only connections for them.
    says where to look, like a change notice; a reaction run again after that return was
    lost finds the same work in the rows. `work` finds what follows from a team's state.
    `agents` finds what follows from an agent's row.
-7. **A pass treats each target on its own.** A reaction that goes over several rows (the
-   claims to spawn, the agents to remind) decides for each from that row as
-   read in the unit that acts on it, never from the list. **The list holds the targets' ids
-   alone**, so a row that cannot be read fails its own target and keeps no other waiting. A
-   fault or a refusal for one is reported by the pass under the reaction's name (the one
-   place that logs it) and leaves that one for the next run; the others are still done. Two runs of a
+7. **A pass decides on each target in the unit that acts on it.** In `work`, X1,
+   X2's first step (stopping teams) and X17 list only ids and read each target in
+   its own unit. A row that cannot be decoded then fails only that target. In
+   `agents`, X10, X12 and X14 list whole agent rows, so a decoding failure can
+   stop the reaction before it reaches any target. Once listed, a fault or refusal
+   on one target leaves it for the next run and the pass continues with the others.
+   The pass alone logs failures under the reaction's name. Two runs of a
    reaction cannot act twice on an agent: each only writes a row in a unit that
    reads what it needs; a delivery may be given any number of times and its sidecar keeps it once, by its id ([delivery.md](delivery.md) R3). **`agents`' own reactions never run twice
    at once**: they are the pass of the data service's one consumer, which takes "rows
@@ -83,7 +84,7 @@ store uses read-only connections for them.
 | | A gate whose predecessors are all delivered, its intent delegated and its team `working` | Makes it wait and posts to the user |
 | `inputs` | The approvals of an agent that closed or started again | Marks them gone |
 | `agents` | Also at the data service's start: an agent that is not `closed` of a `stopped` team (the team read through `work`) | Writes workriver's own close of each (X2's second target). Run again it closes none twice |
-| | A finished team's teamlead that is idle, has no request pending and has no delivery waiting or in progress (the team read through `work`) | Writes workriver's own close of it (X3). The unit that accounts a teamlead's close (S7: its `closed`, or the sweep of a start known dead) writes, when its team is `finished`, the notice to the manager that the intent can be done ([agents-cli.md](agents-cli.md) 5.2) |
+| | A finished team's teamlead that is idle, has no request pending and has no delivery waiting or in progress (the team read through `work`) | Writes workriver's own close of it (X3). The unit that accounts a teamlead's close (S7: its `closed`, or the sweep of a start known dead) writes, only when its team is `finished` and its intent is still delegated to this machine, the notice to the manager that the intent can be done ([agents-cli.md](agents-cli.md) 5.2) |
 | | `Give`: a delivery written or voided, naming its thing and its agent as the unit that wrote it raised them, that agent's sidecar bound (the consumer; [runtime.md](runtime.md) 12.1 item 4) | Sends `give`. Nothing is written |
 | | A `hello` that binds (the consumer) | After S1's unit, `give`: every delivery of that agent that is not ended, to that agent's connection alone |
 | | An agent row `starting` whose start has no sidecar yet. Its team, if any, is not `stopped`; no close of that start was written | Issues the tokens in that unit. The order to start a sidecar is owed to the agent's machine from that row, given at every connection and acted on once per agent and start number ([services.md](services.md) 6.2) |
@@ -96,8 +97,8 @@ store uses read-only connections for them.
 
 Every reaction, its target, the state it needs and what it may write is a row of
 [permissions.md](permissions.md) section 7.3. **The pass is tied to that table by the
-compiler**: it goes over the inventory's reactions in the table's order with a `match` that
-has no wildcard, an arm that runs each of the pass's own (X1, X2, X3, X10, X12, X14, X17)
+compiler**: it goes over the reactions in inventory order with a `match` that
+has no wildcard, an arm that runs each of the pass's own (X1, X2, X3, X10, X12, X17, X14)
 and one arm that names the others and where each runs. A reaction added to the table does
 not compile until it is placed. Each reaction's function is crate-private under
 `#[deny(dead_code)]`, so the pass is its one caller: no test or seed keeps a reaction alive
