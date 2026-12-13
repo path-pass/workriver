@@ -891,8 +891,9 @@ fn a_frame_that_does_not_decode_ends_the_connection_of_the_real_sidecar() {
 /// looks again and nothing counts it): the real sidecar's reconnects back off, the gaps
 /// between its `hello`s doubling from 250 ms up to 5 s, since none of those connections
 /// lived. A connection that lived longer than that ends the backing off: the next reconnect
-/// comes sooner than the longest wait. The exact waits are `backoff`'s unit tests; here each
-/// gap is held to no less than its wait, and a deadline is loose.
+/// comes after the first wait again. Each wait is the one the sidecar chose at the failure, as
+/// its log says, checked exactly; real time is held only to no less than the wait, and a
+/// deadline is loose.
 fn a_sidecar_hung_up_at_each_hello_backs_off_to_the_bound() {
     use workriver_sidecar::host::{RECONNECT_FIRST, RECONNECT_MOST};
     let mut d = Daemon::start(TOKEN);
@@ -919,7 +920,10 @@ fn a_sidecar_hung_up_at_each_hello_backs_off_to_the_bound() {
     d.close();
     let closed = Instant::now();
     let gap = hello_on(&mut d, 9) - closed;
-    assert!(gap < RECONNECT_MOST, "after a connection that lived, not the longest wait: {gap:?}");
+    assert!(gap >= RECONNECT_FIRST, "hello 9 came {gap:?} after the close, within its wait");
+    let log = std::fs::read_to_string(i.dir.join("sidecar.log")).unwrap();
+    let chosen: Vec<u64> = log.lines().filter_map(|l| l.split_once("connects again in ")?.1.split_once(" ms")?.0.parse().ok()).collect();
+    assert_eq!(chosen, [250, 500, 1000, 2000, 4000, 5000, 5000, 250], "the waits chosen: {log}");
     d.send(&FromDaemon::Refused { reason: "protocol".into() });
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
 }

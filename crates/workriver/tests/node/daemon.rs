@@ -57,6 +57,16 @@ pub struct Machine {
     pub poison: Mutex<Option<Conn>>,
     /// When every connection was hung up (a consumer's restart), in order.
     pub all_hung_up: Mutex<Vec<Instant>>,
+    /// The bindings (an `events` published to a connection) and the restarts, on one timeline
+    /// as the consumer made them.
+    pub marks: Mutex<Vec<Mark>>,
+}
+
+/// One step of [`Machine::marks`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Bound(Conn),
+    AllHungUp,
 }
 
 impl Runtime for Machine {
@@ -72,6 +82,9 @@ impl Runtime for Machine {
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        if matches!(frame, FromDaemon::Events { .. }) {
+            self.marks.lock().unwrap().push(Mark::Bound(to));
+        }
         self.out.lock().unwrap().push(Out::Publish(to, frame));
         true
     }
@@ -84,6 +97,7 @@ impl Runtime for Machine {
     }
 
     fn hang_up_all(&self) {
+        self.marks.lock().unwrap().push(Mark::AllHungUp);
         self.all_hung_up.lock().unwrap().push(Instant::now());
     }
 
@@ -142,6 +156,8 @@ pub struct T {
     // Reconnects and queued frames follow the same agent order on every seed replay.
     pub cars: RefCell<BTreeMap<AgentId, Car>>,
     pub conns: AtomicU64,
+    /// Whose sidecar each connection was.
+    pub owners: RefCell<HashMap<Conn, AgentId>>,
     /// The store said "rows changed" since the last look.
     pub changed: Arc<AtomicBool>,
     /// What the committed units raised, as the product's one listener puts it on the queue
@@ -209,6 +225,7 @@ impl T {
             queue: RefCell::default(),
             cars: RefCell::default(),
             conns: AtomicU64::new(1),
+            owners: RefCell::default(),
             changed,
             told,
             dir: tempfile::tempdir().unwrap(),
@@ -313,6 +330,7 @@ impl T {
 
     pub fn connect(&self, a: &AgentId) {
         let conn = Conn(self.conns.fetch_add(1, Ordering::SeqCst));
+        self.owners.borrow_mut().insert(conn, a.clone());
         let mut cars = self.cars.borrow_mut();
         let car = cars.get_mut(a).unwrap();
         car.conn = Some(conn);

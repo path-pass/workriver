@@ -553,6 +553,7 @@ impl Host {
                 self.reconnect_at = match r {
                     Retry::Soon => {
                         let wait = self.retry.after(lived);
+                        self.log(&format!("connects again in {} ms, and a jitter (the connection lived {} ms)", wait.as_millis(), lived.as_millis()));
                         Some(Instant::now() + wait + jitter(wait))
                     }
                     Retry::Slowly => Some(Instant::now() + RECONNECT_SLOW),

@@ -248,6 +248,8 @@ struct Shared {
     ready: Condvar,
     passes: AtomicU64,
     begun: AtomicU64,
+    /// Every pause rested before a consumer was begun again, in order.
+    pauses: Mutex<Vec<Duration>>,
     /// Told the kind of each notice a handling raised ([`Handled::output`], [`Handled::agents`]).
     notice: Mutex<Option<Box<dyn Fn(&'static str) + Send + Sync>>>,
 }
@@ -318,7 +320,7 @@ impl Default for Handle {
 
 impl Handle {
     pub fn new() -> Handle {
-        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) }) }
+        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) }) }
     }
 
     /// Calls `f` with the kind of each notice a handling raises (a sidecar's output grew, a
@@ -524,6 +526,11 @@ impl Daemon {
     pub fn begun(&self) -> u64 {
         self.shared.begun.load(Ordering::SeqCst)
     }
+
+    /// Every pause chosen before a consumer was begun again, in order.
+    pub fn pauses(&self) -> Vec<Duration> {
+        self.shared.pauses.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 impl Drop for Daemon {
@@ -615,6 +622,7 @@ where
 /// The pause before the consumer is begun again. It is waited out whatever is put in the
 /// queue meanwhile (each put wakes this thread); it ends early only when the daemon stops.
 fn rest(shared: &Shared, pause: Duration) {
+    shared.pauses.lock().unwrap_or_else(PoisonError::into_inner).push(pause);
     let until = Instant::now() + pause;
     let mut s = shared.lock();
     while !s.stop {
@@ -643,7 +651,7 @@ mod tests {
 
     #[test]
     fn a_pass_that_keeps_failing_runs_again_after_a_pause_that_doubles_until_one_does_not() {
-        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) };
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) };
         let t = Timings { pass_again: Duration::from_secs(1), ..Timings::default() };
         let failed = || Handled { pass_again: true, ..Handled::default() };
         let delay = |shared: &Shared| match std::mem::take(&mut shared.lock().wake) {
@@ -686,7 +694,7 @@ mod tests {
         q.after(&Handled { looks: vec![(a.clone(), Duration::from_secs(15))], ..Handled::default() }, &t, false, now);
         assert_eq!(q.take(now + Duration::from_secs(14)), None);
         assert_eq!(q.take(now + Duration::from_secs(15)), Some(Event::Look { agent: a }));
-        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) };
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) };
         let told = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&told);
         *shared.notice.lock().unwrap() = Some(Box::new(move |kind| kept.lock().unwrap().push(kind)));
