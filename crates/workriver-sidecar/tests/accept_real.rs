@@ -19,7 +19,9 @@
 //! - `ACCEPT_CASES`: case ids, comma-separated, in the order to run (default: the harness's
 //!   first batch, `accept/cases.rs`).
 //! - live: `ACCEPT_MODEL`; Codex: `ACCEPT_CODEX_CONFIG`, the `config.toml` to run with (it must
-//!   turn the question feature on); Claude: `ANTHROPIC_API_KEY` in the environment.
+//!   turn the question feature on); Claude: `ANTHROPIC_BASE_URL` (run.sh gives the key broker on
+//!   loopback: accept-ec2.md 2.2) and `ANTHROPIC_API_KEY` (its placeholder; the key itself never
+//!   reaches the rig).
 //!   Proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), `AWS_REGION` and
 //!   `AWS_BEARER_TOKEN_BEDROCK` are passed to the daemon when set; nothing else of the runner's
 //!   environment is. `ACCEPT_PATH` (optional) goes before the daemon's plain `PATH`.
@@ -199,10 +201,10 @@ fn main() {
         ("WORKRIVER_USER".into(), "1".into()),
     ];
     env.extend(claude::home::RIG.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    for k in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "AWS_REGION", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_API_KEY"] {
+    for k in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "AWS_REGION", "AWS_BEARER_TOKEN_BEDROCK", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] {
         if let Ok(v) = std::env::var(k) {
-            if !live && k.contains("BEARER") || !live && k == "ANTHROPIC_API_KEY" {
-                broken(format!("{k} is set in a dry run: a dry run touches no key"));
+            if !live && (k.contains("BEARER") || k.starts_with("ANTHROPIC_")) {
+                broken(format!("{k} is set in a dry run: a dry run touches no key and reaches its stand-in alone"));
             }
             env.push((k.into(), v));
         }
@@ -230,7 +232,7 @@ fn main() {
             }
             Harness::Claude => {
                 if std::env::var("ANTHROPIC_API_KEY").is_err() {
-                    broken("ANTHROPIC_API_KEY is not set");
+                    broken("ANTHROPIC_API_KEY (the broker's placeholder) is not set");
                 }
             }
         }

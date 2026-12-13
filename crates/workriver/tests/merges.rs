@@ -356,12 +356,12 @@ fn at_equal_ranks_requests_are_by_their_id() {
     assert_eq!(seen.into_iter().map(|m| m.merge.request.id).collect::<Vec<_>>(), want);
 }
 
-/// README 9.1 item 12 covers the built-in guides and a new store's schema here.
-/// The pinned command tree check covers next's merge commands once they enter that tree.
+/// README 9.1 item 12 covers the built-in guides and a new store's schema here. Next's merge
+/// commands join the check when its command line is built.
 #[test]
 fn built_in_guides_and_schema_hold_no_merge_queue_turn_or_return() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = vec![root.join("src/cli/cli-tree.txt")];
+    let mut files = vec![];
     let mut dirs = vec![root.join("../../skills")];
     while let Some(dir) = dirs.pop() {
         for e in std::fs::read_dir(&dir).unwrap() {

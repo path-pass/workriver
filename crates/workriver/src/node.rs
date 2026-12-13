@@ -13,8 +13,8 @@
 //! wait in the queue). A stop closes the listener and joins the thread; no child is
 //! signalled.
 //!
-//! The process that runs it is not built in this slice: `main.rs` is still the present
-//! system, and only tests start a node. At the cutover the sidecar's executable is a hidden
+//! The product's process that runs it is not built yet (no `main.rs`): only tests and the
+//! development build start a node. At the cutover the sidecar's executable is a hidden
 //! subcommand of the one binary, `workriver host --dir <dir>`, which calls
 //! `workriver_sidecar::host::run` with the adapters' table (sidecar.md 14.1.1).
 

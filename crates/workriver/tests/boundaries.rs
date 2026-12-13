@@ -1,52 +1,19 @@
-//! Where the runtime's names may appear (docs/design/guards.md, "The ratchet's lists"): a
-//! ratchet over the whole repository's sources. `herdr` (any case) and `pane(s)` may appear
-//! outside the runtime adapter only in the files listed here; a new file naming them fails, and a listed file that stops naming them must
-//! leave its list, so the lists only shrink. A moved file's line follows it in the same commit.
+//! Where the old runtime's names may appear (docs/design/guards.md, "The ratchet's lists"): a
+//! ratchet over the whole repository's sources that has shrunk to nothing. `herdr` (any case)
+//! and `pane(s)` are named in no source: the runtime adapter that held them, and every file
+//! the ratchet still listed, went with the old system.
 //!
 //! Not counted: i18n key names (a dictionary's keys, and a quoted string that is one of
 //! those keys, such as 'machines.noHerdr': keys stay as they are, their texts count; any
 //! other quoted name, such as a runtime method "pane.close", counts), and words used in
 //! workriver's own sense (`OWN_SENSE`). `tab` and `workspace` are not checked: workriver
 //! has workspaces of its own (an intent runs in one), and `tab` names nothing of the
-//! runtime's in the sources outside the adapter. Of the facade (`FACADE`), the two lines
-//! that declare and pick the adapter's module are not counted; every other line of it is.
+//! runtime's in the sources.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The runtime adapter's folder, whose files may name them.
-const ADAPTER: &str = "crates/workriver/src/runtime/herdr/";
-
-/// The facade, and the only lines of it that may name the adapter: where it declares the
-/// adapter's module and picks it. Any other line of the facade counts like any file's.
-const FACADE: (&str, &[&str]) = ("crates/workriver/src/runtime/mod.rs", &["mod herdr;", "use herdr as adapter;"]);
-
 /// Files where a word means something of workriver's own, not the runtime's.
 const OWN_SENSE: &[(&str, &str, &str)] = &[("frontend/web/src/code/CodeLayer.tsx", "pane", "the file tree beside the diff, a layout term (selector `data-tree=\"pane\"`)")];
-
-const STILL_HERDR: &[&str] = &[
-    "crates/workriver/src/server/tests/access.rs",
-    "crates/workriver/src/server/tests/conversations.rs",
-    "crates/workriver/src/server/tests/machines.rs",
-    "crates/workriver/src/server/tests/support.rs",
-    "crates/workriver/src/server/tests/work.rs",
-    "crates/workriver/tests/caller.rs",
-    "crates/workriver/tests/cli.rs",
-    "crates/workriver/tests/hosted_service.rs",
-    "crates/workriver/tests/output.rs",
-];
-const STILL_PANE: &[&str] = &[
-    "crates/workriver/src/server/tests/access.rs",
-    "crates/workriver/src/server/tests/commands.rs",
-    "crates/workriver/src/server/tests/conversations.rs",
-    "crates/workriver/src/server/tests/machines.rs",
-    "crates/workriver/src/server/tests/planning.rs",
-    "crates/workriver/src/server/tests/support.rs",
-    "crates/workriver/src/server/tests/work.rs",
-    "crates/workriver/tests/caller.rs",
-    "crates/workriver/tests/cli.rs",
-    "crates/workriver/tests/hosted_service.rs",
-    "crates/workriver/tests/output.rs",
-];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -107,12 +74,8 @@ fn keys() -> BTreeSet<String> {
 }
 
 /// The text without i18n key names: a dictionary's keys (in `i18n/`) and quoted strings that
-/// are keys (`'machines.noHerdr'`) in the page's code; and the facade without its two
-/// declaration lines. Nothing else is taken out.
+/// are keys (`'machines.noHerdr'`) in the page's code. Nothing else is taken out.
 fn without_keys(rel: &str, text: &str, keys: &BTreeSet<String>) -> String {
-    if rel == FACADE.0 {
-        return text.lines().filter(|l| !FACADE.1.contains(l)).collect::<Vec<_>>().join("\n");
-    }
     if !(rel.ends_with(".ts") || rel.ends_with(".tsx")) {
         return text.to_string();
     }
@@ -161,25 +124,21 @@ fn names(text: &str, word: &str) -> bool {
 }
 
 #[test]
-fn no_runtime_names_outside_the_adapter_but_those_still_listed() {
+fn no_runtime_names_in_the_sources() {
     let root = root();
     let mut files = sources(&root.join("crates"), &["rs"]);
     files.extend(sources(&root.join("frontend/web/src"), &["ts", "tsx"]));
     let me = "crates/workriver/tests/boundaries.rs";
     let keys = keys();
-    for (word, still) in [("herdr", STILL_HERDR), ("pane", STILL_PANE)] {
+    for word in ["herdr", "pane"] {
         let found: BTreeSet<String> = files
             .iter()
             .map(|f| (f.strip_prefix(&root).unwrap().to_string_lossy().into_owned(), f))
-            .filter(|(rel, _)| rel != me && !rel.starts_with(ADAPTER) && !OWN_SENSE.iter().any(|(f, w, _)| f == rel && *w == word))
+            .filter(|(rel, _)| rel != me && !OWN_SENSE.iter().any(|(f, w, _)| f == rel && *w == word))
             .filter(|(rel, f)| names(&without_keys(rel, &std::fs::read_to_string(f).unwrap(), &keys), word))
             .map(|(rel, _)| rel)
             .collect();
-        let listed: BTreeSet<String> = still.iter().map(|s| s.to_string()).collect();
-        let new: Vec<_> = found.difference(&listed).collect();
-        let gone: Vec<_> = listed.difference(&found).collect();
-        assert!(new.is_empty(), "{word:?} named outside the runtime adapter, in files not on the list: {new:?}");
-        assert!(gone.is_empty(), "{word:?} no longer named in {gone:?}: take them off the list (it only shrinks)");
+        assert!(found.is_empty(), "{word:?} named in {found:?}");
     }
 }
 
@@ -192,16 +151,13 @@ fn key_names_and_own_words_do_not_count() {
     assert!(names(&page, "pane"), "a quoted runtime method that is not a key counts");
     assert_eq!(without_keys("frontend/web/src/i18n/en.ts", "    noHerdr: 'Herdr does not answer',", &keys), " 'Herdr does not answer',\n");
     assert_eq!(without_keys("frontend/web/src/i18n/en.ts", "      'runtime-down': 'Herdr is not reachable',", &keys), " 'Herdr is not reachable',\n");
-    // Of the facade, only its two declaration lines are let through, and only written so.
-    assert_eq!(without_keys(FACADE.0, "mod herdr;\nuse herdr as adapter;\n/// Herdr\n    mod herdr;", &keys), "/// Herdr\n    mod herdr;");
     assert!(names("in its pane.", "pane") && names("Panes", "pane") && !names("panel", "pane") && !names("a_pane", "pane"));
 }
 
-/// The next code (services.md 11.3): this crate's sources but the old system's `server/`,
-/// `cli/` and `runtime/`, its tests, and the chat and unit crates.
+/// The next code (services.md 11.3): this crate's sources, its tests, and the chat and unit
+/// crates.
 fn next_code(root: &Path) -> Vec<(String, String)> {
     let mut files = sources(&root.join("crates/workriver/src"), &["rs"]);
-    files.retain(|f| !["server", "cli", "runtime"].iter().any(|d| f.starts_with(root.join("crates/workriver/src").join(d))));
     for dir in ["crates/workriver/tests", "crates/workriver-chat", "crates/workriver-unit"] {
         files.extend(sources(&root.join(dir), &["rs"]));
     }
@@ -292,11 +248,10 @@ fn words(s: &str) -> Vec<String> {
 }
 
 /// What the library's name is checked in (services.md U6): every crate under `crates/` but the
-/// old system's (workriver-core, workriver-data, and this crate's `server/`, `cli/`,
-/// `runtime/`) and the sidecar's, whose own file is its own (U6 «a»); not the store, and not
-/// this crate's tests, which look behind the store through its door.
+/// sidecar's, whose own file is its own (U6 «a»); not the store, and not this crate's tests,
+/// which look behind the store through its door.
 fn outside_the_store(root: &Path) -> Vec<(String, String)> {
-    const NOT: &[&str] = &["crates/workriver-core/", "crates/workriver-data/", "crates/workriver-sidecar/", "crates/workriver/src/server/", "crates/workriver/src/cli/", "crates/workriver/src/runtime/", "crates/workriver/src/store/", "crates/workriver/tests/"];
+    const NOT: &[&str] = &["crates/workriver-sidecar/", "crates/workriver/src/store/", "crates/workriver/tests/"];
     let files = sources(&root.join("crates"), &["rs"]).into_iter().map(|f| f.strip_prefix(root).unwrap().to_string_lossy().into_owned());
     files.filter(|rel| !NOT.iter().any(|n| rel.starts_with(n))).map(|rel| { let text = std::fs::read_to_string(root.join(&rel)).unwrap(); (rel, text) }).collect()
 }
