@@ -280,7 +280,7 @@ use serde_json::{Value, json};
 use crate::core::{Core, Effect, Input};
 use crate::file::{EntryKind, Loaded, NotDone, Writer};
 use crate::launch::Launch;
-use crate::protocol::{Added, Choice, CloseOutcome, Entry, EntryResult, EntryState, FromDaemon, Given, Hello, Live, Pending, Process, Settled, ToDaemon, TurnHow, Why};
+use crate::protocol::{Added, Choice, CloseOutcome, Entry, EntryResult, EntryState, FromDaemon, Given, Hello, Live, Offer, Pending, Process, Settled, ToDaemon, TurnHow, Why};
 
 pub const AGENT: &str = "a7";
 
@@ -565,8 +565,7 @@ fn next_report(f: Option<&ToDaemon>) -> Option<ToDaemon> {
                 why: None,
                 why_kind: None,
                 source: None,
-                options: Some(vec![Choice { id: "accept".into(), label: None }, Choice { id: "x".into(), label: Some("the harness's own words".into()) }]),
-                form: None,
+                offer: Offer::Options(vec![Choice { id: "accept".into(), label: None }, Choice { id: "x".into(), label: Some("the harness's own words".into()) }]),
             },
         }),
         Some(ToDaemon::PendingAdded(_)) => ToDaemon::PendingSettled { seq: 7, request: 6, how: Settled::Answered },

@@ -767,6 +767,26 @@ fn a_question_is_a_form_and_its_answers_go_back_by_text() {
     assert_eq!(x.settled(), [(seq, "answered".to_owned())]);
 }
 
+/// A question's answer that does not read as one (not an object of lists of texts, or a
+/// question left out) is `not_done`, `cannot_read`: nothing is written, the sidecar goes on,
+/// and the question stays open for an answer that reads. Red: the sidecar ends on it.
+#[test]
+fn a_question_s_answer_that_does_not_read_is_cannot_read() {
+    let mut x = rig(launch(None, None, None));
+    let input = json!({"questions": questions()});
+    x.using("toolu_q", "AskUserQuestion", input.clone());
+    x.line(can_use("r-q", "AskUserQuestion", "toolu_q", input));
+    let seq = x.seq(0);
+    for (n, bad) in [json!("A"), json!({"1": "Red", "2": ["A"]}), json!({"1": ["Red"], "2": [1]}), json!({"1": ["Red"]})].into_iter().enumerate() {
+        let id = format!("bad{n}");
+        x.answer_form(&id, seq, bad.clone());
+        assert_eq!(x.r.states(&id), ["not_done:cannot_read"], "{bad}");
+    }
+    assert!(x.replies().is_empty(), "{:?}", x.replies());
+    x.answer_form("aq", seq, json!({"1": ["Red"], "2": ["A"]}));
+    assert_eq!(x.replies().len(), 1);
+}
+
 /// `control_cancel_request` (s5, s8) is the CLI's word that the request is over: with no answer
 /// begun the request is `withdrawn` and a later answer `request_ended`, nothing written; with an
 /// answer begun and its write not yet done, the answer is `effect` and the request `answered`,

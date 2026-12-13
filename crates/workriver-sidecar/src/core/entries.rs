@@ -302,7 +302,7 @@ impl Core {
         let Some(open) = open else { return self.end(id, EntryResult::NotDone(NotDone::RequestEnded)) };
         // A request with a form takes its answer whole, unparsed: the core reads nothing of
         // it. A request with options takes `{"option": <id>}` of an option it offers.
-        let payload = if open.pending.form.is_some() {
+        let payload = if matches!(open.pending.offer, crate::protocol::Offer::Form(_)) {
             Some(answer.clone())
         } else {
             answer.get("option").and_then(Value::as_str).and_then(|o| open.options.iter().find(|x| x.id == o)).map(|x| x.payload.clone())

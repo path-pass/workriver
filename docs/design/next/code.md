@@ -82,7 +82,7 @@ store uses read-only connections for them.
 | | A finished team whose teamlead is idle, has no request pending and has no delivery waiting or in progress | Closes the teamlead |
 | | A gate whose predecessors are all delivered, its intent delegated and its team `working` | Makes it wait and posts to the user |
 | `inputs` | The approvals of an agent that closed or started again | Marks them gone |
-| `agents` | `Give`: a delivery written or voided, its agent's sidecar bound (the consumer; [runtime.md](runtime.md) 12.1 item 4) | Sends `give`. Nothing is written |
+| `agents` | `Give`: a delivery written or voided, naming its thing and its agent as the unit that wrote it raised them, that agent's sidecar bound (the consumer; [runtime.md](runtime.md) 12.1 item 4) | Sends `give`. Nothing is written |
 | | A `hello` that binds (the consumer) | After S1's unit, `give`: every delivery of that agent that is not ended, to that agent's connection alone |
 | | An agent row `starting` whose start has no sidecar yet. Its team, if any, is not `stopped`; no close of that start was written | Issues the tokens in that unit. The order to start a sidecar is owed to the agent's machine from that row, given at every connection and acted on once per agent and start number ([services.md](services.md) 6.2) |
 | | For a row `starting`, the first report after the binding that the harness is up; a spawn error, `state stopped` or the child's exit before that report | Completes or fails the launch (X11). A teamlead's success moves only a `starting` team to `working`. A teamlead's failure makes a `starting` team `failed`; a `working` team stays `working` and keeps the reason |

@@ -390,9 +390,9 @@ pub enum Event {
     /// The launch timer of that generation ran out (sidecar.md 2.7).
     LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
-    /// A committed unit wrote or voided the delivery of this thing (`tell_on_commits`): it is
-    /// given to its agent's bound sidecar (delivery.md R2).
-    Give { thing: ThingId },
+    /// A committed unit wrote or voided the delivery of this thing to this agent
+    /// (`tell_on_commits`): it is given to the agent's bound sidecar (delivery.md R2).
+    Give { thing: ThingId, agent: AgentId },
 }
 
 /// The agent runtime (runtime.md 12.8). The daemon's consumer calls it after its unit

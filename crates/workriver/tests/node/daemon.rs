@@ -53,6 +53,20 @@ pub struct Machine {
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
     pub running: Mutex<HashSet<String>>,
+    /// A connection whose hang-up panics: the unit of its frame panics, every time.
+    pub poison: Mutex<Option<Conn>>,
+    /// When every connection was hung up (a consumer's restart), in order.
+    pub all_hung_up: Mutex<Vec<Instant>>,
+    /// The bindings (an `events` published to a connection) and the restarts, on one timeline
+    /// as the consumer made them.
+    pub marks: Mutex<Vec<Mark>>,
+}
+
+/// One step of [`Machine::marks`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Bound(Conn),
+    AllHungUp,
 }
 
 impl Runtime for Machine {
@@ -68,15 +82,24 @@ impl Runtime for Machine {
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        if matches!(frame, FromDaemon::Events { .. }) {
+            self.marks.lock().unwrap().push(Mark::Bound(to));
+        }
         self.out.lock().unwrap().push(Out::Publish(to, frame));
         true
     }
 
     fn hang_up(&self, conn: Conn) {
+        if *self.poison.lock().unwrap() == Some(conn) {
+            panic!("the test's machine was told to panic as connection {conn:?} is hung up");
+        }
         self.out.lock().unwrap().push(Out::HangUp(conn));
     }
 
-    fn hang_up_all(&self) {}
+    fn hang_up_all(&self) {
+        self.marks.lock().unwrap().push(Mark::AllHungUp);
+        self.all_hung_up.lock().unwrap().push(Instant::now());
+    }
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         let key = (agent.clone(), generation);
@@ -133,6 +156,8 @@ pub struct T {
     // Reconnects and queued frames follow the same agent order on every seed replay.
     pub cars: RefCell<BTreeMap<AgentId, Car>>,
     pub conns: AtomicU64,
+    /// Whose sidecar each connection was.
+    pub owners: RefCell<HashMap<Conn, AgentId>>,
     /// The store said "rows changed" since the last look.
     pub changed: Arc<AtomicBool>,
     /// What the committed units raised, as the product's one listener puts it on the queue
@@ -200,6 +225,7 @@ impl T {
             queue: RefCell::default(),
             cars: RefCell::default(),
             conns: AtomicU64::new(1),
+            owners: RefCell::default(),
             changed,
             told,
             dir: tempfile::tempdir().unwrap(),
@@ -228,9 +254,12 @@ impl T {
         t
     }
 
-    pub fn ag(&self) -> Agents<'_, Sqlite> {
-        let n = &self.k.w.n;
-        Agents { b: n.b, here: &self.k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks }
+    /// `agents` over this world; all of it lives as long as the test, so a daemon's thread
+    /// can be given it.
+    pub fn ag(&self) -> Agents<'static, Sqlite> {
+        let k: &'static Keeper = self.k;
+        let n = &k.w.n;
+        Agents { b: n.b, here: &k.w.here, data: n.dir.path(), runtime: self.m, chat: n.chat, delivery: self.d, looks: self.looks }
     }
 
     pub fn x(&self) -> AgentId {
@@ -301,6 +330,7 @@ impl T {
 
     pub fn connect(&self, a: &AgentId) {
         let conn = Conn(self.conns.fetch_add(1, Ordering::SeqCst));
+        self.owners.borrow_mut().insert(conn, a.clone());
         let mut cars = self.cars.borrow_mut();
         let car = cars.get_mut(a).unwrap();
         car.conn = Some(conn);
