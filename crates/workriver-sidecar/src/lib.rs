@@ -19,6 +19,7 @@
 //! It depends on no crate of workriver's and knows nothing of the main database.
 
 pub mod adapter;
+pub mod backoff;
 pub mod core;
 pub mod dir;
 pub mod file;

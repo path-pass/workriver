@@ -23,7 +23,10 @@
 //! - **A consumer that panics**, as it begins or while it handles an event, is a daemon
 //!   restart without the process ending (runtime.md 12.7): the queue and the consumer's memory
 //!   are dropped whole, every sidecar connection is hung up, and a new consumer begins as at
-//!   the daemon's start, after a pause that grows while it keeps failing.
+//!   the daemon's start, after a pause that grows while it keeps failing. The pause is waited
+//!   out whatever comes into the queue meanwhile, and follows the one retry rule
+//!   ([`Backoff`]), judged at the panic: it starts again from the first only when the
+//!   consumer that panicked had lived longer than the longest pause.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -33,6 +36,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
+use workriver_sidecar::backoff::Backoff;
 
 use super::*;
 
@@ -53,11 +57,13 @@ pub struct Timings {
     pub pass_again: Duration,
     /// The first pause before a consumer is begun again; it doubles while it keeps failing.
     pub begin_again: Duration,
+    /// The longest that pause grows to ([`MOST_PAUSE`]).
+    pub begin_most: Duration,
 }
 
 impl Default for Timings {
     fn default() -> Timings {
-        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200) }
+        Timings { observe_again: OBSERVE_AGAIN, pass_again: PASS_AGAIN, begin_again: Duration::from_millis(200), begin_most: MOST_PAUSE }
     }
 }
 
@@ -242,6 +248,8 @@ struct Shared {
     ready: Condvar,
     passes: AtomicU64,
     begun: AtomicU64,
+    /// Every pause rested before a consumer was begun again, in order.
+    pauses: Mutex<Vec<Duration>>,
     /// Told the kind of each notice a handling raised ([`Handled::output`], [`Handled::agents`]).
     notice: Mutex<Option<Box<dyn Fn(&'static str) + Send + Sync>>>,
 }
@@ -312,7 +320,7 @@ impl Default for Handle {
 
 impl Handle {
     pub fn new() -> Handle {
-        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) }) }
+        Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) }) }
     }
 
     /// Calls `f` with the kind of each notice a handling raises (a sidecar's output grew, a
@@ -518,6 +526,11 @@ impl Daemon {
     pub fn begun(&self) -> u64 {
         self.shared.begun.load(Ordering::SeqCst)
     }
+
+    /// Every pause chosen before a consumer was begun again, in order.
+    pub fn pauses(&self) -> Vec<Duration> {
+        self.shared.pauses.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 impl Drop for Daemon {
@@ -546,7 +559,9 @@ where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
     let mut consumer: Option<Consumer> = None;
-    let mut pause = t.begin_again;
+    let mut pause = Backoff::new(t.begin_again, t.begin_most);
+    // When the present consumer began.
+    let mut began = Instant::now();
     loop {
         if consumer.is_none() {
             if shared.lock().stop {
@@ -555,18 +570,19 @@ where
             match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents, Instant::now()))) {
                 Ok(Ok((c, h))) => {
                     consumer = Some(c);
+                    began = Instant::now();
                     shared.begun.fetch_add(1, Ordering::SeqCst);
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                     shared.after(h, &t, true);
                 }
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "the agents' consumer could not begin; it tries again");
-                    rest(shared, &mut pause);
+                    rest(shared, pause.after(Duration::ZERO));
                     continue;
                 }
                 Err(_) => {
                     tracing::error!("the agents' consumer panicked as it began; its queue is dropped and it begins again");
-                    restart(shared, &agents, &mut pause);
+                    restart(shared, &agents, pause.after(Duration::ZERO));
                     continue;
                 }
             }
@@ -579,13 +595,12 @@ where
                 if pass {
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                 }
-                pause = t.begin_again;
                 shared.after(h, &t, pass);
             }
             Err(_) => {
                 tracing::error!("the agents' consumer panicked; its queue and memory are dropped and it begins again");
                 consumer = None;
-                restart(shared, &agents, &mut pause);
+                restart(shared, &agents, pause.after(began.elapsed()));
             }
         }
     }
@@ -594,8 +609,8 @@ where
 /// runtime.md 12.7: a daemon restart without the process ending, after a consumer's panic as
 /// it began or as it handled an event. The queue and its timers go whole and every
 /// connection is hung up, bound or not (each sidecar says `hello` again to the next
-/// consumer, which gives it every delivery not ended); then a pause.
-fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: &mut Duration)
+/// consumer, which gives it every delivery not ended); then the pause.
+fn restart<B>(shared: &Shared, agents: &Agents<'static, B>, pause: Duration)
 where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
@@ -604,14 +619,19 @@ where
     rest(shared, pause);
 }
 
-/// A pause before the consumer is begun again, longer each time while it keeps failing; it
-/// ends early when the daemon stops.
-fn rest(shared: &Shared, pause: &mut Duration) {
-    let s = shared.lock();
-    if !s.stop {
-        drop(shared.ready.wait_timeout(s, *pause).unwrap_or_else(PoisonError::into_inner));
+/// The pause before the consumer is begun again. It is waited out whatever is put in the
+/// queue meanwhile (each put wakes this thread); it ends early only when the daemon stops.
+fn rest(shared: &Shared, pause: Duration) {
+    shared.pauses.lock().unwrap_or_else(PoisonError::into_inner).push(pause);
+    let until = Instant::now() + pause;
+    let mut s = shared.lock();
+    while !s.stop {
+        let now = Instant::now();
+        if now >= until {
+            break;
+        }
+        s = shared.ready.wait_timeout(s, until - now).unwrap_or_else(PoisonError::into_inner).0;
     }
-    *pause = (*pause * 2).min(MOST_PAUSE);
 }
 
 #[cfg(test)]
@@ -619,7 +639,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_failed_pass_and_a_commit_during_it_leave_one_rows_changed() {
-        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0),notice:Mutex::new(None)};
+        let shared=Shared{state:Mutex::default(), ready:Condvar::new(),passes:AtomicU64::new(0),begun:AtomicU64::new(0),pauses:Mutex::default(),notice:Mutex::new(None)};
         let shared=Arc::new(shared); let daemon=Daemon{handle:Handle{shared:Arc::clone(&shared)}, shared, thread:None};
         daemon.changed(); assert_eq!(daemon.shared.next(),Some(Event::Changed));
         daemon.changed();
@@ -631,7 +651,7 @@ mod tests {
 
     #[test]
     fn a_pass_that_keeps_failing_runs_again_after_a_pause_that_doubles_until_one_does_not() {
-        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) };
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) };
         let t = Timings { pass_again: Duration::from_secs(1), ..Timings::default() };
         let failed = || Handled { pass_again: true, ..Handled::default() };
         let delay = |shared: &Shared| match std::mem::take(&mut shared.lock().wake) {
@@ -674,7 +694,7 @@ mod tests {
         q.after(&Handled { looks: vec![(a.clone(), Duration::from_secs(15))], ..Handled::default() }, &t, false, now);
         assert_eq!(q.take(now + Duration::from_secs(14)), None);
         assert_eq!(q.take(now + Duration::from_secs(15)), Some(Event::Look { agent: a }));
-        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), notice: Mutex::new(None) };
+        let shared = Shared { state: Mutex::default(), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) };
         let told = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&told);
         *shared.notice.lock().unwrap() = Some(Box::new(move |kind| kept.lock().unwrap().push(kind)));

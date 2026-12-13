@@ -1396,7 +1396,7 @@ fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next
     let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
     let post: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
     let post = ThingId::parse(&post).unwrap();
-    assert!(told.iter().any(|e| matches!(e, Event::Give { thing } if *thing == post)), "the commit handed on the post: {told:?}");
+    assert!(told.iter().any(|e| matches!(e, Event::Give { thing, agent } if *thing == post && *agent == lead)), "the commit handed on the post, naming its agent: {told:?}");
     for e in told {
         let h = t.consumer.borrow_mut().handle(&t.ag(), e, t.clock.get());
         assert!(h.failures.is_empty(), "{:?}", h.failures);
@@ -1414,7 +1414,8 @@ fn a_route_s_post_raises_its_thing_and_its_handling_gives_it_to_the_agent_s_side
     // the unit; the commit hands it on, as the daemon's listener puts it: `Event::Give`.
     w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
     let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
-    let [Event::Give { thing }] = &told[..] else { panic!("the commit handed on the post, once: {told:?}") };
+    let [Event::Give { thing, agent }] = &told[..] else { panic!("the commit handed on the post, once: {told:?}") };
+    assert_eq!(*agent, x, "the event names the agent the post is delivered to");
     let thing = thing.clone();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     let h = t.consumer.borrow_mut().handle(&t.ag(), told.into_iter().next().unwrap(), t.clock.get());
@@ -1701,7 +1702,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
                 assert_eq!(approval(&t, request), Some(("pending".into(), None)), "{what}");
             }
             ToDaemon::PendingSettled { request, how, .. } => {
-                let pending = p::Pending { request, turn, kind: "command".into(), summary: "s".into(), cwd: None, why: None, why_kind: None, source: None, options: Some(vec![p::Choice { id: "accept".into(), label: None }]), form: None };
+                let pending = p::Pending { request, turn, kind: "command".into(), summary: "s".into(), cwd: None, why: None, why_kind: None, source: None, offer: p::Offer::Options(vec![p::Choice { id: "accept".into(), label: None }]) };
                 frame(ToDaemon::PendingAdded(p::Added { seq: at + 1, pending }));
                 frame(ToDaemon::PendingSettled { seq: at + 2, request, how });
                 assert_eq!(t.position(&x).map(|p| p.1), Some(at + 2), "{what}");
@@ -1928,4 +1929,239 @@ fn a_binding_again_forgets_what_the_looks_saw() {
     assert!(t.consumer.borrow().bound(&x).is_some());
     assert_eq!(t.looks.of(&x, 1), agents::looks::Look::default());
     t.no_failures();
+}
+
+// ---- the consumer's restart on the real thread and queue (runtime.md 12.7) -----------------
+//
+// Each pause is the one the daemon chose at the panic ([`agents::Daemon::pauses`]), checked
+// exactly; real time is held only to no sooner than the pause, and a deadline is loose.
+
+/// A connection whose frame's unit panics, every time (the test's machine panics as it is hung
+/// up: a frame of a connection not bound).
+const POISON: agents::Conn = agents::Conn(u64::MAX);
+
+/// The daemon's real thread and queue over `t`'s world, its consumer's pause `first` doubling
+/// to `most`; the frame of [`POISON`] panics.
+fn real_daemon(t: &T, first: std::time::Duration, most: std::time::Duration) -> agents::Daemon {
+    *t.m.poison.lock().unwrap() = Some(POISON);
+    agents::Daemon::start_with(t.ag(), agents::Timings { begin_again: first, begin_most: most, ..agents::Timings::default() })
+}
+
+/// The other sidecars' events after a hang-up (their `hello`s; here ends of connections the
+/// consumer does not know), each handled.
+fn others(d: &agents::Daemon) {
+    (0..19).for_each(|n| d.put(Event::Disconnected { conn: agents::Conn(1000 + n) }));
+}
+
+fn poisoned(d: &agents::Daemon) {
+    d.put(Event::Frame { conn: POISON, frame: ToDaemon::Head { head: 0 } });
+}
+
+fn hung(t: &T) -> Vec<std::time::Instant> {
+    t.m.all_hung_up.lock().unwrap().clone()
+}
+
+/// Until `n` restarts: `late` after each hang-up (the sidecars' own wait), the others'
+/// events and the poisoned frame. The hang-ups' times.
+fn restarts(t: &T, d: &agents::Daemon, n: usize, late: std::time::Duration) -> Vec<std::time::Instant> {
+    use std::time::{Duration, Instant};
+    let until = Instant::now() + Duration::from_secs(60);
+    let mut seen = 0;
+    let mut due = Some(Instant::now());
+    while hung(t).len() < n {
+        assert!(Instant::now() < until, "{n} restarts within 60 s: {:?}", hung(t));
+        let at = hung(t);
+        if at.len() > seen {
+            seen = at.len();
+            due = Some(at[seen - 1] + late);
+        }
+        if due.is_some_and(|d| d <= Instant::now()) {
+            due = None;
+            others(d);
+            poisoned(d);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    hung(t)
+}
+
+/// Each restart came no sooner than its pause: `first` doubling to `most`.
+fn no_sooner(at: &[std::time::Instant], first: std::time::Duration, most: std::time::Duration) {
+    for (k, w) in at.windows(2).enumerate() {
+        let want = (first * 2u32.pow(k as u32)).min(most);
+        assert!(w[1] - w[0] >= want, "restart {} came {:?} after the one before, within its pause {want:?}: {at:?}", k + 1, w[1] - w[0]);
+    }
+}
+
+/// The first `n` pauses the daemon chose, once it has chosen them.
+fn chosen(d: &agents::Daemon, n: usize) -> Vec<std::time::Duration> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while d.pauses().len() < n {
+        assert!(std::time::Instant::now() < until, "{n} pauses chosen: {:?}", d.pauses());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    d.pauses()[..n].to_vec()
+}
+
+const MS: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// Waits until the consumer has begun `n` times (once, and once after each restart).
+fn begun(d: &agents::Daemon, n: u64, within: std::time::Duration, what: &str) {
+    let until = std::time::Instant::now() + within;
+    while d.begun() < n {
+        assert!(std::time::Instant::now() < until, "{what}: begun {} times, not {n}", d.begun());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// A sidecar's frame whose unit panics, every time, fed again at once after each hang-up with
+/// the other sidecars' events, which are handled: each panic hangs every connection up, and
+/// the next comes only after a pause that doubles up to its bound.
+#[test]
+fn a_unit_that_panics_for_ever_hangs_the_others_up_at_most_once_per_pause_and_the_pause_grows() {
+    use std::time::Duration;
+    let t = T::new();
+    let (first, most) = (Duration::from_millis(50), Duration::from_millis(800));
+    let mut d = real_daemon(&t, first, most);
+    let at = restarts(&t, &d, 7, Duration::ZERO);
+    no_sooner(&at, first, most);
+    assert_eq!(chosen(&d, 7), [50, 100, 200, 400, 800, 800, 800].map(|n| MS * n));
+    d.stop().unwrap();
+}
+
+/// The same frame and the others' events, fed again only some time after each hang-up (the
+/// sidecars' wait, longer than the consumer's first pauses, as after a restart of the data
+/// service with every sidecar's wait already grown): the pause
+/// still grows to its bound, judged at each panic by how long the consumer had lived, not by
+/// the events handled meanwhile. Then the consumer runs idle longer than the bound, and a
+/// panic after that starts from the first pause again.
+#[test]
+fn a_panic_that_comes_back_late_still_grows_the_pause_and_one_after_a_long_calm_starts_it_again() {
+    use std::time::Duration;
+    let t = T::new();
+    let (first, most) = (Duration::from_millis(50), Duration::from_millis(1600));
+    let mut d = real_daemon(&t, first, most);
+    let at = restarts(&t, &d, 8, first * 8);
+    no_sooner(&at, first, most);
+    assert_eq!(chosen(&d, 8), [50, 100, 200, 400, 800, 1600, 1600, 1600].map(|n| MS * n));
+    // Idle: no event at all for longer than the bound, from when the consumer began again.
+    begun(&d, at.len() as u64 + 1, Duration::from_secs(10), "the consumer began again");
+    std::thread::sleep(most + Duration::from_millis(200));
+    poisoned(&d);
+    assert_eq!(chosen(&d, 9)[8], first, "after a calm longer than the bound, the first pause, not the bound");
+    begun(&d, at.len() as u64 + 2, Duration::from_secs(10), "the consumer began again after it");
+    d.stop().unwrap();
+}
+
+/// Carries `t`'s world to the real daemon `d` and back, once: what the consumer asked of the
+/// machine, what each sidecar sent, what the commits raised, the store's "rows changed"; at
+/// each restart of the consumer (the machine's `hang_up_all`) every connection ends.
+fn pump(t: &T, d: &agents::Daemon, restarts: &mut usize) {
+    let all = hung(t).len();
+    if all > *restarts {
+        *restarts = all;
+        for car in t.cars.borrow_mut().values_mut() {
+            if car.conn.take().is_some() && !car.gone {
+                car.r.step(Input::Disconnected);
+            }
+        }
+    }
+    t.carry_out();
+    t.collect();
+    t.told();
+    if t.changed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        d.put(Event::Changed);
+    }
+    let queued: Vec<Event> = t.queue.borrow_mut().drain(..).collect();
+    queued.into_iter().for_each(|e| d.put(e));
+}
+
+/// Pumps until `done`, within `within`.
+fn pump_until(t: &T, d: &agents::Daemon, restarts: &mut usize, within: std::time::Duration, what: &str, done: impl Fn() -> bool) {
+    let until = std::time::Instant::now() + within;
+    while !done() {
+        assert!(std::time::Instant::now() < until, "{what}, within {within:?}: {:?}", t.m.marks.lock().unwrap());
+        pump(t, d, restarts);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// How many times `a` was bound: the daemon says `events` once per binding, as it publishes
+/// it (whether or not the connection was ended before the frame reached the sidecar).
+fn bindings(t: &T, a: &AgentId) -> usize {
+    let owners = t.owners.borrow();
+    t.m.marks.lock().unwrap().iter().filter(|m| matches!(m, Mark::Bound(c) if owners.get(c) == Some(a))).count()
+}
+
+/// Whether `a` is bound now: bound after the last restart.
+fn bound_now(t: &T, a: &AgentId) -> bool {
+    let owners = t.owners.borrow();
+    let marks = t.m.marks.lock().unwrap();
+    let restart = marks.iter().rposition(|m| *m == Mark::AllHungUp);
+    let bound = marks.iter().rposition(|m| matches!(m, Mark::Bound(c) if owners.get(c) == Some(a)));
+    bound.is_some_and(|b| restart.is_none_or(|r| b > r))
+}
+
+/// `x` and the manager, bound to the real daemon `d` over `t`'s world (their sidecars leave
+/// the test's own consumer and say `hello` to it). The manager's generation.
+fn bound_to_a_real_daemon(t: &T, d: &agents::Daemon, restarts: &mut usize) -> (AgentId, AgentId, u32) {
+    let x = t.x();
+    let manager = manager_up(t);
+    for car in t.cars.borrow_mut().values_mut() {
+        if car.conn.take().is_some() {
+            car.r.step(Input::Disconnected);
+        }
+    }
+    t.m.out.lock().unwrap().clear();
+    t.queue.borrow_mut().clear();
+    t.published.borrow_mut().clear();
+    t.m.marks.lock().unwrap().clear();
+    pump_until(t, d, restarts, std::time::Duration::from_secs(10), "both bound to the real daemon", || bindings(t, &x) == 1 && bindings(t, &manager) == 1);
+    let g = t.agent(&manager).generation;
+    (x, manager, g)
+}
+
+/// On the real daemon, a unit that fails for ever inside the write of a sidecar's frame (the
+/// manager's answer): the frame is not recorded, its sidecar alone is hung up and says it
+/// again at each `hello`; `x` stays bound on its one binding, and the consumer is never begun
+/// again. Once the unit no longer fails, the frame said again is recorded.
+#[test]
+fn on_the_real_daemon_a_unit_that_fails_for_ever_hangs_up_its_own_sidecar_alone_and_its_frame_is_recorded_after() {
+    use std::time::Duration;
+    let t = up();
+    let mut d = agents::Daemon::start_with(t.ag(), agents::Timings::default());
+    let mut restarts = 0;
+    let (x, manager, g) = bound_to_a_real_daemon(&t, &d, &mut restarts);
+    t.k.things.fails.0.store(u32::MAX, std::sync::atomic::Ordering::SeqCst);
+    let a = t.k.w.n.answer(&manager, g, 99, "accept");
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(20), "the manager's frame failed at five hellos", || bindings(&t, &manager) >= 6);
+    assert_ne!(t.state(&a).0, State::NotDone, "the frame that failed recorded nothing");
+    assert_eq!(bindings(&t, &x), 1, "x stays bound on its one binding");
+    assert!(hung(&t).is_empty(), "the consumer was never begun again");
+    t.k.things.fails.0.store(0, std::sync::atomic::Ordering::SeqCst);
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded", || t.state(&a).0 == State::NotDone);
+    assert_eq!(bindings(&t, &x), 1, "x still on its one binding");
+    d.stop().unwrap();
+}
+
+/// On the real daemon, a unit that panics for ever inside the write of a sidecar's frame:
+/// each panic begins the consumer again and ends every connection (runtime.md 12.7), so `x`
+/// is bound again after each; the frame is recorded once the unit no longer panics, and both
+/// are bound.
+#[test]
+fn on_the_real_daemon_a_unit_that_panics_for_ever_begins_the_consumer_again_and_its_frame_is_recorded_after() {
+    use std::time::Duration;
+    let t = up();
+    let mut d = agents::Daemon::start_with(t.ag(), agents::Timings { begin_again: Duration::from_millis(20), begin_most: Duration::from_millis(200), ..agents::Timings::default() });
+    let mut restarts = 0;
+    let (x, manager, g) = bound_to_a_real_daemon(&t, &d, &mut restarts);
+    t.k.things.panics.0.store(u32::MAX, std::sync::atomic::Ordering::SeqCst);
+    let a = t.k.w.n.answer(&manager, g, 99, "accept");
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(20), "three restarts, x bound again after each", || hung(&t).len() >= 3 && bindings(&t, &x) >= 4);
+    assert_ne!(t.state(&a).0, State::NotDone, "the frame that panicked recorded nothing");
+    t.k.things.panics.0.store(0, std::sync::atomic::Ordering::SeqCst);
+    pump_until(&t, &d, &mut restarts, Duration::from_secs(10), "the frame said again is recorded and both are bound", || {
+        t.state(&a).0 == State::NotDone && bound_now(&t, &x) && bound_now(&t, &manager)
+    });
+    d.stop().unwrap();
 }
