@@ -347,8 +347,10 @@ impl Entry {
         self.ties.contains(&Tie::Held)
     }
 
+    /// As the outcome lists it: a placeholder's start, never read, is empty (not known).
     fn process(&self, why: Option<String>) -> Process {
-        Process { pid: self.id.pid, start: self.id.start.to_string(), marker: self.listed.clone(), why }
+        let start = if self.placeholder { String::new() } else { self.id.start.to_string() };
+        Process { pid: self.id.pid, start, marker: self.listed.clone(), why }
     }
 }
 
@@ -541,8 +543,9 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
 /// was taken by, or for the held child whether it still runs. A process the tree or a
 /// session ties is never asked for its environment (R1). The deadline is asked before each
 /// of these. **Only an entry of a set is sent to** (private: a test of this module calls
-/// it): the held child is the one its tie names, the proof the entry's own ties.
-pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: &Named, e: &Entry, sig: libc::c_int, missing: &mut Option<String>) -> Sent {
+/// it): the held child is the one its tie names, the proof the entry's own ties. A held
+/// child's placeholder is completed by the row read here under its lock (6.1.1).
+pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: &Named, e: &mut Entry, sig: libc::c_int, missing: &mut Option<String>) -> Sent {
     let id = &e.id;
     if id.pid == look.me || id.pid <= 1 {
         return Sent::Unverifiable("it is the process that acts".into());
@@ -637,6 +640,11 @@ pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: &Named, e:
         (None, Some(hold)) => table.signal(&hold, sig),
         (None, None) => unreachable!("a hold is taken for every process that is not a held child"),
     };
+    if child.is_some() && e.placeholder {
+        // The held child's own row, read and proved under its lock: its start, no second read.
+        e.id.start = row.start;
+        e.placeholder = false;
+    }
     drop(live);
     match result {
         Ok(true) => Sent::Sent,
@@ -1110,13 +1118,13 @@ impl Set {
                 break;
             }
             for &sig in sigs {
-                let e = &self.entries[i];
+                let e = &mut self.entries[i];
                 if e.state != State::Open || e.given.contains(&sig) {
                     continue;
                 }
                 if self.look.late() {
                     late = true;
-                    self.entries[i].state = State::Unverifiable(format!("the close's time ran out before it was sent signal {sig}"));
+                    e.state = State::Unverifiable(format!("the close's time ran out before it was sent signal {sig}"));
                     break;
                 }
                 let result = send(table, &self.look, &self.boot, &self.named, e, sig, &mut missing);

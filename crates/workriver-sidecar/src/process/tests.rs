@@ -369,7 +369,7 @@ fn the_acting_process_is_never_signalled() {
     assert!(t.sends_to(ME).is_empty());
     assert_eq!(t.sends_to(201), vec![libc::SIGTERM]);
     assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "the held leader, through its hold");
-    assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
+    assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &mut Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
     assert!(t.sends_to(ME).is_empty());
 }
 
@@ -399,7 +399,7 @@ fn the_daemon_is_in_no_set_by_any_tie() {
         assert!(t.sends_to(DAEMON).is_empty() && t.sends_to(301).is_empty(), "{tie}: {:?}", t.sends());
         let o = set.outcome(&t);
         assert!(!pids(&o.ended).contains(&DAEMON) && !pids(&o.alive).contains(&DAEMON) && !pids(&o.unverifiable).contains(&DAEMON), "{tie}: in no list");
-        assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
+        assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &mut Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
     }
 }
 
@@ -454,7 +454,7 @@ fn another_boot_names_nothing_and_no_boot_compares_nothing() {
     let t = world();
     for boot in ["another", ""] {
         let old = Identity { pid: 201, start: 21, boot: boot.into() };
-        assert!(matches!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
+        assert!(matches!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &mut Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
     }
     assert!(t.sends().is_empty());
     let mut l = look();
@@ -2551,14 +2551,16 @@ fn a_candidate_seen_as_another_accounts_is_not_sent_to() {
 /// The held leader's start could not be read at its start: until a listing shows its row its
 /// entry is a placeholder. A first listing that failed, then a later one (the next moment's, or
 /// a joining close's) that shows its row: that is the same child while it is held, its entry
-/// completed from the row, never a second entry. And the other way (code review P1-1): a first
-/// listing read its start, then a joining close's listing failed: its placeholder never
-/// replaces the start read. Each way TERM and KILL once, and one line of it in the outcome,
-/// with the start the row gave. Control: its start known.
+/// completed from the row, never a second entry; a join's completes it as it returns (re-check
+/// P2-7). And the other way (code review P1-1): a first listing read its start, then a joining
+/// close's listing failed: its placeholder never replaces the start read. And no listing ever
+/// (re-check P1-2): the row its first send reads and proves completes it; before that, the
+/// outcome says its start is not known, never 0. Each way TERM and KILL once, and one line of
+/// it in the outcome, with the start the row gave. Control: its start known.
 #[test]
 fn a_held_leader_without_its_start_is_one_entry() {
-    for (known, first_listed, joined) in [(true, false, false), (false, false, false), (false, false, true), (false, true, true)] {
-        let case = format!("known {known}, first listed {first_listed}, joined {joined}");
+    for (known, first_listed, joined, listed) in [(true, false, false, true), (false, false, false, true), (false, false, true, true), (false, true, true, true), (false, false, false, false)] {
+        let case = format!("known {known}, first listed {first_listed}, joined {joined}, listed later {listed}");
         let t = world();
         t.edit(HARNESS, |p| p.dies_at = Some(libc::SIGKILL));
         t.unlist(!first_listed);
@@ -2569,8 +2571,14 @@ fn a_held_leader_without_its_start_is_one_entry() {
         if joined {
             // A close that joins: its own read lists the leader's row, or fails.
             set.join(crate::host::tied::snapshot(&t, lk, None));
+            let starts: Vec<u64> = set.entries().iter().filter(|e| e.id().pid == HARNESS).map(|e| e.id().start).collect();
+            assert_eq!(starts, [20], "{case}: as the join returns");
         }
-        t.unlist(false);
+        if !listed {
+            let before = set.interrupted("");
+            assert_eq!(before.unverifiable.iter().filter(|p| p.pid == HARNESS).map(|p| p.start.as_str()).collect::<Vec<_>>(), [""], "{case}: {before:?}");
+        }
+        t.unlist(!listed);
         for sig in [libc::SIGTERM, libc::SIGKILL] {
             crate::host::ending::give(&mut set, &t, &[sig], Instant::now() + Duration::from_secs(3600), None);
         }
