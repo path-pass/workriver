@@ -352,7 +352,7 @@ impl Host {
                 if self.ending.is_none() {
                     let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                     let daemon = tied::reader(None, &self.launch, by);
-                    let table = tied::table(&self.launch, by);
+                    let table = tied::table(&self.launch, &self.dir, by);
                     self.set = Some(tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Died, by), None));
                     self.ending = Some(Ending::new(now, Duration::ZERO).within(by));
                 }
@@ -508,7 +508,10 @@ impl Host {
                     self.harness = Some(h);
                     self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid, boot });
                 }
-                Err((reason, group)) => self.inputs.push_back(Input::SpawnFailed { reason, group }),
+                Err(f) => {
+                    let harness::Failed { reason, group, leader_gone } = *f;
+                    self.inputs.push_back(Input::SpawnFailed { reason, group, leader_gone })
+                }
             },
             Effect::Fence => {
                 self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
@@ -530,7 +533,7 @@ impl Host {
                 // One read of the daemon's identity per end: a close that joins the end under way
                 // reads by that end's reader (6.0, A2).
                 let daemon = tied::reader(self.set.as_ref(), &self.launch, by);
-                let table = tied::table(&self.launch, by);
+                let table = tied::table(&self.launch, &self.dir, by);
                 // Within the first moments of the close (6.1.1): the harness is asked to exit in
                 // its own way however slow the table is.
                 let snap = tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, by), Some(self.began + ending::FIRST_LOOK));
@@ -594,7 +597,7 @@ impl Host {
         let Some(e) = self.ending.as_mut() else { return };
         let by = e.deadline();
         // Every read of this end bounded by its one deadline (6.1 step 5).
-        let table = tied::table(&self.launch, by);
+        let table = tied::table(&self.launch, &self.dir, by);
         let table = &*table;
         let sigs = e.moment(now.into_std());
         // `leave` written, this look's moment decided first (its TERM 1 s after step 4).
@@ -611,6 +614,9 @@ impl Host {
         if let Some(f) = e.finish(std::time::Instant::now(), gone, self.stdout_closed || self.harness.is_none()) {
             let group = set.outcome(table);
             let left = e.deadline().saturating_duration_since(std::time::Instant::now());
+            // Known gone by the child's state alone, never by a reason: none was started, its
+            // exit was seen, or it was reaped.
+            let leader_gone = self.harness.as_ref().is_none_or(|h| matches!(h.hold.state(), crate::process::ChildState::Exited | crate::process::ChildState::Reaped));
             if f.leader.is_some()
                 && let Some(h) = self.harness.take()
             {
@@ -619,7 +625,7 @@ impl Host {
             self.ending = None;
             self.set = None;
             let unlisted = !group.incomplete.is_empty();
-            self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left });
+            self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left, leader_gone });
         }
     }
 

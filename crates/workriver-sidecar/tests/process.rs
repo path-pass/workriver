@@ -667,7 +667,7 @@ fn a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one() {
     {
         let mut r = Rig::on(&i.file(), 1);
         r.up();
-        r.step(workriver_sidecar::core::Input::Ended { reason: Some("gone".into()), group: Default::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
+        r.step(workriver_sidecar::core::Input::Ended { reason: Some("gone".into()), group: Default::default(), unlisted: false, left: std::time::Duration::from_secs(5), leader_gone: true });
     }
     let head = Reader::open(&i.file()).unwrap().head().unwrap();
     let mut child = i.spawn(None);

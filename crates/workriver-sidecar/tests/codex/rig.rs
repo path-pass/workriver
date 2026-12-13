@@ -162,7 +162,7 @@ impl Product {
                     Effect::EndHarness { .. } => {
                         self.got.ended = true;
                         self.end();
-                        due.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+                        due.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO, leader_gone: true });
                     }
                     _ => {}
                 }

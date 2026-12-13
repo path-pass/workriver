@@ -488,7 +488,7 @@ impl T {
                             }
                         }
                         Effect::EndHarness { .. } if self.auto_end.get() => {
-                            car.r.step(Input::Ended { reason: Some("ended".into()), group: p::CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+                            car.r.step(Input::Ended { reason: Some("ended".into()), group: p::CloseOutcome::default(), unlisted: false, left: Duration::ZERO, leader_gone: true });
                         }
                         _ => {}
                     }
@@ -608,7 +608,7 @@ impl T {
             if car.gone || car.r.exited.is_some() {
                 return;
             }
-            car.r.step(Input::Ended { reason: Some("exited".into()), group: p::CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+            car.r.step(Input::Ended { reason: Some("exited".into()), group: p::CloseOutcome::default(), unlisted: false, left: Duration::ZERO, leader_gone: true });
         }
         self.run();
     }

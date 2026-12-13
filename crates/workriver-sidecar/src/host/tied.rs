@@ -66,15 +66,57 @@ pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold
 
 /// The table an end of this launch reads and signals through, each of its reads within the
 /// close's one deadline `by` ([`Until`]). A test of this crate may put a table of its own in
-/// its place, by the launch's home ([`tests::table_by`]); nothing of that is in a build of the
-/// product.
-pub fn table(launch: &Launch, by: Instant) -> Box<dyn Table> {
+/// its place, by the launch's home ([`tests::table_by`]); with the `testing` feature, the fail
+/// point `files` refuses every signal to the held harness while a file
+/// `unkillable-<generation>` is in the instance directory `dir` ([`Unkillable`]). Nothing of
+/// that is in a build of the product.
+pub fn table(launch: &Launch, dir: &std::path::Path, by: Instant) -> Box<dyn Table> {
     #[cfg(test)]
     if let Some(make) = tests::table_for(&launch.home) {
         return make(by);
     }
-    let _ = launch;
+    #[cfg(feature = "testing")]
+    if super::fail_point().as_deref() == Some("files") && dir.join(format!("unkillable-{}", launch.generation)).exists() {
+        return Box::new(Unkillable(Until(by)));
+    }
+    let _ = (launch, dir);
     Box::new(Until(by))
+}
+
+/// The table as it is, but a signal to the held child is refused as the system refuses one it
+/// does not permit: a harness the sidecar cannot end (the fail point of [`table`]).
+#[cfg(feature = "testing")]
+struct Unkillable(Until);
+
+#[cfg(feature = "testing")]
+impl Table for Unkillable {
+    fn boot(&self) -> std::io::Result<String> {
+        self.0.boot()
+    }
+    fn list(&self, by: Option<Instant>) -> std::io::Result<Vec<crate::process::Row>> {
+        self.0.list(by)
+    }
+    fn brief(&self, by: Option<Instant>) -> std::io::Result<Option<Vec<crate::process::Brief>>> {
+        self.0.brief(by)
+    }
+    fn row(&self, pid: u32) -> std::io::Result<Option<crate::process::Row>> {
+        self.0.row(pid)
+    }
+    fn env(&self, pid: u32, names: &[&str]) -> crate::process::Env {
+        self.0.env(pid, names)
+    }
+    fn holds(&self, pid: u32, file: crate::process::FileId) -> std::io::Result<crate::process::Holds> {
+        self.0.holds(pid, file)
+    }
+    fn hold(&self, pid: u32) -> Result<crate::process::table::Hold, crate::process::table::NoHold> {
+        self.0.hold(pid)
+    }
+    fn signal(&self, hold: &crate::process::table::Hold, sig: libc::c_int) -> std::io::Result<bool> {
+        self.0.signal(hold, sig)
+    }
+    fn signal_child(&self, _: u32, _: libc::c_int) -> std::io::Result<bool> {
+        Err(std::io::Error::from_raw_os_error(libc::EPERM))
+    }
 }
 
 /// The set of one read of `table`, looking for processes no later than `until` (6.1.1): a
