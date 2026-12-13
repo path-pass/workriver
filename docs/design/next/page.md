@@ -1051,7 +1051,7 @@ conversation stays the one that was open.
   turn, in the order written**, like a chat: all the user's messages are level 1 (order
   number 1000) and are written in the order sent, so the agent's sidecar keeps that order ([delivery.md](delivery.md) R4). The page posts
   all its messages, of every conversation and recipient, one at a time in the order of Enter, each once the one
-  before is answered (not waiting on the agent's turn); one held or refused keeps its state, and the ones after it
+  before is settled: answered, or shown written, whichever is first (not waiting on the agent's turn); one held or refused keeps its state, and the ones after it
   go on (the manager's decision, 2026-12-13; its cost: a post to another recipient waits behind an earlier slow
   one). While they wait
   each says its place and how long it has waited ("not delivered · 2nd in line · 1 min");

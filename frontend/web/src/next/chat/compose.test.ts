@@ -265,6 +265,27 @@ describe('the outbox', () => {
     expect([channel, thread, other].map(o => o.snapshot().map(p => p.state))).toEqual([['sent'], ['sent'], ['sent']])
   })
 
+  it('a post is settled when the list shows it written, before its answer: the next goes, and the late answer changes nothing', async () => {
+    const answers: ((v: unknown) => void)[] = []
+    const send = vi.fn((_: Post) => new Promise(r => answers.push(r)))
+    const o = new Outbox(send)
+    o.add(item('a'))
+    o.add(item('b'))
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a'])
+    o.written([{ id: 'm9', draft: 'a' } as Message])
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'b'])
+    const shown = o.snapshot()
+    answers[0]!({})
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'b'])
+    expect(o.snapshot()).toBe(shown)
+    answers[1]!({})
+    await settle()
+    expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([['b', 'sent']])
+  })
+
   it("asks for the browser's leave warning only while a post is held or sending; nothing is stored, nothing runs otherwise", async () => {
     const leaving = () => {
       const e = new Event('beforeunload', { cancelable: true })

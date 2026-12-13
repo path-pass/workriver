@@ -3,8 +3,8 @@
 // delivered", and replaced by the written row by its draft id; what it posts is made here when
 // it is sent (the names in it resolved then, compose.ts). The box never waits for an earlier
 // message; the posts of the whole page, of every conversation and recipient, go to the service
-// one at a time, in the order of Enter (`Turns`), each once the one before is answered. So they
-// are written in the order sent (7.1).
+// one at a time, in the order of Enter (`Turns`), each once the one before is settled: answered,
+// or shown written by the list, whichever is first. So they are written in the order sent (7.1).
 // One held or refused keeps its state and the ones after it go on. A post that gets no answer (the service cannot be reached) is held, "not sent yet",
 // and sent again under the same draft id when the stream is back, so a lost answer never posts
 // twice; a refused one stays with its refusal. Either way its row offers "send again" and
@@ -92,10 +92,12 @@ export class Outbox {
     this.set(this.items.filter(i => i.draft !== draft))
   }
 
-  /** The rows the list now shows written: their drafts are no longer drawn from here. */
+  /** The rows the list now shows written: their drafts are no longer drawn from here, and a
+   *  post shown written is settled, its answer come or not. */
   written(messages: readonly Message[]) {
     const drafts = new Set(messages.map(m => m.draft))
     if (this.items.some(i => drafts.has(i.draft))) this.set(this.items.filter(i => !drafts.has(i.draft)))
+    for (const d of drafts) if (d !== null) this.settle(d)
   }
 
   /** Sends `o` after every post of the page asked for before it; at the success, what made its
@@ -106,7 +108,7 @@ export class Outbox {
   }
 
   /** Makes and sends the post of `draft`, at its turn, if it is still there to be sent (one
-   *  removed before its turn is not); ends when it is answered. Never fails:
+   *  removed or shown written before its turn is not); ends when it is settled. Never fails:
    *  its end is the item's state. */
   private post(draft: string): Promise<void> {
     const i = this.items.find(i => i.draft === draft)
@@ -125,7 +127,7 @@ export class Outbox {
     return settled
   }
 
-  /** Ends the turn of `draft`'s post, once: its answer. */
+  /** Ends the turn of `draft`'s post, once: its answer, or the list showing it written. */
   private settle(draft: string) {
     const ok = this.settling.get(draft)
     this.settling.delete(draft)
