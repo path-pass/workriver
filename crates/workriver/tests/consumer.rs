@@ -1030,6 +1030,31 @@ fn an_entry_whose_unit_panics_ends_its_binding_and_is_stated_again_at_the_next_h
     assert_eq!(t.state(&a).0, State::NotDone, "a later hello's statement is recorded");
 }
 
+/// A frame whose unit fails every time (here the read of where its notice goes): the consumer
+/// ends that agent's binding and looks again, at each `hello` its sidecar says, and nothing
+/// counts or skips it. Every other agent stays bound on its one connection meanwhile, and the
+/// consumer is never begun again. Once the read succeeds, the frame is recorded.
+#[test]
+fn a_frame_that_fails_for_ever_hangs_up_its_own_sidecar_alone() {
+    let t = up();
+    let x = t.x();
+    let x_conn = t.consumer.borrow().bound(&x).expect("x is bound").0;
+    let manager = manager_up(&t);
+    let g = t.agent(&manager).generation;
+    t.k.things.fails.0.store(u32::MAX, std::sync::atomic::Ordering::SeqCst);
+    let a = t.k.w.n.answer(&manager, g, 99, "accept");
+    t.run_for(500);
+    let failures = t.failures.borrow().clone();
+    assert!(failures.len() >= 20, "the manager's frame failed again at each hello: {failures:?}");
+    assert!(failures.iter().all(|f| f.starts_with(manager.as_str())), "only the manager's events failed: {failures:?}");
+    assert_eq!(t.consumer.borrow().bound(&x).map(|b| b.0), Some(x_conn), "x stays bound on its one connection");
+    assert_eq!(t.panics.get(), 0, "the consumer was never begun again");
+    t.k.things.fails.0.store(0, std::sync::atomic::Ordering::SeqCst);
+    t.run();
+    assert_eq!(t.state(&a).0, State::NotDone, "a later hello's statement is recorded");
+    assert!(t.consumer.borrow().bound(&manager).is_some(), "the manager is bound again");
+}
+
 /// A manager closed by `by` at its present start, its close carried out to `effect` (the
 /// daemon carries it out for a generation known dead): the generation it was closed at.
 fn manager_closed_to_effect(t: &T, by: delivery::Sender) -> (AgentId, u32) {
