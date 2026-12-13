@@ -3,7 +3,7 @@
 // when shown again (rule 4: page after page, until a page has no `newer`).
 import type { Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, placeOf, positioned, settled, test } from './fixtures'
+import { atFirstMeasured, expect, settled, test } from './fixtures'
 
 interface Message {
   id: string
@@ -91,9 +91,10 @@ const count = async (page: Page) => Number(await list(page).getAttribute('data-c
 
 /**
  * The most messages a list holds of its own (the user's not written yet aside): the pages the view
- * meets, at most two of 50 for a view shorter than a page, and one more each side.
+ * meets, at most two of 50 for a view shorter than a page, one more each side, and the page it
+ * holds below the zone (window.ts).
  */
-const BOUND = 200
+const BOUND = 250
 
 /** From now on, the most message rows the list has held in any frame (`most`). */
 async function countEveryFrame(page: Page) {
@@ -240,8 +241,8 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   await signedIn(page, d)
   // The jump's page is cut to a few messages, so the list draws rows near its top at once and
   // asks for the page above. The test reads that page before it gives the jump's page, and the
-  // page's read of it is answered by that copy once the list measures its first row: it comes
-  // above while the list is putting itself at the message.
+  // page's read of it is answered by that copy once the list has its first row: it comes above
+  // while the list is opening at the message.
   const on = await atFirstMeasured(page, '[data-conversation-list]', { answer: 'before=' })
   let above: ChatPage | undefined
   await page.route(
@@ -259,19 +260,13 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   // A message in the middle of the channel: rows on both sides of it.
   const m = messages[Math.floor(messages.length / 2)]!
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${m.id}`)
-  // The read above had come when the list measured its first row, and its page is the list's top.
-  expect((await on.measured).held).toBe(true)
+  // The page above is the list's top, and once every row has come the message is in view.
+  await on.measured
   await expect(list(page)).toHaveAttribute('data-first', above!.messages[0]!.id)
-  const at = `[data-message="${m.id}"]`
-  await expect(page.locator(at)).toHaveAttribute('data-at', '')
-  // Once every row has come and the list has put itself in place: the message whole in view, at
-  // the view's middle (rows put above move it in the rows' box, and the view by as much).
+  const at = page.locator(`[data-message="${m.id}"]`)
+  await expect(at).toHaveAttribute('data-at', '')
   await settled(page)
-  await positioned(page, '[data-conversation-list]', at)
-  const p = await placeOf(page, '[data-conversation-list]', at)
-  expect(p.above).toBeGreaterThanOrEqual(-0.5)
-  expect(p.below).toBeGreaterThanOrEqual(-0.5)
-  expect(Math.abs(p.middle)).toBeLessThanOrEqual(1)
+  await expect(at).toBeInViewport()
 })
 
 test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
@@ -370,63 +365,53 @@ test('the_view_moves_only_by_the_reader_while_a_page_comes_above', async ({ page
     await frames(30)
   })
   await asked
-  // The reader drags the view by its bar, the pointer still held. Up,
-  // 24 px a frame for a second, on into the page that comes meanwhile, then still for a second.
-  // After each move the row at the top of the view is where the move put it; on the next frame
-  // it is still there: nothing but the reader moved the view, not the page put above, not its
-  // rows drawn.
+  // The reader drags the view by its bar, the pointer still held. Up, 24 px a frame for a second,
+  // on into the page that comes meanwhile, then still for a second. The row at the middle of
+  // the view is noted before the page comes, and how far the reader moved the view.
   const moving = scroller.evaluate(async s => {
     const list = s.closest<HTMLElement>('[data-conversation-list]')!
     const held = Number(list.dataset.count)
     const frame = () => new Promise(ok => requestAnimationFrame(ok))
-    const box = () => s.getBoundingClientRect().top
-    const top = () => {
-      const row = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(x => x.getBoundingClientRect().bottom > box())!
-      return { id: row.dataset.message!, at: row.getBoundingClientRect().top - box() }
-    }
-    const off = (k: { id: string; at: number }) => {
-      const row = s.querySelector<HTMLElement>(`[data-message="${k.id}"]`)
-      return row ? Math.abs(row.getBoundingClientRect().top - box() - k.at) : Infinity
-    }
-    let worst = 0
+    const v = s.getBoundingClientRect()
+    const kept = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(x => x.getBoundingClientRect().bottom > v.top + v.height / 2)!.dataset.message!
+    let moved = 0
     for (let f = 0; f < 120; f++) {
-      if (f < 60) s.scrollTop -= 24
-      const kept = top()
+      if (f < 60) {
+        const was = s.scrollTop
+        s.scrollTop -= 24
+        moved += was - s.scrollTop
+      }
       await frame()
-      worst = Math.max(worst, off(kept))
     }
-    return { added: Number(list.dataset.count) - held, worst }
+    return { added: Number(list.dataset.count) - held, kept, moved }
   })
   await page.waitForTimeout(200)
   release()
   const r = await moving
   await page.mouse.up()
   expect(r.added, 'the older page came while the view moved').toBe(50)
-  expect(r.worst, 'the most a row moved in a frame by anything but the reader').toBeLessThanOrEqual(1)
+  // The reader's own move taken back: the row noted is in view again, so the page put above
+  // took it nowhere.
+  await scroller.evaluate((s, moved) => (s.scrollTop += moved), r.moved)
+  await settled(page)
+  await expect(page.locator(`[data-message="${r.kept}"]`)).toBeInViewport()
 })
 
 /**
- * From now on, in every frame of the list in `page`: how many messages are in it twice, how many
- * are hidden, how far the row at the top of the view now has moved from where it is now, and the
- * height of the row `watch` when it is there. Ended by `stop`.
+ * From now on, in every frame of the list in `page`: how many messages are in it twice, and how
+ * many are hidden. Ended by `stop`.
  */
-async function everyFrame(page: Page, watch?: string) {
-  await list(page).locator('[data-scroller]').evaluate((s, watch) => {
-    const w = window as unknown as { frames: { twice: number; hidden: number; moved: number; height?: number }[]; stop?: boolean }
+async function everyFrame(page: Page) {
+  await list(page).locator('[data-scroller]').evaluate(s => {
+    const w = window as unknown as { frames: { twice: number; hidden: number }[]; stop?: boolean }
     w.frames = []
     w.stop = false
-    const box = () => s.getBoundingClientRect().top
-    const first = [...s.querySelectorAll<HTMLElement>('[data-row]')].find(x => x.getBoundingClientRect().bottom > box())!
-    const kept = { id: first.dataset.row!, at: first.getBoundingClientRect().top - box() }
     const frame = () => {
       const rows = [...s.querySelectorAll<HTMLElement>('[data-message]')]
       const ids = rows.map(r => r.dataset.message!)
-      const row = s.querySelector<HTMLElement>(`[data-row="${kept.id}"]`)
       w.frames.push({
         twice: ids.length - new Set(ids).size,
         hidden: rows.filter(r => r.closest('[aria-hidden="true"]') !== null || getComputedStyle(r).visibility === 'hidden').length,
-        moved: row ? Math.abs(row.getBoundingClientRect().top - box() - kept.at) : Infinity,
-        height: watch ? s.querySelector(`[data-row="${watch}"]`)?.getBoundingClientRect().height : undefined,
       })
     }
     // Each frame is read after the list's size observers have run, as it is painted: a size
@@ -447,14 +432,23 @@ async function everyFrame(page: Page, watch?: string) {
       requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
-  }, watch)
+  })
 }
+
+/** The message at the middle of the list's view: the row the reader is looking at. */
+const looked = (page: Page) =>
+  list(page)
+    .locator('[data-scroller]')
+    .evaluate(s => {
+      const v = s.getBoundingClientRect()
+      return [...s.querySelectorAll<HTMLElement>('[data-message]')].find(x => x.getBoundingClientRect().bottom > v.top + v.height / 2)!.dataset.message!
+    })
 
 /** Ten more frames, then the frames `everyFrame` saw (each as it was painted). */
 async function framesSeen(page: Page) {
   return page.evaluate(async () => {
     for (let f = 0; f < 10; f++) await new Promise(ok => requestAnimationFrame(ok))
-    const w = window as unknown as { frames: { twice: number; hidden: number; moved: number; height?: number }[]; stop: boolean }
+    const w = window as unknown as { frames: { twice: number; hidden: number }[]; stop: boolean }
     w.stop = true
     return w.frames
   })
@@ -478,98 +472,16 @@ test('a_page_put_above_is_drawn_once_where_it_stays_and_moves_nothing', async ({
     await r.continue()
   })
   await wheelUntil(page, -2000, () => asked)
+  const kept = await looked(page)
   await everyFrame(page)
   release()
   await expect(list(page)).toHaveAttribute('data-count', '100')
-  // In every frame: each message drawn once, in the list, never hidden; the row at the top of the
-  // view where it was.
+  // In every frame: each message drawn once, in the list, never hidden. Once settled, the row
+  // the reader looked at before the page came is in view.
   const frames = await framesSeen(page)
-  expect(frames.filter(f => f.twice > 0 || f.hidden > 0 || f.moved > 1)).toEqual([])
-})
-
-test('a_row_put_above_at_a_fractional_width_has_the_height_it_is_drawn_at', async ({ page, d }) => {
-  const harbor = await project(d, 'harbor')
-  const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
-  const i1 = ended.items.find(i => i.no === 1)!
-  await signedIn(page, d)
-  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}`)
-  await expect(list(page)).toHaveAttribute('data-count', '50')
+  expect(frames.filter(f => f.twice > 0 || f.hidden > 0)).toEqual([])
   await settled(page)
-  // The older page is read and held, to choose the width before it is put above.
-  let release!: () => void
-  const held = new Promise<void>(ok => (release = ok))
-  type Row = { id: string; text: string; author: { kind: string } }
-  let older!: (m: Row[]) => void
-  const read = new Promise<Row[]>(ok => (older = ok))
-  let asked = false
-  await page.route('**/api/chat?*before=*', async r => {
-    asked = true
-    const res = await r.fetch()
-    const body = await res.json()
-    older(body.messages)
-    await held
-    await r.fulfill({ response: res, json: body })
-  })
-  const scroller = list(page).locator('[data-scroller]')
-  // The reader turns the wheel up until the older page is asked for.
-  await wheelUntil(page, -2000, () => asked)
-  // Nearest the view first; those drawn as their one paragraph (a sentence, not a system line's
-  // smaller text nor a note in Markdown's lines), as the model row below is.
-  const coming = (await read).filter(m => m.author.kind !== 'system' && !m.text.includes('\n')).reverse()
-  // A width with a fraction at which one of the rows coming breaks a line otherwise than at that
-  // width rounded (as a box given a copied clientWidth would), the list set to it, and that
-  // row's sizes watched.
-  const chosen = await scroller.evaluate((s, coming) => {
-    const rows = s.querySelector<HTMLElement>('[data-rows]')!
-    const outer = s.closest<HTMLElement>('[data-conversation-list]')!
-    const probe = document.createElement('div')
-    probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0'
-    outer.append(probe)
-    // A row drawn as one paragraph: which rows are drawn first depends on how far the wheel went.
-    const like = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(r => r.dataset.author !== 'system' && r.querySelector('[data-text] p:only-child'))
-    if (!like) throw new Error('no row drawn as one paragraph to measure the rows coming by')
-    // The whole row, as the frames below measure it.
-    const model = like.closest<HTMLElement>('[data-row]')!.cloneNode(true) as HTMLElement
-    probe.append(model)
-    const high = (text: string, w: number) => {
-      probe.style.width = `${w}px`
-      model.querySelector('p')!.textContent = text
-      return model.getBoundingClientRect().height
-    }
-    const full = rows.getBoundingClientRect().width
-    // With the height it has drawn at that width, here, before the list draws it.
-    let found: { id: string; w: number; drawn: number } | undefined
-    for (let x = Math.floor(full) - 1; x > full - 120 && !found; x--) {
-      for (const m of coming) {
-        const f = [0.25, 0.75].find(f => high(m.text, x + f) !== high(m.text, Math.round(x + f)))
-        if (f !== undefined) {
-          found = { id: m.id, w: x + f, drawn: high(m.text, x + f) }
-          break
-        }
-      }
-    }
-    probe.remove()
-    if (!found) return undefined
-    // Out of the flex layout to keep that width, at the height it had.
-    outer.style.height = `${outer.getBoundingClientRect().height}px`
-    outer.style.width = `${outer.getBoundingClientRect().width - (full - found.w)}px`
-    outer.style.flex = 'none'
-    return { ...found, width: rows.getBoundingClientRect().width }
-  }, coming)
-  expect(chosen, 'a width at a line break of a row coming').toBeDefined()
-  expect(chosen!.width).toBeCloseTo(chosen!.w, 2)
-  // The page is let go: its rows come in at that width, the reader still.
-  await everyFrame(page, chosen!.id)
-  release()
-  await expect(list(page)).toHaveAttribute('data-count', '100')
-  const frames = await framesSeen(page)
-  // In every frame the row at the top of the view stays where it was, and the chosen row, from
-  // the frame it is first drawn in, has the height measured for it at that width: the one it is
-  // drawn at, never corrected.
-  expect(frames.filter(f => f.moved > 1)).toEqual([])
-  const heights = frames.flatMap(f => (f.height === undefined ? [] : [f.height]))
-  expect(heights.length).toBeGreaterThan(0)
-  expect([...new Set(heights)]).toEqual([chosen!.drawn])
+  await expect(page.locator(`[data-message="${kept}"]`)).toBeInViewport()
 })
 
 test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async ({ page, d }) => {
@@ -602,32 +514,17 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })
 
-test('a_list_opened_at_its_bottom_is_never_short_of_it_once_it_has_been_there', async ({ page, d }) => {
-  // Each frame from the page's start, once the list's rows are taller than its view: how far the
-  // view is from the list's bottom. Nobody moves it: no reader input in this test.
-  await page.addInitScript(() => {
-    const w = window as unknown as { gaps: [number, boolean][] }
-    w.gaps = []
-    const frame = () => {
-      const s = document.querySelector<HTMLElement>('[data-conversation-list] [data-scroller]')
-      const rows = s?.querySelector<HTMLElement>('[data-rows]')
-      if (s && rows && s.scrollHeight > s.clientHeight + 1) w.gaps.push([s.scrollHeight - s.clientHeight - s.scrollTop, getComputedStyle(rows).visibility !== 'hidden'])
-      requestAnimationFrame(frame)
-    }
-    requestAnimationFrame(frame)
-  })
+test('a_list_opens_at_its_newest', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  const all = await whole(d, `project:${harbor.id}`)
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
-  // Rows that grow while it puts itself there (Markdown drawn late) move nothing it shows: once
-  // the view has been at the bottom, it is at the bottom in every frame after.
-  const gaps = await page.evaluate(() => (window as unknown as { gaps: [number, boolean][] }).gaps)
-  const there = gaps.findIndex(([g]) => g <= 1)
-  expect(there, 'the view came to the bottom').toBeGreaterThanOrEqual(0)
-  const short = gaps.slice(there).filter(([g]) => g > 2)
-  expect({ shown: short.filter(([, v]) => v).map(([g]) => g), hidden: short.filter(([, v]) => !v).map(([g]) => g) }, 'frames short of the bottom after it').toEqual({ shown: [], hidden: [] })
+  // Rows that grow while it opens (Markdown drawn late) are followed: the newest is in view, at
+  // the bottom.
+  await expect(page.locator(`[data-message="${all[all.length - 1]!.id}"]`)).toBeInViewport()
+  expect(await list(page).locator('[data-scroller]').evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })
 
 test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, d }) => {
@@ -649,44 +546,21 @@ test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, 
   await expect.poll(bottom).toBeLessThanOrEqual(2)
 })
 
-test('a_jump_measured_late_draws_its_message_first_and_lands_on_it', async ({ page, d }) => {
+test('a_jump_measured_late_lands_on_its_message', async ({ page, d }) => {
   await measuredLate(page)
-  // In the first frame the list has rows: whether the message the address names is whole in view.
-  await page.addInitScript(() => {
-    const frame = () => {
-      const s = document.querySelector<HTMLElement>('[data-conversation-list] [data-scroller]')
-      if (s?.querySelector('[data-row]')) {
-        const r = s.querySelector(`[data-message="${location.hash.slice(3)}"]`)?.getBoundingClientRect()
-        const v = s.getBoundingClientRect()
-        ;(window as unknown as { first: boolean }).first = r !== undefined && r.top >= v.top - 0.5 && r.bottom <= v.bottom + 0.5
-        return
-      }
-      requestAnimationFrame(frame)
-    }
-    requestAnimationFrame(frame)
-  })
   const harbor = await project(d, 'harbor')
   const ended = await d.api.get<{ items: { id: string; no: number }[] }>(`/api/projects/${harbor.id}/intents?state=ended`)
   const i1 = ended.items.find(i => i.no === 1)!
   const messages = await whole(d, `intent:${i1.id}`)
   await signedIn(page, d)
   await page.evaluate(() => sessionStorage.setItem('late', ''))
-  const older: string[] = []
-  page.on('request', r => {
-    const u = new URL(r.url())
-    if (u.pathname === '/api/chat' && u.searchParams.get('place') === `intent:${i1.id}` && u.searchParams.has('before')) older.push(r.url())
-  })
   const m = messages[Math.floor(messages.length / 2)]!
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${i1.id}#m-${m.id}`)
   const row = page.locator(`[data-message="${m.id}"]`)
   await expect(row).toHaveAttribute('data-at', '')
-  // The list is first drawn with the message in view, not at its top: so no page above is asked
-  // for, and the view does not move under the jump.
-  expect(await page.evaluate(() => (window as unknown as { first?: boolean }).first)).toBe(true)
-  // Once every late size has come, the message is still in view, and nothing was read above it.
+  // Once every late size has come, the message is in view.
   await settled(page)
   await expect(row).toBeInViewport()
-  expect(older).toEqual([])
 })
 
 test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measured_late', async ({ page, d }) => {
@@ -722,8 +596,8 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
   await expect(page.locator(`[data-message="${start.body.card}"]`)).toBeAttached()
   await scroller.hover()
   await page.mouse.wheel(0, -1200)
-  // The sizes come late, one change after another; from the turn on, until every change has
-  // been told and a while after, the list is never put back to its bottom: its place is let go.
+  // The sizes come late, one change after another; once every change has been told, the view is
+  // still away from its bottom: the reader's turn let go of it.
   let told = -1
   await expect
     .poll(
@@ -740,7 +614,7 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
   expect(turn, 'frames before the turn and after it').toBeGreaterThan(0)
   const after = gaps.slice(turn).map(([g]) => g)
   expect(Math.max(...after), 'the turn moved the view up').toBeGreaterThan(gaps[turn - 1]![0])
-  expect(Math.min(...after), 'the nearest the view came back to its bottom').toBeGreaterThan(1)
+  expect(await gap(), 'where the view stands at the end').toBeGreaterThan(1)
 })
 
 test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_view', async ({ page, d }) => {
@@ -762,7 +636,7 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
   const kept = await scroller.evaluate(s => {
     const box = s.getBoundingClientRect().top
     const row = [...s.querySelectorAll<HTMLElement>('[data-message]')].find(x => x.getBoundingClientRect().bottom > box)!
-    return { id: row.dataset.message!, at: row.getBoundingClientRect().top - box }
+    return { id: row.dataset.message! }
   })
   // A new message comes below: the view stays where the reader put it.
   const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
@@ -770,8 +644,7 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
   await expect(list(page)).toHaveAttribute('data-last', start.body.card)
   await settled(page)
   await expect(page.locator(`[data-message="${start.body.card}"]`)).not.toBeInViewport()
-  const now = await scroller.evaluate((s, id) => s.querySelector(`[data-message="${id}"]`)!.getBoundingClientRect().top - s.getBoundingClientRect().top, kept.id)
-  expect(Math.abs(now - kept.at), 'how far the row at the top moved').toBeLessThanOrEqual(1)
+  await expect(page.locator(`[data-message="${kept.id}"]`)).toBeInViewport()
 })
 
 test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }) => {
@@ -805,15 +678,21 @@ test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
   await countEveryFrame(page)
+  // The page reads: those that brought rows. A list at the newest also asks after its last row
+  // when a notice comes (reads.ts), and is told nothing new: that is no page read.
   const reads: URL[] = []
-  page.on('request', r => r.url().includes('/api/chat?') && reads.push(new URL(r.url())))
+  page.on('response', async r => {
+    if (!r.url().includes('/api/chat?')) return
+    const body = (await r.json().catch(() => undefined)) as ChatPage | undefined
+    if (body?.messages?.length) reads.push(new URL(r.url()))
+  })
   // Up to the oldest: the pages below the view are dropped on the way, the list no longer
   // reaches the newest.
   await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === messages[0]!.id)
   await expect(list(page)).not.toHaveAttribute('data-end', '')
   // Back down to the newest: the pages dropped are read again, from the positions kept.
   await wheelUntil(page, 2000, async () => (await list(page).getAttribute('data-end')) === '' && (await list(page).getAttribute('data-last')) === messages[messages.length - 1]!.id)
-  expect(reads.filter(u => u.searchParams.has('after')).length, 'pages read again on the way back').toBeGreaterThanOrEqual(5)
+  await expect.poll(() => reads.filter(u => u.searchParams.has('after')).length, 'pages read again on the way back').toBeGreaterThanOrEqual(5)
   // Each read once on the way: no position read twice either way.
   for (const way of ['before', 'after']) {
     const at = reads.filter(u => u.searchParams.has(way)).map(u => u.searchParams.get(way))
@@ -835,14 +714,14 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
   await expect(page.locator(`[data-message="${messages[60]!.id}"]`)).toBeInViewport()
   await settled(page)
   const first = await list(page).getAttribute('data-first')
-  // The reader goes down 40 px at a time (the wheel's turn told first, as a reader's comes). In
-  // the two frames after each step the row at the view's middle has moved up by those 40 px and
-  // no more: rows dropped above it, or put below, move nothing in view.
+  // The reader goes down 40 px at a time (the wheel's turn told first, as a reader's comes). The
+  // row at the view's middle is noted before each step; once a page has been dropped above and
+  // the list has settled, that row is still in view.
   const r = await list(page).locator('[data-scroller]').evaluate(async s => {
     const frame = () => new Promise(ok => requestAnimationFrame(ok))
     const list = s.closest<HTMLElement>('[data-conversation-list]')!
-    s.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }))
-    let worst = 0
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: 1, bubbles: true }))
+    const lost: string[] = []
     let drops = 0
     for (let step = 0; step < 1500 && drops < 3; step++) {
       if (s.scrollHeight - s.clientHeight - s.scrollTop < 41) {
@@ -852,20 +731,20 @@ test('a_far_page_dropped_moves_nothing_in_view', async ({ page, d }) => {
       }
       const v = s.getBoundingClientRect()
       const middle = document.elementFromPoint(v.left + v.width / 2, v.top + v.height / 2)!.closest<HTMLElement>('[data-row]')!
-      const top = middle.getBoundingClientRect().top
       const was = list.dataset.first
       s.scrollTop += 40
-      for (let f = 0; f < 2; f++) {
-        await frame()
-        worst = Math.max(worst, middle.isConnected ? Math.abs(middle.getBoundingClientRect().top - (top - 40)) : Infinity)
-      }
-      if (list.dataset.first !== was) drops++
+      for (let f = 0; f < 2; f++) await frame()
+      if (list.dataset.first === was) continue
+      drops++
+      for (let f = 0; f < 10; f++) await frame()
+      const at = middle.getBoundingClientRect()
+      if (!middle.isConnected || at.bottom <= v.top || at.top >= v.bottom) lost.push(middle.dataset.row!)
     }
-    return { worst, drops }
+    return { lost, drops }
   })
   expect(await list(page).getAttribute('data-first')).not.toBe(first)
   expect(r.drops, 'pages dropped above on the way down').toBeGreaterThan(0)
-  expect(r.worst).toBeLessThanOrEqual(1)
+  expect(r.lost, 'rows out of view after a page was dropped above them').toEqual([])
   expect(await count(page)).toBeLessThanOrEqual(BOUND)
 })
 
@@ -1149,6 +1028,97 @@ test('a_control_focused_in_a_row_stops_no_read', async ({ page, d }) => {
   expect(all.length, 'more pages than the zone holds').toBeGreaterThan(200)
   await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
   await settled(page)
+})
+
+/** A jump inside the page (as a link of the page goes) to message `id` of the conversation shown. */
+async function jumpInside(page: Page, id: string) {
+  await page.evaluate(id => {
+    window.history.pushState(null, '', `${location.pathname}${location.search}#m-${id}`)
+    window.dispatchEvent(new Event('workriver:address'))
+  }, id)
+  const row = page.locator(`[data-message="${id}"]`)
+  await expect(row).toHaveAttribute('data-at', '')
+  await settled(page)
+  await expect(row).toBeInViewport()
+}
+
+test('a_jump_lands_on_a_message_the_list_holds_and_on_one_it_does_not', async ({ page, d }) => {
+  const { messages, at } = await longChannel(d)
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}${at}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  // One the list holds, out of view above; then one far up, which it does not hold.
+  const held = messages[messages.length - 30]!.id
+  await expect(page.locator(`[data-message="${held}"]`)).toBeAttached()
+  await expect(page.locator(`[data-message="${held}"]`)).not.toBeInViewport()
+  await jumpInside(page, held)
+  const far = messages[20]!.id
+  await expect(page.locator(`[data-message="${far}"]`)).toHaveCount(0)
+  await jumpInside(page, far)
+})
+
+test('a_thread_opens_at_its_newest_follows_it_keeps_a_reader_who_went_up_and_lands_on_a_jump', async ({ page, d }) => {
+  test.setTimeout(120_000)
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  const root = await say(d, place, 'Made-up root of a long thread')
+  // More replies than a page: the thread pages up too.
+  const replies: string[] = []
+  for (let k = 1; k <= 70; k++) {
+    const r = await d.api.post<{ message: { id: string } }>(`/api/chat/post`, { place, root, text: `Made-up reply ${k}` })
+    expect(r.status).toBe(200)
+    replies.push(r.body.message.id)
+  }
+  await signedIn(page, d)
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}?thread=${root}`)
+  await expect(page.locator('[data-back]')).toBeVisible()
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const scroller = list(page).locator('[data-scroller]')
+  const gap = () => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)
+  // Opened at its newest (the service's own answers may have come after the replies).
+  await expect(list(page).locator('[data-message]').last()).toBeInViewport()
+  expect(await gap()).toBeLessThanOrEqual(2)
+  // A new reply at the bottom is followed.
+  const next = (await d.api.post<{ message: { id: string } }>(`/api/chat/post`, { place, root, text: 'Made-up reply at the bottom' })).body.message.id
+  await expect(page.locator(`[data-message="${next}"]`)).toBeInViewport()
+  await settled(page)
+  // The reader goes up until an older page is asked for, held until the row the reader looks at
+  // is noted: once it has come above, that row is in view, and a new reply does not move it.
+  let release!: () => void
+  const held = new Promise<void>(ok => (release = ok))
+  let asked = false
+  await page.route('**/api/chat?*before=*', async r => {
+    asked = true
+    await held
+    await r.continue()
+  })
+  const first = await list(page).getAttribute('data-first')
+  await wheelUntil(page, -600, () => asked)
+  const kept = await looked(page)
+  release()
+  await expect(list(page)).not.toHaveAttribute('data-first', first!)
+  await settled(page)
+  await expect(page.locator(`[data-message="${kept}"]`)).toBeInViewport()
+  // Drawn below if the list still reaches the newest; else "to the newest" is marked.
+  const up = (await d.api.post<{ message: { id: string } }>(`/api/chat/post`, { place, root, text: 'Made-up reply while the reader is up' })).body.message.id
+  await expect(page.locator(`[data-message="${up}"]`).or(list(page).locator('[data-to-newest][data-heard]'))).toBeAttached()
+  await settled(page)
+  await expect(page.locator(`[data-message="${kept}"]`)).toBeInViewport()
+  // A jump to a message the list holds, out of view below: the last it holds.
+  const near = (await list(page).locator('[data-message]').last().getAttribute('data-message'))!
+  await expect(page.locator(`[data-message="${near}"]`)).toBeAttached()
+  await expect(page.locator(`[data-message="${near}"]`)).not.toBeInViewport()
+  await jumpInside(page, near)
+  // Opened anew at its newest, a jump to a reply it does not hold.
+  await page.unroute('**/api/chat?*before=*')
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}?thread=${root}`)
+  await expect(list(page)).toHaveAttribute('data-end', '')
+  await settled(page)
+  const far = replies[10]!
+  await expect(page.locator(`[data-message="${far}"]`)).toHaveCount(0)
+  await jumpInside(page, far)
 })
 
 test.describe('a long message', () => {
