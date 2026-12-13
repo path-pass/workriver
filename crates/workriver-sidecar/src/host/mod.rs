@@ -27,6 +27,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::adapter::{Adapter, Environment};
+use crate::backoff::Backoff;
 use crate::core::{Core, Effect, Input, Retry, Timer};
 use crate::file::{EntryKind, EntryWrite, Tx, Writer};
 use crate::launch::{AGENT_TOKEN, Launch, SIDECAR_TOKEN};
@@ -72,7 +73,7 @@ pub const FRAME: usize = 64 * 1024 * 1024;
 pub const PING: Duration = Duration::from_secs(15);
 /// Nothing received for this long: the side closes the connection (3.1).
 pub const SILENCE: Duration = Duration::from_secs(45);
-/// Reconnect: 250 ms doubling to 5 s (3.1); a refused or ended one every 60 s (2.5). The
+/// Reconnect: 250 ms doubling to 5 s (3.1, [`Backoff`]); a refused or ended one every 60 s (2.5). The
 /// doubling starts again from the first only after a connection that lived longer than the
 /// longest wait: one hung up at its `hello`, every time, is retried at most every 5 s.
 pub const RECONNECT_FIRST: Duration = Duration::from_millis(250);
@@ -213,7 +214,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         rx,
         conn: 0,
         ws: None,
-        retry: RECONNECT_FIRST,
+        retry: Backoff::new(RECONNECT_FIRST, RECONNECT_MOST),
         up_at: None,
         reconnect_at: Some(Instant::now()),
         timers: Vec::new(),
@@ -256,7 +257,7 @@ struct Host {
     /// The present connection's number; events of an earlier one are dropped.
     conn: u64,
     ws: Option<UnboundedSender<Message>>,
-    retry: Duration,
+    retry: Backoff,
     /// When the present connection came up.
     up_at: Option<Instant>,
     reconnect_at: Option<Instant>,
@@ -548,15 +549,11 @@ impl Host {
                 }
             }
             Effect::Reconnect(r) => {
-                let lived = self.up_at.take().is_some_and(|t| t.elapsed() > RECONNECT_MOST);
+                let lived = self.up_at.take().map_or(Duration::ZERO, |t| t.elapsed());
                 self.reconnect_at = match r {
                     Retry::Soon => {
-                        if lived {
-                            self.retry = RECONNECT_FIRST;
-                        }
-                        let wait = self.retry + jitter(self.retry);
-                        self.retry = (self.retry * 2).min(RECONNECT_MOST);
-                        Some(Instant::now() + wait)
+                        let wait = self.retry.after(lived);
+                        Some(Instant::now() + wait + jitter(wait))
                     }
                     Retry::Slowly => Some(Instant::now() + RECONNECT_SLOW),
                     Retry::Never => None,
@@ -827,7 +824,7 @@ mod tests {
             rx,
             conn: 0,
             ws: None,
-            retry: RECONNECT_FIRST,
+            retry: Backoff::new(RECONNECT_FIRST, RECONNECT_MOST),
             up_at: None,
             reconnect_at: None,
             timers: Vec::new(),
