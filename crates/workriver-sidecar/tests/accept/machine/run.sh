@@ -4,10 +4,11 @@
 #
 #   bash /opt/accept/machine/run.sh dry codex|claude [CASES]
 #   bash /opt/accept/machine/run.sh live codex [CASES]
+#   bash /opt/accept/machine/run.sh live claude CASES
 #
-# CASES: case ids, comma-separated (the rig's first batch when left out). ACCEPT_RUN_ID, when
-# set (ec2.sh sets it: lower-case letters, digits, '-'), names this run's archive; else one is
-# made. A live Claude run is refused: its key waits for the broker (accept-ec2.md, section 2.2).
+# CASES: case ids, comma-separated (the rig's first batch when left out; a live Claude run names
+# them, its broker's count is made from them). ACCEPT_RUN_ID, when set (ec2.sh sets it:
+# lower-case letters, digits, '-'), names this run's archive; else one is made.
 #
 # What root does, and where:
 # - Root writes only under a runtime folder of its own (/run/accept.XXXXXX, root's, mode 0711),
@@ -18,9 +19,21 @@
 #   never a file, never an argument, never printed. Codex's default shell environment policy
 #   keeps variables named like a token out of its tool commands; the key stays readable to
 #   processes of the rig's user (the manager's accepted risk for the Codex half: accept-ec2.md).
+# - The Anthropic key (live Claude) is never given to the rig's user (accept-ec2.md, 2.2): root
+#   reads it from Secrets Manager with the instance's role and hands it on a pipe to the key
+#   broker (broker.py), started as `wrbroker` for this run alone, whose memory alone then holds
+#   it. Claude Code is pointed at the broker on loopback with a placeholder key; the broker
+#   forwards the run's model alone, and a count of requests (PER_PROMPT for each prompt of the
+#   cases, and RETRIES: Claude Code's ten retries of one rate-limited prompt), to
+#   api.anthropic.com, which only its user reaches. Its log (reason codes and byte counts) is root's
+#   (/var/lib/accept/broker-RUN.log), scanned as the archive is, and only a line of its counts
+#   leaves. The broker is ended with the run.
 # - The rule is checked as `wrrig` before anything runs, each refusal beside a control that
 #   succeeds, in both address families: loopback outside the rig's ports, an outside address,
-#   the metadata service, a name lookup, the proxy's own refusal, one tunnel it allows.
+#   the metadata service, a name lookup, the proxy's own refusal, one tunnel it allows; for a
+#   live Claude run also the broker: it answers the rig's user with its own refusal, its user
+#   reaches api.anthropic.com, the proxy refuses that host, and the rig's user cannot read the
+#   broker's process (/proc/PID/environ, mem).
 # - The rig's archive is copied by root into a folder only root reads (/var/lib/accept/evidence),
 #   opened without following a link and only as a regular file; its members checked (regular
 #   files and folders, under the one folder the rig packs, no `..`, no absolute name) and every
@@ -35,6 +48,14 @@ set -euo pipefail
 
 ROOT=/opt/accept
 PROXY=http://127.0.0.1:8899
+# The key broker (setup.sh's rule lets the rig's user reach this port), its run's model and count.
+BROKER_PORT=8898
+BROKER_MODEL=claude-haiku-5-5
+BROKER_SECRET=workriver/accept/anthropic-key
+PER_PROMPT=20
+RETRIES=11
+# What Claude Code is given for a key: a placeholder (the broker drops it and adds the key).
+PLACEHOLDER=sk-ant-placeholder-the-broker-holds-the-key
 RIG_PORTS=47900-47999
 CONTROL_PORT=47899
 # The host the proxy opens (setup.sh): another only for the bundle's proof in a container.
@@ -47,7 +68,11 @@ cases=${3:-}
 case "$mode/$harness" in
   dry/codex|dry/claude) ;;
   live/codex) [ -z "${ACCEPT_PROXY_HOST:-}" ] || { echo "run: no live run with another proxy host" >&2; exit 6; } ;;
-  live/claude) echo "run: a live Claude run waits for its key broker (accept-ec2.md, section 2.2)" >&2; exit 6 ;;
+  live/claude)
+    [ -z "${ACCEPT_PROXY_HOST:-}" ] || { echo "run: no live run with another proxy host" >&2; exit 6; }
+    [ -n "$cases" ] || { echo "run: a live Claude run names its cases (the broker's count is made from them)" >&2; exit 6; }
+    [ "${ACCEPT_MODEL:-$BROKER_MODEL}" = "$BROKER_MODEL" ] || { echo "run: a live Claude run uses $BROKER_MODEL alone (the broker's)" >&2; exit 6; }
+    ;;
   *) echo "run: $mode $harness?" >&2; exit 6 ;;
 esac
 run_id=${ACCEPT_RUN_ID:-$(date -u +%Y%m%d-%H%M%S)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}
@@ -58,14 +83,44 @@ archive="accept-$harness-$mode-$run_id.tar.gz"
 RT=$(mktemp -d /run/accept.XXXXXX)
 chmod 0711 "$RT"
 control_pids=()
+# Every process of the rig's user, until none is left: one pass of pkill misses a process forked
+# while it runs. Only pgrep's status 1 says none is left; any other failure of it is not known.
+end_rig() {
+  local i s
+  for i in $(seq 50); do
+    pkill -KILL -u wrrig 2>/dev/null || true
+    s=0; pgrep -u wrrig >/dev/null || s=$?
+    case "$s" in
+      0) sleep 0.1 ;;
+      1) return 0 ;;
+      *) echo "run: pgrep failed ($s)" >&2; return 1 ;;
+    esac
+  done
+  return 1
+}
 cleanup() {
   for p in "${control_pids[@]}"; do kill "$p" 2>/dev/null || true; done
-  pkill -KILL -u wrrig 2>/dev/null || true
+  end_rig || true
+  pkill -KILL -u wrbroker 2>/dev/null || true
   rm -rf "$RT"
 }
 trap cleanup EXIT
 
 as_rig() { runuser -u wrrig -- "$@"; }
+
+# Nothing an earlier step's tool commands left runs into this one: no process of the rig's user,
+# and nothing it scheduled (setup.sh denies it cron and at; a lingering user manager would run its
+# timers). Found: exit 2, before anything runs.
+end_rig || { echo "run: the rig's user's processes do not end" >&2; exit 2; }
+left=""
+[ ! -e /var/spool/cron/crontabs/wrrig ] || left="$left crontab"
+# The at spool may be absent (no at installed); present, find must read it.
+if [ -e /var/spool/cron/atjobs ]; then
+  jobs=$(find /var/spool/cron/atjobs -user wrrig -print -quit) || { echo "run: the at spool cannot be read" >&2; exit 2; }
+  [ -z "$jobs" ] || left="$left at"
+fi
+[ ! -e /var/lib/systemd/linger/wrrig ] || left="$left linger"
+[ -z "$left" ] || { echo "run: the rig's user left something to run after its step:$left" >&2; exit 2; }
 
 echo "run: checking the rule as wrrig"
 fail_rule() { echo "run: the rule does not hold: $*" >&2; exit 5; }
@@ -95,6 +150,10 @@ refusal=$(as_rig curl -sv -o /dev/null --max-time 10 --proxy "$PROXY" https://ex
 grep -q "403 Refused by the accept proxy" <<<"$refusal" || fail_rule "the proxy's own refusal was not seen for another host"
 tunnel=$(as_rig curl -s -o /dev/null -w '%{http_connect} %{http_code}' --max-time 20 --proxy "$PROXY" "https://$MANTLE/" || true)
 case "$tunnel" in "200 000"|"") fail_rule "no tunnel to $MANTLE through the proxy ($tunnel)" ;; "200 "*) ;; *) fail_rule "the tunnel to $MANTLE: $tunnel" ;; esac
+if [ "$mode/$harness" = live/claude ]; then
+  refusal=$(as_rig curl -sv -o /dev/null --max-time 10 --proxy "$PROXY" https://api.anthropic.com/ 2>&1 || true)
+  grep -q "403 Refused by the accept proxy" <<<"$refusal" || fail_rule "the proxy did not refuse api.anthropic.com"
+fi
 for p in "${control_pids[@]}"; do kill "$p" 2>/dev/null || true; done
 control_pids=()
 echo "run: the rule holds"
@@ -120,7 +179,7 @@ case "$harness" in
 esac
 install -d -o wrrig -g wrrig -m 0700 "$RT/rig" "$RT/rig/t" "$RT/rig/out"
 key=""
-if [ "$mode" = live ]; then
+if [ "$mode/$harness" = live/codex ]; then
   # Codex's built-in provider (no provider block of ours). Its override takes base_url, auth,
   # http_headers and aws.* alone, so its stream_max_retries cannot be set: it stays 5 (Codex
   # 0.174.0's default), and a refusal the stream retries is sent six times (the first live run's
@@ -154,6 +213,58 @@ assert t and "\n" not in t
 print(t)') || { echo "run: no short-term key" >&2; exit 6; }
   known_values=$(printf '%s\n%s' "$known_values" "$key")
 fi
+blog=""
+if [ "$mode/$harness" = live/claude ]; then
+  # The count: PER_PROMPT requests for each prompt of the cases (two for queue and restart), and
+  # room for Claude Code's own retries of one rate-limited prompt (it retries ten times).
+  prompts=0
+  for c in ${cases//,/ }; do
+    case "$c" in queue|restart) prompts=$((prompts + 2)) ;; *) prompts=$((prompts + 1)) ;; esac
+  done
+  limit=$((prompts * PER_PROMPT + RETRIES))
+  # The key, read by root with the instance's role (its one secretsmanager grant: this secret),
+  # into root's memory, then the broker's: no file, no argument, no environment.
+  anthropic=$("$ROOT/venv/bin/python" -I -c 'import boto3, sys
+s = boto3.client("secretsmanager", region_name="us-east-1").get_secret_value(SecretId=sys.argv[1])["SecretString"].strip()
+if not s or "\n" in s or s.startswith("{"):
+    sys.exit("the secret is not one bare key")
+print(s)' "$BROKER_SECRET") || { echo "run: the key could not be read from Secrets Manager" >&2; exit 6; }
+  known_values=$(printf '%s\n%s' "$known_values" "$anthropic")
+  install -d -o root -g root -m 0700 /var/lib/accept
+  blog=/var/lib/accept/broker-$run_id.log
+  [ ! -e "$blog" ] || { echo "run: $blog exists already" >&2; exit 6; }
+  # Root opens the log (root's, 0600); the broker writes to the descriptor it is given.
+  (umask 077; set -o noclobber; : > "$blog")
+  # Its environment built from nothing: nothing of root's reaches it.
+  printf '%s\n' "$anthropic" | runuser -u wrbroker -- /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I "$ROOT/machine/broker.py" "$BROKER_PORT" "$limit" >>"$blog" 2>&1 &
+  for _ in $(seq 50); do
+    grep -q listening "$blog" && break
+    sleep 0.1
+  done
+  grep -q listening "$blog" || { echo "run: the broker did not start" >&2; exit 2; }
+  bpid=$(pgrep -u wrbroker -f "$ROOT/machine/broker.py" | head -n 1)
+  [ -n "$bpid" ] || { echo "run: the broker's process is not seen" >&2; exit 2; }
+  # The broker answers the rig's user with its own refusal (no request is forwarded or counted);
+  # its user reaches api.anthropic.com (a TLS answer, no key sent); the rig's user cannot open
+  # the broker's environ or mem (refused for permission, beside the control: it opens its own).
+  got=$(as_rig curl -s --max-time 5 --noproxy '*' "http://127.0.0.1:$BROKER_PORT/v1/models" || true)
+  grep -q "Refused by the accept broker: method" <<<"$got" || fail_rule "the rig's user does not reach the broker"
+  tls=$(runuser -u wrbroker -- curl -s -o /dev/null -w '%{http_code}' --max-time 10 --noproxy '*' https://api.anthropic.com/ || true)
+  case "$tls" in ""|000) fail_rule "the broker's user does not reach api.anthropic.com ($tls)" ;; esac
+  # Opened only, never read: a read of mem at an unmapped address fails even when the open was
+  # allowed.
+  probe='import errno, os, sys
+for p in sys.argv[1:]:
+    try:
+        os.close(os.open(p, os.O_RDONLY))
+        print(p, "open")
+    except OSError as e:
+        print(p, "denied" if e.errno in (errno.EACCES, errno.EPERM) else "error %d" % e.errno)'
+  got=$(as_rig /usr/bin/python3 -I -c "$probe" /proc/self/environ /proc/self/mem "/proc/$bpid/environ" "/proc/$bpid/mem" || true)
+  want=$(printf '%s\n' "/proc/self/environ open" "/proc/self/mem open" "/proc/$bpid/environ denied" "/proc/$bpid/mem denied")
+  [ "$got" = "$want" ] || fail_rule "the rig's user and the broker's /proc: $(tr '\n' ';' <<<"$got")"
+  echo "run: the broker is up for $BROKER_MODEL, at most $limit requests"
+fi
 
 echo "run: $mode $harness ${cases:-first batch}, model $model, run $run_id"
 set +e
@@ -166,13 +277,23 @@ printf '%s\n' "$key" | as_rig /bin/bash -c '
     ACCEPT_RUN_ID="$7" ACCEPT_PORTS="$8" \
     HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899 NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
   if [ "$3" = codex ] && [ "$2" = live ]; then export ACCEPT_CODEX_CONFIG="$1/codex.toml"; fi
+  if [ "$3" = claude ] && [ "$2" = live ]; then export ANTHROPIC_BASE_URL="http://127.0.0.1:$9" ANTHROPIC_API_KEY="${10}"; fi
   if [ -n "$6" ]; then export ACCEPT_CASES="$6"; fi
   cd "$1/rig" && exec /opt/accept/bin/accept_real </dev/null
-' accept-run "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "$RIG_PORTS"
+' accept-run "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "$RIG_PORTS" "$BROKER_PORT" "$PLACEHOLDER"
 code=$?
 set -e
-key=""
-pkill -KILL -u wrrig 2>/dev/null || true
+key="" anthropic=""
+end_rig || echo "run: the rig's user's processes do not end; the next step refuses to start" >&2
+pkill -KILL -u wrbroker 2>/dev/null || true
+
+# The broker's log, scanned as the archive is (scan.py): only a line of its counts leaves.
+if [ -n "$blog" ]; then
+  if ! KNOWN="$known_values" python3 -I "$ROOT/machine/scan.py" broker-log "$blog"; then
+    echo "run: the broker's log was refused; nothing is kept" >&2
+    exit 4
+  fi
+fi
 
 # The archive: root's own copy, checked and scanned there; only that copy is kept. A rig that
 # ended before packing (broken: exit 2) leaves none.
@@ -182,54 +303,7 @@ if [ ! -e "$RT/rig/out/$archive" ] && [ ! -L "$RT/rig/out/$archive" ]; then
   exit "$code"
 fi
 install -d -o root -g root -m 0700 /var/lib/accept "$EVIDENCE"
-if ! KNOWN="$known_values" python3 -I - "$RT/rig/out/$archive" "$EVIDENCE/$archive" "accept-$harness-$mode/" <<'PY'
-import io, os, re, stat, sys, tarfile
-src, dst, top = sys.argv[1], sys.argv[2], sys.argv[3]
-known = [v for v in os.environ["KNOWN"].split("\n") if len(v) >= 6]
-try:
-    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
-except OSError as e:
-    sys.exit(f"refused: no archive ({e.strerror})")
-st = os.fstat(fd)
-if not stat.S_ISREG(st.st_mode) or st.st_size > 64 << 20:
-    sys.exit("refused: not a regular file of at most 64 MiB")
-data = b""
-while chunk := os.read(fd, 1 << 20):
-    data += chunk
-os.close(fd)
-out = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-os.write(out, data)
-os.close(out)
-shapes = [re.compile(p) for p in (
-    rb"(?<![0-9])[0-9]{12}(?![0-9])", rb"sk-ant-[A-Za-z0-9_\-]{6,}", rb"ABSK[A-Za-z0-9+/=]{16,}",
-    rb"bedrock-api-key-[A-Za-z0-9+/=_\-]{8,}", rb"\b(AKIA|ASIA)[A-Z0-9]{16}\b",
-    rb"\b(i|vol|eni|sg|subnet|vpc|snap|ami|r)-(?:[0-9a-f]{17}|[0-9a-f]{8})\b",
-    rb"Bearer\s+[A-Za-z0-9._~+/=\-]{8,}")]
-def bad(b):
-    for v in known:
-        if v.encode() in b:
-            return "a value root knows"
-    for s in shapes:
-        if s.search(b):
-            return "a shape: " + s.pattern.decode()[:24]
-    return None
-try:
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
-        for m in t.getmembers():
-            n = m.name
-            if not (m.isreg() or m.isdir()) or n.startswith("/") or ".." in n.split("/") or not (n + "/").startswith(top):
-                raise SystemExit("a member that is not a plain file under " + top)
-            why = bad(n.encode())
-            if why:
-                raise SystemExit("a member's name holds " + why)
-            if m.isreg():
-                why = bad(t.extractfile(m).read())
-                if why:
-                    raise SystemExit("a member holds " + why)
-except BaseException as e:
-    os.unlink(dst)
-    sys.exit(f"refused: {e}")
-PY
+if ! KNOWN="$known_values" python3 -I "$ROOT/machine/scan.py" archive "$RT/rig/out/$archive" "$EVIDENCE/$archive" "accept-$harness-$mode/"
 then
   echo "run: the archive was refused; nothing is kept" >&2
   exit 4

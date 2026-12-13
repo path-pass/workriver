@@ -5,16 +5,18 @@
 #   bash /opt/accept/machine/setup.sh
 #
 # What it does, and nothing more:
-# - two users: `wrrig` runs the rig and the harnesses (no sudo, no group of root's); `wrproxy`
-#   runs the proxy;
+# - three users: `wrrig` runs the rig and the harnesses (no sudo, no group of root's); `wrproxy`
+#   runs the proxy; `wrbroker` runs the Claude half's key broker (broker.py, which run.sh starts
+#   for a live Claude run only: accept-ec2.md section 2.2);
 # - everything of the run under /opt/accept (the bundle's binaries; Node, the two harnesses at
 #   their pinned versions, and a Python venv with boto3 and AWS's token generator, all there;
 #   nothing installed system-wide but the distribution's python3-venv, curl, iptables, xz, procps
 #   and bubblewrap);
 # - the rule (iptables and ip6tables, by user): `wrrig` reaches its loopback on the rig's port
-#   range (RIG_PORTS) and the proxy's port alone: no other local service, no name lookup, no
-#   metadata service, no address outside; `wrproxy` reaches port 443 and DNS; root is unchanged
-#   (this setup and run.sh need the network and the instance's role);
+#   range (RIG_PORTS), the proxy's port and the broker's alone: no other local service, no name
+#   lookup, no metadata service, no address outside; `wrproxy` and `wrbroker` each reach port 443
+#   and DNS (the proxy opens Mantle's host alone, the broker api.anthropic.com alone: their code);
+#   root is unchanged (this setup and run.sh need the network and the instance's role);
 # - after the installs, names looked up only by packets: /etc/resolv.conf names the VPC's
 #   resolver, systemd-resolved (whose Unix sockets and bus name no packet rule sees) is stopped
 #   and masked, and as the rig's user no name resolves by getent, resolvectl or the resolver's
@@ -22,8 +24,10 @@
 # - Codex's sandbox: the distribution's bubblewrap, which Codex's documentation asks for on Linux,
 #   and unprivileged user namespaces allowed (Ubuntu 24.04's AppArmor restriction lifted), both
 #   checked as the rig's user;
+# - the rig's user may schedule nothing (cron.deny, at.deny), and nothing under /opt/accept is its
+#   own or writable by it (both archives unpacked as root's);
 # - the proxy, started as `wrproxy`, allowing the Bedrock Mantle host of us-east-1 alone. The
-#   Claude half's host is not opened: its key waits for the broker (accept-ec2.md, section 2.2).
+#   Claude half's host is not opened by the proxy: only the broker reaches it.
 # It fails at the first error and says where. Run again, it changes nothing that is there.
 set -euo pipefail
 
@@ -31,6 +35,8 @@ NODE_VERSION=24.16.0
 CODEX_VERSION=0.174.0
 CLAUDE_VERSION=2.1.340
 PROXY_PORT=8899
+# The key broker's port on loopback (run.sh starts it there for a live Claude run).
+BROKER_PORT=8898
 # The loopback ports the rig's listeners take (the daemon, a dry run's stand-in): run.sh gives
 # the rig the same range (ACCEPT_PORTS).
 RIG_PORTS=47900:47999
@@ -66,6 +72,7 @@ if id -nG wrrig | tr ' ' '\n' | grep -qxE 'sudo|admin|root|wheel'; then
   echo "setup: wrrig is in a privileged group" >&2; exit 2
 fi
 id wrproxy >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin wrproxy
+id wrbroker >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin wrbroker
 
 step "node $NODE_VERSION"
 if [ ! -x "$ROOT/node/bin/node" ]; then
@@ -76,7 +83,7 @@ if [ ! -x "$ROOT/node/bin/node" ]; then
   curl -fsSL -o "$tmp/SHASUMS256.txt" "$base/SHASUMS256.txt"
   (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c -)
   mkdir -p "$ROOT/node"
-  tar -xJf "$tmp/$file" -C "$ROOT/node" --strip-components=1
+  tar --no-same-owner -xJf "$tmp/$file" -C "$ROOT/node" --strip-components=1
   rm -rf "$tmp"
 fi
 
@@ -97,10 +104,19 @@ if [ ! -x "$ROOT/venv/bin/python" ]; then
 fi
 
 chmod -R a+rX "$ROOT"
+# What root and the broker run is root's: nothing under it the rig's user owns or may write.
+bad=$(find "$ROOT" ! -type l \( -user wrrig -o -group wrrig -perm -g+w -o -perm -o+w \) -print -quit)
+[ -z "$bad" ] || { echo "setup: $bad is the rig's user's or writable by it" >&2; exit 2; }
+
+step "nothing scheduled by the rig's user (cron, at)"
+for f in /etc/cron.deny /etc/at.deny; do
+  grep -qx wrrig "$f" 2>/dev/null || echo wrrig >> "$f"
+done
 
 step "the rule"
 uid_rig=$(id -u wrrig)
 uid_proxy=$(id -u wrproxy)
+uid_broker=$(id -u wrbroker)
 for t in iptables ip6tables; do
   $t -N ACCEPT_RULE 2>/dev/null || $t -F ACCEPT_RULE
   $t -C OUTPUT -j ACCEPT_RULE 2>/dev/null || $t -I OUTPUT 1 -j ACCEPT_RULE
@@ -110,6 +126,7 @@ for t in iptables ip6tables; do
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_rig" -o lo -m conntrack --ctstate ESTABLISHED -j RETURN
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_rig" -o lo -p tcp --dport "$RIG_PORTS" -j RETURN
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_rig" -o lo -p tcp --dport "$PROXY_PORT" -j RETURN
+  $t -A ACCEPT_RULE -m owner --uid-owner "$uid_rig" -o lo -p tcp --dport "$BROKER_PORT" -j RETURN
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_rig" -p tcp -j REJECT --reject-with tcp-reset
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_rig" -j REJECT
   # The proxy's user: DNS and 443, nothing else.
@@ -118,6 +135,12 @@ for t in iptables ip6tables; do
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_proxy" -p tcp --dport 53 -j RETURN
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_proxy" -p tcp --dport 443 -j RETURN
   $t -A ACCEPT_RULE -m owner --uid-owner "$uid_proxy" -j REJECT
+  # The broker's user: the same (its answers on loopback, DNS, 443).
+  $t -A ACCEPT_RULE -m owner --uid-owner "$uid_broker" -o lo -j RETURN
+  $t -A ACCEPT_RULE -m owner --uid-owner "$uid_broker" -p udp --dport 53 -j RETURN
+  $t -A ACCEPT_RULE -m owner --uid-owner "$uid_broker" -p tcp --dport 53 -j RETURN
+  $t -A ACCEPT_RULE -m owner --uid-owner "$uid_broker" -p tcp --dport 443 -j RETURN
+  $t -A ACCEPT_RULE -m owner --uid-owner "$uid_broker" -j REJECT
 done
 
 step "user namespaces for the harness's own sandbox"

@@ -1,5 +1,5 @@
 //! `workriver-next`, the development build's executable (docs/design/next/page.md 21.3, A0),
-//! built only with the feature `dev`; the product's `main.rs` is untouched.
+//! built only with the feature `dev`; the product's entries are not built yet.
 //!
 //! - `serve --data <dir> --port <n> [--harness NAME=PATH]...`: the next model's daemon on
 //!   `<dir>`, its agents on the fake harness, until it is stopped; a harness given by path is

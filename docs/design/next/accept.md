@@ -138,7 +138,9 @@ tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/co
 Environment: `ACCEPT=dry|live`, `ACCEPT_HARNESS=codex|claude`, `ACCEPT_BIN` (the harness),
 `ACCEPT_NEXT` (`workriver-next`, built with `--features dev`), `ACCEPT_OUT` (where the tarball
 goes), `ACCEPT_CASES` (ids; the first batch if unset), `ACCEPT_MODEL`; live Codex needs
-`ACCEPT_CODEX_CONFIG` (its `config.toml`), live Claude `ANTHROPIC_API_KEY`. A live run is
+`ACCEPT_CODEX_CONFIG` (its `config.toml`), live Claude `ANTHROPIC_BASE_URL` (the key broker on
+loopback, `http://127.0.0.1:PORT`; any other is refused) and `ANTHROPIC_API_KEY` (the broker's
+placeholder: the key itself never reaches the rig; accept-ec2.md section 2.2). A live run is
 refused off Linux, and on Linux unless the machine's rule holds (`CLAUDE_MACHINE_RULE=1`: a
 direct connection refused, a name lookup failing). `ACCEPT_PORTS` (`LOW-HIGH`, set by `run.sh`)
 puts every listener of the rig (the daemon, a stand-in) in the loopback ports the machine's rule
