@@ -12,6 +12,15 @@ use super::read::{BUSY, ReadHandle};
 use super::registry::Schema;
 use super::shape::check_database;
 
+/// Both writers wait for the commit. On macOS the disk must flush at checkpoints too
+/// (machines.md 3.3).
+pub(super) fn flush_settings(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA synchronous = FULL;")?;
+    #[cfg(target_os = "macos")]
+    conn.execute_batch("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON;")?;
+    Ok(())
+}
+
 /// The main database, open for writing. There is one per database file: a second open while
 /// this one lives is refused. It writes; reads that run beside it go through its
 /// [`ReadHandle`].
@@ -38,6 +47,7 @@ impl Store {
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(Error::NotWal(mode));
         }
+        flush_settings(&conn)?;
         let guard = Guard::install(&mut conn)?;
         let tx = local::begin(&conn)?;
         conn.execute_batch(local::TABLES)?;
@@ -107,5 +117,49 @@ fn claim(path: &Path) -> Result<File> {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(Error::WriterHeld),
         Err(TryLockError::Error(e)) => Err(Error::Io(e)),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn assert_flush_settings(c: &Connection, fullfsync: bool) {
+    let get = |key| c.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
+    let on = i64::from(fullfsync);
+    assert_eq!((get("synchronous"), get("fullfsync"), get("checkpoint_fullfsync")), (2, on, on));
+}
+
+#[test]
+fn main_flush_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("main.sqlite"), &super::schema()).unwrap();
+    assert_flush_settings(&store.conn, cfg!(target_os = "macos"));
+}
+
+/// machines.md 11 item 12. Change one row in each transaction, time only COMMIT.
+/// Alternate which setting goes first in a pair. The first pair warms both.
+#[cfg(test)]
+pub(super) fn measure_commits(machine: &Connection) {
+    let dir = tempfile::tempdir().unwrap();
+    let main = Store::open(&dir.path().join("main.sqlite"), &super::schema()).unwrap();
+    for (name, c) in [("main", &main.conn), ("machine.sqlite", machine)] {
+        c.execute_batch("CREATE TABLE sample(n INTEGER); INSERT INTO sample VALUES (0);").unwrap();
+        let mut times = [Vec::new(), Vec::new()];
+        for i in 0..=201 {
+            for on in [i % 2 == 0, i % 2 != 0] {
+                c.pragma_update(None, "fullfsync", on).unwrap();
+                c.pragma_update(None, "checkpoint_fullfsync", on).unwrap();
+                assert_flush_settings(c, on);
+                let tx = local::begin(c).unwrap();
+                assert_eq!(tx.execute("UPDATE sample SET n = n + 1", []).unwrap(), 1);
+                let start = std::time::Instant::now();
+                tx.commit().unwrap();
+                if i > 0 {
+                    times[on as usize].push(start.elapsed());
+                }
+            }
+        }
+        for (on, mut samples) in times.into_iter().enumerate() {
+            samples.sort_unstable();
+            println!("{name} fullfsync=checkpoint_fullfsync={on} n={} median={:?} p95={:?}", samples.len(), samples[100], samples[190]);
+        }
     }
 }
