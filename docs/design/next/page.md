@@ -1049,7 +1049,9 @@ conversation stays the one that was open.
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
   turn, in the order written**, like a chat: all the user's messages are level 1 (order
-  number 1000) and are written in the order sent, so the agent's sidecar keeps that order ([delivery.md](delivery.md) R4). While they wait
+  number 1000) and are written in the order sent, so the agent's sidecar keeps that order ([delivery.md](delivery.md) R4). The page posts
+  the messages of one conversation one at a time, in the order of Enter, each once the one before is answered
+  (not waiting on the agent's turn); one held or refused keeps its state, and the ones after it go on. While they wait
   each says its place and how long it has waited ("not delivered · 2nd in line · 1 min");
   the one being handled says "in progress"; then each takes its end. A message to another
   recipient has its own line and does not wait behind these.

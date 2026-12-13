@@ -101,21 +101,70 @@ describe('the outbox', () => {
   const item = (draft: string, make = async () => post(draft)) => ({ draft, message: row(draft), post: make })
   const settle = () => new Promise(r => setTimeout(r, 0))
 
-  it('draws each post at once and never waits for an earlier one', async () => {
+  it('draws each post at once and posts them in the order of Enter, each once the one before is answered', async () => {
     const answers: ((v: unknown) => void)[] = []
-    const send = vi.fn(() => new Promise(r => answers.push(r)))
+    const send = vi.fn((_: Post) => new Promise(r => answers.push(r)))
     const o = new Outbox(send)
+    const b = item('b')
+    const made = vi.spyOn(b, 'post')
     o.add(item('a'))
-    o.add(item('b'))
+    o.add(b)
     await settle()
-    expect(send).toHaveBeenCalledTimes(2)
+    // The second is drawn at once, and neither made nor posted while the first is unanswered.
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a'])
+    expect(made).not.toHaveBeenCalled()
     expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([
       ['a', 'sending'],
       ['b', 'sending'],
     ])
+    answers[0]!({})
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b'])
+    expect(o.snapshot().map(p => p.state)).toEqual(['sent', 'sending'])
     answers[1]!({})
     await settle()
-    expect(o.snapshot().map(p => p.state)).toEqual(['sending', 'sent'])
+    expect(o.snapshot().map(p => p.state)).toEqual(['sent', 'sent'])
+  })
+
+  it('a post held or refused keeps its state, and the ones after it are posted in order', async () => {
+    const send = vi.fn().mockRejectedValueOnce(new Unreachable()).mockRejectedValueOnce(new Error('refused')).mockResolvedValue({})
+    const o = new Outbox(send)
+    o.add(item('a'))
+    o.add(item('b'))
+    o.add(item('c'))
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b', 'c'])
+    expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([
+      ['a', 'held'],
+      ['b', 'refused'],
+      ['c', 'sent'],
+    ])
+  })
+
+  it('posts again in the order asked, after what is being posted; one removed before its turn is never posted', async () => {
+    const answers: { ok: (v: unknown) => void; no: (e: unknown) => void }[] = []
+    const send = vi.fn((_: Post) => new Promise((ok, no) => answers.push({ ok, no })))
+    const o = new Outbox(send)
+    o.add(item('a'))
+    o.add(item('b'))
+    o.add(item('c'))
+    await settle()
+    answers[0]!.no(new Unreachable())
+    await settle()
+    // b is being posted; a, held, is sent again after it, and c, removed, never.
+    o.release()
+    o.remove('c')
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b'])
+    answers[1]!.ok({})
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b', 'a'])
+    answers[2]!.ok({})
+    await settle()
+    expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([
+      ['a', 'sent'],
+      ['b', 'sent'],
+    ])
   })
 
   it('holds a post the service did not answer, and sends it again under the same draft id when the stream is back', async () => {
@@ -201,6 +250,7 @@ describe('the outbox', () => {
     await settle()
     expect(leaving()).toBe(true)
     answers[0]!.no(new Unreachable())
+    await settle()
     answers[1]!.ok({})
     await settle()
     // One held, none sending: still asked.

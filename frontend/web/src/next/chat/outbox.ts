@@ -1,8 +1,10 @@
 // What the user sent and the list has not shown written yet (page.md 7.1, 15 item 6). Enter
 // hands the box's text over at once: the item is drawn at the bottom from its draft, "not
 // delivered", and replaced by the written row by its draft id; what it posts is made here when
-// it is sent (the names in it resolved then, compose.ts). Sending never waits for an earlier
-// message. A post that gets no answer (the service cannot be reached) is held, "not sent yet",
+// it is sent (the names in it resolved then, compose.ts). The box never waits for an earlier
+// message; the posts of one conversation go to the service one at a time, in the order of
+// Enter, each once the one before is answered, so they are written in the order sent (7.1).
+// One held or refused keeps its state and the ones after it go on. A post that gets no answer (the service cannot be reached) is held, "not sent yet",
 // and sent again under the same draft id when the stream is back, so a lost answer never posts
 // twice; a refused one stays with its refusal. Either way its row offers "send again" and
 // "remove". The outboxes are the page's (made where `Live` is, main.tsx): leaving a place loses
@@ -44,6 +46,8 @@ export const pendingId = (draft: string) => `draft:${draft}`
 export class Outbox {
   private items: readonly Pending[] = []
   private readonly heard = new Set<() => void>()
+  /** The posts asked for, one after another: the last one's end. */
+  private turn: Promise<void> = Promise.resolve()
 
   constructor(private readonly send: (p: Post) => Promise<unknown> = post) {}
 
@@ -80,13 +84,25 @@ export class Outbox {
     if (this.items.some(i => drafts.has(i.draft))) this.set(this.items.filter(i => !drafts.has(i.draft)))
   }
 
-  /** Sends `o`; at the success, what made its post is let go (the row keeps what it shows). */
+  /** Sends `o` after every post asked for before it; at the success, what made its post is let
+   *  go (the row keeps what it shows). */
   private go({ draft, message, post }: Outgoing) {
     this.put({ draft, message, post, state: 'sending' })
-    post().then(p => this.send(p)).then(
-      () => this.put({ draft, message, state: 'sent' }),
-      error => this.put(error instanceof Unreachable || error instanceof SignedOut ? { draft, message, post, state: 'held' } : { draft, message, post, state: 'refused', error }),
-    )
+    this.turn = this.turn.then(() => this.post(draft))
+  }
+
+  /** Makes and sends the post of `draft`, at its turn, if it is still there to be sent (one
+   *  removed before its turn is not). Never fails: its end is the item's state. */
+  private async post(draft: string) {
+    const i = this.items.find(i => i.draft === draft)
+    if (i === undefined || i.state !== 'sending') return
+    const { message, post } = i
+    try {
+      await this.send(await post())
+      this.put({ draft, message, state: 'sent' })
+    } catch (error) {
+      this.put(error instanceof Unreachable || error instanceof SignedOut ? { draft, message, post, state: 'held' } : { draft, message, post, state: 'refused', error })
+    }
   }
 
   /** Replaces the item of its draft, while it is there (a removed one stays removed). */
