@@ -13,7 +13,9 @@ use crate::ids::AgentId;
 use crate::inputs::{GateAnswer, Sweep};
 
 /// Section 9's words, one per state of a delivery.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum Word {
     /// `waiting`.
     NotDelivered,
@@ -58,7 +60,9 @@ pub enum Beside {
 }
 
 /// "Take back" on the user's own message (7.1; decision 111, 173).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum TakeBack {
     /// It waits: the user can take it back.
     Offered,

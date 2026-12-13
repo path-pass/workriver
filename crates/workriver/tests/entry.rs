@@ -1059,6 +1059,20 @@ fn a_passing_fault_is_503_and_a_broken_store_500() {
     assert!(!a.body.contains("no such table"));
 }
 
+/// A card's record is of one of the kinds the service posts (`RecordKind`): a stored kind
+/// that is none of them is a broken store, never a message drawn without its card.
+#[test]
+fn a_card_of_a_kind_that_is_none_of_ours_is_a_broken_store() {
+    let (fx, s, user) = served();
+    let path = format!("/api/chat?place=intent:{}", fx.team.intent);
+    assert_eq!(get(s.port, &path, &user).status, 200);
+    let c = store(&fx);
+    let changed = c.execute("UPDATE message SET record_kind = 'tasks' WHERE intent_id = ?1 AND record_kind = 'task'", [fx.team.intent.as_str()]).unwrap();
+    assert!(changed > 0, "the intent's channel has a task's card");
+    let a = get(s.port, &path, &user);
+    assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (500, json!("broken")), "{}", a.body);
+}
+
 #[test]
 fn never_an_empty_list() {
     let (fx, s, user) = served();

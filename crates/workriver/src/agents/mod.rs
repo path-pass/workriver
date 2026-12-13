@@ -246,7 +246,7 @@ pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit:
         }
         None => place_for(b, view, &a)?.0,
     };
-    let record = workriver_chat::RecordRef { kind: "approval".into(), id: approval.to_string() };
+    let record = crate::work::RecordKind::Approval.record(approval);
     post(b, chat, unit, &place, Recipient::Human, text, record)
 }
 
@@ -1260,7 +1260,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// A system message about `a` in `place` to `to`, in the caller's unit; chat writes its
     /// delivery.
     fn post(&self, unit: &mut B::Unit<'_>, place: &Place, to: Recipient, text: &str, a: &Agent) -> Result<(), Error> {
-        let record = workriver_chat::RecordRef { kind: "agent".into(), id: a.id.to_string() };
+        let record = crate::work::RecordKind::Agent.record(&a.id);
         post(self.b, self.chat, unit, place, to, text, record).map(drop)
     }
 
