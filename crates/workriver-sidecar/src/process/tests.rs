@@ -1550,7 +1550,7 @@ fn an_answer_is_taken_only_if_its_read_ended_within_the_allowance() {
             std::thread::sleep(Duration::from_millis(135));
             Ok(daemon_id())
         })
-        .stalled(Duration::from_millis(185));
+        .stalled(|_| std::thread::sleep(Duration::from_millis(185)));
         let asked = Instant::now();
         let answer = slow.now_by(Some(asked + Duration::from_millis(limit)));
         assert!(answer.is_err(), "limit {limit} ms: an answer that ended at 135 ms was taken at {} ms", asked.elapsed().as_millis());
@@ -1559,7 +1559,7 @@ fn an_answer_is_taken_only_if_its_read_ended_within_the_allowance() {
         std::thread::sleep(Duration::from_millis(10));
         Ok(daemon_id())
     })
-    .stalled(Duration::from_millis(185));
+    .stalled(|_| std::thread::sleep(Duration::from_millis(185)));
     assert_eq!(quick.now_by(Some(Instant::now() + Duration::from_millis(400))), Ok(daemon_id()), "a read that ended in time");
 }
 
@@ -2117,18 +2117,29 @@ fn of_the_crowd(t: &Scripted, what: &str) -> Vec<u32> {
     t.trace().iter().filter_map(|c| c.strip_prefix(&format!("{what} "))?.parse().ok()).filter(|p| (400..440).contains(p)).collect()
 }
 
+/// A first look of `t`, by the product's snapshot, cut at the first call `call` at the latest
+/// ([`cut_at`]): the set when the table was listed. When the cut fell before the listing (the
+/// boot's read was the slow one), none: then nothing was read after the boot, the held leader
+/// alone is kept, the cut is said, and the leader's lock is free.
+fn snapshot_cut_at(t: &Scripted, call: &str) -> Option<Set> {
+    let lk = look();
+    let child = lk.held.as_ref().unwrap().child.clone();
+    let set = crate::host::tied::snapshot(t, lk, Some(cut_at(t, call)));
+    assert!(child.live().is_some(), "the held leader's lock is still had");
+    if t.trace().iter().any(|c| c == "list") {
+        return Some(set);
+    }
+    assert_eq!(t.trace(), ["boot"], "something was read after the cut");
+    assert_eq!(set.entries().iter().map(|e| e.id().pid).collect::<Vec<_>>(), [HARNESS]);
+    assert!(set.incomplete.iter().any(|w| w.contains("this look's time ran out: the processes were not listed")), "{:?}", set.incomplete);
+    None
+}
+
 /// A first look cut at its listing (its bound passes as the boot is read): nothing is listed,
 /// no row is read, the held leader alone is kept, and the cut is said.
 #[test]
 fn a_scan_cut_at_its_listing_reads_nothing() {
-    let t = crowded();
-    let lk = look();
-    let child = lk.held.as_ref().unwrap().child.clone();
-    let set = crate::host::tied::snapshot(&t, lk, Some(cut_at(&t, "boot")));
-    assert_eq!(t.trace(), ["boot"], "something was read after the cut");
-    assert_eq!(set.entries().iter().map(|e| e.id().pid).collect::<Vec<_>>(), [HARNESS]);
-    assert!(set.incomplete.iter().any(|w| w.contains("this look's time ran out: the processes were not listed")), "{:?}", set.incomplete);
-    assert!(child.live().is_some(), "the held leader's lock is still had");
+    assert!(snapshot_cut_at(&crowded(), "boot").is_none(), "listed after the cut");
 }
 
 /// A scan cut while it reads the rows nothing structural ties (its bound passes as 410, the
@@ -2139,9 +2150,7 @@ fn a_scan_cut_at_its_listing_reads_nothing() {
 #[test]
 fn a_scan_cut_in_its_rows_says_what_it_did_not_read() {
     let t = crowded();
-    let lk = look();
-    let child = lk.held.as_ref().unwrap().child.clone();
-    let set = Set::read_within(&t, lk, Some(cut_at(&t, "row 410"))).unwrap();
+    let Some(set) = snapshot_cut_at(&t, "row 410") else { return };
     let read = of_the_crowd(&t, "row");
     let k = read.len() as u32;
     assert!(k <= 11 && read.iter().copied().eq(400..400 + k), "rows read past the cut: {read:?}");
@@ -2154,7 +2163,6 @@ fn a_scan_cut_in_its_rows_says_what_it_did_not_read() {
     let pids: Vec<u32> = set.entries().iter().map(|e| e.id().pid).collect();
     assert!(k == 0 || (pids.contains(&250) && pids.contains(&251)), "the tree not taken first: {pids:?}");
     assert!(!pids.iter().any(|p| (400..440).contains(p)), "an entry made after the cut: {pids:?}");
-    assert!(child.live().is_some(), "the held leader's lock is still had");
 }
 
 /// A scan cut in its marker search (its bound passes as 410's environment is read, at the
@@ -2165,7 +2173,7 @@ fn a_scan_cut_in_its_rows_says_what_it_did_not_read() {
 #[test]
 fn a_scan_cut_in_its_marker_search_says_what_it_did_not_ask() {
     let t = crowded();
-    let set = Set::read_within(&t, look(), Some(cut_at(&t, "env 410"))).unwrap();
+    let Some(set) = snapshot_cut_at(&t, "env 410") else { return };
     let (rows, envs) = (of_the_crowd(&t, "row"), of_the_crowd(&t, "env"));
     let (kr, ke) = (rows.len() as u32, envs.len() as u32);
     assert!(rows.iter().copied().eq(400..400 + kr), "{rows:?}");
@@ -2441,16 +2449,22 @@ fn cut_at(t: &Scripted, call: &str) -> Instant {
 /// The first look's bound passes while the harness's child 250 is proved (after its own row,
 /// before its link, at the latest), 250 a member of the harness's session as well (security
 /// P2-1, re-check P2-8: a proof cut is no entry, whatever else would take it): wherever the cut
-/// fell, 250 has no entry at that look and the cut is said; the next moment reads it again,
-/// proves it and gives it TERM. Only the close's deadline makes an entry `unverifiable` for
-/// lack of time.
+/// fell, 250 has no entry at that look, and the tree's step counts each process under the
+/// harness it did not prove (re-check P2-5: 250 and its child 251 when the cut fell at 250);
+/// the next moment reads it again, proves it and gives it TERM. Only the close's deadline makes
+/// an entry `unverifiable` for lack of time.
 #[test]
 fn a_proof_cut_by_a_looks_bound_is_read_again_at_the_next_moment() {
     let t = whole_world();
     t.edit(250, |p| p.row.session = HARNESS);
-    let mut set = Set::read_within(&t, look(), Some(cut_at(&t, "row 250"))).unwrap();
-    assert!(set.incomplete.iter().any(|w| w.contains("this look's time ran out")), "no cut: {:?} {:?}", set.incomplete, t.trace());
+    let Some(mut set) = snapshot_cut_at(&t, "row 250") else { return };
     assert!(!set.entries().iter().any(|e| e.id().pid == 250), "250 was given an entry at the look that could not prove it: {:?}", set.entries());
+    // The tree's step, walked from the harness itself, ran unless the cut fell before the daemon
+    // was named; what it proved has its row read and an entry.
+    let trace = t.trace();
+    let unproved = [HARNESS, 201, 250, 251].iter().filter(|p| !(trace.contains(&format!("row {p}")) && set.entries().iter().any(|e| e.id().pid == **p))).count();
+    let walked = !set.incomplete.iter().any(|w| w.contains("the daemon was not named"));
+    assert!(!walked || set.incomplete.iter().any(|w| w.contains(&format!("this look's time ran out: {unproved} processes the listing shows under the harness were not read"))), "{unproved} not proved: {:?} {:?}", set.incomplete, t.trace());
     crate::host::ending::give(&mut set, &t, &[libc::SIGTERM], Instant::now() + Duration::from_secs(3600), None);
     assert_eq!(t.sends_to(250), [libc::SIGTERM], "{:?}", set.outcome(&t));
 }
@@ -2465,7 +2479,7 @@ fn a_marker_not_asked_for_a_looks_bound_is_asked_at_the_next_moment() {
     let t = crowded();
     t.unreadable_row(250);
     t.edit(251, |p| p.env = Some([(MARKER.to_string(), M.to_string())].into()));
-    let mut set = Set::read_within(&t, look(), Some(cut_at(&t, "row 410"))).unwrap();
+    let Some(mut set) = snapshot_cut_at(&t, "row 410") else { return };
     assert!(!set.entries().iter().any(|e| e.id().pid == 251), "251 has an entry for a marker not asked: {:?}", set.entries());
     t.clear_trace();
     crate::host::ending::give(&mut set, &t, &[libc::SIGTERM], Instant::now() + Duration::from_secs(3600), None);
@@ -2606,9 +2620,10 @@ fn a_failed_listing_reads_the_boot_once() {
 /// The daemon's identity read at the first look is bounded by that look's bound too (code
 /// review P2-2, re-check P2-6): the cutoff of a read is computed once, at the moment it is
 /// asked, the earlier of its share of the close's time (a quarter of what is left) and the
-/// look's bound; that value is what is asserted. A read asked before the look's bound starts
-/// its reader, and is cut at that bound: the daemon not named yet, no second reader started
-/// while it runs; once it has ended, the next read is a fresh one. And at the snapshot: a set
+/// look's bound; that value is what is asserted, and it is the one the read waits by (re-check
+/// P2-4: seen where the caller has started the reader). A read asked before the look's bound
+/// starts its reader, and is cut at that bound: the daemon not named yet, no second reader
+/// started while it runs; once it has ended, the next read is a fresh one. And at the snapshot: a set
 /// whose read was cut judges no row against a daemon not named, and the next moment names it.
 #[test]
 fn the_daemons_read_at_the_first_look_ends_with_the_looks_bound() {
@@ -2631,12 +2646,16 @@ fn the_daemons_read_at_the_first_look_ends_with_the_looks_bound() {
     let (release, go) = channel::<()>();
     let go = Mutex::new(go);
     let started = Mutex::new(started);
+    let (waits, waited_by) = channel();
+    let waits = Mutex::new(waits);
     let daemon = Daemon::read(move || {
         let _ = started.lock().unwrap().send(());
         let _ = go.lock().unwrap().recv();
         Ok(daemon_id())
-    });
+    })
+    .stalled(move |c| waits.lock().unwrap().send(c).unwrap());
     assert_eq!(daemon.within_at(t0, close, Some(t0 + ms(50))), None, "a read cut by the look's bound names nothing yet");
+    assert_eq!(waited_by.try_recv(), Ok(t0 + ms(50)), "the cutoff the read waited by");
     has_started.recv().expect("the reader was started");
     assert!(daemon.reading());
     assert_eq!(daemon.now_within(Some(Instant::now() + ms(8000)), Some(Instant::now() + ms(3_600_000))), None, "a second read while the first runs");

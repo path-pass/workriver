@@ -73,10 +73,10 @@ pub struct Daemon {
     /// A read is under way: one that ran out of its share and has not ended yet. No other is
     /// started while it runs, so a hung file costs one thread, not one a send.
     busy: Arc<AtomicBool>,
-    /// A test's pause of the caller between starting the reader and waiting for it (a caller
-    /// descheduled there).
+    /// A test's step of the caller between starting the reader and waiting for it, given the
+    /// cutoff it waits by (a caller descheduled there; what the wait was given).
     #[cfg(test)]
-    stall: std::time::Duration,
+    stall: Arc<dyn Fn(Instant) + Send + Sync>,
 }
 
 impl Daemon {
@@ -86,7 +86,7 @@ impl Daemon {
             read: Arc::new(read),
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
-            stall: std::time::Duration::ZERO,
+            stall: Arc::new(|_| {}),
         }
     }
 
@@ -95,10 +95,11 @@ impl Daemon {
         Daemon::read(move || answer.clone())
     }
 
-    /// This reader, its caller paused for `d` after the reader is started (a test's).
+    /// This reader, its caller given to `step` with the cutoff after the reader is started (a
+    /// test's).
     #[cfg(test)]
-    pub(crate) fn stalled(self, d: std::time::Duration) -> Daemon {
-        Daemon { stall: d, ..self }
+    pub(crate) fn stalled(self, step: impl Fn(Instant) + Send + Sync + 'static) -> Daemon {
+        Daemon { stall: Arc::new(step), ..self }
     }
 
     /// Whether a read is under way (a test's: it waits for a read to have ended).
@@ -167,7 +168,7 @@ impl Daemon {
             return Err(Some(format!("the daemon's identity cannot be read: {e}")));
         }
         #[cfg(test)]
-        std::thread::sleep(self.stall);
+        (self.stall)(cutoff);
         match rx.recv_timeout(cutoff.saturating_duration_since(Instant::now())) {
             Ok((r, ended)) if ended <= cutoff => r.map_err(Some),
             _ => Err(None),
