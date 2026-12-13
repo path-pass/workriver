@@ -8,7 +8,10 @@
 #   ec2.sh WORK bundle signin          the same bundle, its proof the signin mode's alone: the
 #                                      driver, the fixture and the state code against a fake CLI;
 #                                      no setup.sh, no real harness (for `create signin` only)
-#   ec2.sh WORK create codex|claude|signin   make the bucket, role, profile, group and instance
+#   ec2.sh WORK create codex|claude|signin|build   make the bucket, role, profile, group and instance
+#   ec2.sh WORK put COMMIT             build mode: a local commit and its locked dependencies
+#   ec2.sh WORK run -- COMMAND...      build mode: ACCEPT_SECONDS bounds the command
+#   ec2.sh WORK fetch PATH             build mode: a file or tree relative to the checkout
 #   ec2.sh WORK run STEP               run one step on the machine, then collect its archive
 #   ec2.sh WORK collect STEP           collect a step's archive again (when that part failed)
 #   ec2.sh WORK open STEP              list a collected archive and extract it, safely (the only
@@ -85,7 +88,7 @@ nap() { sleep "${EC2_NAP:-$1}"; }
 die() { echo "ec2: $*" >&2; exit 2; }
 
 WORK=${1:?the run\'s scratch folder}
-verb=${2:?bundle, create, run, collect, open, status, destroy or verify}
+verb=${2:?bundle, create, put, run, fetch, collect, open, status, destroy or verify}
 M=$WORK/manifest
 
 # --- the manifest: key=value lines, appended as things are made; the last value counts -------
@@ -94,6 +97,7 @@ rec() { printf '%s=%s\n' "$1" "$2" >> "$M"; }
 # The run's steps, by its mode (a run without a manifest has none yet).
 case "$(m mode)" in
   claude) STEPS="setup dry-claude paid-1 paid-2 paid-3" ;;
+  build) STEPS="" ;;
   signin) STEPS="setup measure" ;;
   *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4" ;;
 esac
@@ -209,25 +213,38 @@ do_bundle() {
   bash "$HERE/bundle.sh" "$WORK/bundle" arm64
   # Its proof in a container, as on the machine (no AWS host reached): dry, both harnesses; or
   # the signin mode's, a fake CLI alone.
-  bash "$HERE/container.sh" "$WORK/bundle" arm64 $proof
+  bash "$HERE/container.sh" "$WORK/bundle" arm64 "$proof"
 }
 
 # --- create ------------------------------------------------------------------------------------
-do_create() {
-  local mode=${1:-}
-  case "$mode" in
-    codex|claude|signin) ;;
-    *) die "create codex, create claude, or create signin" ;;
-  esac
-  local b=$WORK/bundle/$BUNDLE
+check_bundle() {
+  local mode=$1 b=$WORK/bundle/$BUNDLE
   [ -f "$b" ] && [ -f "$WORK/bundle/accept-bundle-arm64.sha256" ] || die "no bundle: run '$0 $WORK bundle' first"
-  local sha; sha=$(cat "$WORK/bundle/accept-bundle-arm64.sha256")
+  sha=$(cat "$WORK/bundle/accept-bundle-arm64.sha256")
   [ "$(sha256 "$b")" = "$sha" ] || die "the bundle is not the one its SHA-256 names"
   # codex and claude need the whole proof; signin either (its own proves what signin runs).
   if [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved" 2>/dev/null)" = "$sha" ]; then :
   elif [ "$mode" = signin ] && [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved-signin" 2>/dev/null)" = "$sha" ]; then :
   else die "the bundle has not passed its proof in a container: run '$0 $WORK bundle' again"
   fi
+}
+
+do_create() {
+  local mode=${1:-} sha="" disk=16 type page
+  case "$mode" in
+    codex|claude|signin) check_bundle "$mode" ;;
+    build)
+      disk=64
+      type=$(m type); page=$(m page); LIFETIME_MIN=$(m minutes)
+      if [ ! -f "$M" ]; then
+        type=${ACCEPT_INSTANCE_TYPE:-c7g.xlarge} page=${ACCEPT_PAGE:-0} LIFETIME_MIN=${ACCEPT_MAX_MIN:-240}
+      fi
+      case "$type" in c7g.xlarge|c7g.2xlarge) ;; *) die "ACCEPT_INSTANCE_TYPE: c7g.xlarge or c7g.2xlarge" ;; esac
+      [[ "$page" =~ ^[01]$ ]] || die "ACCEPT_PAGE: 0 or 1"
+      [[ "$LIFETIME_MIN" =~ ^[1-9][0-9]{1,3}$ && "$LIFETIME_MIN" -ge 30 && "$LIFETIME_MIN" -le 1440 ]] || die "ACCEPT_MAX_MIN: 30 to 1440"
+      ;;
+    *) die "create codex, create claude, create signin or create build" ;;
+  esac
   if [ -f "$M" ]; then
     [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
     [ -z "$(m created)" ] || die "created already (status, run, destroy)"
@@ -238,7 +255,9 @@ do_create() {
     local run; run=$(date -u +%Y%m%d)-$(python3 -I -c 'import secrets; print(secrets.token_hex(3))')
     { echo "# wr-accept manifest: what this run made, recorded as it was made"
       echo "account=$ACCOUNT"; echo "region=$AWS_REGION"; echo "run=$run"; echo "mode=$mode"
-      echo "name=wr-accept-$run"; echo "bucket=wr-accept-$run"; echo "bundle_sha=$sha"; } > "$M"
+      echo "name=wr-accept-$run"; echo "bucket=wr-accept-$run"; echo "bundle_sha=$sha"
+      if [ "$mode" = build ]; then echo "type=$type"; echo "minutes=$LIFETIME_MIN"; echo "page=$page"; fi
+    } > "$M"
   fi
   load
   local tag="Key=$TAGK,Value=$RUN"
@@ -258,8 +277,8 @@ do_create() {
   tagged_bucket "$BUCKET" || die "the bucket $BUCKET does not carry $TAGK=$RUN: not used"
   must s3api put-public-access-block --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT" --public-access-block-configuration \
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  if [ -z "$(m bundle.put)" ]; then
-    must s3api put-object --bucket "$BUCKET" --key "bundle/$BUNDLE" --body "$b" --expected-bucket-owner "$ACCOUNT"
+  if [ "$mode" != build ] && [ -z "$(m bundle.put)" ]; then
+    must s3api put-object --bucket "$BUCKET" --key "bundle/$BUNDLE" --body "$WORK/bundle/$BUNDLE" --expected-bucket-owner "$ACCOUNT"
     rec bundle.put 1
   fi
 
@@ -303,10 +322,10 @@ agent = [{"Sid": "TheAgent", "Effect": "Allow", "Resource": "*", "Action": [
   "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel",
   "ec2messages:AcknowledgeMessage", "ec2messages:DeleteMessage", "ec2messages:FailMessage",
   "ec2messages:GetEndpoint", "ec2messages:GetMessages", "ec2messages:SendReply"]}]
-# signin: the bundle and the evidence alone (no secret, nothing of Bedrock).
-print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude": claude, "signin": []}[mode] + agent + [
+source = "source.tar.gz" if mode == "build" else "bundle/accept-bundle-arm64.tar.gz"
+print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude": claude, "signin": [], "build": []}[mode] + agent + [
   {"Sid": "TheBundle", "Effect": "Allow", "Action": "s3:GetObject",
-   "Resource": f"arn:aws:s3:::{b}/bundle/accept-bundle-arm64.tar.gz"},
+   "Resource": f"arn:aws:s3:::{b}/{source}"},
   {"Sid": "TheEvidence", "Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{b}/out/{r}/*"}]}))' \
     "$mode" "$ACCOUNT" "$BUCKET" "$RUN" "$MODEL_ID" "$REVIEW_MODEL_ID" "$(m secret)")
   if [ -z "$(m role.made)" ]; then
@@ -365,7 +384,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
       if call ec2 run-instances --client-token "$RUN" --image-id "$ami" --instance-type "$TYPE" \
           --iam-instance-profile "Name=$NAME" --security-group-ids "$(m sg)" \
           --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
-          --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":16,"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
+          --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":'"$disk"',"VolumeType":"gp3","Encrypted":true,"DeleteOnTermination":true}}]' \
           --instance-initiated-shutdown-behavior terminate --user-data "$ud" \
           --tag-specifications "ResourceType=instance,Tags=[{$tag}]" "ResourceType=volume,Tags=[{$tag}]" \
             "ResourceType=network-interface,Tags=[{$tag}]" \
@@ -378,6 +397,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
     done
   fi
   ID=$(m instance)
+  tagged_instance "$ID" || die "the instance does not carry $TAGK=$RUN: not used"
   local deadline=$(( $(date +%s) + 600 ))
   while :; do
     must ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].[State.Name, BlockDeviceMappings[0].Ebs.VolumeId, NetworkInterfaces[0].NetworkInterfaceId, LaunchTime]' --output text
@@ -402,14 +422,168 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
     nap 15
   done
   say "SSM: Online"
+  # The command substitutions run on the instance.
+  # shellcheck disable=SC2016
   send created-check 120 'for i in $(seq 30); do [ -f /run/systemd/shutdown/scheduled ] && break; sleep 5; done' \
     'cat /run/systemd/shutdown/scheduled' 'echo "now $(date -u +%s)"'
   local usec; usec=$(sed -n 's/^USEC=//p' "$WORK/steps/created-check.out")
   [ "$STATUS" = Success ] && [ -n "$usec" ] || die "no scheduled shutdown on the machine: destroy now"
+  if [ "$mode" = build ]; then
+    local now; now=$(sed -n 's/^now //p' "$WORK/steps/created-check.out")
+    if ! [[ "$usec" =~ ^[1-9][0-9]{15}$ && "$now" =~ ^[1-9][0-9]{9}$ ]] ||
+       ! grep -qx MODE=poweroff "$WORK/steps/created-check.out" ||
+       (( usec / 1000000 <= now || usec / 1000000 > now + LIFETIME_MIN * 60 + 1 )); then
+      die "wrong shutdown timer: destroy now"
+    fi
+    build_setup "$page"
+  fi
   rec expires "$(( usec / 1000000 ))"
   rec created 1
   say "created: run $RUN; the machine ends itself at $(date -u -r "$(( usec / 1000000 ))" +%H:%MZ 2>/dev/null || date -u -d "@$(( usec / 1000000 ))" +%H:%MZ)"
-  say "next: $0 $WORK run setup"
+  if [ "$mode" = build ]; then say "next: $0 $WORK put COMMIT"; else say "next: $0 $WORK run setup"; fi
+}
+
+# --- build: the manager's commit and commands, without a harness or a key ----------------------
+# Only setup and dependency fetch can reach the proxy. A command gets its own loopback,
+# including for tests that listen on arbitrary ports, and a cgroup that ends with the command.
+# The quoted programs expand on the instance.
+# shellcheck disable=SC2016
+build_setup() {
+  local page=$1 hosts="static.rust-lang.org index.crates.io static.crates.io" tools=true
+  if [ "$page" = 1 ]; then
+    hosts="$hosts nodejs.org registry.npmjs.org"
+    tools='file=node-v24.16.0-linux-arm64.tar.xz
+base=https://nodejs.org/dist/v24.16.0
+curl -fsS "$base/$file" -o "$file"
+curl -fsS "$base/SHASUMS256.txt" | grep "  $file$" | sha256sum -c -
+mkdir -p node
+tar -xJf "$file" -C node --strip-components=1
+npm install --ignore-scripts --no-fund --no-audit --prefix "$HOME/node" -g pnpm@12.18.0
+test "$(node -v)" = v24.16.0
+test "$(pnpm -v)" = 12.18.0'
+  fi
+  send build-setup 1200 'set -e; export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq build-essential git curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev >/dev/null
+id wrbuild >/dev/null 2>&1 || useradd -m wrbuild
+for f in /etc/cron.deny /etc/at.deny; do echo wrbuild >> "$f"; done
+systemctl mask --now systemd-resolved.service
+rm -f /etc/resolv.conf
+echo nameserver 169.254.169.253 >/etc/resolv.conf
+for t in iptables ip6tables; do
+  "$t" -I OUTPUT -m owner --uid-owner wrbuild -j REJECT
+  "$t" -I OUTPUT -m owner --uid-owner wrbuild -o lo -p tcp --dport 8899 -j ACCEPT
+done' \
+    "cat >/opt/wr-proxy.py <<'PROXY'
+$(cat "$HERE/proxy.py")
+PROXY
+systemctl stop wr-proxy.service 2>/dev/null || true
+systemd-run -G --unit=wr-proxy --uid=nobody /usr/bin/python3 -I /opt/wr-proxy.py 8899 $hosts" \
+    'for i in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:8899 && break; sleep 0.1; done
+runuser -u wrbuild -- env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/usr/bin:/bin \
+  https_proxy=http://127.0.0.1:8899 HTTPS_PROXY=http://127.0.0.1:8899 bash -eu -o pipefail <<'"'"'TOOLS'"'"'
+cd "$HOME"
+base=https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu
+curl -fsS "$base/rustup-init" -o rustup-init
+hash=$(curl -fsS "$base/rustup-init.sha256" | cut -d" " -f1)
+echo "$hash  rustup-init" | sha256sum -c -
+chmod +x rustup-init
+./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.0
+rustc --version | grep "^rustc 1\.100\.0 "' \
+    "$tools" 'TOOLS'
+  [ "$STATUS" = Success ] || die "build setup failed: read $WORK/steps/build-setup.out; destroy now"
+}
+
+build_ready() {
+  [ "$(m mode)" = build ] && [ "$(m created)" = 1 ] && [ -z "$(m destroyed)" ] || die "create build first"
+  load
+  if ! tagged_role "$NAME" || ! tagged_profile "$NAME" || ! tagged_group "$(m sg)" ||
+     ! tagged_bucket "$BUCKET" || ! tagged_instance "$ID"; then
+    die "a resource does not carry $TAGK=$RUN: not used"
+  fi
+  (( $(date +%s) + $1 + 300 < $(m expires) )) || die "the machine ends before $verb could"
+}
+
+do_put() {
+  local commit archive=$WORK/source.tar.gz page=true
+  commit=$(git rev-parse --verify --end-of-options "${1:?put COMMIT}^{commit}") || die "no such commit"
+  git show "$commit:mise.toml" | grep -qx 'rust = "1.100.0"' || die "this build needs mise.toml's rust 1.100.0"
+  if [ "$(m page)" = 1 ]; then
+    git show "$commit:mise.toml" | grep -qx 'node = "24"' || die "different node pin"
+    git show "$commit:mise.toml" | grep -qx 'pnpm = "12.18.0"' || die "different pnpm pin"
+    page='cd frontend/web && pnpm install --frozen-lockfile --ignore-scripts'
+  fi
+  build_ready 900
+  git -C "$(git rev-parse --show-toplevel)" archive --format=tar.gz "$commit" -- . ':(glob,exclude)**/.env' ':(glob,exclude)**/.env.*' > "$archive"
+  local sha; sha=$(sha256 "$archive")
+  rec commit ""
+  must s3api put-object --bucket "$BUCKET" --key source.tar.gz --body "$archive" --expected-bucket-owner "$ACCOUNT"
+  send put 900 'set -e' \
+    "python3 -I -c 'import boto3; boto3.client(\"s3\", region_name=\"us-east-1\").download_file(\"$BUCKET\", \"source.tar.gz\", \"/root/source.tar.gz\", ExtraArgs={\"ExpectedBucketOwner\":\"$ACCOUNT\"})'" \
+    "echo '$sha  /root/source.tar.gz' | sha256sum -c -" \
+    'systemd-run -qG --wait --pipe --uid=wrbuild -p NoNewPrivileges=yes -p RuntimeMaxSec=870 \
+  /usr/bin/env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/usr/bin:/bin \
+  CARGO_HTTP_PROXY=http://127.0.0.1:8899 HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899 \
+  bash -ec "cd /home/wrbuild; rm -rf src; mkdir src; cd src; tar --no-same-owner -xzf -; cargo fetch --locked; '"$page"'" </root/source.tar.gz'
+  [ "$STATUS" = Success ] || die "put failed: read $WORK/steps/put.out"
+  rec commit "$commit"
+  say "ready: $commit"
+}
+
+# Only the argument vector goes into the unprivileged command. Keep it opaque through
+# SSM, sh and systemd (which otherwise expands dollar signs). No test output through SSM.
+build_result() {
+  local secs=180 suffix=tar.gz foreign=0
+  if [ "$verb" = run ]; then
+    [ "${1:-}" = -- ] && [ "$#" -gt 1 ] || die "run -- COMMAND..."
+    shift
+    secs=${ACCEPT_SECONDS:-1800} suffix=log foreign=${ACCEPT_FOREIGN:-0}
+    [[ "$secs" =~ ^[1-9][0-9]{0,4}$ && "$secs" -le 86400 ]] || die "ACCEPT_SECONDS: 1 to 86400"
+    [[ "$foreign" =~ ^(0|[1-9][0-9]{0,3})$ && "$foreign" -le 5000 ]] || die "ACCEPT_FOREIGN: 0 to 5000"
+  else
+    [ "$#" = 1 ] && [[ "$1" != /* && "/$1/" != */../* && -n "$1" ]] || die "fetch a relative path"
+    set -- tar -czf - -- "$1"
+  fi
+  [ -n "$(m commit)" ] || die "put a commit first"
+  build_ready "$((secs + 120))"
+  local step name args load_cmd=true
+  step="$verb-$(python3 -I -c 'import secrets; print(secrets.token_hex(5))')"
+  name="$step.$suffix"
+  args=$(python3 -I -c 'import base64,json,sys; print(base64.b64encode(json.dumps(sys.argv[1:]).encode()).decode())' "$@")
+  if (( foreign )); then
+    # For the Linux listing measurement: fixed sleepers of another account, no caller code.
+    load_cmd="systemd-run -qG --unit=$step --uid=daemon -p PrivateNetwork=yes -p TasksMax=6000 -p RuntimeMaxSec=$((secs+60)) \
+/usr/bin/python3 -I -c 'import os,time
+for _ in range($foreign):
+    if not os.fork(): break
+time.sleep($((secs+60)))'
+trap 'systemctl stop $step' EXIT"
+  fi
+  srec "$step" commit "$(m commit)"
+  send "$step" "$((secs + 120))" 'set -e; umask 077' "$load_cmd" \
+    "rc=0
+systemd-run -qG --wait --pipe --uid=wrbuild --working-directory=/home/wrbuild/src \
+-p PrivateNetwork=yes -p NoNewPrivileges=yes -p TasksMax=10000 -p RuntimeMaxSec=$((secs+10)) -p TimeoutStopSec=5 \
+/usr/bin/env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/usr/bin:/bin CARGO_NET_OFFLINE=true \
+timeout -k 5 $secs python3 -I -c 'import base64,json,os,sys; a=json.loads(base64.b64decode(sys.argv[1])); os.execvp(a[0],a)' $args \
+</dev/null >/root/$name 2>&1 || rc=\$?
+python3 -I -c 'import boto3; boto3.client(\"s3\",region_name=\"us-east-1\").put_object(Bucket=\"$BUCKET\",Key=\"out/$RUN/$name\",Body=open(\"/root/$name\",\"rb\"),ExpectedBucketOwner=\"$ACCOUNT\")'
+sha256sum /root/$name
+exit \"\$rc\""
+  srec "$step" status "$STATUS"; srec "$step" code "${CODE:-none}"
+  local sha dest=$WORK/out/$name
+  sha=$(sed -n "s|  /root/$name\$||p" "$WORK/steps/$step.out")
+  if ! [[ "$sha" =~ ^[0-9a-f]{64}$ && "$CODE" =~ ^(0|[1-9][0-9]{0,2})$ ]] ||
+     ! { [ "$STATUS:$CODE" = Success:0 ] || { [ "$STATUS" = Failed ] && (( CODE > 0 && CODE <= 255 )); }; }; then
+    die "$step: incomplete result; read $WORK/steps/$step.out"
+  fi
+  mkdir -p "$WORK/out"
+  must s3api get-object --bucket "$BUCKET" --key "out/$RUN/$name" --expected-bucket-owner "$ACCOUNT" "$dest.part"
+  [ "$(sha256 "$dest.part")" = "$sha" ] || die "$step: digest mismatch"
+  mv "$dest.part" "$dest"
+  say "$step: $dest"
+  if [ "$verb" = fetch ] && [ "$CODE" = 0 ]; then extract "$step" "$dest"; fi
+  return "$CODE"
 }
 
 # --- run ---------------------------------------------------------------------------------------
@@ -501,7 +675,7 @@ do_run() {
     tail -n 5 "$WORK/steps/setup.out"
     # The mode's own first step comes next.
     local first; first=$(cut -d' ' -f2 <<<"$STEPS")
-    judge setup pass >/dev/null && say "setup: done; next: $0 $WORK run $first" || die "setup did not pass: read $WORK/steps/setup.out"
+    if judge setup pass >/dev/null; then say "setup: done; next: $0 $WORK run $first"; else die "setup did not pass: read $WORK/steps/setup.out"; fi
     return 0
   fi
   local rid="$RUN-$step" log="/var/lib/accept/$RUN-$step.log"
@@ -588,6 +762,11 @@ do_open() {
   load
   local a; a="$WORK/out/$(archive_of "$step")"
   [ "$(sr "$step" collected)" = yes ] && [ -f "$a" ] || die "$step's archive is not collected"
+  extract "$step" "$a"
+}
+
+extract() {
+  local step=$1 a=$2
   [ ! -e "$WORK/open/$step" ] || die "$WORK/open/$step exists already"
   mkdir -p "$WORK/open"
   mkdir "$WORK/open/$step"
@@ -660,7 +839,7 @@ do_destroy() {
       while :; do
         if call ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].State.Name' --output text; then
           [ "$OUT" = terminated ] && break
-        else gone && break || die "describe-instances: ${ERR:0:300}"; fi
+        elif gone; then break; else die "describe-instances: ${ERR:0:300}"; fi
         [ "$(date +%s)" -lt "$deadline" ] || die "the instance is not terminated after 15 min"
         nap 15
       done
@@ -725,6 +904,8 @@ for k, u in json.loads(sys.argv[1]) or []:
 }
 
 # --- verify ------------------------------------------------------------------------------------
+# Each failed check reports what is left, including when the read itself failed.
+# shellcheck disable=SC2015
 do_verify() {
   load
   local left=0
@@ -766,7 +947,9 @@ do_verify() {
 case "$verb" in
   bundle) do_bundle "${3:-}" ;;
   create) do_create "${3:-}" ;;
-  run) do_run "${3:-}" ;;
+  put) do_put "${3:-}" ;;
+  fetch) build_result "${@:3}" ;;
+  run) if [ "$(m mode)" = build ]; then build_result "${@:3}"; else do_run "${3:-}"; fi ;;
   collect) do_collect "${3:-}" ;;
   status) do_status ;;
   open) do_open "${3:-}" ;;

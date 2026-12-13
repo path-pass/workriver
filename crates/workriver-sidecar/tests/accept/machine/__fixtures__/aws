@@ -10,10 +10,16 @@ a run's output, as a rig could print them. FAKE_FAIL: OP=ERROR,... the next call
 of OP fails once with ERROR's text (for the retries and refusals).
 """
 
+import base64
 import hashlib
+import io
 import json
 import os
+import re
+import shlex
+import subprocess
 import sys
+import tarfile
 import time
 
 ACCOUNT = "111122223333"
@@ -103,7 +109,9 @@ def answer(st, svc, op, a):
             name = a["key"].rsplit("/", 1)[1]
             if a["key"] not in bk["objects"]:
                 err("NoSuchKey")
-            open(sys.argv[-1], "wb").write(st["archives"][name].encode())
+            data = st["archives"][name]
+            data = base64.b64decode(data) if name.startswith(("run-", "fetch-")) else data.encode()
+            open(sys.argv[-1], "wb").write(data + (b"!" if os.getenv("FAKE_CORRUPT") else b""))
             return "{}"
         if op == "list-object-versions":
             v = [[k, "null"] for k in bk["objects"]]
@@ -206,6 +214,9 @@ def answer(st, svc, op, a):
             return ""
         if op == "run-instances":
             tok = a["client-token"]
+            minutes = int(re.fullmatch(r"#!/bin/bash\nshutdown -h \+(\d+)", a["user-data"])[1])
+            assert a["instance-initiated-shutdown-behavior"] == "terminate"
+            st["launch"] = a
             for k, x in st["instances"].items():
                 if x["token"] == tok:
                     return k
@@ -215,7 +226,7 @@ def answer(st, svc, op, a):
             tags = a["tag-specifications"]
             st["instances"][k] = {"token": tok, "state": "running", "sg": a["security-group-ids"],
                                   "tag": tags[0].split("Value=")[1].rstrip("}]"), "volume": nid(st, "vol"), "eni": nid(st, "eni"),
-                                  "behaviour": a["instance-initiated-shutdown-behavior"]}
+                                  "minutes": minutes, "behaviour": a["instance-initiated-shutdown-behavior"]}
             return k
         if op == "describe-instances":
             if "instance-ids" in a:
@@ -232,7 +243,7 @@ def answer(st, svc, op, a):
             v = [x.split("Values=")[1] for x in f if x.startswith("Name=tag:wr-accept")][0]
             return " ".join(k for k, x in st["instances"].items() if x["tag"] == v and x["state"] != "terminated")
         if op == "describe-instance-attribute":
-            return st["instances"][a["instance-id"]]["behaviour"]
+            return os.getenv("FAKE_BEHAVIOUR") or st["instances"][a["instance-id"]]["behaviour"]
         if op == "terminate-instances":
             x = st["instances"].get(a["instance-ids"])
             if not x:
@@ -279,7 +290,50 @@ def send(st, a):
     cid = f"c{len(st['commands']) + 1}"
     status, code, out = "Success", 0, ""
     if "/run/systemd/shutdown/scheduled" in text:
-        out = f"USEC={int((time.time() + 3 * 3600) * 1e6)}\nMODE=poweroff\nnow {int(time.time())}"
+        minutes = st["instances"][a["instance-ids"]]["minutes"]
+        out = os.getenv("FAKE_TIMER", f"USEC={int((time.time() + minutes * 60) * 1e6)}\nMODE=poweroff\nnow {int(time.time())}")
+    elif a["comment"].split()[-1].split("-")[0] in ("build", "put", "run", "fetch"):
+        # Parse what SSM would run. Never execute a command from the request.
+        subprocess.run(["/bin/sh", "-n"], input=text, text=True, check=True)
+        st.setdefault("scripts", []).append(text)
+        step = a["comment"].split()[-1]
+        run = a["comment"].split()[1]
+        bucket = st["buckets"]["wr-accept-" + run]
+        if step == "build-setup":
+            assert "wr-proxy.py 8899 static.rust-lang.org index.crates.io static.crates.io" in text
+            assert "iptables ip6tables" in text and "--default-toolchain 1.100.0" in text
+        elif step == "put":
+            assert bucket["objects"]["source.tar.gz"] + "  /root/source.tar.gz" in text
+            assert text.index("sha256sum -c -") < text.index("tar --no-same-owner")
+            assert "--uid=wrbuild" in text and "cargo fetch --locked" in text
+            if os.getenv("FAKE_PUT_FAIL"):
+                status, code = "Failed", 1
+        else:
+            line = next(line for line in text.splitlines() if "timeout -k" in line)
+            words = shlex.split(line)
+            assert {"--uid=wrbuild", "PrivateNetwork=yes", "CARGO_NET_OFFLINE=true"} <= set(words)
+            i = words.index("timeout")
+            assert int(words[i+3]) + 120 == int(json.loads(a["parameters"])["executionTimeout"][0])
+            args = json.loads(base64.b64decode(words[i+8]))
+            name = text.split("sha256sum /root/")[1].splitlines()[0]
+            key = f"out/{run}/{name}"
+            assert f'Key="{key}"' in text and f'ExpectedBucketOwner="{ACCOUNT}"' in text
+            if step.startswith("run-"):
+                data = json.dumps(args).encode()
+                code = int(os.getenv("FAKE_EXIT", "0"))
+                status = "Failed" if code else "Success"
+            else:
+                assert args[:4] == ["tar", "-czf", "-", "--"]
+                buf = io.BytesIO()
+                with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+                    member = tarfile.TarInfo(args[4] + ("/one" if args[4] == "results" else ""))
+                    member.size = 2
+                    archive.addfile(member, io.BytesIO(b"ok"))
+                data = buf.getvalue()
+            st["archives"][name] = base64.b64encode(data).decode()
+            digest = hashlib.sha256(data).hexdigest()
+            bucket["objects"][key] = digest
+            out = f"{digest}  /root/{name}"
     elif "setup.sh" in text:
         assert "sha256sum -c -" in text and text.index("sha256sum -c -") < text.index("tar --no-same-owner -xzf"), "the digest is checked before unpacking"
         out = "setup: done"

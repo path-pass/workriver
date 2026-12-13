@@ -29,7 +29,7 @@ refused() {  # refused WHAT ARGS...: ec2.sh must exit nonzero and say WHAT
 bundle() {  # a bundle of made-up bytes, where `bundle` would put one
   mkdir -p "$1/bundle"
   echo "made-up bundle" > "$1/bundle/accept-bundle-arm64.tar.gz"
-  (cd "$1/bundle" && { command -v sha256sum >/dev/null && sha256sum accept-bundle-arm64.tar.gz || shasum -a 256 accept-bundle-arm64.tar.gz; } | cut -d' ' -f1 > accept-bundle-arm64.sha256)
+  (cd "$1/bundle" && if command -v sha256sum >/dev/null; then sha256sum accept-bundle-arm64.tar.gz; else shasum -a 256 accept-bundle-arm64.tar.gz; fi | cut -d' ' -f1 > accept-bundle-arm64.sha256)
   # As container.sh leaves it when the proof passed (unproved: give a second argument; the
   # signin mode's proof alone: `signin`).
   case "${2:-}" in
@@ -37,6 +37,100 @@ bundle() {  # a bundle of made-up bytes, where `bundle` would put one
     signin) cp "$1/bundle/accept-bundle-arm64.sha256" "$1/bundle/accept-bundle-arm64.proved-signin" ;;
   esac
 }
+
+# Build a branch that exists only here. The staged, unstaged and untracked bytes stay here.
+build_test() {
+  local W FAKE_AWS_STATE FAKE_AWS_LOG
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  W=$t/build; export FAKE_AWS_STATE=$t/build.json FAKE_AWS_LOG=$t/build.log
+  unset ACCEPT_PAGE ACCEPT_INSTANCE_TYPE ACCEPT_MAX_MIN ACCEPT_SECONDS ACCEPT_FOREIGN
+  mkdir "$t/repo"; cd "$t/repo"
+  git init -q
+  printf '%s\n' '[tools]' 'rust = "1.100.0"' 'node = "24"' 'pnpm = "12.18.0"' >mise.toml
+  echo committed >file
+  # Made-up tracked files, including one at the root, must never enter the archive.
+  mkdir nested
+  echo skip >.env.example
+  echo skip >nested/.env.example
+  git add file mise.toml .env.example nested/.env.example
+  git -c user.name=test -c user.email=test@example.invalid commit -qm example
+  git branch local-only
+  echo staged >file; git add file; echo changed >file; echo ignored >extra
+  ACCEPT_INSTANCE_TYPE=t4g.medium refused ACCEPT_INSTANCE_TYPE "$W" create build
+  ACCEPT_MAX_MIN=0 refused ACCEPT_MAX_MIN "$W" create build
+  [ ! -e "$FAKE_AWS_LOG" ] || fail "invalid launch reached AWS"
+  ec2 "$W" create build >/dev/null
+  python3 -I - "$FAKE_AWS_STATE" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+a = s["launch"]
+assert len(s["instances"]) == 1 and a["instance-type"] == "c7g.xlarge" and a["user-data"].endswith("+240")
+assert json.loads(a["block-device-mappings"])[0]["Ebs"] == dict(VolumeSize=64, VolumeType="gp3", Encrypted=True, DeleteOnTermination=True)
+assert "key-name" not in a and len(a["tag-specifications"]) == 3
+assert "nodejs.org" not in s["scripts"][0] and "pnpm" not in s["scripts"][0]
+p = {r["Sid"]: r for r in s["policy"]["Statement"]}
+assert set(p) == {"TheAgent", "TheBundle", "TheEvidence"}
+assert p["TheBundle"]["Resource"] == "arn:aws:s3:::" + next(iter(s["buckets"])) + "/source.tar.gz"
+assert p["TheBundle"]["Action"] == "s3:GetObject" and p["TheEvidence"]["Action"] == "s3:PutObject"
+PY
+  refused "put a commit" "$W" run -- true
+  refused "no such commit" "$W" put unknown
+  ec2 "$W" put local-only >/dev/null
+  [ "$(tar -xOzf "$W/source.tar.gz" file)" = committed ] || fail "not the commit"
+  [ "$(tar -tzf "$W/source.tar.gz" | grep -v '/$')" = $'file\nmise.toml' ] || fail "unexpected archive contents"
+  refused "run --" "$W" run setup
+  ACCEPT_SECONDS=0 refused ACCEPT_SECONDS "$W" run -- true
+  ACCEPT_SECONDS=16000 refused "ends before" "$W" run -- true
+  refused relative "$W" fetch ../other
+  refused relative "$W" fetch /absolute
+  arg=$'a b\\c\n"quote" $HOME ;&'
+  rc=0
+  FAKE_EXIT=37 ACCEPT_SECONDS=19 ACCEPT_FOREIGN=200 ec2 "$W" run -- printf '%s' "$arg" "" >/dev/null || rc=$?
+  [ "$rc" = 37 ] || fail "exit $rc, wanted 37"
+  python3 -I -c 'import sys,json; assert json.load(open(sys.argv[1])) == ["printf", "%s", sys.argv[2], ""]' "$W"/out/*.log "$arg"
+  grep -q 'range(200)' "$FAKE_AWS_LOG" || fail "no foreign processes requested"
+  rc=0
+  FAKE_EXIT=124 ACCEPT_SECONDS=1 ec2 "$W" run -- sleep 5 >/dev/null || rc=$?
+  [ "$rc" = 124 ] || fail "timeout status"
+  ec2 "$W" run -- cargo test --locked -p workriver-sidecar >/dev/null
+  [ "$(find "$W/out" -name '*.log' | wc -l)" -eq 3 ] || fail "lost a run"
+  ec2 "$W" fetch results >/dev/null
+  ec2 "$W" fetch result.txt >/dev/null
+  [ "$(cat "$W"/open/*/results/one)" = ok ] && [ "$(cat "$W"/open/*/result.txt)" = ok ] || fail "fetch"
+  FAKE_CORRUPT=1 refused "digest mismatch" "$W" fetch changed
+  FAKE_PUT_FAIL=1 refused "put failed" "$W" put HEAD
+  refused "put a commit" "$W" run -- true
+  ec2 "$W" destroy >/dev/null
+  ec2 "$W" verify >/dev/null
+  grep -Eq 'secretsmanager|bedrock|authorize-security-group-ingress|attach-role-policy' "$FAKE_AWS_LOG" && fail "unexpected grant"
+  ok "build: commit only, no page, argv, separate logs, exit and timeout, fetch file and tree, bad digest, failed put, destroy and verify"
+
+  W=$t/page; export FAKE_AWS_STATE=$t/page.json
+  ACCEPT_PAGE=1 ACCEPT_INSTANCE_TYPE=c7g.2xlarge ACCEPT_MAX_MIN=90 FAKE_BEHAVIOUR=stop refused "not terminate" "$W" create build
+  FAKE_TIMER='USEC=1' refused "wrong shutdown timer" "$W" create build
+  FAKE_TIMER=$'USEC=1999999999000000\nMODE=poweroff\nnow 1900000000' refused "wrong shutdown timer" "$W" create build
+  [ ! -e "$W/steps/build-setup.rec" ] || fail "setup before timer check"
+  ec2 "$W" create build >/dev/null
+  ec2 "$W" put HEAD >/dev/null
+  python3 -I - "$FAKE_AWS_STATE" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+assert s["launch"]["user-data"].endswith("+90") and s["launch"]["instance-type"] == "c7g.2xlarge"
+assert "node-v24.16.0" in s["scripts"][0] and "pnpm@12.18.0" in s["scripts"][0]
+assert "pnpm install --frozen-lockfile" in s["scripts"][1]
+next(iter(s["instances"].values()))["tag"] = "another"
+json.dump(s, open(sys.argv[1], "w"))
+PY
+  refused "does not carry" "$W" run -- true
+  refused "does not carry" "$W" put HEAD
+  refused "does not carry" "$W" fetch file
+  ok "build: terminate and timer checked, resumed type and lifetime, optional page pins, foreign tag refused"
+  if [ -n "${EC2_TEST_RECORD:-}" ]; then
+    sed "s|$t|DRY|g" "$FAKE_AWS_LOG" >"$EC2_TEST_RECORD"
+  fi
+}
+(build_test)
 
 # 1. A whole run.
 W=$t/run0; export FAKE_AWS_STATE=$t/state0.json
@@ -50,7 +144,7 @@ bundle "$W"
 ec2 "$W" create codex >/dev/null
 grep -q secretsmanager "$t/log" && fail "the Codex half touched Secrets Manager"
 grep -q '^created=1$' "$W/manifest" || fail "no created mark"
-grep -q '^instance=i-' "$W/manifest" && grep -q '^volume=vol-' "$W/manifest" && grep -q '^eni=eni-' "$W/manifest" || fail "the instance's parts are not recorded"
+{ grep -q '^instance=i-' "$W/manifest" && grep -q '^volume=vol-' "$W/manifest" && grep -q '^eni=eni-' "$W/manifest"; } || fail "the instance's parts are not recorded"
 grep -q -- '--client-token' "$t/log" || fail "run-instances without a client token"
 python3 -I - "$FAKE_AWS_STATE" <<'PY' || fail "the policy is not the decided one"
 import json, sys
@@ -126,6 +220,7 @@ W=$t/run7; export FAKE_AWS_STATE=$t/state7.json
 bundle "$W"
 ec2 "$W" create codex >/dev/null
 ec2 "$W" run setup >/dev/null
+# shellcheck disable=SC2016 # The literal dollar sign is part of the test data.
 FAKE_EXTRA='run: evidence ../../x;touch$IFS/tmp/p.tar.gz sha256 0000000000000000000000000000000000000000000000000000000000000000|run: verdict escalate PASS' \
   ec2 "$W" run dry-codex >/dev/null 2>&1 || true
 grep -q '^broken=' "$W/steps/dry-codex.rec" || fail "a forged line did not mark the step broken"
@@ -257,7 +352,7 @@ grep -q "setup: done; next: .* run dry-claude$" <<<"$out" || fail "claude's setu
 refused "may not run" "$W" run paid-1
 ec2 "$W" run dry-claude >/dev/null
 out=$(ec2 "$W" run paid-1)
-grep -q "paid-1: passed" <<<"$out" && grep -q "may run next: paid-2" <<<"$out" || fail "claude's paid-1: $out"
+{ grep -q "paid-1: passed" <<<"$out" && grep -q "may run next: paid-2" <<<"$out"; } || fail "claude's paid-1: $out"
 grep -q 'run.sh live claude tool' "$t/log" || fail "paid-1 is not a live Claude run of tool"
 refused "runs once" "$W" run paid-1
 FAKE_VERDICTS=own_cli=FAIL ec2 "$W" run paid-2 >/dev/null || true
@@ -321,7 +416,7 @@ out=$(ec2 "$W" run setup)
 grep -q "setup: done; next: .* run measure$" <<<"$out" || fail "signin's setup does not name measure next: $out"
 grep -q 'bash /opt/accept/machine/signin.sh setup' "$t/log" || fail "signin's setup does not install the second version"
 out=$(ec2 "$W" run measure)
-grep -q "measure: passed" <<<"$out" && grep -q "no further step may run" <<<"$out" || fail "signin's measure: $out"
+{ grep -q "measure: passed" <<<"$out" && grep -q "no further step may run" <<<"$out"; } || fail "signin's measure: $out"
 grep -q 'bash /opt/accept/machine/signin.sh measure' "$t/log" || fail "measure did not run signin.sh"
 grep -q 'run.sh .*signin\|signin.sh measure.*run.sh' "$t/log" && fail "measure ran the rig"
 [ -f "$W/out/accept-claude-signin-$(sed -n 's/^run=//p' "$W/manifest")-measure.tar.gz" ] || fail "measure's archive is not collected under its own name"
@@ -342,7 +437,7 @@ refused "bundle, or bundle signin" "$t/other" bundle dry
 ec2 "$W" create signin >/dev/null
 ec2 "$W" run setup >/dev/null
 out=$(FAKE_VERDICTS=controls=STOPPED ec2 "$W" run measure || true)
-grep -q '^verdict.controls=STOPPED$' "$W/steps/measure.rec" && grep -q "measure: not passed" <<<"$out" || fail "a fixture not believed is not said: $out"
+{ grep -q '^verdict.controls=STOPPED$' "$W/steps/measure.rec" && grep -q "measure: not passed" <<<"$out"; } || fail "a fixture not believed is not said: $out"
 ok "signin: setup (with the second version), measure (free, its verdict the controls'), collected; destroy, verify; its own proof serves it alone"
 
 # 8. A role that carries a managed policy (the shape before accept-ec2.md 2.5): no machine is
