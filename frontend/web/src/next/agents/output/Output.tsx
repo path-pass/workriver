@@ -10,10 +10,11 @@ import type { Reader } from '../../api/live'
 import type { Agent, TaskRow } from '../../api/wire'
 import { useLiveContext } from '../../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../../app/frames'
+import { Opened } from '../../chat/opened'
 import { usePlace, type Place } from '../../lib/place'
 import { itsTask, type NameOf } from '../line'
 import { useAgentsText } from '../text'
-import { blocks, type Block } from './blocks'
+import { blockId, blocks, type Block } from './blocks'
 import type { Held } from './held'
 import { OutputReads } from './reads'
 import { Processes } from './Processes'
@@ -83,6 +84,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
 
 function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: number) => void }) {
   const { t } = useAgentsText()
+  const [opened] = useState(() => new Opened())
   const drawn = useMemo(() => blocks(held.items), [held.items])
   const first = useFirst(drawn)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
@@ -106,11 +108,11 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
         alignToBottom
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
-        computeItemKey={(_, b) => b.from}
+        computeItemKey={(_, b) => blockId(b)}
         rangeChanged={r => {
           if (r.startIndex - first < NEAR) older(held.items[0]!.seq)
         }}
-        itemContent={(_, b) => <BlockRow b={b} agent={agent.id} onMessage={onMessage} />}
+        itemContent={(_, b) => <BlockRow b={b} opened={opened} agent={agent.id} onMessage={onMessage} />}
       />
     </div>
   )

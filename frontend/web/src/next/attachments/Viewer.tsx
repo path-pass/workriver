@@ -2,7 +2,7 @@
 // one at a time, with previous / next (← →) and "download". A picture is drawn in `<img>`
 // (Files.tsx `Picture`); a text kind as text the page renders (Markdown through the shared
 // renderer, which draws no HTML); nothing else is opened (bytes.ts).
-import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
@@ -11,12 +11,11 @@ import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogTitle } from '@/ui/primitives/dialog'
 import { Tip } from '@/ui/Tip'
 import { RefusalLine } from '../app/frames'
+import { MarkdownView } from '../app/MarkdownView'
 import type { Attachment } from '../api/wire'
 import { CAP, download, kindOf, text, type Kind } from './bytes'
 import { Picture, size, useRead } from './Files'
 import { useFilesText } from './text'
-
-const MarkdownView = lazy(() => import('@/content/Markdown'))
 
 export function Viewer({ list, at, onAt, onClose }: { list: Attachment[]; at: number; onAt: (k: number) => void; onClose: () => void }) {
   const { t } = useFilesText()
@@ -100,9 +99,7 @@ function TextBody({ a, kind }: { a: Attachment; kind: Exclude<Kind, 'image'> }) 
     <div className="p-1" data-text-kind={kind}>
       {cut && <p className="mb-3 text-xs text-ink-2">{t('cut', { shown: size(cap, lang), size: size(r.got.size, lang) })}</p>}
       {kind === 'markdown' ? (
-        <Suspense fallback={loading}>
-          <MarkdownView text={body} webLinks />
-        </Suspense>
+        <MarkdownView text={body} webLinks loading={loading} />
       ) : (
         <pre className="viewer-text" lang={contentLang(body)}>
           {visible(body)}

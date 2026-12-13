@@ -34,7 +34,10 @@ export const OpenedContext = createContext<Opened | null>(null)
  * nothing.
  */
 export function useOpened<T>(id: string, key: string, first: T): [T, (value: T) => void] {
-  const opened = useContext(OpenedContext)!
+  return useOpenedIn(useContext(OpenedContext)!, id, key, first)
+}
+
+export function useOpenedIn<T>(opened: Opened, id: string, key: string, first: T): [T, (value: T) => void] {
   const value = useSyncExternalStore(opened.subscribe, () => opened.get(id, key)) as T | undefined
   const set = useCallback((v: T) => opened.set(id, key, Object.is(v, first) ? undefined : v), [opened, id, key, first])
   return [value ?? first, set]

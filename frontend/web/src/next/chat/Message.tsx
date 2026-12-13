@@ -5,15 +5,15 @@
 // with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. A system message with a
 // record is its card (section 8, cards/); one with none is one quiet line.
-import { Component, createContext, lazy, memo, Suspense, useCallback, useContext, useState, type ReactNode } from 'react'
+import { Component, createContext, useCallback, useContext, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
-import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
 import { Files } from '../attachments/Files'
 import type { Agent, Message, Names } from '../api/wire'
 import { FailedRead } from '../app/frames'
+import { MarkdownView } from '../app/MarkdownView'
 import { PICKED } from '../app/roles'
 import { RefusalLine } from '../app/frames'
 import { useMinute } from '../lib/clock'
@@ -24,10 +24,6 @@ import { CHAT_MARKDOWN, NotHere, RefsContext, type Lookup } from './refs'
 import { useOpened } from './opened'
 import { StateLine } from './StateLine'
 import { useChatText } from './text'
-
-// Parsed again only when its text changes: the chips in it read the names themselves, so a page
-// that brings names draws the chips again, not every row's Markdown.
-const MarkdownView = lazy(() => import('@/content/Markdown').then(m => ({ default: memo(m.default) })))
 
 const DAY = 24 * 60 * 60_000
 
@@ -203,15 +199,7 @@ export function MessageText({ m }: { m: Message }) {
   return (
     <div className={cn('min-w-0 break-words', m.author.kind === 'system' ? 'text-xs' : 'text-sm')} data-text="">
       <RefsContext.Provider value={names === lookup.names ? lookup : { ...lookup, names }}>
-        <Suspense
-          fallback={
-            <p className="whitespace-pre-wrap" lang={contentLang(text)}>
-              {visible(text)}
-            </p>
-          }
-        >
-          <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
-        </Suspense>
+        <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
       </RefsContext.Provider>
       {m.long && shown === null && (
         <button type="button" className="text-xs text-you-ink underline underline-offset-2" disabled={asking} onClick={() => void read()} data-show-all="">
