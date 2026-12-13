@@ -212,11 +212,123 @@ async function longChannel(d: Daemon) {
 /** A jump to `m`: drawn in view and marked as the one jumped to. */
 async function jumpTo(page: Page, at: string, m: { id: string }) {
   await page.goto(`${new URL(page.url()).origin}${at}#m-${m.id}`)
+  await checkJump(page, m)
+}
+
+async function checkJump(page: Page, m: { id: string }) {
   const row = page.locator(`[data-message="${m.id}"]`)
   await expect(row).toBeInViewport()
   await expect(row).toHaveAttribute('data-at', '')
   await expect(page.locator('[data-at]')).toHaveCount(1)
 }
+
+type MeasurementWindow = typeof window & {
+  connect(): void
+  released: boolean
+  releasedBeforeNodes?: boolean
+  renewed: Promise<void>
+  errors: string[]
+}
+
+// WebKit delivers the renderer's resize before the nodes'. With a shared React root,
+// measuring the nodes flushes the pending update and WebKit reports a resize error.
+// Chromium passes even with a shared root: this ordering catches no regression there.
+async function duringMeasurement(page: Page, d: Daemon, trigger: 'chat' | 'lines') {
+  const { messages, at } = await longChannel(d)
+  const target = messages.at(-1)!
+  await signedIn(page, d)
+  // Hold the graph until the pending read is ready. Release it inside the renderer's
+  // first delivery: a round trip to the test process would miss that delivery.
+  await page.addInitScript(trigger => {
+    const w = window as MeasurementWindow
+    w.errors = []
+    window.addEventListener('error', e => w.errors.push(e.message))
+    let ready!: () => void
+    let release!: () => void
+    let renew!: () => void
+    w.released = false
+    w.renewed = new Promise<void>(ok => (renew = ok))
+    const pending = new Promise<void>(ok => (ready = ok))
+    const measured = new Promise<void>(ok => {
+      release = () => {
+        w.released = true
+        ok()
+      }
+    })
+    let refreshing = false
+    let intents = 0
+    let machines = 0
+    if (trigger === 'lines') {
+      // The change stream's first event makes every view read again. Let it through
+      // only once the initial line key and channel have mounted.
+      const mounted = new Promise<void>(ok => (w.connect = ok))
+      const fetch = window.fetch
+      window.fetch = async (input, init) => {
+        if (input === '/api/changes') {
+          await mounted
+          refreshing = true
+        }
+        return fetch(input, init)
+      }
+    }
+    const json = Response.prototype.json
+    Response.prototype.json = async function () {
+      const body = await json.call(this)
+      const url = new URL(this.url)
+      if (trigger === 'chat' && url.pathname === '/api/chat' && url.searchParams.has('around')) {
+        ready()
+        await measured
+      }
+      if (refreshing && (/^\/api\/intents\/[^/]+$/.test(url.pathname) || url.pathname === '/api/machines')) {
+        // The middle reads both in parallel. The title also reads the intent and
+        // the sidebar reads machines, so either first answer can be another view's.
+        if (url.pathname === '/api/machines') machines++
+        else intents++
+        if (intents === 2 && machines === 2) ready()
+        await measured
+      }
+      if (url.pathname.endsWith('/tasks')) await pending
+      return body
+    }
+    let row: Element | undefined
+    const Observer = window.ResizeObserver
+    window.ResizeObserver = class extends Observer {
+      observe(el: Element, options?: ResizeObserverOptions) {
+        super.observe(el, options)
+        if (w.released && el === row) renew()
+        if (!w.released && el.matches('[data-line-key] > div')) row = el
+      }
+      constructor(tell: ResizeObserverCallback) {
+        super((entries, observer) => {
+          if (entries.some(e => e.target.matches('.react-flow__node'))) w.releasedBeforeNodes ??= w.released
+          if (!w.released && entries.some(e => e.target.matches('.react-flow__renderer'))) release()
+          tell(entries, observer)
+        })
+      }
+    }
+  }, trigger)
+  await page.goto(`${new URL(page.url()).origin}${at}#m-${target.id}`)
+  if (trigger === 'lines') {
+    await checkJump(page, target)
+    await expect(page.locator('[data-line-key]')).toBeVisible()
+    await expect(page.locator('[data-level="two"] h2')).toBeVisible()
+    await page.evaluate(() => (window as MeasurementWindow).connect())
+  }
+  await expect(page.locator('.react-flow__node').first()).toBeInViewport()
+  expect(await page.evaluate(() => (window as MeasurementWindow).released)).toBe(true)
+  if (trigger === 'lines') await page.evaluate(() => (window as MeasurementWindow).renewed)
+  await checkJump(page, target)
+  if (test.info().project.name === 'webkit') expect(await page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
+  expect(await page.evaluate(() => (window as MeasurementWindow).errors)).toEqual([])
+}
+
+test('opening_a_channel_during_flow_measurement_reports_no_error', async ({ page, d }) => {
+  await duringMeasurement(page, d, 'chat')
+})
+
+test('refreshing_the_line_key_during_flow_measurement_reports_no_error', async ({ page, d }) => {
+  await duringMeasurement(page, d, 'lines')
+})
 
 test('a_jump_lands_on_the_newest_message', async ({ page, d }) => {
   // The newest is a card taller than the rows around it: drawn at its real size, in view.
@@ -666,6 +778,66 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
   await settled(page)
   await expect(page.locator(`[data-message="${start.body.card}"]`)).not.toBeInViewport()
   await expect(page.locator(`[data-message="${kept.id}"]`)).toBeInViewport()
+})
+
+test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  await signedIn(page, d)
+  // Catch-up must not be what first draws the list. Hold it until the first page is visible.
+  let ready!: (id: string) => void
+  let release!: () => void
+  let follow!: () => void
+  const read = new Promise<string>(ok => (ready = ok))
+  const first = new Promise<void>(ok => (release = ok))
+  const shown = new Promise<void>(ok => (follow = ok))
+  await page.route(u => u.pathname === '/api/chat', async route => {
+    if (new URL(route.request().url()).searchParams.has('after')) {
+      await shown
+      return route.continue()
+    }
+    const response = await route.fetch()
+    const body: ChatPage = await response.json()
+    ready(body.messages.at(-1)!.id)
+    await first
+    await route.fulfill({ response })
+  })
+  await page.goto(`${d.origin}/p/${harbor.id}`)
+  const last = await read
+  const placeholder = page.locator('[data-conversation-title] ~ [data-placeholder]')
+  await expect(placeholder).toBeVisible()
+  // A real controlled input update every frame, starting before the read is released.
+  await page.locator('[data-box]').evaluate(box => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    let n = 0
+    function type() {
+      if (document.querySelector('[data-conversation-list]')) return
+      set.call(box, `typing ${++n}`)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      requestAnimationFrame(type)
+    }
+    type()
+  })
+  await say(d, place, 'During the first read')
+  release()
+  try {
+    do {
+      // Pace the stream by the page's unread reads, which continue even with catch-up held.
+      const reading = page.waitForResponse(r => {
+        const u = new URL(r.url())
+        return u.pathname === '/api/unread' && u.searchParams.get('place') === place
+      })
+      await say(d, place, 'While typing')
+      await reading
+    } while (!(await list(page).isVisible()))
+    await expect(list(page)).toHaveAttribute('data-last', last)
+    await expect(placeholder).toHaveCount(0)
+    await expect(page.locator('[data-box]')).toHaveValue(/^typing /)
+  } finally {
+    follow()
+  }
+  // Catch-up can advance by several pages and drop the earliest new messages.
+  await expect(list(page)).not.toHaveAttribute('data-last', last)
 })
 
 test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }) => {

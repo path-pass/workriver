@@ -491,6 +491,10 @@ everywhere (section 3.4).
   for an agent among the intent's live agents (the agents read, R12); a task whose agent is
   closed shows none. "只看 feat/pdf-fonts 的节点" on the counts line comes with the counts
   (P2b); until then the picked entry is marked in the key, and the folded key says it.
+- **The implementer's choice, adopted by the manager on 2026-12-14 after the review.**
+  React Flow has its own React root so measuring its nodes cannot flush the channel's
+  first display or register a sibling's size observers during the same resize delivery.
+  React 19 commits every pending sync, continuous and default update of a root with a store's sync flush. React Flow 12 flushes its store in its node `ResizeObserver`.
 
 ### 5.2 Code (decision 128)
 

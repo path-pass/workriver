@@ -187,12 +187,12 @@ test("a request that comes while the page is open sounds and notifies once; it w
     Object.assign(window, { AudioContext: Audio, Notification: Note })
   })
   const harbor = await project(d, 'harbor')
-  // An intent whose lead runs and is idle, as the service judges it (it can take a message).
+  // An idle lead may still have the seed's hold message ahead of ours.
   let lead: { id: string; intent: string } | undefined
   await expect
     .poll(async () => {
-      const agents = await d.api.get<{ items: { id: string; role: string; intent: string | null; situation: { row: string }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null)
+      const agents = await d.api.get<{ items: Candidate[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = freeLead(agents.items)
       lead = a && { id: a.id, intent: a.intent! }
       return lead !== undefined
     }, { timeout: 30_000 })
@@ -207,12 +207,13 @@ test("a request that comes while the page is open sounds and notifies once; it w
   expect(await told()).toEqual([])
   const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_file' })
   expect(sent.status).toBe(200)
+  // A turn has no deadline. Only the test's timeout bounds these approval polls.
   let id = ''
   await expect
     .poll(async () => {
       id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
       return id
-    }, { timeout: 60_000 })
+    }, { timeout: 0 })
     .not.toBe('')
   const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
   // The list is open: the row waits behind "N new" and comes in by the reader's click.
@@ -240,6 +241,7 @@ test("a request that comes while the page is open sounds and notifies once; it w
 })
 
 interface Candidate {
+  id: string
   role: string
   intent: string | null
   situation: { row: string }
@@ -252,7 +254,7 @@ function freeLead(agents: Candidate[]) {
 }
 
 test('the approval goes to an idle teamlead with no message ahead of it', () => {
-  const free = { role: 'teamlead', intent: 'free', situation: { row: 'idle' }, unusable_reason: null, waits: { held: null, waiting: 0 } }
+  const free = { id: 'lead', role: 'teamlead', intent: 'free', situation: { row: 'idle' }, unusable_reason: null, waits: { held: null, waiting: 0 } }
   // The working notice can arrive after the harness has taken the hold message.
   const held = { ...free, intent: 'held', waits: { held: { message: 'hold' }, waiting: 0 } }
   const queued = { ...free, intent: 'queued', waits: { held: null, waiting: 1 } }
@@ -289,7 +291,7 @@ test("a command with no space in a long run, and where it runs, break inside the
     .poll(async () => {
       id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
       return id
-    }, { timeout: 60_000 })
+    }, { timeout: 0 })
     .not.toBe('')
   await open(page, d)
   const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
@@ -318,8 +320,8 @@ test('a request and an output row of a kind the page has no drawing of are drawn
   let lead: { id: string; intent: string } | undefined
   await expect
     .poll(async () => {
-      const agents = await d.api.get<{ items: { id: string; role: string; intent: string | null; situation: { row: string }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null)
+      const agents = await d.api.get<{ items: Candidate[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = freeLead(agents.items)
       lead = a && { id: a.id, intent: a.intent! }
       return lead !== undefined
     }, { timeout: 30_000 })
@@ -332,7 +334,7 @@ test('a request and an output row of a kind the page has no drawing of are drawn
     .poll(async () => {
       id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
       return id
-    }, { timeout: 60_000 })
+    }, { timeout: 0 })
     .not.toBe('')
   await signIn(page, d)
   // The page's errors from before the page this case opens starts.

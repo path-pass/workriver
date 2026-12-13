@@ -72,6 +72,21 @@ function reads(s: ReturnType<typeof service>, at?: string) {
 const ids = (h?: Held) => h?.items.map(x => x.id)
 
 describe("a read's answer (page.md 21.2 rule 4)", () => {
+  it('a first page arriving after a newer jump is never shown', async () => {
+    const s = service()
+    const old = reads(s, 'a')
+    const first = old.r.read(ALWAYS)
+    old.r.close()
+    const current = reads(s, 'b')
+    const next = current.r.read(ALWAYS)
+    s.settle(page(['b']), 1)
+    await next
+    s.settle(page(['a']))
+    await first
+    expect(old.seen).toEqual([])
+    expect(current.seen.map(row => ids(row.held))).toEqual([['b']])
+  })
+
   it('catching up goes on from the position each page gave for it (newer), not from its upto', async () => {
     const s = service()
     const c = reads(s)
