@@ -846,6 +846,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn closed_pipes_are_not_drained_until_the_last_line_is_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = host(tmp.path());
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), r"printf 'a\nb\n'".into()], remove: Vec::new() };
+        let mut child = harness::start(tmp.path(), &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap();
+        let _ends = Ends(child.hold.clone());
+        assert!(matches!(h.rx.blocking_recv(), Some(Ev::LeaderExited(_))));
+        // Taking the first line frees the only slot for the last line, so both readers can finish.
+        let first = child.output.blocking_recv();
+        while !child.output.is_closed() {
+            std::thread::yield_now();
+        }
+        let drained_before = child.drained();
+        let last = child.output.blocking_recv();
+        let drained_after = child.drained();
+        child.reap();
+        assert!(matches!(first, Some(Input::Line(line)) if line.as_slice() == b"a"));
+        assert!(!drained_before);
+        assert!(matches!(last, Some(Input::Line(line)) if line.as_slice() == b"b"));
+        assert!(drained_after);
+    }
+
     /// A tool writes one GiB across both pipes. A slow consumer checks each line
     /// while the readers push back on the tool instead of buffering its output.
     #[test]

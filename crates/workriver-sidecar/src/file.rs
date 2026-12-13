@@ -951,6 +951,21 @@ mod tests {
         assert_eq!(steps(10), steps(2000));
     }
 
+    #[test]
+    fn an_unreadable_last_generation_does_not_skip_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (writer, _) = Writer::open(&dir.path().join("output.sqlite"), 2).unwrap();
+        let insert = "INSERT INTO event (generation, turn, kind, at, body) VALUES
+            (1, 1, 'message', 't', '{}'),
+            (2, 1, 'message', 't', '{}'),
+            (2, 2, 'message', 't', '{}'),
+            ('x', 3, 'message', 't', '{}')";
+        writer.conn.execute_batch(insert).unwrap();
+        let loaded = load(&writer.conn, 2, None).unwrap();
+        assert_eq!((loaded.head, loaded.first), (4, Some(2)));
+        assert_eq!(loaded.rows.iter().map(|row| row.seq).collect::<Vec<_>>(), [2, 3]);
+    }
+
     /// A guided `prompt` row gives the session its guide only when its message's entry ended
     /// `effect` in the generation of the row: one begun and put back, one that ended
     /// otherwise, and one that took effect in another start, do not; the newest that did is
