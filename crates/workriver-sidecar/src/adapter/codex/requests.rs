@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use super::wire;
 use super::Codex;
 use crate::adapter::{Asked, Fact, HarnessRequest, Offer, Out, cannot_show};
+use crate::protocol::FormAnswer;
 
 /// The kinds of request this adapter opens (5.5). The adapter keeps each request's kind by its
 /// number and answers by it; its name is only what the record says.
@@ -187,13 +188,22 @@ impl Codex {
     /// one call, with none to come; for a `denied` card, a call of ours ([`super::denied`]).
     pub(super) fn reply_to(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
         let Some(id) = &request.id else { return self.approve(request, payload, out) };
+        // A question's answer is read before the reply is taken: one that does not read writes
+        // nothing (`cannot_read`), and the question stays open.
+        let form = match self.requests.peek(request.instance) {
+            Some(Kind::Question) => match serde_json::from_value::<FormAnswer>(payload.clone()) {
+                Ok(f) => Some(f),
+                Err(_) => return false,
+            },
+            _ => None,
+        };
         let Some(kind) = self.requests.reply(request.instance) else { return false };
         let result = match kind {
             Kind::Command | Kind::File => json!({"decision": payload}),
             Kind::Permissions => payload.clone(),
             // `{<id>: [text, ...]}` as `{answers: {<id>: {answers: [...]}}}` (5.5).
             Kind::Question => {
-                let answers: Map<String, Value> = payload.as_object().expect("a question's answer is an object, checked when it was written").iter().map(|(k, v)| (k.clone(), json!({"answers": v}))).collect();
+                let answers: Map<String, Value> = form.expect("read above, against the request taken").into_iter().map(|(k, v)| (k, json!({"answers": v}))).collect();
                 json!({"answers": answers})
             }
         };

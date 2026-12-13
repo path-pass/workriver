@@ -125,8 +125,7 @@ fn x16_a_close_accounted_leaves_no_request_pending_and_a_late_request_of_that_st
         why: None,
         why_kind: None,
         source: None,
-        options: Some(vec![workriver_sidecar::protocol::Choice { id: "accept".into(), label: None }]),
-        form: None,
+        offer: workriver_sidecar::protocol::Offer::Options(vec![workriver_sidecar::protocol::Choice { id: "accept".into(), label: None }]),
     };
     let frame = workriver_sidecar::protocol::ToDaemon::PendingAdded(workriver_sidecar::protocol::Added { seq: seq + 10, pending });
     let conn = t.consumer.borrow().bound(&x).expect("the sidecar is bound still after its close").0;

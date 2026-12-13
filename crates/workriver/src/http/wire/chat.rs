@@ -1,0 +1,308 @@
+//! Messages as the API answers them (R14 with its parts), what a delivery says (page.md
+//! section 9), and what ids and typed names name (page.md 3.4).
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use ts_rs::TS;
+use workriver_chat as wc;
+
+use super::inputs::Approval;
+use super::projects::Todo;
+use super::work::{Finding, Task};
+use super::ms;
+use crate::agents::AgentState;
+use crate::delivery::Kind as DeliveryKind;
+use crate::ids::AttachmentId;
+use crate::views::said::{self, TakeBack, Word};
+use crate::views::names::{Named, Resolved};
+use crate::views::{MessageParts, Messages};
+use crate::work::RecordKind;
+
+/// A channel: a project's or an intent's.
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Channel {
+    Project { id: String },
+    Intent { id: String },
+}
+
+/// Where a message is: its channel, and the thread's root when it is in one.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Place {
+    pub channel: Channel,
+    pub root: Option<String>,
+}
+
+impl From<&wc::Place> for Place {
+    fn from(p: &wc::Place) -> Place {
+        let channel = match &p.channel {
+            wc::Channel::Project(id) => Channel::Project { id: id.to_string() },
+            wc::Channel::Intent(id) => Channel::Intent { id: id.to_string() },
+        };
+        Place { channel, root: p.root.as_ref().map(ToString::to_string) }
+    }
+}
+
+/// Who wrote a message.
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Author {
+    User,
+    Agent { agent: String },
+    System,
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum MessageKind {
+    Text,
+    System,
+}
+
+/// A message's record (a card): its kind and id, and the record itself by its own row, each
+/// present only when that row allows the caller.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Record {
+    pub kind: RecordKind,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task: Option<Task>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub finding: Option<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub todo: Option<Todo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failed: Option<Failed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval: Option<Approval>,
+}
+
+/// What did not get through, on its `delivery_failed` card: its words, and the card of the
+/// thing that failed when it has one.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Failed {
+    pub said: Said,
+    pub card: Option<String>,
+}
+
+/// A file of a message, its row (R16 by its message's): what the page shows and asks
+/// `attachments/{id}` for.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Attachment {
+    pub id: AttachmentId,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+}
+
+impl From<&crate::files::Attachment> for Attachment {
+    fn from(a: &crate::files::Attachment) -> Attachment {
+        Attachment { id: a.id.clone(), name: a.name.clone(), mime: a.mime.clone(), size: a.size }
+    }
+}
+
+/// A message as `chat`, `messages/{id}` and `messages?ids=` answer it (rule 1): what it holds
+/// (R14), its files, the record it shows (`record`), and its delivery's words when the caller
+/// may read them.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Message {
+    pub id: String,
+    pub project: String,
+    pub place: Place,
+    pub author: Author,
+    pub kind: MessageKind,
+    pub text: String,
+    pub long: bool,
+    pub record: Option<Record>,
+    /// `human`, `manager`, `teamlead` or `agent:<id>`.
+    pub recipient: Option<String>,
+    pub created_at: String,
+    pub pos: i64,
+    pub replies: Option<u32>,
+    pub draft: Option<String>,
+    pub attachments: Vec<Attachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivery: Option<Said>,
+}
+
+impl From<&MessageParts> for Message {
+    fn from(p: &MessageParts) -> Message {
+        let m = &p.message;
+        let author = match &m.author {
+            wc::Author::Human => Author::User,
+            wc::Author::Agent(a) => Author::Agent { agent: a.to_string() },
+            wc::Author::System => Author::System,
+        };
+        let kind = match m.kind {
+            wc::Kind::Text => MessageKind::Text,
+            wc::Kind::System => MessageKind::System,
+        };
+        let record = m.record.as_ref().zip(p.kind).map(|(r, kind)| Record {
+            kind,
+            id: r.id.clone(),
+            task: p.task.as_ref().map(Task::from),
+            finding: p.finding.as_ref().map(Finding::from),
+            todo: p.todo.as_ref().map(Todo::from),
+            failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
+            approval: p.approval.as_ref().map(Approval::from),
+        });
+        Message {
+            id: m.id.to_string(),
+            project: m.project.to_string(),
+            place: (&m.place).into(),
+            author,
+            kind,
+            text: m.text.clone(),
+            long: m.long,
+            record,
+            recipient: m.recipient.as_ref().map(|r| r.code()),
+            created_at: m.created_at.clone(),
+            pos: m.pos,
+            replies: m.replies,
+            draft: m.draft.clone(),
+            attachments: p.attachments.iter().map(Attachment::from).collect(),
+            delivery: p.delivery.as_ref().map(Said::from),
+        }
+    }
+}
+
+/// What stands beside a delivery's words.
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Beside {
+    /// The agent's state as its line has it; `started` false for a role never started.
+    Agent { state: AgentState, started: bool },
+    /// Its harness cannot be used now: why (as the harness said it) and since when.
+    Unusable { reason: String, since_ms: u64 },
+    /// A waiting message's place among its agent's waiting messages, from 1.
+    Place { place: u32 },
+}
+
+/// What a delivery says (page.md section 9), as codes: the dictionaries hold the words.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Said {
+    pub kind: DeliveryKind,
+    pub agent: String,
+    pub word: Word,
+    pub reason: Option<String>,
+    pub beside: Option<Beside>,
+    /// The row's time, as text: since when it waits or is in progress.
+    pub since: Option<String>,
+    pub take_back: Option<TakeBack>,
+}
+
+impl From<&said::Said> for Said {
+    fn from(s: &said::Said) -> Said {
+        let beside = s.beside.as_ref().map(|b| match b {
+            said::Beside::Agent { state, started } => Beside::Agent { state: *state, started: *started },
+            said::Beside::Unusable { reason, since } => Beside::Unusable { reason: reason.clone(), since_ms: ms(since) },
+            said::Beside::Place(n) => Beside::Place { place: *n },
+        });
+        Said { kind: s.kind, agent: s.agent.to_string(), word: s.word, reason: s.reason.clone(), beside, since: s.since.clone(), take_back: s.take_back }
+    }
+}
+
+/// What an id names (page.md 3.4): its kind, its page name, its title and whether it is an
+/// earlier attempt; or that it is not here.
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Name {
+    Intent { name: String, title: String, earlier: bool },
+    Task { name: String, title: String, intent: String, earlier: bool },
+    Agent { name: String },
+    NotHere,
+}
+
+impl From<&Named> for Name {
+    fn from(n: &Named) -> Name {
+        match n {
+            Named::Intent { name, title, earlier } => Name::Intent { name: name.clone(), title: title.clone(), earlier: *earlier },
+            Named::Task { name, title, intent, earlier } => Name::Task { name: name.clone(), title: title.clone(), intent: intent.to_string(), earlier: *earlier },
+            Named::Agent { name } => Name::Agent { name: name.clone() },
+            Named::NotHere => Name::NotHere,
+        }
+    }
+}
+
+/// The names map of a list of messages, by id; none for a reader who gets none (rule 1:
+/// absent, not empty).
+pub type Names = BTreeMap<String, Name>;
+
+pub fn names(m: &Messages) -> Option<Names> {
+    m.names.as_ref().map(|names| names.iter().map(|(id, n)| (id.clone(), Name::from(n))).collect())
+}
+
+/// A list of messages with the names its texts use.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct MessageItems {
+    pub items: Vec<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub names: Option<Names>,
+}
+
+impl From<&Messages> for MessageItems {
+    fn from(m: &Messages) -> MessageItems {
+        MessageItems { items: m.items.iter().map(Message::from).collect(), names: names(m) }
+    }
+}
+
+/// A page of messages with the names its texts use; `next` absent at the end.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct MessagePage {
+    pub items: Vec<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub names: Option<Names>,
+}
+
+impl MessagePage {
+    pub fn of(m: &Messages, next: Option<String>) -> MessagePage {
+        MessagePage { items: m.items.iter().map(Message::from).collect(), next, names: names(m) }
+    }
+}
+
+/// A typed name as it resolved (page.md 3.4 (b)): what it names, or that it names nothing
+/// here.
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Resolution {
+    Intent { name: String, id: String, title: String },
+    Task { name: String, id: String, title: String },
+    NotHere { name: String },
+}
+
+impl Resolution {
+    pub fn of(name: &str, r: Option<&Resolved>) -> Resolution {
+        let name = name.to_string();
+        match r {
+            Some(Resolved::Intent { id, title }) => Resolution::Intent { name, id: id.to_string(), title: title.clone() },
+            Some(Resolved::Task { id, title }) => Resolution::Task { name, id: id.to_string(), title: title.clone() },
+            None => Resolution::NotHere { name },
+        }
+    }
+}

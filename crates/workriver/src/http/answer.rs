@@ -11,7 +11,11 @@ use axum::http::request::Parts as Head;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use serde_json::Value;
+use ts_rs::TS;
 use crate::store::Sqlite;
 use workriver_unit::{Fault, FaultKind};
 
@@ -26,14 +30,14 @@ pub struct Refusal {
     status: StatusCode,
     kind: &'static str,
     code: String,
-    params: Map<String, Value>,
+    params: BTreeMap<String, String>,
     message: String,
 }
 
 impl Refusal {
     /// A refusal of the entry's own (not of a module).
     pub fn new(status: StatusCode, kind: &'static str, code: &str, message: impl Into<String>) -> Refusal {
-        Refusal { status, kind, code: code.to_string(), params: Map::new(), message: message.into() }
+        Refusal { status, kind, code: code.to_string(), params: BTreeMap::new(), message: message.into() }
     }
 
     pub fn not_authenticated(code: &str, message: impl Into<String>) -> Refusal {
@@ -53,7 +57,7 @@ impl Refusal {
     }
 
     fn of(status: StatusCode, kind: &'static str, code: &str, why: &Why) -> Refusal {
-        let params = why.params().iter().map(|(k, v)| ((*k).to_string(), Value::String(v.clone()))).collect();
+        let params = why.params().iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect();
         Refusal { status, kind, code: code.to_string(), params, message: why.text().to_string() }
     }
 }
@@ -94,10 +98,28 @@ impl From<workriver_chat::Error> for Refusal {
     }
 }
 
+/// A refusal as the wire has it: what it was, a stable code, its parameters, and the
+/// service's own sentence.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Refused {
+    pub kind: String,
+    pub code: String,
+    pub params: BTreeMap<String, String>,
+    pub message: String,
+}
+
+/// Every refusal's body: `{ refused }`.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct RefusalBody {
+    pub refused: Refused,
+}
+
 impl Refusal {
     /// The refusal as the wire has it.
-    pub fn body(&self) -> Value {
-        json!({"refused": {"kind": self.kind, "code": self.code, "params": self.params, "message": self.message}})
+    pub fn body(&self) -> RefusalBody {
+        RefusalBody { refused: Refused { kind: self.kind.to_string(), code: self.code.clone(), params: self.params.clone(), message: self.message.clone() } }
     }
 }
 
@@ -107,17 +129,51 @@ impl IntoResponse for Refusal {
     }
 }
 
-/// What a handler answers: a JSON value, or a refusal.
-pub type Answer = Result<axum::Json<Value>, Refusal>;
+/// What a handler answers: its answer's type, or a refusal.
+pub type Answer<T> = Result<axum::Json<T>, Refusal>;
+
+/// What a write says it wrote, by name (the records it wrote by id, and what it says besides),
+/// when its row cannot be read back: the page reads it as text by name (`Record<string,
+/// unknown>`, `client.ts`).
+#[derive(Serialize, Default)]
+pub struct Written(BTreeMap<String, Value>);
+
+impl Written {
+    pub fn of(name: &str, value: impl Serialize) -> Written {
+        Written::default().and(name, value)
+    }
+
+    pub fn and(mut self, name: &str, value: impl Serialize) -> Written {
+        self.0.insert(name.to_string(), serde_json::to_value(value).expect("what a write wrote is ids, numbers and flags"));
+        self
+    }
+
+    /// With the fields of `more`, an answer's extras (what a write says besides its row).
+    pub fn with(mut self, more: &impl Serialize) -> Written {
+        if let Ok(Value::Object(fields)) = serde_json::to_value(more) {
+            self.0.extend(fields);
+        }
+        self
+    }
+}
+
+/// A write's answer once it committed: the rows read after the commit, or that it was
+/// written (the page's own `Receipt<T>` in `client.ts`; not generated, as the page holds it).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Receipt<T> {
+    Read(T),
+    Written { written: Written, not_read: RefusalBody },
+}
 
 /// What a write answers once it committed (page.md 21.2, "Writes"): the receipt `read`, the
 /// rows as read after the commit; or, when that read fails, still an answer that says the
 /// write happened: `written` (what was written, by id) and `not_read` (the refusal of the
 /// read). After the commit an answer is never a failure: a caller told so would write again.
-pub fn receipt(written: Value, read: Result<Value, Refusal>) -> Answer {
+pub fn receipt<T>(written: Written, read: Result<T, Refusal>) -> Answer<Receipt<T>> {
     match read {
-        Ok(v) => Ok(axum::Json(v)),
-        Err(r) => Ok(axum::Json(json!({"written": written, "not_read": r.body()}))),
+        Ok(v) => Ok(axum::Json(Receipt::Read(v))),
+        Err(r) => Ok(axum::Json(Receipt::Written { written, not_read: r.body() })),
     }
 }
 

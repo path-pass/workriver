@@ -1544,6 +1544,25 @@ fn q5_a_question_as_a_form() {
     assert_eq!(l.state("aq"), "effect");
 }
 
+/// A question's answer that does not read as one (not an object of lists of texts) is
+/// `not_done`, `cannot_read`: nothing is written, the sidecar goes on, and the question stays
+/// open for an answer that reads. Red: the sidecar ends on it.
+#[test]
+fn a_question_s_answer_that_does_not_read_is_cannot_read() {
+    let mut l = rig(launch(None, None));
+    l.running("t1");
+    l.line(question_rq(11, "t1", false));
+    let seq = l.seq(0);
+    for (n, bad) in [json!("Blue"), json!({"shade": "Blue"}), json!({"shade": [1]})].into_iter().enumerate() {
+        let id = format!("bad{n}");
+        l.answer_form(&id, seq, bad.clone());
+        assert_eq!(l.r.states(&id), ["not_done:cannot_read"], "{bad}");
+    }
+    assert!(l.replies().is_empty(), "{:?}", l.replies());
+    l.answer_form("aq", seq, json!({"shade": ["Blue"]}));
+    assert_eq!(l.replies(), [json!({"id": 11, "result": {"answers": {"shade": {"answers": ["Blue"]}}}})]);
+}
+
 /// Q7 (Lines; the history of rule E, 14.1.3: 0.174.0 did not give it, Q2). A question nobody
 /// answers while items of its turn start and complete, the turn completes and no `resolved`
 /// comes; then an answer. Step by step: open and `blocked` through the items and the turn's

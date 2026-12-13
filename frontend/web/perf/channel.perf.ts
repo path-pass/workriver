@@ -206,7 +206,7 @@ test('item 11: paging up 50 (the top reached → the older page drawn, the ancho
       const frame = () => new Promise<number>(ok => requestAnimationFrame(ok))
       const t0 = performance.now()
       // The reader's turn of the wheel lets go of the bottom (a set scrollTop alone is not the reader's).
-      s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+      s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
       s.scrollTop = 0
       // Every frame from the trigger: how far the anchor is from its place. The end: the first
       // frame at which rows of the older page are drawn above the anchor and the anchor is at its
@@ -259,13 +259,13 @@ function scroll(page: Page) {
   return page.evaluate(async sel => {
     const s = document.querySelector<HTMLElement>(sel)!
     // The message rows the list holds: at rest, opened, and the most in any frame of the run.
-    const rows = () => s.querySelector('[data-rows]')!.childElementCount
+    const rows = () => s.querySelectorAll('[data-rows] [data-row]').length
     const rest = rows()
     let most = rest
     const ends: number[] = []
     const t0 = performance.now()
     // The reader's turn of the wheel lets go of the bottom (a set scrollTop alone is not the reader's).
-    s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
     await new Promise<void>(ok => {
       const step = (now: number) => {
         ends.push(now - t0)

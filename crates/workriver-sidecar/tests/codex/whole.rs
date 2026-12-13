@@ -746,7 +746,7 @@ pub fn counters() -> Vec<crate::Counter> {
 
     // X4.
     let n = "X4 a card nobody answers: open while the turn goes on, never blocked, withdrawn at its minute";
-    let added = || td("pending_added", json!({"seq": 3, "request": 3, "turn": 1, "kind": "denied", "summary": "x"}));
+    let added = || td("pending_added", json!({"seq": 3, "request": 3, "turn": 1, "kind": "denied", "summary": "x", "options": [{"id": "approve_retry"}]}));
     let settled = |how: &str| td("pending_settled", json!({"seq": 9, "request": 3, "how": how}));
     let minute = Duration::from_secs(60);
     let base = judge_x4(&[added(), turn_ended("finished"), settled("withdrawn")], minute).verdict();

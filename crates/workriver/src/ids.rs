@@ -21,7 +21,10 @@ pub use workriver_unit::{AgentId, BadId, IntentId, MachineId, MessageId, Project
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident: $what:literal) => {
         $(#[$doc])*
-        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        /// On the wire, its text (wire.md 2 item 3).
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
+        #[serde(transparent)]
+        #[ts(type = "string", export_to = "wire.ts")]
         pub struct $name(String);
 
         impl $name {
@@ -139,6 +142,11 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     raw.as_chunks::<2>().0.iter().map(|[h, l]| Some(digit(*h)? << 4 | digit(*l)?)).collect()
+}
+
+/// An id of another crate as its text on the wire (`#[serde(serialize_with)]`).
+pub fn text<S: serde::Serializer>(id: &impl std::fmt::Display, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(id)
 }
 
 #[cfg(test)]

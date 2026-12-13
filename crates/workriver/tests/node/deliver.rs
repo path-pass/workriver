@@ -29,10 +29,25 @@ impl Panics {
     }
 }
 
-/// `agents`' things, with the panic switch in front of every place read.
+/// While above 0, the next read of where a thing is told fails, and the count goes down by
+/// one: a unit that fails every time.
+#[derive(Default)]
+pub struct Fails(pub AtomicU32);
+
+impl Fails {
+    pub fn hit(&self) -> Result<(), Fault> {
+        match self.0.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) {
+            Ok(_) => Err(Fault::new(workriver_unit::FaultKind::Broken, "the test's things were told to fail as a place is read")),
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+/// `agents`' things, with the panic and failure switches in front of every place read.
 pub struct Armed {
     pub things: AgentThings<'static, Sqlite>,
     pub panics: Panics,
+    pub fails: Fails,
 }
 
 impl Things<Sqlite> for Armed {
@@ -42,11 +57,13 @@ impl Things<Sqlite> for Armed {
 
     fn card(&self, view: &View<'_>, thing: &ThingId) -> Result<MessageId, Fault> {
         self.panics.hit();
+        self.fails.hit()?;
         self.things.card(view, thing)
     }
 
     fn place_for(&self, view: &View<'_>, agent: &AgentId) -> Result<Place, Fault> {
         self.panics.hit();
+        self.fails.hit()?;
         self.things.place_for(view, agent)
     }
 }
@@ -67,12 +84,12 @@ impl Keeper {
 
     /// `delivery` over a world the caller made.
     pub fn over(w: World) -> Keeper {
-        let things: &'static Armed = Box::leak(Box::new(Armed { things: AgentThings { b: w.n.b }, panics: Panics::default() }));
+        let things: &'static Armed = Box::leak(Box::new(Armed { things: AgentThings { b: w.n.b }, panics: Panics::default(), fails: Fails::default() }));
         let notices = Box::leak(Box::new(delivery::ChatNotices { b: w.n.b, chat: w.n.chat, facts: w.n.access, things }));
         let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, things, notices, facts: w.n.access }));
         let told = Arc::new(Mutex::new(BTreeSet::new()));
         let t = Arc::clone(&told);
-        d.on_given(Box::new(move |things| t.lock().unwrap().extend(things)));
+        d.on_given(Box::new(move |things| t.lock().unwrap().extend(things.into_iter().map(|(thing, _)| thing))));
         Keeper { w, things, notices, told }
     }
 

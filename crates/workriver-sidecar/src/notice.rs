@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::file::Row;
-use crate::protocol::{Added, Choice, CloseOutcome, Live, Pending, Settled, ToDaemon, TurnHow, Why};
+use crate::protocol::{Added, Choice, CloseOutcome, Live, Offer, Pending, Settled, ToDaemon, TurnHow, Why};
 
 /// The body of `row` as the record `T`, whole, or nothing. Every record is a JSON object:
 /// a body of any other type is none (serde would read a record from an array).
@@ -124,8 +124,14 @@ pub fn notice_of(row: &Row) -> Option<ToDaemon> {
     })
 }
 
-/// A `request` row as `pending_added` carries it (3.3).
+/// A `request` row as `pending_added` carries it (3.3): its options, or its form (the row
+/// has the other `null`); a row with neither, or both, is no request's record.
 pub fn pending_of(row: &Row) -> Option<Pending> {
     let b: RequestBody = body(row)?;
-    Some(Pending { request: row.seq, turn: row.turn, kind: b.kind, summary: b.summary, cwd: b.cwd, why: b.why, why_kind: b.why_kind, source: b.source, options: b.options, form: b.form.filter(|f| !f.is_null()) })
+    let offer = match (b.options, b.form.filter(|f| !f.is_null())) {
+        (Some(options), None) => Offer::Options(options),
+        (None, Some(form)) => Offer::Form(form),
+        _ => return None,
+    };
+    Some(Pending { request: row.seq, turn: row.turn, kind: b.kind, summary: b.summary, cwd: b.cwd, why: b.why, why_kind: b.why_kind, source: b.source, offer })
 }

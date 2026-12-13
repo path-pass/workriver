@@ -27,7 +27,7 @@ pub(crate) mod store;
 
 pub use posts::ChatNotices;
 pub use row::{Kind, Sender, State, close_id, order_id, prompt_id, reason, thing_of};
-pub use store::{Delivery, Origin, Timed};
+pub use store::{Delivery, OnGiven, Origin, Timed};
 
 use std::collections::HashMap;
 
@@ -281,7 +281,7 @@ where
 /// The only insert: a new row with the next written number, raised to be given.
 fn insert<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Delivery, Fault> {
     let d = b.put(O, unit, d)?;
-    b.raise(O, unit, &d.thing)?;
+    b.raise(O, unit, &d.thing, &d.agent)?;
     Ok(d)
 }
 
@@ -329,7 +329,12 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     pub fn of_message(&self, unit: &mut B::Unit<'_>, a: &Addressed) -> Result<(), Fault> {
         let thing = ThingId::parse(a.message.as_str()).map_err(|_| broken(format!("message {} is no thing id", a.message)))?;
         if a.void {
-            return self.b.raise(O, unit, &thing);
+            // The row names its agent; a message whose delivery was never written has none to
+            // give again.
+            return match self.b.get(O, B::view(unit), &thing)? {
+                Some(d) => self.b.raise(O, unit, &thing, &d.agent),
+                None => Ok(()),
+            };
         }
         let view = B::view(unit);
         let agent = match &a.recipient {
@@ -402,12 +407,12 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         self.b.not_ended(O, view, agent)?.iter().map(|t| self.given_of(view, &t.row)).collect()
     }
 
-    /// The delivery of `thing` with its content, and its agent, if it is not ended: what a
-    /// `give` after the commit that raised it carries. A thing with no row, or an ended one,
+    /// The delivery of `thing` with its content, if it is not ended: what a `give` after the
+    /// commit that raised it (with its agent) carries. A thing with no row, or an ended one,
     /// gives nothing.
-    pub fn given_one(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<(AgentId, Given)>, Fault> {
+    pub fn given_one(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<Given>, Fault> {
         match self.b.get(O, view, thing)? {
-            Some(d) if !d.state.ended() => Ok(Some((d.agent.clone(), self.given_of(view, &d)?))),
+            Some(d) if !d.state.ended() => Ok(Some(self.given_of(view, &d)?)),
             _ => Ok(None),
         }
     }
@@ -452,8 +457,9 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         Port::watch(self.b, O, f)
     }
 
-    /// Calls `f` after every commit that raised things, with each once: what to give (R2).
-    pub fn on_given(&self, f: Box<dyn Fn(Vec<ThingId>) + Send + Sync>) {
+    /// Calls `f` after every commit that raised things, with each once and the agent it is
+    /// delivered to: what to give (R2).
+    pub fn on_given(&self, f: OnGiven) {
         self.b.raised(O, f)
     }
 }

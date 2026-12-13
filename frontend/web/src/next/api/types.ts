@@ -4,9 +4,9 @@
 //
 // The states are the service's own, generated into `wire.ts` (docs/design/next/wire.md); the
 // records below are still written here until W1b.
-import type { AgentState, DeliveryKind, DeliveryState, FindingLevel, FindingState, GateResult, IntentState, LineState, MachineState, MergeHow, MergeRequestState, ProjectState, ReceiptCode, RecordKind, RepositoryState, SettledHow, Size, TakeBack, TaskKind, TaskState, TeamState, TodoState, Word } from './wire'
+import type { AgentState, By, DeliveryKind, DeliveryState, FindingLevel, FindingState, GateResult, IntentState, LineState, MachineState, MergeHow, MergeRequestState, ProjectState, ReceiptCode, RecordKind, RepositoryState, SettledHow, Situation, Size, TakeBack, TaskKind, TaskState, TeamState, TodoState, Word } from './wire'
 
-export type { AgentState, DeliveryKind, DeliveryState, FindingLevel, FindingState, GateResult, IntentState, LineState, MachineState, MergeHow, MergeRequestState, ProjectState, ReceiptCode, RecordKind, RepositoryState, SettledHow, Size, TakeBack, TaskKind, TaskState, TeamState, TodoState, Word }
+export type { AgentState, DeliveryKind, DeliveryState, FindingLevel, FindingState, GateResult, IntentState, LineState, MachineState, MergeHow, MergeRequestState, ProjectState, ReceiptCode, RecordKind, RepositoryState, SettledHow, Situation, Size, TakeBack, TaskKind, TaskState, TeamState, TodoState, Word }
 
 export interface Model {
   harness: string
@@ -130,7 +130,7 @@ export interface Agent {
   unusable_reason: 'quota' | 'sign_in' | null
   unusable_since_ms: number | null
   /** None for a role never started. */
-  started_by: { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' } | null
+  started_by: By | null
   start_error: string | null
   /** What its harness says it runs; null: not reported. */
   runs_model: string | null
@@ -150,14 +150,6 @@ export interface Agent {
   /** The user's stops and closes not ended, and the last that ended (R24: the user). */
   orders?: Order[]
 }
-
-/** Page.md 5.3's table, the first row that holds; row 5 with how many still run, row 6 with who closed it (null: never started). */
-export type Situation =
-  | { row: 1 | 2 | 3 | 4 | 7 | 8 | 9 | 10 | 11 | 13 | 14 | 15 }
-  | { row: 5; running: number }
-  | { row: 6; by: Starter | null }
-
-export type Starter = { kind: 'user' } | { kind: 'agent'; agent: string } | { kind: 'workriver' }
 
 /** A process as a close found it: its marker, and why it could not be checked again. */
 export interface Process {

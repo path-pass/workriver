@@ -29,7 +29,7 @@ interface Agent {
   state: string
   unusable_reason: string | null
   /** 5.3's row, the service's: 15 is idle, its sidecar answering. */
-  situation: { row: number }
+  situation: { row: string }
   waits?: { held: unknown; waiting: number }
 }
 
@@ -165,7 +165,7 @@ async function idleAgent(): Promise<Agent> {
   while (Date.now() < until) {
     for (const p of projects) {
       const live = (await t.d.api.get(`/api/agents?project=${p.id}&state=live`)).items as Agent[]
-      const a = live.find(x => x.situation.row === 15 && x.intent !== null && x.unusable_reason === null && x.waits?.held === null && x.waits.waiting === 0)
+      const a = live.find(x => x.situation.row === 'idle' && x.intent !== null && x.unusable_reason === null && x.waits?.held === null && x.waits.waiting === 0)
       if (a) return a
     }
     await new Promise(r => setTimeout(r, 1000))
@@ -212,7 +212,7 @@ test('item 14: an agent’s reply, the sidecar’s write → drawn in its open o
     // The row's own time, as the sidecar wrote it.
     const row = (await t.d.api.get(`/api/agents/${a.id}/output?row=${d.seq}`)).item as { at: string }
     // The agent takes the next only once idle again.
-    await expect.poll(async () => ((await t.d.api.get(`/api/agents/${a.id}`)).agent as Agent).situation.row, { timeout: 60_000 }).toBe(15)
+    await expect.poll(async () => ((await t.d.api.get(`/api/agents/${a.id}`)).agent as Agent).situation.row, { timeout: 60_000 }).toBe('idle')
     return d.at - Date.parse(row.at)
   })
   const ms = stats(xs)
@@ -291,7 +291,7 @@ test('while a reply streams: the output’s redraws per second and their cost (n
     const posted = await t.d.api.post('/api/chat/post', { place: `intent:${a.intent}`, to: `agent:${a.id}`, text: `sample ${k}: stream` })
     expect(posted.status).toBe(200)
     runs.push(await watched)
-    await expect.poll(async () => ((await t.d.api.get(`/api/agents/${a.id}`)).agent as Agent).situation.row, { timeout: 60_000 }).toBe(15)
+    await expect.poll(async () => ((await t.d.api.get(`/api/agents/${a.id}`)).agent as Agent).situation.row, { timeout: 60_000 }).toBe('idle')
   }
   report({ item: 'while a reply streams (250 deltas, one each 20 ms): redraws per second and their cost', browser: browserName, data: t.data, agent: a.name, runs, met: 'no tier' })
 })

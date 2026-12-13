@@ -82,7 +82,12 @@ fn author(a: &Author) -> String {
 /// An agent's line by page.md 5.3's table: the first row that holds (its words and colour
 /// are the page's). Row 12 and 12a are not rows of their own here: a harness that cannot be
 /// used is the row's `unusable_reason` beside its state (the user: no logic of its own).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// On the wire by name (`row`, wire.md 2 item 5), not by the table's number; each variant's
+/// doc names its number.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "row", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum Situation {
     /// 1: a close owed, and no binding for 45 s while its lock is held.
     CloseUnanswered,
@@ -93,18 +98,24 @@ pub enum Situation {
     /// 4: a close written that has not taken effect.
     Closing,
     /// 5: closed, its close's outcome listing this many processes still running (R19's).
-    ClosedRunning(usize),
+    ClosedRunning { running: usize },
     /// 6: closed, by whom; nobody for a row never started (start number 0).
-    Closed(Option<agents::By>),
+    Closed { by: Option<agents::By> },
+    /// 7: `starting`.
     Starting,
     /// 8: `lost`, no binding for 45 s while its lock is held.
     Unanswered,
     /// 9: `lost`, its sidecar gone and its harness running.
     HarnessRuns,
+    /// 10: `lost`.
     Lost,
+    /// 11: `stopped`.
     Stopped,
+    /// 13: `blocked`.
     Blocked,
+    /// 14: `working`.
     Working,
+    /// 15: `idle`.
     Idle,
 }
 
@@ -116,8 +127,8 @@ impl Situation {
             Situation::CloseHarnessRuns => 2,
             Situation::CloseNotUp => 3,
             Situation::Closing => 4,
-            Situation::ClosedRunning(_) => 5,
-            Situation::Closed(_) => 6,
+            Situation::ClosedRunning { .. } => 5,
+            Situation::Closed { .. } => 6,
             Situation::Starting => 7,
             Situation::Unanswered => 8,
             Situation::HarnessRuns => 9,
@@ -147,8 +158,8 @@ pub fn situation(a: &Agent, closes: &agents::Closes, outcome: Option<&CloseOutco
     }
     match a.state {
         S::Closed => match outcome.filter(|_| a.accounted()).map(running).filter(|n| *n > 0) {
-            Some(n) => Situation::ClosedRunning(n),
-            None => Situation::Closed((a.generation > 0).then(|| closes.by())),
+            Some(n) => Situation::ClosedRunning { running: n },
+            None => Situation::Closed { by: (a.generation > 0).then(|| closes.by()) },
         },
         S::Starting => Situation::Starting,
         S::Lost if look.silent(now) => Situation::Unanswered,
@@ -246,10 +257,10 @@ mod tests {
             ("4: owed, nothing that says which", row(AgentState::Idle), &owed, None, &unsure, S::Closing),
             ("4, not 3: not ended at the deadline, not starting", row(AgentState::Idle), &owed, None, &not_up, S::Closing),
             ("4 over 5: owed while the row says closed", closed(row(AgentState::Idle)), &owed, Some(&ran), &nothing, S::Closing),
-            ("5: closed, its close left processes running", closed(row(AgentState::Idle)), &none, Some(&ran), &nothing, S::ClosedRunning(2)),
-            ("6, not 5: what it found not the caller's", closed(row(AgentState::Idle)), &none, None, &nothing, S::Closed(Some(By::Workriver))),
-            ("6, not 5: nothing left running", closed(row(AgentState::Idle)), &accounted, Some(&none_left), &nothing, S::Closed(Some(By::Human))),
-            ("6: never started, closed by nobody", Agent { generation: 0, ..row(AgentState::Closed) }, &none, None, &nothing, S::Closed(None)),
+            ("5: closed, its close left processes running", closed(row(AgentState::Idle)), &none, Some(&ran), &nothing, S::ClosedRunning { running: 2 }),
+            ("6, not 5: what it found not the caller's", closed(row(AgentState::Idle)), &none, None, &nothing, S::Closed { by: Some(By::Workriver) }),
+            ("6, not 5: nothing left running", closed(row(AgentState::Idle)), &accounted, Some(&none_left), &nothing, S::Closed { by: Some(By::Human) }),
+            ("6: never started, closed by nobody", Agent { generation: 0, ..row(AgentState::Closed) }, &none, None, &nothing, S::Closed { by: None }),
             ("7: starting", row(AgentState::Starting), &none, None, &not_up, S::Starting),
             ("8: lost, held for the bound", row(AgentState::Lost), &none, None, &held, S::Unanswered),
             ("9: lost, a process of the start runs", row(AgentState::Lost), &none, None, &runs, S::HarnessRuns),
@@ -264,7 +275,7 @@ mod tests {
             assert_eq!(situation(&a, closes, found, look, now), want, "{what}");
         }
         assert_eq!(
-            [S::CloseUnanswered, S::CloseHarnessRuns, S::CloseNotUp, S::Closing, S::ClosedRunning(1), S::Closed(None), S::Starting, S::Unanswered, S::HarnessRuns, S::Lost, S::Stopped, S::Blocked, S::Working, S::Idle].map(|s| s.row()),
+            [S::CloseUnanswered, S::CloseHarnessRuns, S::CloseNotUp, S::Closing, S::ClosedRunning { running: 1 }, S::Closed { by: None }, S::Starting, S::Unanswered, S::HarnessRuns, S::Lost, S::Stopped, S::Blocked, S::Working, S::Idle].map(|s| s.row()),
             [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15]
         );
     }

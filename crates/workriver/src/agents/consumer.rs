@@ -323,34 +323,25 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
-            Event::Give { thing } => self.give(ag, &thing, &mut out),
+            Event::Give { thing, agent } => self.give(ag, &thing, &agent, &mut out),
         }
         out
     }
 
-    /// A committed unit wrote or voided the delivery of `thing` (delivery.md R2): given to its
-    /// agent's bound sidecar; with none bound, nothing (its next `hello` gives it). A failure
-    /// ends the binding, so the `hello` that follows gives it.
-    fn give<B>(&mut self, ag: &Agents<'_, B>, thing: &ThingId, out: &mut Handled)
+    /// A committed unit wrote or voided the delivery of `thing` to `agent` (delivery.md R2):
+    /// given to the agent's bound sidecar; with none bound, nothing (its next `hello` gives
+    /// it). A failure ends the binding, so the `hello` that follows gives it.
+    fn give<B>(&mut self, ag: &Agents<'_, B>, thing: &ThingId, agent: &AgentId, out: &mut Handled)
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let agent = match ag.b.read(|view| ag.delivery.delivery(view, thing)) {
-            Ok(Some(d)) => d.agent,
-            Ok(None) => return,
-            Err(e) => {
-                tracing::warn!(%thing, error = %e, "a delivery to give could not be read");
-                out.failures.push(format!("the give of {thing}: {e}"));
-                return;
-            }
-        };
-        let Some((conn, _)) = self.bound(&agent) else { return };
+        let Some((conn, _)) = self.bound(agent) else { return };
         match ag.b.read(|view| ag.delivery.given_one(view, thing)) {
-            Ok(Some((_, g))) => {
+            Ok(Some(g)) => {
                 ag.runtime.publish(conn, seam::give(&[g]));
             }
             Ok(None) => {}
-            Err(e) => self.failed(ag, &agent, Err(e.into()), out),
+            Err(e) => self.failed(ag, agent, Err(e.into()), out),
         }
     }
 
@@ -1084,7 +1075,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             // on after its team ended is a request too (inputs.md 2.3).
             ToDaemon::PendingAdded(x) => {
                 let Some((a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
-                inputs::raise(self.b, unit, &a.id, a.generation, seam::request(&x.pending)?, |unit, id, text| card(self.b, self.chat, unit, &a.id, id, text))?;
+                inputs::raise(self.b, unit, &a.id, a.generation, seam::request(&x.pending), |unit, id, text| card(self.b, self.chat, unit, &a.id, id, text))?;
             }
             // S4: X19 settles it.
             ToDaemon::PendingSettled { request, how, .. } => {

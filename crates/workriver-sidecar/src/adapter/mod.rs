@@ -347,11 +347,21 @@ impl<T> Requests<T> {
 
     /// Take what the adapter needs to reply when exactly one request of that id awaits it.
     pub fn reply(&mut self, instance: u64) -> Option<T> {
+        let at = self.awaiting(instance)?;
+        self.owed[at].reply.take()
+    }
+
+    /// What [`Requests::reply`] would take, left in place: an answer is read against it first.
+    pub fn peek(&self, instance: u64) -> Option<&T> {
+        self.awaiting(instance).and_then(|at| self.owed[at].reply.as_ref())
+    }
+
+    fn awaiting(&self, instance: u64) -> Option<usize> {
         let at = self.owed.iter().position(|r| r.instance == instance && r.reply.is_some())?;
         if self.owed.iter().any(|r| r.instance != instance && r.id == self.owed[at].id && r.reply.is_some()) {
             return None;
         }
-        self.owed[at].reply.take()
+        Some(at)
     }
 }
 

@@ -154,7 +154,7 @@ fn a_give_carries_every_delivery_not_ended_by_order_number_then_written_number()
     assert!(given.windows(2).all(|w| (w[0].order_no, w[0].no) < (w[1].order_no, w[1].no)));
     // One thing, as the give after its commit carries it; an ended one gives nothing.
     let one = k.w.n.b.read(|v| k.d().given_one(v, &stop.thing)).unwrap();
-    assert_eq!(one.map(|(a, g)| (a, g.id)), Some((c.x.id.clone(), id_of(&stop))));
+    assert_eq!(one.map(|g| g.id), Some(id_of(&stop)));
     assert!(k.w.n.b.read(|v| k.d().given_one(v, &thing(&done))).unwrap().is_none());
     assert!(k.w.n.b.read(|v| k.d().given_one(v, &ThingId::new())).unwrap().is_none());
 }

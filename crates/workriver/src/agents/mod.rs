@@ -56,7 +56,7 @@ use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, ListedForm, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
@@ -500,7 +500,7 @@ impl Closes {
 fn by_of(s: &Sender) -> By {
     match s {
         Sender::User => By::Human,
-        Sender::Agent(a) => By::Agent(a.clone()),
+        Sender::Agent(a) => By::Agent { agent: a.clone() },
         Sender::System => By::Workriver,
     }
 }
@@ -675,7 +675,7 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
         return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
     }
     let dir = new.dir.clone().unwrap_or_else(|| projects::project_dir(data, project).display().to_string());
-    let start = Start { harness: new.harness.clone(), model: new.model.clone(), dir, started_by: By::Agent(by.clone()) };
+    let start = Start { harness: new.harness.clone(), model: new.model.clone(), dir, started_by: By::Agent { agent: by.clone() } };
     let mut a = new_worker(me, project, intent, &new.name, start);
     a.blind = blind.cloned();
     b.insert_agent(O, unit, &a)?;
@@ -865,7 +865,7 @@ pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
 /// each as [`Event::Give`]: the dispatch gives it to its agent's sidecar (delivery.md R2).
 /// `node` calls it once when it assembles, and so does the tests' world.
 pub fn tell_on_commits<B: DeliveryStore + ChatStore + AgentsStore>(deliveries: &Deliveries<'_, B>, put: std::sync::Arc<dyn Fn(Event) + Send + Sync>) {
-    deliveries.on_given(Box::new(move |things| things.into_iter().for_each(|thing| put(Event::Give { thing }))));
+    deliveries.on_given(Box::new(move |things| things.into_iter().for_each(|(thing, agent)| put(Event::Give { thing, agent }))));
 }
 
 /// Connects to `wake` (the daemon's [`Daemon::changed`]) the commit notice of every owner
@@ -893,8 +893,10 @@ where
 
 // --- what the commands and reactions answer ---
 
-/// What a close came to at its arrival (delivery.md section 4).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a close came to at its arrival (delivery.md section 4); on the wire, its name.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum CloseAccepted {
     /// It waits: the close is written; the sidecar, or the machine service for a start known
     /// dead, carries it out.
