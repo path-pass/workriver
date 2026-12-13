@@ -3,10 +3,10 @@ import type { MergeRequest } from '../api/types'
 import { grouped, outcome } from './grouping'
 
 const req = (id: string, intent: string, over: Partial<MergeRequest> = {}): MergeRequest => ({
-  id, line: 'l', intent, repository: 'r', branch: 'b', head_sha: 'abcdef1234', machine: 'm', state: 'requested', result: null,
+  id, line: 'l', intent, repository: 'r', branch: 'b', head_sha: 'abcdef1234', state: 'requested', result: null,
   shows: { implementations: [], reviews: [], findings: { open: 0, accepted: 0, rejected: 0, deferred: 0, unhandled: 0 } }, ...over,
 })
-const merged = { machine: 'm', repository: 'r', request_sha: 'x', outcome: { merged: { sha: 'feed', how: 'fast_forward' as const } } }
+const merged = { repository: 'r', request_sha: 'x', outcome: { merged: { sha: 'feed', how: 'fast_forward' as const } } }
 
 describe("a project's merge requests (page.md 6.1)", () => {
   it('are grouped by intent in the order the service gives the intents, open ones first inside a group, then as made', () => {

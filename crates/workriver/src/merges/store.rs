@@ -1,12 +1,11 @@
 //! The port of `merges` (code.md 4.5): its records and their reads and writes, in its own
-//! terms, and its change notice. A merge request and its result are the team's machine's
-//! (README 5.6). The module is private: outside `merges` the port is the bound
+//! terms, and its change notice (README 5.6). The module is private: outside `merges` the port is the bound
 //! [`super::MergesStore`] and nothing more, and every method takes [`Own`], which only
 //! `merges` can make (code.md 4.5 item 2).
 
 use workriver_unit::{Backend, Fault};
 
-use crate::ids::{IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId};
+use crate::ids::{IntentId, LineId, MergeRequestId, ProjectId, RepositoryId};
 
 /// The witness of a call from inside `merges`.
 #[derive(Clone, Copy)]
@@ -24,14 +23,15 @@ pub struct MergeRequest {
     pub id: MergeRequestId,
     pub line: LineId,
     pub intent: IntentId,
+    /// Its intent's, which never changes: copied so that a project's requests are read
+    /// without the intent.
+    pub project: ProjectId,
     /// Its line's, copied so that a project's requests are read without the line.
     pub repository: RepositoryId,
     pub branch: String,
     /// The exact candidate commit.
     pub head_sha: String,
     pub state: RequestState,
-    /// The team's machine, which wrote it: its intent's machine.
-    pub machine: MachineId,
 }
 
 /// How a merge went in.
@@ -54,8 +54,6 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeResult {
     pub request: MergeRequestId,
-    /// The request's machine.
-    pub machine: MachineId,
     pub repository: RepositoryId,
     /// The candidate that was merged or tried.
     pub request_sha: String,
@@ -64,7 +62,7 @@ pub struct MergeResult {
 
 /// `merges`' port: its reads and writes, in its own terms. Only `merges` names it.
 pub trait Port: Backend {
-    /// Writes a request; its machine is its intent's.
+    /// Writes a request.
     fn insert_request(&self, own: Own, unit: &mut Self::Unit<'_>, request: &MergeRequest) -> Result<(), Fault>;
     /// Writes a request's state.
     fn update_request(&self, own: Own, unit: &mut Self::Unit<'_>, request: &MergeRequest) -> Result<(), Fault>;
@@ -72,7 +70,7 @@ pub trait Port: Backend {
     fn request(&self, own: Own, view: &Self::View<'_>, id: &MergeRequestId) -> Result<Option<MergeRequest>, Fault>;
     /// An intent's requests in the order they were made, by id.
     fn requests(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<MergeRequest>, Fault>;
-    /// A project's requests by intent rank, then request id, across every attempt.
+    /// A project's requests by id, across every attempt of its intents.
     fn project_requests(&self, own: Own, view: &Self::View<'_>, project: &ProjectId) -> Result<Vec<MergeRequest>, Fault>;
     /// Whether an intent has a request `requested` with no result.
     /// Needs: read in a unit, no other unit adds one before it commits (`team finish`).

@@ -312,3 +312,149 @@ fn no_sql_outside_the_store() {
     let found: Vec<_> = outside_the_store(&root()).into_iter().filter(|(_, text)| words(text).iter().any(|w| w == "rusqlite")).map(|(rel, _)| rel).collect();
     assert!(found.is_empty(), "rusqlite named outside the store: {found:?}");
 }
+
+/// The string literals of Rust source `text`, in order, comments skipped: plain strings with
+/// their escapes as written, and raw strings. A char literal (`'"'`) is no string; a lifetime
+/// (`'a`) is no char.
+fn literals(text: &str) -> Vec<String> {
+    let s: Vec<char> = text.chars().collect();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < s.len() {
+        match s[i] {
+            '/' if s.get(i + 1) == Some(&'/') => i = s[i..].iter().position(|&c| c == '\n').map_or(s.len(), |n| i + n),
+            '/' if s.get(i + 1) == Some(&'*') => i = (i + 2..s.len() - 1).find(|&j| s[j] == '*' && s[j + 1] == '/').map_or(s.len(), |j| j + 2),
+            '\'' if s.get(i + 1) == Some(&'\\') => i = (i + 2..s.len()).find(|&j| s[j] == '\'').map_or(s.len(), |j| j + 1),
+            '\'' if s.get(i + 2) == Some(&'\'') => i += 3,
+            'r' if (i == 0 || !(s[i - 1].is_alphanumeric() || s[i - 1] == '_')) && matches!(s.get(i + 1), Some('"' | '#')) => {
+                let hashes = s[i + 1..].iter().take_while(|&&c| c == '#').count();
+                if s.get(i + 1 + hashes) != Some(&'"') {
+                    i += 1;
+                    continue;
+                }
+                let start = i + 2 + hashes;
+                let close: String = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+                let rest: String = s[start..].iter().collect();
+                let n = rest.find(&close).unwrap_or(rest.len());
+                out.push(rest[..n].to_string());
+                i = start + rest[..n].chars().count() + close.len();
+            }
+            '"' => {
+                let mut j = i + 1;
+                while j < s.len() && s[j] != '"' {
+                    j += if s[j] == '\\' { 2 } else { 1 };
+                }
+                out.push(s[i + 1..j.min(s.len())].iter().collect());
+                i = j + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// The `const NAME: &str = "…";` of `text`, by name: what a `{NAME}` in a format string of the
+/// same file stands for.
+fn str_consts(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("const ") {
+        let rest = &text[at + "const ".len()..];
+        let Some((name, after)) = rest.split_once(':') else { continue };
+        if !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+            continue;
+        }
+        let after = after.trim_start();
+        if let Some(value) = after.strip_prefix("&str =").map(str::trim_start).filter(|v| v.starts_with('"') || v.starts_with('r')) {
+            if let Some(lit) = literals(value).into_iter().next() {
+                out.push((name.to_string(), lit));
+            }
+        }
+    }
+    out
+}
+
+/// The tables `sql` names after a word that reads or writes one (`FROM`, `JOIN`, `INTO`,
+/// `UPDATE`, `REFERENCES`, `TABLE`), lower case, with an `IF NOT EXISTS` skipped.
+fn tables_named(sql: &str) -> Vec<String> {
+    let w = words(sql);
+    let mut out = Vec::new();
+    for (n, word) in w.iter().enumerate() {
+        if ["from", "join", "into", "update", "references", "table"].contains(&word.as_str()) {
+            let mut next = n + 1;
+            if w.get(next).map(String::as_str) == Some("if") && w.get(next + 1).map(String::as_str) == Some("not") && w.get(next + 2).map(String::as_str) == Some("exists") {
+                next += 3;
+            }
+            out.extend(w.get(next).cloned());
+        }
+    }
+    out
+}
+
+/// The SQL of a store file: its literals, but those of its own tests (which make what they
+/// test with any statement), each `{NAME}` of a const of the file written out.
+fn sql_of(text: &str) -> Vec<String> {
+    let text = text.split("#[cfg(test)]").next().unwrap();
+    let consts = str_consts(text);
+    literals(text).into_iter().map(|l| consts.iter().fold(l, |l, (name, value)| l.replace(&format!("{{{name}}}"), value))).collect()
+}
+
+/// The tables each adapter of the store creates, by file: an adapter is a file of `store/` that
+/// creates one.
+fn owners(root: &Path) -> Vec<(String, Vec<String>, Vec<String>)> {
+    let mut out = Vec::new();
+    for f in sources(&root.join("crates/workriver/src/store"), &["rs"]) {
+        let sql = sql_of(&std::fs::read_to_string(&f).unwrap());
+        let created: Vec<String> = sql.iter().flat_map(|l| {
+            let w = words(l);
+            let mut t = Vec::new();
+            for n in 0..w.len() {
+                if w[n] == "create" && w.get(n + 1).map(String::as_str) == Some("table") {
+                    t.extend(tables_named(&w[n..].join(" ")).into_iter().take(1));
+                }
+            }
+            t
+        }).collect();
+        if !created.is_empty() {
+            let named = sql.iter().flat_map(|l| tables_named(l)).collect();
+            out.push((f.strip_prefix(root).unwrap().to_string_lossy().into_owned(), created, named));
+        }
+    }
+    out
+}
+
+/// code.md 4.1 rules 1 and 3: every table has one owner, and nobody else reads or writes it.
+/// In the store, each owner's adapter is its own file: no adapter's SQL names a table another
+/// creates (reads go through the owner's port, as `merges` reads an intent's rank through
+/// `work`'s).
+#[test]
+fn no_adapter_names_another_owners_table() {
+    let owners = owners(&root());
+    let mut found = Vec::new();
+    for (file, own, named) in &owners {
+        for table in named {
+            if !own.contains(table) {
+                if let Some((other, _, _)) = owners.iter().find(|(_, created, _)| created.contains(table)) {
+                    found.push(format!("{file} names {table}, {other}'s"));
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    assert!(found.is_empty(), "another owner's table named:\n{}", found.join("\n"));
+}
+
+#[test]
+fn the_sql_of_a_store_file_is_its_literals_with_its_consts_written_out() {
+    let text = r####"
+        // a comment: "SELECT 1 FROM intent" is no SQL
+        const COLUMNS: &str = "r.id, i.machine_id";
+        const FROM: &str = "merge_request r JOIN intent i ON i.id = r.intent_id";
+        fn f() { let q = '"'; let s: &'static str = r#"INSERT INTO task(id) VALUES (1)"#; format!("SELECT {COLUMNS} FROM {FROM}"); }
+        #[cfg(test)]
+        mod tests { const T: &str = "SELECT 1 FROM message"; }
+    "####;
+    let sql = sql_of(text);
+    let named: Vec<String> = sql.iter().flat_map(|l| tables_named(l)).collect();
+    assert_eq!(named, ["intent", "task", "merge_request", "intent"], "{sql:?}");
+    assert_eq!(tables_named("CREATE TABLE IF NOT EXISTS beside(id TEXT)"), ["beside"]);
+}

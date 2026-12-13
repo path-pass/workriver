@@ -310,7 +310,8 @@ attachments, not in N1; no column is kept for it now.
 (the first task made with this finding as its `cause`, for display; whether the finding is
 handled is read from the tasks whose `cause` it is, README section 5.6).
 
-**`merge_request`** `+u` — `line_id`, `intent_id`, **`repository_id`** (its line's),
+**`merge_request`** `+u` — `line_id`, `intent_id`, **`project_id`** (its intent's, which never
+changes: a project's requests are read without the intent), **`repository_id`** (its line's),
 `branch`, `head_sha` (the exact candidate commit), `state`: `requested` / `withdrawn`.
 
 **`merge_result`** — key: `request_id`. **`repository_id`**, `request_sha` (the

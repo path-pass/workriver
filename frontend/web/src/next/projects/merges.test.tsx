@@ -24,8 +24,8 @@ vi.mock('../api/calls', () => ({
 vi.mock('../app/route', () => ({ go: () => {} }))
 
 const request = (over: Partial<ProjectMergeRequest>): ProjectMergeRequest => ({
-  id: 'r1', line: 'l1', intent: 'i1', repository: 'repo1', branch: `fix/${RLO}gnp.exe`, head_sha: 'abcdef0123456789', machine: 'm', state: 'requested',
-  result: { machine: 'm', repository: 'repo1', request_sha: 'abcdef0123456789', outcome: { failed: { note: `conflict ${RLO}here` } } },
+  id: 'r1', line: 'l1', intent: 'i1', repository: 'repo1', branch: `fix/${RLO}gnp.exe`, head_sha: 'abcdef0123456789', state: 'requested',
+  result: { repository: 'repo1', request_sha: 'abcdef0123456789', outcome: { failed: { note: `conflict ${RLO}here` } } },
   shows: {
     implementations: [{ task: 't1', no: 3, asked: { harness: 'codex', model: `gpt ${RLO}x` }, ran_model: `ran ${RLO}y` }],
     reviews: [],

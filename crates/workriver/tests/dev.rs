@@ -698,6 +698,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("message", "draft"),
     // A waiting gate's card, kept on its task (data.md 6, `card_message_id`).
     ("task", "card_message_id"),
+    // A merge request's project, its intent's, read without the intent (data.md 6).
+    ("merge_request", "project_id"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.
