@@ -1,7 +1,7 @@
 // A project's to-dos (page.md 6.1, decision 129): what the list works out before it writes.
 // A move is one write of one to-do's rank (W18 `todo rank`), in the order the service lists
 // the open ones, (rank, id).
-import type { Agent, Todo } from '../api/types'
+import type { Agent, Todo } from '../api/wire'
 import { rankAmong } from './words'
 
 /** A move to send (the to-do and its new rank), or that no whole rank puts it there (`tied`: the two names it would go between). */

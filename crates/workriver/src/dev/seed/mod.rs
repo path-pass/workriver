@@ -798,7 +798,7 @@ impl Gen {
     fn chatter(&mut self, plan: &Plan, x: usize, intent: &IntentId, tl: &Member, workers: &[Member]) -> anyhow::Result<()> {
         let thread_root = if plan.thread > 0 {
             let mx = &self.machines[x];
-            let tasks = mx.b.read(|v| work::tasks(mx.b, v, mx.others, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
+            let tasks = mx.b.read(|v| work::tasks(mx.b, v, &tl.c, intent)).map_err(|e| anyhow!("{e}"))?;
             tasks.first().map(|t| t.task.thread_root.clone())
         } else {
             None

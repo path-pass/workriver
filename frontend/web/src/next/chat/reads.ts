@@ -42,7 +42,7 @@
 import { Refused, SignedOut, Unreachable } from '../api/client'
 import type { Way } from '../api/calls'
 import { going, type Life } from '../api/live'
-import type { ChatPage, Message } from '../api/types'
+import type { ChatPage, Message } from '../api/wire'
 import { after, before, forward, keep, older, reread, start, type Held } from './list'
 
 export interface Deps {

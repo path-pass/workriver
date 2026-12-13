@@ -6,6 +6,7 @@ const ja: OneForm<typeof en> = {
   signedOut: 'セッションが終了しました。もう一度サインインしてください',
   sessionMoved: 'このブラウザはその間にサインインし直しました。何も送っていません。もう一度試してください',
   unknown: '問題が発生しました',
+  broken: 'サービスの応答に {{field}} がありません',
   codes: {
     work_intent_not_draft: 'この intent はもう下書きではありません。',
     work_intent_not_delegated: 'この intent は委任されていません。',

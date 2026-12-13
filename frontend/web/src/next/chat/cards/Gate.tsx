@@ -10,7 +10,7 @@ import { Button } from '@/ui/primitives/button'
 import { useAct } from '../../api/act'
 import { notRead } from '../../api/client'
 import * as calls from '../../api/calls'
-import type { GateAnswer, TaskDetail } from '../../api/types'
+import type { GateAnswer, GateIn, TaskDetail } from '../../api/wire'
 import { RefusalLine } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { Field } from '../../projects/forms'
@@ -93,7 +93,7 @@ export function Verdicts({ task, off, took, draft }: { task: string; off: boolea
   const setFailing = (on: boolean) => setDraft({ failing: on, why })
   const setWhy = (text: string) => setDraft({ failing, why: text })
   const busy = act.busy || off
-  const send = (v: calls.Verdict) =>
+  const send = (v: GateIn) =>
     void act.run(() => calls.answerGate(task, v)).then(r => {
       if (r !== null) took(notRead(r.value) ? null : r.value.task)
     })

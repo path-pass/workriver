@@ -284,11 +284,11 @@ use crate::protocol::{Added, Choice, CloseOutcome, Entry, EntryResult, EntryStat
 
 pub const AGENT: &str = "a7";
 
-/// What a `delta` row's `of` may be: the page's type `DeltaOf` (frontend/web/src/next/api/types.ts),
+/// What a `delta` row's `of` may be: the page's type `DeltaOf` (frontend/web/src/next/api/harness.ts),
 /// read from its source, so each producer's test (both adapters, the fake harness, the seed)
 /// pins what it writes to what the page draws, which fails at once on any other.
 pub fn page_delta_of() -> std::collections::BTreeSet<String> {
-    const TYPES: &str = include_str!("../../../frontend/web/src/next/api/types.ts");
+    const TYPES: &str = include_str!("../../../frontend/web/src/next/api/harness.ts");
     let line = TYPES.lines().find_map(|l| l.strip_prefix("export type DeltaOf = ")).expect("the page's types name DeltaOf on one line");
     let of: std::collections::BTreeSet<String> = line.split('|').map(|v| v.trim().trim_matches('\'').to_owned()).collect();
     assert!(!of.is_empty() && of.iter().all(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_lowercase())), "DeltaOf as the page writes it: {line}");
@@ -440,6 +440,14 @@ pub fn asks(kind: &str, req: u64, turn: &str) -> Vec<Value> {
                     "native": {"type": "control_request", "request_id": format!("r-{req}"), "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": input, "tool_use_id": "toolu_q", "decision_reason_type": "rule", "decision_reason_rule_source": "projectSettings"}}})),
             ]
         }
+        // What a harness's next version may write and ask, of a kind nobody here knows yet: the
+        // page draws each as itself (wire.md 3).
+        "unknown" => vec![
+            json!({"t": "row", "kind": "hologram", "body": {"beam": "<b>wide</b>", "n": 2}}),
+            request(json!({"kind": "hologram", "item": "call_holo", "summary": "project the hologram",
+                "options": [offer("accept", json!("accept")), offer("decline", json!("decline"))],
+                "native": rq("item/hologram/requestApproval", json!({"threadId": "th1", "turnId": turn, "itemId": "call_holo"}))})),
+        ],
         other => panic!("the fake harness asks no {other}"),
     }
 }
@@ -1627,7 +1635,7 @@ pub mod program {
                             asking = Some(t);
                         }
                         // A turn that asks as an adapter does (`ask_file`, `ask_permissions`,
-                        // `ask_question`, `ask_tool`: [`asks`]), says something of the answer it
+                        // `ask_question`, `ask_tool`, `ask_unknown`: [`asks`]), says something of the answer it
                         // reads and ends.
                         w if w.starts_with("ask_") => {
                             say(json!({"t": "started", "turn": t}));

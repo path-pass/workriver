@@ -1,7 +1,7 @@
 // An agent's line against page.md 5.3's first table, row by row, and what stands beside and
 // under it: the service decides the row, the page says it.
 import { describe, expect, it } from 'vitest'
-import type { Agent, Order, Situation } from '../api/types'
+import type { Agent, Order, Situation } from '../api/wire'
 import { held, line, listed, orderWords, roleKey, unusable, waitingCount } from './line'
 
 const agent = (situation: Situation, more: Partial<Agent> = {}): Agent => ({
@@ -73,9 +73,15 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     expect([blocked.says?.key, blocked.tone, blocked.acts]).toEqual(['row.blocked', 'you', ['stop', 'close']])
     const working = line(agent({ row: 'working' }), null, nameOf)
     expect([working.says, working.tone, working.acts]).toEqual([{ key: 'row.workingTurn', values: { turn: 7 } }, 'amber', ['stop', 'close']])
-    expect(line(agent({ row: 'working' }, { turn: null }), null, nameOf).acts, 'no turn named: nothing to stop').toEqual(['close'])
     const idle = line(agent({ row: 'idle' }, { state_since_ms: 9 }), null, nameOf)
     expect([idle.says, idle.tone, idle.acts]).toEqual([{ key: 'row.idle', values: { since: 9 } }, 'neutral', ['close']])
+    // The service always names a turn: the first is 0, said and stopped as any other.
+    const first = line(agent({ row: 'working' }, { turn: 0 }), null, nameOf)
+    expect([first.says, first.acts]).toEqual([{ key: 'row.workingTurn', values: { turn: 0 } }, ['stop', 'close']])
+    expect(line(agent({ row: 'blocked' }, { turn: 0 }), null, nameOf).acts).toEqual(['stop', 'close'])
+  })
+  it('a row the service does not send is its fault: thrown, for the row to fall to its boundary', () => {
+    expect(() => line(agent({ row: 'dancing' } as unknown as Situation), null, nameOf)).toThrow(/dancing/)
   })
 })
 
@@ -88,6 +94,10 @@ describe('beside and under the line', () => {
     expect([line(signIn, null, nameOf).says?.key, line(signIn, null, nameOf).acts]).toEqual(['row.workingTurn', ['stop', 'close']])
     expect(unusable(signIn)).toEqual({ key: 'beside.signIn', values: { since: 500 }, tone: 'you' })
     expect(unusable(agent({ row: 'idle' }))).toBeNull()
+  })
+  it('an unusable reason the page has no words for is said as the harness stated it, never as a sign-in', () => {
+    const other = agent({ row: 'idle' }, { unusable_reason: 'region_blocked', unusable_since_ms: 500 })
+    expect(unusable(other)).toEqual({ key: 'beside.other', values: { since: 500, reason: 'region_blocked' }, tone: 'hold' })
   })
   it('what waits: the message it is held at since it was begun, how many behind it; or how many wait', () => {
     const at = '2026-12-10T08:00:00Z'

@@ -10,7 +10,8 @@ import { visible } from '@/content/visible'
 import * as calls from '../api/calls'
 import { markRead } from '../api/conversation'
 import { useAct } from '../api/act'
-import type { Message, Needs as Answer } from '../api/types'
+import type { Message, Needs as Answer } from '../api/wire'
+import { AskHead } from '../chat/cards/Approval'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
@@ -186,7 +187,6 @@ function GateRow({ g, settled, here: mine, answered }: { g: Answer['gates'][numb
 }
 
 function ApprovalRow({ a, settled }: { a: Answer['approvals'][number]; settled: boolean }) {
-  const { t } = useChatText()
   const here = useAttentionText()
   const act = useAct()
   const request = a.approval
@@ -200,8 +200,7 @@ function ApprovalRow({ a, settled }: { a: Answer['approvals'][number]; settled: 
       head={
         <>
           <b className="font-mono font-[600] text-ink">{visible(a.agent_name)}</b>
-          {request.kind !== 'denied' && <span>{t(`ask.head.${request.kind}`)}</span>}
-          {request.kind === 'denied' && <span>{t('ask.head.denied')}</span>}
+          <AskHead kind={request.kind} />
           {a.task !== null && <span className="font-mono">· {a.task.name}</span>}
           <Since at={Date.parse(a.since)} />
         </>

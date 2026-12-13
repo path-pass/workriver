@@ -11,7 +11,7 @@ use super::projects::Model;
 use crate::ids::{EvidenceId, FindingId, LineId, NoteId, TaskId};
 use crate::projects::Size;
 use crate::views::TaskParts;
-use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, TaskDetail, TaskState, TeamState};
+use crate::work::{self, FindingState, GateResult, IntentState, Kind, LineState, Level, TaskState, TeamState};
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -165,20 +165,56 @@ impl From<&work::Note> for Note {
     }
 }
 
-/// A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
+/// A task as an intent's list gives it (R7; R8 for a blind worker, its one task): what the
+/// flow, the agents view, a thread's head and `@` completion read of it. Everything else is
+/// the detail's ([`TaskDetail`], `GET /api/tasks/{id}`).
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-pub struct Task {
+pub struct TaskRow {
     pub id: TaskId,
     pub intent: String,
     pub no: i64,
     pub line: Option<LineId>,
     pub kind: Kind,
     pub title: String,
-    pub text: String,
     pub state: TaskState,
     pub agent: Option<String>,
     pub blind: bool,
+    /// The tasks it comes after.
+    pub after: Vec<TaskId>,
+}
+
+impl TaskRow {
+    fn of(t: &work::Task, after: &[TaskId]) -> TaskRow {
+        TaskRow {
+            id: t.id.clone(),
+            intent: t.intent.to_string(),
+            no: t.no,
+            line: t.line.clone(),
+            kind: t.kind,
+            title: t.title.clone(),
+            state: t.state,
+            agent: t.agent.as_ref().map(ToString::to_string),
+            blind: t.blind,
+            after: after.to_vec(),
+        }
+    }
+}
+
+impl From<&work::TaskRow> for TaskRow {
+    fn from(r: &work::TaskRow) -> TaskRow {
+        TaskRow::of(&r.task, &r.after)
+    }
+}
+
+/// A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
+/// and what it holds.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct TaskDetail {
+    #[serde(flatten)]
+    pub row: TaskRow,
+    pub text: String,
     pub thread_root: String,
     pub reviews: Option<TaskId>,
     pub reviewed_sha: Option<String>,
@@ -187,7 +223,6 @@ pub struct Task {
     pub ran_model: Option<String>,
     pub delivery: Option<String>,
     pub result: Option<GateResult>,
-    pub after: Vec<TaskId>,
     pub delivery_note: Option<String>,
     pub evidence: Vec<Evidence>,
     pub findings: Vec<Finding>,
@@ -199,20 +234,12 @@ pub struct Task {
     pub answers: Option<Vec<GateAnswer>>,
 }
 
-impl From<&TaskDetail> for Task {
-    fn from(d: &TaskDetail) -> Task {
+impl From<&work::TaskDetail> for TaskDetail {
+    fn from(d: &work::TaskDetail) -> TaskDetail {
         let t = &d.task;
-        Task {
-            id: t.id.clone(),
-            intent: t.intent.to_string(),
-            no: t.no,
-            line: t.line.clone(),
-            kind: t.kind,
-            title: t.title.clone(),
+        TaskDetail {
+            row: TaskRow::of(t, &d.after),
             text: t.text.clone(),
-            state: t.state,
-            agent: t.agent.as_ref().map(ToString::to_string),
-            blind: t.blind,
             thread_root: t.thread_root.to_string(),
             reviews: t.reviews.clone(),
             reviewed_sha: t.reviewed_sha.clone(),
@@ -221,7 +248,6 @@ impl From<&TaskDetail> for Task {
             ran_model: t.ran_model.clone(),
             delivery: t.delivery.as_ref().map(ToString::to_string),
             result: t.result,
-            after: d.after.clone(),
             delivery_note: d.delivery_note.clone(),
             evidence: d.evidence.iter().map(Evidence::from).collect(),
             findings: d.findings.iter().map(Finding::from).collect(),
@@ -232,9 +258,9 @@ impl From<&TaskDetail> for Task {
     }
 }
 
-impl From<&TaskParts> for Task {
-    fn from(t: &TaskParts) -> Task {
-        Task { answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()), ..Task::from(&t.detail) }
+impl From<&TaskParts> for TaskDetail {
+    fn from(t: &TaskParts) -> TaskDetail {
+        TaskDetail { answers: t.answers.as_ref().map(|a| a.iter().map(GateAnswer::from).collect()), ..TaskDetail::from(&t.detail) }
     }
 }
 

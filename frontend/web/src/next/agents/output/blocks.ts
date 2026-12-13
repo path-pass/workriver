@@ -4,10 +4,12 @@
 // one block with its streamed input and output. A delta joins the block, and the part of it,
 // its text is a piece of (sidecar.md 4.3: `of`). An item is the harness's own name, never taken to be unique beyond its
 // turn: a block is one item of one turn of one start. `frame` rows are not drawn. A row too
-// large for a page, or one that cannot be read, is a block of its own.
-import type { DeltaOf, OutputItem, OutputKind } from '../../api/types'
+// large for a page, or one that cannot be read, is a block of its own; so is one whose body is
+// no object, drawn as it came.
+import type { OutputItem } from '../../api/wire'
+import { outputRead, type DeltaOf, type OutputKind, type OutputRead, type OutputRow } from '../../api/harness'
 
-type Read = Extract<OutputItem, { body: Record<string, unknown> }>
+type Read = OutputRead
 type Large = Extract<OutputItem, { large: unknown }>
 /** A row drawn on its own line: every kind but an item's (a message's, a reasoning's, a tool's) and a frame. */
 export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'reasoning' | 'tool' | 'frame'> }
@@ -21,6 +23,8 @@ export type Block =
   | Text
   | Tool
   | { kind: 'row'; from: number; row: OwnRow }
+  /** A row whose body is of another shape, of any kind: drawn as it came (wire.md 3). */
+  | { kind: 'came'; from: number; row: OutputRow }
   | { kind: 'large'; from: number; row: Large }
   | { kind: 'unreadable'; from: number }
 
@@ -54,35 +58,40 @@ export function blocks(items: OutputItem[]): Block[] {
     }
     return b
   }
-  for (const x of items) {
-    const from = x.seq
-    if ('unreadable' in x) {
+  for (const row of items) {
+    const from = row.seq
+    if ('unreadable' in row) {
       out.push({ kind: 'unreadable', from })
       continue
     }
-    if ('large' in x) {
-      out.push({ kind: 'large', from, row: x })
+    if ('large' in row) {
+      out.push({ kind: 'large', from, row })
       continue
     }
-    const item = str(x.body.item)
+    if (row.kind === 'frame') continue
+    const x = outputRead(row)
+    // A body of another shape: as it came, before any kind reads a field of it.
+    if (x === null) {
+      out.push({ kind: 'came', from, row })
+      continue
+    }
+    const item = str(x.fields.item)
     // An item's rows join only within their turn; a row that names no item is a block of its own.
     const key = item ? `${turnOf(x)}/${item}` : `seq:${x.seq}`
     switch (x.kind) {
-      case 'frame':
-        continue
       case 'delta': {
         // A delta adds what came since; it has no frame of its own (decision 99).
-        const of = x.body.of as DeltaOf
+        const of = x.fields.of as DeltaOf
         switch (of) {
           case 'input':
           case 'output':
-            tool(x, key).streamed[of] += str(x.body.text)
+            tool(x, key).streamed[of] += str(x.fields.text)
             continue
           case 'message':
-            text(x, 'text', key).text += str(x.body.text)
+            text(x, 'text', key).text += str(x.fields.text)
             continue
           case 'reasoning':
-            text(x, 'thinking', key).text += str(x.body.text)
+            text(x, 'thinking', key).text += str(x.fields.text)
             continue
           default:
             return notOurs(of, x.seq)
@@ -92,19 +101,19 @@ export function blocks(items: OutputItem[]): Block[] {
       case 'reasoning': {
         // A whole row is the item's text.
         const b = text(x, x.kind === 'message' ? 'text' : 'thinking', key)
-        b.text = str(x.body.text)
+        b.text = str(x.fields.text)
         b.raw = x.seq
         continue
       }
       case 'tool': {
         const b = tool(x, key)
-        if (b.started === null && x.body.phase === 'started') b.started = x
+        if (b.started === null && x.fields.phase === 'started') b.started = x
         b.last = x
         b.raw = x.seq
         continue
       }
       case 'turn':
-        if (x.body.phase === 'ended') ended.add(turnOf(x))
+        if (x.fields.phase === 'ended') ended.add(turnOf(x))
         out.push({ kind: 'row', from, row: x as OwnRow })
         continue
       default:

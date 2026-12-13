@@ -6,6 +6,7 @@ const zhCN: OneForm<typeof en> = {
   signedOut: '会话已结束，请重新登录',
   sessionMoved: '这个浏览器刚刚重新登录了；这次什么也没发送，请再试一次',
   unknown: '出了点问题',
+  broken: '服务的答复缺少 {{field}}',
   codes: {
     work_intent_not_draft: '这个 intent 已经不是草稿。',
     work_intent_not_delegated: '这个 intent 没有委派。',

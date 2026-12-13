@@ -5,7 +5,7 @@
 // line, so this is a plain read of the view's own and not a live one (api/useLive).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as calls from '../api/calls'
-import type { FilePatch, LineDiff } from '../api/types'
+import type { FilePatch, LineDiff } from '../api/wire'
 import { viewOf, type FileView } from './rows'
 import type { Words } from './words'
 

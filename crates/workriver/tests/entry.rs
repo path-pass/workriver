@@ -794,6 +794,31 @@ fn no_cross_origin_header_is_sent() {
 }
 
 #[test]
+fn every_api_answer_names_the_build_the_stream_names() {
+    // wire.md 3: a page of another build stops, from any answer or the
+    // stream's first event; so every API answer, a refusal and an unknown route included,
+    // names the one build. The page's own files do not.
+    let (fx, s, user) = served();
+    let build = Stream::open(s.port, &session(&s)).ok().unwrap().next().1["build"].as_str().unwrap().to_string();
+    let bearer = format!("Bearer {user}");
+    let mut answers = vec![
+        request(s.port, "GET", "/api/no-such-route", &[("Authorization", bearer.as_str())], None),
+        request(s.port, "GET", "/api", &[("Authorization", bearer.as_str())], None),
+        request(s.port, "GET", "/api/session", &[], None),
+        // The change stream refused: the page reads the build before it drops a session.
+        request(s.port, "GET", "/api/changes", &[], None),
+    ];
+    for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
+        answers.push(request(s.port, method, &path, &[("Authorization", bearer.as_str())], None));
+    }
+    for a in &answers {
+        assert_eq!(a.header("x-workriver-build"), Some(build.as_str()), "{} {}", a.status, a.body);
+    }
+    assert!(answers.iter().any(|a| a.status >= 400) && answers.iter().any(|a| a.status == 200));
+    assert_eq!(request(s.port, "GET", "/", &[], None).header("x-workriver-build"), None);
+}
+
+#[test]
 fn status_says_only_what_the_sign_in_page_shows() {
     let (_fx, s, user) = served();
     let data = s.data.to_str().unwrap().to_string();
@@ -899,7 +924,8 @@ fn the_subscription_is_registered_before_the_first_event() {
     let (name, first) = stream.next();
     assert_eq!(name, "stream");
     assert!(first["stream"].as_str().is_some_and(|n| n.len() == 32), "{first}");
-    assert_eq!(first.as_object().unwrap().len(), 1, "the first event names the stream alone: {first}");
+    assert!(first["build"].as_str().is_some_and(|b| !b.is_empty()), "{first}");
+    assert_eq!(first.as_object().unwrap().len(), 2, "the first event names the stream and the build alone: {first}");
     // A commit right after the first event is noticed.
     ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "renamed"})));
     let (name, notice) = stream.next();
@@ -1849,13 +1875,37 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
     let i = fx.team.intent.as_str();
     let all = whole(&s, &format!("/api/intents/{i}/tasks"), &user);
     assert!(all.len() > 500 && ids(&all).iter().collect::<BTreeSet<_>>().len() == all.len());
-    // Each nested list whole, in the task as the list and its own route give it.
+    // Each nested list whole, in the task's own route; the list carries none of them.
     for (task, list) in [(&t, "evidence"), (&t, "notes"), (&r, "findings")] {
         let d = ok(get(s.port, &format!("/api/tasks/{}", task.as_str()), &user));
         let part = d["task"][list].as_array().unwrap();
         assert_eq!(ids(part).iter().collect::<BTreeSet<_>>().len(), 51, "{list}");
         let listed = all.iter().find(|x| x["id"] == json!(task.as_str())).unwrap();
-        assert_eq!(&listed[list], &d["task"][list], "{list}");
+        assert!(listed.get(list).is_none(), "{list}");
+    }
+}
+
+#[test]
+fn an_intents_task_list_carries_its_rows_and_none_of_the_details_keys() {
+    // wire.md 4: the list is the ten fields its readers use, as the user and as a blind
+    // worker (its one task); the rest is `tasks/{id}`'s, which gives the same row.
+    let (fx, s, user) = served();
+    let i = fx.team.intent.as_str();
+    let row: BTreeSet<String> = ["id", "intent", "no", "line", "kind", "title", "state", "agent", "blind", "after"].map(String::from).into();
+    for (who, token) in [("the user", &user), ("a blind worker", &fx.blind)] {
+        let listed = ok(get(s.port, &format!("/api/intents/{i}/tasks"), token));
+        let items = listed["items"].as_array().unwrap();
+        assert!(!items.is_empty(), "{who}");
+        for item in items {
+            assert_eq!(keys(item), row, "{who}");
+            let detail = ok(get(s.port, &format!("/api/tasks/{}", item["id"].as_str().unwrap()), token));
+            let its_own: BTreeSet<String> = keys(&detail["task"]).difference(&row).cloned().collect();
+            assert!(its_own.contains("text") && its_own.contains("findings") && its_own.contains("delivery_note"), "{who}: {its_own:?}");
+            assert!(keys(item).is_disjoint(&its_own), "{who}");
+            for k in &row {
+                assert_eq!(item[k], detail["task"][k], "{who}: {k}");
+            }
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 // What decides the layout is the graph's shape alone: which tasks there are and what each comes
 // after. A task's state, title, agent or line changes how its node is drawn, never where it is,
 // so the layout runs again only when the shape's key changes (a new task, a new dependency).
-import type { Task, TaskState } from '../api/types'
+import type { TaskRow, TaskState } from '../api/wire'
 
 /** A node's size on the graph: P0's width; taller than P0's 50 px for its name, its title on
  *  two lines and its branch. */
@@ -23,7 +23,7 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
  * edges sorted, so that the same tasks and dependencies read in another order are the same shape,
  * with the same key and the same layout.
  */
-export function shapeOf(tasks: readonly Task[]): Shape {
+export function shapeOf(tasks: readonly TaskRow[]): Shape {
   const ids = [...new Set(tasks.map(t => t.id))].sort(byText)
   const known = new Set(ids)
   const edges = new Map<string, [string, string]>()
@@ -40,7 +40,7 @@ export function shapeKey(s: Shape): string {
 export type Positions = Map<string, { x: number; y: number }>
 
 /** The name the page draws for a task's id (page.md 3.4, decision 128): `i14#5`. */
-export const taskName = (intentNo: number, t: Pick<Task, 'no'>) => `i${intentNo}#${t.no}`
+export const taskName = (intentNo: number, t: Pick<TaskRow, 'no'>) => `i${intentNo}#${t.no}`
 
 /** How a state is drawn: water done, amber under way, violet waiting for the user, neutral not started. */
 export type Look = 'done' | 'doing' | 'you' | 'todo' | 'dropped'
@@ -58,6 +58,9 @@ export function look(state: TaskState): Look {
       return 'dropped'
     case 'todo':
       return 'todo'
+    default:
+      // The service's own states: one it does not send is its fault, thrown to the row's boundary.
+      throw new Error(`a task state the service does not send: ${state satisfies never}`)
   }
 }
 
@@ -73,7 +76,7 @@ export function branchTail(branch: string, max = 22): string {
 export type NodeFacts = {
   name: string
   title: string
-  kind: Task['kind']
+  kind: TaskRow['kind']
   look: Look
   branch: string | null
   agent: { name: string; working: boolean } | null
@@ -86,7 +89,7 @@ export type NodeFacts = {
 export const factsKey = (f: NodeFacts) => JSON.stringify(f)
 
 /** How a node stands to the line picked in the key: none picked, none of it shows a mark. */
-export function lineMark(t: Pick<Task, 'line'>, pickedLine: string | null): NodeFacts['mark'] {
+export function lineMark(t: Pick<TaskRow, 'line'>, pickedLine: string | null): NodeFacts['mark'] {
   if (pickedLine === null) return null
   return t.line === pickedLine ? 'line' : 'dim'
 }

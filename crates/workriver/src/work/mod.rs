@@ -1506,6 +1506,14 @@ pub struct TaskDetail {
     pub predecessor_dropped: bool,
 }
 
+/// A task as an intent's list gives it (R7): its row and the tasks it comes after, and
+/// nothing its detail reads besides (its findings, evidence, notes, delivery note).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRow {
+    pub task: Task,
+    pub after: Vec<TaskId>,
+}
+
 /// The one writer whose evidence a reader is limited to, if any (R8: a blind worker reads
 /// only what it wrote itself).
 fn only_by(p: &Principal<'_>) -> Option<AgentId> {
@@ -1565,7 +1573,7 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
 }
 
 /// R7 an intent's tasks by number, then id; R8 for a blind worker: its blind task alone.
-pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<TaskDetail>, Error> {
+pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, intent: &IntentId) -> Result<Vec<TaskRow>, Error> {
     let p = c.principal(view)?;
     let i = found("intent", intent, b.intent(O, view, intent)?)?;
     let rows = if let Some(blind) = p.blind() {
@@ -1576,7 +1584,22 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &d
         authorize(&p, Action::ReadTasks, &Target::intent(&i.project, intent))?;
         b.tasks(O, view, intent)?
     };
-    details(b, view, others, &p, rows)
+    let blind = p.blind().is_some();
+    let ids: Vec<TaskId> = rows.iter().map(|t| t.id.clone()).collect();
+    let mut deps = by_task(b.deps_of(O, view, &ids)?, |(task, _, _)| Some(task));
+    Ok(rows
+        .into_iter()
+        .map(|mut task| {
+            // R8, as in `details`: a blind worker is not told what its task was run with.
+            if blind {
+                task.asked = None;
+                task.ran_model = None;
+                task.delivery = None;
+            }
+            let after = deps.remove(&task.id).unwrap_or_default().into_iter().map(|(_, id, _)| id).collect();
+            TaskRow { task, after }
+        })
+        .collect())
 }
 
 /// R7 one task; R8 for a blind worker, its blind task.

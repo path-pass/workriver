@@ -4,7 +4,7 @@
 // space. No threshold and no colour of level (the user, 2026-12-10). Why the last reading
 // failed, when it did, in a quiet line.
 import { visible } from '@/content/visible'
-import type { Load as Read, Sample } from '../api/types'
+import type { Load as Read, Sample } from '../api/wire'
 import { useMachinesText } from './text'
 
 const HOUR = 60 * 60 * 1000

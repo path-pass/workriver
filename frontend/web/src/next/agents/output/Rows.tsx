@@ -5,7 +5,8 @@ import { useState } from 'react'
 import { hasText } from '@/i18n/next'
 import { cn } from '@/lib/utils'
 import * as calls from '../../api/calls'
-import type { OutputItem } from '../../api/types'
+import type { OutputItem } from '../../api/wire'
+import type { OutputRead, OutputRow } from '../../api/harness'
 import { useRefusalWords } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { useMinute } from '../../lib/clock'
@@ -15,7 +16,7 @@ import { Diff } from './Diff'
 import { visible } from '@/content/visible'
 import { Folded, Plain, Prose, useBytes } from './text'
 
-type Read = Extract<OutputItem, { body: Record<string, unknown> }>
+type Read = OutputRead
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 /** A harness's text as it is drawn: its controls visible. */
@@ -46,12 +47,14 @@ export function BlockRow({ b, agent, onMessage }: { b: Block } & RowsProps) {
         return <Unreadable />
       case 'row':
         return <One row={b.row} onMessage={onMessage} />
+      case 'came':
+        return <AsCame row={b.row} />
     }
   })()
   // "The harness's own frame" on a row: none for a block of deltas alone (decision 99).
-  const raw = b.kind === 'text' || b.kind === 'thinking' || b.kind === 'tool' ? b.raw : b.kind === 'row' ? b.row.seq : null
+  const raw = b.kind === 'text' || b.kind === 'thinking' || b.kind === 'tool' ? b.raw : b.kind === 'row' || b.kind === 'came' ? b.row.seq : null
   return (
-    <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' ? b.row.kind : undefined} data-seq={b.from}>
+    <div className="group px-4 py-1.5" data-block={b.kind} data-kind={b.kind === 'row' || b.kind === 'large' || b.kind === 'came' ? b.row.kind : undefined} data-seq={b.from}>
       {body}
       {/* Keyed by its row: a block whose last row changed offers that row's frame afresh. */}
       {raw !== null && <Raw key={raw} agent={agent} seq={raw} />}
@@ -69,7 +72,7 @@ function useCode() {
 function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => void }) {
   const { t } = useAgentsText()
   const code = useCode()
-  const b = row.body
+  const b = row.fields
   const quiet = (text: string, tone?: string) => <p className={cn('text-xs', tone ?? 'text-ink-2')}>{text}</p>
   switch (row.kind) {
     case 'prompt': {
@@ -118,17 +121,29 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
     case 'other':
       return (
         <Folded label={t('out.other')}>
-          <Plain text={JSON.stringify(b.native ?? b, null, 2)} />
+          <Plain text={JSON.stringify(b.native ?? row.body, null, 2)} />
         </Folded>
       )
+    default:
+      // A kind the page has no drawing of (wire.md 3).
+      return <AsCame row={row as Read} />
   }
+}
+
+/** A row as it came (wire.md 3): its kind's name, its body as the JSON it is, whatever value. */
+function AsCame({ row }: { row: OutputRow }) {
+  return (
+    <Folded label={shownText(row.kind)}>
+      <Plain text={JSON.stringify(row.body, null, 2) ?? String(row.body)} />
+    </Folded>
+  )
 }
 
 /** A turn's divider: started, or ended with how, its usage and its diff when given. */
 function Turn({ row }: { row: Read }) {
   const { t, num: n } = useAgentsText()
   const code = useCode()
-  const b = row.body
+  const b = row.fields
   const turn = row.turn ?? ''
   if (b.phase === 'started')
     return (
@@ -179,17 +194,17 @@ function Tool({ b: { started, last, streamed, open } }: { b: Extract<Block, { ki
   const code = useCode()
   // A tool's block has a row once its first came; a delta of it alone has none yet.
   const first = started ?? last
-  const b = last?.body ?? {}
+  const b = last?.fields ?? {}
   const done = b.phase === 'completed'
   const exit = num(b.exit)
-  const input = shown(b.input ?? started?.body.input) ?? (streamed.input || null)
+  const input = shown(b.input ?? started?.fields.input) ?? (streamed.input || null)
   const output = shown(b.output) ?? (streamed.output || null)
-  const kind = str(b.tool ?? started?.body.tool)
+  const kind = str(b.tool ?? started?.fields.tool)
   return (
     <div className="flex flex-col gap-1 rounded-sm border border-line px-2.5 py-1.5" data-tool={kind}>
       <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
         <span className="text-ink-2">{code('out.tool', kind)}</span>
-        <span className="min-w-0 font-mono break-all">{shownText(b.title) || shownText(started?.body.title)}</span>
+        <span className="min-w-0 font-mono break-all">{shownText(b.title) || shownText(started?.fields.title)}</span>
         {done ? (
           <span className={cn(exit !== null && exit !== 0 ? TONE.hold : 'text-ink-2')} data-exit={exit ?? undefined}>
             {exit !== null ? t('out.exit', { code: exit }) : t('out.completed')}

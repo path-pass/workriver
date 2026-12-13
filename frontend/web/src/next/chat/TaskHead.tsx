@@ -5,11 +5,11 @@
 import { useContext, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
-import type { Task, TaskDetail } from '../api/types'
+import type { TaskDetail, TaskRow } from '../api/wire'
 import { Chip, RefsContext } from './refs'
 import { useChatText } from './text'
 
-export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: TaskDetail; tasks: Task[] }) {
+export function TaskHead({ intentNo, task, tasks }: { intentNo?: string; task: TaskDetail; tasks: TaskRow[] }) {
   const { t } = useChatText()
   const lookup = useContext(RefsContext)!
   const byId = new Map(tasks.map(x => [x.id, x]))

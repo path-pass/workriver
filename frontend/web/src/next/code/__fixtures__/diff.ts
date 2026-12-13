@@ -4,7 +4,7 @@
 // file's A5a tests assert them (`a_lines_diff_is_base_to_head_in_its_repository`,
 // `one_commits_diff`, `the_diff_pages_by_file_in_one_snapshot`), and a commit as `wire::named`
 // writes it.
-import type { FilePatch, LineDiff } from '../../api/types'
+import type { FilePatch, LineDiff } from '../../api/wire'
 import route from './route.json'
 import whole from './whole.json'
 
@@ -16,6 +16,8 @@ export const file = (path: string): FilePatch => ROUTE.files.items.find(f => f.p
 export const C2 = '2'.repeat(40)
 export const C1 = '1'.repeat(40)
 export const FORK = 'f'.repeat(40)
+/** Where a reading is: the service names it on every page (opaque to the page). */
+export const READING = 'reading-1'
 
 export const COMMITS = [
   { hash: C2, subject: 'c2: b', author: 'someone', date: '2026-12-10T10:02:00+01:00', task: null },
@@ -23,11 +25,11 @@ export const COMMITS = [
 ]
 
 /** The whole line in one page: every kind of change. */
-export const WHOLE: LineDiff = { line: 'l1', from: FORK, to: C2, commits: COMMITS, more_commits: false, paths: ROUTE.paths, more_paths: ROUTE.more_paths, files: { items: ROUTE.files.items } }
+export const WHOLE: LineDiff = { line: 'l1', from: FORK, to: C2, reading: READING, commits: COMMITS, more_commits: false, paths: ROUTE.paths, more_paths: ROUTE.more_paths, files: { items: ROUTE.files.items } }
 
 /** The same, two files a page: the first page (with the commits and every path), then the one read on from it. */
 export const FIRST: LineDiff = { ...WHOLE, files: { items: ROUTE.files.items.slice(0, 2), next: 'p1' } }
-export const SECOND: LineDiff = { line: 'l1', from: FORK, to: C2, files: { items: ROUTE.files.items.slice(2) } }
+export const SECOND: LineDiff = { line: 'l1', from: FORK, to: C2, reading: READING, files: { items: ROUTE.files.items.slice(2) } }
 
 /** One commit's (`?commit=`): its own files, the line's commits beside them. */
 export const ONE: LineDiff = { ...WHOLE, commit: C1, paths: [{ path: 'a.txt', status: 'M' }], files: { items: [file('a.txt')] } }

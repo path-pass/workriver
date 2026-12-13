@@ -19,7 +19,8 @@ async function pageBuild(mock: string) {
   const result = await build({
     envDir: false,
     logLevel: 'silent',
-    define: { 'import.meta.env.VITE_MOCK': JSON.stringify(mock) },
+    // One build id for both builds: each build names its own (wire.md 3), which is not what is compared.
+    define: { 'import.meta.env.VITE_MOCK': JSON.stringify(mock), __WORKRIVER_BUILD__: JSON.stringify('graph-test') },
     plugins: [
       capture(),
       {
@@ -36,6 +37,7 @@ async function pageBuild(mock: string) {
   for (const output of Array.isArray(result) ? result : [result]) {
     if (!('output' in output)) throw new Error('Expected a completed build')
     for (const f of output.output) {
+      if (f.fileName === 'build.txt') continue
       files.set(f.fileName, createHash('sha256').update(f.type === 'chunk' ? f.code : f.source).digest('hex'))
     }
   }

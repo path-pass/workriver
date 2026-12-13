@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { CODE_LIFE_S, codeIn, startSession, TOKEN_KEY, type Deps } from './session'
+import { Stop } from './build'
+import { CODE_LIFE_S, codeIn, exchange, startSession, takeCode, TOKEN_KEY, type Deps } from './session'
 
 const code = 'a'.repeat(64)
 
@@ -71,6 +72,22 @@ describe('the sign-in exchange', () => {
     expect(await startSession(t.d)).toEqual({ kind: 'none' })
     expect(t.replaced).toEqual(['/projects?x=1'])
     expect(t.posted).toEqual([])
+  })
+
+  it('a stopped page sends no sign-in: a new code stays in the address, for the reload to exchange (wire.md 3)', async () => {
+    const t = deps(`#code=${code}`, new Response(JSON.stringify({ token: 'T' }), { status: 200 }))
+    const stop = new Stop()
+    stop.stop()
+    const b = { build: 'b1', stop }
+    // A code that came to the document after it stopped (main.tsx's `fresh`): not taken, not posted.
+    expect(takeCode(t.d, b)).toBeNull()
+    expect(await exchange(t.d, code, b)).toEqual({ stopped: true })
+    expect(t.replaced).toEqual([])
+    expect(t.posted).toEqual([])
+    expect(t.store.has(TOKEN_KEY)).toBe(false)
+    // The reload is a new document, not stopped: it takes the code and exchanges it.
+    expect(await startSession(t.d, undefined, { build: 'b1', stop: new Stop() })).toEqual({ kind: 'session', token: 'T' })
+    expect(t.replaced).toEqual(['/projects?x=1'])
   })
 
   it('with no code, the kept token and no request', async () => {

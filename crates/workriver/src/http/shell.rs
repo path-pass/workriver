@@ -14,6 +14,12 @@
 //! it still removes a sign-in fragment from the address, by a script of its own
 //! ([`NOT_BUILT_SCRIPT`]), as the built page does: whatever build serves the shell, the code
 //! does not stay in the address.
+//!
+//! **One build** (wire.md 3): `vite build` writes its id beside the page (`build.txt`);
+//! [`build`] reads it from the embedded build, and every API answer ([`answer::guard`]) and the
+//! change stream's first event name it, so a page of another build stops and says so.
+
+use std::sync::OnceLock;
 
 use axum::Router;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
@@ -38,13 +44,27 @@ pub const NOT_BUILT_SCRIPT: &str = "if (/^#code=/.test(location.hash)) history.r
 /// and no frame either way: it shows none and is shown in none.
 pub const POLICY: &str = "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
 
+/// The header that names the build on every API answer.
+pub const BUILD_HEADER: &str = "x-workriver-build";
+
+/// The id of the page build this service holds, `none` before the build exists.
+pub(super) fn build() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(build_of::<Build>)
+}
+
+/// The id `E` was built with: its `build.txt`, trimmed; `none` for a build without one.
+fn build_of<E: RustEmbed>() -> String {
+    E::get("build.txt").map(|f| String::from_utf8_lossy(&f.data).trim().to_string()).filter(|id| !id.is_empty()).unwrap_or_else(|| "none".into())
+}
+
 pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().fallback(shell)
 }
 
 async fn shell(uri: Uri) -> Response {
     let path = uri.path();
-    if path == "/api" || path.starts_with("/api/") {
+    if super::answer::is_api(path) {
         return Refusal::missing("http.no_route", format!("no route {path}")).into_response();
     }
     serve::<Build>(path)
@@ -131,6 +151,13 @@ mod tests {
         let page = serve::<Fixture>("/projects/x");
         assert!(kind(&page).starts_with("text/html"));
         assert!(body(page).await.contains("/assets/app.js"));
+    }
+
+    /// A build names the id `vite build` wrote beside it; no build names `none`.
+    #[test]
+    fn a_build_names_its_id() {
+        assert_eq!(build_of::<Fixture>(), "b5d1c0de");
+        assert_eq!(build_of::<Missing>(), "none");
     }
 
     /// Before the build exists, a path of the page is a shell that says so, and carries the

@@ -165,7 +165,7 @@ async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response
     .await?;
     let mut name = [0u8; 16];
     ids::random(&mut name);
-    let first = serde_json::to_string(&Opened { stream: ids::hex(&name) }).expect("a stream's name is text");
+    let first = serde_json::to_string(&Opened { stream: ids::hex(&name), build: super::shell::build().to_string() }).expect("a stream's name is text");
     Ok(Sse::new(events(held, first)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
 }
 
@@ -196,11 +196,13 @@ fn events(held: Held, first: String) -> impl Stream<Item = Result<Event, Infalli
     })
 }
 
-/// The first event of a stream (`stream`): its name.
+/// The first event of a stream (`stream`): its name, and the page build this service holds
+/// (wire.md 3: a page of another build stops).
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct Opened {
     stream: String,
+    build: String,
 }
 
 /// A notice as it is sent (`change`): its kinds, and nothing of where.

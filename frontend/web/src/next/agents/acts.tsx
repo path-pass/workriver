@@ -9,7 +9,7 @@ import { Button } from '@/ui/primitives/button'
 import { Tip } from '@/ui/Tip'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Agent } from '../api/types'
+import type { Agent } from '../api/wire'
 import { RefusalLine } from '../app/frames'
 import { ActDialog } from '../projects/forms'
 import { waitingCount, type Act } from './line'
@@ -22,7 +22,7 @@ export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]
   const [closing, setClosing] = useState<Agent | null>(null)
   if (acts.length === 0 && closing === null) return null
   const stop = (key?: string) => (
-    <Button key={key} variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run(() => calls.stopTurn(a.id, a.generation, a.turn!))} data-act="stop">
+    <Button key={key} variant="outline" size="xs" disabled={w.busy} onClick={() => void w.run(() => calls.stopTurn(a.id, { generation: a.generation, turn: a.turn }))} data-act="stop">
       {t('acts.stop')}
     </Button>
   )
@@ -64,7 +64,7 @@ export function LineActs({ agent: a, acts, onPick }: { agent: Agent; acts: Act[]
           ask={closing.role === 'worker' ? t('acts.closeAskWorker', { name: closing.name }) : t('acts.closeAsk')}
           submit={t('acts.closeSubmit')}
           danger
-          onSubmit={() => calls.closeAgent(closing.id, closing.generation)}
+          onSubmit={() => calls.closeAgent(closing.id, { generation: closing.generation })}
         />
       )}
     </div>

@@ -7,7 +7,7 @@
 import * as calls from '../api/calls'
 import type { Post } from '../api/conversation'
 import { MOST_FILES, MOST_NAME_BYTES, MOST_POST_BYTES } from '../api/limits'
-import type { Resolved } from '../api/types'
+import type { Resolution } from '../api/wire'
 import { readAgents } from './agents'
 
 export interface Found {
@@ -46,7 +46,7 @@ export function namedAgents(text: string, prose: Prose, agents: readonly { id: s
 }
 
 /** The text as sent: each name resolved replaced by its id, each agent named by its reference. */
-export function outgoing(text: string, prose: Prose, resolved: ReadonlyMap<string, Resolved>, agents: readonly { id: string; name: string }[]): string {
+export function outgoing(text: string, prose: Prose, resolved: ReadonlyMap<string, Resolution>, agents: readonly { id: string; name: string }[]): string {
   const swaps: { start: number; end: number; to: string }[] = []
   for (const f of typedNames(text, prose)) {
     const r = resolved.get(f.written)
@@ -64,7 +64,7 @@ export interface Handed extends Post {
   /** The project's agents, as the box had them; undefined: it had not read them, the post reads them. */
   agents: readonly { id: string; name: string }[] | undefined
   /** The names the box has already resolved. */
-  known: ReadonlyMap<string, Resolved>
+  known: ReadonlyMap<string, Resolution>
 }
 
 /**

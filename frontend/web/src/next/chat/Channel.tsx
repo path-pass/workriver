@@ -19,9 +19,9 @@ import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
 import { unnamed } from '../app/route'
 import type { Agents } from './agents'
-import type { Message } from '../api/types'
+import type { Message } from '../api/wire'
 import type { Held } from './list'
-import { MessageRow, PendingContext, SeenContext } from './Message'
+import { ListedRow, PendingContext, SeenContext } from './Message'
 import { OpenedContext, type Opened } from './opened'
 import { Seen } from './seen'
 import { pendingId, sentSince, usePending, type Outbox } from './outbox'
@@ -143,7 +143,7 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
 }
 
 /** A row drawn again only when its message or whether it is the one jumped to changes: a page put drawn the page alone. */
-const Row = memo(MessageRow)
+const Row = memo(ListedRow)
 
 /** What the view meets: its rows (indexes among the rows), and the zone's (window.ts). */
 interface Meets {

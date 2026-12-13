@@ -157,7 +157,7 @@ impl Gen {
                 let x = self.machines.iter().position(|mc| mc.me == me).ok_or_else(|| anyhow!("intent {}'s machine is none of the profile's", intent.id))?;
                 let (agents, needs) = a.b.read(|v| -> anyhow::Result<_> {
                     let agents = m("agents", agents::list_agents(a.b, v, &self.user, project, Some(&intent.id), false))?;
-                    let tasks = m("tasks", crate::work::tasks(a.b, v, a.others, &self.user, &intent.id))?;
+                    let tasks = m("tasks", crate::work::tasks(a.b, v, &self.user, &intent.id))?;
                     Ok((agents, tasks.iter().any(|t| t.task.kind == Kind::Gate && t.task.state == TaskState::Waiting)))
                 })?;
                 let lead = agents.iter().find(|g| matches!(g.scope, RoleScope::Teamlead(_))).cloned().ok_or_else(|| anyhow!("live intent {} has no teamlead", intent.id))?;
@@ -229,7 +229,7 @@ impl Gen {
         let pass = self.gate_waits(one, Vec::new(), tick)?;
         let fail = self.gate_waits(two, Vec::new(), tick)?;
         let a = &self.machines[0];
-        let tasks = a.b.read(|v| m("tasks", crate::work::tasks(a.b, v, a.others, &self.user, &one.intent.id)))?;
+        let tasks = a.b.read(|v| m("tasks", crate::work::tasks(a.b, v, &self.user, &one.intent.id)))?;
         let open = tasks.iter().find(|t| t.task.kind == Kind::Implement && matches!(t.task.state, TaskState::Todo | TaskState::Doing)).ok_or_else(|| anyhow!("live intent {} has no open task", one.intent.id))?;
         let early = self.gate_waits(one, vec![open.task.id.clone()], tick)?;
         let answers = [

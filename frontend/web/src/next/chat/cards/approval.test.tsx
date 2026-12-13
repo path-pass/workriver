@@ -9,7 +9,8 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live, READ_EVERY_MS } from '../../api/live'
-import type { Approval, Message, RequestWhole } from '../../api/types'
+import type { Approval, Message, RequestWhole } from '../../api/wire'
+import { fieldsOf, formOf } from '../../api/harness'
 import { LiveContext } from '../../api/useLive'
 import { LARGE } from '../../agents/output/text'
 import { MessageRow, RowContext } from '../Message'
@@ -91,12 +92,85 @@ const later = () => {
   const p = new Promise(r => (give = r))
   return { p, give }
 }
+/** Whether `text` is the JSON of `v`. */
+const sameJson = (text: string | null, v: unknown) => {
+  try {
+    return JSON.stringify(JSON.parse(text ?? '')) === JSON.stringify(v)
+  } catch {
+    return false
+  }
+}
 const enabled = (label: string) => button(label) !== undefined && !button(label)!.disabled
+
+describe("a request of a kind the page has no drawing of is drawn as it came and answered as any other (wire.md 3)", () => {
+  const unknownOf = (more: Partial<Approval>) => ({ ...approvalOf(cardOf('command')), kind: 'hologram', why: null, ...more }) as unknown as Approval
+  const whole = (a: Approval, body: unknown) => ({ ...f.asks.command.request, request: { ...f.asks.command.request.request, approval: a.id, body } })
+
+  it('its head is its kind, the request is shown whole as text, and every option it offers is enabled and sent', async () => {
+    const a = unknownOf({ options: [{ id: 'accept', label: null }, { id: 'other:2', label: 'Beam up' }, { id: 'decline', label: null }] } as Partial<Approval>)
+    const body = { native: { beam: '<b>up</b>' }, options: [{ id: 'other:2', payload: { beam: true } }] }
+    svc.request = () => whole(a, body)
+    await draw(withApproval(cardOf('command'), a))
+    await vi.waitFor(() => expect(card().querySelectorAll('pre').length).toBeGreaterThan(1))
+    expect(card().querySelector('[data-unknown-kind]')!.textContent).toBe('hologram')
+    expect([...card().querySelectorAll('pre')].some(p => sameJson(p.textContent, body))).toBe(true)
+    expect(card().querySelector('b')).toBeNull()
+    expect(buttons()).toEqual(['accept', 'Beam up', 'decline'])
+    expect([enabled('accept'), enabled('Beam up'), enabled('decline')]).toEqual([true, true, true])
+    await press('accept')
+    expect(svc.answers).toEqual([[a.id, { option: 'accept' }]])
+  })
+
+  it('its form is filled in and sent as any other', async () => {
+    const form = { questions: [{ id: 'q', text: 'Which beam?', other: false, options: [{ label: 'Red' }, { label: 'Blue' }] }] }
+    const a = unknownOf({ options: undefined, form } as Partial<Approval>)
+    svc.request = () => whole(a, { form })
+    await draw(withApproval(cardOf('command'), a))
+    await act(async () => card().querySelector<HTMLInputElement>('[data-question="q"] input')!.click())
+    await press('send')
+    expect(svc.answers).toEqual([[a.id, { answer: { q: ['Red'] } }]])
+  })
+})
+
+describe('a form or an answer of a shape the page cannot read is shown as the JSON it is, never thrown nor emptied (wire.md 3)', () => {
+  it('a form whose questions are of another shape is its JSON, and offers nothing to fill in', async () => {
+    for (const form of [{ questions: [null] }, { questions: [{ id: 'q', text: 3 }] }, { questions: [{ id: 'q', text: 't', options: 'Red' }] }, { questions: [{ id: 'q', text: 't', options: [{ name: 'Red' }] }] }]) {
+      const a = { ...approvalOf(cardOf('question')), options: undefined, form } as unknown as Approval
+      await draw(withApproval(cardOf('question'), a))
+      expect(card().querySelector('[data-form]')).toBeNull()
+      expect([...card().querySelectorAll('pre')].some(p => sameJson(p.textContent, form))).toBe(true)
+    }
+  })
+
+  it('a question with no option and no free text cannot be answered: its form is its JSON; one with free text alone is asked as text', async () => {
+    for (const form of [{ questions: [{ id: 'q', text: 'Pick', other: false }] }, { questions: [{ id: 'q', text: 'Pick' }] }, { questions: [{ id: 'q', text: 'Pick', other: false, options: [] }] }]) {
+      const a = { ...approvalOf(cardOf('question')), options: undefined, form } as unknown as Approval
+      await draw(withApproval(cardOf('question'), a))
+      expect(card().querySelector('[data-form]')).toBeNull()
+      expect([...card().querySelectorAll('pre')].some(p => sameJson(p.textContent, form))).toBe(true)
+    }
+    const text = { questions: [{ id: 'q', text: 'Why?', other: true }] }
+    const a = { ...approvalOf(cardOf('question')), options: undefined, form: text } as unknown as Approval
+    await draw(withApproval(cardOf('question'), a))
+    expect(card().querySelector('[data-question="q"] input[type="text"]')).not.toBeNull()
+  })
+
+  it("an answer given of another shape is said as its JSON; one naming an option no longer offered, as its id", async () => {
+    const q = approvalOf(cardOf('question'))
+    const odd = { ...q, state: 'settled', settled_how: 'answered', answers: [{ ...(q.answers[0] ?? {}), id: 'x1', option: undefined, answer: { shade: 'Blue' }, said: null, delivery: { state: 'effect' } }] } as unknown as Approval
+    await draw(withApproval(cardOf('question'), odd))
+    expect(text()).toContain('{"shade":"Blue"}')
+    const c = approvalOf(cardOf('command'))
+    const gone = { ...c, state: 'settled', settled_how: 'answered', answers: [{ id: 'x2', option: 'other:9', said: null, delivery: { state: 'effect' } }] } as unknown as Approval
+    await draw(withApproval(cardOf('command'), gone))
+    expect(text()).toContain('other:9')
+  })
+})
 
 describe('an accepting option waits for what accepting does, on the card whole; refusing never waits (8.3)', () => {
   it("a file's change not recorded, still read, failed, with no diff, or too long to draw whole: accept off, decline and cancel on (P1-1)", async () => {
     const whole = f.asks.file.request
-    const body = whole.item!.body
+    const body = fieldsOf(whole.item!.body)
     const cases: [string, () => unknown][] = [
       ['not recorded', () => ({ ...whole, item: null })],
       ['reading', () => new Promise(() => {})],
@@ -128,7 +202,7 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     expect([enabled('accept'), enabled('amend the exec policy')]).toEqual([true, true])
   })
 
-  it('an option the page does not understand (a new id, a harness\'s other:N) is drawn with its terms and never enabled, before R11 or after (P1-1)', async () => {
+  it("an option the page has no words for (a new id, a harness's other:N) is drawn with the harness's label and its terms as they came, and is chosen as any other once they are on the card", async () => {
     const r = later()
     svc.request = () => r.p
     const ask = f.asks.command
@@ -143,15 +217,28 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     // Before R11: neither is drawn, accept waits, cancel is there.
     expect(buttons()).toEqual(['accept', 'cancel'])
     expect([enabled('accept'), enabled('cancel')]).toEqual([false, true])
-    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...ask.request.request.body, options: offered } } }))
+    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...fieldsOf(ask.request.request.body), options: offered } } }))
     await vi.waitFor(() => expect(buttons()).toEqual(['accept', 'accept_forever', 'Proceed anyway', 'cancel']))
-    // After R11: drawn with their terms, and off; what the page understands is on.
+    // After R11: drawn with their terms, and on as any other.
     const terms = [...card().querySelectorAll('[data-terms] div')].map(d => [d.querySelector('dt')!.textContent, JSON.parse(d.querySelector('pre')!.textContent!)])
     expect(terms).toEqual([
       ['accept_forever', { acceptForever: true }],
       ['Proceed anyway', { proceedAnyway: {} }],
     ])
-    expect([enabled('accept'), enabled('accept_forever'), enabled('Proceed anyway'), enabled('cancel')]).toEqual([true, false, false, true])
+    expect([enabled('accept'), enabled('accept_forever'), enabled('Proceed anyway'), enabled('cancel')]).toEqual([true, true, true, true])
+    await press('Proceed anyway')
+    expect(svc.answers).toEqual([[a.id, { option: 'other:3' }]])
+  })
+
+  it('an option whose terms the request does not carry is not drawn, nor answerable, until they are; refusing still is', async () => {
+    const ask = f.asks.command
+    const a = { ...approvalOf(cardOf('command')), options: [{ id: 'other:1', label: 'Go' }, { id: 'cancel', label: null }] } as unknown as Approval
+    svc.request = () => ({ ...ask.request, request: { ...ask.request.request, body: { ...fieldsOf(ask.request.request.body), options: [{ id: 'cancel', payload: 'cancel' }] } } })
+    await draw(withApproval(cardOf('command'), a))
+    await vi.waitFor(() => expect(svc.requests.length).toBeGreaterThan(0))
+    await act(async () => {})
+    expect(buttons()).toEqual(['cancel'])
+    expect(enabled('cancel')).toBe(true)
   })
 
   it('a grant of permissions comes with the permission set and scope it grants, never before them (P1-3)', async () => {
@@ -177,9 +264,9 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     const edit = { ...approvalOf(cardOf('tool')), summary: 'notes.txt' }
     await draw(withApproval(cardOf('tool'), edit))
     expect([enabled('accept'), enabled('decline'), enabled('cancel')]).toEqual([false, true, true])
-    const native = ask.request.request.body.native as { request: Record<string, unknown> }
+    const native = fieldsOf(ask.request.request.body).native as { request: Record<string, unknown> }
     const input = { file_path: 'notes.txt', old_string: 'keep', new_string: 'rm -rf ~/x' }
-    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...ask.request.request.body, native: { ...native, request: { ...native.request, tool_name: 'Edit', input } } } } }))
+    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...fieldsOf(ask.request.request.body), native: { ...native, request: { ...native.request, tool_name: 'Edit', input } } } } }))
     await vi.waitFor(() => expect(card().querySelector('[data-tool]')).not.toBeNull())
     expect(card().querySelector('[data-tool]')!.textContent).toContain('Edit')
     expect(JSON.parse(card().querySelector('[data-tool] pre')!.textContent!)).toEqual(input)
@@ -240,7 +327,7 @@ describe('an approval (8.3)', () => {
   /** The file card drawn with its item's patch as `diff`. */
   const fileWith = async (diff: string) => {
     const whole = f.asks.file.request
-    svc.request = () => ({ ...whole, item: { ...whole.item!, body: { ...whole.item!.body, diff } } })
+    svc.request = () => ({ ...whole, item: { ...whole.item!, body: { ...fieldsOf(whole.item!.body), diff } } })
     await draw(cardOf('file'))
     await vi.waitFor(() => expect(card().querySelector('[data-change]')).not.toBeNull())
     return card().querySelector('[data-change]')!
@@ -250,7 +337,7 @@ describe('an approval (8.3)', () => {
     const a = approvalOf(cardOf('file'))
     const b = { ...a, id: 'another-approval' }
     const whole = f.asks.file.request
-    const other = { ...whole.item!, body: { ...whole.item!.body, diff: '--- /dev/null\n+++ b/other.txt\n@@ -0,0 +1,1 @@\n+other\n' } }
+    const other = { ...whole.item!, body: { ...fieldsOf(whole.item!.body), diff: '--- /dev/null\n+++ b/other.txt\n@@ -0,0 +1,1 @@\n+other\n' } }
     svc.request = id => ({ ...whole, request: { ...whole.request, approval: id }, item: id === a.id ? whole.item : other })
     await draw(cardOf('file'))
     await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt'))
@@ -427,7 +514,7 @@ describe("a model's question (8.4)", () => {
 
   it('a question whose id is a name every object has (constructor) is asked and answered as any other (P2-1)', async () => {
     const a = approvalOf(cardOf('question'))
-    const form = { ...a.form!, questions: a.form!.questions.map(q => ({ ...q, id: 'constructor' })) }
+    const form = { ...formOf(a.form)!, questions: formOf(a.form)!.questions.map(q => ({ ...q, id: 'constructor' })) }
     await draw(withApproval(cardOf('question'), { ...a, form }))
     expect(text()).toContain('Which shade?')
     expect(button('send')!.disabled).toBe(true)

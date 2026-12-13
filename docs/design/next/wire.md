@@ -140,18 +140,42 @@ end at a start only through the development entry (`access::end_sessions`, calle
 - **Another build is found, and the page does not reload itself.** `vite build` makes one id per build, compiled into the
   page as a constant and written beside it as `dist/build.txt`; the service reads that
   file from its embedded build (`B/http/shell.rs`) and names it on every API answer (a
-  header, `x-workriver-build`) and in the stream's first event. `client.ts` and
-  `stream.ts` compare it with the page's own before they hand anything on. On a
+  header, `x-workriver-build`) and in the stream's first event. `client.ts`,
+  `stream.ts` and `session.ts` compare it with the page's own before they hand anything
+  on or act on it (a 401 drops no session, a sign-out ends none, a notice counts only
+  after a first event that reads as one). On a
   difference the page stops, keeps what is on screen and shows one fixed line with a
   reload control; it never loads the document again by itself (an automatic reload
   discards unsent text and can loop). **The manager's decision of 2026-12-13**, which the
-  user let go on as it is for now («14条 先这么推进»). **Not built yet.** Under `vite serve` the page's id is `dev` and is not
-  compared (that page is no build). **C3 merges after W1c.**
+  user let go on as it is for now («14条 先这么推进»). Stopped, it hands on no answer whose
+  headers come after the stop, whatever build they name (its request's promise never
+  settles); after the stop no new request is sent (no sign-in either: a code that comes
+  later stays in the address, for the reload to exchange) and no stream is opened or
+  reopened; an answer whose headers named this page's build before the stop is still
+  delivered to its caller, its body read to its end (**the manager's decision** of
+  2026-12-13, not the user's, from the re-check of W1c: that answer is this build's data,
+  and the stop is against another build's). The line is "workriver was updated: reload
+  this page". A sign-in
+  answered by another build keeps the session it gave (the code is spent; the next
+  document uses it) and stops. Under `vite serve` the page's id is `dev` and is not
+  compared (that page is no build). **C3 merges after W1c.** As
+  built: `vite.config.ts` defines `__WORKRIVER_BUILD__` and emits `build.txt`;
+  `W/api/build.ts` holds the page's id, the compare (`otherBuild`: never for `dev`, never
+  for an answer that names none) and the document's one `Stop`; `W/app/Connection.tsx`
+  draws the line in the connection bar's place; `B/http/shell.rs` reads `build.txt` once
+  (`none` for an embedded build without one); `B/http/answer.rs` names it on every API
+  answer (`/api` and under it, `answer::is_api`), refusals and unknown routes included,
+  never on the shell's own files; the stream's first event is `Opened { stream, build }`.
 - **No decode at run time.** The cast in `client.ts` stays the one place bytes become
   types.
 - **Fail-fast**: every switch over an enum the service owns is exhaustive with
   `satisfies never` (`Records.tsx:117` already is); with `RecordKind` generated, a kind
-  with no arm does not compile. At run time the default arm still throws.
+  with no arm does not compile. At run time the default arm still throws, so a row's fault
+  reaches its boundary. A field the service always sends to this caller is never filled
+  in when it is missing: where one answer type serves several callers or forms of a route
+  and marks it optional (a machine's `sign_in`, the user's; the open to-dos' `archived`;
+  a start's `intent`), `calls.ts` asserts it and refuses the answer as `Broken` (a
+  receipt not read back stays one).
 - **One drawn fallback row**: an error boundary around each message row of the
   conversation list draws "this message cannot be shown" with the message's id and logs
   the error; the rest of the channel draws. No other boundary.
@@ -171,6 +195,25 @@ page shows an unknown one as itself (its text, or the JSON as text), never throw
 
 Until each is typed there, the page keeps its own reader of it (`Form`, `Question`, an
 output body's parts), which takes the `unknown` and draws what it does not know as itself.
+As built, they are `W/api/harness.ts`, the one hand-written file of the wire besides
+`Receipt<T>`: `OptionId`, `ApprovalKind` with `approvalKind` (null for a kind it has no
+drawing of), `Form` and `Question` with `formOf` (every field it reads checked),
+`formAnswerOf`, `fieldsOf` (a JSON value read as an object's fields), `OutputKind`,
+`OutputRead` with `outputRead` (the body kept as it came, its `fields` beside it),
+`DeltaOf`.
+
+**Knowing a kind or an option decides only how it is drawn** (the user, 2026-12-13): no
+behaviour, no enabling and no notice depends on it. A request of a kind with no drawing of
+its own is headed by its kind and shown as it came (its summary, where it runs, the whole
+request as text); its options are each enabled under the card's one rule (one that accepts
+once everything that decides it is on the card, whole; for such a kind, the request), and
+its form is filled in as any other. An option with no words of the page's is drawn with the
+harness's label (else its id) and its terms as they came, and is chosen as any other once
+they are on the card. A form of a shape the page cannot read, and an answer of one, are
+shown as the JSON they are. An output row of a kind with no drawing is its kind, with its
+body folded as the JSON it came as, whatever value that is. An unusable reason without
+words is said as the harness stated it. The service's chat page answer is `ChatPage` (the
+page has its own `Conversation`, a place), and `Names` is a transparent map.
 
 ## 4. The thin task row
 
@@ -191,6 +234,9 @@ from the generator's texts (`B/dev/seed/words.rs`; not measured): a thin row is 
 is long, 2 to 20 KB, three times in ten) and the findings (about 300 bytes each, 1.2 MB)
 make it several MB, about ten times more, read by three readers at every `work` notice
 while that intent's flow and a thread are open. The slice measures it (section 6, W1d).
+Measured on the year set (seed 1, release build): the large intent's list was 2,810,940
+bytes (1,874 a row) and is 469,790 (313 a row); a warm read went from about 30 ms to 5 ms.
+One task's detail is 1,037 bytes, the same before and after.
 
 ## 5. An intent's state words, and what may be done
 
@@ -260,7 +306,7 @@ the projects dictionary in English, Chinese and Japanese.
 |---|---|---|---|---|
 | **W1a** generator and vocabulary | ts-rs in `crates/workriver`; the unit-like states derive and the wire spells them by serde; `RecordKind` and the posts take it, and a stored kind that is none of them is a broken store; the test and its write mode; `wire.ts` first generated (the states); `types.ts` imports them | `Cargo.toml`, the states' modules, `B/http/wire.rs`, `B/work/posts.rs`, `B/merges/posts.rs`, `B/agents/mod.rs`, `B/delivery/posts.rs`, `B/http/wire/typescript.rs`, `W/api/wire.ts` | 350 | The staleness test; the suite green |
 | **W1b** answers as types (service) | `wire.rs` into `B/http/wire/` structs; `id!` and `Role` derive (item 3, item 2); every handler's answer a type; `Situation` by name, with `line.ts`'s switch on the names and the `Situation` of `types.ts` it reads; the `value()` producers (`CloseOutcome`, `Listed`, the sweep's report) typed; the request structs derive `TS` | `B/http/*.rs`, `B/ids.rs`, `B/views/agent.rs`, `B/agents/runtime.rs`, `B/agents/sidecars/sweep.rs`, `W/agents/line.ts`, `W/api/types.ts` | 1,050 (−800) | The route tests of rule 1 unchanged and green: the JSON is the same but `situation.row`; the agents e2e |
-| **W1c** the page on the generated file, and one build | `types.ts` removed but the harness's readers (section 3); `calls.ts` names the answer and body types; the message row's boundary; the build id (`vite.config.ts`, `dist/build.txt`, the header and the stream's first event, the compare in `client.ts` and `stream.ts`) | `W/api/*.ts`, `W/chat/` list row, `vite.config.ts`, `B/http/shell.rs`, `B/http/mod.rs`, `B/http/changes.rs` | 400 (−700) | `pnpm build` (the type check); a vitest of a row whose card throws: one fallback row, the rest drawn; a vitest: an answer or a first event of another build loads the document again, of `dev` does not; an e2e: an unknown approval kind and output kind drawn as text |
+| **W1c** the page on the generated file, and one build | `types.ts` removed but the harness's readers (section 3); `calls.ts` names the answer and body types; the message row's boundary; the build id (`vite.config.ts`, `dist/build.txt`, the header and the stream's first event, the compare in `client.ts` and `stream.ts`) | `W/api/*.ts`, `W/chat/` list row, `vite.config.ts`, `B/http/shell.rs`, `B/http/mod.rs`, `B/http/changes.rs` | 400 (−700) | `pnpm build` (the type check); a vitest of a row whose card throws: one fallback row, the rest drawn; a vitest: an answer or a first event of another build stops the page, of `dev` does not; an e2e: the stop and its line; an unknown approval kind and output kind drawn as they came |
 | **W1d** the thin task row | `work::tasks` reads rows and `after`; `TaskRow`, `TaskDetail` flattened | `B/work/mod.rs`, `B/http/intents.rs`, `B/http/wire/work.rs` | 150 | A service test: the list carries none of the detail's keys, as the user and as a blind worker; the list's bytes on `year` before and after, recorded as evidence |
 | **W1e** words and acts | `views::intent`; the predicates taken out of W13, W16, W17 and W6; `teams_of`, `teamleads_of`; `IntentLine`; the agent's `start_again`; the page's words, acts and dictionaries | `B/views/intent.rs`, `B/views/mod.rs`, `B/work/mod.rs`, `B/agents/mod.rs`, `B/store/` (two reads), `B/http/projects.rs`, `W/projects/*`, `W/agents/line.ts`, `src/i18n/next/projects/*` | 700 | One Rust test per row of the table on the pure function (the mapping); one per act that the read and the write agree (each write refused exactly where its act is absent; a `lost` teamlead has no start again); an e2e of the left column on seeded intents, which tests the drawing only. **Through the product path** (delegate through the API with a scripted harness, no seed: the row reads waiting to start, then under way; a start that fails reads start failed with its reason; and so for each word of the reactions unit): written here and marked as waiting on the reactions unit, turned on by it; never made to pass by calling `work::start_team` or another inner function |
 

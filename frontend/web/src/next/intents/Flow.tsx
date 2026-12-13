@@ -13,7 +13,7 @@ import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
-import type { Agent, IntentParts, Task } from '../api/types'
+import type { Agent, IntentOne, TaskRow } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder } from '../app/frames'
@@ -29,7 +29,7 @@ import './flow.css'
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
-export function Flow({ address, parts }: { address: IntentAddress; parts: IntentParts }) {
+export function Flow({ address, parts }: { address: IntentAddress; parts: IntentOne }) {
   const [pickedLine, setPickedLine] = useState<string | null>(null)
   // Esc shows every line again.
   useEffect(() => {
@@ -88,7 +88,7 @@ function Goal({ goal, note }: { goal: string; note: string | null }) {
 }
 
 /** The tasks' read and the agents' (their marks), then the graph. */
-function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentParts['lines']>; pickedLine: string | null }) {
+function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentOne['lines']>; pickedLine: string | null }) {
   const tasks = useLive(`flow:${address.intent}`, ['work'], () => calls.tasks(address.intent))
   const agents = useLive(`flow-agents:${address.intent}`, ['agents'], () => calls.liveAgents(address.project, address.intent))
   const first = useRef(true)
@@ -109,7 +109,7 @@ function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddres
 
 const nodeTypes = { task: memo(TaskNode) }
 
-function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentParts['lines']>; tasks: Task[]; agents: Agent[] | undefined; pickedLine: string | null }) {
+function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { address: IntentAddress; intentNo: number; lines: NonNullable<IntentOne['lines']>; tasks: TaskRow[]; agents: Agent[] | undefined; pickedLine: string | null }) {
   const { t } = useIntentText()
   const shape = useMemo(() => shapeOf(tasks), [tasks])
   const { picture, state, retry } = useLaidOut(shape)
@@ -118,7 +118,7 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
   const byAgent = useMemo(() => new Map((agents ?? []).map(a => [a.id, a])), [agents])
   const picked = address.task ?? null
   const aria = useMemo(() => flowAria(t), [t])
-  const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: Task, b: Task) => t('graph.aria.edgeLabel', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
+  const edgeWords = useMemo(() => ({ role: t('graph.aria.edge'), label: (a: TaskRow, b: TaskRow) => t('graph.aria.edgeLabel', { before: taskName(intentNo, a), after: taskName(intentNo, b) }) }), [t, intentNo])
   const { nodes, edges } = useMemo(
     () => drawingOf(picture, tasks, { intentNo, branchOf: l => branches.get(l) ?? null, agents: byAgent, picked, pickedLine, nodeRole: t('graph.aria.node') }, edgeWords, caches.current),
     [picture, tasks, intentNo, branches, byAgent, picked, pickedLine, t, edgeWords],

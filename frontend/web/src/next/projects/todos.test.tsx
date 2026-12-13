@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
-import type { Agent, Todo } from '../api/types'
+import type { Agent, Todo } from '../api/wire'
 import { Live } from '../api/live'
 import { LiveContext } from '../api/useLive'
 import { Todos } from './Todos'
@@ -139,7 +139,7 @@ describe("a project's to-dos", () => {
     await act(async () => key('a', 'ArrowUp'))
     expect(svc.posts).toEqual([])
     await act(async () => key('b', 'ArrowUp'))
-    expect(svc.posts).toEqual([['rankTodo', 'b', 0]])
+    expect(svc.posts).toEqual([['rankTodo', 'b', { rank: 0 }]])
   })
 
   it('takes no second move until the order the first made is shown', async () => {

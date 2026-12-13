@@ -12,7 +12,7 @@ import { contentLang } from '@/i18n'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Intent, Machine, Size } from '../api/types'
+import type { Intent, Machine, SidebarIntent, Size } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, RefusalLine } from '../app/frames'
 import { NeedNumber } from '../app/NeedNumber'
@@ -33,7 +33,8 @@ export function focusRow(from: HTMLElement, by: -1 | 1) {
 }
 
 export interface RowProps {
-  intent: Intent
+  /** A row of the sidebar (with its needs-you number) or of the ended list (none). */
+  intent: Intent & { needs?: SidebarIntent['needs'] }
   machine: Machine | undefined
   machines: Machine[]
   picked: boolean

@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/ui/primitives/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/primitives/select'
 import { useAct } from '../api/act'
-import type { Machine, Model } from '../api/types'
+import type { Machine, Model } from '../api/wire'
 import { RefusalLine } from '../app/frames'
 import { useProjectsText } from './text'
 

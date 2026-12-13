@@ -2,7 +2,7 @@
 // as the service counts them, each row's action going to the service and the row leaving,
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { expect, rewrite, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
@@ -30,6 +30,38 @@ async function open(page: Page, d: Daemon) {
   await page.goto(`${new URL(page.url()).origin}/?right=needs`)
 }
 const rows = (page: Page, k: string) => page.locator(`[data-row="${k}"]`)
+
+/**
+ * The page's errors from now on, its `goto` the only way to another document. Left out is only
+ * what WebKit reports as a page error when a navigation cancels a read the earlier document had
+ * sent ("Fetch API cannot load <url> due to access control checks."): one per such read that
+ * failed, matched by its address. Every other error counts, one thrown while a new document
+ * starts too.
+ */
+function pageErrors(page: Page) {
+  const errors: Error[] = []
+  const reads: Request[] = []
+  let earlier: Request[] = []
+  page.on('pageerror', e => errors.push(e))
+  page.on('request', r => reads.push(r))
+  return {
+    goto: async (url: string) => {
+      earlier = [...reads]
+      await page.goto(url)
+    },
+    own: () => {
+      const cancelled = earlier.filter(r => r.failure() !== null).map(r => r.url())
+      return errors
+        .filter(e => {
+          const k = cancelled.findIndex(u => `${e.message}\n${e.stack ?? ''}`.includes(`cannot load ${u} due to access control checks`))
+          if (k < 0) return true
+          cancelled.splice(k, 1)
+          return false
+        })
+        .map(e => e.message)
+    },
+  }
+}
 
 test('the groups count what the service holds, in their order', async ({ page, d }) => {
   const n = await needs(d)
@@ -248,4 +280,51 @@ test("a command with no space in a long run, and where it runs, break inside the
   expect((await drawn.locator('pre').first().evaluate(last)).inside).toBe(true)
   expect((await drawn.locator('pre').first().evaluate(last)).sideways).toBe(false)
   expect((await drawn.locator('[data-cwd] span').evaluate(last)).inside).toBe(true)
+})
+
+test('a request and an output row of a kind the page has no drawing of are drawn as they came, and the request is answered as any other (wire.md 3)', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  let lead: { id: string; intent: string } | undefined
+  await expect
+    .poll(async () => {
+      const agents = await d.api.get<{ items: { id: string; role: string; intent: string | null; situation: { row: string }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null)
+      lead = a && { id: a.id, intent: a.intent! }
+      return lead !== undefined
+    }, { timeout: 30_000 })
+    .toBe(true)
+  const before = (await needs(d)).approvals.map(a => a.approval.id)
+  const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_unknown' })
+  expect(sent.status).toBe(200)
+  let id = ''
+  await expect
+    .poll(async () => {
+      id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
+      return id
+    }, { timeout: 60_000 })
+    .not.toBe('')
+  await signIn(page, d)
+  // The page's errors from before the page this case opens starts.
+  const errors = pageErrors(page)
+  await errors.goto(`${new URL(page.url()).origin}/?right=needs`)
+  // The row of "needs you": its kind as the harness named it.
+  const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
+  await expect(row.locator('[data-unknown-kind]')).toHaveText('hologram')
+  const card = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card
+  await row.getByRole('button').click()
+  // The card: its kind as its head, the request whole as text, and every option it offers on.
+  const drawn = page.locator(`[data-message="${card}"] [data-card="approval"]`)
+  await expect(drawn.locator('[data-unknown-kind]')).toHaveText('hologram')
+  await expect(drawn.locator('pre').first()).toHaveText('project the hologram')
+  await expect(drawn.locator('pre', { hasText: 'item/hologram/requestApproval' })).toBeVisible()
+  await expect(drawn.locator('[data-options] button')).toHaveCount(2)
+  for (const b of await drawn.locator('[data-options] button').all()) await expect(b).toBeEnabled()
+  // The agent's output: the row of that kind, its body the JSON it is, its markup never drawn.
+  await errors.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${lead!.intent}?view=agents&agent=${lead!.id}`)
+  const holo = page.locator('[data-output-list] [data-block][data-kind="hologram"]').last()
+  await expect(holo).toContainText('hologram')
+  await holo.locator('button[aria-expanded]').click()
+  expect(JSON.parse((await holo.locator('[data-plain]').textContent())!)).toEqual({ beam: '<b>wide</b>', n: 2 })
+  await expect(holo.locator('b')).toHaveCount(0)
+  expect(errors.own()).toEqual([])
 })

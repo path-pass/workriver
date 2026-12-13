@@ -1,7 +1,7 @@
 // What the page draws of a delivery (page.md section 9): the service computes the words and
 // what stands beside them (views/said.rs), as codes; this turns them into the line's parts,
 // each the dictionaries' text, and decides where a line is drawn at all (7.1).
-import type { Message, Said, Word } from '../api/types'
+import type { Message, Said, Word } from '../api/wire'
 
 /** Section 9's "Look" column. */
 export type Look = 'waiting' | 'ended' | 'progress' | 'effect' | 'failed' | 'unconfirmed' | 'taken'

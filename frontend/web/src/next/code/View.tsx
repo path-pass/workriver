@@ -15,7 +15,7 @@ import { recall, remember } from '@/lib/storage'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../api/calls'
-import type { IntentParts, Line, LineCommit } from '../api/types'
+import type { Commit, IntentOne, Line } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder } from '../app/frames'
@@ -34,9 +34,9 @@ let aloneLast = false
 const SELECT = 'h-7 max-w-[22rem] min-w-0 truncate rounded-sm border border-line bg-surface px-1.5 text-xs text-ink'
 
 /** The lines that produce code: those that name a repository and a branch, in the line key's order. */
-export const codeLines = (parts: IntentParts) => (parts.lines ?? []).filter(l => l.repository !== null && l.branch !== null)
+export const codeLines = (parts: IntentOne) => (parts.lines ?? []).filter(l => l.repository !== null && l.branch !== null)
 
-export function CodeView({ address, parts }: { address: IntentAddress; parts: IntentParts }) {
+export function CodeView({ address, parts }: { address: IntentAddress; parts: IntentOne }) {
   const { t } = useCodeText()
   const lines = codeLines(parts)
   // The repositories' names, for the picker: the project's record, no git (as the flow's line key reads them).
@@ -57,7 +57,7 @@ function LineCode({ line, lines, names, pick }: { line: Line; lines: Line[]; nam
   const r = state.reading
   const code = useExpand(line.id, commit, r)
   // The line's commits as last listed: kept while another reading of the line is on its way.
-  const [commits, setCommits] = useState<{ items: LineCommit[]; more: boolean } | null>(null)
+  const [commits, setCommits] = useState<{ items: Commit[]; more: boolean } | null>(null)
   useEffect(() => {
     if (r?.first.commits) setCommits({ items: r.first.commits, more: r.first.more_commits ?? false })
   }, [r?.first])

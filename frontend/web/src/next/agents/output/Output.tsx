@@ -7,7 +7,7 @@ import { Virtuoso } from 'react-virtuoso'
 import { visible } from '@/content/visible'
 import * as calls from '../../api/calls'
 import type { Reader } from '../../api/live'
-import type { Agent, Task } from '../../api/types'
+import type { Agent, TaskRow } from '../../api/wire'
 import { useLiveContext } from '../../api/useLive'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../../app/frames'
 import { usePlace, type Place } from '../../lib/place'
@@ -25,7 +25,7 @@ const NEAR = 10
 
 export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onMessage }: {
   agent: Agent
-  tasks: Task[]
+  tasks: TaskRow[]
   intentNo: number
   nameOf: NameOf
   /** Whether its waiting list is open, as the view holds it ("3 waiting" on its line opens it). */

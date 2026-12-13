@@ -10,7 +10,7 @@ import { Button } from '@/ui/primitives/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/ui/primitives/dialog'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Machine, Model, Project, Repository, Source } from '../api/types'
+import type { Machine, Model, Project, Repository, Source } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
@@ -139,7 +139,7 @@ function RepositoryForm({ project, machines, repository, onClose }: { project: P
       title={repository ? t('w3.editTitle', { name: repository.name }) : t('w3.addTitle')}
       submit={repository ? t('form.save') : t('w3.add')}
       disabled={!ready}
-      onSubmit={() => (repository ? calls.editRepository(repository.id, source) : calls.addRepository(project.id, name.trim(), source))}
+      onSubmit={() => (repository ? calls.editRepository(repository.id, { source }) : calls.addRepository(project.id, { name: name.trim(), source }))}
     >
       {!repository && <Field label={t('form.name')} value={name} onChange={setName} required />}
       <Choice label={t('w3.kind')} value={kind} onChange={setKind} options={[{ value: 'remote', label: t('w3.remote') }, { value: 'local', label: t('w3.local') }]} />

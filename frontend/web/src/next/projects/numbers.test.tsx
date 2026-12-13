@@ -11,7 +11,7 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
-import type { Agent, Intent, ListedProject, Machine, Project } from '../api/types'
+import type { Machines, ProjectList, ProjectOne, Sidebar } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Column } from './Column'
 import fx from './__fixtures__/numbers.json'
@@ -20,10 +20,10 @@ import { SharedProjects } from './shared'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const answers = fx as unknown as {
-  projects: { items: ListedProject[]; signed_out_machines: number }
-  sidebar: { items: Intent[]; ended: number; others_need: number }
-  project: { project: Project; manager: Agent }
-  machines: { items: Machine[]; this: string }
+  projects: ProjectList
+  sidebar: Sidebar
+  project: ProjectOne
+  machines: Machines
 }
 
 vi.mock('../api/calls', () => ({
@@ -85,10 +85,10 @@ it("level two: each intent's number, the other projects' sum and the ended count
     const row = host.querySelector(`[data-intent="i${i.no}"]`)
     expect(row, `i${i.no}`).not.toBeNull()
     const need = row!.querySelector('[data-need]')
-    if (i.needs! > 0) expect(text(need)).toBe(String(i.needs))
+    if (i.needs > 0) expect(text(need)).toBe(String(i.needs))
     else expect(need).toBeNull()
   }
-  expect(answers.sidebar.items.some(i => i.needs! > 0)).toBe(true)
+  expect(answers.sidebar.items.some(i => i.needs > 0)).toBe(true)
   // Nothing waits in the other projects: no sum beside "all projects".
   expect(answers.sidebar.others_need).toBe(0)
   expect(host.querySelector('[data-level="two"] > div:first-child [data-need]')).toBeNull()

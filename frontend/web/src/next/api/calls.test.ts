@@ -1,59 +1,42 @@
+// The calls whose route always sends a field the answer's type leaves optional (it serves other
+// callers or another form of the route too): missing, the answer is the service's fault and is
+// refused as Broken, never filled in; a write that was not read back stays what it is.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const sent: { how: string; path: string; body?: unknown }[] = []
-vi.mock('./client', () => ({
-  http: () => ({
-    get: async (path: string) => (sent.push({ how: 'get', path }), { items: [] }),
-    bytes: async (path: string) => (sent.push({ how: 'bytes', path }), new ArrayBuffer(0)),
-    post: async (path: string, body?: unknown) => (sent.push({ how: 'post', path, body }), {}),
-    postForm: async (path: string, body: FormData) => (sent.push({ how: 'form', path, body }), {}),
-  }),
+const answer = vi.hoisted(() => ({ get: undefined as unknown, post: undefined as unknown }))
+vi.mock('./client', async real => ({
+  ...(await real<typeof import('./client')>()),
+  http: () => ({ get: async () => answer.get, post: async () => answer.post }),
 }))
-const calls = { ...(await import('./calls')), ...(await import('./conversation')) }
 
-beforeEach(() => void sent.splice(0))
+const { Broken } = await import('./client')
+const calls = await import('./calls')
 
-describe('a post (page.md 14.2)', () => {
-  const to = { channel: 'intent' as const, id: 'i1', root: 'm1' }
-
-  it('without files is the JSON body: its place, its root, at most one recipient, its text and its draft id', async () => {
-    await calls.post({ to, recipient: 'agent:a1', text: 'hi', draft: 'd1', files: [] })
-    expect(sent).toEqual([{ how: 'post', path: '/api/chat/post', body: { place: 'intent:i1', root: 'm1', to: 'agent:a1', text: 'hi', draft: 'd1' } }])
-  })
-
-  it('with files is multipart: the same JSON in the part `post`, then one part `file` per file, named', async () => {
-    const files = [new File(['a'], 'a.txt'), new File(['b'], '图.png')]
-    await calls.post({ to: { channel: 'project', id: 'p1' }, text: 'see', draft: 'd2', files })
-    const [s] = sent
-    expect(s!.how).toBe('form')
-    const form = s!.body as FormData
-    expect(JSON.parse(form.get('post') as string)).toEqual({ place: 'project:p1', root: null, to: null, text: 'see', draft: 'd2' })
-    expect(form.getAll('file').map(f => (f as File).name)).toEqual(['a.txt', '图.png'])
-  })
+beforeEach(() => {
+  answer.get = undefined
+  answer.post = undefined
 })
 
-describe('the reads and writes of a conversation', () => {
-  it('a file is read as bytes, by its id', async () => {
-    await calls.attachment('f1')
-    expect(sent).toEqual([{ how: 'bytes', path: '/api/attachments/f1' }])
+describe('a field its route always sends (P3-2)', () => {
+  it("a machine read as the user without its sign-ins is refused, never read as none", async () => {
+    answer.get = { items: [{ id: 'm', name: 'm', state: 'active', harnesses: [] }], this: 'm' }
+    await expect(calls.machines()).rejects.toEqual(new Broken('sign_in'))
+    answer.get = { items: [{ id: 'm', name: 'm', state: 'active', harnesses: [], sign_in: [] }], this: 'm' }
+    expect((await calls.machines()).items[0]!.sign_in).toEqual([])
   })
 
-  it('names typed are one read, comma-separated', async () => {
-    await calls.names('p1', ['i14', 'i14#5'])
-    expect(sent[0]!.path).toBe('/api/names?project=p1&names=i14%2Ci14%235')
+  it('the open to-dos without the count of archived ones are refused, never read as 0', async () => {
+    answer.get = { items: [] }
+    await expect(calls.todos('p')).rejects.toEqual(new Broken('archived'))
+    answer.get = { items: [], archived: 0 }
+    expect((await calls.todos('p')).archived).toBe(0)
   })
 
-  it('mark read names the place, the thread and the position', async () => {
-    await calls.markRead({ channel: 'intent', id: 'i1', root: 'm1' }, 7)
-    expect(sent).toEqual([{ how: 'post', path: '/api/chat/read', body: { place: 'intent:i1', root: 'm1', upto: 7 } }])
-  })
-})
-
-describe('a line’s diff (R17)', () => {
-  it('is read by the line, the whole line or one commit, and on from a page’s position', async () => {
-    await calls.lineDiff('l1')
-    await calls.lineDiff('l1', { commit: 'c'.repeat(40) })
-    await calls.lineDiff('l1', { after: 'pos' })
-    expect(sent.map(s => s.path)).toEqual(['/api/lines/l1/diff', `/api/lines/l1/diff?commit=${'c'.repeat(40)}`, '/api/lines/l1/diff?after=pos'])
+  it("a to-do's start read back without its draft is refused; one not read back stays as it is", async () => {
+    answer.post = { todo: { id: 't' } }
+    await expect(calls.startTodo('t')).rejects.toEqual(new Broken('intent'))
+    const notRead = { written: { intent: 'i1' }, not_read: { refused: { kind: 'broken', code: 'x', params: {}, message: 'm' } } }
+    answer.post = notRead
+    expect(await calls.startTodo('t')).toEqual(notRead)
   })
 })

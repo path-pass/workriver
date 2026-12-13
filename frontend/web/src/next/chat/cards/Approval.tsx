@@ -14,7 +14,8 @@ import { LARGE } from '../../agents/output/text'
 import { useAct } from '../../api/act'
 import { notRead } from '../../api/client'
 import * as calls from '../../api/calls'
-import type { Approval, ApprovalAnswer, ApprovalKind, Form, Option, OptionId, RequestWhole } from '../../api/types'
+import type { AnswerIn, Answered, Approval, Choice, RequestWhole } from '../../api/wire'
+import { approvalKind, fieldsOf, formAnswerOf, formOf, type ApprovalKind, type OptionId } from '../../api/harness'
 import { useLive, type LiveRead } from '../../api/useLive'
 import { FailedRead, isNotHere, Placeholder, RefusalLine } from '../../app/frames'
 import { TONE } from '../../app/roles'
@@ -33,18 +34,26 @@ export function ApprovalCard({ m, a: drawn }: { m: Carded; a: Approval }) {
   return <Pending m={m} a={a} w={w} />
 }
 
-/** The page's words for an option: workriver's id it understands, else the harness's own label or the id itself. */
+/** The page's words for an option: those of an id it has words for, else the harness's own label, else the id. */
 function useOptionWords() {
   const { t } = useChatText()
-  return (o: Option) => (known(o) ? t(`ask.option.${o.id as OptionId}`) : visible(o.label ?? o.id))
+  return (o: Choice) => (known(o) ? t(`ask.option.${o.id as OptionId}`) : visible(o.label ?? o.id))
 }
 
 /** What an answer gave: its option's words, or each question's answers. */
 function useGiven(a: Approval) {
   const words = useOptionWords()
-  return (x: ApprovalAnswer) => {
-    if (x.option !== undefined) return words(a.options!.find(o => o.id === x.option)!)
-    return a.form!.questions.map(q => `${visible(q.header ?? q.text)}: ${(x.answer![q.id] ?? []).map(visible).join(', ')}`).join('; ')
+  return (x: Answered) => {
+    if (x.option !== undefined) {
+      const o = (a.options ?? []).find(c => c.id === x.option)
+      return o ? words(o) : visible(x.option)
+    }
+    // A form's answer as each question's texts; one of another shape, or of a form the page
+    // cannot read, as the JSON it is.
+    const form = formOf(a.form)
+    const given = formAnswerOf(x.answer)
+    if (form === null || given === null) return visibleStrict(JSON.stringify(x.answer) ?? '')
+    return form.questions.map(q => `${visible(q.header ?? q.text)}: ${(given[q.id] ?? []).map(visible).join(', ')}`).join('; ')
   }
 }
 
@@ -70,25 +79,32 @@ function Settled({ a }: { a: Approval }) {
   )
 }
 
-const OPEN: ApprovalAnswer['delivery']['state'][] = ['waiting', 'begun']
+const OPEN: Answered['delivery']['state'][] = ['waiting', 'begun']
 
 /**
  * The option ids the page understands: what answering by each does (sidecar.md 5.5). Any other
- * (an id the page does not know yet, a harness's `other:<n>`) is drawn with its terms and, as
- * built, never enabled. Not built yet: the user decided on 2026-12-13 that such an option is
- * enabled and can be chosen (page.md 8.3).
+ * (an id the page does not know yet, a harness's `other:<n>`) is drawn with its terms and is
+ * enabled and can be chosen (the user, 2026-12-13, page.md 8.3).
  */
 const UNDERSTOOD: Record<OptionId, true> = { accept: true, accept_session: true, decline: true, cancel: true, amend_exec_policy: true, amend_network_allow: true, amend_network_deny: true, grant_turn: true, grant_session: true, deny: true, approve_retry: true }
 const KNOWN: ReadonlySet<string> = new Set(Object.keys(UNDERSTOOD))
-const known = (o: Option) => KNOWN.has(o.id)
+const known = (o: Choice) => KNOWN.has(o.id)
 /** An option whose effect is its own payload (an amendment, a grant, one the page does not understand): drawn with it (R11). */
-const withTerms = (o: Option) => o.id.startsWith('amend_') || o.id.startsWith('grant_') || !known(o)
+const withTerms = (o: Choice) => o.id.startsWith('amend_') || o.id.startsWith('grant_') || !known(o)
 /** The options that refuse or cancel. */
-const REFUSING: Option['id'][] = ['decline', 'cancel', 'deny']
+const REFUSING: Choice['id'][] = ['decline', 'cancel', 'deny']
+
+/** The payload the harness offered with option `id` (R11's request row), when the request names it. */
+function termsOf(r: RequestWhole, id: string): { payload: unknown } | undefined {
+  const offered = fieldsOf(r.request.body).options
+  if (!Array.isArray(offered)) return undefined
+  const o = offered.map(fieldsOf).find(x => x.id === id && 'payload' in x)
+  return o && { payload: o.payload }
+}
 
 /** A Claude tool's use as its frame names it (R11's request row): the tool and its whole input; null when the frame does not. */
 function toolOf(r: RequestWhole): { name: string; input: unknown } | null {
-  const asked = (r.request.body.native as { request?: { tool_name?: unknown; input?: unknown } } | undefined)?.request
+  const asked = (fieldsOf(r.request.body).native as { request?: { tool_name?: unknown; input?: unknown } } | undefined)?.request
   return typeof asked?.tool_name === 'string' && asked.input !== null && typeof asked.input === 'object' ? { name: asked.tool_name, input: asked.input } : null
 }
 
@@ -101,10 +117,10 @@ function toolOf(r: RequestWhole): { name: string; input: unknown } | null {
  */
 function shownWhole(a: Approval, read: LiveRead<RequestWhole>): boolean {
   const r = read.data
-  if (a.options?.some(withTerms) && r === undefined) return false
+  if (a.options?.some(withTerms) && (r === undefined || a.options.some(o => withTerms(o) && termsOf(r, o.id) === undefined))) return false
   switch (a.kind) {
     case 'file': {
-      const diff = r?.item?.body.diff
+      const diff = fieldsOf(r?.item?.body).diff
       return typeof diff === 'string' && diff.length <= LARGE
     }
     case 'tool':
@@ -114,6 +130,9 @@ function shownWhole(a: Approval, read: LiveRead<RequestWhole>): boolean {
     case 'question':
     case 'denied':
       return true
+    default:
+      // A kind the page has no drawing of: drawn as it came, it is whole once the request is read.
+      return r !== undefined
   }
 }
 
@@ -121,14 +140,14 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
   const { t, when } = useChatText()
   // The whole request shown, kept by the message's id outside the row (opened.ts).
   const [open, setOpen] = useOpened(m.id, 'request', false)
-  const kind: ApprovalKind = a.kind
+  const kind = approvalKind(a.kind)
   // R11 is read once for the card: a file's change, an amendment's payload, and the whole
   // request when asked for (14.3: never polled). Read again on an output notice only while a
   // file's change is not recorded yet (8.3), which that notice may bring; once it is, the
   // request and its change are what they are, and a notice reads nothing.
   const terms = a.options?.some(withTerms) === true
   const recorded = useRef<RequestWhole | null>(null)
-  const request = useLive(kind === 'file' || kind === 'tool' || terms || open ? `request:${a.id}` : null, kind === 'file' ? ['output'] : [], async () => {
+  const request = useLive(kind === 'file' || kind === 'tool' || kind === null || terms || open ? `request:${a.id}` : null, kind === 'file' ? ['output'] : [], async () => {
     if (recorded.current?.request.approval === a.id) return recorded.current
     const r = await calls.approvalRequest(a.id)
     if (kind === 'file' && r.item !== null) recorded.current = r
@@ -138,20 +157,22 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
   const whole = shownWhole(a, request)
   return (
     <>
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-ask={kind}>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-ask={a.kind}>
         {kind === 'denied' ? <span>{t('ask.head.denied')}</span> : null}
         <AgentName id={a.agent} />
-        {kind !== 'denied' && <span>{t(`ask.head.${kind}`)}</span>}
+        {kind !== 'denied' && <AskHead kind={a.kind} />}
         <span>· {when(Date.parse(m.created_at))}</span>
         <span className={TONE.you}>· {t('head.states.waiting')}</span>
       </div>
       <Body a={a} kind={kind} request={request} />
       {a.why !== null && kind !== 'denied' && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('ask.why', { why: visible(a.why) })}</p>}
       {kind === 'question' && <p className="text-xs text-ink-2">{t('ask.stored')}</p>}
-      <button type="button" className="self-start text-xs text-ink-2 underline underline-offset-2" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {t('ask.whole')}
-      </button>
-      {open && <Whole read={request} />}
+      {kind !== null && (
+        <button type="button" className="self-start text-xs text-ink-2 underline underline-offset-2" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {t('ask.whole')}
+        </button>
+      )}
+      {kind !== null && open && <Whole read={request} />}
       {a.answers.length > 0 && <Answers m={m} a={a} />}
       {!answering && <Controls id={m.id} a={a} w={w} whole={whole} />}
       {!answering && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
@@ -160,7 +181,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
   )
 }
 
-function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind; request: LiveRead<RequestWhole> }) {
+function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; request: LiveRead<RequestWhole> }) {
   const { t } = useChatText()
   switch (kind) {
     case 'command':
@@ -203,7 +224,23 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind; request: 
           <p className="text-xs text-ink-2">{t('ask.retryLead')}</p>
         </>
       )
+    case null:
+      // A kind the page has no drawing of (wire.md 3): its head is its kind; the request, whole as it came.
+      return (
+        <>
+          <Code text={a.summary} />
+          <Where a={a} />
+          <Whole read={request} />
+        </>
+      )
   }
+}
+
+/** What a request asks, by its kind (`ask.head`); a kind the page has no words for, as itself (wire.md 3). */
+export function AskHead({ kind }: { kind: string }) {
+  const { t } = useChatText()
+  const known = approvalKind(kind)
+  return known === null ? <span data-unknown-kind="">{visible(kind)}</span> : <span>{t(`ask.head.${known}`)}</span>
 }
 
 /** Where it runs, when its harness said it (sidecar.md 4.3's `cwd`); nothing when it did not. */
@@ -229,7 +266,7 @@ function Change({ read }: { read: LiveRead<RequestWhole> }) {
   const item = read.data.item
   if (item === undefined) return null
   if (item === null) return <p className="text-xs text-ink-2" data-change="not_recorded">{t('ask.notRecorded')}</p>
-  const diff = item.body.diff
+  const diff = fieldsOf(item.body).diff
   return <div data-change="">{typeof diff === 'string' ? <Diff text={diff} /> : <p className="text-xs text-ink-2">{t('ask.noDiff')}</p>}</div>
 }
 
@@ -260,19 +297,22 @@ function Tool({ read }: { read: LiveRead<RequestWhole> }) {
 function Terms({ a, read }: { a: Approval; read: LiveRead<RequestWhole> }) {
   const words = useOptionWords()
   if (read.data === undefined) return null
-  const offered = read.data.request.body.options as { id: string; payload: unknown }[]
+  const r = read.data
   return (
     <dl className="flex flex-col gap-1 text-xs" data-terms="">
-      {a.options!
-        .filter(withTerms)
-        .map(o => (
-          <div key={o.id}>
-            <dt className="text-ink-2">{words(o)}</dt>
-            <dd>
-              <Code text={JSON.stringify(offered.find(x => x.id === o.id)!.payload, null, 2)} />
-            </dd>
-          </div>
-        ))}
+      {(a.options ?? []).filter(withTerms).map(o => {
+        const terms = termsOf(r, o.id)
+        return (
+          terms && (
+            <div key={o.id}>
+              <dt className="text-ink-2">{words(o)}</dt>
+              <dd>
+                <Code text={JSON.stringify(terms.payload, null, 2) ?? String(terms.payload)} />
+              </dd>
+            </div>
+          )
+        )
+      })}
     </dl>
   )
 }
@@ -293,26 +333,29 @@ function Answers({ m, a }: { m: Carded; a: Approval }) {
 }
 
 /**
- * The options the harness offered, in its order, or the question's form. One that accepts is
+ * The options the harness offered, in its order, or the question's form; a form of a shape the
+ * page cannot read is shown as the JSON it is, and cannot be filled in. One that accepts is
  * enabled only when the card is whole (shownWhole); one with terms is drawn with them, so not
- * before; one the page does not understand (KNOWN) never is, as built (the user decided on
- * 2026-12-13 that it is: not built yet, page.md 8.3); one that refuses or cancels is always there.
+ * before; one the page does not understand (KNOWN) is too, once its terms are on the card (the
+ * user decided on 2026-12-13 that it is, page.md 8.3); one that refuses or cancels is always there.
  */
 function Controls({ id, a, w, whole }: { id: string; a: Approval; w: Written<Approval>; whole: boolean }) {
   const act = useAct()
   const words = useOptionWords()
   const off = act.busy || w.wrote
-  const send = (p: calls.Pick) =>
+  const send = (p: AnswerIn) =>
     void act.run(() => calls.answerApproval(a.id, p)).then(r => {
       if (r !== null) w.took(notRead(r.value) ? null : r.value.approval)
     })
   let controls: ReactNode
-  if (a.form) controls = <QuestionForm id={id} form={a.form as Form} busy={off} send={answer => send({ answer })} />
+  const form = formOf(a.form)
+  if (form) controls = <QuestionForm id={id} form={form} busy={off} send={answer => send({ answer })} />
+  else if (a.form !== undefined && a.form !== null) controls = <Code text={JSON.stringify(a.form, null, 2) ?? String(a.form)} />
   else
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
-        {a.options!.filter(o => whole || !withTerms(o)).map((o, k) => (
-          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || !known(o) || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && 'font-mono')} onClick={() => send({ option: o.id })}>
+        {(a.options ?? []).filter(o => whole || !withTerms(o)).map((o, k) => (
+          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && o.label == null && 'font-mono')} onClick={() => send({ option: o.id })}>
             {words(o)}
           </Button>
         ))}

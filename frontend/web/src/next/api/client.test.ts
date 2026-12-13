@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import { Stop } from './build'
 import { client, SessionMoved, SignedOut, type Deps } from './client'
-import { TOKEN_KEY } from './session'
+import { exchange, TOKEN_KEY } from './session'
 import { connect, type StreamDeps } from './stream'
 
 const tick = () => new Promise(r => setTimeout(r, 0))
 
 /** A client whose requests wait until the test answers them, each by the token it carried. */
-function rig(first: string | null) {
+function rig(first: string | null, build = 'dev') {
   const store = new Map<string, string>()
   if (first) store.set(TOKEN_KEY, first)
   const nav: string[] = []
+  const stop = new Stop()
   const sent: { path: string; method: string; token: string | null }[] = []
   const waiting: ((r: Response) => void)[] = []
   const d: Deps = {
@@ -17,6 +19,8 @@ function rig(first: string | null) {
     replace: () => {},
     storage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) },
     navigate: p => void nav.push(p),
+    build,
+    stop,
     fetch: (input, init) => {
       const token = new Headers(init?.headers).get('authorization')?.replace('Bearer ', '') ?? null
       sent.push({ path: String(input), method: init?.method ?? 'GET', token })
@@ -24,7 +28,7 @@ function rig(first: string | null) {
     },
   }
   const answer = (r: Response) => waiting.shift()!(r)
-  return { c: client(d), store, nav, sent, answer }
+  return { c: client(d), store, nav, sent, answer, stop }
 }
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
@@ -77,6 +81,8 @@ describe('a 401 acts only on the session it was sent with (page.md 21.2 rule 2)'
       },
       setTimeout: f => setTimeout(f, 0),
       clearTimeout: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+      build: 'dev',
+      stop: new Stop(),
     }
     const stop = connect(d, { first: () => {}, notice: () => {}, lost: () => {}, signedOut: () => void (signedOut += 1) })
     store.set(TOKEN_KEY, 'new fixture')
@@ -114,5 +120,175 @@ describe('bytes and a multipart post carry the session as every request does', (
     t.answer(json(200, { message: { id: 'm' } }))
     expect(await sent).toEqual({ message: { id: 'm' } })
     expect(t.sent).toEqual([{ path: '/api/chat/post', method: 'POST', token: 'fixture token' }])
+  })
+})
+
+describe('one build (wire.md 3): an answer of another build stops the page; it never loads itself again', () => {
+  const of = (build: string | null, status = 200, body: unknown = { items: [] }) =>
+    new Response(JSON.stringify(body), { status, headers: build === null ? {} : { 'x-workriver-build': build } })
+  /** Whether `p` settles within a few ticks. */
+  async function settles(p: Promise<unknown>) {
+    let settled = false
+    void p.then(
+      () => (settled = true),
+      () => (settled = true),
+    )
+    for (let i = 0; i < 4; i += 1) await tick()
+    return settled
+  }
+
+  it('an answer of another build stops the page, is handed on to no one and acted on in nothing: a 401 drops no session', async () => {
+    for (const r of [of('b2'), of('b2', 404, { refused: { kind: 'not_here', code: 'x', params: {}, message: 'no' } }), of('b2', 401)]) {
+      const t = rig('fixture token', 'b1')
+      const read = t.c.get('/api/projects')
+      t.answer(r)
+      expect(await settles(read)).toBe(false)
+      expect(t.stop.stopped).toBe(true)
+      expect(t.nav).toEqual([])
+      expect(t.store.get(TOKEN_KEY)).toBe('fixture token')
+    }
+  })
+
+  it('once stopped, nothing more is sent: a read, a write and a sign-out wait for good', async () => {
+    const t = rig('fixture token', 'b1')
+    void t.c.get('/api/projects')
+    t.answer(of('b2'))
+    await tick()
+    const before = t.sent.length
+    const later = [t.c.get('/api/projects'), t.c.post('/api/todos', { title: 'x' }), t.c.signOut()]
+    for (const p of later) expect(await settles(p)).toBe(false)
+    expect(t.sent.length).toBe(before)
+    expect(t.nav).toEqual([])
+    expect(t.store.get(TOKEN_KEY)).toBe('fixture token')
+  })
+
+  it("a sign-out answered by another build ends no session here and goes nowhere", async () => {
+    const t = rig('fixture token', 'b1')
+    const out = t.c.signOut()
+    t.answer(of('b2', 200, { signed_out: true }))
+    expect(await settles(out)).toBe(false)
+    expect(t.stop.stopped).toBe(true)
+    expect(t.store.get(TOKEN_KEY)).toBe('fixture token')
+    expect(t.nav).toEqual([])
+  })
+
+  it('an answer of its own build, or naming none, is handed on', async () => {
+    for (const r of [of('b1'), of(null)]) {
+      const t = rig('fixture token', 'b1')
+      const read = t.c.get('/api/projects')
+      t.answer(r)
+      expect(await read).toEqual({ items: [] })
+      expect(t.stop.stopped).toBe(false)
+    }
+  })
+
+  it('a page that is no build (dev) compares nothing', async () => {
+    const t = rig('fixture token', 'dev')
+    const read = t.c.get('/api/projects')
+    t.answer(of('b2'))
+    expect(await read).toEqual({ items: [] })
+    expect(t.stop.stopped).toBe(false)
+  })
+
+  it("a sign-in answered by another build stops the page and keeps the session it gave: the code is spent", async () => {
+    const store = new Map<string, string>()
+    const stop = new Stop()
+    const d = {
+      location: { hash: '', pathname: '/', search: '' },
+      replace: () => {},
+      storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) },
+      fetch: () => Promise.resolve(of('b2', 200, { token: 'given' })),
+    }
+    expect(await exchange(d, 'c'.repeat(64), { build: 'b1', stop })).toEqual({ stopped: true })
+    expect(stop.stopped).toBe(true)
+    expect(store.get(TOKEN_KEY)).toBe('given')
+    const refused = new Stop()
+    expect(await exchange({ ...d, fetch: () => Promise.resolve(of('b2', 403, {})) }, 'c'.repeat(64), { build: 'b1', stop: refused })).toEqual({ stopped: true })
+    expect(refused.stopped).toBe(true)
+  })
+
+  /** The change stream of a page of `build`: each connection answers `answers[n]` (then waits for good). */
+  async function streamOf(build: string, answers: (() => Response)[], stop = new Stop()) {
+    const firsts: unknown[] = []
+    const notices: unknown[] = []
+    let lost = 0
+    let signedOut = 0
+    let calls = 0
+    const store = new Map([[TOKEN_KEY, 'fixture token']])
+    const d: StreamDeps = {
+      storage: { getItem: k => store.get(k) ?? null, removeItem: k => void store.delete(k) },
+      fetch: (_input, init) => {
+        calls += 1
+        const a = answers[calls - 1]
+        if (!a) return new Promise<Response>((_ok, fail) => init?.signal?.addEventListener('abort', () => fail(new Error('aborted'))))
+        return Promise.resolve(a())
+      },
+      setTimeout: f => setTimeout(f, 0),
+      clearTimeout: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+      build,
+      stop,
+    }
+    const end = connect(d, { first: f => void firsts.push(f), notice: n => void notices.push(n), lost: () => void (lost += 1), signedOut: () => void (signedOut += 1) })
+    for (let i = 0; i < 8; i += 1) await tick()
+    return { firsts, notices, get lost() { return lost }, signedOut, get calls() { return calls }, store, stop, end }
+  }
+  const events = (first: string) => () => new Response(`event: stream\ndata: ${first}\n\nevent: change\ndata: {"kinds":["work"]}\n\n`, { status: 200 })
+  const opening = (build: string) => events(`{"stream":"s","build":"${build}"}`)
+
+  it('a first event of another build stops the page and the stream, and hands nothing on', async () => {
+    const s = await streamOf('b1', [opening('b2')])
+    expect(s.stop.stopped).toBe(true)
+    expect(s.firsts).toEqual([])
+    expect(s.notices).toEqual([])
+    expect(s.calls).toBe(1)
+    expect(s.lost).toBe(0)
+    s.end()
+  })
+
+  it("a change stream's 401 of another build drops no session and signs no one out", async () => {
+    const s = await streamOf('b1', [() => new Response('', { status: 401, headers: { 'x-workriver-build': 'b2' } })])
+    expect(s.stop.stopped).toBe(true)
+    expect(s.store.get(TOKEN_KEY)).toBe('fixture token')
+    expect(s.signedOut).toBe(0)
+    expect(s.calls).toBe(1)
+    s.end()
+  })
+
+  it('a first event that reads as none hands on no notice: the connection ends and is tried again', async () => {
+    for (const bad of ['not json', '{"stream":"s"}', 'null', '{"stream":1,"build":"b1"}']) {
+      const s = await streamOf('b1', [events(bad), opening('b1')])
+      expect(s.firsts).toEqual([{ stream: 's', build: 'b1' }])
+      expect(s.notices).toEqual([{ kinds: ['work'] }])
+      expect(s.calls).toBeGreaterThanOrEqual(2)
+      expect(s.stop.stopped).toBe(false)
+      s.end()
+    }
+  })
+
+  it('a page stopped by another answer ends its stream at once, and a stopped page opens none', async () => {
+    const stop = new Stop()
+    const s = await streamOf('b1', [opening('b1')], stop)
+    expect(s.firsts).toHaveLength(1)
+    const lostBefore = s.lost
+    stop.stop()
+    for (let i = 0; i < 6; i += 1) await tick()
+    expect(s.lost).toBe(lostBefore)
+    const callsThen = s.calls
+    for (let i = 0; i < 6; i += 1) await tick()
+    expect(s.calls).toBe(callsThen)
+    const none = await streamOf('b1', [opening('b1')], stop)
+    expect(none.calls).toBe(0)
+    expect(none.signedOut).toBe(0)
+    none.end()
+  })
+
+  it('a first event of its own build, or of any build to a dev page, is handed on', async () => {
+    for (const [mine, theirs] of [['b1', 'b1'], ['dev', 'b2']] as const) {
+      const s = await streamOf(mine, [opening(theirs)])
+      expect(s.stop.stopped).toBe(false)
+      expect(s.firsts).toEqual([{ stream: 's', build: theirs }])
+      expect(s.notices).toEqual([{ kinds: ['work'] }])
+      s.end()
+    }
   })
 })

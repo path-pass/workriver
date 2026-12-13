@@ -9,7 +9,7 @@ use workriver_chat as wc;
 
 use super::inputs::Approval;
 use super::projects::Todo;
-use super::work::{Finding, Task};
+use super::work::{Finding, TaskDetail};
 use super::ms;
 use crate::agents::AgentState;
 use crate::delivery::Kind as DeliveryKind;
@@ -73,7 +73,7 @@ pub struct Record {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub task: Option<Task>,
+    pub task: Option<TaskDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub finding: Option<Finding>,
@@ -155,7 +155,7 @@ impl From<&MessageParts> for Message {
         let record = m.record.as_ref().zip(p.kind).map(|(r, kind)| Record {
             kind,
             id: r.id.clone(),
-            task: p.task.as_ref().map(Task::from),
+            task: p.task.as_ref().map(TaskDetail::from),
             finding: p.finding.as_ref().map(Finding::from),
             todo: p.todo.as_ref().map(Todo::from),
             failed: p.failed.as_ref().map(|f| Failed { said: (&f.said).into(), card: f.card.as_ref().map(ToString::to_string) }),
@@ -244,10 +244,13 @@ impl From<&Named> for Name {
 
 /// The names map of a list of messages, by id; none for a reader who gets none (rule 1:
 /// absent, not empty).
-pub type Names = BTreeMap<String, Name>;
+#[derive(Serialize, TS)]
+#[serde(transparent)]
+#[ts(export_to = "wire.ts")]
+pub struct Names(BTreeMap<String, Name>);
 
 pub fn names(m: &Messages) -> Option<Names> {
-    m.names.as_ref().map(|names| names.iter().map(|(id, n)| (id.clone(), Name::from(n))).collect())
+    m.names.as_ref().map(|names| Names(names.iter().map(|(id, n)| (id.clone(), Name::from(n))).collect()))
 }
 
 /// A list of messages with the names its texts use.

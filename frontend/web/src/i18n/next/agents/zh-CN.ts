@@ -28,7 +28,6 @@ const zhCN: OneForm<typeof en> = {
     stopped: '已停止',
     stoppedWhy: '已停止：{{why}}',
     blocked: '在等你',
-    working: '工作中',
     workingTurn: '工作中，第 {{turn}} 轮',
     idle: '自 {{since}} 起空闲',
   },
@@ -39,6 +38,7 @@ const zhCN: OneForm<typeof en> = {
   beside: {
     quota: '等待额度，自 {{since}} 起',
     signIn: '它的登录已过期，自 {{since}} 起',
+    other: '无法使用（{{reason}}），自 {{since}} 起',
   },
   lessThanMinute: '不到一分钟',
   held: '卡在一条未确认的消息上 {{time}}',

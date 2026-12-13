@@ -7,7 +7,7 @@ import * as calls from '../api/calls'
 import { notRead, type Receipt } from '../api/client'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder } from '../app/frames'
-import type { Intent, Machine, Model, Project } from '../api/types'
+import type { Intent, Machine, Model, Project } from '../api/wire'
 import { go } from '../app/route'
 import { ActDialog, Choice, Field, ModelField, harnessNames } from './forms'
 import { useProjectsText } from './text'
@@ -132,7 +132,7 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
           ask={picked ? t('w12.ask', { name, machine: picked.name }) : undefined}
           submit={t('w12.submit')}
           disabled={!machine}
-          onSubmit={() => calls.delegate(intent.id, machine)}
+          onSubmit={() => calls.delegate(intent.id, { machine })}
         >
           <Choice label={t('form.machine')} value={machine} onChange={setMachine} options={active.map(m => ({ value: m.id, label: m.name }))} placeholder={t('form.pickMachine')} />
         </ActDialog>
@@ -143,7 +143,7 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
       return null
     case 'abandon':
       return (
-        <ActDialog {...common} title={t('w14.title', { name })} ask={t('w14.ask', { name })} submit={t('w14.submit')} danger onSubmit={() => calls.abandon(intent.id, note.trim() || undefined)}>
+        <ActDialog {...common} title={t('w14.title', { name })} ask={t('w14.ask', { name })} submit={t('w14.submit')} danger onSubmit={() => calls.abandon(intent.id, note.trim() ? { note: note.trim() } : {})}>
           <Field label={t('form.note')} value={note} onChange={setNote} lines={3} />
         </ActDialog>
       )
@@ -186,7 +186,7 @@ export function IntentAct({ act, onClose, intent, machines }: { act: Act; onClos
       )
     case 'done':
       return (
-        <ActDialog {...common} title={t('w17.title', { name })} submit={t('w17.submit')} onSubmit={() => calls.done(intent.id, note.trim() || undefined)}>
+        <ActDialog {...common} title={t('w17.title', { name })} submit={t('w17.submit')} onSubmit={() => calls.done(intent.id, note.trim() ? { note: note.trim() } : {})}>
           <Field label={t('form.note')} value={note} onChange={setNote} lines={3} />
         </ActDialog>
       )

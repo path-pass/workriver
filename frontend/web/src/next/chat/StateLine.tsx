@@ -4,7 +4,7 @@
 // while it has not ended or when it ended in a failure (said.ts `form`).
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
-import type { Beside, Message, Said } from '../api/types'
+import type { Beside, Message, Said } from '../api/wire'
 import * as calls from '../api/calls'
 import { useAct } from '../api/act'
 import { RefusalLine } from '../app/frames'
@@ -78,6 +78,8 @@ export function SaidLine({ m, s, quiet }: { m: Message; s: Said; quiet: boolean 
         const ord = new Intl.PluralRules(lang, { type: 'ordinal' }).select(b.place)
         return t(`place.${ord === 'one' || ord === 'two' || ord === 'few' ? ord : 'other'}`, { n: b.place })
       }
+      default:
+        throw new Error(`a fact beside a state the service does not send: ${(b satisfies never as Beside).kind}`)
     }
   }
 }

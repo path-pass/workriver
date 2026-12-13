@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Agent, Todo } from '../api/types'
+import type { Agent, Todo } from '../api/wire'
 import { addedBy, moveTodo, stepTodo } from './roadmap'
 
 const todo = (id: string, rank: number, over: Partial<Todo> = {}): Todo => ({

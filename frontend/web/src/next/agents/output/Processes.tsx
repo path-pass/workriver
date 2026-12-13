@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/ui/primitives/button'
 import * as calls from '../../api/calls'
-import type { Agent, Listed, Processes as Read, Sweep } from '../../api/types'
+import type { Agent, Listed, Processes as Read, Sweep } from '../../api/wire'
 import { useLive } from '../../api/useLive'
 import { FailedRead, Placeholder } from '../../app/frames'
 import { TONE } from '../../app/roles'

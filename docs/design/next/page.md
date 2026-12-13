@@ -1236,7 +1236,6 @@ still answerable.
   other, every option the harness states enabled with its own label, with no extra notice
   line (the user, 2026-12-13, «b»; the notice line the manager had added was withdrawn by
   the user the same day: «为什么要workriver认不认识这个处理»).
-  **Not built yet.** The card still expects a known kind for its heading and body.
 - **Body**: the summary (the command; the file and its diff, drawn, or as raw text
   when it cannot be drawn; the permissions asked), and **where it runs, where the harness
   says it**: the request's `cwd` (sidecar.md 4.3), a path beside the command, never guessed
@@ -1264,8 +1263,7 @@ still answerable.
   harness is used directly (the user, 2026-12-13, «b», against the manager's rule of
   2026-12-11 that kept it off). Whether the page knows an option or a request's kind decides
   only how it is drawn; no enabling and no notice depends on it (the user's answers of
-  2026-12-13: «b» twice, and «为什么要workriver认不认识这个处理»). **Not built yet.**
-  The card still disables these options.
+  2026-12-13: «b» twice, and «为什么要workriver认不认识这个处理»).
   **An option that accepts is enabled only when
   everything that decides what accepting does is on the card, whole; one that refuses or
   cancels (decline, cancel, deny) always is** (the manager, 2026-12-11, from the code review

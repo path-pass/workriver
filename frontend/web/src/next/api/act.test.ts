@@ -7,7 +7,7 @@ import { ManagerLine } from '../projects/ManagerLine'
 import * as calls from './calls'
 import { Refused } from './client'
 import { OneAtATime } from './act'
-import type { Agent } from './types'
+import type { Agent } from './wire'
 
 const tick = () => new Promise(r => setTimeout(r, 0))
 

@@ -1,7 +1,7 @@
 // What a line says of an intent, from its row (README 5.2's table), as a key of the projects'
 // dictionary and its values: the words are the dictionaries'. An agent's line is
 // agents/line.ts's (page.md 5.3).
-import type { Agent, Intent, Team } from '../api/types'
+import type { Agent, Intent, Team } from '../api/wire'
 
 /** The colour role of a line's state: a state's colour, or none. Violet only where the user acts. */
 export type Tone = 'neutral' | 'amber' | 'hold' | 'you' | 'water'
@@ -28,6 +28,8 @@ export function intentLine(i: Intent): Said {
       return { key: 'intent.done', tone: 'water' }
     case 'abandoned':
       return { key: 'intent.abandoned', tone: 'neutral' }
+    default:
+      throw new Error(`an intent state the service does not send: ${i.state satisfies never}`)
   }
 }
 

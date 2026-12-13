@@ -10,7 +10,7 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live } from '../api/live'
 import { Refused } from '../api/client'
-import type { Harness, Listed, Load, Machine, MachineProcesses } from '../api/types'
+import type { Harness, Listed, Load, Machine, MachineProcesses } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { bytes } from './Load'
 import { Machines } from './Machines'
@@ -28,7 +28,7 @@ vi.mock('../api/calls', () => ({
     if (svc.refuse !== null) throw svc.refuse
     return svc.processes
   },
-  addMachine: async (id: string, name: string) => ({ machine: { id, name } }),
+  addMachine: async ({ id, name }: { id: string; name: string }) => ({ machine: { id, name } }),
   load: async (): Promise<Load> => ({
     step_seconds: 5,
     samples: [{ at: 1, cpu: 3, mem_used: GiB, mem_total: 2 * GiB, swap_used: 0, swap_total: 0, disks: [{ path: `/home/${RLO}x`, free: GiB, total: 2 * GiB }] }],

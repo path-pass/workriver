@@ -13,7 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import { notRead } from '../api/client'
-import type { Size, Todo } from '../api/types'
+import type { Size, Todo } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
@@ -52,7 +52,7 @@ export function Todos({ project }: { project: string }) {
     setMoved(m)
     if (!('rank' in m)) return
     const before = list.find(x => x.id === m.id)!.rank
-    void ranking.run(() => calls.rankTodo(m.id, m.rank)).then(done => {
+    void ranking.run(() => calls.rankTodo(m.id, { rank: m.rank })).then(done => {
       if (done !== null) setMade({ id: m.id, before })
     })
   }

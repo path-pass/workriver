@@ -8,7 +8,7 @@
 import { visible } from '@/content/visible'
 import { contentLang } from '@/i18n'
 import * as calls from '../api/calls'
-import type { ProjectMergeRequest, Ran } from '../api/types'
+import type { ProjectMerge, Ran } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder } from '../app/frames'
 import { go } from '../app/route'
@@ -57,7 +57,7 @@ export function Merges({ project }: { project: string }) {
   )
 }
 
-function Request({ request: r, project, intent }: { request: ProjectMergeRequest; project: string; intent: Named }) {
+function Request({ request: r, project, intent }: { request: ProjectMerge; project: string; intent: Named }) {
   const { t } = useProjectsText()
   const said = outcome(r)
   const f = r.shows.findings

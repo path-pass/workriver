@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
-import type { Attachment } from '../api/types'
+import type { Attachment } from '../api/wire'
 import { Files } from './Files'
 
 const bytes = vi.fn<(id: string) => Promise<ArrayBuffer>>()

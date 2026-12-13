@@ -17,7 +17,7 @@ import { recall, remember } from '@/lib/storage'
 import { Popover, PopoverAnchor, PopoverContent } from '@/ui/primitives/popover'
 import * as calls from '../api/calls'
 import { Stopped, type Reader } from '../api/live'
-import type { Agent, Message, Resolved } from '../api/types'
+import type { Agent, Message, Resolution } from '../api/wire'
 import { useLiveContext } from '../api/useLive'
 import { RefusalLine } from '../app/frames'
 import { size } from '../attachments/Files'
@@ -79,7 +79,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const [to, setTo] = useState<To | null>(first.to)
   const [files, setFiles] = useState<File[]>([])
   const [picking, setPicking] = useState(false)
-  const [resolved, setResolved] = useState<ReadonlyMap<string, Resolved>>(new Map())
+  const [resolved, setResolved] = useState<ReadonlyMap<string, Resolution>>(new Map())
   const [failed, setFailed] = useState<unknown>(undefined)
   const [tried, setTried] = useState(false)
   const [hash, setHash] = useState<{ at: number; query: string; on: number } | null>(null)
@@ -363,6 +363,7 @@ function drawn(place: Place, text: string, to: To, draft: string): Message {
     recipient: to,
     created_at: new Date().toISOString(),
     pos: 0,
+    replies: null,
     draft,
     attachments: [],
     delivery: { kind: 'message', agent: '', word: 'not_delivered', reason: null, beside: null, since: null, take_back: null },
