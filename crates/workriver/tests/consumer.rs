@@ -1921,7 +1921,7 @@ fn the_looks_at_a_start_with_no_binding_give_rows_8_9_1_and_2() {
     t.m.dead.lock().unwrap().insert((x.clone(), 1));
     t.deadline(&x);
     assert_eq!(t.looks.of(&x, 1), agents::looks::Look::default());
-    assert!(matches!(line(t.clock.get()), S::Closed(_) | S::ClosedRunning(_)), "{:?}", line(t.clock.get()));
+    assert!(matches!(line(t.clock.get()), S::Closed { .. } | S::ClosedRunning { .. }), "{:?}", line(t.clock.get()));
     t.no_failures();
 }
 

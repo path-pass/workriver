@@ -31,7 +31,7 @@ vi.mock('../../api/calls', () => ({
 const agent: Agent = {
   id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 2, turn: 7,
   state: 'closed', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: null, runs_version: null, closed_generation: 2, blind: null, situation: { row: 2 },
+  runs_model: null, runs_version: null, closed_generation: 2, blind: null, situation: { row: 'close_harness_runs' },
 }
 const proc = (pid: number, more: Partial<Listed> = {}): Listed => ({
   pid, start: 1_700_000_000_000_000, boot: 'b', found: { marker: 'a1:2' }, agent: 'a1', sidecar: false, fence: 2, command: `cmd ${pid}`, listed: 'generation', ...more,

@@ -142,7 +142,7 @@ pub enum Kind {
 }
 
 /// A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
 pub enum TaskState {

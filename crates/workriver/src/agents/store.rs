@@ -45,11 +45,19 @@ impl AgentState {
     }
 }
 
-/// Who started an agent, or who closed it (data.md 6.2: an agent id, `human`, `workriver`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Who started an agent, or who closed it (data.md 6.2: an agent id, `human`, `workriver`);
+/// on the wire by `kind`, the user's `user` (wire.md 2 item 5).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
 pub enum By {
+    #[serde(rename = "user")]
     Human,
-    Agent(AgentId),
+    Agent {
+        #[serde(serialize_with = "crate::ids::text")]
+        #[ts(as = "String")]
+        agent: AgentId,
+    },
     Workriver,
 }
 

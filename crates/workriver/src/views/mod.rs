@@ -332,6 +332,8 @@ pub fn machine(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &Machine
 /// answers (R24).
 pub struct MessageParts {
     pub message: Message,
+    /// The kind of the record a card shows, as read (none for a message that is no card).
+    pub kind: Option<RecordKind>,
     /// Its files' rows, in the order posted: R16 is the message's own right, so they are a
     /// part of what the message holds (rule 1's table, `chat`).
     pub attachments: Vec<Attachment>,
@@ -431,12 +433,12 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
             let failed = failed.get(message.id.as_str()).cloned();
             // A message named twice is answered twice, each with its files.
             let attachments = files.get(&message.id).cloned().unwrap_or_default();
-            Ok(MessageParts { message, attachments, task, finding, todo, approval, delivery, failed })
+            Ok(MessageParts { message, kind, attachments, task, finding, todo, approval, delivery, failed })
         })
         .collect::<Result<Vec<_>, Error>>()?;
     // And the texts a card draws from its record by the Markdown renderer: a gate's text (its
     // message says only that it waits; a finding's message is the finding's text).
-    let gate = |p: &MessageParts| p.message.record.as_ref().is_some_and(|r| RecordKind::of(&r.kind) == Some(RecordKind::Gate));
+    let gate = |p: &MessageParts| p.kind == Some(RecordKind::Gate);
     let drawn = items.iter().filter(|p| gate(p)).filter_map(|p| p.task.as_ref().map(|t| t.detail.task.text.as_str()));
     let names = names::of_texts(b, view, c, items.iter().map(|p| p.message.text.as_str()).chain(drawn).chain(also.iter().map(String::as_str)))?;
     Ok(Messages { items, names })
@@ -448,7 +450,7 @@ pub fn messages(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, 
 fn failures(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, messages: &[Message]) -> Result<BTreeMap<String, Failed>, Error> {
     let notices: Vec<(&Message, ThingId)> = messages
         .iter()
-        .filter_map(|m| m.record.as_ref().filter(|r| r.kind == "delivery_failed").map(|r| (m, r)))
+        .filter_map(|m| m.record.as_ref().filter(|r| RecordKind::of(&r.kind) == Some(RecordKind::DeliveryFailed)).map(|r| (m, r)))
         .map(|(m, r)| ThingId::parse(&r.id).map(|t| (m, t)).map_err(|_| Fault::new(FaultKind::Broken, format!("message {}: the record it shows is named {:?}", m.id, r.id))))
         .collect::<Result<_, Fault>>()?;
     if notices.is_empty() {

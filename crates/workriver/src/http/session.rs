@@ -24,8 +24,8 @@ use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use sha2::{Digest, Sha256};
 use workriver_unit::Backend;
 
@@ -124,50 +124,86 @@ fn the_user(e: &Entry, called: &Called) -> Result<(), Refusal> {
 
 /// `GET /api/session`: the user, this machine, the version. What the sign-in page shows is
 /// not here: it is the page's own.
-async fn session(State(e): State<Arc<Entry>>, called: Called) -> Answer {
+/// This machine, by its id and name.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct ThisMachine {
+    id: String,
+    name: Option<String>,
+}
+
+/// The session: it is the user's, on this machine, of this version.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Session {
+    user: bool,
+    machine: ThisMachine,
+    version: String,
+}
+
+async fn session(State(e): State<Arc<Entry>>, called: Called) -> Answer<Session> {
     blocking(move || {
         the_user(&e, &called)?;
         let (b, me) = (e.parts.b, e.parts.me);
         let names = b.read(|v| crate::projects::machines(b, v, &called.caller))?;
         let name = names.iter().find(|x| &x.id == me).map(|x| x.name.clone());
-        Ok(axum::Json(json!({
-            "user": true,
-            "machine": {"id": me.as_str(), "name": name},
-            "version": env!("CARGO_PKG_VERSION"),
-        })))
+        Ok(axum::Json(Session { user: true, machine: ThisMachine { id: me.to_string(), name }, version: env!("CARGO_PKG_VERSION").to_string() }))
     })
     .await
 }
 
 /// `GET /api/instance?nonce=<64 hex>` (public): this start's [`proof`] for the nonce, at the
 /// port this listener serves on. It carries no secret.
-async fn instance(State(e): State<Arc<Entry>>, Query(q): super::projects::Params) -> Answer {
+/// This start's proof for a nonce.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Proof {
+    proof: String,
+}
+
+async fn instance(State(e): State<Arc<Entry>>, Query(q): super::projects::Params) -> Answer<Proof> {
     let nonce = q.get("nonce").filter(|n| is_hex64(n)).ok_or_else(|| Refusal::invalid("http.bad_nonce", "a nonce is 64 lower-case hex digits"))?;
-    Ok(axum::Json(json!({"proof": proof(&e.instance, e.port, nonce)})))
+    Ok(axum::Json(Proof { proof: proof(&e.instance, e.port, nonce) }))
 }
 
 /// `POST /api/codes`: a one-time code for the page, asked by the user's command line
 /// (`open`, as the user by rule 2 point 3), with the standing token alone: a page's session
 /// cannot make another.
-async fn code(State(e): State<Arc<Entry>>, called: Called) -> Answer {
+/// A one-time code and how many seconds it lives.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Code {
+    code: String,
+    seconds: u64,
+}
+
+async fn code(State(e): State<Arc<Entry>>, called: Called) -> Answer<Code> {
     if called.caller.bound() != Some(&Bound::User) {
         return Err(Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.only_the_standing_token", "only the user's command line issues a code; a page's session cannot"));
     }
     let entry = Arc::clone(&e);
     blocking(move || the_user(&entry, &called)).await?;
-    Ok(axum::Json(json!({"code": e.codes.give(Instant::now()), "seconds": CODE_LIFE.as_secs()})))
+    Ok(axum::Json(Code { code: e.codes.give(Instant::now()), seconds: CODE_LIFE.as_secs() }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-struct Exchange {
+#[ts(export_to = "wire.ts", optional_fields = nullable)]
+pub(super) struct Exchange {
     code: String,
 }
 
 /// `POST /api/sign-in` (public): a code given and not used, within its life, for a new
 /// session's token, in the answer's body. Any other code is refused, and a code is used up
 /// by its first exchange whatever it answers.
-async fn sign_in(State(e): State<Arc<Entry>>, body: Bytes) -> Answer {
+/// A new session's token.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Token {
+    token: String,
+}
+
+async fn sign_in(State(e): State<Arc<Entry>>, body: Bytes) -> Answer<Token> {
     let Ok(Exchange { code }) = serde_json::from_slice::<Exchange>(&body) else {
         return Err(Refusal::invalid("http.bad_body", "the body is not {\"code\": \"…\"}"));
     };
@@ -182,17 +218,24 @@ async fn sign_in(State(e): State<Arc<Entry>>, body: Bytes) -> Answer {
     }
     let b = e.parts.b;
     let token = blocking(move || Ok(access::sign_in(b)?)).await?;
-    Ok(axum::Json(json!({"token": token.expose()})))
+    Ok(axum::Json(Token { token: token.expose().to_string() }))
 }
 
 /// `POST /api/sign-out`: the session that calls ends; it is nobody after, and its change
 /// streams end.
-async fn sign_out(State(e): State<Arc<Entry>>, called: Called) -> Answer {
+/// Whether a session ended.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct SignedOut {
+    signed_out: bool,
+}
+
+async fn sign_out(State(e): State<Arc<Entry>>, called: Called) -> Answer<SignedOut> {
     blocking(move || {
         the_user(&e, &called)?;
         let ended = access::sign_out(e.parts.b, &called.token)?;
         e.changes.end_session(&called.token);
-        Ok(axum::Json(json!({"signed_out": ended})))
+        Ok(axum::Json(SignedOut { signed_out: ended }))
     })
     .await
 }

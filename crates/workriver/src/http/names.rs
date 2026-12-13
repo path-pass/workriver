@@ -8,13 +8,13 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::routing::get;
-use serde_json::json;
 use workriver_unit::Backend;
 
 use super::Entry;
 use super::answer::{Answer, Called, Refusal, blocking};
 use super::projects::Params;
-use super::wire::{self, id};
+use super::wire::chat::Resolution;
+use super::wire::{Items, id};
 use crate::ids::ProjectId;
 use crate::views::names::{self, Typed};
 
@@ -26,7 +26,7 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new().route("/api/names", get(resolve))
 }
 
-async fn resolve(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer {
+async fn resolve(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<Items<Resolution>> {
     let project = id(q.get("project").ok_or_else(|| Refusal::invalid("http.no_project", "name the project: `project=<id>`"))?, ProjectId::parse, "project id")?;
     let given: Vec<String> = q.get("names").map(|n| n.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default();
     if given.len() > MOST {
@@ -36,7 +36,7 @@ async fn resolve(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) 
     blocking(move || {
         let b = e.parts.b;
         let got = b.read(|v| Ok::<_, Refusal>(names::typed(b, v, &called.caller, &project, &typed)?))?;
-        Ok(axum::Json(json!({"items": given.iter().zip(&got).map(|(n, r)| wire::resolved(n, r.as_ref())).collect::<Vec<_>>()})))
+        Ok(axum::Json(Items { items: given.iter().zip(&got).map(|(n, r)| Resolution::of(n, r.as_ref())).collect() }))
     })
     .await
 }

@@ -604,7 +604,7 @@ fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     let row = w.n.row_of(&made);
     assert_eq!((row.role(), row.intent(), row.blind.as_ref(), row.state), (Role::Worker, Some(&t.intent), Some(&blind), workriver::agents::AgentState::Starting));
     let start = row.start.clone().expect("a worker is made started");
-    assert_eq!((start.harness.as_str(), start.model.as_deref(), start.started_by), ("claude", Some("opus"), workriver::agents::By::Agent(t.lead.id.clone())));
+    assert_eq!((start.harness.as_str(), start.model.as_deref(), start.started_by), ("claude", Some("opus"), workriver::agents::By::Agent { agent: t.lead.id.clone() }));
     let d = task_of(&w, &t.tl, &blind).unwrap();
     assert_eq!(d.task.agent.as_ref(), Some(&made));
     let assigned = w.n.posted("assigned");

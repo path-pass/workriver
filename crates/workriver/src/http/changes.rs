@@ -21,7 +21,8 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::stream::{self, Stream};
-use serde_json::{Value, json};
+use serde::Serialize;
+use ts_rs::TS;
 use tokio::sync::Notify;
 use workriver_unit::Backend;
 
@@ -164,8 +165,8 @@ async fn changes(State(e): State<Arc<Entry>>, called: Called) -> Result<Response
     .await?;
     let mut name = [0u8; 16];
     ids::random(&mut name);
-    let first = json!({"stream": ids::hex(&name)});
-    Ok(Sse::new(events(held, first.to_string())).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
+    let first = serde_json::to_string(&Opened { stream: ids::hex(&name) }).expect("a stream's name is text");
+    Ok(Sse::new(events(held, first)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
 }
 
 /// The events of one subscription: the first, then a notice per wake-up with something
@@ -188,21 +189,36 @@ fn events(held: Held, first: String) -> impl Stream<Item = Result<Event, Infalli
             }
             let pending = std::mem::take(&mut *held.sub.pending.lock().unwrap_or_else(PoisonError::into_inner));
             if !pending.is_empty() {
-                let data = notice(pending);
-                return Some((Ok(Event::default().event("change").data(data.to_string())), (held, None)));
+                let data = serde_json::to_string(&notice(pending)).expect("a notice is names");
+                return Some((Ok(Event::default().event("change").data(data)), (held, None)));
             }
         }
     })
 }
 
-/// A pending notice as it is sent: its kinds, and nothing of where.
-fn notice(kinds: BTreeSet<&'static str>) -> Value {
-    json!({"kinds": kinds.into_iter().collect::<Vec<_>>()})
+/// The first event of a stream (`stream`): its name.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Opened {
+    stream: String,
+}
+
+/// A notice as it is sent (`change`): its kinds, and nothing of where.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Notice {
+    kinds: Vec<String>,
+}
+
+/// A pending notice as it is sent.
+fn notice(kinds: BTreeSet<&'static str>) -> Notice {
+    Notice { kinds: kinds.into_iter().map(str::to_string).collect() }
 }
 
 #[cfg(test)]
 mod tests {
     use futures_util::StreamExt;
+    use serde_json::{Value, json};
 
     use super::*;
 

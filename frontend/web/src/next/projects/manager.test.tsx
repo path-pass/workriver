@@ -19,7 +19,7 @@ const RLO = '‮'
 const manager: Agent = {
   id: 'mgr-id', machine: 'm', project: 'p', intent: null, role: 'manager', name: `mgr ${RLO}one`, harness: 'claude', model: null, generation: 1, turn: 1,
   state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: `opus ${RLO}x`, runs_version: `2.1 ${RLO}beta`, closed_generation: null, blind: null, situation: { row: 15 },
+  runs_model: `opus ${RLO}x`, runs_version: `2.1 ${RLO}beta`, closed_generation: null, blind: null, situation: { row: 'idle' },
 }
 
 vi.mock('../api/calls', () => ({

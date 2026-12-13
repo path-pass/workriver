@@ -23,7 +23,8 @@ pub const STEP: Duration = Duration::from_secs(5);
 pub const KEEP: usize = 720;
 
 /// A filesystem, in bytes, by the path it was read at.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
 pub struct Disk {
     pub path: String,
     pub free: u64,
@@ -44,7 +45,8 @@ pub struct Reading {
 }
 
 /// One sample, as the page draws it: a reading and when it was taken.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, ts_rs::TS)]
+#[ts(export_to = "wire.ts")]
 pub struct Sample {
     /// When, in milliseconds since 1970.
     pub at: i64,
