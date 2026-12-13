@@ -216,6 +216,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         reconnect_at: Some(Instant::now()),
         timers: Vec::new(),
         harness: None,
+        leader: None,
         ending: None,
         set: None,
         inputs: VecDeque::new(),
@@ -259,6 +260,11 @@ struct Host {
     reconnect_at: Option<Instant>,
     timers: Vec<(Instant, Timer)>,
     harness: Option<harness::Harness>,
+    /// The hold of this start's harness, from its start to the sidecar's exit, kept when the
+    /// harness is let go (reaped, lost, or a start that failed): **whether it is known gone is
+    /// this hold's state alone** ([`crate::process::ChildHold::known_gone`]); none when no
+    /// harness was started.
+    leader: Option<crate::process::ChildHold>,
     ending: Option<Ending>,
     /// What the end under way signals (6.1 step 3; 2.8): one process a signal.
     set: Option<crate::process::set::Set>,
@@ -497,12 +503,13 @@ impl Host {
             Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.environment, self.tx.clone(), self.fail.as_deref()) {
                 Ok(h) => {
                     let (pid, start, boot) = (h.pid, h.start, h.boot.clone());
-                    self.harness = Some(h);
+                    self.keep(h);
                     self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid, boot });
                 }
                 Err(f) => {
-                    let harness::Failed { reason, group, leader_gone } = *f;
-                    self.inputs.push_back(Input::SpawnFailed { reason, group, leader_gone })
+                    let harness::Failed { reason, group, leader } = *f;
+                    self.leader = leader;
+                    self.inputs.push_back(Input::SpawnFailed { reason, group, leader_gone: self.leader_known_gone() })
                 }
             },
             Effect::Fence => {
@@ -520,7 +527,7 @@ impl Host {
                 // are certain now (6.1 step 3): the tree only while the leader lives, its
                 // session while it is held; once it is reaped, or none was started, the two
                 // markers alone. A close while the end of 2.8 runs adds to that end's set.
-                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.leader_gone());
+                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.waited());
                 let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                 // One read of the daemon's identity per end: a close that joins the end under way
                 // reads by that end's reader (6.0, A2).
@@ -571,7 +578,7 @@ impl Host {
     /// Else what the pipe takes now is written, without waiting; the input is closed when it
     /// is written whole or the write fails.
     fn leave_on(&mut self) {
-        let over = self.ending.as_ref().is_some_and(|e| e.leader_gone() || e.signalled());
+        let over = self.ending.as_ref().is_some_and(|e| e.waited() || e.signalled());
         let Some(h) = self.harness.as_mut() else { return };
         if !h.leaving() {
             return;
@@ -606,9 +613,7 @@ impl Host {
         if let Some(f) = e.finish(std::time::Instant::now(), gone, self.harness.as_ref().is_none_or(harness::Harness::drained)) {
             let group = set.outcome(table);
             let left = e.deadline().saturating_duration_since(std::time::Instant::now());
-            // Known gone by the child's state alone, never by a reason: none was started, its
-            // exit was seen, or it was reaped.
-            let leader_gone = self.harness.as_ref().is_none_or(|h| matches!(h.hold.state(), crate::process::ChildState::Exited | crate::process::ChildState::Reaped));
+            let leader_gone = self.leader_known_gone();
             if f.leader.is_some()
                 && let Some(h) = self.harness.take()
             {
@@ -619,6 +624,19 @@ impl Host {
             let unlisted = !group.incomplete.is_empty();
             self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left, leader_gone });
         }
+    }
+
+    /// The harness started, kept: it and its hold.
+    fn keep(&mut self, h: harness::Harness) {
+        self.leader = Some(h.hold.clone());
+        self.harness = Some(h);
+    }
+
+    /// Whether this start's harness is known gone, by its hold alone: none was started, its
+    /// exit was seen, or it was reaped. Never by a reason, and never by whether the host still
+    /// has the harness (a lost one, or a failed start's, is let go and not gone).
+    fn leader_known_gone(&self) -> bool {
+        self.leader.as_ref().is_none_or(crate::process::ChildHold::known_gone)
     }
 
     fn connect(&mut self) {
@@ -832,6 +850,7 @@ mod tests {
             reconnect_at: None,
             timers: Vec::new(),
             harness: None,
+            leader: None,
             ending: None,
             set: None,
             inputs: VecDeque::new(),
@@ -930,7 +949,7 @@ mod tests {
         // into `got`; it and what it runs ignore TERM, so the TERM's moment ends nothing.
         let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
-        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         h.began = std::time::Instant::now();
         h.perform(Effect::EndHarness { leave: vec![b'l'; 1 << 20] });
@@ -980,7 +999,7 @@ mod tests {
         let mut h = host(&dir);
         let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
-        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         h.began = std::time::Instant::now() - CLOSE_TERM - Duration::from_millis(50);
         h.perform(Effect::EndHarness { leave: b"leave".to_vec() });
@@ -1300,7 +1319,7 @@ note("late $l $$");
 sleep 60;
 "#;
         let command = crate::adapter::Command { program: "/usr/bin/perl".into(), args: vec!["-e".into(), script.into()], remove: Vec::new() };
-        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         let leader = h.harness.as_ref().unwrap().pid;
         shown.lock().unwrap().ours = Some(leader);
@@ -1380,7 +1399,7 @@ sleep 60;
         let mut h = seen_host(&dir, &shown);
         let mut rows = Vec::new();
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), "echo one; echo two; read x; exit 0".into()], remove: Vec::new() };
-        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         give(&mut h, &mut rows, Input::Signal);
         let Input::Ended { left, leader_gone, reason, .. } = until_ended(&mut h, |_| {}) else { panic!("no end") };
@@ -1412,7 +1431,7 @@ sleep 60;
         give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![] }));
         give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Events { after: 0 }));
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), "trap '' TERM; exec sleep 60".into()], remove: Vec::new() };
-        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         let close = crate::testing::close(1);
         give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![close.clone()] }));
@@ -1427,6 +1446,40 @@ sleep 60;
         let state: String = c.query_row("SELECT state FROM entry WHERE id = ?1", [&close.id], |r| r.get(0)).unwrap();
         assert_eq!(state, "begun", "the close is not left begun");
         assert_eq!(h.exit, Some(0), "the sidecar does not exit");
+    }
+
+    /// 6.1.1, the reviewers' path: a start that failed with its harness not known gone, the
+    /// connection up and not yet given the rows, then the close that waited while the start's
+    /// end held the loop. The failed start is final: the sidecar exits with the warning, and the
+    /// close begins no end with no harness to hold, which would say `closed` while it runs.
+    #[test]
+    fn a_close_after_a_failed_start_not_known_gone_says_no_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let (mut h, _shown) = deaf_harness(&dir);
+        h.fail = Some("start:output".into());
+        let mut rows = Vec::new();
+        give(&mut h, &mut rows, Input::Connected);
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![] }));
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Events { after: 0 }));
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), "trap '' TERM; : > member; exec sleep 60".into()], remove: Vec::new() };
+        h.perform(Effect::StartHarness(command));
+        let recorded: crate::launch::HarnessFile = serde_json::from_slice(&std::fs::read(dir.join(crate::launch::HARNESS_FILE)).unwrap()).unwrap();
+        let started = Started::default();
+        started.0.lock().unwrap().push(("harness".into(), recorded.pid.unwrap(), recorded.start.unwrap()));
+        let failed = until_ended(&mut h, |_| {});
+        assert!(matches!(failed, Input::SpawnFailed { leader_gone: false, .. }), "{failed:?}");
+        give(&mut h, &mut rows, failed);
+        let close = crate::testing::close(1);
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![close] }));
+        if h.ending.is_some() {
+            let ended = until_ended(&mut h, |_| {});
+            give(&mut h, &mut rows, ended);
+        }
+        let kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
+        assert!(started.alive("harness"), "the harness is not running at the end");
+        assert!(!kinds.contains(&"closed") && !kinds.contains(&"stopped"), "written while the harness runs, never known gone: {kinds:?}");
+        assert_eq!(h.exit, Some(0), "the sidecar did not exit with the warning");
     }
 
     /// The same at a start that failed (2.4): its harness still running at the deadline, its

@@ -543,7 +543,7 @@ impl History {
                 }
                 // As the loop does: the snapshot before anything else, with the ties certain
                 // now; a close while the end of 2.8 runs adds to its set.
-                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.e.leader_gone());
+                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.e.waited());
                 let held = self.started_harness && !self.reaped;
                 let snap = self.snapshot(Moment::Close { leader_lives });
                 let unnamed = self.last_look_failed;

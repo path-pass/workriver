@@ -932,8 +932,10 @@ impl Core {
     /// The end is over and the harness is not known gone (6.1.1, 14.1.2): the forced end ran
     /// out with it still there, or its wait failed. `closed` and `stopped` say it is gone, so
     /// neither is written: what was found and what could not be read go out as a warning, a
-    /// close stays begun, and the sidecar exits on time; the daemon, which sees it exit
-    /// without either, settles the start in its own way.
+    /// close stays begun, and **the sidecar exits at once, whatever the connection has taken**:
+    /// this is final for its start, no input after it is taken (a close that came then would
+    /// begin a second end with no harness to hold). The daemon reads the file, and, seeing it
+    /// exit without either, settles the start in its own way.
     fn unconfirmed(&mut self, reason: Option<String>, group: CloseOutcome) {
         let mut text = String::from("the harness's exit was not confirmed by the end of its forced end: it may still be running");
         if let Some(r) = &reason {
@@ -949,7 +951,8 @@ impl Core {
         }
         self.row("notice", json!({"text": text, "level": "warning", "show": true, "group": group}));
         self.commit();
-        self.exit(0);
+        self.flush();
+        self.exit_status = Some(0);
     }
 
     /// The fence (6.1 step 1), once, for a harness that may have a pipe: from here nothing

@@ -1663,6 +1663,30 @@ fn an_exit_waits_until_the_connection_took_every_notice_up_to_closed() {
     assert_eq!(r.exited, Some(0));
 }
 
+/// 6.1.1: an end whose harness is not known gone (the forced end ran out with it there, a
+/// failed wait, a failed start whose harness was not seen to exit) is final for its start.
+/// The warning is written and the sidecar exits at once, whatever the connection has taken
+/// (the daemon reads the file): no input after it is taken, so no close that comes then
+/// begins a second end, which, with no harness left to hold, would say `closed`.
+#[test]
+fn an_end_not_known_gone_is_final_for_its_start() {
+    let not_gone = [
+        Input::Ended { reason: Some("its exit cannot be read".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(4), leader_gone: false },
+        Input::SpawnFailed { reason: "the start failed".into(), group: CloseOutcome::default(), leader_gone: false },
+    ];
+    for end in not_gone {
+        let mut r = replay_of(300);
+        r.step(end.clone());
+        assert_eq!(r.exited, Some(0), "{end:?}: the sidecar waits for the connection, a close can still come");
+        let before = r.effects.len();
+        r.give(vec![close(1)]);
+        assert!(r.effects[before..].is_empty(), "{end:?}: an input after the warning was taken: {:?}", &r.effects[before..]);
+        let kinds: Vec<String> = rows_of(&r, false).into_iter().map(|x| x.kind).collect();
+        assert!(!kinds.iter().any(|k| k == "closed" || k == "stopped"), "{end:?}: {kinds:?}");
+        assert!(rows_of(&r, false).iter().any(|x| x.kind == "notice" && x.body["level"] == "warning"), "{end:?}: no warning");
+    }
+}
+
 #[test]
 fn a_delivery_read_while_the_exit_waits_for_the_connection_is_carried_out() {
     let mut r = replay_of(300);

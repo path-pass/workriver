@@ -71,8 +71,11 @@ impl Ending {
         Ending { held: false, ..Ending::new(since, Duration::ZERO) }
     }
 
-    /// Whether the leader has exited (or there is none).
-    pub fn leader_gone(&self) -> bool {
+    /// Whether the wait for the leader is over: none is held, or its wait returned (its exit
+    /// seen, or a wait that failed). It decides only when TERM is due and when the end may
+    /// finish; whether the leader is **known gone** is its hold's alone
+    /// ([`crate::process::ChildHold::known_gone`]).
+    pub fn waited(&self) -> bool {
         !self.held || self.leader.is_some()
     }
 
@@ -123,7 +126,7 @@ impl Ending {
         let mut sigs = Vec::new();
         let deadline = self.deadline();
         self.next_look = now + TICK;
-        if !self.termed && (self.leader_gone() || now >= self.term_at || now >= deadline.checked_sub(TICK).unwrap_or(deadline)) {
+        if !self.termed && (self.waited() || now >= self.term_at || now >= deadline.checked_sub(TICK).unwrap_or(deadline)) {
             self.termed = true;
             // A look before the deadline, so that what it ends is seen gone by then.
             self.kill_at = Some((now + CLOSE_KILL).min(deadline.checked_sub(TICK).unwrap_or(deadline)));
@@ -152,7 +155,7 @@ impl Ending {
     /// holds are gone, both pipes have been read to the end and the loop has taken every
     /// line. At the deadline, finish regardless and list any survivors as `alive`.
     pub fn finish(&mut self, now: Instant, gone: bool, drained: bool) -> Option<Finished> {
-        let done = self.leader_gone() && gone && drained;
+        let done = self.waited() && gone && drained;
         if !done && now < self.limit {
             return None;
         }

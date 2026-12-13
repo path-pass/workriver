@@ -92,6 +92,13 @@ impl ChildHold {
         matches!(self.state(), ChildState::Running | ChildState::Exited)
     }
 
+    /// Whether it is known gone: its exit was seen, or it was reaped (6.1.1). **The one
+    /// answer to "is the harness gone"** for every end: a failed wait (lost) is not, and
+    /// neither is a child still running, whatever else says it ended.
+    pub fn known_gone(&self) -> bool {
+        matches!(self.state(), ChildState::Exited | ChildState::Reaped)
+    }
+
     /// Its pid as a fact, under its lock, while it is held; none once it is reaped or lost.
     pub fn live(&self) -> Option<Live<'_>> {
         let state = self.lock();
