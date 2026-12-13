@@ -50,13 +50,16 @@ machine's. A message alone has `void_at?`, the user's request to take it back (1
 
 | The page | A delivery ([delivery.md](delivery.md) section 4) | A receipt (a gate answer, a sweep) |
 |---|---|---|
-| **not delivered** (with what stands beside it: the agent's state when it is not running, the machine cut off, its place among the agent's waiting messages and how long it has waited; or the reason of a `not_done`) | `waiting`; `not_done` with any other reason | — |
+| **not delivered** (with what stands beside it, the first that holds: the agent's state when it is not running; that its harness cannot be used, with the reason and since when; for a message, its place among the agent's waiting messages and how long it has waited. An answer, a stop and a close have no place. "The machine is cut off" comes first of all once there is a second machine: not built before N5) | `waiting` | — |
+| **not delivered**, ended, with the reason | `not_done` with any reason but `refused` and `no_output` | — |
 | **in progress** | `begun` | `accepted` (a sweep only) |
 | **took effect** (an approval's answer reads "answered: <option>": the answer's exchange with the harness is complete (for a reply: its write is done), or the harness said the request is over; nothing of what came of it, sidecar.md 5.5) | `effect` | `confirmed`, with the result |
 | **did not take effect**, with the reason | `not_done`, `refused` or `no_output` | `not_accepted` |
 | **cannot be confirmed** (rare) | `unknown` | — |
+| **taken back** | `taken_back` | — |
 
-`taken_back` is shown as "taken back". Nothing is sent again.
+Seven words for a delivery's six states: `not_done` has two, by its reason. A receipt has
+three of them. Nothing is sent again.
 
 **A receipt is two columns of its input's row**, and only a gate answer and a sweep have
 a receipt:
@@ -345,9 +348,10 @@ the close is accounted for):
 **After a team is `finished` or `stopped`** nothing spawns or resumes for it
 ([README.md](README.md) section 5.2 lists what still goes through).
 
-A close that took effect, and a stop that took effect, leave a message in the agent's place
-([chat.md](chat.md) section 7), written in the unit that records that `effect`, not by a handler here; the close's message says what is left when something is.
-A sweep leaves none. The page asks once before a close and not
+A close that took effect leaves a message in the agent's place ([chat.md](chat.md) section
+7), written in the unit that records the agent closed, not by a handler here; it says what
+is left when something is. **A stop that took effect leaves none as built**
+([permissions.md](permissions.md) X7): the agent's line shows it. A sweep leaves none. The page asks once before a close and not
 before a stop.
 
 ## 3. What is not an input

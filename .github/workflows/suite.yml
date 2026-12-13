@@ -43,9 +43,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-      # Each service a test starts keeps its file watcher until the run ends
-      # (docs/getting-started.md): more inotify instances than Linux's 128.
-      - run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
       - run: mkdir -p logs
       - id: check
         name: cargo check --workspace --all-targets --features dev
@@ -128,7 +125,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-      - run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
       - name: Build the page
         working-directory: frontend/web
         run: |

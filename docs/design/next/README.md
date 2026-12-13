@@ -15,11 +15,13 @@ the user's decisions hold over both.
 | [permissions.md](permissions.md) | The permission inventory: every way in, one row each | **Fixed** |
 | [runtime.md](runtime.md) | The agent runtime | Direction (N2, N3); tokens, models, commands **fixed** |
 | [sidecar.md](sidecar.md) | N2 in detail: the sidecar's process and protocol, its file and entries, the Codex adapter, close and sweep, N2's slices and one-way doors | Fixed for N2 once reviewed; eight choices open for the user (its section 14.4), none of which holds up its first build slice |
+| [machines.md](machines.md) | N5 in detail: what exists and what the two spikes measured; the link's form; joining a machine; code by a mirror; a message's files; across a cut; the failures; the machine boundary; the slices and what is measured first | The design, with the user's answers of 2026-12-12 in it (its section 14); one later question is not asked yet. It changes no other file until it is reviewed |
 | [page.md](page.md) | N4 in detail: the page's map, every user action and the state of what the user sent, the names the page and the agents share, the cards, agents and their output, machines, "needs you", what the page asks of the API, performance; a static mock in `page-mock/`. **Its section 21 is N4's plan**: the slices, the API by slice, the acceptance | A design for confirmation, with three questions open for the user (its 21.9) |
 | [client.md](client.md) | The desktop client: a window that loads the page service's URL from its settings ([services.md](services.md) U20) | A design for confirmation |
 | [accept.md](accept.md) | Acceptance with real models: the cases (what each sends and must see, its cost, what only a real model shows), the first batch, the rig that runs them through the page's API; [accept-ec2.md](accept-ec2.md) is the throwaway machine's runbook | The cases and the rig proven against the stand-ins; no paid run yet |
 | [perf.md](perf.md) | The large data set, the tiers, how it is measured | Numbers fixed; measuring is direction |
 | [code.md](code.md) | A request's path, reactions, the division of the code | Fixed for N1's parts |
+| [agents-cli.md](agents-cli.md) | The agents' command line (each command with its route and its row of the inventory), what a command prints, what an agent is told at its start and with each message, the brief, the guides the binary embeds, the slices and the tests | A design for review, with six questions open for the user (its 10.2) |
 | [changes.md](changes.md) | The history of revisions | |
 
 ## 1. In one page
@@ -64,7 +66,8 @@ the user's decisions hold over both.
 - **An input is one row, and what became of it another**, written in one unit by the data
   service. For what is sent to an agent that row is a **delivery** with one state, the same
   for a message, an answer, a stop and a close, whoever wrote it
-  ([delivery.md](delivery.md)). The page shows one word for each state. The sidecar keeps each
+  ([delivery.md](delivery.md)). The row has six states and the page seven words for them:
+  `not_done` has two, by its reason. The sidecar keeps each
   delivery as an entry in its agent's file and marks it "begun" before it writes.
 - **workriver starts and holds every agent**: a Rust sidecar per agent, on the local `claude`
   or `codex`, started by its machine's machine service. An agent's command goes to its own
@@ -166,7 +169,7 @@ tables or meanings. All are decided now.
 | 8 | One write connection; all SQL in the data service's store package | [data.md](data.md) §4; [services.md](services.md) S1, U6 |
 | 9 | Chat joins the caller's transaction, passed as an opaque unit of work | [data.md](data.md) §4; [chat.md](chat.md) §4 |
 | 14 | An input is a row; what became of it (a delivery, or a receipt) is keyed by the input's id and written in the same unit | [inputs.md](inputs.md) §1.1; [services.md](services.md) §6.1 |
-| 15 | **A delivery is a row in the database and an entry in its agent's file. The row has six states and takes only what the sidecar states of the entry, or, for a close of a start whose sidecar is dead, the machine service's report (R8); an ended row never changes; one word on the page for each state.** A receipt (a gate answer, a sweep) keeps progress and result as two columns | [delivery.md](delivery.md) §3 (R1, R6), §4; [inputs.md](inputs.md) §1.2 |
+| 15 | **A delivery is a row in the database and an entry in its agent's file. The row has six states. A row that is not ended takes what the sidecar states of the entry; besides that, a message its recipient may not read is written already `not_done`, and the unit that accounts for a start ends its closes `effect` (R8), on the sidecar's `closed` or on the machine service's report; an ended row never changes; seven words on the page for the six states (`not_done` reads "not delivered", or "did not take effect" for the reasons `refused` and `no_output`).** A receipt (a gate answer, a sweep) keeps progress and result as two columns | [delivery.md](delivery.md) §3 (R1, R6), §4; [inputs.md](inputs.md) §1.2 |
 | 16 | **The data service gives every delivery that is not ended, when it is written and at every `hello`; the sidecar keeps it by its id, alone decides when it is done and which first, and states its entries. "Begun" is durable in the file before the first byte goes to the harness, and a begun entry is begun again only when the harness itself said it did not run it. An entry belongs to the agent, not to a start** | [delivery.md](delivery.md) §3 (R2 to R5, R7), §5; [inputs.md](inputs.md) §1.3; [runtime.md](runtime.md) §2 |
 | 18 | **A launch writes its row before spawning, and a close asked while an agent is starting waits as a delivery (decision 86); what the user closed only the user starts again**. An unbound agent is observed again on child exit or lock release, with the checks in §2.6 | [inputs.md](inputs.md) §2.4, [sidecar.md](sidecar.md) §2.6 |
 | 19 | The shape of chat: two kinds of channel; **a thread is a message's optional root, flat; at most one recipient per message; a role recipient resolved to the role's agent when the message is written; a delivery bound to the start and the turn its evidence names; an agent's post always names its place** | [chat.md](chat.md) §1–3 |
@@ -183,7 +186,7 @@ tables or meanings. All are decided now.
 | 31 | Nothing for the old system's data | [data.md](data.md) §6.4 |
 | 32 | **No sites: a delegation names a machine; no directory is registered or checked; the code's place on a machine follows from the project and the repository** | [data.md](data.md) §6.1 |
 | 33 | **What took effect, what was not done and what cannot be known are different ends: `effect`, `not_done` with its reason, `unknown` (begun, and the harness it was written to is gone without its evidence). An end is set once.** | [delivery.md](delivery.md) §3 (R5), §4 |
-| 39 | **The order of what is sent to an agent is one stored number per thing, computed once when it is written (close 100, stop 200, answer 300, messages 1000 to 4000 by the writer), and the written number, compared in the sidecar and nowhere else. No code maps a kind to an order and nobody sets a priority** (decisions 105, 108, 170) | [delivery.md](delivery.md) §3 (R4), §5; [data.md](data.md) §6.1 |
+| 39 | **The order of what is sent to an agent is one stored number per thing, computed once when it is written (close 100, stop 200, answer 300, messages 1000 to 4000 by the writer), and the written number. Only the sidecar decides by them which is carried out first; the data service sorts by them where it lists an agent's deliveries that are not ended (what a `give` carries, a waiting message's place on the page) and decides nothing from that order. The one place a kind becomes a number is the unit that writes the delivery (a close, a stop and an answer by their kind; a message by its writer); once stored, no code maps a kind to an order and nobody sets a priority** (decisions 105, 108, 170) | [delivery.md](delivery.md) §3 (R4), §5; [data.md](data.md) §6.1 |
 | 40 | **What waits for an agent is in the database and in the agent's file, with one rule between them (the data service gives what is not ended). The data service never reads whether an agent is idle and keeps no record of what it sent; nothing compares the two lists** (decisions 170, 179) | [delivery.md](delivery.md) §3 (R2, R6); [runtime.md](runtime.md) §12.1 |
 | 35 | **A merge: the team merges; the request and the result are the teamlead's rows; the manager answers in the channel. The request names an exact candidate commit; the result records the resulting one** | [data.md](data.md) §6; this file §5.6 |
 | 36 | **A project has a list of repositories, each with its own code source (a list of one has no special case). A line names its repository and keeps it; a merge request and its result carry it. A line in a local-path repository is made only on that repository's machine** | [data.md](data.md) §6.1; this file §5.6 |
@@ -344,6 +347,21 @@ questions on [delivery.md](delivery.md).
 | 184 | Of a manager whose machine is changed and changed back, which does again what its old file still held to do; asked «会丢消息？» (the manager's answer: nothing is lost, things are repeated): «换机器再会回来可以重复。 标注成已知问题» | A known issue, of decision 175's class. No mechanism | [delivery.md](delivery.md) §8 |
 | 185 | Of where a manager runs: «这个项目在哪台机器上 需要这个设置？ 或者说需要设置的是manager在哪台机器上 不是项目？»; to the manager's proposal that the field moves from the project to the manager and the page names it so: «改» | The machine a manager runs on is a field of the manager's own agent row, set by the user, the always-on machine by default, changed while the manager is closed or stopped. `project.machine_id` goes; a project is on no machine. Changes U23 in where the field is held. The designer's: the command `manager machine`, its row W2a, the page's words "where the manager runs" | [data.md](data.md) §2, §6.1; [permissions.md](permissions.md) W2a; [page.md](page.md) |
 | 186 | Of the page's word for a role never started, asked whether "not started" is right: «那就代数» | The manager's reading: the page shows an agent's start number, the count of its starts, on the agent's line; 0 says it never started. No word and no state of its own for "never started". The designer's: at 0 the line shows no state word, so that it does not read as closed by somebody | [page.md](page.md) §5.3; [data.md](data.md) `agent.generation` |
+
+**Decided by the user on 2026-12-12 and 2026-12-13**, before the cutover to main. Where a
+row above says otherwise, these hold.
+
+| The user | What it decides | Where |
+|---|---|---|
+| 2026-12-12, «a，那个是harness该做的» | workriver keeps an agent from acting as the user through workriver's own ways (its API, its command line). It does not defend against an agent of the user's own account that reads or writes workriver's files directly: that is the work of the harness's sandbox | [permissions.md](permissions.md) §1.1 |
+| 2026-12-12, «a» | A Claude agent goes on reading the settings and hooks of the folder it works in | [permissions.md](permissions.md) §1.1; [sidecar.md](sidecar.md) §5B.5 |
+| 2026-12-12, «一起做完» | Several machines (N5) are built before the cutover: `next` replaces `main` once, with several machines working | section 9.2; [services.md](services.md) §11.4 |
+| 2026-12-12, «a» | On the day the old system's agents are wound down first (deliver or stop; what is open is written down), the old service is stopped, the new one started, and projects and open work are entered again by hand. The two never run side by side | [services.md](services.md) §11.4 |
+| 2026-12-12, «b，旧文件手动放到其他backup的地方» | The new system uses the same data directory as the old one; on the day the user first moves the old system's files to a backup place by hand | [services.md](services.md) §11.4; [data.md](data.md) §6.4 |
+| 2026-12-12, «a» | Sign-in by the account's password with stored sessions is built before the cutover; the standing token, the one-time codes and their exchange are removed | [services.md](services.md) §4.2; [permissions.md](permissions.md) §1.1 |
+| 2026-12-12, «a» | The left column's twelve words for an intent's state are all built before the cutover, computed by the data service | section 5.2 |
+| 2026-12-12, «a», after asking what the rule adds | A role that is closed is not written the system's "an agent stopped" notices of that time; at its start its brief lists each of its agents' present state | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
+| 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote; the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
 
 ## 4. Architecture
 
@@ -518,6 +536,10 @@ What the page shows for an intent is the first of these that holds:
 
 "Cut off" comes before "needs you": while the machine is cut off nothing is given to its
 agents.
+
+**All twelve rows are built before the cutover** (the user, 2026-12-12, «a»). The data
+service computes which holds and the answer carries it; the page draws the word it is
+given and works none out. "Cut off" comes with the second machine (N5).
 
 In N4 an abandoned intent's row also shows "closing N agents", counting the team's agents
 still to close. The count is shown while it is above zero.
@@ -1044,6 +1066,10 @@ Each gets its own detailed design and review before it starts.
 | N4 | The page service's API, the page, the desktop client. **[page.md](page.md) section 21 has the slices** (A0 to A8 the API, with `inputs`, the generator and the routes N1 left; P0 to P7 the page; C1 to C3 the client; Z the acceptance), its rules (a response authorized part by part; acceptance on what is merged; a paged read as a snapshot with a position, for chat and an agent's output only: [services.md](services.md) section 4.3), sign-in by password (services.md section 4.2), what is real before the real harnesses, and each slice's named tests | Every user action; the page's words, a waiting message's place and wait, an agent's hold, "take back"; threads; first, the 10,000-message channel with `react-virtuoso`; its performance items; the client's terminal reachable by its own view alone |
 | N5 | The machine service as its own process, reached through `/api/v1/` (orders and reports, the heartbeat); the output at the data service; an agent's commands through the machine service; ssh and a joined machine: [services.md](services.md) section 11.3, steps 5 to 8 | The cases of services.md section 9 for real; three machines; real git for a merge; its performance items, across the API ([perf.md](perf.md)) |
 | N6 | Offline, supersede, split | Offline is [services.md](services.md) section 9: its cases on real machines, with a machine cut off and back, and a machine service restarted across it; supersede and split across two machines; everything measured once more |
+
+**N5 is built before the cutover to main** (the user, 2026-12-12, «一起做完»): `next`
+replaces `main` once, with several machines working ([services.md](services.md) section
+11.4). N6 is not needed for it.
 
 **Later, not designed: a sandbox agent.** The user (2026-12-02): «现在intent里的sandbox
 agent也可以用同样的机制，sandbox是切断网络等隔离起来绝对防止信息外发». An agent of an intent that
