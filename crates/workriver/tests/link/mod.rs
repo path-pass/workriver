@@ -131,6 +131,8 @@ fn hold(root: &Path, point: &str) {
 
 pub fn host(dir: &Path) {
     let root = dir.parent().unwrap().parent().unwrap().parent().unwrap();
+    let generation = launch_of(dir)["generation"].as_u64().unwrap();
+    writeln!(fs::OpenOptions::new().append(true).create(true).open(dir.join("starts")).unwrap(), "{generation}").unwrap();
     hold(root, "A6");
     if root.join("C1").exists() {
         fs::write(root.join("machine/pause-close"), "").unwrap();
@@ -158,6 +160,18 @@ pub fn data_end(args: &[String]) -> i32 {
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
         c.until("manager up", || c.state(&u.manager) == AgentState::Idle);
     }
+    // Read every committed change, including a stopped row overwritten
+    // before the next read, and count settlements of the same delivery.
+    c.n.raw()
+        .execute_batch(
+            "CREATE TABLE stopped(agent TEXT);
+         CREATE TRIGGER saw_stop AFTER UPDATE OF state ON agent WHEN NEW.state = 'stopped'
+         BEGIN INSERT INTO stopped VALUES(NEW.id); END;
+         CREATE TABLE settled(thing TEXT);
+         CREATE TRIGGER saw_effect AFTER UPDATE OF state ON delivery WHEN NEW.state = 'effect'
+         BEGIN INSERT INTO settled VALUES(NEW.thing_id); END;",
+        )
+        .unwrap();
     fs::write(root.join(point), "").unwrap();
     let x = c.start_x_unwaited();
     let dir = root.join("machine/agents").join(x.as_str());
@@ -173,7 +187,6 @@ pub fn data_end(args: &[String]) -> i32 {
                     let msg = thing(&c.post(&x, "spawn"));
                     c.until("the prompt begun", || c.dstate(&msg).0 == State::Begun);
                     let mut shapes = Shapes::new(&dir.join("spawned-1"));
-
                     shapes.read();
                     assert!(shapes.alive("far"));
                     std::mem::forget(shapes);
@@ -239,7 +252,6 @@ fn run(point: &str, cut: Option<&str>) {
         root.join("ready").exists().then_some(())
     });
     let mut d = End::start(&root, "--link-data", port, point);
-    let limit = if point.starts_with('T') { Duration::from_secs(123) } else { BOUND };
 
     until("worker named", || {
         d.check();
@@ -277,27 +289,41 @@ fn run(point: &str, cut: Option<&str>) {
         ThingId::parse(&id).unwrap()
     });
     let prompt = message.then(|| workriver::delivery::prompt_id(thing.as_ref().unwrap(), &Recipient::Agent(x.clone()).code()));
+    let current = || ro_agent(&data, &x).unwrap();
     let mut held = None;
     if point == "C1" {
         until("close begun", || entry(&dir, "close", "begun").then_some(()));
     } else if point == "A5" {
         until("one actual input before output", || {
-            (prompts(&dir, prompt.as_ref().unwrap()) == 1 && ro_state(&data, thing.as_ref().unwrap()).as_deref() == Some("begun")).then_some(())
+            (prompts(&dir, prompt.as_ref().unwrap()) == 1 && ro_state(&data, thing.as_ref().unwrap()).as_deref() == Some("begun"))
+                .then_some(())
         });
     } else {
         let mut fd = libc::pollfd { fd: gate.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        // SAFETY: one descriptor, borrowed from gate until poll returns.
-        assert_eq!(unsafe { libc::poll(&mut fd, 1, limit.as_millis() as i32) }, 1, "{point}: no gate");
+        let limit = if point.starts_with('T') { Bounds::default().launch + Duration::from_secs(3) } else { BOUND };
+        let end = Instant::now() + limit;
+        loop {
+            d.check();
+            m.check();
+            if point.starts_with('T') {
+                assert_eq!(current().1, "starting", "the launch settled before {point}");
+            }
+            assert!(Instant::now() < end, "{point}: no gate");
+            // SAFETY: one descriptor, borrowed from gate until poll returns.
+            match unsafe { libc::poll(&mut fd, 1, 100) } {
+                1 => break,
+                0 => continue,
+                _ => panic!("gate: {}", std::io::Error::last_os_error()),
+            }
+        }
         held = Some(gate.accept().unwrap().0);
-        d.check();
-        m.check();
     }
     let old = [sidecar_of(&dir), harness_of(&dir)];
     let old_lead = sidecar_of(&machine_dir.join("agents").join(names.lead.as_str())).unwrap();
-    let current = || ro_agent(&data, &x).unwrap();
     let action = ActionId::launch(&x, 1);
-    let tokens =
-        || ro(&data).query_row("SELECT COUNT(*) FROM token WHERE agent_id=?1 AND generation=1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap();
+    let tokens = || {
+        ro(&data).query_row("SELECT COUNT(*) FROM token WHERE agent_id=?1 AND generation=1", [x.as_str()], |r| r.get::<_, i64>(0)).unwrap()
+    };
     let state = || ro_state(&data, thing.as_ref().unwrap()).unwrap();
     let count = || prompts(&dir, prompt.as_ref().unwrap());
     let session = || ro(&data).query_row("SELECT session FROM agent WHERE id=?1", [x.as_str()], |r| r.get::<_, Option<String>>(0)).unwrap();
@@ -384,7 +410,7 @@ fn run(point: &str, cut: Option<&str>) {
         fs::write(dir.join("resume"), "").unwrap();
     }
     if machine_kill {
-        assert!(!alive(old_lead.0, old_lead.1), "machine accepted work with the old teamlead sidecar still alive");
+        assert!(!alive(old_lead.0, old_lead.1), "machine reopened with the old teamlead sidecar still alive");
         if let Some((pid, born)) = manager_pid {
             assert!(!alive(pid, born));
         }
@@ -457,6 +483,25 @@ fn run(point: &str, cut: Option<&str>) {
             assert_eq!(count(), 1);
         }
         assert_eq!(machine(machine_dir).iter().filter(|a| a.id == ActionId::launch(&x, g).0 && a.marked).count(), 1);
+    }
+    if let Some(id) = &thing
+        && state() == "effect"
+    {
+        let times: i64 = ro(&data).query_row("SELECT COUNT(*) FROM settled WHERE thing=?1", [id.as_str()], |r| r.get(0)).unwrap();
+        assert_eq!(times, 1, "one settlement");
+    }
+    if point == "A5" && !machine_kill {
+        let stops: i64 = ro(&data).query_row("SELECT COUNT(*) FROM stopped WHERE agent=?1", [x.as_str()], |r| r.get(0)).unwrap();
+        assert_eq!(stops, 0, "a live turn never stopped");
+    }
+    // A single row in the ledger alone cannot prove how many times the
+    // machine actually started a sidecar for that start.
+    if point != "A2" {
+        let starts = fs::read_to_string(dir.join("starts")).unwrap();
+        assert_eq!(starts.lines().filter(|n| *n == g.to_string()).count(), 1, "{starts}");
+        if g > 1 {
+            assert_eq!(starts.lines().filter(|n| *n == "1").count(), usize::from(old[0].is_some()), "{starts}");
+        }
     }
     if !machine_kill {
         assert!(machine(machine_dir).iter().any(|a| a.id == action.0));

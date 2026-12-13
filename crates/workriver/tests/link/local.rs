@@ -248,8 +248,11 @@ pub fn machine_end(args: &[String]) -> i32 {
             "deadline" => json!(rt.deadline(&agent, generation)),
             "sweep" => {
                 let id = ActionId(take(&v[3]));
-                let target =
-                    if id.launch_of().is_some() { SweepTarget::Before { agent, generation } } else { SweepTarget::Marker { agent, generation } };
+                let target = if id.launch_of().is_some() {
+                    SweepTarget::Before { agent, generation }
+                } else {
+                    SweepTarget::Marker { agent, generation }
+                };
                 rt.sweep(&id, &target);
                 Value::Null
             }
