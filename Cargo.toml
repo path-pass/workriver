@@ -9,8 +9,6 @@ rust-version = "1.100"
 license = "MIT"
 
 [workspace.dependencies]
-workriver-core = { path = "crates/workriver-core" }
-workriver-data = { path = "crates/workriver-data" }
 workriver-scan = { path = "crates/workriver-scan" }
 workriver-unit = { path = "crates/workriver-unit" }
 workriver-chat = { path = "crates/workriver-chat" }

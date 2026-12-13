@@ -248,11 +248,10 @@ fn words(s: &str) -> Vec<String> {
 }
 
 /// What the library's name is checked in (services.md U6): every crate under `crates/` but the
-/// old system's (workriver-core, workriver-data) and the sidecar's, whose own file is its own
-/// (U6 «a»); not the store, and not this crate's tests, which look behind the store through
-/// its door.
+/// sidecar's, whose own file is its own (U6 «a»); not the store, and not this crate's tests,
+/// which look behind the store through its door.
 fn outside_the_store(root: &Path) -> Vec<(String, String)> {
-    const NOT: &[&str] = &["crates/workriver-core/", "crates/workriver-data/", "crates/workriver-sidecar/", "crates/workriver/src/store/", "crates/workriver/tests/"];
+    const NOT: &[&str] = &["crates/workriver-sidecar/", "crates/workriver/src/store/", "crates/workriver/tests/"];
     let files = sources(&root.join("crates"), &["rs"]).into_iter().map(|f| f.strip_prefix(root).unwrap().to_string_lossy().into_owned());
     files.filter(|rel| !NOT.iter().any(|n| rel.starts_with(n))).map(|rel| { let text = std::fs::read_to_string(root.join(&rel)).unwrap(); (rel, text) }).collect()
 }
