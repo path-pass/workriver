@@ -2,7 +2,7 @@
 // service gives them (its intents' rank, then the request's id), and within an intent its open
 // requests (no result, not withdrawn) first, then as its team made them.
 import { visible } from '@/content/visible'
-import type { MergeRequest } from '../api/types'
+import type { MergeRequest } from '../api/wire'
 
 interface Group<R extends MergeRequest = MergeRequest> {
   intent: string

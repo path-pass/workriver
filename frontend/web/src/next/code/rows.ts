@@ -8,7 +8,7 @@
 // last (its gaps), or the whole file. Those lines come from the one patch of the file with
 // every line as context (`lines/{id}/whole`), read once; showing more of a file is then the
 // page drawing more of what it holds.
-import type { FilePatch } from '../api/types'
+import type { FilePatch } from '../api/wire'
 import { readPatch, type PatchFile, type PatchLine } from '../lib/patch'
 
 /** Why a file has no lines to show. */

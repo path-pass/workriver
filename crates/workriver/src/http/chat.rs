@@ -95,7 +95,7 @@ enum Way {
 /// around a message wherever it is, or forward from a `newer` or an `upto`; 50 by default,
 /// clamped to 1..200. `older` and `newer` are there only when more remains that way; `upto`,
 /// where the page was read up to forward, always (rule 4): catching up reads after it.
-async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<Conversation> {
+async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<ChatPage> {
     let at = place(q.get("place"), q.get("root"))?;
     let of = conversation(&at);
     let way = match (q.get("before"), q.get("around"), q.get("after")) {
@@ -119,7 +119,7 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
             let parts = views::messages(b, v, e.parts.work.others, &called.caller, page.messages.clone())?;
             Ok::<_, Refusal>((page, parts))
         })?;
-        Ok(axum::Json(Conversation {
+        Ok(axum::Json(ChatPage {
             messages: parts.items.iter().map(wire::chat::Message::from).collect(),
             upto: wire::position(FORWARD, &of, json!(page.upto.to_text())),
             older: page.older.map(|older| wire::position(OLDER, &of, json!(older.to_text()))),
@@ -255,7 +255,7 @@ pub(super) struct PostIn {
 /// of more each way while more remains, and the names its texts use.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-pub(super) struct Conversation {
+pub(super) struct ChatPage {
     messages: Vec<wire::chat::Message>,
     upto: String,
     #[serde(skip_serializing_if = "Option::is_none")]

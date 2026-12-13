@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { Live } from '../api/live'
-import type { ProjectMergeRequest } from '../api/types'
+import type { ProjectMerge } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Merges } from './Merges'
 
@@ -23,7 +23,7 @@ vi.mock('../api/calls', () => ({
 }))
 vi.mock('../app/route', () => ({ go: () => {} }))
 
-const request = (over: Partial<ProjectMergeRequest>): ProjectMergeRequest => ({
+const request = (over: Partial<ProjectMerge>): ProjectMerge => ({
   id: 'r1', line: 'l1', intent: 'i1', repository: 'repo1', branch: `fix/${RLO}gnp.exe`, head_sha: 'abcdef0123456789', state: 'requested',
   result: { repository: 'repo1', request_sha: 'abcdef0123456789', outcome: { failed: { note: `conflict ${RLO}here` } } },
   shows: {

@@ -5,7 +5,8 @@ import { useState } from 'react'
 import { hasText } from '@/i18n/next'
 import { cn } from '@/lib/utils'
 import * as calls from '../../api/calls'
-import type { OutputItem } from '../../api/types'
+import type { OutputItem } from '../../api/wire'
+import type { OutputRead } from '../../api/harness'
 import { useRefusalWords } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { useMinute } from '../../lib/clock'
@@ -15,7 +16,7 @@ import { Diff } from './Diff'
 import { visible } from '@/content/visible'
 import { Folded, Plain, Prose, useBytes } from './text'
 
-type Read = Extract<OutputItem, { body: Record<string, unknown> }>
+type Read = OutputRead
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 /** A harness's text as it is drawn: its controls visible. */
@@ -119,6 +120,13 @@ function One({ row, onMessage }: { row: OwnRow; onMessage: (message: string) => 
       return (
         <Folded label={t('out.other')}>
           <Plain text={JSON.stringify(b.native ?? b, null, 2)} />
+        </Folded>
+      )
+    default:
+      // A kind the page does not know (wire.md 3): its name, its body as the JSON it is.
+      return (
+        <Folded label={shownText((row as Read).kind)}>
+          <Plain text={JSON.stringify(b, null, 2)} />
         </Folded>
       )
   }

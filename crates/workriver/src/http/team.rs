@@ -20,7 +20,7 @@ use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt
 use super::projects::body;
 use super::wire::agents::Agent;
 use super::wire::merges::MergeRequest;
-use super::wire::work::{Finding, Line, Task, Team};
+use super::wire::work::{Finding, Line, TaskDetail, Team};
 use super::wire::{id, word};
 use crate::access::Error;
 use crate::agents::CloseAccepted;
@@ -174,7 +174,7 @@ pub(super) struct TaskMore {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct TaskNow {
-    task: Task,
+    task: TaskDetail,
     #[serde(flatten)]
     more: TaskMore,
 }

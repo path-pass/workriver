@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { MergeRequest } from '../api/types'
+import type { MergeRequest } from '../api/wire'
 import { grouped, outcome } from './grouping'
 
 const req = (id: string, intent: string, over: Partial<MergeRequest> = {}): MergeRequest => ({
@@ -21,7 +21,7 @@ describe("a project's merge requests (page.md 6.1)", () => {
   it("say their result: merged with how, failed with its note, withdrawn, or none yet", () => {
     expect(outcome(req('1', 'x', { result: merged }))).toEqual({ key: 'merges.merged', values: { sha: 'feed', how: 'fast_forward' } })
     expect(outcome(req('1', 'x', { result: { ...merged, outcome: { failed: { note: 'the tests fail' } } } }))).toEqual({ key: 'merges.failed', values: { note: 'the tests fail' } })
-    expect(outcome(req('1', 'x', { result: { ...merged, outcome: { failed: { note: null } } } }))).toEqual({ key: 'merges.failedNoNote', values: {} })
+    expect(outcome(req('1', 'x', { result: { ...merged, outcome: { failed: { note: '' } } } }))).toEqual({ key: 'merges.failedNoNote', values: {} })
     expect(outcome(req('1', 'x', { state: 'withdrawn' }))).toEqual({ key: 'merges.withdrawn', values: {} })
     expect(outcome(req('1', 'x'))).toEqual({ key: 'merges.open', values: {} })
   })

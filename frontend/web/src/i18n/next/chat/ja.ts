@@ -26,6 +26,7 @@ const ja: OneForm<typeof en> = {
     kinds: { implement: '実装', review: 'レビュー', gate: 'ゲート', research: '調査' },
     states: { todo: '未着手', doing: '作業中', delivered: '納品済み', dropped: '取りやめ', waiting: 'あなた待ち', answered: '回答済み' },
   },
+  unshown: 'このメッセージは表示できません（{{id}}）',
   notSent: '未送信：サービスにつながりません。戻ったら送信します',
   sendAgain: 'もう一度送る',
   remove: '削除',

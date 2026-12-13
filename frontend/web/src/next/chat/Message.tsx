@@ -5,14 +5,14 @@
 // with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. A system message with a
 // record is its card (section 8, cards/); one with none is one quiet line.
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useState } from 'react'
+import { Component, createContext, lazy, memo, Suspense, useCallback, useContext, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { contentLang } from '@/i18n'
 import { cn } from '@/lib/utils'
 import * as calls from '../api/calls'
 import { Files } from '../attachments/Files'
-import type { Agent, Message, Names } from '../api/types'
+import type { Agent, Message, Names } from '../api/wire'
 import { FailedRead } from '../app/frames'
 import { PICKED } from '../app/roles'
 import { RefusalLine } from '../app/frames'
@@ -39,6 +39,49 @@ export const PendingContext = createContext<{ outbox: Outbox; get(draft: string)
 
 /** The conversation's watch of its rows to the user (seen.ts). */
 export const SeenContext = createContext<Seen | null>(null)
+
+/**
+ * A row of the conversation list that cannot be drawn: one row says so with its message's id,
+ * the error is logged, and the rest of the conversation draws (docs/design/next/wire.md 3: the
+ * one drawn fallback). The message drawn again (a newer reading of it) is tried again.
+ */
+class RowBoundary extends Component<{ m: Message; children: ReactNode }, { failed: boolean; of: Message }> {
+  state = { failed: false, of: this.props.m }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  static getDerivedStateFromProps(props: { m: Message }, state: { failed: boolean; of: Message }) {
+    return props.m !== state.of ? { failed: false, of: props.m } : null
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error(`message ${this.props.m.id} cannot be shown`, error)
+  }
+
+  render() {
+    return this.state.failed ? <Unshown id={this.props.m.id} /> : this.props.children
+  }
+}
+
+function Unshown({ id }: { id: string }) {
+  const { t } = useChatText()
+  return (
+    <div className="px-4 py-2 text-xs text-ink-2" data-message={id} data-unshown="">
+      {t('unshown', { id })}
+    </div>
+  )
+}
+
+/** A row of the conversation list, within its own boundary ([`RowBoundary`]). */
+export function ListedRow({ m, at }: { m: Message; at: boolean }) {
+  return (
+    <RowBoundary m={m}>
+      <MessageRow m={m} at={at} />
+    </RowBoundary>
+  )
+}
 
 export function MessageRow({ m, at }: { m: Message; at: boolean }) {
   const { openThread } = useContext(RowContext)

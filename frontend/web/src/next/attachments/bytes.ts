@@ -8,7 +8,7 @@
 // - Anything downloaded is a blob of `application/octet-stream` with `download`.
 // - Never a tab, a frame or a new window made from a blob.
 import * as calls from '../api/calls'
-import type { Attachment } from '../api/types'
+import type { Attachment } from '../api/wire'
 
 export type Kind = 'image' | 'markdown' | 'text'
 

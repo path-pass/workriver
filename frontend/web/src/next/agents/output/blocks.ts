@@ -5,9 +5,10 @@
 // its text is a piece of (sidecar.md 4.3: `of`). An item is the harness's own name, never taken to be unique beyond its
 // turn: a block is one item of one turn of one start. `frame` rows are not drawn. A row too
 // large for a page, or one that cannot be read, is a block of its own.
-import type { DeltaOf, OutputItem, OutputKind } from '../../api/types'
+import type { OutputItem } from '../../api/wire'
+import { outputRead, type DeltaOf, type OutputKind, type OutputRead } from '../../api/harness'
 
-type Read = Extract<OutputItem, { body: Record<string, unknown> }>
+type Read = OutputRead
 type Large = Extract<OutputItem, { large: unknown }>
 /** A row drawn on its own line: every kind but an item's (a message's, a reasoning's, a tool's) and a frame. */
 export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'reasoning' | 'tool' | 'frame'> }
@@ -54,16 +55,17 @@ export function blocks(items: OutputItem[]): Block[] {
     }
     return b
   }
-  for (const x of items) {
-    const from = x.seq
-    if ('unreadable' in x) {
+  for (const row of items) {
+    const from = row.seq
+    if ('unreadable' in row) {
       out.push({ kind: 'unreadable', from })
       continue
     }
-    if ('large' in x) {
-      out.push({ kind: 'large', from, row: x })
+    if ('large' in row) {
+      out.push({ kind: 'large', from, row })
       continue
     }
+    const x = outputRead(row)
     const item = str(x.body.item)
     // An item's rows join only within their turn; a row that names no item is a block of its own.
     const key = item ? `${turnOf(x)}/${item}` : `seq:${x.seq}`

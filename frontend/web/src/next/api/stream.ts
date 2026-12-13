@@ -7,16 +7,19 @@
 // view again on each first event (live.ts). When it ends or fails it is tried again, after a
 // pause that grows to a few seconds; that timer runs only while there is no connection, so a
 // page that is connected and idle runs none.
+//
+// A first event of another build than the page's loads the document again and ends the stream
+// (build.ts): nothing is handed on.
 import { createParser } from 'eventsource-parser'
+import { BUILD, otherBuild } from './build'
 import { browser, TOKEN_KEY } from './session'
+import type { Notice, Opened } from './wire'
 
 /** The owners whose notices the stream carries. */
 export type Kind = 'work' | 'merges' | 'agents' | 'chat' | 'deliveries' | 'inputs' | 'projects' | 'output'
 
 /** A notice: which kinds of records changed. */
-export interface Notice {
-  kinds: string[]
-}
+export type { Notice }
 
 /** A notice as the stream sends it, or null for bytes that are none. */
 export function parseNotice(data: string): Notice | null {
@@ -28,13 +31,8 @@ export function parseNotice(data: string): Notice | null {
   }
 }
 
-/** The stream's first event: its name. */
-export interface First {
-  stream: string
-}
-
 export interface Handlers {
-  first(f: First): void
+  first(f: Opened): void
   notice(n: Notice): void
   /** The connection ended or could not be made; it is tried again. */
   lost(): void
@@ -47,6 +45,10 @@ export interface StreamDeps {
   readonly storage: Pick<Storage, 'getItem' | 'removeItem'>
   readonly setTimeout: (f: () => void, ms: number) => unknown
   readonly clearTimeout: (t: unknown) => void
+  /** This page's build (build.ts). */
+  readonly build: string
+  /** Loads this document again (location.reload). */
+  readonly reload: () => void
 }
 
 /** The pauses before trying again, one after another; the last repeats. */
@@ -91,10 +93,18 @@ export function connect(d: StreamDeps, h: Handlers): () => void {
       if (!r.ok || !r.body) throw new Error(`the change stream answered ${r.status}`)
       const parser = createParser({
         onEvent(e) {
+          if (stopped) return
           if (e.event === 'stream') {
             try {
               tries = 0
-              h.first(JSON.parse(e.data) as First)
+              const first = JSON.parse(e.data) as Opened
+              if (otherBuild(d.build, first.build)) {
+                stopped = true
+                abort.abort()
+                d.reload()
+                return
+              }
+              h.first(first)
             } catch {
               /* not a first event: the connection is dropped below when it ends */
             }
@@ -133,5 +143,7 @@ export function browserStream(): StreamDeps {
     storage: browser().storage,
     setTimeout: (f, ms) => window.setTimeout(f, ms),
     clearTimeout: t => window.clearTimeout(t as number),
+    build: BUILD,
+    reload: () => window.location.reload(),
   }
 }

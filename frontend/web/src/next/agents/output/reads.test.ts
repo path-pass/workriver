@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { Refused, Unreachable } from '../../api/client'
 import type { OutputWay } from '../../api/calls'
 import { ALWAYS } from '../../api/live'
-import type { OutputItem, OutputPage } from '../../api/types'
+import type { OutputItem, OutputPage } from '../../api/wire'
 import type { Held } from './held'
 import { OutputReads } from './reads'
 

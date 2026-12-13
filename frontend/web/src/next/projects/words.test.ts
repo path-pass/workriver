@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { Agent, Intent, Team } from '../api/types'
+import type { Agent, Intent, Team } from '../api/wire'
 import { actsOf, managerStartable, rankFor, stateAct } from './words'
 
 const agent = (state: Agent['state'], more: Partial<Agent> = {}): Agent => ({
-  id: 'a', machine: 'm', project: 'p', intent: null, role: 'manager', name: 'mgr', harness: 'codex', model: null, generation: 2, turn: null,
+  id: 'a', machine: 'm', project: 'p', intent: null, role: 'manager', name: 'mgr', harness: 'codex', model: null, generation: 2, turn: 0,
   state, state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
   runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' }, ...more,
 })

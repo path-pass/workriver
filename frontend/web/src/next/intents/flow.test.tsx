@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Edge } from '@xyflow/react'
 import '@/i18n'
 import '@/i18n/next'
-import type { Task } from '../api/types'
+import type { TaskRow } from '../api/wire'
 import { shapeKey, shapeOf, taskName, type Shape } from './graph'
 import { lay, type Placed } from './layout'
 import { Live } from '../api/live'
@@ -45,7 +45,7 @@ afterEach(() => {
   host.remove()
 })
 
-const task = (no: number, o: Partial<Task> = {}): Task => ({ id: `t${no}`, intent: 'i', no, line: 'l1', kind: 'implement', title: `task ${no}`, state: 'todo', agent: null, blind: false, after: [], ...o })
+const task = (no: number, o: Partial<TaskRow> = {}): TaskRow => ({ id: `t${no}`, intent: 'i', no, line: 'l1', kind: 'implement', title: `task ${no}`, state: 'todo', agent: null, blind: false, after: [], ...o })
 
 /** A layouter whose answers the test lets go (or fails), one by one; it counts what it was asked. */
 class Fake implements Layouter {
@@ -79,10 +79,10 @@ let drawn: FlowNode[] = []
 let lines: Edge[] = []
 let layout: LayoutState = { kind: 'waiting' }
 
-const edgeWords = { role: 'dependency', label: (a: Task, b: Task) => `${taskName(14, b)} after ${taskName(14, a)}` }
+const edgeWords = { role: 'dependency', label: (a: TaskRow, b: TaskRow) => `${taskName(14, b)} after ${taskName(14, a)}` }
 
 /** The flow's graph as Graph draws it, without React Flow: the picture's nodes and edges, the layout's line beside. */
-function Probe({ tasks, pickedLine = null }: { tasks: Task[]; pickedLine?: string | null }) {
+function Probe({ tasks, pickedLine = null }: { tasks: TaskRow[]; pickedLine?: string | null }) {
   const shape = useMemo(() => shapeOf(tasks), [tasks])
   const { picture, state, retry } = useLaidOut(shape)
   const caches = useRef({ nodes: new Map() as NodeCache, edges: new Map() as EdgeCache })
@@ -91,7 +91,7 @@ function Probe({ tasks, pickedLine = null }: { tasks: Task[]; pickedLine?: strin
   return <LayoutLine state={state} retry={retry} />
 }
 
-function draw(fake: Layouter, tasks: Task[], pickedLine: string | null = null) {
+function draw(fake: Layouter, tasks: TaskRow[], pickedLine: string | null = null) {
   act(() =>
     root.render(
       <LayouterContext.Provider value={() => fake}>
@@ -376,8 +376,8 @@ describe("the graph's words to a screen reader (page.md 5.1)", () => {
 
 describe('the line key (page.md 5.1)', () => {
   const lines = [
-    { id: 'l2', intent: 'i', no: 2, title: 'fonts', repository: null, branch: 'feat/pdf-fonts', state: 'open' as const, handoff: null },
-    { id: 'l1', intent: 'i', no: 1, title: 'offline', repository: null, branch: 'feat/offline-ui', state: 'closed' as const, handoff: null },
+    { id: 'l2', intent: 'i', no: 2, title: 'fonts', repository: null, branch: 'feat/pdf-fonts', base: null, worktree: null, state: 'open' as const, handoff: null },
+    { id: 'l1', intent: 'i', no: 1, title: 'offline', repository: null, branch: 'feat/offline-ui', base: null, worktree: null, state: 'closed' as const, handoff: null },
   ]
 
   it('lists the lines in the order they were made, and a click picks one', () => {
@@ -399,7 +399,7 @@ describe('the line key (page.md 5.1)', () => {
   })
 
   it('one_read_for_the_handoffs_of_120_closed_spikes_and_none_on_unfolding', async () => {
-    const spikes = Array.from({ length: 120 }, (_, k) => ({ id: `s${k}`, intent: 'i', no: k + 1, title: `spike ${k}`, repository: null, branch: `spike/s${k}`, state: 'closed' as const, handoff: `m${k}` }))
+    const spikes = Array.from({ length: 120 }, (_, k) => ({ id: `s${k}`, intent: 'i', no: k + 1, title: `spike ${k}`, repository: null, branch: `spike/s${k}`, base: null, worktree: null, state: 'closed' as const, handoff: `m${k}` }))
     read.beginnings = []
     localStorage.removeItem('workriver.next.line-key-folded')
     act(() => root.render(withLive(<LineKey project="p" lines={spikes} requests={[]} picked={null} pick={() => {}} />)))

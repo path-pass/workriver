@@ -13,7 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
 import { notRead } from '../api/client'
-import type { Size, Todo } from '../api/types'
+import type { Size, Todo } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
 import { go } from '../app/route'
@@ -52,7 +52,7 @@ export function Todos({ project }: { project: string }) {
     setMoved(m)
     if (!('rank' in m)) return
     const before = list.find(x => x.id === m.id)!.rank
-    void ranking.run(() => calls.rankTodo(m.id, m.rank)).then(done => {
+    void ranking.run(() => calls.rankTodo(m.id, { rank: m.rank })).then(done => {
       if (done !== null) setMade({ id: m.id, before })
     })
   }
@@ -134,7 +134,8 @@ export function Todos({ project }: { project: string }) {
             }}
           />
         )}
-        <Archived project={project} count={live.data.archived} />
+        {/* The open list's addition: always there for it. */}
+        <Archived project={project} count={live.data.archived ?? 0} />
       </div>
     </div>
   )
@@ -181,7 +182,7 @@ function TodoRow({ todo, by, note }: { todo: Todo; by: ReturnType<typeof addedBy
           void w.run(async () => {
             const r = await calls.startTodo(todo.id)
             // The user's own start picks the new draft (the user, 2026-12-02).
-            const intent = notRead(r) ? (typeof r.written.intent === 'string' ? r.written.intent : null) : r.intent.id
+            const intent = notRead(r) ? (typeof r.written.intent === 'string' ? r.written.intent : null) : (r.intent?.id ?? null)
             if (intent) go({ kind: 'intent', project: todo.project, intent })
           })
         }

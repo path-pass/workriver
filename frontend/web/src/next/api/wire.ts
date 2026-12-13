@@ -127,6 +127,12 @@ export type By = { "kind": "user" } | { "kind": "agent", agent: string, } | { "k
 export type Channel = { "kind": "project", id: string, } | { "kind": "intent", id: string, };
 
 /**
+ * A conversation's page (R14): its messages, where it was read up to forward, the positions
+ * of more each way while more remains, and the names its texts use.
+ */
+export type ChatPage = { messages: Array<Message>, upto: string, older?: string, newer?: string, names?: Names, };
+
+/**
  * An option a request offers.
  */
 export type Choice = { id: string, label: string | null, };
@@ -173,12 +179,6 @@ export type Commit = { hash: string, subject: string, author: string, date: stri
  * The task its message's trailer names.
  */
 task: string | null, };
-
-/**
- * A conversation's page (R14): its messages, where it was read up to forward, the positions
- * of more each way while more remains, and the names its texts use.
- */
-export type Conversation = { messages: Array<Message>, upto: string, older?: string, newer?: string, names?: { [key in string]: Name }, };
 
 export type DecideIn = { decision: string, note?: string | null, };
 
@@ -287,7 +287,7 @@ text: string | null, progress: GateProgress, reason: ReceiptCode | null, word: W
  * receipt is not a refusal: inputs.md 1.2), and the task as the caller reads it now.
  * A gate's answer with its receipt, and its task as the caller reads it now.
  */
-export type GateAnswered = { answer: GateAnswer, task: Task, };
+export type GateAnswered = { answer: GateAnswer, task: TaskDetail, };
 
 /**
  * W26's body: `pass`, or `fail` with why. `Pass` has braces so that a field beside it is
@@ -520,19 +520,19 @@ recipient: string | null, created_at: string, pos: number, replies: number | nul
 /**
  * A list of messages with the names its texts use.
  */
-export type MessageItems = { items: Array<Message>, names?: { [key in string]: Name }, };
+export type MessageItems = { items: Array<Message>, names?: Names, };
 
 export type MessageKind = "text" | "system";
 
 /**
  * One message whole (R14), and the names its text uses.
  */
-export type MessageOne = { message: Message, names?: { [key in string]: Name }, };
+export type MessageOne = { message: Message, names?: Names, };
 
 /**
  * A page of messages with the names its texts use; `next` absent at the end.
  */
-export type MessagePage = { items: Array<Message>, next?: string, names?: { [key in string]: Name }, };
+export type MessagePage = { items: Array<Message>, next?: string, names?: Names, };
 
 /**
  * What an agent runs: its harness, and the model if one was named.
@@ -546,6 +546,12 @@ export type ModelIn = { harness: string, model?: string | null, };
  * earlier attempt; or that it is not here.
  */
 export type Name = { "kind": "intent", name: string, title: string, earlier: boolean, } | { "kind": "task", name: string, title: string, intent: string, earlier: boolean, } | { "kind": "agent", name: string, } | { "kind": "not_here" };
+
+/**
+ * The names map of a list of messages, by id; none for a reader who gets none (rule 1:
+ * absent, not empty).
+ */
+export type Names = { [key in string]: Name };
 
 /**
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
@@ -566,9 +572,10 @@ export type NoteId = string;
 export type Notice = { kinds: Array<string>, };
 
 /**
- * The first event of a stream (`stream`): its name.
+ * The first event of a stream (`stream`): its name, and the page build this service holds
+ * (wire.md 3: a page of another build loads the document again).
  */
-export type Opened = { stream: string, };
+export type Opened = { stream: string, build: string, };
 
 /**
  * A stop or a close the user ordered, with its delivery's state and words.
@@ -697,7 +704,7 @@ export type ReceiptCode = "no_target" | "intent_abandoned" | "already_answered" 
  * A message's record (a card): its kind and id, and the record itself by its own row, each
  * present only when that row allows the caller.
  */
-export type Record = { kind: RecordKind, id: string, task?: Task, finding?: Finding, todo?: Todo, failed?: Failed, approval?: Approval, };
+export type Record = { kind: RecordKind, id: string, task?: TaskDetail, finding?: Finding, todo?: Todo, failed?: Failed, approval?: Approval, };
 
 /**
  * The kind of record a card shows (page.md 8), as the chat crate stores it and the wire
@@ -891,13 +898,18 @@ export type SweepProgress = "accepted" | "confirmed";
 export type TakeBack = "offered" | "asked" | "too_late";
 
 /**
- * A task as R7 returns it (R8 for a blind worker: what `work` left of it is what is here).
+ * A task whole (R7; R8 for a blind worker: what `work` left of it is what is here): its row
+ * and what it holds.
  */
-export type Task = { id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, text: string, state: TaskState, agent: string | null, blind: boolean, thread_root: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, after: Array<TaskId>, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
+export type TaskDetail = { text: string, thread_root: string, reviews: TaskId | null, reviewed_sha: string | null, cause: FindingId | null, asked: Model | null, ran_model: string | null, delivery: string | null, result: GateResult | null, delivery_note: string | null, evidence: Array<Evidence>, findings: Array<Finding>, notes: Array<Note>, predecessor_dropped: boolean, 
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, };
+answers?: Array<GateAnswer>, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
+/**
+ * The tasks it comes after.
+ */
+after: Array<TaskId>, };
 
 export type TaskEditIn = { title?: string | null, text?: string | null, };
 
@@ -918,13 +930,24 @@ export type TaskName = { id: TaskId, name: string, };
 /**
  * A task after a write (R7).
  */
-export type TaskNow = { task: Task, agent?: string, findings_made?: Array<FindingId>, evidence_made?: EvidenceId, note_made?: NoteId, };
+export type TaskNow = { task: TaskDetail, agent?: string, findings_made?: Array<FindingId>, evidence_made?: EvidenceId, note_made?: NoteId, };
 
 /**
  * `GET /api/tasks/{id}` (R7; a blind worker's own task by R8, as `work` leaves it).
  * A task (R7), with a gate's answers when they are its part.
  */
-export type TaskOne = { task: Task, };
+export type TaskOne = { task: TaskDetail, };
+
+/**
+ * A task as an intent's list gives it (R7; R8 for a blind worker, its one task): what the
+ * flow, the agents view, a thread's head and `@` completion read of it. Everything else is
+ * the detail's ([`TaskDetail`], `GET /api/tasks/{id}`).
+ */
+export type TaskRow = { id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
+/**
+ * The tasks it comes after.
+ */
+after: Array<TaskId>, };
 
 /**
  * A task's state; a gate's are `Todo`, `Waiting`, `Answered`, `Dropped`.

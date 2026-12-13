@@ -18,7 +18,7 @@ use super::Entry;
 use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt};
 use super::projects::{ModelIn, body};
 use super::wire::merges::MergeRequest;
-use super::wire::work::{Intent, Line, Task, TaskCounts, Team, task_counts};
+use super::wire::work::{Intent, Line, TaskCounts, TaskDetail, TaskRow, Team, task_counts};
 use super::wire::{Items, id};
 use crate::ids::{IntentId, MachineId, ProjectId, TaskId};
 use crate::views;
@@ -92,12 +92,12 @@ async fn one(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>
     .await
 }
 
-/// `GET /api/intents/{id}/tasks` (R7), whole, in its order.
-async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Items<Task>> {
+/// `GET /api/intents/{id}/tasks` (R7), as rows, in its order: a task's detail is `tasks/{id}`'s.
+async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<Items<TaskRow>> {
     let id = intent_id(&id)?;
     blocking(move || {
         let b = e.parts.b;
-        let all = b.read(|v| work::tasks(b, v, e.parts.work.others, &called.caller, &id))?;
+        let all = b.read(|v| work::tasks(b, v, &called.caller, &id))?;
         Ok(axum::Json(Items::of(&all)))
     })
     .await
@@ -108,7 +108,7 @@ async fn tasks(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Strin
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct TaskOne {
-    task: Task,
+    task: TaskDetail,
 }
 
 async fn task(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<TaskOne> {

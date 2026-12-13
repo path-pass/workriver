@@ -13,7 +13,7 @@
 import { Refused, SignedOut, Unreachable } from '../../api/client'
 import type { OutputWay } from '../../api/calls'
 import { going, type Life } from '../../api/live'
-import type { OutputPage } from '../../api/types'
+import type { OutputPage } from '../../api/wire'
 import { after, before, forward, start, type Held } from './held'
 
 export interface Deps {

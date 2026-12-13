@@ -8,7 +8,7 @@ import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Refused } from '../api/client'
 import { Live } from '../api/live'
-import type { Agent, ChatPage, Task, TaskDetail } from '../api/types'
+import type { Agent, ChatPage, TaskDetail, TaskRow } from '../api/wire'
 import { LiveContext } from '../api/useLive'
 import { Outboxes } from './outbox'
 import { TaskThread, Thread, type Talk } from './Thread'
@@ -26,14 +26,14 @@ vi.mock('../api/calls', () => ({
   beginnings: async () => [],
 }))
 
-const dep: Task = { id: 'dep', intent: 'i1', no: 3, line: 'l1', kind: 'implement', title: 'the schema', state: 'delivered', agent: null, blind: false, after: [] }
+const dep: TaskRow = { id: 'dep', intent: 'i1', no: 3, line: 'l1', kind: 'implement', title: 'the schema', state: 'delivered', agent: null, blind: false, after: [] }
 const worker: Agent = {
-  id: 'w', machine: 'm', project: 'p', intent: 'i1', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 1, turn: null, state: 'working',
-  state_since_ms: 0, unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, situation: { row: 'idle' },
+  id: 'w', machine: 'm', project: 'p', intent: 'i1', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation: 1, turn: 0, state: 'working',
+  state_since_ms: 0, unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
 }
 const detail = (o: Partial<TaskDetail> = {}): TaskDetail => ({
   id: 't5', intent: 'i1', no: 5, line: 'feat/offline', kind: 'review', title: '冲突提示', state: 'doing', agent: 'w', blind: true, after: ['dep'], text: 'x',
-  thread_root: 'root5', reviews: null, reviewed_sha: null, asked: { harness: 'codex', model: 'gpt-x' }, ran_model: null, delivery_note: null,
+  thread_root: 'root5', reviews: null, reviewed_sha: null, cause: null, asked: { harness: 'codex', model: 'gpt-x' }, ran_model: null, delivery: null, delivery_note: null, notes: [],
   evidence: [{ id: 'e1', task: 't5', by: 'w', command: 'pnpm test', result: '12 passed' }], result: null, findings: [], predecessor_dropped: false, ...o,
 })
 

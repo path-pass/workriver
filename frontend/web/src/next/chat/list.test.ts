@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatPage, Message } from '../api/types'
+import type { ChatPage, Message } from '../api/wire'
 import { after, before, forward, keep, older, reread, start } from './list'
 
 /** A message `id` at `pos`. */
@@ -16,6 +16,7 @@ function m(id: string, pos: number): Message {
     recipient: null,
     created_at: '2026-12-05T00:00:00Z',
     pos,
+    replies: null,
     draft: null,
     attachments: [],
   }
@@ -158,8 +159,8 @@ describe('a held message read again', () => {
     const h = start(page([a, m('b', 2), m('c', 3)]))
     const now = reread(h, [{ ...a, delivery: said('in_progress') }, { ...m('c', 3), replies: 2 }])
     expect(now.items.map(x => [x.id, x.delivery?.word, x.replies])).toEqual([
-      ['a', 'in_progress', undefined],
-      ['b', undefined, undefined],
+      ['a', 'in_progress', null],
+      ['b', undefined, null],
       ['c', undefined, 2],
     ])
     expect(now.items[1]).toBe(h.items[1])

@@ -7,7 +7,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@/i18n'
 import '@/i18n/next'
 import MarkdownView from '@/content/Markdown'
-import type { OutputItem, OutputKind } from '../../api/types'
+import type { OutputItem } from '../../api/wire'
+import type { OutputKind } from '../../api/harness'
 import { blocks, promptMessage } from './blocks'
 import { BlockRow } from './Rows'
 import { visible } from '@/content/visible'
@@ -34,7 +35,7 @@ vi.mock('../../api/calls', () => ({
 
 let n = 0
 /** A row of generation 1 and turn `turn`, as the file holds it. */
-const at = (turn: number | null, kind: OutputKind, body: Record<string, unknown>): OutputItem => ({ seq: ++n, generation: 1, turn, kind, at: '2026-12-10T00:00:00Z', body })
+const at = (turn: number, kind: OutputKind, body: Record<string, unknown>): OutputItem => ({ seq: ++n, generation: 1, turn, kind, at: '2026-12-10T00:00:00Z', body })
 const row = (kind: OutputKind, body: Record<string, unknown>) => at(2, kind, body)
 
 // Rows shaped exactly as the Codex adapter writes them (crates/workriver-sidecar: its items.rs,
@@ -102,7 +103,7 @@ describe('blocks (5.3: one block per item of a turn)', () => {
   })
 
   it('keeps a row too large and one that cannot be read as blocks of their own', () => {
-    const b = blocks([{ seq: 1, unreadable: true }, { seq: 2, generation: 1, turn: null, kind: 'tool', at: 'x', large: { body: 5_000_000, raw: 6_000_000 } }])
+    const b = blocks([{ seq: 1, unreadable: true }, { seq: 2, generation: 1, turn: 0, kind: 'tool', at: 'x', large: { body: 5_000_000, raw: 6_000_000 } }])
     expect(b.map(x => x.kind)).toEqual(['unreadable', 'large'])
   })
 
@@ -162,6 +163,16 @@ describe('the harness text drawn as text', () => {
     draw([row('tool', { item: 't', tool: 'nope', phase: 'completed', title: 'x' }), row('settled', { request: 1, how: 'zzz' }), row('turn', { phase: 'ended', how: 'odd' }), row('unusable', { reason: 'other' })])
     expect(host.textContent).not.toMatch(/out\./)
     for (const code of ['nope', 'zzz', 'odd', 'other']) expect(host.textContent).toContain(code)
+  })
+
+  it('a row of a kind the page does not know is drawn as itself: its kind, its body as the JSON it is (wire.md 3)', () => {
+    draw([{ ...row('notice', {}), kind: 'hologram', body: { beam: '<b>x</b>', n: 2 } }, row('usable', {})])
+    expect([...host.querySelectorAll('[data-block]')].map(b => b.getAttribute('data-kind'))).toEqual(['hologram', 'usable'])
+    const unknown = host.querySelector('[data-kind="hologram"]')!
+    expect(unknown.textContent).toContain('hologram')
+    act(() => unknown.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    expect(JSON.parse(unknown.querySelector('[data-plain]')!.textContent!)).toEqual({ beam: '<b>x</b>', n: 2 })
+    expect(unknown.querySelector('b')).toBeNull()
   })
 
   it(`a long line is folded by characters as well as lines; a text over ${LARGE} characters is shown folded as plain text, with its size and show all`, () => {

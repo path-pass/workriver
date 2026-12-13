@@ -9,7 +9,7 @@ import { hasText } from '@/i18n/next'
 import { CopyButton } from '@/ui/CopyButton'
 import { Tip } from '@/ui/Tip'
 import { Who } from '@/agents/Mark'
-import type { Agent, Task, TeamState } from '../api/types'
+import type { Agent, TaskRow, TeamState } from '../api/wire'
 import { PICKED, TONE } from '../app/roles'
 import { useMinute } from '../lib/clock'
 import { held, line, orderWords, roleKey, STUCK_AFTER_MS, timed, unusable, waitingCount, type NameOf, type Words } from './line'
@@ -21,7 +21,7 @@ export interface LineProps {
   team: TeamState | null | undefined
   /** The intent's number, for a task's name `i14#5`. */
   intentNo: number
-  tasks: Task[]
+  tasks: TaskRow[]
   nameOf: NameOf
   picked: boolean
   onPick: () => void

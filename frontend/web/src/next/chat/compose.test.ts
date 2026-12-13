@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Unreachable } from '../api/client'
 import type { Post } from '../api/conversation'
-import type { Message, Resolved } from '../api/types'
+import type { Message, Resolution } from '../api/wire'
 import { proseSpans } from '@/content/proseSpans'
 import { namedAgents, outgoing, problem, typedNames } from './compose'
 import { Outbox, Outboxes, pendingId, sentSince, type Pending } from './outbox'
@@ -11,7 +11,7 @@ import { Outbox, Outboxes, pendingId, sentSince, type Pending } from './outbox'
 const T = 'aaaaaaaa-0000-7000-8000-000000000001'
 const I = 'bbbbbbbb-0000-7000-8000-000000000002'
 const W = 'cccccccc-0000-7000-8000-000000000003'
-const resolved = new Map<string, Resolved>([
+const resolved = new Map<string, Resolution>([
   ['i14#5', { name: 'i14#5', kind: 'task', id: T, title: 't' }],
   ['i14', { name: 'i14', kind: 'intent', id: I, title: 'i' }],
   ['i99', { name: 'i99', kind: 'not_here' }],

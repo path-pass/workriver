@@ -3,7 +3,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import type { LineDiff } from '../api/types'
+import type { LineDiff } from '../api/wire'
 import { FIRST, SECOND } from './__fixtures__/diff'
 import { useReading, type ReadingState } from './reading'
 

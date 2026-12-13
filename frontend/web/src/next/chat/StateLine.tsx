@@ -4,7 +4,7 @@
 // while it has not ended or when it ended in a failure (said.ts `form`).
 import { visible } from '@/content/visible'
 import { cn } from '@/lib/utils'
-import type { Beside, Message, Said } from '../api/types'
+import type { Beside, Message, Said } from '../api/wire'
 import * as calls from '../api/calls'
 import { useAct } from '../api/act'
 import { RefusalLine } from '../app/frames'

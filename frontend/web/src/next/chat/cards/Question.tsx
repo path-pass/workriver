@@ -6,7 +6,7 @@
 import { useId } from 'react'
 import { visible } from '@/content/visible'
 import { Button } from '@/ui/primitives/button'
-import type { Form, Question } from '../../api/types'
+import type { Form, Question } from '../../api/harness'
 import { useOpened } from '../opened'
 import { useChatText } from '../text'
 

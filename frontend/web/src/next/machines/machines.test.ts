@@ -1,6 +1,6 @@
 // The machines' pure parts: the processes' two groups, and the load's lines over the hour.
 import { describe, expect, it } from 'vitest'
-import type { Listed, Sample } from '../api/types'
+import type { Listed, Sample } from '../api/wire'
 import { path } from './Load'
 import { groups } from './Processes'
 

@@ -327,7 +327,7 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     let k = keeper();
     let w = &k.w;
     let t = w.team("finished");
-    // A long delivery note: a list of tasks carries its beginning, as a page of chat does.
+    // A long delivery note: a task's detail carries its beginning, as a page of chat does.
     let (worker, wc) = w.worker(&t, &model("claude", None));
     let long: String = (1..=400).map(|i| format!("line {i} of a long delivery note\n")).collect();
     let id = w.task(&t, Kind::Implement, None);
@@ -335,8 +335,8 @@ fn a_team_s_handoff_is_a_notice_to_the_manager_showing_its_team_and_work_reads_b
     let _ = w.work().start_task(&wc, &id).unwrap();
     let _ = w.work().deliver(&wc, &id, &note(&long)).unwrap();
     let beginning = (1..=12).map(|i| format!("line {i} of a long delivery note")).collect::<Vec<_>>().join("\n");
-    let listed = w.n.b.read(|v| work::tasks(w.n.b, v, w.n.others, &t.tl, &t.intent)).unwrap();
-    assert_eq!(listed.iter().map(|d| d.delivery_note.clone()).collect::<Vec<_>>(), vec![Some(beginning.clone())]);
+    let shown = w.n.b.read(|v| work::show_task(w.n.b, v, w.n.others, &t.tl, &id)).unwrap();
+    assert_eq!(shown.delivery_note, Some(beginning.clone()));
 
     w.n.set_life(&worker.id, "closed", false);
     let handoff = w.work().finish_team(&t.tl, &t.intent, "what the team did").unwrap();

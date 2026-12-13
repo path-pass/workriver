@@ -18,7 +18,7 @@ use super::answer::{Answer, Called, Receipt, Refusal, Written, blocking, receipt
 use super::projects::body;
 use super::wire::id;
 use super::wire::inputs::{Approval, GateAnswer, Input, Sweep};
-use super::wire::work::Task;
+use super::wire::work::TaskDetail;
 use crate::delivery;
 use crate::agents::{Listed, ListedForm};
 use crate::ids::{ApprovalId, InputId, MachineId, TaskId};
@@ -103,7 +103,7 @@ pub(super) enum GateIn {
 #[ts(export_to = "wire.ts")]
 pub(super) struct GateAnswered {
     answer: GateAnswer,
-    task: Task,
+    task: TaskDetail,
 }
 
 async fn answer_gate(State(e): State<Arc<Entry>>, called: Called, Path(task): Path<String>, b: Bytes) -> Answer<Receipt<GateAnswered>> {

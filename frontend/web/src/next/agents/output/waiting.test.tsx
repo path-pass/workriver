@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { Live } from '../../api/live'
-import type { Agent, WaitingItem } from '../../api/types'
+import type { Agent, WaitingItem } from '../../api/wire'
 import { LiveContext } from '../../api/useLive'
 import { Waiting } from './Waiting'
 

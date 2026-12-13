@@ -2,7 +2,7 @@
 // only when what it shows or where it is changed: React Flow draws again only the nodes whose
 // object is new, so a task's change redraws its node and nothing else.
 import { Position, type Edge, type Node, type NodeHandle } from '@xyflow/react'
-import type { Agent, Task } from '../api/types'
+import type { Agent, TaskRow } from '../api/wire'
 import { H, W, factsKey, lineMark, look, taskName, type Look, type NodeFacts, type Positions, type Shape } from './graph'
 import type { Picture } from './laid'
 
@@ -22,7 +22,7 @@ export interface Around {
   nodeRole: string
 }
 
-export function factsOf(t: Task, a: Around): NodeFacts {
+export function factsOf(t: TaskRow, a: Around): NodeFacts {
   const agent = t.agent ? a.agents.get(t.agent) : undefined
   return {
     name: taskName(a.intentNo, t),
@@ -49,10 +49,10 @@ const HANDLES: NodeHandle[] = [
 ]
 
 /** The nodes made last, by task id, with the task each showed and where: kept between draws. */
-export type NodeCache = Map<string, { key: string; node: FlowNode; task: Task }>
+export type NodeCache = Map<string, { key: string; node: FlowNode; task: TaskRow }>
 
 /** The nodes of the tasks that have a place in `pos`, each the one of `cache` when unchanged. */
-export function nodesOf(tasks: readonly Task[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
+export function nodesOf(tasks: readonly TaskRow[], pos: Positions, a: Around, cache: NodeCache): FlowNode[] {
   const out: FlowNode[] = []
   const seen = new Set<string>()
   for (const t of tasks) {
@@ -89,11 +89,11 @@ export interface EdgeWords {
   /** "dependency" */
   role: string
   /** "i14#3 comes after i14#1" */
-  label: (before: Task, after: Task) => string
+  label: (before: TaskRow, after: TaskRow) => string
 }
 
 /** The edges of the picture's shape between placed nodes, each the one of `cache` when unchanged. */
-export function edgesOf(shape: Shape, byId: ReadonlyMap<string, Task>, pos: Positions, pickedLine: string | null, words: EdgeWords, cache: EdgeCache): Edge[] {
+export function edgesOf(shape: Shape, byId: ReadonlyMap<string, TaskRow>, pos: Positions, pickedLine: string | null, words: EdgeWords, cache: EdgeCache): Edge[] {
   const out: Edge[] = []
   const seen = new Set<string>()
   for (const [a, b] of shape.edges) {
@@ -124,9 +124,9 @@ export function edgesOf(shape: Shape, byId: ReadonlyMap<string, Task>, pos: Posi
  * picture does not hold waits for the next layout, and one the read no longer has keeps what it
  * last showed until then.
  */
-export function drawingOf(picture: Picture | null, tasks: readonly Task[], a: Around, words: EdgeWords, caches: { nodes: NodeCache; edges: EdgeCache }): { nodes: FlowNode[]; edges: Edge[] } {
+export function drawingOf(picture: Picture | null, tasks: readonly TaskRow[], a: Around, words: EdgeWords, caches: { nodes: NodeCache; edges: EdgeCache }): { nodes: FlowNode[]; edges: Edge[] } {
   if (!picture) return { nodes: [], edges: [] }
-  const byId = new Map<string, Task>()
+  const byId = new Map<string, TaskRow>()
   for (const t of tasks) if (picture.pos.has(t.id)) byId.set(t.id, t)
   for (const id of picture.shape.ids) {
     const last = caches.nodes.get(id)?.task

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { Refused } from '../api/client'
-import type { Load } from '../api/types'
+import type { Load } from '../api/wire'
 import { LOAD_EVERY_MS, LoadPart } from './Card'
 import words from '@/i18n/next/api/en'
 

@@ -6,7 +6,7 @@
 // and intent takes that one read (the agents view its closed ones), none reads them again.
 import { createContext, useContext } from 'react'
 import * as calls from '../api/calls'
-import type { Agent } from '../api/types'
+import type { Agent } from '../api/wire'
 import { useLive } from '../api/useLive'
 
 export interface Agents {

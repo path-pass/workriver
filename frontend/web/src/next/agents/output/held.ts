@@ -1,7 +1,7 @@
 // The rows an output view holds, and where it stands both ways (page.md 21.2 rule 4, 5.3): one
 // file's rows by `seq`, oldest first. A page of another file (`file_changed`: the agent's file
 // was made again) replaces what is held: the old rows are no longer the file's.
-import type { OutputItem, OutputPage } from '../../api/types'
+import type { OutputItem, OutputPage } from '../../api/wire'
 
 export interface Held {
   /** Oldest first, one per `seq`. */

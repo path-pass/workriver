@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import * as calls from '../api/calls'
-import type { Agent, IntentParts, Task } from '../api/types'
+import type { Agent, IntentOne, TaskRow } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { Unreachable } from '../api/client'
@@ -18,7 +18,7 @@ import { useAgentsText } from './text'
 
 type IntentAddress = Extract<Address, { kind: 'intent' }>
 
-export function AgentsView({ address, parts }: { address: IntentAddress; parts: IntentParts }) {
+export function AgentsView({ address, parts }: { address: IntentAddress; parts: IntentOne }) {
   const { t } = useAgentsText()
   // Each read on the kinds of what it draws (page.md 14.3): the agents and what waits for them; the tasks on work.
   const agents = useLive(`agents:${address.intent}`, ['agents', 'deliveries'], () => calls.liveAgents(address.project, address.intent))
@@ -40,7 +40,7 @@ export function AgentsView({ address, parts }: { address: IntentAddress; parts: 
   const nameOf = (id: string) => all.find(a => a.id === id)?.name ?? id.slice(0, 8)
   const pick = (a: Agent) => go({ ...address, view: 'agents', agent: a.id })
   const toMessage = (m: string) => go({ ...address, right: 'conversation', message: m })
-  const lines = (agents: Agent[], tasks: Task[]) =>
+  const lines = (agents: Agent[], tasks: TaskRow[]) =>
     listed(agents).map(a => (
       <AgentLine key={a.id} agent={a} team={parts.team?.state} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)} onMessage={toMessage}
         onWaiting={() => {

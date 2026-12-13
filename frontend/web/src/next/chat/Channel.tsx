@@ -19,9 +19,9 @@ import { perfMark } from '../app/perf'
 import { unnamed } from '../app/route'
 import type { Agents } from './agents'
 import { Holder, type Meets } from './hold'
-import type { Message } from '../api/types'
+import type { Message } from '../api/wire'
 import type { Held } from './list'
-import { MessageRow, PendingContext, SeenContext } from './Message'
+import { ListedRow, PendingContext, SeenContext } from './Message'
 import { OpenedContext, type Opened } from './opened'
 import { Seen } from './seen'
 import { pendingId, sentSince, usePending, type Outbox } from './outbox'
@@ -155,7 +155,7 @@ class Rows extends Component<{ hold: RefObject<Holder | null>; children: ReactNo
 }
 
 /** A row drawn again only when its message or whether it is the one jumped to changes: a page put drawn the page alone. */
-const Row = memo(MessageRow)
+const Row = memo(ListedRow)
 
 function List({ held, items, at, reads, heard, toNewest }: { held: Held; items: readonly Message[]; at?: string; reads: () => Reads | null; heard: boolean; toNewest: () => void }) {
   const { t } = useChatText()

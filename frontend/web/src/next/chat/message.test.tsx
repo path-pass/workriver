@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
-import type { Agent, Message, Names } from '../api/types'
+import type { Agent, Message, Names } from '../api/wire'
 import { Unreachable } from '../api/client'
-import { MessageRow, PendingContext, RowContext } from './Message'
+import { ListedRow, MessageRow, PendingContext, RowContext } from './Message'
 import { Opened, OpenedContext } from './opened'
 import { Outbox, pendingId } from './outbox'
 import { RefsContext, type Lookup } from './refs'
@@ -31,15 +31,15 @@ const names: Names = {
   [OLD]: { kind: 'task', name: 'i9#2', title: 'old', intent: I, earlier: true },
 }
 const agent = (id: string, name: string, role: Agent['role'], intent: string | null): Agent => ({
-  id, machine: 'm', project: 'p1', intent, role, name, harness: 'codex', model: null, generation: 1, turn: null, state: 'idle', state_since_ms: 0,
-  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, situation: { row: 'idle' },
+  id, machine: 'm', project: 'p1', intent, role, name, harness: 'codex', model: null, generation: 1, turn: 0, state: 'idle', state_since_ms: 0,
+  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
 })
 const agents = new Map([[A, agent(A, 'worker-3', 'worker', I)], ['lead', agent('lead', 'lead-1', 'teamlead', I)]])
 
 function message(over: Partial<Message>): Message {
   return {
     id: 'm1', project: 'p1', place: { channel: { kind: 'intent', id: I }, root: null }, author: { kind: 'user' }, kind: 'text', text: 'x', long: false,
-    record: null, recipient: 'teamlead', created_at: new Date().toISOString(), pos: 1, draft: null, attachments: [], ...over,
+    record: null, recipient: 'teamlead', created_at: new Date().toISOString(), pos: 1, replies: null, draft: null, attachments: [], ...over,
   }
 }
 
@@ -179,5 +179,41 @@ describe('a post not written yet', () => {
     expect(host.querySelector('[data-not-sent]')!.getAttribute('data-not-sent')).toBe('refused')
     expect(acts()).toEqual(['send again', 'remove'])
     expect(send).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a row that cannot be drawn (wire.md 3)', () => {
+  it('a card that throws is one row saying so with its id, logged; the rows around it draw', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rows = [
+      message({ id: 'before', text: 'the row before' }),
+      // A kind the page has no arm for: the card throws (Records.tsx's default arm).
+      message({ id: 'broken', kind: 'system', author: { kind: 'system' }, record: { kind: 'no_such_kind', id: 'x' } as unknown as Message['record'] }),
+      message({ id: 'after', text: 'the row after' }),
+    ]
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <RefsContext.Provider value={{ project: 'p1', names, agents }}>
+            <RowContext.Provider value={{}}>
+              <OpenedContext.Provider value={new Opened()}>
+                {rows.map(m => (
+                  <ListedRow key={m.id} m={m} at={false} />
+                ))}
+              </OpenedContext.Provider>
+            </RowContext.Provider>
+          </RefsContext.Provider>
+        </TooltipProvider>,
+      )
+    })
+    await vi.waitFor(() => expect(host.querySelectorAll('.md').length).toBe(2))
+    const unshown = host.querySelectorAll('[data-unshown]')
+    expect(unshown.length).toBe(1)
+    expect(unshown[0]!.getAttribute('data-message')).toBe('broken')
+    expect(unshown[0]!.textContent).toContain('broken')
+    expect(host.textContent).toContain('the row before')
+    expect(host.textContent).toContain('the row after')
+    expect(logged.mock.calls.some(c => String(c[0]).includes('message broken cannot be shown'))).toBe(true)
+    logged.mockRestore()
   })
 })

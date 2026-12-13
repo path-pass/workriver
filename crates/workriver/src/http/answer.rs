@@ -287,6 +287,11 @@ pub async fn guard(state: State<Arc<Entry>>, request: Request, next: Next) -> Re
     }
     if api {
         h.append(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(API_POLICY));
+        // The page build this service holds: a page of another build loads the document again
+        // (wire.md 3).
+        if let Ok(build) = HeaderValue::from_str(super::shell::build()) {
+            h.insert(super::shell::BUILD_HEADER, build);
+        }
     }
     response
 }

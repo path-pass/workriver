@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { Tip } from '@/ui/Tip'
 import type { Address } from '../app/address'
 import { go } from '../app/route'
-import type { Agent, Named, Names } from '../api/types'
+import type { Agent, Name, Names } from '../api/wire'
 import { useChatText } from './text'
 
 /** A full id (data.md 3): lower-case 8-4-4-4-12, not part of a longer run of letters, digits and hyphens (views/names.rs `ids_in`). */
@@ -70,7 +70,7 @@ function references() {
 }
 
 /** The task's, intent's or agent's name and title, as one line of text (a hint, a chip's label). */
-function label(n: Named, t: ReturnType<typeof useChatText>['t']): string {
+function label(n: Name, t: ReturnType<typeof useChatText>['t']): string {
   switch (n.kind) {
     case 'task':
     case 'intent':
@@ -83,7 +83,7 @@ function label(n: Named, t: ReturnType<typeof useChatText>['t']): string {
 }
 
 /** Where a chip leads (3.4's table): the task's node and thread, the intent, the agent's line. */
-function target(n: Named, id: string, l: Lookup): Address | undefined {
+function target(n: Name, id: string, l: Lookup): Address | undefined {
   switch (n.kind) {
     case 'task':
       return { kind: 'intent', project: l.project, intent: n.intent, task: id }
@@ -110,7 +110,7 @@ export function NotHere({ id }: { id: string }) {
 }
 
 /** An id as its chip. */
-export function Chip({ id, n }: { id: string; n: Named }) {
+export function Chip({ id, n }: { id: string; n: Name }) {
   const { t } = useChatText()
   const l = useLookup()
   if (n.kind === 'not_here') return <NotHere id={id} />

@@ -7,7 +7,7 @@
 // addition not there is absent, never made up, and never one read per row to make it up).
 import * as calls from '../api/calls'
 import { going, type Life } from '../api/live'
-import type { Agent, Intent, IntentParts, Machine, Project } from '../api/types'
+import type { Agent, Intent, IntentOne, Machine, Project } from '../api/wire'
 
 /** Level one: the open projects, each with what its row draws. */
 export interface ProjectRow {
@@ -43,7 +43,7 @@ export async function projectLevel(id: string): Promise<ProjectLevel> {
 
 /** The intent picked on the left: its team, and its teamlead's line (read for this one only). */
 export interface PickedIntent {
-  parts: IntentParts
+  parts: IntentOne
   lead: Agent | null
 }
 

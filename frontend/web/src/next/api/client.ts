@@ -12,18 +12,17 @@
 // - No answer at all (the service down, the connection lost) is `Unreachable`.
 // - A write that committed answers the row as read now, or, when that read failed, what was
 //   written (`written`, `not_read`): never a failure after the commit.
+// - An answer of another build than the page's loads the document again, and is handed to no
+//   one (build.ts).
+import { BUILD, BUILD_HEADER, never, otherBuild } from './build'
+import type { RefusalBody, Refused as Refusal } from './wire'
 import { api, browser, dropSession, type Deps as SessionDeps } from './session'
 
 /** The path a refused session goes to. */
 export const SIGN_IN = '/sign-in'
 
-/** A refusal as the API answers it. */
-export interface Refusal {
-  kind: string
-  code: string
-  params: Record<string, string>
-  message: string
-}
+/** A refusal as the API answers it (`RefusalBody.refused`). */
+export type { Refusal }
 
 /** A request the service refused, with its status and its refusal. */
 export class Refused extends Error {
@@ -42,11 +41,15 @@ export class SignedOut extends Error {}
 export class SessionMoved extends Error {}
 
 /** What a write answers: the row read after the commit, or that it was written. */
-export type Receipt<T> = T | { written: Record<string, unknown>; not_read: { refused: Refusal } }
+export type Receipt<T> = T | { written: Record<string, unknown>; not_read: RefusalBody }
 
 export interface Deps extends SessionDeps {
   /** Loads another document in the top window (location.assign). */
   readonly navigate: (path: string) => void
+  /** This page's build (build.ts). */
+  readonly build: string
+  /** Loads this document again (location.reload). */
+  readonly reload: () => void
 }
 
 export interface Client {
@@ -80,6 +83,10 @@ export function client(d: Deps): Client {
       throw new Unreachable(path)
     }
     const { r, sent } = answer
+    if (otherBuild(d.build, r.headers.get(BUILD_HEADER))) {
+      d.reload()
+      return never()
+    }
     if (r.status === 401) {
       if (dropSession(d, sent)) {
         d.navigate(SIGN_IN)
@@ -120,7 +127,7 @@ export function client(d: Deps): Client {
 
 /** The browser's own dependencies, with the top document's navigation. */
 export function browserDeps(): Deps {
-  return { ...browser(), navigate: path => window.location.assign(path) }
+  return { ...browser(), navigate: path => window.location.assign(path), build: BUILD, reload: () => window.location.reload() }
 }
 
 let shared: Client | null = null
@@ -130,6 +137,6 @@ export function http(): Client {
 }
 
 /** Whether a write's answer says it was written but could not be read back. */
-export function notRead<T>(r: Receipt<T>): r is { written: Record<string, unknown>; not_read: { refused: Refusal } } {
+export function notRead<T>(r: Receipt<T>): r is { written: Record<string, unknown>; not_read: RefusalBody } {
   return typeof r === 'object' && r !== null && 'not_read' in r && 'written' in r
 }

@@ -249,3 +249,48 @@ test("a command with no space in a long run, and where it runs, break inside the
   expect((await drawn.locator('pre').first().evaluate(last)).sideways).toBe(false)
   expect((await drawn.locator('[data-cwd] span').evaluate(last)).inside).toBe(true)
 })
+
+test('a request and an output row of a kind the page does not know are drawn as themselves: the kind as its text, the body as its JSON (wire.md 3)', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  let lead: { id: string; intent: string } | undefined
+  await expect
+    .poll(async () => {
+      const agents = await d.api.get<{ items: { id: string; role: string; intent: string | null; situation: { row: string }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null)
+      lead = a && { id: a.id, intent: a.intent! }
+      return lead !== undefined
+    }, { timeout: 30_000 })
+    .toBe(true)
+  const before = (await needs(d)).approvals.map(a => a.approval.id)
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_unknown' })
+  expect(sent.status).toBe(200)
+  let id = ''
+  await expect
+    .poll(async () => {
+      id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
+      return id
+    }, { timeout: 60_000 })
+    .not.toBe('')
+  await open(page, d)
+  // The row of "needs you": its kind as the harness named it.
+  const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
+  await expect(row.locator('[data-unknown-kind]')).toHaveText('hologram')
+  const card = (await d.api.get<{ approval: { card: string } }>(`/api/approvals/${id}`)).approval.card
+  await row.getByRole('button').click()
+  // The card: its kind and what it asks as text; what accepting does is not on it, so only declining is offered.
+  const drawn = page.locator(`[data-message="${card}"] [data-card="approval"]`)
+  await expect(drawn.locator('[data-unknown-kind]')).toHaveText('hologram')
+  await expect(drawn.locator('pre').first()).toHaveText('project the hologram')
+  await expect(drawn.getByRole('button', { name: /^decline$/i })).toBeEnabled()
+  await expect(drawn.locator('[data-options] button').first()).toBeDisabled()
+  // The agent's output: the row of that kind, its body the JSON it is, its markup never drawn.
+  await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}/i/${lead!.intent}?view=agents&agent=${lead!.id}`)
+  const holo = page.locator('[data-output-list] [data-block][data-kind="hologram"]').last()
+  await expect(holo).toContainText('hologram')
+  await holo.locator('button[aria-expanded]').click()
+  expect(JSON.parse((await holo.locator('[data-plain]').textContent())!)).toEqual({ beam: '<b>wide</b>', n: 2 })
+  await expect(holo.locator('b')).toHaveCount(0)
+  expect(errors).toEqual([])
+})

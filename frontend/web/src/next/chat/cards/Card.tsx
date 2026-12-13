@@ -5,7 +5,7 @@
 // quiet line Message.tsx draws. Every card has "copy id" (the record's id).
 import { createContext } from 'react'
 import { CopyButton } from '@/ui/CopyButton'
-import type { Message, Record_ } from '../../api/types'
+import type { Message, Record as CardRecord } from '../../api/wire'
 import { useChatText } from '../text'
 import { Shown } from './Records'
 
@@ -13,7 +13,7 @@ import { Shown } from './Records'
 export const CardPlace = createContext<{ intentNo?: string }>({})
 
 /** A system message (its kind; its author may be an agent whose act it records) that carries a record. */
-export type Carded = Message & { record: Record_ }
+export type Carded = Message & { record: CardRecord }
 
 export function Card({ m }: { m: Carded }) {
   return (

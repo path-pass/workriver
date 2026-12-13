@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { contentLang } from '@/i18n'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Intent, Machine } from '../api/types'
+import type { Intent, Machine } from '../api/wire'
 import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder, RefusalLine } from '../app/frames'
@@ -256,7 +256,7 @@ function Intents({ level, picked, add }: { level: ProjectLevel; picked: string |
       return
     }
     setMoved({ id })
-    void ranking.run(() => calls.rankIntent(id, rank))
+    void ranking.run(() => calls.rankIntent(id, { rank }))
   }
   const move = (i: Intent, by: -1 | 1) => {
     const list = level.intents

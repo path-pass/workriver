@@ -9,7 +9,8 @@ import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { Live, READ_EVERY_MS } from '../../api/live'
-import type { Approval, Message, RequestWhole } from '../../api/types'
+import type { Approval, Message, RequestWhole } from '../../api/wire'
+import { fieldsOf, formOf } from '../../api/harness'
 import { LiveContext } from '../../api/useLive'
 import { LARGE } from '../../agents/output/text'
 import { MessageRow, RowContext } from '../Message'
@@ -96,7 +97,7 @@ const enabled = (label: string) => button(label) !== undefined && !button(label)
 describe('an accepting option waits for what accepting does, on the card whole; refusing never waits (8.3)', () => {
   it("a file's change not recorded, still read, failed, with no diff, or too long to draw whole: accept off, decline and cancel on (P1-1)", async () => {
     const whole = f.asks.file.request
-    const body = whole.item!.body
+    const body = fieldsOf(whole.item!.body)
     const cases: [string, () => unknown][] = [
       ['not recorded', () => ({ ...whole, item: null })],
       ['reading', () => new Promise(() => {})],
@@ -143,7 +144,7 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     // Before R11: neither is drawn, accept waits, cancel is there.
     expect(buttons()).toEqual(['accept', 'cancel'])
     expect([enabled('accept'), enabled('cancel')]).toEqual([false, true])
-    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...ask.request.request.body, options: offered } } }))
+    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...fieldsOf(ask.request.request.body), options: offered } } }))
     await vi.waitFor(() => expect(buttons()).toEqual(['accept', 'accept_forever', 'Proceed anyway', 'cancel']))
     // After R11: drawn with their terms, and off; what the page understands is on.
     const terms = [...card().querySelectorAll('[data-terms] div')].map(d => [d.querySelector('dt')!.textContent, JSON.parse(d.querySelector('pre')!.textContent!)])
@@ -177,9 +178,9 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     const edit = { ...approvalOf(cardOf('tool')), summary: 'notes.txt' }
     await draw(withApproval(cardOf('tool'), edit))
     expect([enabled('accept'), enabled('decline'), enabled('cancel')]).toEqual([false, true, true])
-    const native = ask.request.request.body.native as { request: Record<string, unknown> }
+    const native = fieldsOf(ask.request.request.body).native as { request: Record<string, unknown> }
     const input = { file_path: 'notes.txt', old_string: 'keep', new_string: 'rm -rf ~/x' }
-    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...ask.request.request.body, native: { ...native, request: { ...native.request, tool_name: 'Edit', input } } } } }))
+    await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...fieldsOf(ask.request.request.body), native: { ...native, request: { ...native.request, tool_name: 'Edit', input } } } } }))
     await vi.waitFor(() => expect(card().querySelector('[data-tool]')).not.toBeNull())
     expect(card().querySelector('[data-tool]')!.textContent).toContain('Edit')
     expect(JSON.parse(card().querySelector('[data-tool] pre')!.textContent!)).toEqual(input)
@@ -240,7 +241,7 @@ describe('an approval (8.3)', () => {
   /** The file card drawn with its item's patch as `diff`. */
   const fileWith = async (diff: string) => {
     const whole = f.asks.file.request
-    svc.request = () => ({ ...whole, item: { ...whole.item!, body: { ...whole.item!.body, diff } } })
+    svc.request = () => ({ ...whole, item: { ...whole.item!, body: { ...fieldsOf(whole.item!.body), diff } } })
     await draw(cardOf('file'))
     await vi.waitFor(() => expect(card().querySelector('[data-change]')).not.toBeNull())
     return card().querySelector('[data-change]')!
@@ -250,7 +251,7 @@ describe('an approval (8.3)', () => {
     const a = approvalOf(cardOf('file'))
     const b = { ...a, id: 'another-approval' }
     const whole = f.asks.file.request
-    const other = { ...whole.item!, body: { ...whole.item!.body, diff: '--- /dev/null\n+++ b/other.txt\n@@ -0,0 +1,1 @@\n+other\n' } }
+    const other = { ...whole.item!, body: { ...fieldsOf(whole.item!.body), diff: '--- /dev/null\n+++ b/other.txt\n@@ -0,0 +1,1 @@\n+other\n' } }
     svc.request = id => ({ ...whole, request: { ...whole.request, approval: id }, item: id === a.id ? whole.item : other })
     await draw(cardOf('file'))
     await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt'))
@@ -427,7 +428,7 @@ describe("a model's question (8.4)", () => {
 
   it('a question whose id is a name every object has (constructor) is asked and answered as any other (P2-1)', async () => {
     const a = approvalOf(cardOf('question'))
-    const form = { ...a.form!, questions: a.form!.questions.map(q => ({ ...q, id: 'constructor' })) }
+    const form = { ...formOf(a.form)!, questions: formOf(a.form)!.questions.map(q => ({ ...q, id: 'constructor' })) }
     await draw(withApproval(cardOf('question'), { ...a, form }))
     expect(text()).toContain('Which shade?')
     expect(button('send')!.disabled).toBe(true)

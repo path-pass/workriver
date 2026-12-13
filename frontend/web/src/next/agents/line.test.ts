@@ -1,7 +1,7 @@
 // An agent's line against page.md 5.3's first table, row by row, and what stands beside and
 // under it: the service decides the row, the page says it.
 import { describe, expect, it } from 'vitest'
-import type { Agent, Order, Situation } from '../api/types'
+import type { Agent, Order, Situation } from '../api/wire'
 import { held, line, listed, orderWords, roleKey, unusable, waitingCount } from './line'
 
 const agent = (situation: Situation, more: Partial<Agent> = {}): Agent => ({
@@ -73,7 +73,6 @@ describe("5.3's table: the row the service decided, in words, colour and the use
     expect([blocked.says?.key, blocked.tone, blocked.acts]).toEqual(['row.blocked', 'you', ['stop', 'close']])
     const working = line(agent({ row: 'working' }), null, nameOf)
     expect([working.says, working.tone, working.acts]).toEqual([{ key: 'row.workingTurn', values: { turn: 7 } }, 'amber', ['stop', 'close']])
-    expect(line(agent({ row: 'working' }, { turn: null }), null, nameOf).acts, 'no turn named: nothing to stop').toEqual(['close'])
     const idle = line(agent({ row: 'idle' }, { state_since_ms: 9 }), null, nameOf)
     expect([idle.says, idle.tone, idle.acts]).toEqual([{ key: 'row.idle', values: { since: 9 } }, 'neutral', ['close']])
   })

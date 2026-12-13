@@ -143,7 +143,14 @@ end at a start only through the development entry (`access::end_sessions`, calle
   header, `x-workriver-build`) and in the stream's first event. `client.ts` and
   `stream.ts` compare it with the page's own before they hand anything on, and on a
   difference load the document again. Under `vite serve` the page's id is `dev` and is not
-  compared (that page is no build). **C3 merges after W1c.**
+  compared (that page is no build). **C3 merges after W1c.** As built: `vite.config.ts`
+  defines `__WORKRIVER_BUILD__` and emits `build.txt`; `W/api/build.ts` holds the page's id
+  and the compare (`otherBuild`: never for `dev`, never for an answer that names none);
+  `B/http/shell.rs` reads `build.txt` once (`none` for an embedded build without one);
+  `B/http/answer.rs` names it on every `/api` answer, refusals and unknown routes included,
+  never on the shell's own files; the stream's first event is `Opened { stream, build }`.
+  A page of another build loads again and hands on nothing: the request's promise never
+  settles, the stream ends.
 - **No decode at run time.** The cast in `client.ts` stays the one place bytes become
   types.
 - **Fail-fast**: every switch over an enum the service owns is exhaustive with
@@ -168,6 +175,15 @@ page shows an unknown one as itself (its text, or the JSON as text), never throw
 
 Until each is typed there, the page keeps its own reader of it (`Form`, `Question`, an
 output body's parts), which takes the `unknown` and draws what it does not know as itself.
+As built, they are `W/api/harness.ts`, the one hand-written file of the wire besides
+`Receipt<T>`: `OptionId`, `ApprovalKind` with `approvalKind` (null for a kind it does not
+know), `Form` and `Question` with `formOf`, `fieldsOf` (a JSON value read as an object's
+fields), `OutputKind`, `OutputRead` with `outputRead`, `DeltaOf`. An approval of a kind the
+page does not know is headed by the kind itself, shows what it asks as text, and offers
+only what refuses or cancels (what accepting does is not on the card). An output row of
+such a kind is its kind, with its body folded as the JSON it is. The service's chat page
+answer is `ChatPage` (the page has its own `Conversation`, a place), and `Names` is a
+transparent map.
 
 ## 4. The thin task row
 
@@ -188,6 +204,9 @@ from the generator's texts (`B/dev/seed/words.rs`; not measured): a thin row is 
 is long, 2 to 20 KB, three times in ten) and the findings (about 300 bytes each, 1.2 MB)
 make it several MB, about ten times more, read by three readers at every `work` notice
 while that intent's flow and a thread are open. The slice measures it (section 6, W1d).
+Measured on the year set (seed 1, release build): the large intent's list was 2,810,940
+bytes (1,874 a row) and is 469,790 (313 a row); a warm read went from about 30 ms to 5 ms.
+One task's detail is 1,037 bytes, the same before and after.
 
 ## 5. An intent's state words, and what may be done
 

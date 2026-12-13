@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
 import '@/i18n/next'
-import type { Agent } from '../api/types'
+import type { Agent } from '../api/wire'
 import { LineActs } from './acts'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -44,6 +44,6 @@ describe('close asks once, about the start it was opened on', () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-act="close"]')!.click())
     act(() => root.render(<LineActs agent={agent(5)} acts={['close']} onPick={() => {}} />))
     await act(async () => button('Close it').click())
-    expect(sent.close).toEqual([['a1', 4]])
+    expect(sent.close).toEqual([['a1', { generation: 4 }]])
   })
 })

@@ -26,6 +26,7 @@ const zhCN: OneForm<typeof en> = {
     kinds: { implement: '实现', review: '评审', gate: '关卡', research: '调研' },
     states: { todo: '待做', doing: '进行中', delivered: '已交付', dropped: '已放弃', waiting: '在等你', answered: '已回答' },
   },
+  unshown: '这条消息无法显示（{{id}}）',
   notSent: '还没发出：连不上服务，恢复后会自动发出',
   sendAgain: '再发一次',
   remove: '移除',

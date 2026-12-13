@@ -24,6 +24,7 @@ const en = {
     kinds: { implement: 'implement', review: 'review', gate: 'gate', research: 'research' },
     states: { todo: 'to do', doing: 'doing', delivered: 'delivered', dropped: 'dropped', waiting: 'waiting for you', answered: 'answered' },
   },
+  unshown: 'this message cannot be shown ({{id}})',
   notSent: 'not sent yet: the service cannot be reached; it is sent when it is back',
   sendAgain: 'send again',
   remove: 'remove',

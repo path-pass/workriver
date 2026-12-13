@@ -7,7 +7,7 @@
 // are one list by id, in the conversation's order, by `pos`; a message given again is held
 // once, where the order puts it (in the later of the two pages), as the page read last gave
 // it, whichever end that page was put at (a later reading by id replaces it whole: reads.ts).
-import type { ChatPage, Message, Names } from '../api/types'
+import type { ChatPage, Message, Names } from '../api/wire'
 
 /** A page as the service gave it, less the messages a later page gave again. */
 export interface Page {

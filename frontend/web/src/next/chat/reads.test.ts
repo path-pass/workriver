@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Refused } from '../api/client'
 import type { Way } from '../api/calls'
 import { ALWAYS, Stopped, type Life } from '../api/live'
-import type { ChatPage, Message } from '../api/types'
+import type { ChatPage, Message } from '../api/wire'
 import { forward, type Held } from './list'
 import { Reads } from './reads'
 
@@ -19,6 +19,7 @@ function m(id: string, pos: number): Message {
     recipient: null,
     created_at: '2026-12-05T00:00:00Z',
     pos,
+    replies: null,
     draft: null,
     attachments: [],
   }
@@ -519,6 +520,6 @@ describe('a notice of chat, deliveries or agents (page.md 21.2 rule 4)', () => {
     await s.answer(page([], { upto: 'u1' }))
     expect(s.byIds).toEqual([['b', 'c']])
     await s.answer([{ ...m('b', 2), replies: 3 }, m('c', 3)])
-    expect(c.last().held!.items.map(x => x.replies)).toEqual([undefined, 3, undefined])
+    expect(c.last().held!.items.map(x => x.replies)).toEqual([null, 3, null])
   })
 })

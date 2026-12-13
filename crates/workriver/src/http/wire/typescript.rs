@@ -34,7 +34,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     Load::export_all(cfg)?;
     changes::Opened::export_all(cfg)?;
     changes::Notice::export_all(cfg)?;
-    chat::Conversation::export_all(cfg)?;
+    chat::ChatPage::export_all(cfg)?;
     chat::MessageOne::export_all(cfg)?;
     chat::Marked::export_all(cfg)?;
     MessagePage::export_all(cfg)?;
@@ -52,7 +52,8 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     intents::TaskOne::export_all(cfg)?;
     intents::IntentNow::export_all(cfg)?;
     Intent::export_all(cfg)?;
-    Task::export_all(cfg)?;
+    TaskRow::export_all(cfg)?;
+    TaskDetail::export_all(cfg)?;
     needs::Needs::export_all(cfg)?;
     p::ProjectList::export_all(cfg)?;
     p::ProjectOne::export_all(cfg)?;

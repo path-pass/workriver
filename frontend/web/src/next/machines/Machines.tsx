@@ -14,7 +14,7 @@ import { Button } from '@/ui/primitives/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import * as calls from '../api/calls'
 import { notRead } from '../api/client'
-import type { Machine } from '../api/types'
+import type { Machine } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, Placeholder } from '../app/frames'
 import { go } from '../app/route'
@@ -122,7 +122,7 @@ function AddMachine({ onClose, onMade }: { onClose: () => void; onMade: (m: { id
       submit={t('addSubmit')}
       disabled={!name.trim()}
       onSubmit={async () => {
-        const r = await calls.addMachine(id, name.trim())
+        const r = await calls.addMachine({ id, name: name.trim() })
         onMade({ id: notRead(r) ? id : r.machine.id, name: name.trim() })
       }}
     >
