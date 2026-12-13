@@ -24,6 +24,8 @@
 # - Codex's sandbox: the distribution's bubblewrap, which Codex's documentation asks for on Linux,
 #   and unprivileged user namespaces allowed (Ubuntu 24.04's AppArmor restriction lifted), both
 #   checked as the rig's user;
+# - the rig's user may schedule nothing (cron.deny, at.deny), and nothing under /opt/accept is its
+#   own or writable by it (both archives unpacked as root's);
 # - the proxy, started as `wrproxy`, allowing the Bedrock Mantle host of us-east-1 alone. The
 #   Claude half's host is not opened by the proxy: only the broker reaches it.
 # It fails at the first error and says where. Run again, it changes nothing that is there.
@@ -81,7 +83,7 @@ if [ ! -x "$ROOT/node/bin/node" ]; then
   curl -fsSL -o "$tmp/SHASUMS256.txt" "$base/SHASUMS256.txt"
   (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c -)
   mkdir -p "$ROOT/node"
-  tar -xJf "$tmp/$file" -C "$ROOT/node" --strip-components=1
+  tar --no-same-owner -xJf "$tmp/$file" -C "$ROOT/node" --strip-components=1
   rm -rf "$tmp"
 fi
 
@@ -102,6 +104,14 @@ if [ ! -x "$ROOT/venv/bin/python" ]; then
 fi
 
 chmod -R a+rX "$ROOT"
+# What root and the broker run is root's: nothing under it the rig's user owns or may write.
+bad=$(find "$ROOT" ! -type l \( -user wrrig -o -group wrrig -perm -g+w -o -perm -o+w \) -print -quit)
+[ -z "$bad" ] || { echo "setup: $bad is the rig's user's or writable by it" >&2; exit 2; }
+
+step "nothing scheduled by the rig's user (cron, at)"
+for f in /etc/cron.deny /etc/at.deny; do
+  grep -qx wrrig "$f" 2>/dev/null || echo wrrig >> "$f"
+done
 
 step "the rule"
 uid_rig=$(id -u wrrig)

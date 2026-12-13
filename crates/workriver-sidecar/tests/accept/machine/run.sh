@@ -83,15 +83,36 @@ archive="accept-$harness-$mode-$run_id.tar.gz"
 RT=$(mktemp -d /run/accept.XXXXXX)
 chmod 0711 "$RT"
 control_pids=()
+# Every process of the rig's user, until none is left: one pass of pkill misses a process forked
+# while it runs.
+end_rig() {
+  local i
+  for i in $(seq 50); do
+    pkill -KILL -u wrrig 2>/dev/null || true
+    pgrep -u wrrig >/dev/null || return 0
+    sleep 0.1
+  done
+  return 1
+}
 cleanup() {
   for p in "${control_pids[@]}"; do kill "$p" 2>/dev/null || true; done
-  pkill -KILL -u wrrig 2>/dev/null || true
+  end_rig || true
   pkill -KILL -u wrbroker 2>/dev/null || true
   rm -rf "$RT"
 }
 trap cleanup EXIT
 
 as_rig() { runuser -u wrrig -- "$@"; }
+
+# Nothing an earlier step's tool commands left runs into this one: no process of the rig's user,
+# and nothing it scheduled (setup.sh denies it cron and at; a lingering user manager would run its
+# timers). Found: exit 2, before anything runs.
+end_rig || { echo "run: the rig's user's processes do not end" >&2; exit 2; }
+left=""
+[ ! -e /var/spool/cron/crontabs/wrrig ] || left="$left crontab"
+[ -z "$(find /var/spool/cron/atjobs -user wrrig -print -quit 2>/dev/null)" ] || left="$left at"
+[ ! -e /var/lib/systemd/linger/wrrig ] || left="$left linger"
+[ -z "$left" ] || { echo "run: the rig's user left something to run after its step:$left" >&2; exit 2; }
 
 echo "run: checking the rule as wrrig"
 fail_rule() { echo "run: the rule does not hold: $*" >&2; exit 5; }
@@ -216,15 +237,24 @@ print(s)' "$BROKER_SECRET") || { echo "run: the key could not be read from Secre
   bpid=$(pgrep -u wrbroker -f "$ROOT/machine/broker.py" | head -n 1)
   [ -n "$bpid" ] || { echo "run: the broker's process is not seen" >&2; exit 2; }
   # The broker answers the rig's user with its own refusal (no request is forwarded or counted);
-  # its user reaches api.anthropic.com (a TLS answer, no key sent); the rig's user cannot read
-  # the broker's process.
+  # its user reaches api.anthropic.com (a TLS answer, no key sent); the rig's user cannot open
+  # the broker's environ or mem (refused for permission, beside the control: it opens its own).
   got=$(as_rig curl -s --max-time 5 --noproxy '*' "http://127.0.0.1:$BROKER_PORT/v1/models" || true)
   grep -q "Refused by the accept broker: method" <<<"$got" || fail_rule "the rig's user does not reach the broker"
   tls=$(runuser -u wrbroker -- curl -s -o /dev/null -w '%{http_code}' --max-time 10 --noproxy '*' https://api.anthropic.com/ || true)
   case "$tls" in ""|000) fail_rule "the broker's user does not reach api.anthropic.com ($tls)" ;; esac
-  for f in environ mem; do
-    if as_rig cat "/proc/$bpid/$f" >/dev/null 2>&1; then fail_rule "the rig's user reads the broker's /proc/$bpid/$f"; fi
-  done
+  # Opened only, never read: a read of mem at an unmapped address fails even when the open was
+  # allowed.
+  probe='import errno, os, sys
+for p in sys.argv[1:]:
+    try:
+        os.close(os.open(p, os.O_RDONLY))
+        print(p, "open")
+    except OSError as e:
+        print(p, "denied" if e.errno in (errno.EACCES, errno.EPERM) else "error %d" % e.errno)'
+  got=$(as_rig /usr/bin/python3 -I -c "$probe" /proc/self/environ /proc/self/mem "/proc/$bpid/environ" "/proc/$bpid/mem" || true)
+  want=$(printf '%s\n' "/proc/self/environ open" "/proc/self/mem open" "/proc/$bpid/environ denied" "/proc/$bpid/mem denied")
+  [ "$got" = "$want" ] || fail_rule "the rig's user and the broker's /proc: $(tr '\n' ';' <<<"$got")"
   echo "run: the broker is up for $BROKER_MODEL, at most $limit requests"
 fi
 
@@ -246,7 +276,7 @@ printf '%s\n' "$key" | as_rig /bin/bash -c '
 code=$?
 set -e
 key="" anthropic=""
-pkill -KILL -u wrrig 2>/dev/null || true
+end_rig || echo "run: the rig's user's processes do not end; the next step refuses to start" >&2
 pkill -KILL -u wrbroker 2>/dev/null || true
 
 # The broker's log, scanned as the archive is (scan.py): only a line of its counts leaves.

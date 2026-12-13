@@ -33,6 +33,9 @@ PLACEHOLDER = "sk-ant-placeholder-of-the-rig"
 MARK_HEADER = "header-mark-5f1c"
 MARK_BODY = "body-mark-9e2d"
 LIMIT = 4
+# The broker's connection bound and read timeout, shortened here (module constants).
+TIMEOUT = 2
+ORG = "org-mark-6a7b"
 
 
 def fail(why):
@@ -82,6 +85,10 @@ class Upstream:
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
                 self.send_header("transfer-encoding", "chunked")
+                # Of these, only request-id is one Claude Code needs back.
+                self.send_header("request-id", "req_mark")
+                self.send_header("anthropic-organization-id", ORG)
+                self.send_header("x-other", "other")
                 self.end_headers()
                 for part in (b"event: one\ndata: {}\n\n", b"event: two\ndata: {}\n\n"):
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
@@ -109,8 +116,8 @@ def start_broker(d, up_port, port, key, log_path):
     # As root starts it: the key on standard input, nothing of it in the arguments or the
     # environment. Only the upstream and the CA differ from the machine.
     code = ("import ssl, sys; sys.path.insert(0, sys.argv[1]); import broker; "
-            "broker.UPSTREAM = ('127.0.0.1', int(sys.argv[2])); "
-            "broker.serve(int(sys.argv[3]), %d, ssl.create_default_context(cafile=sys.argv[4]))" % LIMIT)
+            "broker.UPSTREAM = ('127.0.0.1', int(sys.argv[2])); broker.TIMEOUT = %d; "
+            "broker.serve(int(sys.argv[3]), %d, ssl.create_default_context(cafile=sys.argv[4]))" % (TIMEOUT, LIMIT))
     log = open(log_path, "wb")
     p = subprocess.Popen([sys.executable, "-I", "-B", "-c", code, HERE, str(up_port), str(port), os.path.join(d, "ca.pem")],
                          stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, env={"PATH": "/usr/bin:/bin"})
@@ -172,11 +179,12 @@ def main():
             p.wait(timeout=10)
 
         text = open(log_path, "rb").read()
-        for v in (KEY, PLACEHOLDER, MARK_HEADER, MARK_BODY, "anthropic-version", "x-api-key", "Bearer", "/v1/"):
+        for v in (KEY, PLACEHOLDER, MARK_HEADER, MARK_BODY, ORG, "anthropic-version", "x-api-key", "Bearer", "/v1/"):
             if v.encode() in text:
                 fail("the broker's log holds %r:\n%s" % (v, text.decode()))
         for line in ("refused path", "refused method", "refused model", "refused no-length", "refused not-json",
-                     "refused count", "forwarded n=1 path=messages status=200"):
+                     "refused count", "refused busy", "refused timeout", "refused bad-request",
+                     "forwarded n=1 path=messages status=200"):
             if line.encode() not in text:
                 fail("the broker's log lacks %r:\n%s" % (line, text.decode()))
         ok("the log: reason codes and byte counts; no key, header, body or path")
@@ -187,7 +195,8 @@ def main():
             return subprocess.run([sys.executable, "-I", os.path.join(HERE, "scan.py"), "broker-log", path],
                                   env={"PATH": "/usr/bin:/bin", "KNOWN": KEY + "\nip-10-0-0-1"}, capture_output=True, text=True)
         r = scan(log_path)
-        want = "run: broker forwarded %d (status 200: %d); refused 11 (count: 1, method: 1, model: 3, no-length: 1, not-json: 1, path: 4); upstream errors 0; other lines 0\n" % (LIMIT, LIMIT)
+        want = ("run: broker forwarded %d (status 200: %d); refused 22 (bad-request: 1, busy: 1, count: 1, method: 3, model: 3, "
+                "no-length: 2, not-json: 6, path: 4, timeout: 1); upstream errors 0; other lines 0\n" % (LIMIT, LIMIT))
         if r.returncode != 0 or r.stdout != want:
             fail("root's scan of a clean log: %d %r %r" % (r.returncode, r.stdout, r.stderr))
         for planted in (KEY.encode(), b"sk-ant-api03-" + b"x" * 20):
@@ -219,8 +228,11 @@ def run(port, up):
     status, h, body = ask(port, "POST", "/v1/messages?beta=true", messages(), hdrs)
     if status != 200 or body != b"event: one\ndata: {}\n\nevent: two\ndata: {}\n\n":
         fail("the answer was not passed back whole: %d %r" % (status, body))
-    if h.get("content-type") != "text/event-stream":
+    if h.get("content-type") != "text/event-stream" or h.get("request-id") != "req_mark":
         fail("the answer's headers were not passed back: %r" % h)
+    for k in ("anthropic-organization-id", "x-other"):
+        if k in h:
+            fail("the answer's header %s was passed back: only those Claude Code needs are" % k)
     got = up.seen[-1]
     names = [k for k, _ in got["headers"]]
     keys = [v for k, v in got["headers"] if k == "x-api-key"]
@@ -236,7 +248,7 @@ def run(port, up):
         fail("a plain header was not passed on")
     if got["path"] != "/v1/messages?beta=true" or got["body"] != messages():
         fail("the path or the body changed on the way: %r" % got["path"])
-    ok("forwarded: every authorization header dropped, the key's added, the answer streamed back")
+    ok("forwarded: every authorization header dropped, the key's added, the answer streamed back with the headers Claude Code needs alone")
 
     status, _, _ = ask(port, "POST", "/v1/messages/count_tokens", messages(), {"content-type": "application/json"})
     if status != 200 or up.seen[-1]["path"] != "/v1/messages/count_tokens":
@@ -256,17 +268,60 @@ def run(port, up):
         ("no model", ask(port, "POST", "/v1/messages", b'{"max_tokens": 1}', m), 403, "model"),
         ("a model in a list", ask(port, "POST", "/v1/messages", b'[{"model": "claude-haiku-5-5"}]', m), 403, "model"),
         ("a body not JSON", ask(port, "POST", "/v1/messages", b"model=claude-haiku-5-5", m), 400, "not-json"),
+        # One reading only: a key repeated at any depth, a constant JSON does not have, bytes that
+        # are not UTF-8, a byte-order mark. (Python keeps the last of two keys; another parser
+        # may keep the first.)
+        ("the model named twice", ask(port, "POST", "/v1/messages",
+                                      b'{"model": "claude-opus-5-5", "model": "claude-haiku-5-5", "max_tokens": 1}', m), 400, "not-json"),
+        ("a key named twice deeper", ask(port, "POST", "/v1/messages",
+                                         b'{"model": "claude-haiku-5-5", "max_tokens": 1, "messages": [{"role": "user", "role": "assistant", "content": "x"}]}', m), 400, "not-json"),
+        ("NaN", ask(port, "POST", "/v1/messages", b'{"model": "claude-haiku-5-5", "max_tokens": NaN}', m), 400, "not-json"),
+        ("bytes not UTF-8", ask(port, "POST", "/v1/messages", b'{"model": "claude-haiku-5-5", "x": "\xe9"}', m), 400, "not-json"),
+        ("a byte-order mark", ask(port, "POST", "/v1/messages", b"\xef\xbb\xbf" + messages(), m), 400, "not-json"),
         ("a chunked body", ask(port, "POST", "", raw=b"POST /v1/messages HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
                                                        b"5\r\nhello\r\n0\r\n\r\n"), 411, "no-length"),
+        # Both framings: the length alone would be read; the chunked encoding refuses it.
+        ("a chunked body with a length", ask(port, "POST", "", raw=b"POST /v1/messages HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n"
+                                                                   b"Content-Length: %d\r\n\r\n%s" % (len(messages()), messages())), 411, "no-length"),
+        ("TRACE", ask(port, "TRACE", "/v1/messages", None, m), 403, "method"),
+        ("PROPFIND", ask(port, "PROPFIND", "/v1/messages", None, m), 403, "method"),
+        ("a request line that is not one", ask(port, "", "", raw=b"NOT A REQUEST LINE AT ALL\r\n\r\n"), 400, "bad-request"),
     ]
     for what, (status, _, body), want, reason in refusals:
         if status != want:
             fail("%s: %d, %d expected" % (what, status, want))
-        if status == 403 and ("Refused by the accept broker: " + reason).encode() not in body:
+        if ("Refused by the accept broker: " + reason).encode() not in body:
             fail("%s: not the broker's own refusal: %r" % (what, body))
     if len(up.seen) != before:
         fail("a refused request reached the upstream")
-    ok("refused, none reaching the upstream: other paths, methods and queries, another or no model, a body not JSON, no length")
+    ok("refused, none reaching the upstream: other paths, methods and queries, another or no model, a body not strict JSON, no length or both framings, no request line")
+
+    # The bound before a body is read: MAX_CONNECTIONS at once, the next refused; a connection
+    # that sends nothing more is closed after TIMEOUT.
+    idle = []
+    for _ in range(8):
+        idle.append(socket.create_connection(("127.0.0.1", port), timeout=10))
+    time.sleep(0.3)
+    status, _, body = ask(port, "POST", "/v1/messages", messages(), {"content-type": "application/json"})
+    if status != 503 or b"Refused by the accept broker: busy" not in body:
+        fail("past the connections' bound: %d %r" % (status, body))
+    for c in idle:
+        c.close()
+    slow = socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT + 5)
+    slow.sendall(b"POST /v1/messages HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")
+    started = time.time()
+    try:
+        rest = slow.recv(65536)
+    except OSError:
+        rest = b""
+    took = time.time() - started
+    slow.close()
+    if b"200" in rest or took > TIMEOUT + 3:
+        fail("a connection that stopped sending was not ended after its timeout: %.1f s, %r" % (took, rest))
+    time.sleep(0.5)
+    if len(up.seen) != before:
+        fail("a refused request reached the upstream")
+    ok("bounded before a body is read: 8 connections, the next refused busy; a stalled one ended after its timeout")
 
     for i in range(LIMIT - 2):
         status, _, _ = ask(port, "POST", "/v1/messages", messages(), {"content-type": "application/json"})

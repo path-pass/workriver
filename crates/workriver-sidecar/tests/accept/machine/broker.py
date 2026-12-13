@@ -44,8 +44,16 @@ DROPPED = {
     "host", "content-length", "connection", "keep-alive", "proxy-connection", "transfer-encoding",
     "te", "trailer", "upgrade", "expect",
 }
-# Of the upstream's answer, what describes that connection.
-HOP = {"connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade"}
+# Of the upstream's answer, only what Claude Code needs comes back: the body's framing and type
+# (content-type, content-length, content-encoding), the request's id its error lines name
+# (request-id), and what the SDK's retry reads (retry-after, retry-after-ms, x-should-retry).
+# Nothing else, so nothing of the account (the organization's id) reaches the rig's user.
+ANSWER = {"content-type", "content-length", "content-encoding", "request-id", "retry-after", "retry-after-ms",
+          "x-should-retry"}
+# Before a request is whole: at most this many connections at once (the next is refused), and a
+# connection that sends nothing for this many seconds is ended.
+MAX_CONNECTIONS = 8
+TIMEOUT = 60
 
 
 def log(*parts):
@@ -59,6 +67,7 @@ class Broker:
         self.context = context
         self.count = 0
         self.lock = threading.Lock()
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 
     def take(self):
         """One more forwarded request, or None past the run's count."""
@@ -69,19 +78,76 @@ class Broker:
             return self.count
 
 
+def strict_json(body):
+    """The body's one reading, or ValueError: UTF-8 (no byte-order mark), no constant JSON does not
+    have (NaN, Infinity), and no key repeated in any object at any depth (Python keeps the last of
+    two, another parser may keep the first). What passes is read the same by any parser, so the
+    bytes checked are forwarded as they are, not a serialization of them: Claude Code's request
+    reaches Anthropic unchanged."""
+
+    def pairs(items):
+        if len({k for k, _ in items}) != len(items):
+            raise ValueError("a key repeated")
+        return dict(items)
+
+    def constant(_):
+        raise ValueError("not a JSON constant")
+
+    return json.loads(body.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+
+
+def refusal(reason):
+    """The broker's own answer to a request it refuses."""
+    return json.dumps({"type": "error", "error": {
+        "type": "permission_error", "message": "Refused by the accept broker: " + reason}}).encode()
+
+
 def handler(broker):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "accept-broker"
         sys_version = ""
+        timeout = TIMEOUT
+
+        def handle(self):
+            # The connections' bound, before anything is read.
+            if not broker.slots.acquire(blocking=False):
+                body = refusal("busy")
+                try:
+                    self.wfile.write(b"HTTP/1.1 503 Busy\r\ncontent-type: application/json\r\ncontent-length: %d\r\n"
+                                     b"connection: close\r\n\r\n%s" % (len(body), body))
+                except OSError:
+                    pass
+                log("refused", "busy")
+                return
+            try:
+                super().handle()
+            finally:
+                broker.slots.release()
+
+        def log_error(self, fmt, *_):
+            # The standard library's own errors: a connection that stopped sending, or one this
+            # handler cannot read. Its words and arguments are never logged.
+            log("refused", "timeout" if fmt.startswith("Request timed out") else "bad-request")
+
+        def send_error(self, code, message=None, explain=None):
+            # A request line or headers the standard library refused: the broker's own answer,
+            # framed as HTTP/1.1 whatever the request said it was.
+            self.request_version = self.protocol_version
+            self.refuse("bad-request", code if 400 <= code < 600 else 400)
+
+        def __getattr__(self, name):
+            # Every method but POST (the standard library looks for do_<METHOD>).
+            if name.startswith("do_"):
+                return self.refuse_other
+            raise AttributeError(name)
 
         def log_message(self, *_):
             # The request line is never logged: reason codes and counts only.
             pass
 
         def refuse(self, reason, status=403):
-            body = json.dumps({"type": "error", "error": {
-                "type": "permission_error", "message": "Refused by the accept broker: " + reason}}).encode()
+            body = refusal(reason)
             self.close_connection = True
             try:
                 self.send_response(status)
@@ -110,8 +176,8 @@ def handler(broker):
             if len(body) != size:
                 return self.refuse("short-body", 400)
             try:
-                asked = json.loads(body)
-            except ValueError:
+                asked = strict_json(body)
+            except (ValueError, RecursionError):
                 return self.refuse("not-json", 400)
             if not isinstance(asked, dict) or asked.get("model") != MODEL:
                 return self.refuse("model")
@@ -142,7 +208,7 @@ def handler(broker):
                 length = None
                 for k, v in r.getheaders():
                     lk = k.lower()
-                    if lk in HOP:
+                    if lk not in ANSWER:
                         continue
                     if lk == "content-length":
                         length = v
@@ -175,8 +241,6 @@ def handler(broker):
         def refuse_other(self):
             self.refuse("method")
 
-        do_GET = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = refuse_other
-
     return Handler
 
 
@@ -190,8 +254,6 @@ def read_key():
 
 
 def serve(port, limit, context):
-    if os.geteuid() == 0:
-        sys.exit("broker: runs as its own user, never as root")
     key = read_key()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler(Broker(key, limit, context)))
     server.daemon_threads = True

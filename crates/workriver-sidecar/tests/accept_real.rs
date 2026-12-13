@@ -19,9 +19,9 @@
 //! - `ACCEPT_CASES`: case ids, comma-separated, in the order to run (default: the harness's
 //!   first batch, `accept/cases.rs`).
 //! - live: `ACCEPT_MODEL`; Codex: `ACCEPT_CODEX_CONFIG`, the `config.toml` to run with (it must
-//!   turn the question feature on); Claude: `ANTHROPIC_BASE_URL`, the key broker on loopback
-//!   (`http://127.0.0.1:PORT`: accept-ec2.md 2.2), and `ANTHROPIC_API_KEY`, the placeholder the
-//!   broker replaces; the key itself never reaches the rig.
+//!   turn the question feature on); Claude: `ANTHROPIC_BASE_URL` (run.sh gives the key broker on
+//!   loopback: accept-ec2.md 2.2) and `ANTHROPIC_API_KEY` (its placeholder; the key itself never
+//!   reaches the rig).
 //!   Proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), `AWS_REGION` and
 //!   `AWS_BEARER_TOKEN_BEDROCK` are passed to the daemon when set; nothing else of the runner's
 //!   environment is. `ACCEPT_PATH` (optional) goes before the daemon's plain `PATH`.
@@ -233,13 +233,6 @@ fn main() {
             Harness::Claude => {
                 if std::env::var("ANTHROPIC_API_KEY").is_err() {
                     broken("ANTHROPIC_API_KEY (the broker's placeholder) is not set");
-                }
-                // Live Claude reaches the model through the key broker on loopback alone, never
-                // straight (accept-ec2.md 2.2).
-                let base = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
-                let port = base.strip_prefix("http://127.0.0.1:").and_then(|p| p.parse::<u16>().ok());
-                if port.is_none() {
-                    broken(format!("ANTHROPIC_BASE_URL {base:?}: a live Claude run goes through the key broker, http://127.0.0.1:PORT"));
                 }
             }
         }

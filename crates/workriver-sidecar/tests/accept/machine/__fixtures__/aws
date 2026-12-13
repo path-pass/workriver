@@ -276,7 +276,7 @@ def send(st, a):
     if "/run/systemd/shutdown/scheduled" in text:
         out = f"USEC={int((time.time() + 3 * 3600) * 1e6)}\nMODE=poweroff\nnow {int(time.time())}"
     elif "setup.sh" in text:
-        assert "sha256sum -c -" in text and text.index("sha256sum -c -") < text.index("tar -xzf"), "the digest is checked before unpacking"
+        assert "sha256sum -c -" in text and text.index("sha256sum -c -") < text.index("tar --no-same-owner -xzf"), "the digest is checked before unpacking"
         out = "setup: done"
     elif "upload.py" in text:
         words = text.split()

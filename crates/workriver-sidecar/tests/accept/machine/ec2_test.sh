@@ -63,7 +63,10 @@ ok "create: everything recorded, the client token, the policy (the run's model a
 
 refused "may not run" "$W" run paid-1
 refused "may not run" "$W" run dry-codex
-ec2 "$W" run setup >/dev/null
+out=$(ec2 "$W" run setup)
+grep -q "setup: done; next: .* run dry-codex$" <<<"$out" || fail "codex's setup does not name dry-codex next: $out"
+# Root unpacks the bundle (built on another machine, its files that machine's users') as root's.
+grep -q 'tar --no-same-owner -xzf /root/accept-bundle-arm64.tar.gz' "$t/log" || fail "the bundle is unpacked with its archive's owners"
 ec2 "$W" run dry-codex >/dev/null
 ec2 "$W" run dry-claude >/dev/null
 out=$(ec2 "$W" run paid-1)
@@ -225,7 +228,8 @@ refused "no step" "$W" run dry-codex
   || fail "claude's status does not list its own steps alone: $(ec2 "$W" status)"
 refused "no step" "$W" run paid-4
 refused "may not run" "$W" run paid-1
-ec2 "$W" run setup >/dev/null
+out=$(ec2 "$W" run setup)
+grep -q "setup: done; next: .* run dry-claude$" <<<"$out" || fail "claude's setup does not name dry-claude next: $out"
 refused "may not run" "$W" run paid-1
 ec2 "$W" run dry-claude >/dev/null
 out=$(ec2 "$W" run paid-1)

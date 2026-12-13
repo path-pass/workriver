@@ -126,23 +126,46 @@ alone), and the proxy does not open `api.anthropic.com`.
   The broker reads it, closes the descriptor, and holds the key in its memory alone, as a user
   of its own (`wrbroker`, made by `setup.sh`): another user's process cannot read it
   (`/proc/<pid>/environ` and `mem` are the owner's; `run.sh` checks both as `wrrig`). The broker
-  runs for that step alone and is ended with it.
+  runs for that step alone and is ended with it. **What bounds the rest is the key itself** (4.1:
+  a key made for the run alone, in a workspace of its own with a low spend limit, revoked after
+  `destroy`): every way to it that this design does not close ends in root on the machine, and
+  root reads the secret through the role at any time of the machine's 180 minutes. Those are: a
+  local root escalation from the tool commands (setup lifts Ubuntu's restriction of unprivileged
+  user namespaces for Codex's sandbox, and the system bus's and snapd's Unix sockets are not
+  behind the packet rule); the packages setup installs as root (two npm packages' install
+  scripts, unpinned pip packages, the boto3 root later reads the key with); and the Linux paths
+  of the secret's read, the broker's start and its checks, first run at `paid-1`, with the key
+  (the container's proof refuses a live run). The money too: the count bounds requests, not what
+  one costs (a request may ask any `max_tokens`, beta feature or server tool the key allows).
 - **What it forwards.** Claude Code is pointed at it on loopback
   (`ANTHROPIC_BASE_URL=http://127.0.0.1:8898`; `setup.sh`'s rule lets `wrrig` reach that port)
-  with a placeholder key (`ANTHROPIC_API_KEY`; the rig refuses a live Claude run whose base URL
-  is not `http://127.0.0.1:PORT`). It accepts `POST /v1/messages` and
+  with a placeholder key (`ANTHROPIC_API_KEY`). It accepts `POST /v1/messages` and
   `POST /v1/messages/count_tokens` alone, with no query or `beta=true` (the SDK's beta client
-  adds it), a body with a length (no chunked body), at most 32 MiB, of JSON whose `model` is
-  `claude-haiku-5-5`: **the model is fixed in the broker** (a request naming another model, or
-  none, is refused: tool commands reach the port, so this is a trust boundary, not a setting). It
+  adds it), a body with a length and no chunked encoding (both together are refused too), at
+  most 32 MiB, of JSON whose `model` is `claude-haiku-5-5`: **the model is fixed in the broker**
+  (a request naming another model, or none, is refused: tool commands reach the port, so this is
+  a trust boundary, not a setting). The body must have one reading: UTF-8 with no byte-order
+  mark, no `NaN` or `Infinity`, and no key repeated in any object at any depth (refused
+  `not-json`). Python keeps the last of two `model` keys and another parser may keep the first,
+  so a body naming the run's model last and another first would pass a laxer check and spend on
+  the other. A body with one reading is read alike by any parser, so the broker forwards the
+  bytes it checked as they are rather than a serialization of what it read: what was checked is
+  what goes, and Claude Code's request reaches Anthropic unchanged. It
   drops every authorization header it is sent (`authorization`, `proxy-authorization`,
   `x-api-key`, `cookie`) and those of the connection, adds `x-api-key` with the key, and
   forwards over https (the system's CAs, the host's name checked) to `api.anthropic.com`, which
   only `wrbroker` reaches (the rule: loopback, DNS and port 443 for that user alone). The answer
-  is streamed back as it comes. Anything else is refused with the broker's own answer, 403
-  `Refused by the accept broker: <reason>` (411, 413 or 400 for a body it cannot read): a 403 is
-  one of the rig's money words, so a refusal Claude Code shows ends the step `STOPPED`, with
-  the reason.
+  is streamed back as it comes, with only the headers Claude Code needs: `content-type`,
+  `content-length` and `content-encoding` (the body's type and framing), `request-id` (its
+  error lines name it), and `retry-after`, `retry-after-ms` and `x-should-retry` (what the SDK's
+  retry reads). Nothing else, so nothing of the account (`anthropic-organization-id`) reaches
+  the rig's user. Anything else is refused with the broker's own answer, 403 `Refused by the
+  accept broker: <reason>` (411, 413 or 400 for a body it cannot read, 400 `bad-request` for a
+  request line or headers the standard library refuses): any method but POST is refused
+  `method`. A 403 is one of the rig's money words, so a refusal Claude Code shows ends the step
+  `STOPPED`, with the reason. Before a request is whole, at most 8 connections at once (the next
+  is refused 503 `busy`) and a connection that sends nothing for 60 s is ended (`timeout`): a
+  tool command cannot hold the broker's memory with many slow or large bodies.
 - **The count.** The broker forwards at most a count of requests for its step, refusing past
   it (`count`): 20 for each prompt of the step's cases (two prompts for `queue` and `restart`)
   and 11 more, Claude Code's ten retries of one rate-limited prompt (accept.md, case
@@ -161,13 +184,21 @@ alone), and the proxy does not open `api.anthropic.com`.
 - **Checked before the rig runs** (`run.sh`, beside the rule's checks of section 2.4): the broker
   answers `wrrig` with its own refusal (`GET /v1/models`: nothing forwarded or counted);
   `wrbroker` reaches `api.anthropic.com` (a TLS answer, no key sent); the proxy refuses that host
-  to `wrrig`; `wrrig` cannot read the broker's `/proc/<pid>/environ` or `mem`. Any other result:
-  exit 5.
+  to `wrrig`; `wrrig`'s open of the broker's `/proc/<pid>/environ` and `mem` is refused for
+  permission (opened only, never read: a read of `mem` at an unmapped address fails even when the
+  open was allowed), beside the control, `wrrig` opening its own. Any other result: exit 5.
+- **Nothing left from the step before** (`run.sh`, every step, before anything runs): no process
+  of `wrrig` (ended until none is left, not one pass of `pkill`, at every step's end too), and
+  nothing it scheduled: `setup.sh` denies it cron and at (`/etc/cron.deny`, `/etc/at.deny`), and
+  `run.sh` refuses to start (exit 2) while `wrrig` has a crontab, an at job or a lingering user
+  manager. So a tool command of `paid-1` cannot act during `paid-2`. Root unpacks both archives
+  (the bundle, Node's) as root's own files (`tar --no-same-owner`), and `setup.sh` checks that
+  nothing under `/opt/accept`, which root and the broker run, is `wrrig`'s or writable by it.
 - **The role** for the Claude half (`ec2.sh`, `create claude`): `TheKey`
   (`secretsmanager:GetSecretValue` on the one secret's ARN, no wildcard), `TheBundle` and
   `TheEvidence` as in 2.1; nothing of Bedrock Mantle. `destroy` removes it first, as for the
-  Codex half: the machine can then read the key no more. The key itself is long-lived and
-  stays valid: it is the user's to rotate if a run is thought to have leaked it.
+  Codex half: the machine can then read the key no more. The key itself stays valid until the
+  user revokes it, which 4.1 asks after every run.
 - **Not known before the first paid step.** Whether Claude Code 2.1.340, its base URL on
   loopback, calls only these two paths (with the stand-in, the rig's switches keep it from
   `/api/hello`: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`), and whether every model call it
@@ -182,9 +213,10 @@ alone), and the proxy does not open `api.anthropic.com`.
   the memory of a process of the same user.
 - `broker_test.py` runs the broker against a stand-in upstream on 127.0.0.1 (https, a CA made
   for the test), from the test `accept_machine`, with no real key: the headers dropped and the
-  key's added, the refusals (path, method, query, model, body, count) reaching nothing, the
-  answer streamed, the log's content, and `scan.py` over the log (a planted key or key shape
-  refused).
+  key's added, the refusals (path, method, query, model, a body without one reading, the
+  framings, a bad request line, count) reaching nothing, the connections' bound and the timeout,
+  the answer streamed with its allowed headers alone, the log's content, and `scan.py` over the
+  log (a planted key or key shape refused).
 
 ### 2.3 Price, for one Codex run
 
@@ -325,10 +357,19 @@ What each part does, and refuses:
 
 ### 4.1 The run, for the Claude half
 
-Before it, made by the user, not by the run: the secret `workriver/accept/anthropic-key` in
-us-east-1, its value the bare key, under AWS's own key (section 2.2); and a bundle built and
-proved from this checkout (its proof runs dry Claude too). A machine serves one mode: the Claude
-half is a run of its own, with its own `W`.
+Before it, made by the user, not by the run (no step here makes, changes or revokes a key):
+
+- **A key made for this run alone**, in an Anthropic workspace of its own with a low spend limit,
+  and **revoked in Anthropic's console after `destroy`**, whatever the run showed. This is what
+  bounds everything section 2.2 does not close: each such way to the key ends in root on the
+  machine (a local escalation, a package installed at setup, the Linux paths first run at
+  `paid-1`), and the count bounds requests, not money. With such a key, the worst is the
+  workspace's limit, until the revocation.
+- The secret `workriver/accept/anthropic-key` in us-east-1 holding that key, its value the bare
+  key, under AWS's own key (section 2.2).
+- A bundle built and proved from this checkout (its proof runs dry Claude too).
+
+A machine serves one mode: the Claude half is a run of its own, with its own `W`.
 
 ```bash
 E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
@@ -346,6 +387,7 @@ bash $E $W run paid-3        # PAID, six prompts (approve, question, stop, decli
                              # at most 131 requests
 bash $E $W destroy           # first the role's policy: the machine can read the key no more
 bash $E $W verify
+# then the user revokes the run's key in Anthropic's console
 ```
 
 The order: `paid-1` needs `dry-claude` passed; `paid-2` needs `paid-1` passed; `paid-3` needs

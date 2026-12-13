@@ -441,11 +441,12 @@ do_run() {
       "python3 -I -c 'import boto3,sys; boto3.client(\"s3\", region_name=\"us-east-1\").download_file(sys.argv[1], \"bundle/$BUNDLE\", \"/root/$BUNDLE\")' $BUCKET" \
       "echo '$(m bundle_sha)  /root/$BUNDLE' | sha256sum -c -" \
       'test ! -e /opt/accept' \
-      "tar -xzf /root/$BUNDLE -C /opt" \
+      "tar --no-same-owner -xzf /root/$BUNDLE -C /opt" \
       'bash /opt/accept/machine/setup.sh'
     srec setup status "$STATUS"; srec setup code "${CODE:-none}"
     tail -n 5 "$WORK/steps/setup.out"
-    judge setup pass >/dev/null && say "setup: done; next: $0 $WORK run dry-codex" || die "setup did not pass: read $WORK/steps/setup.out"
+    # The mode's own dry step comes next.
+    judge setup pass >/dev/null && say "setup: done; next: $0 $WORK run dry-$(m mode)" || die "setup did not pass: read $WORK/steps/setup.out"
     return 0
   fi
   local rid="$RUN-$step" log="/var/lib/accept/$RUN-$step.log"
