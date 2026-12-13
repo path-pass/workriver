@@ -151,12 +151,13 @@ pub fn patch_ids(at: &Runner, repo: &Path, hashes: &[String]) -> Result<HashMap<
 
 /// What `git patch-id --stable` makes of the patches `shows` (a git command's fixed words)
 /// gives for `hashes`: two gits and a pipe, through a shell, here as over ssh, both bound to
-/// the place ([`BOUND`]); the place and the hashes are the shell's arguments, never its text.
+/// the place ([`bound_git`]); the place and the hashes are the shell's arguments, never its text.
 /// **A failed read is never an answer**: the pipe ends well only when both gits did (the
 /// first one's status is carried out of the pipe by hand, as POSIX sh has no `pipefail`), so a
 /// refused place or a commit that cannot be read fails, never an empty id.
 fn patched(at: &Runner, repo: &Path, shows: &str, hashes: &[&str]) -> Result<Vec<u8>> {
-    let script = format!("{BOUND}; exec 3>&1; s=$( {{ {{ $G {shows} --end-of-options \"$@\" --; echo $? >&4; }} | $G patch-id --stable >&3; }} 4>&1 ) || exit; [ \"$s\" = 0 ]");
+    let bound = bound_git();
+    let script = format!("{bound}; exec 3>&1; s=$( {{ {{ $G {shows} --no-ext-diff --no-textconv --end-of-options \"$@\" --; echo $? >&4; }} | $G patch-id --stable >&3; }} 4>&1 ) || exit; [ \"$s\" = 0 ]");
     let repo_s = repo.to_string_lossy();
     let words: Vec<&str> = ["sh", "-c", &script, "sh", &repo_s].into_iter().chain(hashes.iter().copied()).collect();
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

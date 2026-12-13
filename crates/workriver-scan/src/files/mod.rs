@@ -177,7 +177,7 @@ struct Stamp {
 pub enum Want {
     /// Their texts and line counts.
     Texts,
-    /// Their names and git entries only; for these paths also the id `git add` would give the
+    /// Their names and git entries only; for these paths also the raw blob id of the
     /// file (`git hash-object`, its text not read here; a symlink's from where it points, as
     /// git stores one): what tells whether it is back as it was.
     Names(std::collections::HashSet<String>),
@@ -385,7 +385,7 @@ pub fn ignored(at: &Runner, dir: &Path, paths: &[PathBuf]) -> Result<std::collec
     Ok(names.into_iter().filter(|(_, n)| hit.contains(n)).map(|(p, _)| p.clone()).collect())
 }
 
-/// The ids `git add` would give the files at `paths`, all in one call; None for one git
+/// The raw blob ids of the files at `paths`, all in one call; None for one git
 /// cannot read (not allowed, gone since), which fails the whole call: then each alone, so the
 /// others keep theirs and that one stays unhashed (git lists it as changed all the same).
 fn hashes(at: &Runner, dir: &Path, paths: &[String]) -> Result<Vec<Option<String>>> {
@@ -393,7 +393,7 @@ fn hashes(at: &Runner, dir: &Path, paths: &[String]) -> Result<Vec<Option<String
         return Ok(vec![]);
     }
     let one = |paths: &[String]| -> Result<String> {
-        let args: Vec<&str> = ["hash-object", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
+        let args: Vec<&str> = ["hash-object", "--no-filters", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
         git(at, dir, &args)
     };
     match one(paths) {

@@ -143,20 +143,30 @@ pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input
 /// repository. It leaves git with its options in `$G`, for a script that goes on with the
 /// place as `$1` (shifted away) and its own words after. **Objects are read as they are**
 /// (`--no-replace-objects`): a replacement ref changes nothing of what two ids give.
-pub(crate) const BOUND: &str = r#"cd -- "$1" || exit 128; shift; if [ -e .git ]; then G="git --no-optional-locks --no-replace-objects --git-dir=.git --work-tree=."; else G="git --no-optional-locks --no-replace-objects --git-dir=."; fi"#;
+pub(crate) fn bound_git() -> String {
+    format!(r#"export GIT_TERMINAL_PROMPT=0; cd -- "$1" || exit 128; shift; G="{GIT} --git-dir=."; if [ -e .git ]; then G="{GIT} --git-dir=.git --work-tree=."; fi"#)
+}
 
-/// The words that run git with `args` in `dir`: bound to the place ([`BOUND`]), or, for
-/// `toplevel` alone, which finds the place a path is in, from there.
+// Fixed words shared by discovery, bound reads and both sides of the patch-id pipe.
+const GIT: &str = "git --no-optional-locks --no-replace-objects --no-lazy-fetch -c core.fsmonitor=false -c log.showSignature=false";
+
 fn words<'a>(dir: &'a str, args: &[&'a str], bound: &'a str) -> Vec<&'a str> {
-    let mut words = if bound.is_empty() { vec!["git", "--no-optional-locks", "--no-replace-objects", "-C", dir] } else { vec!["sh", "-c", bound, "sh", dir] };
+    let mut words = if bound.is_empty() {
+        let mut words = vec!["env", "GIT_TERMINAL_PROMPT=0"];
+        words.extend(GIT.split_ascii_whitespace());
+        words.extend(["-C", dir]);
+        words
+    } else {
+        vec!["sh", "-c", bound, "sh", dir]
+    };
     words.extend_from_slice(args);
     words
 }
 
-/// Runs git in `dir`, bound to it as a place ([`BOUND`]) or not.
+/// Runs git in `dir`, bound to it as a place ([`bound_git`]) or not.
 pub(crate) fn exec(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>, bound: bool) -> Result<Vec<u8>> {
     let dir_s = dir.to_string_lossy();
-    let script = format!("{BOUND}; exec $G \"$@\"");
+    let script = format!("{}; exec $G \"$@\"", bound_git());
     let words = words(&dir_s, args, if bound { &script } else { "" });
     let started = std::time::Instant::now();
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -187,13 +197,13 @@ pub(crate) fn git(at: &Runner, dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&run(at, dir, args, &[])?).into_owned())
 }
 
-/// Runs git in its place ([`BOUND`]) and reads its output line by line until `hit` says one
+/// Runs git in its place ([`bound_git`]) and reads its output line by line until `hit` says one
 /// is what was looked for: then git is ended and the answer is yes. Nothing is held but the
 /// line read. To the end without a hit, git's own end decides: no, or its failure.
 pub(crate) fn run_until(at: &Runner, dir: &Path, args: &[&str], mut hit: impl FnMut(&str) -> bool) -> Result<bool> {
     use std::io::BufRead;
     let dir_s = dir.to_string_lossy();
-    let script = format!("{BOUND}; exec $G \"$@\"");
+    let script = format!("{}; exec $G \"$@\"", bound_git());
     CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut child = at.command(&words(&dir_s, args, &script)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
     let stderr = child.stderr.take().expect("piped");

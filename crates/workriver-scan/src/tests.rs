@@ -89,6 +89,58 @@ fn ssh_command_is_quoted_and_never_asks() {
     assert_eq!(&args[n - 3..], ["--", "me@box", r#"'git' '-C' '/srv/it'\''s here' 'log' '--format=%h%x00%s'"#]);
 }
 
+/// Capture the arguments received by each git process, including both ends of a pipeline.
+#[test]
+fn git_reads_disable_repository_programs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    write(dir, "bin/git", "#!/bin/sh\nprintf '%s %s\\n' \"prompt=$GIT_TERMINAL_PROMPT\" \"$*\" >> \"$GIT_CALLS\"\n");
+    std::fs::set_permissions(dir.join("bin/git"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let fake = fake_ssh(dir, r#"export PATH="$1/bin:$PATH" GIT_CALLS="$1/calls"
+exec sh -c "$4"
+"#);
+    let at = Runner::Ssh { program: "/bin/sh".into(), options: vec![fake, dir.to_string_lossy().into_owned()], target: "box".into() };
+    toplevel(&at, dir).unwrap();
+    head(&at, dir).unwrap(); // Bare repository path.
+    std::fs::create_dir(dir.join(".git")).unwrap();
+    head(&at, dir).unwrap(); // Work-tree path.
+    patch_id(&at, dir, "HEAD").unwrap();
+    patch_ids(&at, dir, &["HEAD".into()]).unwrap();
+
+    let calls = lines(&dir.join("calls"));
+    assert_eq!(calls.len(), 7, "{calls:?}");
+    for call in calls {
+        let words: Vec<_> = call.split_whitespace().collect();
+        assert!(words.contains(&"prompt=0"), "{call}");
+        assert!(words.contains(&"--no-lazy-fetch"), "{call}");
+        for setting in ["core.fsmonitor=false", "log.showsignature=false"] {
+            assert!(words.windows(2).any(|w| w[0] == "-c" && w[1].eq_ignore_ascii_case(setting)), "{call}");
+        }
+        if words.contains(&"log") || words.contains(&"show") {
+            assert!(words.contains(&"--no-ext-diff") && words.contains(&"--no-textconv"), "{call}");
+        }
+    }
+}
+
+#[test]
+fn named_file_ids_hash_the_bytes_workriver_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, ".gitattributes", "*.txt text eol=lf\n");
+    sh(repo, &["add", ".gitattributes"]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    write(repo, "new.txt", "a\r\nb\r\n");
+
+    let at = Runner::Local;
+    let files = live_with(&at, repo, &mut Known::default(), &Want::Names(["new.txt".into()].into())).unwrap();
+    let expected = git(&at, repo, &["hash-object", "--no-filters", "--", "new.txt"]).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].after_id, expected.trim());
+}
+
 /// The same reading through an ssh stand-in that runs the command line in a local shell:
 /// a repository in a folder with a space and a quote, a file with a space.
 #[test]
