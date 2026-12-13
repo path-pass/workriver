@@ -6,7 +6,6 @@
 use workriver_sidecar::protocol::{self as p, ToDaemon};
 
 use super::runtime::{CloseOutcome, Process};
-use workriver_unit::{Fault, FaultKind};
 
 use crate::delivery::{Answer, Given, State, Statement, What};
 use crate::inputs;
@@ -60,16 +59,13 @@ pub fn give(deliveries: &[Given]) -> p::FromDaemon {
 }
 
 
-/// A request as a frame states it (S3), in `inputs`' terms: it
-/// offers options or a form, exactly one. A frame of our own sidecar that offers both or
-/// neither is a fault of the build.
-pub fn request(p: &p::Pending) -> Result<inputs::Request, Fault> {
-    let offer = match (&p.options, &p.form) {
-        (Some(options), None) => inputs::Offer::Options(options.iter().map(|c| inputs::Choice { id: c.id.clone(), label: c.label.clone() }).collect()),
-        (None, Some(form)) => inputs::Offer::Form(form.clone()),
-        _ => return Err(Fault::new(FaultKind::Broken, format!("request {} offers options and a form, or neither", p.request))),
+/// A request as a frame states it (S3), in `inputs`' terms: it offers options or a form.
+pub fn request(p: &p::Pending) -> inputs::Request {
+    let offer = match &p.offer {
+        p::Offer::Options(options) => inputs::Offer::Options(options.iter().map(|c| inputs::Choice { id: c.id.clone(), label: c.label.clone() }).collect()),
+        p::Offer::Form(form) => inputs::Offer::Form(form.clone()),
     };
-    Ok(inputs::Request {
+    inputs::Request {
         request: p.request,
         turn: p.turn,
         source: p.source.clone(),
@@ -79,7 +75,7 @@ pub fn request(p: &p::Pending) -> Result<inputs::Request, Fault> {
         why: p.why.clone(),
         why_kind: p.why_kind.clone(),
         offer,
-    })
+    }
 }
 
 /// How a request ended, as a frame says it (S4), in `inputs`' terms.

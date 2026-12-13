@@ -951,8 +951,7 @@ fn a_kind_the_core_does_not_know_and_a_form_pass_through_whole() {
     r.harness(json!({"t": "request", "req": 4, "turn": "h1", "kind": "question", "form": form}));
     let added = r.sent.iter().find_map(|f| match f { ToDaemon::PendingAdded(a) => Some(a.clone()), _ => None }).unwrap();
     assert_eq!(added.pending.kind, "question");
-    assert_eq!(added.pending.form.as_ref(), Some(&form));
-    assert!(added.pending.options.is_none());
+    assert_eq!(added.pending.offer, workriver_sidecar::protocol::Offer::Form(form.clone()));
     // The answer is handed to the adapter whole, unparsed.
     let answer = json!({"form": {"branch": "main", "x-later": [true]}, "extra": 1});
     r.give(vec![given("order:f1", "answer", json!({"answer": {"generation": 1, "request": added.seq, "answer": answer}}), 300, 0)]);

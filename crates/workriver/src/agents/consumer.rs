@@ -1084,7 +1084,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             // on after its team ended is a request too (inputs.md 2.3).
             ToDaemon::PendingAdded(x) => {
                 let Some((a, _)) = self.live(unit, agent, generation)? else { return Ok(()) };
-                inputs::raise(self.b, unit, &a.id, a.generation, seam::request(&x.pending)?, |unit, id, text| card(self.b, self.chat, unit, &a.id, id, text))?;
+                inputs::raise(self.b, unit, &a.id, a.generation, seam::request(&x.pending), |unit, id, text| card(self.b, self.chat, unit, &a.id, id, text))?;
             }
             // S4: X19 settles it.
             ToDaemon::PendingSettled { request, how, .. } => {

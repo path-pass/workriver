@@ -137,10 +137,18 @@ pub struct Pending {
     pub why_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub options: Option<Vec<Choice>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub form: Option<Value>,
+    /// Spelled as its own key beside the others: `options` or `form`.
+    #[serde(flatten)]
+    pub offer: Offer,
+}
+
+/// What a request offers (3.3): options to choose from, or a form to fill, never both. A
+/// frame that names neither does not decode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Offer {
+    Options(Vec<Choice>),
+    Form(Value),
 }
 
 /// The first frame of every connection (3.3). `agent` and `generation` decide nothing: the
