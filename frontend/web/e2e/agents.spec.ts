@@ -13,6 +13,7 @@ interface Agent {
   state: string
   turn: number | null
   generation: number
+  start_error: string | null
   situation: { row: string }
   waits?: { held: { message: string } | null; waiting: number }
 }
@@ -433,16 +434,43 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
-test('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+// The list's completeness is machine-wide. Only this teamlead starts in this copy.
+const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
+  seeded: {
+    profile: 'small',
+    options: {
+      edit: `
+    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';
+    update agent set state='stopped', start_error='fixture' where role='teamlead' and state<>'closed'
+      and intent_id<>(select id from intent where no=14 and project_id=(select id from project where title='harbor'));`,
+    },
+  },
+  started: [
+    async ({ d }, use) => {
+      const i = await intentOf(d, 14)
+      // Generation one can already say idle in the seed, before the daemon recovers it.
+      await until(i, 'teamlead', a => {
+        if (a.start_error !== null) throw new Error(a.start_error)
+        return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
+      }, 0)
+      await use(i)
+    },
+    { timeout: 120_000 + 5_000 }, // The launch deadline plus time to see its result.
+  ],
+})
+
+processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: i }) => {
+  // The waiting row leaves as the seed's message is taken, moving the end button with it.
+  const lead = await until(i, 'teamlead', a => a.waits?.waiting === 0, 0)
   // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
   type Listed = { pid: number; start: number }
   const answer = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/agents/${lead.id}/processes`)
   const json = async (r: Promise<import('@playwright/test').Response>) => {
     const got = await r
     expect(got.status()).toBe(200)
-    return ((await got.json()) as { items: Listed[] }).items
+    const list = (await got.json()) as { items: Listed[]; complete: boolean; incomplete?: string[] }
+    expect(list.complete, list.incomplete?.join('\n')).toBe(true)
+    return list.items
   }
   const opened = answer()
   await openAgents(page, d, i, lead.id)
