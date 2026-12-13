@@ -71,8 +71,8 @@ export async function rewrite(r: Route, change: (body: any) => void) {
  * Watches for the list inside `scope` to have its first row. The virtual list (the output's)
  * measures it while still hidden: the library has then taken the row it puts itself at, scrolls
  * there a few frames later, and again while its rows change; it shows the list once there. The
- * conversation's list of real rows has put itself at its place by then (its rows come with their
- * real sizes, and its place is put in the same step they are drawn). `measured` resolves then. In
+ * conversation's list of real rows has its rows at their real sizes then, and its scroller puts
+ * itself at its place before they are painted. `measured` resolves then. In
  * the page in the same moment, so that no trip to the test comes between:
  * - `enter` presses Enter on that element (a synthetic key);
  * - `answer`: the page's first read whose address contains it is answered by the body the test
