@@ -101,21 +101,70 @@ describe('the outbox', () => {
   const item = (draft: string, make = async () => post(draft)) => ({ draft, message: row(draft), post: make })
   const settle = () => new Promise(r => setTimeout(r, 0))
 
-  it('draws each post at once and never waits for an earlier one', async () => {
+  it('draws each post at once and posts them in the order of Enter, each once the one before is answered', async () => {
     const answers: ((v: unknown) => void)[] = []
-    const send = vi.fn(() => new Promise(r => answers.push(r)))
+    const send = vi.fn((_: Post) => new Promise(r => answers.push(r)))
     const o = new Outbox(send)
+    const b = item('b')
+    const made = vi.spyOn(b, 'post')
     o.add(item('a'))
-    o.add(item('b'))
+    o.add(b)
     await settle()
-    expect(send).toHaveBeenCalledTimes(2)
+    // The second is drawn at once, and neither made nor posted while the first is unanswered.
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a'])
+    expect(made).not.toHaveBeenCalled()
     expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([
       ['a', 'sending'],
       ['b', 'sending'],
     ])
+    answers[0]!({})
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b'])
+    expect(o.snapshot().map(p => p.state)).toEqual(['sent', 'sending'])
     answers[1]!({})
     await settle()
-    expect(o.snapshot().map(p => p.state)).toEqual(['sending', 'sent'])
+    expect(o.snapshot().map(p => p.state)).toEqual(['sent', 'sent'])
+  })
+
+  it('a post held or refused keeps its state, and the ones after it are posted in order', async () => {
+    const send = vi.fn().mockRejectedValueOnce(new Unreachable()).mockRejectedValueOnce(new Error('refused')).mockResolvedValue({})
+    const o = new Outbox(send)
+    o.add(item('a'))
+    o.add(item('b'))
+    o.add(item('c'))
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b', 'c'])
+    expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([
+      ['a', 'held'],
+      ['b', 'refused'],
+      ['c', 'sent'],
+    ])
+  })
+
+  it('posts again in the order asked, after what is being posted; one removed before its turn is never posted', async () => {
+    const answers: { ok: (v: unknown) => void; no: (e: unknown) => void }[] = []
+    const send = vi.fn((_: Post) => new Promise((ok, no) => answers.push({ ok, no })))
+    const o = new Outbox(send)
+    o.add(item('a'))
+    o.add(item('b'))
+    o.add(item('c'))
+    await settle()
+    answers[0]!.no(new Unreachable())
+    await settle()
+    // b is being posted; a, held, is sent again after it, and c, removed, never.
+    o.release()
+    o.remove('c')
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b'])
+    answers[1]!.ok({})
+    await settle()
+    expect(send.mock.calls.map(c => (c[0] as Post).draft)).toEqual(['a', 'b', 'a'])
+    answers[2]!.ok({})
+    await settle()
+    expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([
+      ['a', 'sent'],
+      ['b', 'sent'],
+    ])
   })
 
   it('holds a post the service did not answer, and sends it again under the same draft id when the stream is back', async () => {
@@ -182,6 +231,61 @@ describe('the outbox', () => {
     expect(o.snapshot().map(p => p.draft)).toEqual(['b'])
   })
 
+  it('one queue for the page: a post in a thread of a channel, and one in another conversation to another recipient, wait until the post before is settled', async () => {
+    const answers: { ok: (v: unknown) => void; no: (e: unknown) => void }[] = []
+    const send = vi.fn((_: Post) => new Promise((ok, no) => answers.push({ ok, no })))
+    const all = new Outboxes(send)
+    const channel = all.of({ project: 'p', intent: 'i' })
+    const thread = all.of({ project: 'p', intent: 'i', root: 'r' })
+    const other = all.of({ project: 'p' })
+    // To the same recipient, in the channel and then in a thread of it.
+    channel.add(item('a'))
+    thread.add(item('c'))
+    // To another recipient, in another conversation.
+    other.add(item('b'))
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a'])
+    // Each drawn at once in its own conversation.
+    expect([channel, thread, other].map(o => o.snapshot().map(p => [p.draft, p.state]))).toEqual([[['a', 'sending']], [['c', 'sending']], [['b', 'sending']]])
+    answers[0]!.no(new Unreachable())
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c'])
+    answers[1]!.ok({})
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c', 'b'])
+    // Sent again through the same queue: after what is being posted.
+    all.release()
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c', 'b'])
+    answers[2]!.ok({})
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c', 'b', 'a'])
+    answers[3]!.ok({})
+    await settle()
+    expect([channel, thread, other].map(o => o.snapshot().map(p => p.state))).toEqual([['sent'], ['sent'], ['sent']])
+  })
+
+  it('a post is settled when the list shows it written, before its answer: the next goes, and the late answer changes nothing', async () => {
+    const answers: ((v: unknown) => void)[] = []
+    const send = vi.fn((_: Post) => new Promise(r => answers.push(r)))
+    const o = new Outbox(send)
+    o.add(item('a'))
+    o.add(item('b'))
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a'])
+    o.written([{ id: 'm9', draft: 'a' } as Message])
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'b'])
+    const shown = o.snapshot()
+    answers[0]!({})
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'b'])
+    expect(o.snapshot()).toBe(shown)
+    answers[1]!({})
+    await settle()
+    expect(o.snapshot().map(p => [p.draft, p.state])).toEqual([['b', 'sent']])
+  })
+
   it("asks for the browser's leave warning only while a post is held or sending; nothing is stored, nothing runs otherwise", async () => {
     const leaving = () => {
       const e = new Event('beforeunload', { cancelable: true })
@@ -201,6 +305,7 @@ describe('the outbox', () => {
     await settle()
     expect(leaving()).toBe(true)
     answers[0]!.no(new Unreachable())
+    await settle()
     answers[1]!.ok({})
     await settle()
     // One held, none sending: still asked.

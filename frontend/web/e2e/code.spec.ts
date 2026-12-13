@@ -102,6 +102,33 @@ test('a file alone: lines between hunks from one read, "show 20", the whole file
   await page.locator('[data-all-files]').click()
 })
 
+test('after a gap is shown, a far jump lands where it was put: the list keeps its whole height while its rows are exchanged', async ({ page, d }) => {
+  await openCode(page, d)
+  await page.locator('[data-file-row="src/long.ts"] button').first().click()
+  const alone = page.locator('[data-alone="src/long.ts"]')
+  const gap = alone.locator('[data-gap="1"]')
+  // The gap's row in the list: the first line it shows takes that row's place.
+  const index = await gap.evaluate(g => g.closest('[data-index]')!.getAttribute('data-index'))
+  await gap.locator('[data-show="all"]').click()
+  await expect(gap).toHaveCount(0)
+  // The first shown line has the focus, as the gap's button had.
+  await expect.poll(() => alone.locator('[data-diff-list]').evaluate(() => document.activeElement?.closest('[data-index]')?.getAttribute('data-index') ?? null)).toBe(index)
+  const scroller = alone.locator('[data-virtuoso-scroller]')
+  const rows = Number(await alone.locator('[data-diff-list]').getAttribute('data-rows'))
+  // One jump to the end, written once.
+  await scroller.evaluate(s => (s.scrollTop = s.scrollHeight - s.clientHeight))
+  // The list's last row is drawn, its bottom at the bottom of the list's view.
+  await expect
+    .poll(() =>
+      scroller.evaluate((s, last) => {
+        const row = s.querySelector(`[data-index="${last}"]`)
+        if (row === null) return null
+        return Math.round(row.getBoundingClientRect().bottom - (s.getBoundingClientRect().top + s.clientTop + s.clientHeight))
+      }, rows - 1),
+    )
+    .toBe(0)
+})
+
 test('picked lines go into the conversation’s box as text, by the pointer and by the keyboard', async ({ page, d, browserName }) => {
   await openCode(page, d)
   const box = page.locator('[data-box]')

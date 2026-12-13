@@ -79,13 +79,23 @@ const draw = (p: Place = place, read = true) =>
 const box = () => host.querySelector('[data-box]') as HTMLTextAreaElement
 const flush = () => act(async () => await new Promise(r => setTimeout(r, 300)))
 
+const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
 /** Types `value` into the box as the browser would: the value set, then an input event. */
 async function type(value: string) {
   await act(async () => {
-    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
     set.call(box(), value)
     box().setSelectionRange(value.length, value.length)
     box().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+/** Types `s` where the box's caret is, as the browser would. */
+async function typeAtCaret(s: string) {
+  await act(async () => {
+    const b = box()
+    const at = b.selectionStart
+    set.call(b, b.value.slice(0, at) + s + b.value.slice(b.selectionEnd))
+    b.setSelectionRange(at + s.length, at + s.length)
+    b.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
 const key = (k: string, o: KeyboardEventInit = {}) => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })))
@@ -200,6 +210,26 @@ describe('the input box', () => {
     await key('Enter')
     expect(box().value).toBe('see i14 ')
     expect(sent).toEqual([])
+  })
+
+  it('a pick puts the caret after the name in the same change as the text: a letter typed before the next frame lands there', async () => {
+    // The page's frames run when the test says: the next one only after the first letter.
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f))
+    await draw()
+    // "#" typed in the middle of the text, the caret after it.
+    await act(async () => {
+      set.call(box(), 'see # later')
+      box().setSelectionRange(5, 5)
+      box().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flush()
+    await key('Enter')
+    expect(box().value).toBe('see i14#5  later')
+    await typeAtCaret('a')
+    await act(async () => frames.splice(0).forEach(f => f(0)))
+    await typeAtCaret('nd')
+    expect(box().value).toBe('see i14#5 and later')
   })
 
   it('"#" draws the tasks without waiting for the slower read of the intents', async () => {
