@@ -106,18 +106,27 @@ test('after a gap is shown, a far jump lands where it was put: the list keeps it
   await openCode(page, d)
   await page.locator('[data-file-row="src/long.ts"] button').first().click()
   const alone = page.locator('[data-alone="src/long.ts"]')
-  await alone.locator('[data-gap="1"] [data-show="all"]').click()
-  await expect(alone.locator('[data-gap="1"]')).toHaveCount(0)
-  // The gap's first line has the focus, as the gap's button had.
-  await expect.poll(() => alone.locator('[data-diff-list]').evaluate(l => l.contains(document.activeElement) && document.activeElement !== l)).toBe(true)
-  // One jump to the end, then frames enough for the list to put its rows there.
-  const at = await alone.locator('[data-virtuoso-scroller]').evaluate(async s => {
-    const end = s.scrollHeight - s.clientHeight
-    s.scrollTop = end
-    for (let k = 0; k < 10; k++) await new Promise(r => requestAnimationFrame(r))
-    return { end, top: s.scrollTop }
-  })
-  expect(at.top).toBeGreaterThanOrEqual(at.end - 1)
+  const gap = alone.locator('[data-gap="1"]')
+  // The gap's row in the list: the first line it shows takes that row's place.
+  const index = await gap.evaluate(g => g.closest('[data-index]')!.getAttribute('data-index'))
+  await gap.locator('[data-show="all"]').click()
+  await expect(gap).toHaveCount(0)
+  // The first shown line has the focus, as the gap's button had.
+  await expect.poll(() => alone.locator('[data-diff-list]').evaluate(() => document.activeElement?.closest('[data-index]')?.getAttribute('data-index') ?? null)).toBe(index)
+  const scroller = alone.locator('[data-virtuoso-scroller]')
+  const rows = Number(await alone.locator('[data-diff-list]').getAttribute('data-rows'))
+  // One jump to the end, written once.
+  await scroller.evaluate(s => (s.scrollTop = s.scrollHeight - s.clientHeight))
+  // The list's last row is drawn, its bottom at the bottom of the list's view.
+  await expect
+    .poll(() =>
+      scroller.evaluate((s, last) => {
+        const row = s.querySelector(`[data-index="${last}"]`)
+        if (row === null) return null
+        return Math.round(row.getBoundingClientRect().bottom - (s.getBoundingClientRect().top + s.clientTop + s.clientHeight))
+      }, rows - 1),
+    )
+    .toBe(0)
 })
 
 test('picked lines go into the conversation’s box as text, by the pointer and by the keyboard', async ({ page, d, browserName }) => {
