@@ -125,7 +125,7 @@ fn by_text(b: &By) -> String {
     match b {
         By::Human => "human".into(),
         By::Workriver => "workriver".into(),
-        By::Agent(a) => a.to_string(),
+        By::Agent { agent } => agent.to_string(),
     }
 }
 
@@ -133,7 +133,7 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
     Ok(match s {
         "human" => By::Human,
         "workriver" => By::Workriver,
-        a => By::Agent(id(table, a, AgentId::parse)?),
+        a => By::Agent { agent: id(table, a, AgentId::parse)? },
     })
 }
 

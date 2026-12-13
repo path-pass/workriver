@@ -1,0 +1,202 @@
+//! Projects, their repositories and machines, and to-dos, as the API answers them (R1 to R3,
+//! R21).
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use super::ms;
+use crate::ids::{RepositoryId, TodoId};
+use crate::projects::{self, MachineState, ProjectState, RepositoryState, Size, TodoState};
+use crate::views::{self, needs};
+
+/// What an agent runs: its harness, and the model if one was named.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Model {
+    pub harness: String,
+    pub model: Option<String>,
+}
+
+impl From<&projects::Model> for Model {
+    fn from(m: &projects::Model) -> Model {
+        Model { harness: m.harness.clone(), model: m.model.clone() }
+    }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Project {
+    pub id: String,
+    pub title: String,
+    pub state: ProjectState,
+    pub manager: Model,
+    pub lead: Model,
+}
+
+impl From<&projects::ProjectView> for Project {
+    fn from(p: &projects::ProjectView) -> Project {
+        Project { id: p.id.to_string(), title: p.title.clone(), state: p.state, manager: (&p.manager).into(), lead: (&p.lead).into() }
+    }
+}
+
+/// Where a repository's code is.
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum Source {
+    Remote { url: String },
+    Local { path: String, machine: String },
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Repository {
+    pub id: RepositoryId,
+    pub project: String,
+    pub name: String,
+    pub source: Source,
+    pub state: RepositoryState,
+}
+
+impl From<&projects::Repository> for Repository {
+    fn from(r: &projects::Repository) -> Repository {
+        let source = match &r.source {
+            projects::Source::Remote { url } => Source::Remote { url: url.clone() },
+            projects::Source::Local { path, machine } => Source::Local { path: path.clone(), machine: machine.to_string() },
+        };
+        Repository { id: r.id.clone(), project: r.project.to_string(), name: r.name.clone(), source, state: r.state }
+    }
+}
+
+/// A harness row of a machine (R3): what was found, its version, the behaviour test's result
+/// and when its quota was last seen used up.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Harness {
+    pub harness: String,
+    pub installed: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
+    /// JSON text, as the harness said it.
+    pub models: Option<String>,
+    pub seen_at_ms: u64,
+    pub passed_version: Option<String>,
+    pub check_result: Option<String>,
+    pub check_summary: Option<String>,
+    pub checked_at_ms: Option<u64>,
+    pub quota_seen_at_ms: Option<u64>,
+}
+
+impl From<&crate::agents::Harness> for Harness {
+    fn from(h: &crate::agents::Harness) -> Harness {
+        Harness {
+            harness: h.harness.clone(),
+            installed: h.installed(),
+            path: h.path.clone(),
+            version: h.version.clone(),
+            models: h.models.clone(),
+            seen_at_ms: ms(&h.seen_at),
+            passed_version: h.passed_version.clone(),
+            check_result: h.check_result.clone(),
+            check_summary: h.check_summary.clone(),
+            checked_at_ms: h.checked_at.as_ref().map(ms),
+            quota_seen_at_ms: h.quota_seen_at.as_ref().map(ms),
+        }
+    }
+}
+
+/// A harness of a machine whose sign-in expired, while an agent there is not closed.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct SignIn {
+    pub harness: String,
+    pub since_ms: u64,
+    pub agents: u32,
+}
+
+/// The same, with its machine: "needs you"'s row.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct MachineSignIn {
+    pub machine: String,
+    pub harness: String,
+    pub since_ms: u64,
+    pub agents: u32,
+}
+
+impl From<&needs::SignIn> for MachineSignIn {
+    fn from(s: &needs::SignIn) -> MachineSignIn {
+        MachineSignIn { machine: s.machine.to_string(), harness: s.harness.clone(), since_ms: ms(&s.since), agents: s.agents }
+    }
+}
+
+/// A machine (R3) with its harness rows; in the user's answer, its harnesses' expired
+/// sign-ins too.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    pub state: MachineState,
+    pub harnesses: Vec<Harness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_in: Option<Vec<SignIn>>,
+}
+
+impl From<&views::MachineParts> for Machine {
+    fn from(m: &views::MachineParts) -> Machine {
+        let x = &m.machine;
+        let sign_in = m.sign_in.as_ref().map(|s| s.iter().map(|r| SignIn { harness: r.harness.clone(), since_ms: ms(&r.since), agents: r.agents }).collect());
+        Machine { id: x.id.to_string(), name: x.name.clone(), state: x.state, harnesses: m.harnesses.iter().map(Harness::from).collect(), sign_in }
+    }
+}
+
+/// Who added a to-do: the user, or an agent (the manager).
+#[derive(Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum AddedBy {
+    User,
+    Agent { agent: String },
+}
+
+/// A to-do as R21 returns it: who added it, when it was made and last written (an archived
+/// one's `updated_at` is when it was archived).
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub struct Todo {
+    pub id: TodoId,
+    pub project: String,
+    pub title: String,
+    pub text: String,
+    pub size: Option<Size>,
+    pub rank: i64,
+    pub added_by: AddedBy,
+    pub state: TodoState,
+    pub intent: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&projects::Todo> for Todo {
+    fn from(t: &projects::Todo) -> Todo {
+        let added_by = match &t.added_by {
+            projects::AddedBy::Human => AddedBy::User,
+            projects::AddedBy::Agent(id) => AddedBy::Agent { agent: id.to_string() },
+        };
+        Todo {
+            id: t.id.clone(),
+            project: t.project.to_string(),
+            title: t.title.clone(),
+            text: t.text.clone(),
+            size: t.size,
+            rank: t.rank,
+            added_by,
+            state: t.state,
+            intent: t.intent.as_ref().map(ToString::to_string),
+            created_at: t.created_at.clone(),
+            updated_at: t.updated_at.clone(),
+        }
+    }
+}

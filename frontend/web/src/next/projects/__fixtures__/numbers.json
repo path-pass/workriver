@@ -71,7 +71,7 @@
    "runs_model": "fake-1",
    "runs_version": "0.1",
    "situation": {
-    "row": 15
+    "row": "idle"
    },
    "start_error": null,
    "started_by": {
@@ -166,7 +166,7 @@
      "runs_model": "fake-1",
      "runs_version": "0.1",
      "situation": {
-      "row": 15
+      "row": "idle"
      },
      "start_error": null,
      "started_by": {
@@ -234,7 +234,7 @@
       "by": {
        "kind": "user"
       },
-      "row": 6
+      "row": "closed"
      },
      "start_error": null,
      "started_by": {

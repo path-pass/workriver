@@ -68,7 +68,7 @@ test("W6: start the manager again; the service's refusal is shown in place", asy
     u => /^\/api\/projects\/[^/]+$/.test(u.pathname),
     r =>
       rewrite(r, body => {
-        Object.assign(body.manager, { state: 'stopped', start_error: 'made up', situation: { row: 11 } })
+        Object.assign(body.manager, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
       }),
   )
   // The daemon has brought the manager back (idle) before the page asks: the service refuses.

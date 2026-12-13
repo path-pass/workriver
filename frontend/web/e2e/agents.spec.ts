@@ -13,7 +13,7 @@ interface Agent {
   state: string
   turn: number | null
   generation: number
-  situation: { row: number }
+  situation: { row: string }
   waits?: { held: { message: string } | null; waiting: number }
 }
 
@@ -46,7 +46,7 @@ test('the list: the teamlead first, then the workers by name, each with its role
   await expect(page.locator('[data-live] > li')).toHaveCount(agents.length)
   expect(await page.locator('[data-live] > li').evaluateAll(ls => ls.map(l => l.getAttribute('data-agent')))).toEqual([lead.id, ...workers.map(w => w.id)])
   for (const a of agents) {
-    await expect(line(page, a.id)).toHaveAttribute('data-row', String(a.situation.row))
+    await expect(line(page, a.id)).toHaveAttribute('data-row', a.situation.row)
     await expect(line(page, a.id).locator('[data-start]')).toHaveText(`start ${a.generation}`)
   }
   await expect(line(page, lead.id)).toContainText('teamlead')
@@ -122,7 +122,7 @@ async function until(i: Awaited<ReturnType<typeof intentOf>>, name: string, ok: 
 test('W28: stop turn names the turn the line shows, asks nothing, and its stop is sent; its hint only while something waits', async ({ page, d }) => {
   const i = await intentOf(d, 13)
   // The teamlead takes the user's waiting "hold" when it is up: a turn that runs until stopped, with more waiting behind it.
-  const lead = await until(i, 'teamlead', a => a.situation.row === 14 && (a.waits?.waiting ?? 0) > 0)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 'working' && (a.waits?.waiting ?? 0) > 0)
   await openAgents(page, d, i)
   const stop = line(page, lead.id).locator('[data-act="stop"]')
   await stop.hover()
@@ -136,7 +136,7 @@ test('W28: stop turn names the turn the line shows, asks nothing, and its stop i
 
 test('W28: with nothing waiting for the agent, stop turn has no hint', async ({ page, d }) => {
   const i = await intentOf(d, 13)
-  const lead = await until(i, 'teamlead', a => a.situation.row === 14)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 'working')
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
       for (const a of body.items) if (a.id === lead.id) a.waits = { held: null, waiting: 0 }
@@ -176,7 +176,7 @@ test("W29: a teamlead's close asks in its own words, and cancelling sends nothin
   // Its line as while it starts (5.3 row 7), whatever it is by now.
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
-      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'starting', situation: { row: 7 } })
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'starting', situation: { row: 'starting' } })
     }),
   )
   const posts: string[] = []
@@ -200,7 +200,7 @@ test("W13 on a teamlead's line: start again where its row offers it; the service
   // The development daemon starts teamleads again itself: the page is told this one stopped, and the service refuses.
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
-      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 11 } })
+      for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
     }),
   )
   await openAgents(page, d, i)
@@ -315,7 +315,7 @@ test("a row's own frame, read when asked and shown as text; a row with none says
 test("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d }) => {
   const i = await intentOf(d, 14)
   // The teamlead once it has taken what waited for it and is idle.
-  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
   await openAgents(page, d, i, lead.id)
   await expect(output(page)).toBeVisible()
   const last = Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))
@@ -340,7 +340,7 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
 
 test('a reply that comes while the output puts itself at its end is drawn there, in view', async ({ page, d }) => {
   const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
   // A view lower than the output, so that its end is below its top.
   await page.setViewportSize({ width: 1280, height: 520 })
   // The output's first page is read before the reply is asked for, and given to the page once
@@ -395,7 +395,7 @@ test('a reply that comes while the output puts itself at its end is drawn there,
 test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
   const i = await intentOf(d, 13)
   // The teamlead in its "hold" turn, which runs until stopped: what is posted to it waits, and its sidecar takes a message back.
-  const lead = await until(i, 'teamlead', a => a.situation.row === 14)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 'working')
   const before = (await d.api.get<{ items: { first_line: string }[] }>(`/api/agents/${lead.id}/waiting`)).items.length
   for (const text of ['first of mine', 'second of mine']) expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text })).status).toBe(200)
   await openAgents(page, d, i)
@@ -456,8 +456,8 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
       for (const x of body.items) {
-        if (x.id === a!.id) Object.assign(x, { state: 'closed', situation: { row: 5, running: 2 } })
-        if (x.id === b!.id) Object.assign(x, { state: 'closing', situation: { row: 1 } })
+        if (x.id === a!.id) Object.assign(x, { state: 'closed', situation: { row: 'closed_running', running: 2 } })
+        if (x.id === b!.id) Object.assign(x, { state: 'closing', situation: { row: 'close_unanswered' } })
         if (x.id === c!.id) x.leftovers = 3
       }
     }),
@@ -475,7 +475,7 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
 
 test('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d }) => {
   const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', a => a.situation.row === 15 && (a.waits?.waiting ?? 0) === 0, 60_000)
+  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
   await openAgents(page, d, i, lead.id)
   const scroller = output(page).locator('[data-virtuoso-scroller]')
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)

@@ -25,7 +25,9 @@ serde_json.workspace = true
 # The page's wire types, generated from the service's (docs/design/next/wire.md 2): ts-rs
 # 12.0.1 (MIT), its macros (with termcolor) and thiserror 2. Turned down: specta (2.0 still a release
 # candidate), typeshare (its own command line; no `flatten`), and a second copy by hand.
-ts-rs = "12.0.1"
+# `no-serde-warnings`: the request bodies' `deserialize_with` and the ids' `serialize_with`
+# are serde's alone, and ts-rs would warn of each at build.
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
