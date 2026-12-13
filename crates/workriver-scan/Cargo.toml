@@ -1,6 +1,6 @@
 [package]
 name = "workriver-scan"
-description = "Reads what workriver shows from git: a unit's commits, their files before and after, the file tree."
+description = "Reads what the code view shows from git: what changed between two commits, git's own patch of it, the commits of a range."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
-similar = { version = "3.2.1", default-features = false, features = ["std"] }
 thiserror.workspace = true
 tracing = "0.1.44"
 

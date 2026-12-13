@@ -93,7 +93,7 @@ crates/             Rust workspace, four crates:
                     interface), ports/ (the data port: WorkStore, what the service asks of
                     storage)
   workriver-data/   the SQLite event store (sqlite/), which implements the data port
-  workriver-scan/   git and the file tree: runner.rs, history/, files/
+  workriver-scan/   what the code view reads from git: runner.rs, history/
   workriver/        the binary: cli/ (the CLI process), server/ (the service: app/,
                     access/, http/, schedule/, then a folder per domain), runtime/ (the facade;
                     herdr/ and acp/ are private to it), common/ (both sides: config/,
