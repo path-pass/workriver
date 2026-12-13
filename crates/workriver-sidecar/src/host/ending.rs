@@ -148,11 +148,11 @@ impl Ending {
         next.checked_sub(TICK).unwrap_or(next)
     }
 
-    /// Whether the end finishes at this look, `gone` read **after** its signals: when
-    /// the leader and everything the set holds are gone and the output is closed; or at the
-    /// deadline, whatever is still there (it is listed `alive`).
-    pub fn finish(&mut self, now: Instant, gone: bool, stdout_closed: bool) -> Option<Finished> {
-        let done = self.leader_gone() && gone && stdout_closed;
+    /// Read `gone` **after** sending signals. Finish when the leader and everything the set
+    /// holds are gone, both pipes have been read to the end and the loop has taken every
+    /// line. At the deadline, finish regardless and list any survivors as `alive`.
+    pub fn finish(&mut self, now: Instant, gone: bool, drained: bool) -> Option<Finished> {
+        let done = self.leader_gone() && gone && drained;
         if !done && now < self.limit {
             return None;
         }

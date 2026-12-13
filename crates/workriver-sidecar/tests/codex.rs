@@ -912,6 +912,40 @@ fn no_turn_start_is_written_while_a_revert_has_no_reply() {
     assert_eq!(starts[1]["params"]["clientUserMessageId"], "p1");
 }
 
+/// Two tips can fail before either reply. Only the successful revert frees its id,
+/// and the next prompt waits for both, in either reply order.
+#[test]
+fn each_revert_answers_for_its_own_tip() {
+    for first in [0, 1] {
+        let mut l = rig(launch(None, None));
+        l.up(VERSION);
+        l.prompt("p1", "hello");
+        fails(&mut l, "p1", "t1", expired());
+        l.line(started("t2"));
+        l.line(error_of("t2", expired()));
+        l.line(failed_with("t2", expired()));
+        let calls = l.calls("thread/revert");
+        assert_eq!(calls.len(), 2);
+        let replies = [
+            json!({"id": calls[0]["id"], "result": {}}),
+            json!({"id": calls[1]["id"], "error": {"message": "refused"}}),
+        ];
+        l.minute();
+        l.line(replies[first].clone());
+        let held = l.calls("turn/start").len();
+        l.line(replies[1 - first].clone());
+        assert_eq!(held, 1);
+        assert_eq!(l.calls("turn/start").len(), 2);
+        l.started_as("t1");
+        l.line(echo("started", "p1", "t1"));
+        l.line(spoke("t1"));
+        assert_eq!(l.state("p1"), "effect");
+        l.line(completed("t1", "completed"));
+        l.line(started("t2"));
+        assert_eq!(l.last_state(), "idle", "the refused id is still known");
+    }
+}
+
 /// With the real core: the harness dies while a revert has no reply. The message is to do
 /// already, and stays so. A try held at that moment is begun, and ends `unknown` as any begun
 /// message of a harness that died (accepted, section 10). Red: the facts held for the revert,
@@ -1521,6 +1555,35 @@ fn r3_a_secret_question_is_refused() {
     assert!(effects.iter().any(|e| matches!(e, Effect::Write { bytes, .. } if serde_json::from_slice::<Value>(bytes).unwrap()["error"].is_object())));
     assert!(l.requests().is_empty());
     assert_eq!(l.last_state(), "working");
+}
+
+/// A form without an answer the service could accept gets an error at once.
+/// The request id is valid here, even when a question id is not.
+#[test]
+fn an_unreadable_question_is_refused_and_the_turn_goes_on() {
+    let q = json!({"id": "shade", "question": "Which shade?", "isOther": true});
+    for questions in [
+        json!([{"id": 1, "question": "Which shade?", "isOther": true}]),
+        json!([q, q]),
+        json!([{"id": "shade", "question": "Which shade?", "options": [{"label": null}]}]),
+        json!([{"id": "shade", "question": "Which shade?", "options": []}]),
+        json!([{"id": "shade", "question": 1, "isOther": true}]),
+        json!([]),
+        Value::Null,
+    ] {
+        let mut l = rig(launch(None, None));
+        l.running("t1");
+        let mut frame = question_rq(9, "t1", false);
+        frame["params"]["questions"] = questions.clone();
+        l.line(frame);
+        assert!(l.requests().is_empty(), "{questions}");
+        assert!(matches!(l.replies().as_slice(), [r] if r["id"] == 9 && r["error"].is_object()));
+        assert_eq!(l.last_state(), "working");
+        l.line(spoke("t1"));
+        l.line(completed("t1", "completed"));
+        assert_eq!(l.state("m1"), "effect");
+        assert_eq!(l.last_state(), "idle");
+    }
 }
 
 /// Q5 (Lines; Q1's shape). A question is a request with a `form` (5.5) and no options, `holds`

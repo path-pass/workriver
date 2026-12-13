@@ -26,9 +26,6 @@ pub(super) struct Turns {
     spoke: HashSet<String>,
     /// The turn an error of the list was read for (8.2).
     unusable: Option<String>,
-    /// The turn whose revert is written and its reply not read: no `turn/start` is written
-    /// meanwhile.
-    reverting: Option<String>,
     /// The `turn/start` asked for while a revert had no reply: its entry and its parameters.
     held: Option<(String, Value)>,
     /// The last usage and diff each running turn reported (5.4).
@@ -82,7 +79,7 @@ impl Codex {
             None => text.to_owned(),
         };
         let params = json!({"threadId": self.session.thread(), "input": [{"type": "text", "text": text}], "clientUserMessageId": entry});
-        if self.turns.reverting.is_some() {
+        if self.calls.reverting() {
             self.turns.held = Some((entry.to_owned(), params));
         } else {
             self.calls.call("turn/start", params, Call::Prompt { entry: entry.to_owned() }, out);
@@ -143,8 +140,7 @@ impl Codex {
                     && self.turns.tip.as_deref() == Some(turn.as_str())
                     && let Some(thread) = self.session.given()
                 {
-                    self.calls.call("thread/revert", json!({"threadId": thread, "beforeTurnId": turn}), Call::Revert, out);
-                    self.turns.reverting = Some(turn.clone());
+                    self.calls.call("thread/revert", json!({"threadId": thread, "beforeTurnId": turn}), Call::Revert { turn: turn.clone() }, out);
                 }
                 facts.push(Fact::TurnEnded { turn, how, usage, diff });
                 facts
@@ -161,12 +157,11 @@ impl Codex {
         })
     }
 
-    /// The revert's reply: whatever it says, the `turn/start` held meanwhile is written now. A
+    /// The last outstanding revert's reply releases the held `turn/start`. A
     /// success removed the turn from the thread: its id names nothing any more, here or in
     /// the core (`Reverted`).
-    pub(super) fn reverted(&mut self, result: Result<&Value, &Value>, out: &mut Out) -> Vec<Fact> {
-        let turn = self.turns.reverting.take().expect("a revert written");
-        if let Some((entry, params)) = self.turns.held.take() {
+    pub(super) fn reverted(&mut self, turn: String, result: Result<&Value, &Value>, out: &mut Out) -> Vec<Fact> {
+        if !self.calls.reverting() && let Some((entry, params)) = self.turns.held.take() {
             self.calls.call("turn/start", params, Call::Prompt { entry }, out);
         }
         match result {

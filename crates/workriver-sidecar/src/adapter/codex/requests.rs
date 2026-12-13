@@ -6,6 +6,9 @@
 //! at an item's end or a turn's end. Per request the adapter keeps its number, Codex's id and
 //! its [`Kind`] until its reply is written, and nothing of the item, turn or option.
 
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::wire;
@@ -82,29 +85,28 @@ fn text(params: &Value, key: &str) -> Option<String> {
     params.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// A model's question as workriver's flat form (5.5): `{questions: [{id, header?, text,
-/// options?, other}]}`.
-fn form(questions: &[Value]) -> Value {
-    let qs: Vec<Value> = questions
-        .iter()
-        .map(|q| {
-            let mut f = json!({"id": q.get("id"), "text": q.get("question"), "other": q.get("isOther").and_then(Value::as_bool).unwrap_or(false)});
-            if let Some(h) = q.get("header").filter(|h| !h.is_null()) {
-                f["header"] = h.clone();
-            }
-            if let Some(o) = q.get("options").and_then(Value::as_array) {
-                f["options"] = Value::Array(o.iter().map(|o| {
-                    let mut c = json!({"label": o.get("label")});
-                    if let Some(d) = o.get("description").filter(|d| !d.is_null()) {
-                        c["description"] = d.clone();
-                    }
-                    c
-                }).collect());
-            }
-            f
-        })
-        .collect();
-    json!({"questions": qs})
+/// Read Codex's questions and write the flat form of 5.5. New fields remain in
+/// the native request, not in the form.
+#[derive(Deserialize, Serialize)]
+struct Question<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    header: Option<&'a str>,
+    #[serde(rename(deserialize = "question"))]
+    text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<Vec<Choice<'a>>>,
+    #[serde(default, rename(deserialize = "isOther"))]
+    other: bool,
+    #[serde(default, rename = "isSecret", skip_serializing)]
+    secret: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Choice<'a> {
+    label: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
 }
 
 impl Codex {
@@ -139,13 +141,19 @@ impl Codex {
                 (Kind::Permissions, options, None, text(params, "reason").unwrap_or_else(|| asked.to_string()), text(params, "reason"), text(params, "cwd"))
             }
             "item/tool/requestUserInput" => {
-                let questions = params.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
-                // A question marked secret is refused: an answer is a stored row (5.5).
-                if questions.iter().any(|q| q.get("isSecret") == Some(&Value::Bool(true))) {
+                let Ok(questions) = Vec::<Question>::deserialize(&params["questions"]) else {
+                    return refuse(id, method, native, "a form it cannot read", out);
+                };
+                // Answers are keyed by id. Each question needs a choice or a free text.
+                let mut ids = HashSet::new();
+                if questions.is_empty() || questions.iter().any(|q| !ids.insert(q.id) || (!q.other && q.options.as_deref().unwrap_or_default().is_empty())) {
+                    return refuse(id, method, native, "a form it cannot answer", out);
+                }
+                if questions.iter().any(|q| q.secret) {
                     return refuse(id, method, native, "a secret question cannot be answered through workriver", out);
                 }
-                let summary = questions.iter().filter_map(|q| q.get("question").and_then(Value::as_str)).collect::<Vec<_>>().join(" / ");
-                (Kind::Question, Vec::new(), Some(form(&questions)), summary, None, None)
+                let summary = questions.iter().map(|q| q.text).collect::<Vec<_>>().join(" / ");
+                (Kind::Question, Vec::new(), Some(json!({"questions": questions})), summary, None, None)
             }
             // An MCP server's form is declined in its own words (5.5, decision 91; M8).
             "mcpServer/elicitation/request" => {

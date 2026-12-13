@@ -102,6 +102,7 @@ afterEach(() => {
 
 /** The answer the page's one read makes of `first` and the pages after it. */
 const all = (first: Answer, pages: Page[]): AllNeeds => ({
+  project_titles: first.project_titles,
   gates: first.gates,
   approvals: first.approvals,
   sign_in: first.sign_in,
@@ -143,7 +144,7 @@ describe('the groups and their rows (7.2)', () => {
   })
 
   it('nothing waits: it says so', async () => {
-    await draw({ gates: [], approvals: [], messages: [], sign_in: [], names: {} })
+    await draw({ gates: [], approvals: [], messages: [], sign_in: [], project_titles: {}, names: {} })
     expect(host.textContent).toBe('Nothing needs you.')
   })
 
@@ -325,7 +326,7 @@ describe('while open, the list changes only by the reader\'s act: what arrives w
   })
 
   it('nothing waited when it was opened: the line alone, not "nothing needs you"', async () => {
-    const none = { gates: [], approvals: [], messages: [], sign_in: [], names: {} }
+    const none = { gates: [], approvals: [], messages: [], sign_in: [], project_titles: {}, names: {} }
     await draw(none)
     await draw({ ...none, gates: waits().gates })
     expect(fresh()!.textContent).toBe('1 new')

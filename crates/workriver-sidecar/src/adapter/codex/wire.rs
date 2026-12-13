@@ -17,7 +17,7 @@ pub(super) enum Call {
     Prompt { entry: String },
     Interrupt,
     Limits,
-    Revert,
+    Revert { turn: String },
     /// The answer to a `denied` card, request `instance` (5.5).
     Approve { instance: u64 },
 }
@@ -29,6 +29,10 @@ pub(super) struct Calls {
 }
 
 impl Calls {
+    pub(super) fn reverting(&self) -> bool {
+        self.pending.values().any(|call| matches!(call, Call::Revert { .. }))
+    }
+
     /// Writes a call and keeps what it was under its id.
     pub(super) fn call(&mut self, method: &str, params: Value, what: Call, out: &mut Out) {
         self.last += 1;

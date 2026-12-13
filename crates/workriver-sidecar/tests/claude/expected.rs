@@ -1,12 +1,12 @@
 //! What each case expects of each version it was measured on: the verdict of every point, by
-//! case. A version with no list fails every case. Measured so far: 2.1.340.
+//! case. A version with no list fails every case.
 
 #[allow(unused_imports)]
 use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 
 pub type Entry = (&'static str, &'static str, Verdict);
 
-pub const VERSIONS: &[(&str, &[Entry])] = &[("2.1.340", V2_1_340)];
+pub const VERSIONS: &[(&str, &[Entry])] = &[("2.1.340", V2_1_340), ("2.1.346", V2_1_340)];
 
 /// The points `case` expects of `version`, in order, from the scripted list and the live one;
 /// `None` when the version is not known.
@@ -43,7 +43,9 @@ pub fn compare(expected: &[(&str, Verdict)], found: &[(String, Verdict, String)]
     d
 }
 
-/// claude 2.1.340 (macOS), against the scripted stream.
+/// Both versions gave the same verdicts on all 237 scripted points on macOS.
+/// We keep 2.1.340's order. In the 2.1.346 collection `judge_s4` prints points
+/// 9–11 first. `compare` matches each point by name.
 const V2_1_340: &[Entry] = &[
     (
         "c0_the_rule_kills",
