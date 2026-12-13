@@ -593,7 +593,7 @@ pub fn start_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, 
         todo.state = TodoState::Started;
         todo.intent = Some(intent.clone());
         b.update_todo(O, unit, &todo)?;
-        let text = format!("{who} started the to-do \u{201c}{}\u{201d} as intent {no}.", todo.title);
+        let text = format!("{who} started the to-do as intent {intent}.");
         let card = starts.card(unit, &todo.project, &todo.id, &text)?;
         Ok(Started { intent, no, card })
     })

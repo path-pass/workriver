@@ -2330,11 +2330,14 @@ fn the_card_has_no_recipient_and_no_delivery() {
     let m = ok(get(s.port, &format!("/api/messages/{card}"), &user))["message"].clone();
     assert_eq!((m["author"].clone(), m["kind"].clone(), m["recipient"].clone(), m["place"].clone()), (json!({"kind": "system"}), json!("system"), Value::Null, ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=1"), &user))["messages"][0]["place"].clone()));
     assert_eq!((m["record"]["kind"].clone(), m["record"]["id"].clone()), (json!("todo"), json!(t)));
-    assert_eq!(m["text"], json!(format!("<@human> started the to-do \u{201c}share notes\u{201d} as intent {no}.")));
+    let intent = started["intent"]["id"].as_str().unwrap();
+    assert_eq!(m["text"], json!(format!("<@human> started the to-do as intent {intent}.")));
     assert_eq!(m["record"]["todo"], ok(get(s.port, &format!("/api/todos/{t}"), &user))["todo"], "the same part as the to-do's own route");
     assert_eq!(m["record"]["todo"]["intent"], started["intent"]["id"]);
     let chat = ok(get(s.port, &format!("/api/chat?place=project:{p}&limit=200"), &user));
     assert!(ids(chat["messages"].as_array().unwrap()).contains(&card), "in the project channel");
+    assert_eq!(chat["names"][intent]["name"], format!("i{no}"));
+    assert_eq!(chat["names"][intent]["title"], "share notes");
     let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [card.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(deliveries, 0, "no delivery of the card");
     let manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();

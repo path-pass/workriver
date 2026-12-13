@@ -416,7 +416,7 @@ fn w26_only_the_user_answers_a_gate_and_its_answer_completes_it_with_its_message
         .query_row("SELECT d.agent_id, m.recipient, m.author, m.text FROM delivery d JOIN message m ON m.id = d.thing_id WHERE m.record_id = ?1 AND m.text LIKE 'The user answered%'", [gate.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .unwrap();
     assert_eq!((to.as_str(), recipient.as_str(), by.as_str()), (c.t.lead.id.as_str(), "teamlead", "system"), "to the teamlead, from workriver");
-    assert!(text.contains("fail") && text.contains("the login page is blank"), "{text}");
+    assert_eq!(text, "The user answered the gate: fail.\n\nthe login page is blank");
 }
 
 #[test]

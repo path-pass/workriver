@@ -48,9 +48,10 @@ fn text(d: &Delivery) -> String {
         (_, Some(reason::REFUSED | reason::NO_OUTPUT)) => "did not take effect",
         _ => "was not delivered",
     };
-    match &d.reason {
-        Some(r) => format!("{what} {how}: {}.", r.replace('_', " ")),
-        None => format!("{what} {how}."),
+    // An entry's reason is the sidecar's text. Only the codes we know have words here.
+    match d.reason.as_deref() {
+        Some(r @ (reason::REFUSED | reason::NO_OUTPUT | reason::TURN_ENDED | reason::REQUEST_ENDED | reason::CANNOT_READ | reason::NOT_VISIBLE)) => format!("{what} {how}: {}.", r.replace('_', " ")),
+        _ => format!("{what} {how}."),
     }
 }
 

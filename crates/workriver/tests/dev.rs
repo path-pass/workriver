@@ -940,7 +940,8 @@ const DEMO_17_BEFORE_TODOS: &[(&str, &str)] = &[
     // changed `record_kind` from `task` to `assigned`, `delivered`, `gate` or `gate_answered`,
     // and nothing else; with those mapped back to `task` the digest was the one pinned before
     // (0059e4c1…).
-    ("store/message", "400 8135779efb4deb09aac68591334cdc924afc9830b21ec28fa1666d0935a59414"),
+    // The 60 task roots here now say "A task was created." The titles stay on the tasks.
+    ("store/message", "400 3cca7fb93f571c18d5088a5cf98f9ae36a8cd54726bf04f645ae176ad4047df6"),
     ("store/note", "0 0bb5e864c14bf4ffc6f9ffb1bb1a3c672732fb22ac12c0954709b72b698befd6"),
     ("store/project", "2 e295245d16c85166723c800cb3ec844adf29fda1ea7a09eef28fcf666e648ef0"),
     ("store/reminder", "0 dc290a8e49d711500b631084284873d9854e05e3083d0ae09cb34eec1c0ca6ff"),

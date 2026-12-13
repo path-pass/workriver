@@ -25,6 +25,22 @@ use workriver_unit::Backend;
 // ---- frame → entry → row: one case per line of delivery.md sections 5 and 8 ----------------
 
 #[test]
+fn an_entry_keeps_an_unknown_reason_out_of_every_message() {
+    let t = up();
+    let m = message(&t, "one");
+    let why = "first line\nsecond line";
+    let conn = t.consumer.borrow().bound(&t.x()).unwrap().0;
+    t.handle(Event::Frame { conn, frame: ended(t.row(&m).action(), p::EntryResult::NotDone, Some(why), Some(1)) });
+    t.no_failures();
+    assert_eq!(t.state(&m), (State::NotDone, Some(why.into())));
+    let n = &t.k.w.n;
+    let notices = n.posted("delivery_failed");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].text, format!("Your message {m} was not delivered."));
+    assert!(n.messages().iter().all(|m| !m.text.contains("first line") && !m.text.contains("second line")));
+}
+
+#[test]
 fn row_14_a_refused_message_is_no_effect_refused() {
     let t = up();
     let m = message(&t, "one");
@@ -1251,9 +1267,10 @@ fn a_failed_launch_may_be_claimed_again_at_once() {
     let x = t.x();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
-    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness".into()) } });
+    t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: Some("no harness\nfrom a path".into()) } });
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
-    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no harness"));
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no harness\nfrom a path"));
+    assert_eq!(t.k.w.n.posted("agent")[0].text, format!("Agent {x} could not start."));
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
 
@@ -1391,6 +1408,61 @@ fn given_on(t: &T, conn: agents::Conn, thing: &ThingId) -> bool {
 }
 
 #[test]
+fn a_teamlead_started_after_thirty_workers_stopped_gets_no_stop_notices() {
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let lead = &team.lead.id;
+    let mut workers = vec![t.crew.y.id.clone()];
+    workers.extend((0..28).map(|_| w.worker(team, &node::world::model("codex", None)).0.id));
+    for id in &workers {
+        t.sidecar(id, 1);
+    }
+    t.sidecar(lead, 1);
+    t.run();
+    t.turn_done(lead, "delegated");
+    t.ag().close(&w.user, lead, 1).unwrap();
+    t.run();
+    assert!(t.agent(lead).accounted());
+    let user = thing(&t.send(Who::Human, Recipient::Teamlead, "keep this"));
+    // One process gone, the other 29 harnesses reporting their own exit.
+    t.kill(&t.x());
+    for id in &workers {
+        let conn = t.consumer.borrow().bound(id).unwrap().0;
+        t.handle(Event::Frame { conn, frame: ToDaemon::Stopped { seq: 100, reason: None } });
+    }
+    assert!(t.agent(lead).accounted());
+    assert_eq!(t.state(&user).0, State::Waiting);
+    w.work().start_team_again(&w.user, &team.intent).unwrap();
+    t.run();
+    t.no_failures();
+    assert_eq!(t.agent(lead).generation, 2);
+    assert!(t.consumer.borrow().bound(lead).is_some());
+    let caller = w.n.caller_of(&team.lead);
+    let rows = w.n.b.read(|v| agents::list_agents(w.n.b, v, &caller, &w.project, Some(&team.intent), false)).unwrap();
+    assert_eq!(rows.iter().filter(|a| a.role() == Role::Worker && a.state == AgentState::Stopped).count(), 30);
+    assert_eq!(t.state(&user).0, State::Begun);
+    assert_eq!(w.n.posted("agent").iter().filter(|m| m.recipient.as_deref() == Some("teamlead")).count(), 0);
+}
+
+#[test]
+fn a_closed_manager_gets_the_recovery_but_not_the_stop_of_its_teamlead() {
+    let t = up();
+    let (manager, _) = manager_closed_to_effect(&t, delivery::Sender::User);
+    assert!(t.agent(&manager).accounted());
+    let lead = &t.crew.team.lead.id;
+    t.sidecar(lead, 1);
+    t.run();
+    t.kill(lead);
+    t.run();
+    t.no_failures();
+    assert_eq!(t.agent(lead).generation, 2);
+    let posts: Vec<_> = t.k.w.n.posted("agent").into_iter().filter(|m| m.recipient.as_deref() == Some("manager")).collect();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].text, format!("Agent {lead} stopped and is being started again (generation 2)."));
+}
+
+#[test]
 fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next_turn() {
     let t = up();
     let x = t.x();
@@ -1468,6 +1540,30 @@ fn reminded(t: &T) -> Vec<(String, String, u32)> {
 
 /// A little past a reminder's time.
 const PAST: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[test]
+fn a_workers_name_is_not_in_its_quota_reminder_or_close_notice() {
+    let t = up();
+    let x = t.x();
+    let w = &t.k.w;
+    w.n.raw().execute("UPDATE agent SET name = 'chosen name' WHERE id = ?1", [x.as_str()]).unwrap();
+    idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    idle_for(&t, &x, agents::SECOND_REMINDER + PAST);
+    pass_reminding(&t);
+    assert!(reminded(&t).contains(&(id.to_string(), "task".into(), 2)));
+    t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
+    t.ag().close(&w.user, &x, 1).unwrap();
+    t.run();
+    t.no_failures();
+    let posts: Vec<_> = w.n.posted("agent").into_iter().filter(|m| m.recipient.as_deref() == Some("teamlead")).collect();
+    assert_eq!(posts.len(), 4, "{posts:?}");
+    for post in posts {
+        assert!(post.text.contains(x.as_str()) && !post.text.contains("chosen name"), "{}", post.text);
+    }
+}
 
 #[test]
 fn a_task_assigned_and_not_started_is_reminded_as_one_being_done() {

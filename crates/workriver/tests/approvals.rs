@@ -54,6 +54,9 @@ fn a_request_stated_opens_one_row_with_its_card_and_its_settling_ends_it() {
     assert_eq!((&c[0].0, c[0].2.as_deref()), (&r[0].4, Some("human")));
     let id: String = t.k.w.n.raw().query_row("SELECT id FROM approval", [], |r| r.get(0)).unwrap();
     assert_eq!(c[0].1, id, "the card shows the request");
+    let summary: String = t.k.w.n.raw().query_row("SELECT summary FROM approval WHERE id = ?1", [&id], |r| r.get(0)).unwrap();
+    assert_eq!(summary, "run it");
+    assert_eq!(t.k.w.n.posted("approval")[0].text, "An approval is waiting for you.");
     assert!(waits(&t, &x), "the agent waits on the user");
     // The harness withdraws it (it ended with nobody answering).
     t.line(&x, json!({"t": "resolved", "req": 7}));
@@ -238,9 +241,9 @@ fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
     t.run();
     let thing: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE record_id = ?1 AND text LIKE 'The user answered%'", [gate.as_str()], |r| r.get(0)).unwrap();
     let id = workriver::delivery::prompt_id(&workriver::ids::ThingId::parse(&thing).unwrap(), &workriver_chat::Recipient::Teamlead.code());
-    let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v.to_string()).collect());
+    let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v["text"].as_str().unwrap().to_string()).collect());
     assert_eq!(prompts.len(), 1, "written once to the teamlead's harness");
-    assert!(prompts[0].contains("the button does nothing"), "{}", prompts[0]);
+    assert_eq!(prompts[0].split_once("\n\n").unwrap().1, "The user answered the gate: fail.\n\nthe button does nothing");
     t.no_failures();
 }
 

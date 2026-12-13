@@ -448,32 +448,33 @@ request). A review's delivery is one notice and as many cards as it has findings
 | Something the user or an agent sent that did not get through (`delivery_failed`: a delivery that ended `not_done` or `unknown`, [delivery.md](delivery.md) section 9) | Where the sender did it (decision 127): a failed message, its own place (channel or thread); an answer, the thread of the approval or question card it answers; a stop, a close, the channel where its agent is (its intent's; the project's for a manager), in no thread | Whoever sent it. (A message the system wrote tells nobody) |
 | An agent restarted (the user's decision 90) | [sidecar.md](sidecar.md) section 9 | The restarted agent |
 
+In the manager's reading (2026-12-14), the fixed sentence rule covers what workriver
+signs (`author = system`), while `kind = system` also marks cards an agent signs with
+its own words (a delivery, handoff, finding or merge).
+
 **A system message is a fixed sentence and carries no text an agent wrote** (the user,
-2026-12-13, «a»). Its words are workriver's own, chosen by a code of its record (a
-delivery's reason code, a kind of failure); what a harness, a sidecar or a model wrote
-stays in the record's row, where the page reads it. **The message of an approval says only
+2026-12-13, «a»). By the manager's decision of 2026-12-14, a failed gate's notice adds
+the user's own words after the verdict, but no message workriver signs carries an agent's
+words. Workriver chooses the fixed sentence by a code in the record (a delivery's reason
+code, a kind of failure). What a harness, a sidecar or a model wrote stays in the record's
+row, where the page reads it. **The message of an approval says only
 that one waits**: the command or the question asked is drawn by the page, on the card, from
 the approval's row, which the message names (`record_kind`, `record_id`). A reason code
-workriver does not know gets the sentence without a reason. **As built on this branch
-four things still put such text into a message**: the reason a sidecar stated for a
-delivery that did not get through; a harness's own start error; an approval's summary; and
-**a worker's name**, which the teamlead that made the worker chose (`agent add`) and which
-every notice about that agent carries ("Agent <name> (<id>) stopped", "was closed", "cannot
-be used now", "could not start", "has been idle"). All four are changed with the unit that
-builds the rule (a notice names its agent by the record it carries, and the page draws the
-name), and until then the rule is not held.
+workriver does not know gets the sentence without a reason. A notice identifies its agent
+by id and the page draws the name. A sidecar's reason, a harness's start error and an
+approval's summary stay in their rows.
 
 **A role that is closed is not written the system's "an agent stopped" notices of that
 time** (the user, 2026-12-12, «a», after asking what the rule adds). The decision is of
 those notices and of no other: that an agent of the role's stopped (its harness exited;
 its process is gone). While the manager or teamlead that would receive one is closed (its
-close accounted for), it is not written: one check, where the system writes that notice.
+close accounted for), `tell_stopped` in `agents/consumer.rs` skips the notice where it
+would be written.
 Nothing is kept to send later. At its next start the role's brief lists each of its agents
 with its present state, so it learns what is so and not what happened one notice at a
 time. A message of the user or of an agent to a closed role still waits for it (decision
 171). The test: a teamlead closed while thirty workers stop gets none of those notices,
-and its brief shows all thirty stopped. **As built on this branch those notices are
-written and wait**; the unit that builds the fixed sentences changes it.
+and its brief shows all thirty stopped.
 
 **The other notices of that row are not in the decision, and as built they are written to
 a closed role and wait for it like any message**: an agent was closed, stopped and is
