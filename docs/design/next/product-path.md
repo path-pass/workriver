@@ -17,8 +17,8 @@ do not give is an open point (section 6), never the implementer's choice.
 4. **The test never** calls an inner function, opens or writes the database, sends a
    request with an agent's token, or posts as an agent. It reads the page and, at step 18,
    its own git repository. No step needs a read of the API: the page shows all it checks.
-5. **One test double: the harness executable.** It stands where the configuration names
-   `claude`. Why only it: it is the one part that is not workriver's (sidecar.md 5B is
+5. **One test double: the harness executable.** The machine finds it as `claude`
+   in step 5. Why only it: it is the one part that is not workriver's (sidecar.md 5B is
    the boundary the adapter reads); a real model is paid, slow and does not do the same
    thing twice, and the steps would stop being fixed; every part of workriver (page,
    page service, data service, machine service, sidecar, Claude adapter, command line)
@@ -40,11 +40,11 @@ for every process the test starts; nothing of the user's machine is read.
 | What | Value |
 |---|---|
 | Data directory | `T/data`, empty, made by the test |
-| Configuration file (O1, O2) | `machine id` `01939f5a-0000-7000-8000-00000000c0de`; `socket` `T/data/api.sock` (machines.md 3.1, 4); no ssh address (machines.md 4: a machine used alone); `harness claude` `T/bin/claude` (the coverage check's L1 addition) |
+| Configuration file (O1, O2) | `machine id` `01939f5a-0000-7000-8000-00000000c0de`; `socket` `T/data/api.sock` (machines.md 3.1, 4); no ssh address (machines.md 4: a machine used alone) |
 | The always-on machine's name (O3) | `case-host` |
 | Account (O4) | name `case`, password `river-case-2026` |
 | The repository | `T/src/notes`, a git repository, branch `main`, one commit: file `notes.txt` = `one` and a line break; message `Start notes`; author and committer `Case <case@example.invalid>`, both dates `2026-01-01T00:00:00Z` |
-| The harness | `T/bin/claude`, the stand-in of section 3, executable; `--version` prints `2.1.340 (Claude Code)` |
+| The harness | `T/bin/claude`, the stand-in of section 3, executable, with `T/bin` first on the machine service's `PATH`; `--version` prints `2.1.340 (Claude Code)` |
 | The browser | Playwright's Chromium, locale `en-US`, 1440 × 900 |
 | Port | The page service's, a free port the test picks and passes (O1) |
 
@@ -138,9 +138,12 @@ the design only in Chinese, or not at all, is marked [O8].
    name and password and signs in (page.md 11; [O7]) · middle "Add your first project",
    right "pick a project" (page.md 11) · 10 s · C3, Z0 · *today*: the page shows only the
    command `workriver open` (`SignInPage.tsx:38`).
-5. **User** · the footer's "machines" (page.md 4, "机器" [O8]) · one card, `case-host`;
-   opened, its harnesses table: `claude`, `2.1.340` (page.md 6.2) · 10 s · L1 (the
-   harness and its version reported, X13; the machine's own row, O13) · *today*: the
+5. **User** · the footer's "machines" (page.md 4, "机器" [O8]) · one card, `case-host`.
+   No harness is named in a configuration file or registered at start. On that card the
+   user opens "add harness" and ticks Claude Code, leaving Codex unticked. The
+   machine finds and shows each ticked harness's path and version: `T/bin/claude`,
+   `2.1.340`. The user confirms. Only then is the harness recorded and listed in the
+   card's table (page.md 6.2) · 10 s · L1 (X13; the machine's own row, O13) · *today*: the
    table is built (`machines/Card.tsx:41`); harnesses are recorded only by the dev daemon
    (`dev/serve.rs:109`), with no version; no machine row is made at a first start.
 6. **User** · "＋" of the project list ("添加项目" [O8]): title `Case notes`, manager's
@@ -161,9 +164,11 @@ the design only in Chinese, or not at all, is marked [O8].
    W1 (the word from the service) · *today*: the form has no size (`acts.tsx:78`); the
    page maps the row's state alone (`projects/words.ts:21`).
 10. **User** · `i1`'s "⋯" → "delegate to a machine", `case-host`, confirmed once
-    (page.md 4, 10 W12; [O8]) · "Waiting to start", then "Under way", `case-host` at the
-    line's right end (README 5.2; page.md 4) · 60 s · RX (X1; the notice "This intent is
-    delegated to you."), L1, W1 · *today*: delegation built (`acts.tsx:126`); X1 runs only
+    (page.md 4, 10 W12; [O8]) · on delegation workriver writes to the teamlead in
+    `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2). The teamlead
+    gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
+    line's right end (README 5.2; page.md 4) · 60 s · RX (X1), L1, W1 · *today*:
+    delegation built (`acts.tsx:126`); X1 runs only
     in the seed (`work/mod.rs:645`, `dev/seed/mod.rs:661`); no notice; no 5.2 word.
 11. **Teamlead** · rule L1 · `i1`'s flow: nodes `i1#1` "Add the second line" and `i1#2`
     "Read notes.txt" (a double frame), an edge between them; the line key
@@ -191,9 +196,10 @@ the design only in Chinese, or not at all, is marked [O8].
     5.2) · (`git -C T/src/notes log -1 --format=%s main` prints `Add the second line`;
     `notes.txt` is `one`, `two`) · 60 s · C2 slice 4, W1 · *today*: the merges view is
     built (`Merges.tsx:74`); the routes exist (`team.rs:51`, `:33`).
-19. **workriver** · closes the teamlead (X3) and tells the manager · the teamlead's line
-    "closed by workriver"; in `i1`'s channel "The team is closed: the intent can be done."
-    (agents-cli.md 5.2) · 60 s · RX (X3 and the notice) · *today*: X3 has no code, only an
+19. **workriver** · closes the finished team's teamlead (X3) · the teamlead's line
+    "closed by workriver". Once the team is closed, workriver writes to the manager in
+    `i1`'s channel: "The team is closed: the intent can be done." (agents-cli.md 5.2) ·
+    60 s · RX (X3 and the notice) · *today*: X3 has no code, only an
     inventory row (`access/inventory.rs:597`); `intent done` is refused while the
     teamlead runs (`work/mod.rs:616`).
 20. **Manager** · rule M2 · `i1` under "ended (1)", "Done" (page.md 4; README 5.2); the
@@ -211,7 +217,7 @@ The same steps and script (machines.md 12.2; the plan's Z1 (b)). What changes:
 - **Machines.** `A`, always-on: the data service, its own machine service, the manager
   (U23). `B` and `C`, working machines: after step 5 the user adds each with "+ machine"
   (page.md 6.2, W7) and writes its three lines (machines.md 4); both cards say
-  "connected".
+  "connected". The user repeats step 5 on each card.
 - **The repository** is a bare repository on `A`, an `ssh://` URL, with the same first
   commit: the teamlead clones its base and pushes (data.md 6.1; a sentence of the `plan`
   guide, O14). Rule L1 begins with `git clone <the URL> $BASE` when `$BASE` is empty;
@@ -228,12 +234,12 @@ The same steps and script (machines.md 12.2; the plan's Z1 (b)). What changes:
 
 | # | What the designs do not settle | Recommendation |
 |---|---|---|
-| O1 | The configuration file: its path, format and key names, how the page service's port is set, and the harness's path (services.md 10 and machines.md 4 say "three lines" and leave the names to the designer; the harness line is the coverage check's L1 addition, written nowhere) | L1's plan names them; this case then copies them |
+| O1 | The configuration file: its path, format and key names, and how the page service's port is set (services.md 10 and machines.md 4 say "three lines" and leave the names to the designer) | L1's plan names them; this case then copies them |
 | O2 | The always-on machine's id: who makes it before the first start and its form (services.md 10 only reads it) | The page cannot show it before sign-in: `workriver machine` writes one if the file has none |
 | O3 | That machine's name (data.md 6.1 `machine.name`) | A line of the configuration file |
 | O4 | `workriver account password`: how the name is given; services.md 4.2 asks "on that terminal", which a test has only through a pseudo-terminal | A name argument; the test drives it through a pseudo-terminal |
 | O5 | The brief's first line for the manager and the worker; where it prints the project's id, a repository's base and worktrees, a merge request's id and commit (agents-cli.md 6 gives the teamlead's skeleton only) | C2 fixes the four first lines; the script reads them |
-| O6 | What an agent is given for a merge request (its `about` kind's spelling), for a gate answered, and what `task show` prints of a gate's answer (agents-cli.md 5.2 names only "Assigned to you." and its two notices) | C2 slice 1 fixes the three sentences |
+| O6 | What an agent is given for a merge request (its `about` kind's spelling), for a gate answered, and what `task show` prints of a gate's answer (agents-cli.md 5.2 fixes the notices of steps 10 and 19, not these details) | C2 slice 1 fixes the three sentences |
 | O7 | The sign-in form's words (page.md 11: "the account's name and password") | C3 |
 | O8 | English words the design gives only in Chinese or not at all: "添加项目", "机器", "还没有机器", the intent list's "＋", the row's "⋯", W12's confirmation, and the fields of W1 (none in page.md; data.md 6.1 needs a title and two harnesses) and of W8 | The en dictionary's words today: "Add a project" (Title, Manager, Teamlead, Harness, Model, "Add"), "Machines", "New intent", "Actions of i1", "Delegate…", "Delegate" |
 | O9 | The repository form's words and where a local path's machine is picked | Today's: "Add a repository", "A folder on a machine", "Machine", "Folder" |
