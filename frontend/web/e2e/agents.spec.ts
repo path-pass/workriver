@@ -70,27 +70,44 @@ test('what waits under a line: held at an unconfirmed message, "may be stuck" pa
   await expect(line(page, stopped.id).locator('[data-order="stop"]')).toHaveText('your stop of turn 3: not delivered: that turn has ended')
 })
 
-test('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
-  const p = await project(d, 'harbor')
-  const closedOnes = (await d.api.get<{ items: (Agent & { intent: string; blind: string | null })[] }>(`/api/agents?project=${p.id}&state=closed`)).items
-  const reviewer = closedOnes.find(a => a.blind !== null)!
-  const i = { project: p.id, id: reviewer.intent }
-  const reads: string[] = []
-  page.on('request', r => r.url().includes('state=closed') && reads.push(r.url()))
-  await openAgents(page, d, i)
-  await settled(page)
-  // The conversation reads them for its names (chat/agents.ts): the view takes that read.
-  const before = reads.length
-  await page.locator('[data-closed-fold]').click()
-  await expect(page.locator('[data-closed] > li').first()).toBeVisible()
-  await settled(page)
-  expect(reads, 'no read on unfolding').toHaveLength(before)
-  const mine = closedOnes.filter(a => a.intent === reviewer.intent)
-  await expect(page.locator('[data-closed-fold]')).toHaveText(`closed (${mine.length})`)
-  await expect(line(page, reviewer.id).locator('[data-says]')).toHaveText('closed by workriver')
-  await expect(line(page, reviewer.id)).toContainText('blind worker')
-  await expect(line(page, reviewer.id).locator('[data-blind]')).toContainText(/blind(made for i\d+#\d+|delivered; kept for questions until its teamlead closes it)/)
-  await expect(line(page, reviewer.id)).toContainText('it stays closed')
+// No agent of this copy runs or starts, so nothing writes to the agents while the case counts
+// reads: every agent but the managers closed, its close accounted for; each manager stopped by a
+// failed launch that waits for "start again". The agents closed in the seed, the reviewer among
+// them, are as seeded; the intent's live ones are closed beside them, and counted as they are.
+test.describe('fixed agents', () => {
+  test.use({
+    seeded: {
+      profile: 'small',
+      options: {
+        edit: `
+    update agent set state='closed', closed_generation=generation, close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role<>'manager' and not (closed_generation is generation and close_outcome is not null);
+    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`,
+      },
+    },
+  })
+
+  test('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
+    const p = await project(d, 'harbor')
+    const closedOnes = (await d.api.get<{ items: (Agent & { intent: string; blind: string | null })[] }>(`/api/agents?project=${p.id}&state=closed`)).items
+    const reviewer = closedOnes.find(a => a.blind !== null)!
+    const i = { project: p.id, id: reviewer.intent }
+    const reads: string[] = []
+    page.on('request', r => r.url().includes('state=closed') && reads.push(r.url()))
+    await openAgents(page, d, i)
+    await settled(page)
+    // The conversation reads them for its names (chat/agents.ts): the view takes that read.
+    const before = reads.length
+    await page.locator('[data-closed-fold]').click()
+    await expect(page.locator('[data-closed] > li').first()).toBeVisible()
+    await settled(page)
+    expect(reads, 'no read on unfolding').toHaveLength(before)
+    const mine = closedOnes.filter(a => a.intent === reviewer.intent)
+    await expect(page.locator('[data-closed-fold]')).toHaveText(`closed (${mine.length})`)
+    await expect(line(page, reviewer.id).locator('[data-says]')).toHaveText('closed by workriver')
+    await expect(line(page, reviewer.id)).toContainText('blind worker')
+    await expect(line(page, reviewer.id).locator('[data-blind]')).toContainText(/blind(made for i\d+#\d+|delivered; kept for questions until its teamlead closes it)/)
+    await expect(line(page, reviewer.id)).toContainText('it stays closed')
+  })
 })
 
 test('a line shows its facts on hover and on focus, and its id is copied', async ({ page, d, context }) => {
