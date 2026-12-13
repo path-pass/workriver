@@ -370,6 +370,30 @@ impl Swept {
     }
 }
 
+/// What the consumer gives a machine. Before is still a sweep until X25
+/// moves ahead of it. A deadline read at the timer asks whether a launch
+/// with no binding has even started (sidecar.md 2.7).
+#[derive(Debug)]
+pub enum MachineOrder<'a> {
+    Spawn(&'a Launch),
+    Kill(&'a AgentId, u32),
+    Observe(&'a AgentId, u32),
+    Deadline { agent: &'a AgentId, generation: u32, due: bool, unbound: bool },
+    Sweep(&'a ActionId, &'a SweepTarget),
+    /// A read answers its own caller outside the consumer's loop.
+    Processes(std::sync::mpsc::Sender<Result<Seen, String>>),
+}
+
+/// A local result travels through the same queue as an exit or a Swept.
+/// A launch is ready only when the sidecar says so, never by Spawned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Report {
+    Spawned(Result<ChildId, Fail>),
+    Killed(Killed),
+    Observed(Observed),
+    Deadline { left: Result<Option<std::time::Duration>, String>, due: bool, not_started: bool },
+}
+
 /// What goes into the daemon's one queue (runtime.md 12.1 item 4, 12.8). The entry makes
 /// `Connected` and `Frame` from an authenticated connection, and `Disconnected`; the runtime
 /// sends a child's exit, a sweep's completion and `Look`; `Changed`, `Give` and `LaunchDue`
@@ -393,6 +417,7 @@ pub enum Event {
     /// The launch timer of that generation ran out (sidecar.md 2.7).
     LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
+    Report { agent: AgentId, generation: u32, report: Report },
     /// A committed unit wrote or voided the delivery of this thing to this agent
     /// (`tell_on_commits`): it is given to the agent's bound sidecar (delivery.md R2).
     Give { thing: ThingId, agent: AgentId },
@@ -401,6 +426,28 @@ pub enum Event {
 /// The agent runtime (runtime.md 12.8). The daemon's consumer calls it after its unit
 /// returned, never inside it; no method waits for another process.
 pub trait Runtime: Send + Sync {
+    /// Local adapter (runtime.md 12.8). Only enqueue reports, even when
+    /// the machine knows the answer before the order returns. A sweep
+    /// already queues its own Swept on completion.
+    fn order(&self, order: MachineOrder<'_>, pending: &mut Vec<Event>) {
+        let (agent, generation, report) = match order {
+            MachineOrder::Spawn(l) => (&l.agent, l.generation, Report::Spawned(self.spawn(l))),
+            MachineOrder::Kill(a, g) => (a, g, Report::Killed(self.kill(a, g))),
+            MachineOrder::Observe(a, g) => (a, g, Report::Observed(self.observe(a, g))),
+            MachineOrder::Deadline { agent, generation, due, unbound } => {
+                let left = self.deadline(agent, generation);
+                let not_started = due && unbound && matches!(left, Ok(Some(d)) if d.is_zero()) && self.observe(agent, generation) == Observed::NotStarted;
+                (agent, generation, Report::Deadline { left, due, not_started })
+            }
+            MachineOrder::Sweep(action, target) => return self.sweep(action, target),
+            MachineOrder::Processes(reply) => {
+                let _ = reply.send(self.processes());
+                return;
+            }
+        };
+        pending.push(Event::Report { agent: agent.clone(), generation, report });
+    }
+
     /// Starts the sidecar child of a claimed launch. Returns when the child is started or
     /// could not be; what the sidecar does, and the child's exit, come as events.
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;

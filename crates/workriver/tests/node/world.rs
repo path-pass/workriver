@@ -132,7 +132,15 @@ impl World {
         let looks = Looks::default();
         let work = n.work(here);
         let ag = Agents { b: n.b, here, data: n.dir.path(), runtime: &Quiet, chat: n.chat, delivery: &deliveries, looks: &looks, work: &work };
-        Consumer::default().handle(&ag, Event::Changed, Instant::now()).failures
+        let mut consumer = Consumer::default();
+        let mut queue = std::collections::VecDeque::from([Event::Changed]);
+        let mut failures = Vec::new();
+        while let Some(event) = queue.pop_front() {
+            let handled = consumer.handle(&ag, event, Instant::now());
+            failures.extend(handled.failures);
+            queue.extend(handled.reports);
+        }
+        failures
     }
 
     /// A worker of the team, running on this machine.

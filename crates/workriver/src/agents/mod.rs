@@ -57,7 +57,7 @@ use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, ListedForm, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
@@ -1300,7 +1300,9 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
         for _ in 0..TRIES {
             let before = rows()?;
-            let seen = self.runtime.processes().map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
+            let (reply, reports) = std::sync::mpsc::channel();
+            self.runtime.order(MachineOrder::Processes(reply), &mut Vec::new());
+            let seen = reports.recv().map_err(|e| Error::Fault(Fault::new(FaultKind::Unavailable, e.to_string())))?.map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {
                 return Ok(listing(&before, seen));

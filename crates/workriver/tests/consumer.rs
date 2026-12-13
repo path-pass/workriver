@@ -2438,3 +2438,107 @@ fn x3_leaves_a_teamlead_with_a_pending_request_open_and_closes_none_the_user_clo
     assert!(!closes_by(&u, &lead).contains(&"workriver".to_string()), "closed already: {:?}", closes_by(&u, &lead));
     assert!(u.k.w.n.posted("team_closed").is_empty());
 }
+
+// Runtime 12.8: the test chooses when a report is taken, even when its
+// machine already knows the answer.
+#[test]
+fn a_close_can_arrive_between_a_look_and_its_report_of_death() {
+    let t = up();
+    let x = t.x();
+    t.cut(&x);
+    t.m.dead.lock().unwrap().insert((x.clone(), 1));
+    t.handle(Event::Look { agent: x.clone() });
+    assert_eq!(t.agent(&x).state, AgentState::Lost, "the look has not been reported yet");
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let close = close_of(&t, &x);
+    assert_eq!(t.state(&close).0, State::Waiting);
+    t.run();
+    assert_eq!(t.state(&close).0, State::Effect);
+    assert_eq!(t.sweeps.borrow().len(), 1);
+    t.no_failures();
+}
+
+#[test]
+fn a_hello_can_bind_before_the_look_reports_a_held_lock() {
+    let t = up();
+    let x = t.x();
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), agents::Unknown::Held);
+    let conn = t.cars.borrow_mut().get_mut(&x).unwrap().conn.take().unwrap();
+    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Disconnected);
+    t.handle(Event::Disconnected { conn });
+    assert_eq!(t.agent(&x).state, AgentState::Idle, "the look has not been reported yet");
+    t.connect(&x);
+    let hello = t.run_to(|e| matches!(e, Event::Connected { agent, .. } if *agent == x));
+    t.handle(hello);
+    t.run();
+    assert!(t.consumer.borrow().bound(&x).is_some());
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    assert_eq!(t.looks.of(&x, 1), agents::looks::Look::default());
+    t.no_failures();
+}
+
+fn resuming() -> (T, AgentId, u32) {
+    let t = up();
+    let x = t.x();
+    t.kill(&x);
+    let g = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    let before = t.run_to(|e| matches!(e, Event::Swept(s) if s.action == agents::ActionId::launch(&x, g)));
+    t.queue.borrow_mut().push_front(before);
+    (t, x, g)
+}
+
+#[test]
+fn a_close_can_arrive_before_a_spawn_failure_is_reported() {
+    let (t, x, g) = resuming();
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.before_answered(&x, g);
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    t.ag().close(&t.crew.team.tl, &x, g).unwrap();
+    t.m.dead.lock().unwrap().insert((x.clone(), g));
+    t.tell(Event::Look { agent: x.clone() });
+    t.run();
+    assert!(t.agent(&x).accounted());
+    t.no_failures();
+}
+
+#[test]
+fn the_deadline_and_the_kill_each_wait_for_their_report() {
+    let (t, x, g) = resuming();
+    *t.m.left.lock().unwrap() = Some(std::time::Duration::ZERO);
+    t.m.cannot_kill.store(true, std::sync::atomic::Ordering::SeqCst);
+    t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
+    let killed = || t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Kill(a, n) if *a == x && *n == g));
+    assert!(!killed(), "the deadline report is pending");
+    let deadline = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { due: true, .. } } if *agent == x && *generation == g));
+    t.handle(deadline);
+    assert!(killed());
+    assert!(!t.looks.of(&x, g).cannot_end, "the kill report is pending");
+    let kill = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Killed(_) } if *agent == x && *generation == g));
+    let h = t.consumer.borrow_mut().handle(&t.ag(), kill, t.clock.get());
+    assert!(t.looks.of(&x, g).cannot_end);
+    assert_eq!(h.launches_again, vec![(x.clone(), g)]);
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    assert!(h.failures.is_empty());
+}
+
+#[test]
+fn the_child_can_exit_before_the_spawn_report_is_taken() {
+    let (t, x, g) = resuming();
+    t.before_answered(&x, g);
+    let child = t.cars.borrow()[&x].child.unwrap();
+    t.cars.borrow_mut().get_mut(&x).unwrap().gone = true;
+    t.m.dead.lock().unwrap().insert((x.clone(), g));
+    t.handle(Event::ChildExited { agent: x.clone(), generation: g, child, error: Some("gone".into()) });
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    let spawn = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Spawned(Ok(c)) } if *agent == x && *generation == g && *c == child));
+    t.handle(spawn.clone());
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    let next = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    t.run();
+    assert_eq!(t.agent(&x).generation, next);
+    t.handle(spawn);
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped, "the late report did not replace the new child");
+    t.no_failures();
+}

@@ -201,6 +201,7 @@ impl Queue {
 
     /// What a handling asked of the shell at `now`; `pass` says the handling was a pass.
     pub fn after(&mut self, h: &Handled, t: &Timings, pass: bool, now: Instant) {
+        for report in &h.reports { self.put(report.clone()); }
         for agent in &h.deadlines {
             self.deadlines.insert(agent.clone(), now + t.observe_again);
         }
@@ -553,6 +554,7 @@ fn conn_of(e: &Event) -> Option<Conn> {
         | Event::Changed
         | Event::Look { .. }
         | Event::LaunchDue { .. }
+        | Event::Report { .. }
         | Event::Swept(_)
         | Event::Give { .. } => None,
     }

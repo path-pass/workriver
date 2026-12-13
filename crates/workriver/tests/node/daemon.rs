@@ -50,6 +50,9 @@ pub struct Machine {
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
+    pub spawn_error: Mutex<Option<Fail>>,
+    pub left: Mutex<Option<Duration>>,
+    pub cannot_kill: AtomicBool,
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
     pub running: Mutex<HashSet<String>>,
@@ -71,6 +74,9 @@ pub enum Mark {
 
 impl Runtime for Machine {
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
+        if let Some(error) = self.spawn_error.lock().unwrap().take() {
+            return Err(error);
+        }
         let child = ChildId(self.children.fetch_add(1, Ordering::SeqCst));
         self.out.lock().unwrap().push(Out::Spawn(launch.agent.clone(), launch.generation, child));
         Ok(child)
@@ -78,7 +84,7 @@ impl Runtime for Machine {
 
     fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
         self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
-        Killed::Signalled
+        if self.cannot_kill.load(Ordering::SeqCst) { Killed::NotNow("held".into()) } else { Killed::Signalled }
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -114,7 +120,7 @@ impl Runtime for Machine {
     }
 
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
-        Ok(Some(Duration::from_secs(120)))
+        Ok(Some(self.left.lock().unwrap().unwrap_or(Duration::from_secs(120))))
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
@@ -279,6 +285,7 @@ impl T {
     }
 
     pub fn after(&self, h: Handled) {
+        self.queue.borrow_mut().extend(h.reports);
         self.failures.borrow_mut().extend(h.failures);
         self.deadlines.borrow_mut().extend(h.deadlines);
         self.agents_told.set(self.agents_told.get() + usize::from(h.agents));
