@@ -12,7 +12,7 @@
 // Why the page below the zone: a page dropped above moves the rows up, and WebKit, where that
 // shortens the scroll range below the view, clamps the view to its end instead of keeping its
 // rows in place; with a page held below the zone the range stays long enough for the browser to
-// keep them (the user's decision, a page over the bound while the reader goes down). And a list
+// keep them (the manager's decision, a page over the bound while the reader goes down). And a list
 // at the newest does not drop its newest page as soon as it leaves the zone, to read it again.
 // The early read is only asked for: nothing waits for it, and a page above may be dropped
 // before it has come.

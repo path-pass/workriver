@@ -940,7 +940,7 @@ conversation stays the one that was open.
   zone, and a list that does not reach the newest asks for the page after its last early, once
   the zone meets that last page: going down, the page below is then mostly in before a page
   above is dropped (WebKit, where a drop above shortens the range below the view, clamps the
-  view to its end instead of keeping its rows; the user's decision of 2026-12-13, a page over
+  view to its end instead of keeping its rows; the manager's decision of 2026-12-13, a page over
   the bound meanwhile). It is only asked for early: nothing waits for it, and a page above
   may be dropped before it has come. So a page read at an end lies partly in the zone when it
   comes, or is the page held below it, and is kept, and a page is dropped only when it lies
