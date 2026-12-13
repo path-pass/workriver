@@ -516,8 +516,9 @@ message and the form it is given in; the user's read position; system messages.
 ## 9. The page's components (direction, N4)
 
 The input box, the bubbles and the status line of the present
-`conversations/` are material; a conversation's list is the page's own list of real rows,
-bounded to the pages within a view's height of the view ([page.md](page.md) section 7.1); the
+`conversations/` are material; a conversation's list is real rows, bounded to the pages
+within a view's height of the view, scrolled by shadcn's message scroller (**`@shadcn/react`
+0.3.1**, MIT; the user's decision of 2026-12-13; [page.md](page.md) section 7.1); the
 agent's output is windowed with **`react-virtuoso` 4.18.24** (MIT; approved; not the
 commercial `@virtuoso.dev/message-list`; no chat component library);
 N4 starts by measuring a 10,000-message channel; the @ picker is the existing `popover` and

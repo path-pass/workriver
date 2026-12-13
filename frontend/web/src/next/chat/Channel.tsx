@@ -1,24 +1,24 @@
-// A conversation's list (page.md 7.1, 21.4's P2a): its messages as real rows, each at its real
-// size, opened at the newest and held at its bottom, or around the message the address jumps
-// to, held at the view's middle (3.3); its place has one writer (hold.ts). When the view comes
-// within its height of the top it pages up; of the bottom of a list that does not reach the
-// newest, it goes on; a list that reaches the newest catches up by the reader (reads.ts). Each
-// row is a message as Message.tsx draws it, its chips looked up in the names its pages came with
-// and in the conversation's agents (agents.ts).
+// A conversation's list (page.md 7.1, 21.4's P2a): its messages as real rows, opened at the
+// newest or around the message the address jumps to (3.3). Its scrolling is shadcn's message
+// scroller's (@shadcn/react): at its end it follows new messages, and it keeps the reader's row
+// when a page comes above. When the view comes within its height of the top it pages up; of the
+// bottom of a list that does not reach the newest, it goes on; a list that reaches the newest
+// catches up by the reader (reads.ts). Each row is a message as Message.tsx draws it, its chips
+// looked up in the names its pages came with and in the conversation's agents (agents.ts).
 //
 // The page's marks (perf.md 5, `?perf=1`): `chat:mount` when the list first draws messages,
-// `chat:bottom` when it is first aligned to the bottom, `chat:at` when the message jumped to is
+// `chat:bottom` when it is first put at the bottom, `chat:at` when the message jumped to is
 // drawn, `chat:older` when an older page is drawn above.
-import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as calls from '../api/calls'
 import type { Reader } from '../api/live'
 import { useLive, useLiveContext } from '../api/useLive'
 import { Button } from '@/ui/primitives/button'
+import { MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller } from '@/ui/primitives/message-scroller'
 import { FailedRead, isNotHere, NotHere, Placeholder } from '../app/frames'
 import { perfMark } from '../app/perf'
 import { unnamed } from '../app/route'
 import type { Agents } from './agents'
-import { Holder, type Meets } from './hold'
 import type { Message } from '../api/types'
 import type { Held } from './list'
 import { MessageRow, PendingContext, SeenContext } from './Message'
@@ -27,7 +27,7 @@ import { Seen } from './seen'
 import { pendingId, sentSince, usePending, type Outbox } from './outbox'
 import { RefsContext, type Lookup } from './refs'
 import { Reads } from './reads'
-import { windowOf } from './window'
+import { windowOf, type Zone } from './window'
 import { useChatText } from './text'
 
 /** The conversation shown: a project's channel or an intent's, or a thread of it (`root`). */
@@ -142,34 +142,82 @@ export function Channel({ of, at, head, agents, outbox, opened }: { of: ChannelO
   )
 }
 
-/** The rows; tells the holder just before a commit changes them (React's one hook for that moment). */
-class Rows extends Component<{ hold: RefObject<Holder | null>; children: ReactNode }> {
-  getSnapshotBeforeUpdate() {
-    this.props.hold.current?.before()
-    return null
-  }
-  componentDidUpdate() {}
-  render() {
-    return this.props.children
-  }
-}
-
 /** A row drawn again only when its message or whether it is the one jumped to changes: a page put drawn the page alone. */
 const Row = memo(MessageRow)
 
-function List({ held, items, at, reads, heard, toNewest }: { held: Held; items: readonly Message[]; at?: string; reads: () => Reads | null; heard: boolean; toNewest: () => void }) {
+/** What the view meets: its rows (indexes among the rows), and the zone's (window.ts). */
+interface Meets {
+  first: number
+  last: number
+  zone: Zone
+}
+
+/** The rows in `box`, without the scroller's own spacer. */
+const rowsOf = (box: HTMLElement) => [...box.children].filter(r => (r as HTMLElement).dataset.row !== undefined)
+
+/** What the view of `scroller` meets of the rows in `box`, and the zone: the view and one view's height on each side of it. */
+function meetsOf(scroller: HTMLElement, box: HTMLElement): Meets {
+  const v = scroller.getBoundingClientRect()
+  const top = v.top - scroller.clientHeight
+  const bottom = v.bottom + scroller.clientHeight
+  const rows = rowsOf(box).map(r => r.getBoundingClientRect())
+  let first = -1
+  let last = -1
+  const zone = { first: -1, last: -1 }
+  rows.forEach((b, k) => {
+    if (b.bottom > v.top && b.top < v.bottom) {
+      if (first < 0) first = k
+      last = k
+    }
+    if (b.bottom > top && b.top < bottom) {
+      if (zone.first < 0) zone.first = k
+      zone.last = k
+    }
+  })
+  if (rows.length > 0 && rows[0]!.top > top) zone.first = -1
+  if (rows.length > 0 && rows[rows.length - 1]!.bottom < bottom) zone.last = rows.length
+  return { first, last, zone }
+}
+
+interface ListProps {
+  held: Held
+  items: readonly Message[]
+  at?: string
+  reads: () => Reads | null
+  heard: boolean
+  toNewest: () => void
+}
+
+/**
+ * The list's scrolling is shadcn's message scroller's: it opens at its end, follows new messages
+ * while the reader is at the bottom of a list that reaches the newest (a page read on below one
+ * that does not is not followed), and keeps the reader's row when a page comes above.
+ */
+function List(props: ListProps) {
   const { t } = useChatText()
+  if (props.items.length === 0) {
+    return (
+      <p className="px-4 py-6 text-sm text-ink-2" data-conversation-list="" data-count={0}>
+        {t('empty')}
+      </p>
+    )
+  }
+  return (
+    <MessageScrollerProvider autoScroll={props.held.end}>
+      <Rows {...props} />
+    </MessageScrollerProvider>
+  )
+}
+
+function Rows({ held, items, at, reads, heard, toNewest }: ListProps) {
+  const { t } = useChatText()
+  const { scrollToMessage } = useMessageScroller()
   // The marks of the list's opening and of each older page drawn (perf.md 5).
   const marked = useRef({ mount: false, bottom: false, at: false })
-  const empty = items.length === 0
-  // Rows that come at the bottom of a list that reached the newest before they came are new
-  // messages; any other are a page read on, which the list at its bottom does not follow.
-  const given = useRef(held)
-  const news = given.current.end && held.end
+  const given = useRef(items)
   const scroller = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const hold = useRef<Holder | null>(null)
-  // What the list asks of its reads, by what the view meets (each time it is put or scrolled).
+  // What the list asks of its reads, by what the view meets.
   const ask = useRef<(m: Meets) => void>(() => {})
   ask.current = m => {
     const r = reads()
@@ -185,8 +233,9 @@ function List({ held, items, at, reads, heard, toNewest }: { held: Held; items: 
     // between them and the zone, until it is collapsed; the reads go on.
     const w = windowOf(
       held.pages.map(p => p.items.length),
-      box.current!.children.length,
+      rowsOf(box.current!).length,
       m.zone,
+      held.end,
     )
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
     const from = Math.min(...kept)
@@ -196,65 +245,62 @@ function List({ held, items, at, reads, heard, toNewest }: { held: Held; items: 
     if (w.onward && !held.end) void r.onward(held)
     r.keep(held, from, to)
   }
+  const look = useCallback(() => {
+    if (scroller.current && box.current) ask.current(meetsOf(scroller.current, box.current))
+  }, [])
+  // Opened at a message: it is put at the view's middle (otherwise the scroller opened at its end).
   useLayoutEffect(() => {
-    if (empty) return
-    const jumped = at !== undefined && items.some(m => m.id === at)
-    const h = new Holder(scroller.current!, box.current!, jumped ? { at: 'centre', id: at } : { at: 'bottom' }, held.end, m => ask.current(m))
-    hold.current = h
-    return () => {
-      h.close()
-      hold.current = null
-    }
-    // The holder is made once for the list's rows; it reads what changes through `ask`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [empty])
-  useLayoutEffect(() => {
-    const was = given.current
-    given.current = held
-    const h = hold.current
-    if (h === null) return
-    h.reaches = held.end
-    if (!news) h.letGo()
-    h.committed()
     const m = marked.current
-    if (!m.mount) {
-      m.mount = true
-      perfMark('chat:mount')
-    }
-    if (!m.bottom && h.place.at === 'bottom') {
+    m.mount = true
+    perfMark('chat:mount')
+    if (at !== undefined && items.some(x => x.id === at)) {
+      scrollToMessage(at, { align: 'center' })
+      m.at = true
+      perfMark('chat:at')
+    } else {
       m.bottom = true
       perfMark('chat:bottom')
     }
+    // Once, when the list is first drawn.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // What the view meets is looked at when the rows change (after the scroller has kept its place),
+  // when they or the view change size, and at each scroll.
+  useLayoutEffect(() => {
+    const rows = new MutationObserver(look)
+    rows.observe(box.current!, { childList: true })
+    const sized = new ResizeObserver(look)
+    sized.observe(scroller.current!)
+    sized.observe(box.current!)
+    return () => {
+      rows.disconnect()
+      sized.disconnect()
+    }
+  }, [look])
+  useLayoutEffect(() => {
+    const was = given.current
+    given.current = items
+    const m = marked.current
     if (!m.at && at !== undefined && items.some(x => x.id === at)) {
       m.at = true
       perfMark('chat:at')
     }
-    const first = was.items[0]
+    const first = was[0]
     if (first !== undefined && items.findIndex(x => x.id === first.id) > 0) perfMark('chat:older')
   })
-  if (empty) {
-    return (
-      <p className="px-4 py-6 text-sm text-ink-2" data-conversation-list="" data-count={0}>
-        {t('empty')}
-      </p>
-    )
-  }
   return (
-    <div className="relative min-h-0 flex-1" data-conversation-list="" data-count={items.length} data-first={items[0]!.id} data-last={items[items.length - 1]!.id} data-end={held.end ? '' : undefined} role="log" aria-label={t('list')}>
-      <div ref={scroller} className="h-full overflow-y-auto [overflow-anchor:none]" tabIndex={0} data-scroller="">
-        {/* A pixel below the last row: the scroll range is whole pixels, a row's height need not be. */}
-        <div ref={box} className="pb-px" data-rows="">
-          <Rows hold={hold}>
-            {/* A message sent from here is one row from its draft on: the row drawn for it becomes
-                the written one, so the reader's row held across that change is not lost. */}
-            {items.map(m => (
-              <div key={m.draft !== null ? pendingId(m.draft) : m.id} data-row={m.id}>
-                <Row m={m} at={m.id === at} />
-              </div>
-            ))}
-          </Rows>
-        </div>
-      </div>
+    <MessageScroller className="flex-1" data-conversation-list="" data-count={items.length} data-first={items[0]!.id} data-last={items[items.length - 1]!.id} data-end={held.end ? '' : undefined}>
+      <MessageScrollerViewport ref={scroller} data-scroller="" aria-label={t('list')} onScroll={look}>
+        <MessageScrollerContent ref={box} className="gap-0" data-rows="">
+          {/* A message sent from here is one row from its draft on: the row drawn for it becomes
+              the written one, so the reader's row is not lost with the change. */}
+          {items.map(m => (
+            <MessageScrollerItem key={m.draft !== null ? pendingId(m.draft) : m.id} messageId={m.id} data-row={m.id} className="[content-visibility:visible]">
+              <Row m={m} at={m.id === at} />
+            </MessageScrollerItem>
+          ))}
+        </MessageScrollerContent>
+      </MessageScrollerViewport>
       {/* Away from the newest: the way back to it, marked once a notice came (nothing knows how many). */}
       {!held.end && (
         <Button size="sm" variant="secondary" className="absolute right-4 bottom-3 shadow-sm" data-to-newest="" data-heard={heard ? '' : undefined} aria-label={heard ? t('toNewestHeard') : undefined} onClick={toNewest}>
@@ -262,14 +308,14 @@ function List({ held, items, at, reads, heard, toNewest }: { held: Held; items: 
           {heard && <span className="size-1.5 rounded-full bg-primary" aria-hidden />}
         </Button>
       )}
-    </div>
+    </MessageScroller>
   )
 }
 
-/** The rows (indexes in `box`) that hold an end of the selection. */
+/** The rows (indexes among the rows in `box`) that hold an end of the selection. */
 function guarded(box: HTMLElement): number[] {
   const s = document.getSelection()
   if (s === null || s.isCollapsed) return []
-  const rows = [...box.children]
+  const rows = rowsOf(box)
   return [s.anchorNode, s.focusNode].map(n => rows.findIndex(r => n !== null && r.contains(n))).filter(k => k >= 0)
 }
