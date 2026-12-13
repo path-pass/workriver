@@ -44,7 +44,8 @@ pub enum Role {
 }
 
 impl Role {
-    pub(crate) fn as_str(self) -> &'static str {
+    /// Its name, as stored and as on the wire.
+    pub fn as_str(self) -> &'static str {
         match self {
             Role::Manager => "manager",
             Role::Teamlead => "teamlead",
