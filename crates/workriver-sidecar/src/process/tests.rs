@@ -2245,16 +2245,22 @@ fn with_members(n: u32) -> Scripted {
     t
 }
 
-/// The real end of a close (`ending::drive`, TERM due `term_after` from its start, KILL 2 s
-/// after the look that gives TERM) on `t`, its held leader exited once the table has it gone:
-/// the outcome. The set has no deadline of its own (a slow machine does not make a send
-/// `unverifiable`); the end's own deadline stays. `wait` as the loop's.
-fn close_on(t: &Scripted, term_after: Duration, wait: impl FnMut(Duration) -> Instant) -> crate::protocol::CloseOutcome {
+/// A close's snapshot of `t`, its held leader living: the set, and the leader's hold. The set
+/// has no deadline of its own (a slow machine does not make a send `unverifiable`).
+fn closing(t: &Scripted) -> (Set, ChildHold) {
     use crate::host::tied::{Moment, look_for};
     let child = ChildHold::new(HARNESS);
-    let began = Instant::now();
     let lk = look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), Moment::Close { leader_lives: true });
-    let mut set = crate::host::tied::snapshot(t, lk, None);
+    (crate::host::tied::snapshot(t, lk, None), child)
+}
+
+/// The real end of a close (`ending::drive`, TERM due `term_after` from its start, KILL 2 s
+/// after the look that gives TERM) on `t`, begun before its snapshot ([`closing`]), its held
+/// leader exited once the table has it gone: the outcome. The end's own deadline stays. `wait`
+/// as the loop's.
+fn close_on(t: &Scripted, term_after: Duration, wait: impl FnMut(Duration) -> Instant) -> crate::protocol::CloseOutcome {
+    let began = Instant::now();
+    let (mut set, child) = closing(t);
     let exited = || {
         let gone = !t.alive(HARNESS);
         if gone {
@@ -2316,23 +2322,36 @@ fn one_member_at_a_close_has_term_and_kill_after_the_leader() {
     assert!(pids(&out.ended).contains(&HARNESS) && pids(&out.ended).contains(&MEMBER), "{out:?}");
 }
 
-/// A close's TERM to 40 members already held: once KILL is due (here when the send to the
-/// fifth has been made) the TERMs stop before the next process, and the held leader has KILL
-/// next (code review P2-4: [`Set::signal_until`]'s yield alone). What had TERM is a prefix
-/// of the members, the fifth at most, wherever KILL fell due; none has TERM after the
-/// leader's KILL; and the members not reached are `ended` by their KILL in the outcome.
+/// A close's TERM to 40 members: once KILL is due (here when the send to the fifth has been
+/// made) the TERMs stop before the next process, and the held leader has KILL next (code
+/// review P2-4: [`Set::signal_until`]'s yield alone). The members held at the snapshot, and a
+/// batch that joins after it (re-check P2-2: given TERM by the TERM's rescan, with the same
+/// yield). What had TERM is a prefix of the members, the fifth at most, wherever KILL fell
+/// due; none has TERM after the leader's KILL; and the members not reached are `ended` by
+/// their KILL in the outcome.
 #[test]
 fn a_closes_term_stops_where_kill_is_due() {
-    let t = with_members(40);
-    kill_due_at(&t, &format!("signal {}", MEMBER + 4), None);
-    let out = close_on(&t, crate::host::ending::CLOSE_TERM, sleep);
-    let termed = before_the_leaders_kill(&t, libc::SIGTERM);
-    assert!(termed.len() <= 5 && termed.iter().copied().eq(MEMBER..MEMBER + termed.len() as u32), "TERM before the leader's KILL: {termed:?}");
-    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
-    let after: Vec<u32> = t.sends().into_iter().skip_while(|s| *s != (HARNESS, libc::SIGKILL)).filter(|(_, s)| *s == libc::SIGTERM).map(|(p, _)| p).collect();
-    assert_eq!(after, [] as [u32; 0], "TERM after the leader's KILL");
-    for pid in MEMBER..MEMBER + 40 {
-        assert!(pids(&out.ended).contains(&pid), "{pid} not ended: {out:?}");
+    for joined in [false, true] {
+        let t = with_members(40);
+        if joined {
+            // Out of the table until the snapshot's listing has been read.
+            let mut batch = Vec::new();
+            for pid in MEMBER..MEMBER + 40 {
+                t.edit(pid, |p| batch.push(p.clone()));
+                t.remove(pid);
+            }
+            t.at("list", Box::new(move |procs, _| procs.extend(batch.drain(..).map(|p| (p.row.pid, p)))));
+        }
+        kill_due_at(&t, &format!("signal {}", MEMBER + 4), None);
+        let out = close_on(&t, crate::host::ending::CLOSE_TERM, sleep);
+        let termed = before_the_leaders_kill(&t, libc::SIGTERM);
+        assert!(termed.len() <= 5 && termed.iter().copied().eq(MEMBER..MEMBER + termed.len() as u32), "joined {joined}: TERM before the leader's KILL: {termed:?}");
+        assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
+        let after: Vec<u32> = t.sends().into_iter().skip_while(|s| *s != (HARNESS, libc::SIGKILL)).filter(|(_, s)| *s == libc::SIGTERM).map(|(p, _)| p).collect();
+        assert_eq!(after, [] as [u32; 0], "TERM after the leader's KILL");
+        for pid in MEMBER..MEMBER + 40 {
+            assert!(pids(&out.ended).contains(&pid), "joined {joined}: {pid} not ended: {out:?}");
+        }
     }
 }
 
@@ -2357,20 +2376,32 @@ fn a_closes_look_between_its_moments_stops_where_kill_is_due() {
 
 /// A look that comes late, TERM and KILL both due (re-check P2-1): each process has both in
 /// turn, the held leader first, as 6.1 orders them, and no member has its TERM before the
-/// leader's KILL. The look is the loop's second, its time given by its wait, 25 ms before the
-/// deadline.
+/// leader's KILL. The look is the end's own, at its deadline less half a look.
 #[test]
 fn a_late_look_gives_term_and_kill_in_turn_the_leader_first() {
+    use crate::host::ending::{CLOSE_TERM, Ending, TICK};
     let t = with_members(3);
-    let mut waits = 0;
-    let began = Instant::now();
-    close_on(&t, crate::host::ending::CLOSE_TERM, |d| {
-        waits += 1;
-        if waits == 1 { began + crate::host::ending::CLOSE_ALL - Duration::from_millis(25) } else { sleep(d) }
-    });
+    let (mut set, _child) = closing(&t);
+    let mut end = Ending::new(Instant::now(), CLOSE_TERM);
+    let sigs = end.moment(end.deadline() - TICK / 2);
+    end.act(&mut set, &t, &sigs);
     let (term, kill) = (libc::SIGTERM, libc::SIGKILL);
     let order: Vec<(u32, libc::c_int)> = t.sends().into_iter().filter(|(p, _)| *p == HARNESS || *p >= MEMBER).collect();
     assert_eq!(order, [(HARNESS, term), (HARNESS, kill), (MEMBER, term), (MEMBER, kill), (MEMBER + 1, term), (MEMBER + 1, kill), (MEMBER + 2, term), (MEMBER + 2, kill)]);
+}
+
+/// A failed start's end (TERM due at once) whose snapshot took until half a look before its
+/// deadline (re-check P1-1): its first look is at the time after the snapshot, TERM and KILL
+/// both due there, and the leader has the two, in turn. The snapshot's boot waits for that
+/// fact, wherever the end began.
+#[test]
+fn a_failed_starts_end_entered_late_gives_term_then_kill() {
+    use crate::host::ending::{CLOSE_ALL, TICK};
+    let t = with_members(0);
+    let late = Instant::now() + CLOSE_ALL - TICK / 2;
+    t.at("boot", Box::new(move |_, _| std::thread::sleep(late.saturating_duration_since(Instant::now()))));
+    close_on(&t, Duration::ZERO, sleep);
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
 }
 
 /// A failed start's end (TERM due at once) whose first TERM takes until KILL is due (re-check

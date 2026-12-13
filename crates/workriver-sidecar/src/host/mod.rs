@@ -596,7 +596,7 @@ impl Host {
     }
 
     /// The end under way: at each moment the set is signalled and then scanned again for what
-    /// is new, which is signalled too, one process a signal (TERM, then KILL; [`ending::give`]);
+    /// is new, which is signalled too, one process a signal (TERM, then KILL; [`Ending::act`]);
     /// then the leader is reaped and the outcome is the set's (2.8, 6.1 steps 5 to 7).
     fn tick_ending(&mut self, now: Instant) {
         let Some(e) = self.ending.as_mut() else { return };
@@ -609,11 +609,8 @@ impl Host {
         self.leave_on();
         let e = self.ending.as_mut().expect("the end under way");
         let set = self.set.get_or_insert_with(|| tied::snapshot(table, tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by), None));
-        if !sigs.is_empty() {
-            ending::give(set, table, &sigs, e.scan_until(), e.next_signal());
-        }
         // Decided on what is read after this look's signals, yielding to the next signal.
-        let gone = set.gone_until(table, e.next_signal());
+        let gone = e.act(set, table, &sigs);
         // Finished on the time after this look's work, never the time it began at.
         if let Some(f) = e.finish(std::time::Instant::now(), gone, self.harness.as_ref().is_none_or(harness::Harness::drained)) {
             let group = set.outcome(table);

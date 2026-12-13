@@ -163,6 +163,16 @@ impl Ending {
         next.checked_sub(TICK).unwrap_or(next)
     }
 
+    /// A look's work after its [`Ending::moment`], the same at every end (6.1 step 5; 6.1.1):
+    /// its signals `sigs` given to `set` on `table` ([`give`]), then whether everything the set
+    /// holds is gone, read after them; each yielding to the next signal.
+    pub fn act(&self, set: &mut crate::process::set::Set, table: &dyn crate::process::Table, sigs: &[libc::c_int]) -> bool {
+        if !sigs.is_empty() {
+            give(set, table, sigs, self.scan_until(), self.next_signal());
+        }
+        set.gone_until(table, self.next_signal())
+    }
+
     /// Read `gone` **after** sending signals. Finish when the leader and everything the set
     /// holds are gone, both pipes have been read to the end and the loop has taken every
     /// line. At the deadline, finish regardless and list any survivors as `alive`.
@@ -176,17 +186,18 @@ impl Ending {
 }
 
 /// An end driven to its finish on one thread (a start that failed, 2.4, with TERM due at once):
-/// begun at `began`, before its snapshot was taken (the snapshot counts), TERM due
-/// `term_after` later at the latest; its moments given to `set` on `table`, each with its
-/// rescan; `exited` asked at each look whether the leader has exited (and how); `wait` sleeps
-/// up to the given time and gives the time after it. Each look's finish and its wait are
-/// decided on the time after its work (a later time `wait` gave kept). It returns by the
-/// deadline, whatever the processes do: the outcome, and the leader's exit if it was seen
-/// (only then is it to be reaped).
+/// begun at `began`, before its snapshot was taken (the snapshot counts against the deadline),
+/// TERM due `term_after` later at the latest; its first look at the time after the snapshot, so
+/// the snapshot takes nothing of the time between TERM and KILL; its moments given to `set` on
+/// `table`, each with its rescan; `exited` asked at each look whether the leader has exited
+/// (and how); `wait` sleeps up to the given time and gives the time after it. Each look's
+/// finish and its wait are decided on the time after its work (a later time `wait` gave kept).
+/// It returns by the deadline, whatever the processes do: the outcome, and the leader's exit if
+/// it was seen (only then is it to be reaped).
 pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::Set, began: Instant, term_after: Duration, mut exited: impl FnMut() -> Option<String>, mut wait: impl FnMut(Duration) -> Instant) -> (crate::protocol::CloseOutcome, Option<String>) {
     let mut end = Ending::new(began, term_after);
     let mut exit = None;
-    let mut now = began;
+    let mut now = Instant::now().max(began);
     loop {
         if exit.is_none()
             && let Some(how) = exited()
@@ -195,10 +206,7 @@ pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::S
             exit = Some(how);
         }
         let sigs = end.moment(now);
-        if !sigs.is_empty() {
-            give(set, table, &sigs, end.scan_until(), end.next_signal());
-        }
-        let gone = set.gone_until(table, end.next_signal());
+        let gone = end.act(set, table, &sigs);
         let after = Instant::now().max(now);
         if end.finish(after, gone, true).is_some() {
             return (set.outcome(table), exit);
