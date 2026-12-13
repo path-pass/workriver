@@ -157,6 +157,11 @@ the other layers; a module otherwise. Each says what state it owns and who may c
    through its port. The store checks from its registry and holds no business rule.
 3. **Reads go through the owner too.** A module gets another's data from that module's read
    functions, not from a read connection of its own on the other's tables.
+   In the store, each owner's adapter is its own file, and no adapter's SQL names a table
+   another creates: where a read needs another owner's record, the owner reads it through
+   that one's port, or keeps a value that never changes on its own row (a merge request its
+   intent's project, a gate its card's message). A test of the tree holds it
+   (`tests/boundaries.rs`, `no_adapter_names_another_owners_table`).
 4. **Chat's records are reachable only through the chat crate's functions**: it exports no
    table name and its port's methods are called only inside it (its witness, section 4.5
    item 2). Its SQLite implementation is in the store (item 2).

@@ -321,9 +321,8 @@ export interface MergeRequest {
   repository: string
   branch: string
   head_sha: string
-  machine: string
   state: MergeRequestState
-  result: { machine: string; repository: string; request_sha: string; outcome: { merged: { sha: string; how: MergeHow } } | { failed: { note: string | null } } } | null
+  result: { repository: string; request_sha: string; outcome: { merged: { sha: string; how: MergeHow } } | { failed: { note: string | null } } } | null
   shows: Shows
 }
 

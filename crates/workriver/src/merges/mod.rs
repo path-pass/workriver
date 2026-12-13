@@ -1,7 +1,7 @@
 //! `merges` (code.md 4.3): merge requests and their results (README 5.6).
 //!
-//! It owns `merge_request` and `merge_result`, the team's machine's: the team merges, so the
-//! team records. Its commands are permissions.md T12, T13 and T13a; its read is R9, with what
+//! It owns `merge_request` and `merge_result`: the team merges, so the team's teamlead
+//! records. Its commands are permissions.md T12, T13 and T13a; its read is R9, with what
 //! a request shows. There is no queue, no turn and no sending back: the manager answers a
 //! request in the intent's channel. Whether a commit was reviewed is shown, never enforced.
 
@@ -87,8 +87,8 @@ fn intent_of<B: WorkStore>(b: &B, view: &B::View<'_>, id: &IntentId) -> Result<I
 }
 
 impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
-    /// A team-machine write of one request: binds, resolves, authorizes, checks that the
-    /// caller's agent row is on this machine. `f` gets the author's scope: the principal
+    /// A team's write of one request: binds, resolves, authorizes, checks that the caller's
+    /// agent row is on this machine. `f` gets the author's scope: the principal
     /// stays in its view.
     fn team_side<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Author, &Row, Intent, MergeRequest) -> Result<T, Error>) -> Result<T, Error> {
         self.b.write(|unit| {
@@ -98,9 +98,6 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             let intent = intent_of(self.b, view, &request.intent)?;
             let row = authorize(&p, action, &Target::intent(&intent.project, &intent.id))?;
             work::require_on_machine(&p, &self.here.me, row)?;
-            if request.machine != self.here.me {
-                return Err(Error::Invalid(format!("{row}: merge request {id} is machine {}'s", request.machine).into()));
-            }
             let by = author(&p)?;
             f(unit, by, row, intent, request)
         })
@@ -136,11 +133,11 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 id: MergeRequestId::new(),
                 line: line.clone(),
                 intent: intent.id.clone(),
+                project: intent.project.clone(),
                 repository,
                 branch: branch.to_string(),
                 head_sha: head_sha.to_string(),
                 state: RequestState::Requested,
-                machine: self.here.me.clone(),
             };
             self.b.insert_request(O, unit, &request)?;
             self.posts.requested(unit, &by?, &work::channel(&intent), &request)?;
@@ -187,7 +184,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
             if request.state != RequestState::Requested {
                 return Err(Error::Invalid(format!("{row}: merge request {id} is withdrawn").into()));
             }
-            let result = MergeResult { request: id.clone(), machine: request.machine.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone() };
+            let result = MergeResult { request: id.clone(), repository: request.repository.clone(), request_sha: request.head_sha.clone(), outcome: outcome.clone() };
             self.b.insert_result(O, unit, &result)?;
             self.posts.result(unit, &by?, &work::channel(&intent), &request, &result)?;
             Ok(())
@@ -239,7 +236,7 @@ pub struct Shows {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeView {
     pub request: MergeRequest,
-    /// The result the request's own machine recorded.
+    /// The result the request's teamlead recorded.
     pub result: Option<MergeResult>,
     pub shows: Shows,
 }
@@ -327,9 +324,8 @@ pub fn of_intent<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Call
     Ok(views(b, view, b.requests(O, view, intent)?)?)
 }
 
-/// R9 every merge request of a project in one order (page.md 14.1 and 21.2, the page's
-/// merges): by its intent's rank, then by request id. Requests of intents of equal rank are
-/// one run by request id (the page groups them by intent itself, section 6.1).
+/// R9 every merge request of a project, by request id. The page's order (page.md 14.1 and
+/// 21.2, its intent's rank first) is put by `views`, which reads the intents to name them.
 pub fn of_project<B: MergesStore + WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, project: &ProjectId) -> Result<Vec<MergeView>, Error> {
     let p = c.principal(view)?;
     authorize(&p, Action::ReadMerges, &Target::project(project))?;

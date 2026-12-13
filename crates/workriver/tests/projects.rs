@@ -106,9 +106,11 @@ fn w1_the_user_makes_a_project_in_the_project_stream() {
     assert_eq!((p.title.as_str(), p.state), ("one", ProjectState::Open));
     let counters = rd::project(&n, &id);
     assert_eq!(counters.start_try, 0);
-    // data.md 2: its manager's machine is a column, written at the make: the machine that
-    // makes it (services.md 11.3 step 1).
-    assert_eq!(counters.machine, n.me);
+    // data.md 2, decision 185: the project is on no machine; its manager's row, made with
+    // it, is on the machine that makes it.
+    let user = n.user_caller();
+    let manager = n.b.read(|v| workriver::agents::manager_of(n.b, v, &user, &id)).unwrap();
+    assert_eq!(manager.machine, Some(n.me.clone()));
     assert_eq!(rd::open_projects(&n, &n.user_caller()).unwrap(), vec![p]);
 }
 

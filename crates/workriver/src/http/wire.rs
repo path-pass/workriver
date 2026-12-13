@@ -285,7 +285,7 @@ fn result(r: &MergeResult) -> Value {
         Outcome::Merged { sha, how } => json!({"merged": {"sha": sha, "how": match how { Way::FastForward => "fast_forward", Way::MergeCommit => "merge_commit", Way::Other => "other" }}}),
         Outcome::Failed { note } => json!({"failed": {"note": note}}),
     };
-    json!({"machine": r.machine.as_str(), "repository": r.repository.as_str(), "request_sha": r.request_sha, "outcome": outcome})
+    json!({"repository": r.repository.as_str(), "request_sha": r.request_sha, "outcome": outcome})
 }
 
 fn shows(s: &Shows) -> Value {
@@ -303,7 +303,7 @@ pub fn merge_request(v: &MergeView) -> Value {
     let r = &v.request;
     json!({
         "id": r.id.as_str(), "line": r.line.as_str(), "intent": r.intent.as_str(), "repository": r.repository.as_str(),
-        "branch": r.branch, "head_sha": r.head_sha, "machine": r.machine.as_str(),
+        "branch": r.branch, "head_sha": r.head_sha,
         "state": match r.state { RequestState::Requested => "requested", RequestState::Withdrawn => "withdrawn" },
         "result": v.result.as_ref().map(result),
         "shows": shows(&v.shows),

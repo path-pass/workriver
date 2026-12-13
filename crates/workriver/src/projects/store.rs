@@ -37,10 +37,6 @@ pub struct Project {
     pub lead: Model,
     /// Raised when the user starts the manager again.
     pub start_try: i64,
-    /// The machine its manager runs on (data.md 2), written when the project is made: the
-    /// machine that makes it (the always-on machine's id does not exist before services.md
-    /// 11.3 step 5). `project edit` of it (W2) is not built yet.
-    pub machine: MachineId,
 }
 
 /// A repository's own code source.
@@ -200,42 +196,4 @@ pub trait Port: Backend {
 
     /// Calls `f` after every commit that changed one of these tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::store::projects::{V1, v1};
-    use crate::store::{Schema, Sqlite, Version};
-    use workriver_unit::{Backend, MachineId};
-
-    use super::*;
-    use crate::ids::Fresh;
-
-    const O: Own = Own(());
-
-    fn store(dir: &std::path::Path) -> Sqlite {
-        let schema = Schema::new(vec![Version { tables: V1.to_vec(), step: v1 }]).unwrap();
-        Sqlite::open(&dir.join("db.sqlite"), &schema).unwrap()
-    }
-
-    /// services.md 11.3 step 1: a project's machine is its `machine_id`, written as given.
-    #[test]
-    fn a_projects_machine_is_its_column() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let b = store(dir.path());
-        let other = MachineId::parse("0193a000-0000-7000-8000-00000000000b").unwrap();
-        let p = Project {
-            id: ProjectId::new(),
-            title: "p".into(),
-            state: ProjectState::Open,
-            manager: Model { harness: "claude".into(), model: None },
-            lead: Model { harness: "claude".into(), model: None },
-            start_try: 0,
-            machine: other.clone(),
-        };
-        b.write(|u| b.insert_project(O, u, &p)).unwrap();
-        b.write(|u| b.update_project(O, u, &Project { title: "q".into(), ..p.clone() })).unwrap();
-        let read = b.read(|v| b.project(O, v, &p.id)).unwrap().unwrap();
-        assert_eq!((read.machine, read.title.as_str()), (other, "q"));
-    }
 }

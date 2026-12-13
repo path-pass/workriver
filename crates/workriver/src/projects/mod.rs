@@ -95,10 +95,9 @@ pub fn add_project<B: ProjectsStore>(b: &B, here: &Here, caller: &Caller<'_, B>,
             manager: new.manager.clone(),
             lead: new.lead.clone(),
             start_try: 0,
-            machine: here.me.clone(),
         };
         b.insert_project(O, unit, &project)?;
-        roles.project_made(unit, &project.id, &project.machine)?;
+        roles.project_made(unit, &project.id, &here.me)?;
         Ok(project.id)
     })
 }
