@@ -1,6 +1,7 @@
 //! What each case expects of each version it was measured on: the verdict of every point, by
 //! case. The one place where a behaviour true only of some versions is said: a version's own
-//! list. A version with no list is run and reported, not compared. Measured so far: 0.174.0.
+//! list. In verify mode a version with no list fails every case. Collect mode reports
+//! the verdicts without comparing them.
 
 use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 use Kind::{Baseline, Checked};
@@ -19,7 +20,7 @@ pub enum Kind {
 pub type Entry = (&'static str, &'static str, Verdict, Kind);
 
 /// The versions known, each with its list.
-pub const VERSIONS: &[(&str, &[Entry])] = &[("0.174.0", V0_174_0)];
+pub const VERSIONS: &[(&str, &[Entry])] = &[("0.174.0", V0_174_0), ("0.177.4", V0_174_0)];
 
 /// The points `case` expects of `version`, in order; `None` when the version is not known.
 pub fn expected(version: &str, case: &str) -> Option<Vec<(&'static str, Verdict)>> {
@@ -46,8 +47,7 @@ pub fn compare(expected: &[(&str, Verdict)], found: &[(String, Verdict, String)]
     d
 }
 
-/// codex-cli 0.174.0: 143 points of 27 cases. A `Baseline` point has no counter-frames
-/// (`every_case_can_fail`): baseline only, it detects change and proves nothing.
+/// Both versions gave the same verdicts on all 199 points of the 48 scripted cases.
 const V0_174_0: &[Entry] = &[
     ("m1_handshake_start_resume", "handshake userAgent", Found, Checked),
     ("m1_handshake_start_resume", "thread/start (user)", Found, Checked),

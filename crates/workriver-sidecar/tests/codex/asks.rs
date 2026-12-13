@@ -267,7 +267,7 @@ pub fn judge_a8(g: &Got) -> Point {
 
 /// A11, Real (M14's given, the reviewer `user`): a file approval. Expected (5.5, as corrected by
 /// commit 6): the request names its `fileChange` item, and that item's `tool` row holds the
-/// diff (Codex's `changes`); the request row has no diff of its own: the diff is stored once.
+/// unified diff (4.3). The request row has no diff of its own.
 /// Red: the request naming another item; a request row with a diff of its own.
 pub fn a11_the_file_request_names_its_item(case: &Case) {
     let g = run(case, |_| vec![stream::add_file("call_file", "approved.txt")], "", "", as_user(Some("read-only"), Value::Null), |p| {
@@ -284,7 +284,7 @@ pub fn judge_a11(g: &Got) -> Point {
     let diffs: Vec<&Value> = of_kind(g, "tool").into_iter().filter(|t| t.body["item"] == item && t.body["tool"] == "file").map(|t| &t.body["diff"]).collect();
     Point::new(name)
         .trigger("the request", Seen::Yes(String::new()))
-        .part("a tool row of its item with the diff", Seen::is(Some(diffs.iter().any(|d| d.as_array().is_some_and(|a| !a.is_empty()))), format!("item {item}, diffs {diffs:?}")))
+        .part("a tool row of its item with the diff", Seen::is(Some(diffs.iter().any(|d| d.as_str().is_some_and(|s| !s.is_empty()))), format!("item {item}, diffs {diffs:?}")))
         .part("no diff in the request row", Seen::is(Some(r.body.get("diff").is_none()), ""))
 }
 
@@ -625,15 +625,18 @@ pub fn counters() -> Vec<crate::Counter> {
     let a11 = |item: &str, diff: Value, own: bool| {
         let mut req = json!({"request": 3, "kind": "file", "item": item});
         if own {
-            req["diff"] = json!([{"path": "x"}]);
+            req["diff"] = diff.clone();
         }
         judge_a11(&made(vec![], vec![], vec![made_row(2, "tool", json!({"item": "call_file", "tool": "file", "diff": diff}), None), made_row(3, "request", req, None)], vec![], false)).verdict()
     };
-    let changes = json!([{"path": "/w/approved.txt", "kind": {"type": "add"}, "diff": "measured\n"}]);
-    let base = a11("call_file", changes.clone(), false);
-    row("a11", n, "the request names another item", base, a11("call_other", changes.clone(), false), NotFound);
+    let diff = json!("--- /dev/null\n+++ b/approved.txt\n@@ -0,0 +1,1 @@\n+measured\n");
+    let changes = json!([{"path": "approved.txt", "kind": {"type": "add"}, "diff": "measured\n"}]);
+    let base = a11("call_file", diff.clone(), false);
+    row("a11", n, "the request names another item", base, a11("call_other", diff.clone(), false), NotFound);
     row("a11", n, "the item's row has no diff", base, a11("call_file", Value::Null, false), NotFound);
-    row("a11", n, "a diff of the request's own", base, a11("call_file", changes, true), NotFound);
+    row("a11", n, "the item's diff is empty", base, a11("call_file", json!(""), false), NotFound);
+    row("a11", n, "the item's diff is the changes array", base, a11("call_file", changes, false), NotFound);
+    row("a11", n, "a diff of the request's own", base, a11("call_file", diff, true), NotFound);
 
     // Q5.
     let n = "Q5 a question as a form, the agent blocked, the answer written as Codex reads it";
