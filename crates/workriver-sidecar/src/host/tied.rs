@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use crate::launch::Launch;
-use crate::process::{ChildHold, System, Until};
+use crate::process::{ChildHold, Table, Until};
 use crate::process::set::{Daemon, Held, Look, Set};
 
 /// The moment the snapshot is taken at, and so which ties it asks.
@@ -64,14 +64,23 @@ pub fn look_for(me: u32, daemon: Daemon, marker: &str, leader: Option<(ChildHold
     }
 }
 
-/// The set of one read of the real table, each of its reads bounded by the look's deadline
-/// ([`Until`]): a table that cannot be read gives the held leader alone, and why (6.0, A4).
-pub fn snapshot(look: Look) -> Set {
-    let read = match look.by {
-        Some(by) => Set::read(&Until(by), look.clone()),
-        None => Set::read(&System, look.clone()),
-    };
-    read.unwrap_or_else(|why| Set::held_only(look, why))
+/// The table an end of this launch reads and signals through, each of its reads within the
+/// close's one deadline `by` ([`Until`]). A test of this crate may put a table of its own in
+/// its place, by the launch's home ([`tests::table_by`]); nothing of that is in a build of the
+/// product.
+pub fn table(launch: &Launch, by: Instant) -> Box<dyn Table> {
+    #[cfg(test)]
+    if let Some(make) = tests::table_for(&launch.home) {
+        return make(by);
+    }
+    let _ = launch;
+    Box::new(Until(by))
+}
+
+/// The set of one read of `table`: a table that cannot be read gives the held leader alone,
+/// and why (6.0, A4).
+pub fn snapshot(table: &dyn Table, look: Look) -> Set {
+    Set::read(table, look.clone()).unwrap_or_else(|why| Set::held_only(look, why))
 }
 
 #[cfg(test)]
@@ -82,6 +91,23 @@ pub(crate) mod tests {
     use crate::process::Identity;
 
     type Read = Arc<dyn Fn() -> Result<Identity, String> + Send + Sync>;
+
+    /// Makes the table of an end, given the end's deadline.
+    pub(crate) type MakeTable = Arc<dyn Fn(std::time::Instant) -> Box<dyn crate::process::Table> + Send + Sync>;
+
+    /// The tables tests put in place of the machine's, by the launch's home (tests run in
+    /// parallel: each names its own).
+    static TABLES: Mutex<Vec<(PathBuf, MakeTable)>> = Mutex::new(Vec::new());
+
+    /// From now on an end of a launch whose home is `home` reads and signals through the table
+    /// `make` gives.
+    pub(crate) fn table_by(home: &Path, make: MakeTable) {
+        TABLES.lock().unwrap().push((home.to_path_buf(), make));
+    }
+
+    pub(super) fn table_for(home: &Path) -> Option<MakeTable> {
+        TABLES.lock().unwrap().iter().find(|(p, _)| p == home).map(|(_, m)| Arc::clone(m))
+    }
 
     /// What a test reads in place of a lock's file, by the file's path (tests run in parallel:
     /// each names its own directory's).

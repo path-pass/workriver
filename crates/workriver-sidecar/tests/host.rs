@@ -225,6 +225,33 @@ fn a_failed_start_gives_term_first() {
     assert!(exit.is_some() && out.alive.is_empty(), "{out:?}");
 }
 
+/// 6.1.1: at each moment what the set already holds has its signal before the table is
+/// listed again for what is new, so a slow listing never comes between a held process and
+/// its signal. The harness and a member of its session, both held from the snapshot, each
+/// get TERM before the TERM's listing and KILL before the KILL's.
+#[test]
+fn at_each_moment_what_is_held_is_signalled_before_the_table_is_listed() {
+    let (t, mut set) = failed_start();
+    t.edit(100, |p| p.dies_at = Some(libc::SIGKILL));
+    t.edit(101, |p| p.dies_at = Some(libc::SIGKILL));
+    t.clear_trace();
+    let t0 = Instant::now();
+    let mut now = t0;
+    let probe = t.clone();
+    workriver_sidecar::host::ending::drive(&t, &mut set, t0, || (!probe.alive(100)).then(|| "ended by signal 9".to_string()), |d| {
+        now += d.max(Duration::from_millis(1));
+        now
+    });
+    let trace = t.trace();
+    let lists: Vec<usize> = trace.iter().enumerate().filter(|(_, c)| *c == "list").map(|(i, _)| i).collect();
+    let sends = |what: &str| trace.iter().enumerate().filter(|(_, c)| *c == what).map(|(i, _)| i).collect::<Vec<_>>();
+    let (leader, member) = (sends("child 100"), sends("signal 101"));
+    assert_eq!((leader.len(), member.len()), (2, 2), "{trace:?}");
+    for (moment, list) in lists.iter().take(2).enumerate() {
+        assert!(leader[moment] < *list && member[moment] < *list, "moment {moment}: a held process signalled after that moment's listing: {trace:?}");
+    }
+}
+
 /// What cannot be ended does not hold the failed start past its forced end: it returns
 /// by the deadline with what is still there `alive`, and no exit seen (nothing to reap yet).
 #[test]

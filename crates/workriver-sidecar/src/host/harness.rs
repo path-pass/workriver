@@ -261,7 +261,8 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
     // The forced end's clock runs from before the snapshot: the snapshot counts.
     let began = std::time::Instant::now();
     let by = began + super::ending::CLOSE_ALL;
-    let mut set = super::tied::snapshot(super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, by));
+    let table = super::tied::table(launch, by);
+    let mut set = super::tied::snapshot(&*table, super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, by));
     let exited = || {
         let how = process::exited(pid).ok().flatten()?;
         let mut g = hold.lock();
@@ -274,7 +275,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
         std::thread::sleep(d);
         std::time::Instant::now()
     };
-    let (out, exit) = super::ending::drive(&process::Until(by), &mut set, began, exited, wait);
+    let (out, exit) = super::ending::drive(&*table, &mut set, began, exited, wait);
     if exit.is_some() {
         let mut g = hold.lock();
         let _ = child.wait();
