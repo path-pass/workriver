@@ -507,14 +507,14 @@ impl Host {
                     self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid, boot });
                 }
                 Err(f) => {
-                    let harness::Failed { reason, group, leader, by } = *f;
-                    self.leader = leader;
+                    let harness::Failed { reason, group, started } = *f;
                     // The failed start's end is the shutdown's: its deadline is the one every
                     // later wait is held to, the connection's close included (an end whose
                     // harness is not known gone ran to it, so nothing waits after it).
-                    if let Some(by) = by {
+                    self.leader = started.map(|(hold, by)| {
                         self.shutdown_by.get_or_insert(Instant::from_std(by));
-                    }
+                        hold
+                    });
                     self.inputs.push_back(Input::SpawnFailed { reason, group, leader_gone: self.leader_known_gone() })
                 }
             },
@@ -1380,9 +1380,7 @@ live();
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         let leader = h.harness.as_ref().unwrap().pid;
         shown.lock().unwrap().ours = Some(leader);
-        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-        let ready = rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), h.harness.as_mut().unwrap().output.recv()).await });
-        assert!(matches!(ready, Ok(Some(Input::Line(_)))), "the script never said it was ready: {ready:?}");
+        ready(&mut h);
         h.began = std::time::Instant::now();
         h.perform(Effect::EndHarness { leave: Vec::new() });
         let ended = until_ended(&mut h);
@@ -1442,9 +1440,10 @@ live();
 
     /// The end waits for the harness's output to be drained, as `run` drains it (re-check
     /// P2-9): a harness that writes two lines (one more than the channel holds) and exits at the
-    /// end of its input. Its exit seen with its last line not taken, a look does not finish the
-    /// end; once the loop has taken both lines (the pipes drained), the next look finishes it,
-    /// before the deadline, its exit seen.
+    /// end of its input. Its exit seen and its first line taken, the readers finish and the
+    /// channel is closed with the last line in it (re-check P2-6): a look does not finish the
+    /// end; once the loop has taken that line too, the next look finishes it, before the
+    /// deadline, its exit seen.
     #[test]
     fn an_end_finishes_once_the_harness_s_lines_are_taken() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1464,6 +1463,13 @@ live();
                 ev => h.event(ev),
             }
         }
+        let output = &mut h.harness.as_mut().unwrap().output;
+        let first = output.blocking_recv().expect("the first line");
+        while !output.is_closed() {
+            std::thread::yield_now();
+        }
+        assert_eq!(output.len(), 1, "the last line is not in the closed channel");
+        h.inputs.push_back(first);
         h.tick_ending(Instant::now());
         assert!(!h.inputs.iter().any(|i| matches!(i, Input::Ended { .. })), "the end finished with the harness's last line not taken");
         while let Some(line) = h.harness.as_mut().unwrap().output.blocking_recv() {

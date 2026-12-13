@@ -127,21 +127,19 @@ pub fn environment(launch: &Launch, agent_token: &str) -> Environment {
     ])
 }
 
-/// A start that failed: why, what its end ended of the harness's group, the harness's hold
-/// when one was started (its state says whether it is known gone), and its end's deadline;
-/// none of the two when nothing was started.
+/// A start that failed: why, what its end ended of the harness's group, and when a harness was
+/// started, its hold (its state says whether it is known gone) with its end's deadline.
 #[derive(Debug)]
 pub struct Failed {
     pub reason: String,
     pub group: CloseOutcome,
-    pub leader: Option<process::ChildHold>,
-    pub by: Option<std::time::Instant>,
+    pub started: Option<(process::ChildHold, std::time::Instant)>,
 }
 
 impl Failed {
     /// A start that failed before any harness was started.
     fn before_spawn(reason: String) -> Box<Failed> {
-        Box::new(Failed { reason, group: CloseOutcome::default(), leader: None, by: None })
+        Box::new(Failed { reason, group: CloseOutcome::default(), started: None })
     }
 }
 
@@ -189,7 +187,7 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Envir
         // signal of its own (A5).
         Err(reason) => {
             let (group, by) = end_failed(child, hold.clone(), start, launch, dir);
-            Err(Box::new(Failed { reason, group, leader: Some(hold), by: Some(by) }))
+            Err(Box::new(Failed { reason, group, started: Some((hold, by)) }))
         }
     }
 }
