@@ -228,13 +228,33 @@ test("a request that comes while the page is open sounds and notifies once; it w
   expect(answered.approval.answers.map(a => a.option)).toEqual(['decline'])
 })
 
+interface Candidate {
+  role: string
+  intent: string | null
+  situation: { row: string }
+  unusable_reason: string | null
+  waits: { held: { message: string } | null; waiting: number }
+}
+
+function freeLead(agents: Candidate[]) {
+  return agents.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null && x.waits.held === null && x.waits.waiting === 0)
+}
+
+test('the approval goes to an idle teamlead with no message ahead of it', () => {
+  const free = { role: 'teamlead', intent: 'free', situation: { row: 'idle' }, unusable_reason: null, waits: { held: null, waiting: 0 } }
+  // The working notice can arrive after the harness has taken the hold message.
+  const held = { ...free, intent: 'held', waits: { held: { message: 'hold' }, waiting: 0 } }
+  const queued = { ...free, intent: 'queued', waits: { held: null, waiting: 1 } }
+  expect(freeLead([held, queued, free])).toBe(free)
+})
+
 test("a command with no space in a long run, and where it runs, break inside the approval card: their last characters are in its box, nothing scrolls sideways (8.3)", async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   let lead: { intent: string } | undefined
   await expect
     .poll(async () => {
-      const agents = await d.api.get<{ items: { role: string; intent: string | null; situation: { row: string }; unusable_reason: string | null }[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      const a = agents.items.find(x => x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null)
+      const agents = await d.api.get<{ items: Candidate[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      const a = freeLead(agents.items)
       lead = a && { intent: a.intent! }
       return lead !== undefined
     }, { timeout: 30_000 })
