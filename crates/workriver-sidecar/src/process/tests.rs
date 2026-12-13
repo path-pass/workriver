@@ -2092,7 +2092,7 @@ fn a_join_cut_short_keeps_the_daemon_its_end_named() {
         let snap = crate::host::tied::snapshot(&t, close, until);
         set.join(snap);
         for sig in [libc::SIGTERM, libc::SIGKILL] {
-            crate::host::ending::give(&mut set, &t, sig, Instant::now() + Duration::from_secs(3600));
+            crate::host::ending::give(&mut set, &t, sig, Instant::now() + Duration::from_secs(3600), None);
         }
         let out = set.outcome(&t);
         assert_eq!(t.sends_to(201), [libc::SIGTERM, libc::SIGKILL], "cut {cut}: the member that had TERM: {out:?}");
@@ -2111,4 +2111,54 @@ fn a_set_not_listed_yet_says_so_of_the_daemon() {
     assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM], "{:?}", t.trace());
     assert!(!set.incomplete.iter().any(|w| w.contains("not the one the read named")), "{:?}", set.incomplete);
     assert!(set.incomplete.iter().any(|w| w.contains("no listing has named the daemon yet")), "{:?}", set.incomplete);
+}
+
+// ---- a moment's sends yield to the next signal (code review P1-3) ------------------------
+
+/// The real end (`ending::drive`: its moments, `give`, `gone`, `finish`) on the whole table,
+/// each call of it taking 5 ms: at the held leader's TERM, `n` new members of its session (each
+/// its own group, none ending at TERM) appear. The held leader, which ignores TERM, gets KILL
+/// at its moment however many new ones the TERM's moment found: before each process the next
+/// signal's due time is asked, and what was not reached is left for the KILL.
+fn a_batch_at_term(n: u32) -> Vec<libc::c_int> {
+    use crate::host::tied::{Moment, look_for};
+    let t = world();
+    t.whole();
+    t.edit(HARNESS, |p| p.dies_at = Some(libc::SIGKILL));
+    t.edit(201, |p| p.dies_at = Some(libc::SIGKILL));
+    t.at(&format!("child {HARNESS}"), Box::new(move |p, _| {
+        for pid in 1000..1000 + n {
+            let row = Row { pid, start: 90, parent: 1, group: pid, session: HARNESS, exited: false, mine: true, name: format!("p{pid}") };
+            p.insert(pid, super::scripted::Proc { row, env: Some([("HOME".to_string(), "/h".to_string())].into()), files: Vec::new(), dies_at: Some(libc::SIGKILL) });
+        }
+    }));
+    t.slow(Duration::from_millis(5));
+    let child = ChildHold::new(HARNESS);
+    let began = Instant::now();
+    let lk = Look { by: Some(began + crate::host::ending::CLOSE_ALL), ..look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), Moment::Close { leader_lives: true }) };
+    let mut set = crate::host::tied::snapshot(&t, lk, Some(began + crate::host::ending::FIRST_LOOK));
+    let exited = || {
+        let gone = !t.alive(HARNESS);
+        if gone {
+            *child.lock() = super::ChildState::Exited;
+        }
+        gone.then(|| "killed".to_string())
+    };
+    let wait = |d| {
+        std::thread::sleep(d);
+        Instant::now()
+    };
+    crate::host::ending::drive(&t, &mut set, began, exited, wait);
+    t.sends_to(HARNESS)
+}
+
+/// Control: one new member.
+#[test]
+fn one_new_member_at_term_leaves_the_leaders_kill_on_time() {
+    assert_eq!(a_batch_at_term(1), [libc::SIGTERM, libc::SIGKILL]);
+}
+
+#[test]
+fn a_batch_of_new_members_at_term_does_not_keep_the_leaders_kill() {
+    assert_eq!(a_batch_at_term(165), [libc::SIGTERM, libc::SIGKILL], "the held leader had no KILL");
 }

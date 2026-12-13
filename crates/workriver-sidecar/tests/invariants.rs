@@ -696,7 +696,7 @@ impl History {
                 end.term = true;
             }
             // As the loop gives it: what the set holds, then what a new listing adds.
-            workriver_sidecar::host::ending::give(&mut end.set, &t, sig, end.e.scan_until());
+            workriver_sidecar::host::ending::give(&mut end.set, &t, sig, end.e.scan_until(), end.e.due_after(sig));
             // The member, in the set and not sent this signal before, was due it: with no
             // daemon named it is not sent (sidecar.md 6).
             let due = self.h.member && end.set.entries().iter().any(|e| e.id().pid == MEMBER) && !end.sent.get(&MEMBER).is_some_and(|s| s.contains(&sig));
@@ -705,7 +705,7 @@ impl History {
             }
         }
         // Decided on what is read after the signals.
-        let gone = end.set.gone(&t);
+        let gone = end.set.gone_until(&t, end.e.next_signal());
         let finished = end.e.finish(self.now, gone, self.h.stdout_closed || !held);
         for (pid, sig) in t.sends() {
             end.sent.entry(pid).or_default().push(sig);

@@ -604,11 +604,10 @@ impl Host {
         let e = self.ending.as_mut().expect("the end under way");
         let set = self.set.get_or_insert_with(|| tied::snapshot(table, tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by), None));
         for sig in sigs {
-            ending::give(set, table, sig, e.scan_until());
+            ending::give(set, table, sig, e.scan_until(), e.due_after(sig));
         }
-        // Decided on what is read after this look's signals. With no harness there is
-        // no output to wait for.
-        let gone = set.gone(table);
+        // Decided on what is read after this look's signals, yielding to the next signal.
+        let gone = set.gone_until(table, e.next_signal());
         // Finished on the time after this look's work, never the time it began at.
         if let Some(f) = e.finish(std::time::Instant::now(), gone, self.harness.as_ref().is_none_or(harness::Harness::drained)) {
             let group = set.outcome(table);

@@ -792,9 +792,10 @@ impl Set {
     }
 
     /// The same, looking for processes no later than `until` (6.1.1: the next signal's due
-    /// time, or the last look), the close's own deadline kept for its sends; with `give`, the
-    /// processes it adds are given that signal (each once) before it returns.
-    pub fn rescan_within(&mut self, table: &dyn Table, until: Option<Instant>, give: Option<libc::c_int>) {
+    /// time, or the last look), the close's own deadline kept for its sends; with `give`, a
+    /// signal and when the next one is due, the processes it adds are given that signal (each
+    /// once) before it returns, as [`Set::signal_until`] gives it.
+    pub fn rescan_within(&mut self, table: &dyn Table, until: Option<Instant>, give: Option<(libc::c_int, Option<Instant>)>) {
         let until = nearer(until, self.look.by);
         if self.boot.is_empty() || !self.look.by_marker {
             return;
@@ -829,7 +830,7 @@ impl Set {
     /// its signals, which take it themselves (A3). What is in the set already is not looked for
     /// again, but a held leader whose wait failed, taken by nothing of its own, is: a fact of
     /// its own it shows now takes it as any process (A1), never as the child it was.
-    fn scan(&mut self, table: &dyn Table, rows: Rows, until: Option<Instant>, give: Option<libc::c_int>) {
+    fn scan(&mut self, table: &dyn Table, rows: Rows, until: Option<Instant>, give: Option<(libc::c_int, Option<Instant>)>) {
         let late = || until.is_some_and(|b| Instant::now() >= b);
         let held = self.look.held.clone();
         // Whether the leader's wait failed, asked before its lock is had (the lock is the
@@ -890,8 +891,8 @@ impl Set {
                     Step::Group | Step::Rest => format!("{CUT}: {unread} of the {total} processes listed were not looked at"),
                 });
             }
-            if let Some(sig) = give {
-                self.signal(table, sig);
+            if let Some((sig, due)) = give {
+                self.signal_until(table, sig, due);
             }
         }
         // Last, what nothing structural ties: a complete read of its environment that shows
@@ -913,8 +914,8 @@ impl Set {
         if unread > 0 {
             notes.push(format!("{CUT}: {unread} processes nothing structural ties were not looked at for a marker"));
         }
-        if let Some(sig) = give {
-            self.signal(table, sig);
+        if let Some((sig, due)) = give {
+            self.signal_until(table, sig, due);
         }
         for why in notes {
             self.note(why);
@@ -977,12 +978,23 @@ impl Set {
     /// process a signal, each through [`send`]. What the close's time runs out on is
     /// `unverifiable`, and the outcome says so.
     pub fn signal(&mut self, table: &dyn Table, sig: libc::c_int) {
+        self.signal_until(table, sig, None);
+    }
+
+    /// The same, yielding to the next signal (6.1.1): before each process, once `due` (when the
+    /// next signal is due) has come, the rest are left as they stand, open and without `sig`,
+    /// so that the moment returns and the next signal reaches the held leader and what is known
+    /// first; what was not reached has that signal, and the outcome reads it.
+    pub fn signal_until(&mut self, table: &dyn Table, sig: libc::c_int, due: Option<Instant>) {
         let mut missing = None;
         let mut late = false;
         for i in 0..self.entries.len() {
             let e = &self.entries[i];
             if e.state != State::Open || e.given.contains(&sig) {
                 continue;
+            }
+            if due.is_some_and(|d| Instant::now() >= d) {
+                break;
             }
             if self.look.late() {
                 late = true;
@@ -1012,10 +1024,19 @@ impl Set {
 
     /// Whether every entry that is not settled is gone: the end need not wait.
     pub fn gone(&mut self, table: &dyn Table) -> bool {
+        self.gone_until(table, None)
+    }
+
+    /// The same, yielding to the next signal as [`Set::signal_until`] does: once `due` has
+    /// come, what is not read yet is not known gone.
+    pub fn gone_until(&mut self, table: &dyn Table, due: Option<Instant>) -> bool {
         let mut all = true;
         for i in 0..self.entries.len() {
             if self.entries[i].state != State::Open {
                 continue;
+            }
+            if due.is_some_and(|d| Instant::now() >= d) {
+                return false;
             }
             let released = self.by_hold(&self.entries[i]);
             let e = &mut self.entries[i];

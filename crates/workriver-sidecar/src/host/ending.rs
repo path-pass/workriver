@@ -139,6 +139,22 @@ impl Ending {
         sigs
     }
 
+    /// When the signal after `sig` is due: KILL's time after TERM; none after KILL. What a
+    /// moment's `sig` is given to yields to it ([`give`]).
+    pub fn due_after(&self, sig: libc::c_int) -> Option<Instant> {
+        if sig == libc::SIGTERM { self.kill_at } else { None }
+    }
+
+    /// When the next signal is due: TERM's time before TERM, KILL's after it; none after KILL.
+    /// The reads between the moments yield to it.
+    pub fn next_signal(&self) -> Option<Instant> {
+        match (self.termed, self.killed) {
+            (false, _) => Some(self.term_at),
+            (true, false) => self.kill_at,
+            (true, true) => None,
+        }
+    }
+
     /// Until when a scan at this look may look for new processes (6.1.1): the next signal's
     /// due time (KILL, after TERM), or the last look before the deadline; a look before that,
     /// so that what it adds is signalled and the due signal is not kept waiting.
@@ -181,9 +197,9 @@ pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::S
             exit = Some(how);
         }
         for sig in end.moment(now) {
-            give(set, table, sig, end.scan_until());
+            give(set, table, sig, end.scan_until(), end.due_after(sig));
         }
-        let gone = set.gone(table);
+        let gone = set.gone_until(table, end.next_signal());
         if end.finish(Instant::now().max(now), gone, true).is_some() {
             return (set.outcome(table), exit);
         }
@@ -194,8 +210,10 @@ pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::S
 /// One moment's signal `sig` (6.1 step 5; 6.1.1), the same at every end: what the set holds
 /// first, the held leader first, so no listing comes between a process already proved and its
 /// signal; then the table listed for what is new, no later than `until`, each process it adds
-/// given the same signal. Each process has each signal at most once.
-pub fn give(set: &mut crate::process::set::Set, table: &dyn crate::process::Table, sig: libc::c_int, until: Instant) {
-    set.signal(table, sig);
-    set.rescan_within(table, Some(until), Some(sig));
+/// given the same signal. Each process has each signal at most once. **Every send yields to
+/// the next signal** (`due`, [`Ending::due_after`]): before each process, once it is due, the
+/// moment returns, and what was not reached is left for that signal and the outcome.
+pub fn give(set: &mut crate::process::set::Set, table: &dyn crate::process::Table, sig: libc::c_int, until: Instant, due: Option<Instant>) {
+    set.signal_until(table, sig, due);
+    set.rescan_within(table, Some(until), Some((sig, due)));
 }
