@@ -113,8 +113,10 @@ pub enum LineState {
     Dropped,
 }
 
-/// A branch in one repository within an intent, and the tasks around it. A line that
-/// produces no code names no repository, branch, base or worktree.
+/// A branch in one repository within an intent, and the tasks around it. As built, a line
+/// that produces no code names no repository, branch, base or worktree. Not built yet: the
+/// user decided (2026-12-10) that every line names a repository, a branch and a base
+/// (data.md, `line`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub id: LineId,

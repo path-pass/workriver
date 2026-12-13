@@ -7,7 +7,8 @@ revision 3's ledger.
 
 # Revision 3.6
 
-One thing: the user's decisions 170 to 186. **[delivery.md](delivery.md) is written anew
+One thing: decisions 170 to 186, the user's except 179 (the manager's answer, which the
+user did not dispute) and 182 (the manager's reading, told to the user); on 2026-12-13 the user let both go on as they are for now («14条 先这么推进»). **[delivery.md](delivery.md) is written anew
 from five needs and seven facts, and a mechanism is in it only where a need is named for
 it.** Revision 3.5 gave delivery explicit states; its mechanism kept every waiting thing
 in the database and had the sidecar ask for the next, and each race between the two
@@ -27,7 +28,7 @@ from first principles, and sketched a queue that is the sidecar's own.
 | A take-back | Decided in its unit | The message is marked and given again; the entry's statement says which it was (decision 173) | delivery.md §7 |
 | A machine cut off | Nothing takes effect | What its files hold goes on, and is stated when it is back (decision 174) | delivery.md §8 |
 | The quota used up, a sign-in expired | A state `waiting_quota` with a reset time and a schedule of reads; an expired sign-in a fact of its own | One rule for every error that means the harness cannot be used now: the message whose turn failed so is to do again; once a minute, while a message is to do, the sidecar asks the harness by its own read or tries with that message (decision 177) | delivery.md §5, §10 |
-| Whose the "cannot be used" fact is | An expired sign-in was cleared on every agent of a machine and harness when a turn of any of them ended normally | Each agent's is set and ended by its own sidecar alone (decision 182) | runtime.md §6 |
+| Whose the "cannot be used" fact is | An expired sign-in was cleared on every agent of a machine and harness when a turn of any of them ended normally | Each agent's is set and ended by its own sidecar alone (decision 182: the manager's reading, which the user let go on for now on 2026-12-13) | runtime.md §6 |
 | Where a manager runs | A field of the project, copied to the manager at each claim of a start | A field of the manager's own row; a project is on no machine (decision 185) | data.md §2 |
 | An ended entry | The action record kept everything | It keeps its id and its result and loses its content (decision 178) | delivery.md §4 |
 | The reasons of "not done" | 12 codes over `no_effect` and `moot` | 6, under `not_done` | delivery.md §4 |
@@ -40,8 +41,9 @@ answer, a stop, a close) goes through one mechanism with one set of states**, wr
 [delivery.md](delivery.md), a new file.
 
 **Why a layer was removed.** One sentence stood in the design as the user's: a message
-never interrupts a running turn. (It was not his: decision 116 corrects the record. It
-came from the manager's proposal of 2026-11-30.) Around it, review rounds had built a layer nobody had asked for: the daemon
+never interrupts a running turn. (It came from the manager's proposal of 2026-11-30, which
+the user agreed to that day («可以») and reversed on 2026-12-02: decision 116 supersedes it.
+An earlier wording here said "it was not his": wrong.) Around it, review rounds had built a layer nobody had asked for: the daemon
 accepted a message only for an agent it saw idle, walked the waiting inputs to find the
 next one, ordered them "P first", and kept a delivery's progress and result in two columns
 with their own codes; the sidecar kept a queue of its own. The user asked why the daemon
@@ -129,8 +131,9 @@ table of consequences. The list of points "the page did not cover" is gone: each
 consequence, or was cut. Three cells of the confirmed table do not follow from the base
 rules and are marked as such (delivery.md §7.1).
 
-**Decisions 116 to 118.** 116: "never interrupts a running turn" was not the user's
-decision; "between turns" is the condition under which the sidecar asks, a message handed
+**Decisions 116 to 118.** 116: "never interrupts a running turn", the manager's proposal
+the user had agreed to on 2026-11-30, is reversed by the user (an earlier wording here said
+it "was not the user's decision": wrong); "between turns" is the condition under which the sidecar asks, a message handed
 is written also when a turn runs by then, and the later direction is that the condition
 goes. 117 and 118 replace 115: whoever sent it learns that it did not get through.
 
@@ -742,14 +745,14 @@ in `stream_progress`; the key prose fixed in data.md §6).
 | # | Decision (short) | Where it landed |
 |---|---|---|
 | 43 | No per-intent range of worker models; `agent start` refuses only a harness the machine lacks and lists what it has; the harness's own error for a model is returned | data.md §6.1 (the field is gone); runtime.md §9; permissions.md T14 (no range row); R §9.1 item 13. Revision 3's open question 1 is gone |
-| 44 | The daemon detects harnesses at every start, writes them as its machine's rows; "detect again"; a failed start updates the row; no polling; a model list for reference only | data.md §6.2 (`machine_harness`); runtime.md §9; permissions.md P8, X13 |
+| 44 | The daemon detects harnesses at every start, writes them as its machine's rows; "detect again"; a failed start updates the row; no polling; a model list for reference only. **Superseded on 2026-12-13 by the user's own design**: no detection or registration at a start; the user adds harnesses on a machine's page and nothing is recorded until the user confirms (runtime.md §9; not built yet) | data.md §6.2 (`machine_harness`); runtime.md §9; permissions.md P8, X13 |
 | 45–46 | One @ mechanism, two sides; each recipient's delivery receipted by its side; the user has no delivery row; every notice is one message with an @; @manager allowed in an intent channel | data.md §2; chat.md §2, §3.2, §7; R §5.2 (the handoff is in the intent's channel) |
 | 47 | Not in the task | R §11.1, §12.3 |
 | 48 | At most one @ recipient per message; one delivery state; a void all or nothing; the case table 56 → 52 | chat.md §2, §8; inputs.md §1.5, §4 |
 | 49 | Slack's threads: any message may have one; a task's thread is under its announcing message; an agent answers in the same thread by default; the blind range is still its task's thread | chat.md §1, §3.2, §5, §6; data.md §6.2 (`task.thread_root`) |
 | 50 | What the user closed stays closed until the user starts it again; a close names the generation; the manager may not restart it; the intent shows it; workers go on | inputs.md §2.4; data.md §6.2; permissions.md W13, X1, X10; R §5.2 |
 | 51 | Emergency activation for the page machine only, simple: void, no compensation; state the two known costs | sync.md §5.3; inputs.md §4.11; R §10.7 |
-| 52 | The page shows five states; "did not take effect" covers a refusal and "accepted, then the target went away", told apart by fixed reason codes; an approval answer whose agent restarted reads "did not take effect: the agent restarted and the request ended with it" | inputs.md §1.2 |
+| 52 | **Superseded by the delivery redesign of 2026-12-06 to 2026-12-09** (six states, seven words: [delivery.md](delivery.md) section 4, inputs.md §1.2), which the user decided item by item (recorded 2026-12-13). It was: the page shows five states; "did not take effect" covers a refusal and "accepted, then the target went away", told apart by fixed reason codes; an approval answer whose agent restarted reads "did not take effect: the agent restarted and the request ended with it" | inputs.md §1.2 |
 | 53 | The page machine changes only by the user running `workriver serve`, in two cases; three rules of a number; no transfer while the previous one runs; the removals | sync.md §5; data.md §6.1, §6.3; inputs.md §4.10, §4.11; R §3.3 |
 
 ## 3. What the correction did not touch
@@ -788,7 +791,7 @@ record in runtime.md §2).
 | 30 | Install and upgrade manual; versions on the machine page; a mismatch stops only sync; a daemon restart stops no agent; autostart is the user's; after a reboot the team is gone until the daemon starts | As decided | runtime.md §1, §10; sync.md §3, §6; R §10 |
 | 31 | Cutover complete and direct; nothing for old data | Stated; nothing in any table or module for it | data.md §6.4; R §1; code.md §5 item 12 |
 | 32 | English | Done; glossary | R §2 |
-| 33 | An @ never interrupts a running turn; "not delivered: busy"; the same between agents | As decided. **Corrected by decision 116 (revision 3.5): the user never said this. It came from the manager's proposal of 2026-11-30 and the design rounds. What stands is a condition, not a principle** | chat.md §3.2; inputs.md §4.2; delivery.md §8 |
+| 33 | An @ never interrupts a running turn; "not delivered: busy"; the same between agents | As decided. **Superseded by decision 116 (revision 3.5)**: the manager proposed it on 2026-11-30 and the user agreed («可以»); the user reversed it on 2026-12-02 («那就打断啊 当时为什么有这个rule？»; «以后设计整个这个规则都不要。 现在按照(一) 只针对刚才那个窄缝。做»). What stands is a condition, not a principle. (An earlier wording here said "the user never said this": wrong) | chat.md §3.2; inputs.md §4.2; delivery.md §8 |
 | 34 | `react-virtuoso` approved, only it; measure a 10,000-message channel first | As decided | chat.md §9; R §9.2 N4 |
 | 35 | Emergency activation voids the whole unsynced tail; what synced stays; outside facts are not undone; the confirmation shows the watermark | As decided; receipts whose input is gone are listed | sync.md §5.2, §5.3; inputs.md §4.11 |
 | 36 | Only the teamlead decides findings; chores removed; no "mark as to-do" | As decided. The manager's own `todo` list stays; it is not a user's to-do | R §5.5, §11.9; data.md §6 |

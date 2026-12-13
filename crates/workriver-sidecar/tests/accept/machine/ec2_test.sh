@@ -7,7 +7,7 @@
 # It walks one whole run of each mode (bundle files made here, create, every step in order,
 # destroy, verify) and the refusals: a paid step out of order or twice, another mode's step,
 # another account's role, an AWS refusal, a create that lost its answer, a secret that is not the
-# one (another region, a key of its own, none).
+# one (another region, a key of its own, none); and the signin mode's run.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/ec2_test.XXXXXX")
@@ -30,8 +30,12 @@ bundle() {  # a bundle of made-up bytes, where `bundle` would put one
   mkdir -p "$1/bundle"
   echo "made-up bundle" > "$1/bundle/accept-bundle-arm64.tar.gz"
   (cd "$1/bundle" && { command -v sha256sum >/dev/null && sha256sum accept-bundle-arm64.tar.gz || shasum -a 256 accept-bundle-arm64.tar.gz; } | cut -d' ' -f1 > accept-bundle-arm64.sha256)
-  # As container.sh leaves it when the proof passed (unproved: give a second argument).
-  [ -n "${2:-}" ] || cp "$1/bundle/accept-bundle-arm64.sha256" "$1/bundle/accept-bundle-arm64.proved"
+  # As container.sh leaves it when the proof passed (unproved: give a second argument; the
+  # signin mode's proof alone: `signin`).
+  case "${2:-}" in
+    "") cp "$1/bundle/accept-bundle-arm64.sha256" "$1/bundle/accept-bundle-arm64.proved" ;;
+    signin) cp "$1/bundle/accept-bundle-arm64.sha256" "$1/bundle/accept-bundle-arm64.proved-signin" ;;
+  esac
 }
 
 # 1. A whole run.
@@ -51,6 +55,13 @@ grep -q -- '--client-token' "$t/log" || fail "run-instances without a client tok
 python3 -I - "$FAKE_AWS_STATE" <<'PY' || fail "the policy is not the decided one"
 import json, sys
 p = json.load(open(sys.argv[1]))["policy"]
+AGENT = sorted(["ssm:UpdateInstanceInformation", "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+  "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel", "ec2messages:AcknowledgeMessage", "ec2messages:DeleteMessage",
+  "ec2messages:FailMessage", "ec2messages:GetEndpoint", "ec2messages:GetMessages", "ec2messages:SendReply"])
+agent = [s for s in p["Statement"] if s.get("Sid") == "TheAgent"]
+assert len(agent) == 1 and sorted(agent[0]["Action"]) == AGENT and agent[0]["Resource"] == "*" and "Condition" not in agent[0], agent
+p["Statement"] = [s for s in p["Statement"] if s.get("Sid") != "TheAgent"]
+assert not any(a.startswith(("ssm:Get", "ssm:Describe", "ssm:List", "ssm:Put")) or a.endswith("*") for a in AGENT)
 acts = sorted(a for s in p["Statement"] for a in ([s["Action"]] if isinstance(s["Action"], str) else s["Action"]))
 assert acts == ["bedrock-mantle:CallWithBearerToken", "bedrock-mantle:CreateInference", "s3:GetObject", "s3:PutObject"], acts
 inf = [s for s in p["Statement"] if s["Action"] == "bedrock-mantle:CreateInference"][0]
@@ -59,7 +70,12 @@ assert "secretsmanager" not in json.dumps(p) and "anthropic" not in json.dumps(p
 get = [s for s in p["Statement"] if s["Action"] == "s3:GetObject"][0]
 assert get["Resource"].endswith("/bundle/accept-bundle-arm64.tar.gz")
 PY
-ok "create: everything recorded, the client token, the policy (the run's model and its review's, no secret, no Get*/List*)"
+grep -q '^iam attach-role-policy' "$t/log" && fail "a managed policy was attached to the role"
+python3 -I - "$FAKE_AWS_STATE" <<'PY' || fail "the role carries a managed policy"
+import json, sys
+assert not any(r["ssm"] for r in json.load(open(sys.argv[1]))["roles"].values())
+PY
+ok "create: everything recorded, the client token, the whole of what the role may do (the run's model and its review's, SSM's agent alone, no managed policy, no secret, no Get*/List*)"
 
 refused "may not run" "$W" run paid-1
 refused "may not run" "$W" run dry-codex
@@ -215,13 +231,21 @@ grep '^secretsmanager ' "$t/log" | grep -qv '^secretsmanager describe-secret ' &
 python3 -I - "$FAKE_AWS_STATE" "$arn" <<'PY2' || fail "the Claude half's policy is not the decided one"
 import json, sys
 p, arn = json.load(open(sys.argv[1]))["policy"], sys.argv[2]
+AGENT = sorted(["ssm:UpdateInstanceInformation", "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+  "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel", "ec2messages:AcknowledgeMessage", "ec2messages:DeleteMessage",
+  "ec2messages:FailMessage", "ec2messages:GetEndpoint", "ec2messages:GetMessages", "ec2messages:SendReply"])
+agent = [s for s in p["Statement"] if s.get("Sid") == "TheAgent"]
+assert len(agent) == 1 and sorted(agent[0]["Action"]) == AGENT and agent[0]["Resource"] == "*" and "Condition" not in agent[0], agent
+p["Statement"] = [s for s in p["Statement"] if s.get("Sid") != "TheAgent"]
+assert not any(a.startswith(("ssm:Get", "ssm:Describe", "ssm:List", "ssm:Put")) or a.endswith("*") for a in AGENT)
 acts = sorted(s["Action"] for s in p["Statement"])
 assert acts == ["s3:GetObject", "s3:PutObject", "secretsmanager:GetSecretValue"], acts
 key = [s for s in p["Statement"] if s["Action"] == "secretsmanager:GetSecretValue"][0]
 assert key["Resource"] == arn and "Condition" not in key, key
 assert "bedrock" not in json.dumps(p) and "*" not in json.dumps([s["Resource"] for s in p["Statement"] if s["Action"] != "s3:PutObject"])
 PY2
-ok "create claude: the one secret by its exact ARN, its value never asked for, nothing of Bedrock"
+grep -q '^iam attach-role-policy' "$t/log" && fail "a managed policy was attached to the Claude half's role"
+ok "create claude: the one secret by its exact ARN, its value never asked for, nothing of Bedrock, SSM's agent alone"
 
 refused "no step" "$W" run dry-codex
 [ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup dry-claude paid-1 paid-2 paid-3 " ] \
@@ -265,6 +289,114 @@ W=$t/claude-none; export FAKE_AWS_STATE=$t/stateCN.json
 bundle "$W"
 FAKE_FAIL="secretsmanager describe-secret=ResourceNotFoundException" refused "describe-secret" "$W" create claude
 ok "a secret of another region, account or name, under a key of its own, or none: refused before the role's policy"
+
+# 7. The signin mode: no secret, nothing of Bedrock; setup adds the second CLI version; one free
+# step, measure, whose one verdict is the controls'; its archive collected under its own name.
+W=$t/signin; export FAKE_AWS_STATE=$t/stateS.json
+bundle "$W"
+n=$(wc -l < "$t/log")
+ec2 "$W" create signin >/dev/null
+tail -n +"$((n + 1))" "$t/log" | grep -q '^secretsmanager ' && fail "the signin mode touched Secrets Manager"
+grep -q '^secret=' "$W/manifest" && fail "the signin mode recorded a secret"
+python3 -I - "$FAKE_AWS_STATE" <<'PY3' || fail "the signin mode's policy is not the bundle and the evidence alone"
+import json, sys
+p = json.load(open(sys.argv[1]))["policy"]
+AGENT = sorted(["ssm:UpdateInstanceInformation", "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+  "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel", "ec2messages:AcknowledgeMessage", "ec2messages:DeleteMessage",
+  "ec2messages:FailMessage", "ec2messages:GetEndpoint", "ec2messages:GetMessages", "ec2messages:SendReply"])
+agent = [s for s in p["Statement"] if s.get("Sid") == "TheAgent"]
+assert len(agent) == 1 and sorted(agent[0]["Action"]) == AGENT and agent[0]["Resource"] == "*" and "Condition" not in agent[0], agent
+p["Statement"] = [s for s in p["Statement"] if s.get("Sid") != "TheAgent"]
+assert not any(a.startswith(("ssm:Get", "ssm:Describe", "ssm:List", "ssm:Put")) or a.endswith("*") for a in AGENT)
+assert sorted(s["Action"] for s in p["Statement"]) == ["s3:GetObject", "s3:PutObject"], p
+assert "bedrock" not in json.dumps(p) and "secretsmanager" not in json.dumps(p)
+PY3
+grep -q '^iam attach-role-policy' "$t/log" && fail "a managed policy was attached to the signin role"
+ok "create signin: the role reads the bundle, writes the evidence and lets SSM's agent work, nothing else; no secret looked up"
+[ "$(ec2 "$W" status | sed -n 's/^ec2: \([a-z0-9-]*\): may.*/\1/p' | tr '\n' ' ')" = "setup measure " ] \
+  || fail "signin's status does not list its own steps alone: $(ec2 "$W" status)"
+for s in dry-claude dry-codex paid-1; do refused "no step" "$W" run "$s"; done
+refused "may not run" "$W" run measure
+out=$(ec2 "$W" run setup)
+grep -q "setup: done; next: .* run measure$" <<<"$out" || fail "signin's setup does not name measure next: $out"
+grep -q 'bash /opt/accept/machine/signin.sh setup' "$t/log" || fail "signin's setup does not install the second version"
+out=$(ec2 "$W" run measure)
+grep -q "measure: passed" <<<"$out" && grep -q "no further step may run" <<<"$out" || fail "signin's measure: $out"
+grep -q 'bash /opt/accept/machine/signin.sh measure' "$t/log" || fail "measure did not run signin.sh"
+grep -q 'run.sh .*signin\|signin.sh measure.*run.sh' "$t/log" && fail "measure ran the rig"
+[ -f "$W/out/accept-claude-signin-$(sed -n 's/^run=//p' "$W/manifest")-measure.tar.gz" ] || fail "measure's archive is not collected under its own name"
+n=$(wc -l < "$t/log")
+ec2 "$W" destroy >/dev/null
+first=$(tail -n +"$((n + 1))" "$t/log" | grep -v -e '^sts ' -e ' list-' -e ' get-' -e ' describe-' -e ' head-' | head -n 1)
+case "$first" in "iam delete-role-policy "*) ;; *) fail "signin's destroy: the first change is not the role's policy: $first" ;; esac
+ec2 "$W" verify >/dev/null
+# The signin mode's own proof (a fake CLI, no real harness) is enough for it, and for it alone.
+W=$t/signin2; export FAKE_AWS_STATE=$t/stateS2.json
+bundle "$W" signin
+n=$(wc -l < "$t/log")
+refused "has not passed its proof" "$W" create claude
+refused "has not passed its proof" "$W" create codex
+[ "$(wc -l < "$t/log")" = "$n" ] || fail "a signin-proved bundle reached AWS for another mode"
+refused "has a proved bundle already" "$W" bundle signin
+refused "bundle, or bundle signin" "$t/other" bundle dry
+ec2 "$W" create signin >/dev/null
+ec2 "$W" run setup >/dev/null
+out=$(FAKE_VERDICTS=controls=STOPPED ec2 "$W" run measure || true)
+grep -q '^verdict.controls=STOPPED$' "$W/steps/measure.rec" && grep -q "measure: not passed" <<<"$out" || fail "a fixture not believed is not said: $out"
+ok "signin: setup (with the second version), measure (free, its verdict the controls'), collected; destroy, verify; its own proof serves it alone"
+
+# 8. A role that carries a managed policy (the shape before accept-ec2.md 2.5): no machine is
+# launched for it and no step runs on it; only destroy detaches it.
+attach() {  # the run's role made to carry the managed policy, as the code before 2.5 left it
+  python3 -I - "$FAKE_AWS_STATE" "$(sed -n 's/^name=//p' "$1/manifest")" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); st["roles"][sys.argv[2]]["ssm"] = True; json.dump(st, open(sys.argv[1], "w"))
+PY
+}
+W=$t/legacy1; export FAKE_AWS_STATE=$t/stateL1.json
+bundle "$W"
+FAKE_FAIL="ec2 describe-vpcs=Throttling" refused "describe-vpcs" "$W" create signin
+attach "$W"
+n=$(wc -l < "$t/log")
+refused "carries a managed policy (1 attached): destroy first" "$W" create signin
+tail -n +"$((n + 1))" "$t/log" | grep -q '^ec2 run-instances' && fail "a machine was launched for a role with a managed policy"
+tail -n +"$((n + 1))" "$t/log" | grep -q '^iam detach-role-policy' && fail "create detached the managed policy"
+ec2 "$W" destroy >/dev/null
+grep -q '^iam detach-role-policy' "$t/log" || fail "destroy did not detach the managed policy"
+ec2 "$W" verify >/dev/null
+W=$t/legacy2; export FAKE_AWS_STATE=$t/stateL2.json
+bundle "$W"
+ec2 "$W" create signin >/dev/null
+attach "$W"
+n=$(wc -l < "$t/log")
+refused "destroy first" "$W" run setup
+for e in ServiceFailure AccessDenied; do
+  # The fake fails an operation once per state: forget that it did.
+  python3 -I -c 'import json, sys; p = sys.argv[1]; st = json.load(open(p)); st["failed"] = []; json.dump(st, open(p, "w"))' "$FAKE_AWS_STATE"
+  out=$(FAKE_FAIL="iam list-attached-role-policies=$e" ec2 "$W" run setup 2>&1) && fail "a failed read was not refused"
+  grep -q "the role wr-accept-.*'s managed policies could not be read (.*$e.*): destroy first, then create again" <<<"$out" \
+    || fail "a failed read ($e) does not say destroy first: $out"
+done
+tail -n +"$((n + 1))" "$t/log" | grep -q -e '^ssm send-command' -e '^iam detach-role-policy' && fail "a step was sent, or the policy detached, for a role with a managed policy"
+[ ! -f "$W/steps/setup.rec" ] || fail "a refused step left a record"
+ec2 "$W" destroy >/dev/null && ec2 "$W" verify >/dev/null
+# A collection interrupted, then the policy found: collect, status and open refused too (every
+# subcommand but destroy and verify reads it, in load).
+W=$t/legacy3; export FAKE_AWS_STATE=$t/stateL3.json
+bundle "$W"
+ec2 "$W" create signin >/dev/null
+ec2 "$W" run setup >/dev/null
+FAKE_FAIL="s3api get-object=ServiceFailure" ec2 "$W" run measure >/dev/null 2>&1 && fail "the interrupted collection passed"
+grep -q '^collected=yes$' "$W/steps/measure.rec" && fail "measure collected though its get-object failed"
+attach "$W"
+n=$(wc -l < "$t/log")
+for v in "collect measure" "status" "open measure"; do
+  # shellcheck disable=SC2086
+  refused "carries a managed policy (1 attached): destroy first" "$W" $v
+done
+tail -n +"$((n + 1))" "$t/log" | grep -q -e '^ssm send-command' -e '^s3api get-object' && fail "a refused collect reached the machine or the bucket"
+ec2 "$W" destroy >/dev/null && ec2 "$W" verify >/dev/null
+ok "a role with a managed policy: no launch on a resumed create, no step, no collect, status or open; a failed read says destroy first; destroy alone detaches it"
 
 # 4. Another account's credentials: refused before anything.
 W=$t/run1

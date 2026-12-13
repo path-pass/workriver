@@ -461,11 +461,16 @@ Kept from revision 2, with the review's narrowing (P2-7):
 - A task records at delivery what its agent was started with and what the harness reported
   it ran; where the harness reported nothing the page says "not reported".
 
-**Harness detection.** The machine service detects the installed harnesses (path, version)
-at its every start and reports them; the data service writes them as that machine's rows
-(`machine_harness`). The machine page has "detect again". A start that fails because the harness is missing updates
-the row. No polling. A list of models is recorded when the harness offers one, for reference
-only, never to refuse.
+**Adding a harness.** Harnesses are not detected and registered at a start of any service,
+and no configuration file names one. On a machine's page the user starts "add harness" and
+ticks which harnesses that machine has (Claude Code, Codex); workriver has that machine
+find their install paths and shows each path and version; nothing is recorded until the
+user confirms. When one is not found or is not the one wanted, the path is editable in the
+same dialog: workriver checks the file exists and reports a version, then the user confirms
+(the user's own design, 2026-12-13: «手动选择有哪些harness，比如选择claude code和codex，然后自动找这两个harness的安装路径，然后点一下确认就加进去», then «a吧»). **Not built yet, and its detail not designed yet** (L1/L4 and the page: a
+dialog and one act on the machine's side). Behaviour tests of a harness stay after the
+cutover. No polling. A list of models is recorded when the harness offers one, for
+reference only, never to refuse.
 
 - **The approval mode is `auto` for every agent**, at a start and at a resume
   ([sidecar.md](sidecar.md) 5.1). Nobody chooses it.

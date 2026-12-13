@@ -137,21 +137,22 @@ only if the page meets no service of another build, and nothing holds it today: 
 end at a start only through the development entry (`access::end_sessions`, called from
 `B/dev/user.rs:128`), and C3 keeps sessions across starts. So **W1c makes it hold**:
 
-- **The stop on another build.** `vite build` makes one id per build, compiled into the
+- **Another build is found, and the page does not reload itself.** `vite build` makes one id per build, compiled into the
   page as a constant and written beside it as `dist/build.txt`; the service reads that
   file from its embedded build (`B/http/shell.rs`) and names it on every API answer (a
   header, `x-workriver-build`) and in the stream's first event. `client.ts`,
   `stream.ts` and `session.ts` compare it with the page's own before they hand anything
   on or act on it (a 401 drops no session, a sign-out ends none, a notice counts only
-  after a first event that reads as one). On a difference **the page stops**: it hands
-  that answer and every later one to no one (a request's promise never settles), sends
-  nothing more, opens no stream, keeps everything on screen (a draft, an answer being
-  written), and shows one fixed line, "workriver was updated: reload this page", with a
-  reload control. **It never loads itself again**: the reload is the user's act, so
-  nothing unsent is lost behind their back and nothing loops (the manager, 2026-12-13,
-  from the review of W1c). A sign-in answered by another build keeps the session it gave
-  (the code is spent; the next document uses it) and stops. Under `vite serve` the page's
-  id is `dev` and is not compared (that page is no build). **C3 merges after W1c.** As
+  after a first event that reads as one). On a
+  difference the page stops, keeps what is on screen and shows one fixed line with a
+  reload control; it never loads the document again by itself (an automatic reload
+  discards unsent text and can loop). **The manager's decision of 2026-12-13**, which the
+  user let go on as it is for now («14条 先这么推进»). Stopped, it hands that answer and
+  every later one to no one (a request's promise never settles), sends nothing more and
+  opens no stream; the line is "workriver was updated: reload this page". A sign-in
+  answered by another build keeps the session it gave (the code is spent; the next
+  document uses it) and stops. Under `vite serve` the page's id is `dev` and is not
+  compared (that page is no build). **C3 merges after W1c.** As
   built: `vite.config.ts` defines `__WORKRIVER_BUILD__` and emits `build.txt`;
   `W/api/build.ts` holds the page's id, the compare (`otherBuild`: never for `dev`, never
   for an answer that names none) and the document's one `Stop`; `W/app/Connection.tsx`

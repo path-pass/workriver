@@ -5,7 +5,7 @@
 
     /usr/bin/python3 -I /opt/accept/machine/upload.py BUCKET RUN ARCHIVE SHA256
 
-ARCHIVE is a bare name `accept-<harness>-<mode>-<run id>.tar.gz` in /var/lib/accept/evidence
+ARCHIVE is a bare name `accept-<harness>-<mode>-<run id>.tar.gz` (mode dry, live or signin) in /var/lib/accept/evidence
 (where run.sh put root's checked copy); it is opened without following a link, as a regular
 file, its SHA-256 compared with the one run.sh printed, and put at `out/RUN/ARCHIVE` with the
 bucket's owner expected to be this account. Nothing else is read or sent.
@@ -24,7 +24,7 @@ EVIDENCE = "/var/lib/accept/evidence"
 
 def main():
     bucket, run, name, want = sys.argv[1:5]
-    if not re.fullmatch(r"accept-(codex|claude)-(dry|live)-[a-z0-9-]{1,40}\.tar\.gz", name):
+    if not re.fullmatch(r"accept-(codex|claude)-(dry|live|signin)-[a-z0-9-]{1,40}\.tar\.gz", name):
         sys.exit("upload: not an archive's name")
     if not re.fullmatch(r"[a-z0-9-]{1,40}", run):
         sys.exit("upload: not a run's name")

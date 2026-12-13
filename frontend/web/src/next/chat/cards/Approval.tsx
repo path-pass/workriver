@@ -82,9 +82,9 @@ function Settled({ a }: { a: Approval }) {
 const OPEN: Answered['delivery']['state'][] = ['waiting', 'begun']
 
 /**
- * The option ids the page has words for (sidecar.md 5.5). Any other (an id the page has no
- * words for, a harness's `other:<n>`) is drawn with the harness's label and its terms as they
- * came, and is chosen as any other: knowing an id decides only how it is drawn.
+ * The option ids the page understands: what answering by each does (sidecar.md 5.5). Any other
+ * (an id the page does not know yet, a harness's `other:<n>`) is drawn with its terms and is
+ * enabled and can be chosen (the user, 2026-12-13, page.md 8.3).
  */
 const UNDERSTOOD: Record<OptionId, true> = { accept: true, accept_session: true, decline: true, cancel: true, amend_exec_policy: true, amend_network_allow: true, amend_network_deny: true, grant_turn: true, grant_session: true, deny: true, approve_retry: true }
 const KNOWN: ReadonlySet<string> = new Set(Object.keys(UNDERSTOOD))
@@ -336,8 +336,8 @@ function Answers({ m, a }: { m: Carded; a: Approval }) {
  * The options the harness offered, in its order, or the question's form; a form of a shape the
  * page cannot read is shown as the JSON it is, and cannot be filled in. One that accepts is
  * enabled only when the card is whole (shownWhole); one with terms is drawn with them, so not
- * before; one that refuses or cancels is always there. Whether the page has words for an option
- * or a drawing of its kind changes none of this.
+ * before; one the page does not understand (KNOWN) is too, once its terms are on the card (the
+ * user decided on 2026-12-13 that it is, page.md 8.3); one that refuses or cancels is always there.
  */
 function Controls({ id, a, w, whole }: { id: string; a: Approval; w: Written<Approval>; whole: boolean }) {
   const act = useAct()
