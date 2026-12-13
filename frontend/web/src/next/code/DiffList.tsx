@@ -13,7 +13,7 @@
 // arrows move between lines, Enter or Space picks, Shift with either extends, Esc clears, and
 // the pick's buttons are the next tab stops after its last line's.
 import { memo, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
+import { Virtuoso, type ListProps, type VirtuosoHandle } from 'react-virtuoso'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { visible, visibleStrict } from '@/content/visible'
@@ -243,8 +243,17 @@ function Foot({ state }: { state: ReadingState & { more: () => void } }) {
 }
 
 type Context = ReadingState & { more: () => void }
+/**
+ * The rows' box, never shorter than all its rows (`--rows-h`, rows x `ROW_PX`, padding included):
+ * while the list exchanges its window (a far jump, the focused row taken out first) the rows it
+ * holds can be fewer than its padding leaves room for, and a shorter box would make the browser
+ * pull the scroll position back. Its height is otherwise that already.
+ */
+function List({ style, context: _, ...props }: ListProps & { context: Context }) {
+  return <div {...props} style={{ ...style, boxSizing: 'border-box', minHeight: 'var(--rows-h)' }} />
+}
 /** The list's parts, made once (react-virtuoso keeps them by identity), given the reading as their context. */
-const PARTS = { Footer: ({ context }: { context: Context }) => <Foot state={context} /> }
+const PARTS = { Footer: ({ context }: { context: Context }) => <Foot state={context} />, List }
 
 /**
  * The list of `rows` (the reading's, or one file's alone), starting at row `top`; the next page
@@ -290,7 +299,7 @@ export function DiffList({ state, code, rows, paging, top = 0 }: { state: Readin
   }
   const words = pick.last === null ? undefined : linesText(r.files[pick.file!]!.path, pick.lines(), t('removed'))
   return (
-    <div ref={box} className="min-h-0 min-w-0 flex-1" style={{ '--ln': ln, '--w': width, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={rows.length} role="region" aria-label={t('diff')}>
+    <div ref={box} className="min-h-0 min-w-0 flex-1" style={{ '--ln': ln, '--w': width, '--rows-h': `${rows.length * ROW_PX}px`, tabSize: TAB } as CSSProperties} data-diff-list="" data-rows={rows.length} role="region" aria-label={t('diff')}>
       <Virtuoso
         ref={list}
         style={{ height: '100%' }}

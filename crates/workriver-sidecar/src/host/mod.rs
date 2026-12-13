@@ -840,6 +840,21 @@ mod tests {
         }
     }
 
+    /// The test's own end of a harness it started: when the test returns, an assertion's
+    /// panic included, the harness is sent KILL while it is held and still runs, under the
+    /// lock every signal to it takes, so a script that waits for a file the test never wrote
+    /// does not run on after it. The product's end of a harness is not used for this.
+    struct Ends(crate::process::ChildHold);
+
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            if let Some(live) = self.0.live().filter(|l| l.running()) {
+                // SAFETY: the test's own child, held unreaped under `live`: its pid names nothing else.
+                unsafe { libc::kill(live.pid() as libc::pid_t, libc::SIGKILL) };
+            }
+        }
+    }
+
     /// 6.1 step 4, "`leave`, bounded": the deadline is decided first, and once the moment
     /// says signal no byte of `leave` is written. A `leave` larger than any pipe is partly
     /// written; the harness then reads all the pipe holds before the TERM's moment, so at
@@ -854,10 +869,13 @@ mod tests {
         let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
         h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         h.began = std::time::Instant::now();
         h.perform(Effect::EndHarness { leave: vec![b'l'; 1 << 20] });
-        // The loop's first look at the end, due at once: its moment, then the write.
-        h.due();
+        // The loop's first look at the end, due at once: its moment, then the write. Its
+        // instant is the end's own beginning, on the same time line as the TERM's moment
+        // below, so how long the steps before it took does not decide what it writes.
+        h.tick_ending(Instant::from_std(h.began));
         assert!(h.harness.as_ref().unwrap().leaving(), "a leave larger than the pipe is partly written");
         std::fs::write(dir.join("go"), "").unwrap();
         let got = || std::fs::metadata(dir.join("got")).map(|m| m.len()).unwrap_or(0);
@@ -901,6 +919,7 @@ mod tests {
         let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
         h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         h.began = std::time::Instant::now() - CLOSE_TERM - Duration::from_millis(50);
         h.perform(Effect::EndHarness { leave: b"leave".to_vec() });
         h.due();
