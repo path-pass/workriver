@@ -142,6 +142,11 @@ pub struct Pending {
     pub offer: Offer,
 }
 
+/// A form's answer as an answer's `what` carries it (5.5): each question's id with the texts
+/// chosen or typed for it. An adapter decodes it where it writes the reply; one that does not
+/// read as this is `not_done`, `cannot_read`.
+pub type FormAnswer = std::collections::BTreeMap<String, Vec<String>>;
+
 /// What a request offers (3.3): options to choose from, or a form to fill, never both. A
 /// frame that names neither does not decode.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

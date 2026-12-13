@@ -1375,6 +1375,9 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   (`multi`; Claude's says so, Codex's does not, 5B.7). The answer is
   `{<question id>: [text, …]}`, written as `{answers: {<id>: {answers: […]}}}`: exactly one
   text for a question that does not take several, one or more for one that does (W27).
+  The adapter decodes it as that type where it writes the reply; one that does not read
+  as it (or, for Claude, leaves a question out) writes nothing and is `not_done`,
+  `cannot_read`, and the question stays open.
   **The adapter gives it as a request the harness waits on** (`holds: true`, 4.5),
   like an approval. **That is a cautious choice, not a measured fact.** What was seen:
   answered, the further work ran in each of three runs (Q3); left unanswered, 0.174.0

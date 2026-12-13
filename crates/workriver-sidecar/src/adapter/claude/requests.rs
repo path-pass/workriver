@@ -63,6 +63,7 @@ use super::Claude;
 use super::items::tool_kind;
 use super::wire;
 use crate::adapter::{Asked, Fact, HarnessRequest, Offer, Out, cannot_show, other};
+use crate::protocol::FormAnswer;
 
 /// What the answer to a request needs, kept by its number until its reply is written.
 #[derive(Debug)]
@@ -216,6 +217,15 @@ impl Claude {
     /// come. Nothing when no one call can be named ([`Requests::reply`](crate::adapter::Requests::reply)).
     pub(super) fn reply_to(&mut self, request: &HarnessRequest, payload: &Value, out: &mut Out) -> bool {
         let id = request.id.as_ref().and_then(Value::as_str).expect("every request this adapter opens has the CLI's id");
+        // A question's answer is read before the reply is taken: one that does not read writes
+        // nothing (`cannot_read`), and the question stays open.
+        let answers = match self.requests.peek(request.instance) {
+            Some(Kept::Question { texts, .. }) => match by_text(texts, payload) {
+                Some(a) => Some(a),
+                None => return false,
+            },
+            _ => None,
+        };
         let Some(kept) = self.requests.reply(request.instance) else { return false };
         let response = match kept {
             Kept::Tool { input } => {
@@ -230,25 +240,22 @@ impl Claude {
                 }
                 Value::Object(r)
             }
-            // `{<position>: [text, ...]}` as `answers: {<question text>: "<texts joined>"}`, keyed
-            // by the texts as decoded; the questions given back as parsed (s4, s8).
-            Kept::Question { questions, texts } => {
-                let given = payload.as_object().expect("a question's answer is an object, checked when it was written");
-                let answers: Map<String, Value> = texts
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, text)| {
-                        let given = given.get(&(n + 1).to_string()).and_then(Value::as_array).expect("each question answered by a list, checked when it was written");
-                        let given: Vec<&str> = given.iter().map(|t| t.as_str().expect("an answer's text, checked when it was written")).collect();
-                        (text, json!(given.join(", ")))
-                    })
-                    .collect();
+            Kept::Question { questions, .. } => {
+                let answers = answers.expect("read above, against the request taken");
                 json!({"behavior": "allow", "updatedInput": {"questions": questions, "answers": answers}})
             }
         };
         out.write(wire::reply(id, &response));
         false
     }
+}
+
+/// A form's answer `{<position>: [text, ...]}` as `{<question text>: "<texts joined>"}`, keyed
+/// by the texts as decoded (s4, s8); none when it does not read as a form's answer or leaves a
+/// question out.
+fn by_text(texts: &[String], payload: &Value) -> Option<Map<String, Value>> {
+    let given: FormAnswer = serde_json::from_value(payload.clone()).ok()?;
+    texts.iter().enumerate().map(|(n, text)| Some((text.clone(), json!(given.get(&(n + 1).to_string())?.join(", "))))).collect()
 }
 
 /// The three options of a tool's use, by workriver's ids (5.5), each payload the CLI's own
