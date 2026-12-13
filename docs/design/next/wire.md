@@ -11,24 +11,16 @@ Paths: `B/` = `crates/workriver/src/`, `W/` = `frontend/web/src/next/`.
 
 ## 1. What is there today
 
-- **The service** writes every answer by hand: `B/http/wire.rs` (581 lines, 50 functions of
-  `json!`) and 206 more `json!` in the other files of `B/http/` outside their tests.
-  Unit-like states are spelt by `wire::word`, which turns a variant's `Debug` text into
-  snake case.
-- **The page** writes the same shapes again: `W/api/types.ts` (694 lines, 76 declarations),
-  29 answer shapes inline in `W/api/calls.ts`, and the request bodies of its 31 posts. The
-  seam is one cast, `W/api/client.ts:98` (`as T`).
-- **Drift already there**: `GET /api/intents/{id}/tasks` sends every task whole (text,
-  delivery note, evidence, findings, notes: `B/http/intents.rs:84`, `wire::task`) while the
-  page types a ten-field row; `Team.lead` is never null at the service and nullable at the
-  page; a card's kind is free text (`B/work/posts.rs`, `kind: "finding"`) and
-  `W/chat/cards/Records.tsx:117` throws on one it does not know, with no error boundary in
-  `W/`, so one card blanks its channel for good.
+- **Written twice**: the service's answers by hand (`B/http/wire.rs`, 50 functions of
+  `json!`, and 206 more `json!` in `B/http/`; states spelt by `wire::word` over `Debug`);
+  the page's again (`W/api/types.ts`, 76 declarations; 29 answer shapes and 31 bodies
+  inline in `W/api/calls.ts`), joined by one cast (`W/api/client.ts:98`). Drift already
+  there: the task list sends tasks whole while the page types ten fields; `Team.lead`;
+  a card's kind is free text (`B/work/posts.rs`) and `Records.tsx:117` throws on one it
+  does not know, with no error boundary in `W/`: one card blanks its channel for good.
 - **The left column** draws four words from the intent's row alone
-  (`W/projects/words.ts:21`, "5.2's words are absent"); the sidebar's answer carries no
-  team and no teamlead (`B/http/projects.rs:139`). What may be done is decided in the page
-  (`W/projects/words.ts:37-57` `actsOf`, `stateAct`, `managerStartable`;
-  `W/agents/line.ts:34-38` `teamAllows`) and judged again by the service's writes.
+  (`W/projects/words.ts:21`); what may be done is decided in the page
+  (`words.ts:37-57`, `W/agents/line.ts:34-38`) and judged again by the writes.
 
 ## 2. The generator: ts-rs, its file committed, a test that fails when it is stale
 
@@ -79,10 +71,15 @@ and of `Option` ([docs.rs, the `TS` derive](https://docs.rs/ts-rs/12.0.1/ts_rs/t
    nullable addition (`team`: absent, or null when there is none) is `Option<Option<T>>`
    with the same two, so `t?: T | null`. A field given the first and not the second comes
    out `t: T | null`: the committed file shows it in the diff, which is where it is caught.
+   **A request body** is the other way round: an `Option` the page may leave out (`PostIn`'s
+   `root`, `to`, `draft`; the edits' fields) is `t?: T` by `#[ts(optional_fields)]` on the
+   request struct, once per struct.
 5. **Tagged unions are struct variants.** serde's internal tag refuses a newtype variant of
    a number at run time ([serde](https://serde.rs/enum-representations.html): "works for
    struct variants, newtype variants containing structs or maps, and unit variants"). So
-   `Situation::ClosedRunning(usize)` becomes `ClosedRunning { running: usize }`, and
+   `Situation::ClosedRunning(usize)` becomes `ClosedRunning { running: usize }`, the
+   newtypes of an id (`By::Agent(id)`, `AddedBy::Agent(id)`) become `Agent { agent }` (the
+   same JSON as today), and
    `Situation` is `#[serde(tag = "row", rename_all = "snake_case")]`: its rows travel by
    name (`closing`, `closed_running`), not by page.md 5.3's number; each variant's doc names
    its number.
@@ -94,8 +91,15 @@ and of `Option` ([docs.rs, the `TS` derive](https://docs.rs/ts-rs/12.0.1/ts_rs/t
    ts-rs's default for `i64`/`u64` is `bigint`, which `JSON.parse` never gives.
 8. **One file**: every type has `#[ts(export_to = "wire.ts")]`; ts-rs writes all of them
    into that one file, declarations sorted (`export.rs`, `merge`), so it is the same bytes
-   for the same types. It is `W/api/wire.ts`, committed, its first line saying it is
-   generated and by which test.
+   for the same types. It is `W/api/wire.ts`, committed. Its first line is ts-rs's fixed
+   note, past whose length the merge seeks (`src/export.rs:26, 181`); the test adds its own
+   line, naming the command that writes the file, after the export. A JSON value is
+   `#[ts(type = "unknown")]` on its field: ts-rs's `serde-json-impl` would export
+   `JsonValue` into a second file (`src/serde_json.rs`).
+   A map with text keys comes out as a required index (as today's `Record<string, Named>`),
+   one keyed by an enum (`task_counts`) with optional keys: both right. ts-rs's feature
+   `no-serde-warnings` is on: it does not parse `deserialize_with` (`http/todos.rs:122`,
+   `http/intents.rs:167`) and would warn at every compile.
 9. **The test**: `B/http/wire/typescript.rs`, one `#[test]` that calls `export_all` for
    the root answer types into a temporary folder and compares the file with the committed
    one, byte for byte; it fails naming the command that writes it,
@@ -108,25 +112,44 @@ and of `Option` ([docs.rs, the `TS` derive](https://docs.rs/ts-rs/12.0.1/ts_rs/t
 
 ## 3. A value the page does not know
 
-**One rule: the page meets only a service of its own build, so a value outside its type is
-our own bug.** The page is compiled into the binary, so page and service are one build;
-and today a tab cannot outlive the service it came from: a start ends every session
-(`B/access/mod.rs:607`), the next request is a 401, and the client navigates the top
-document to `/sign-in` (`W/api/client.ts:85`), a fresh page. That changes with C3 (stored
-sessions): **the reload on another build is W2's and must be merged before C3**, as the
-plan has it (W2 in step 2, C3 in step 3).
+**Two halves, by who owns the value.**
 
-So inside W1:
+**What the service owns is closed: a value outside its type is our own bug.** That holds
+only if the page meets no service of another build, and nothing holds it today: sessions
+end at a start only through the development entry (`access::end_sessions`, called from
+`B/dev/user.rs:128`), and C3 keeps sessions across starts. So **W1c makes it hold**:
 
+- **The reload on another build.** `vite build` makes one id per build, compiled into the
+  page as a constant and written beside it as `dist/build.txt`; the service reads that
+  file from its embedded build (`B/http/shell.rs`) and names it on every API answer (a
+  header, `x-workriver-build`) and in the stream's first event. `client.ts` and
+  `stream.ts` compare it with the page's own before they hand anything on, and on a
+  difference load the document again. Under `vite serve` the page's id is `dev` and is not
+  compared (that page is no build). **C3 merges after W1c.**
 - **No decode at run time.** The cast in `client.ts` stays the one place bytes become
-  types; the types are the service's own.
-- **Fail-fast**: every switch over a service enum is exhaustive with `satisfies never`
-  (`Records.tsx:117` already is); with `RecordKind` generated, a kind with no arm does not
-  compile. At run time the default arm still throws.
+  types.
+- **Fail-fast**: every switch over an enum the service owns is exhaustive with
+  `satisfies never` (`Records.tsx:117` already is); with `RecordKind` generated, a kind
+  with no arm does not compile. At run time the default arm still throws.
 - **One drawn fallback row**: an error boundary around each message row of the
-  conversation list (the one list a card is drawn in) draws "this message cannot be shown"
-  with the message's id and logs the error; the rest of the channel draws. No other
-  boundary, and no fallback inside a card.
+  conversation list draws "this message cannot be shown" with the message's id and logs
+  the error; the rest of the channel draws. No other boundary.
+
+**What a harness states is not ours: the page draws a value it does not know.** These pass
+through the sidecar as the harness gave them, and a harness's upgrade changes them, so on
+the wire they are `string` or `unknown` (a JSON value), never a closed union, and the
+page shows an unknown one as itself (its text, or the JSON as text), never throws:
+
+| Field | Today | Typed at the sidecar's frame by |
+|---|---|---|
+| an agent's `unusable_reason` | `String` (`protocol.rs`, `Unusable`) | R1 (a frame change) |
+| an approval's `kind` | `String` (`B/inputs/mod.rs:57`) | R1 ("the offer one enum") |
+| an approval's `form` | JSON (`protocol.rs:143`, `Offer::Form`) | R1 ("the offer one enum") |
+| a form's answer | JSON (`delivery::Answer::Form`, `http/inputs.rs:135`) | R1 ("the form's answer typed") |
+| an output row's `kind` and `body` | `String`, JSON (sidecar `file.rs:60`, `http/agents.rs:207`) | no unit yet (section 8) |
+
+Until each is typed there, the page keeps its own reader of it (`Form`, `Question`, an
+output body's parts), which takes the `unknown` and draws what it does not know as itself.
 
 ## 4. The thin task row
 
@@ -150,24 +173,33 @@ while that intent's flow and a thread are open. The slice measures it (section 6
 
 ## 5. An intent's state words, and what may be done
 
-**One function in the service**: `views::intent::shown(intent, team, lead, needs) -> Shown`,
-pure, beside `views::agent::situation`, which it uses for the teamlead. README 5.2's
-table, the first row that holds, from these stored facts:
+**One function in the service**: `views::intent::shown(intent: &Intent, team:
+Option<&Team>, lead: (&Agent, &Closes), needs: u32) -> Shown`, pure, from stored facts
+alone: it reads the teamlead's row and its `Closes` and does **not** call
+`views::agent::situation`, which needs a machine's look kept in memory and the clock
+(`B/views/agent.rs:139`, `B/agents/looks.rs`); no row of the table needs either. README
+5.2's table, the first row that holds:
 
-| Word (`Shown`, tag `word`) | Holds when | Facts read |
-|---|---|---|
-| `abandoned`, `done` | the intent's state | `intent.state` |
-| `draft` | the intent's state | `intent.state` |
-| `cut_off` | **not in W1**: built with N5's L4 (the user, 2026-12-09: nothing of a cut-off machine before N5) | — |
-| `close_in_progress` | a close of the teamlead's present start arrived and is not accounted for | the teamlead's `Closes` (`agents::closes`: its delivery rows of kind close for its generation; `closed_generation`, `close_outcome`): `owed()`, the situation's rows 1 to 4 |
-| `start_failed { reason }` | `team.failed` | `team.state`, `team.fail_reason` |
-| `waiting_to_start` | delegated, no team row for the intent's machine, or `starting` | `work::team` |
-| `needs_you` | its needs-you number is above zero | `needs::counts` (read already) |
-| `teamlead_closed { by }` | team `working`, teamlead `closed` | the teamlead's row, `Closes::by()` |
-| `stuck { lead, reason }` | team `working`, teamlead `stopped` or `lost` | its row's state; `team.fail_reason` |
-| `waiting_for_quota { since_ms }` | teamlead's `unusable_reason` is `quota` | its row |
-| `finished` | `team.finished`, intent delegated | `team.state` |
-| `under_way` | `team.working` | `team.state` |
+| Word (`Shown`, tag `word`) | Holds when | Facts read | Written in the product by |
+|---|---|---|---|
+| `abandoned`, `done` | the intent's state | `intent.state` | W14; `done`: W17, which needs a finished team (the reactions unit) |
+| `draft` | the intent's state | `intent.state` | W8 |
+| `cut_off` | **not in W1**: built with N5's L4 (the user, 2026-12-09) | — | — |
+| `close_in_progress` | a close of the teamlead's present start arrived and is not accounted for | `Closes::owed()` (its delivery rows of kind close for its generation; `closed_generation`, `close_outcome`) | the reactions unit (a started teamlead) |
+| `start_failed { reason }` | `team.failed` | `team.state`, `team.fail_reason` | the reactions unit |
+| `waiting_to_start` | delegated, no team row for the intent's machine, or `starting` | `work::team` | W12 |
+| `needs_you` | its needs-you number is above zero | `needs::counts` (read already) | an unread message that @s the user, today; a waiting gate and a pending approval: the reactions unit |
+| `teamlead_closed { by }` | team `working`, teamlead `closed` | the row's state, `Closes::by()` | the reactions unit |
+| `stuck { lead, reason }` | team `working`, teamlead `stopped` or `lost` | the row's state; `team.fail_reason` | the reactions unit |
+| `waiting_for_quota { since_ms }` | teamlead's `unusable_reason` is `quota` | its row | the reactions unit |
+| `finished` | `team.finished`, intent delegated | `team.state` | the reactions unit |
+| `under_way` | `team.working` | `team.state` | the reactions unit |
+
+"The reactions unit" is the one that makes the consumer's pass run `work`'s reactions X1,
+X2, X17 and X3: today a team row is written only by `work::start_team`, which only the seed
+and tests call (`B/work/mod.rs:673`, `B/dev/seed/mod.rs:661`), and so is a waiting gate.
+**A product build today draws four words**: `draft`, `abandoned`, `waiting_to_start` and
+`needs_you` (by a message alone); the other seven and the act `done` wait on that unit.
 
 The match is exhaustive over the team's state; a delegated intent whose team is `stopped`
 cannot be written (X2 stops only an abandoned intent's team, `B/work/mod.rs:744`), and is
@@ -180,7 +212,10 @@ out of the write into a function the write and the read both call: `open` and `d
 finished nor stopped; failed, or the teamlead ended; closed by the user only for the user),
 W16's (delegated) and W17's (from `done`: team finished, every agent closed, no approval
 pending; the last two read only for a finished team). An agent's answer gains
-`start_again: bool` by W13's predicate for a teamlead and W6's for a manager.
+`start_again: bool` by W13's predicate for a teamlead and W6's for a manager. The one
+drift there is today: the page offers start again for a `lost` teamlead
+(`W/projects/words.ts:43`) and W13 refuses it (`B/work/mod.rs:551`); W1e's test of the acts
+names that case.
 
 **Where**: the sidebar's row and the ended list's row are one type,
 `IntentLine { intent (flattened), needs, shown, acts }`; an ended row's `shown` and `acts`
@@ -203,31 +238,38 @@ the projects dictionary in English, Chinese and Japanese.
 | Slice | What | Files | Lines | Tests |
 |---|---|---|---|---|
 | **W1a** generator and vocabulary | ts-rs in `crates/workriver`; `id!` and the unit-like states derive; `RecordKind` and the posts take it; the test and its write mode; `wire.ts` first generated (the enums and ids); `types.ts` imports them | `Cargo.toml`, `B/ids.rs`, the states' modules, `B/work/posts.rs`, `B/merges/posts.rs`, `B/agents/mod.rs`, `B/delivery/posts.rs`, `B/http/wire/typescript.rs`, `W/api/wire.ts` | 350 | The staleness test; the suite green |
-| **W1b** answers as types (service) | `wire.rs` into `B/http/wire/` structs; every handler's answer a type; `Situation` by name; the `value()` producers (`CloseOutcome`, `Listed`, the sweep's report) typed; the request structs derive `TS` | `B/http/*.rs`, `B/views/agent.rs`, `B/agents/runtime.rs`, `B/agents/sidecars/sweep.rs` | 1,000 (−800) | The route tests of rule 1 unchanged and green: the JSON is the same but `situation.row` |
-| **W1c** the page on the generated file | `types.ts` removed; `calls.ts` names the answer and body types; `line.ts` switches on row names; the message row's boundary | `W/api/*.ts`, `W/agents/line.ts`, `W/chat/` list row | 300 (−750) | `pnpm build` (the type check); a vitest of a row whose card throws: one fallback row, the rest drawn; e2e unchanged |
+| **W1b** answers as types (service) | `wire.rs` into `B/http/wire/` structs; every handler's answer a type; `Situation` by name, with `line.ts`'s switch on the names and the `Situation` of `types.ts` it reads; the `value()` producers (`CloseOutcome`, `Listed`, the sweep's report) typed; the request structs derive `TS` | `B/http/*.rs`, `B/views/agent.rs`, `B/agents/runtime.rs`, `B/agents/sidecars/sweep.rs`, `W/agents/line.ts`, `W/api/types.ts` | 1,050 (−800) | The route tests of rule 1 unchanged and green: the JSON is the same but `situation.row`; the agents e2e |
+| **W1c** the page on the generated file, and one build | `types.ts` removed but the harness's readers (section 3); `calls.ts` names the answer and body types; the message row's boundary; the build id (`vite.config.ts`, `dist/build.txt`, the header and the stream's first event, the compare in `client.ts` and `stream.ts`) | `W/api/*.ts`, `W/chat/` list row, `vite.config.ts`, `B/http/shell.rs`, `B/http/mod.rs`, `B/http/changes.rs` | 400 (−700) | `pnpm build` (the type check); a vitest of a row whose card throws: one fallback row, the rest drawn; a vitest: an answer or a first event of another build loads the document again, of `dev` does not; an e2e: an unknown approval kind and output kind drawn as text |
 | **W1d** the thin task row | `work::tasks` reads rows and `after`; `TaskRow`, `TaskDetail` flattened | `B/work/mod.rs`, `B/http/intents.rs`, `B/http/wire/work.rs` | 150 | A service test: the list carries none of the detail's keys, as the user and as a blind worker; the list's bytes on `year` before and after, recorded as evidence |
-| **W1e** words and acts | `views::intent`; the predicates taken out of W13, W16, W17 and W6; `teams_of`, `teamleads_of`; `IntentLine`; the agent's `start_again`; the page's words, acts and dictionaries | `B/views/intent.rs`, `B/views/mod.rs`, `B/work/mod.rs`, `B/agents/mod.rs`, `B/store/` (two reads), `B/http/projects.rs`, `W/projects/*`, `W/agents/line.ts`, `src/i18n/next/projects/*` | 700 | One Rust test per row of the table on the pure function; one per act that the read and the write agree (each write refused exactly where its act is absent); an e2e of the left column on seeded intents in each state |
+| **W1e** words and acts | `views::intent`; the predicates taken out of W13, W16, W17 and W6; `teams_of`, `teamleads_of`; `IntentLine`; the agent's `start_again`; the page's words, acts and dictionaries | `B/views/intent.rs`, `B/views/mod.rs`, `B/work/mod.rs`, `B/agents/mod.rs`, `B/store/` (two reads), `B/http/projects.rs`, `W/projects/*`, `W/agents/line.ts`, `src/i18n/next/projects/*` | 700 | One Rust test per row of the table on the pure function (the mapping); one per act that the read and the write agree (each write refused exactly where its act is absent; a `lost` teamlead has no start again); an e2e of the left column on seeded intents, which tests the drawing only. **Through the product path** (delegate through the API with a scripted harness, no seed: the row reads waiting to start, then under way; a start that fails reads start failed with its reason; and so for each word of the reactions unit): written here and marked as waiting on the reactions unit, turned on by it; never made to pass by calling `work::start_team` or another inner function |
 
-About 2,500 lines changed, as the plan sized W1. Order: W1a, then W1b, then W1c and W1d
+About 2,650 lines changed (the plan sized W1 at 2,500). Order: W1a, then W1b, then W1c and W1d
 (either order), then W1e. W1e's e2e and W1c's e2e run are the heavy tests.
 
 ## 7. Hand-written shapes, before and after
 
 | | Before | After |
 |---|---|---|
-| Page: wire declarations | 76 in `types.ts` (694 lines), 29 answer shapes and 31 bodies inline in `calls.ts`, `Refusal`, `Notice`, `First` | 0: `wire.ts` is generated; `Receipt<T>` (the client's own union) stays |
+| Page: wire declarations | 76 in `types.ts` (694 lines), 29 answer shapes and 31 bodies inline in `calls.ts`, `Refusal`, `Notice`, `First` | `wire.ts` is generated; what stays by hand: `Receipt<T>` (the client's own union) and the readers of what a harness states (`Form`, `Question`, an output body's parts), until R1 and the output rows' unit type them |
 | Service: answers by hand | 50 functions of `json!` in `wire.rs`, 206 `json!` elsewhere in `B/http/` | 0 `json!` building an answer; about 85 types derived once |
 | State spelling | `wire::word` over `Debug`, and each enum again in `types.ts` | `rename_all` on the enum, once |
 | What may be done | the page's `actsOf`, `stateAct`, `managerStartable`, `teamAllows`, judged again by the writes | the writes' predicates, read once |
 
 ## 8. Not in W1
 
-- **Cut off**: N5's L4 (decided). **The reload on another build** and one reader per route:
-  W2, before C3 (section 3).
-- **`unusable_reason` is free text** in the sidecar's protocol (`Unusable { reason:
-  String }`); the page draws anything but `quota` as an expired sign-in
-  (`W/agents/line.ts:120`). Typing it is a frame change: R1's. Until then the generated type
-  says `string` and the page draws an unknown code as itself.
+- **Cut off**: N5's L4 (decided). One reader per route: W2.
+- **Seven words and the act `done`** wait on the reactions unit (section 5), which the
+  manager puts in the plan's step 1, after R1 and before L1; their product-path tests are
+  W1e's, waiting on it.
+- **The values a harness states** (section 3's table) are typed at the sidecar's frame by
+  R1; **an output row's `kind` and `body` have no unit yet**: the manager's to name.
+- **An agent's other acts** (stop, close, end its processes, end these) stay a drawing of
+  its row in `W/agents/line.ts`; only `start_again`, which a rule of another record (its
+  team) decides, comes from the service.
+- **README 5.2's `waiting_for_quota`** holds whatever the teamlead's state, and the fact is
+  cleared only by `usable`, a hello or a new start, not by a close: a finished team whose
+  closed teamlead last stated quota reads "waiting for quota". README's to settle (the row
+  only while the teamlead is not closed): named for D1. W1 builds the row as README has it.
 - **"Closing N agents"** on an abandoned intent's row (page.md 4) is not built and is not one
   of the twelve words: a unit of its own.
 - **The present attempt** walked one request a step (`W/projects/sources.ts:67-91`) and the
