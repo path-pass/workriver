@@ -2252,3 +2252,24 @@ fn a_scans_listing_asks_the_whole_table_once() {
     assert!(super::table::listing_by(None, &mut failed, &counted).is_err(), "a failed read is no answer");
     assert_eq!(own.get(), 2, "no fallback for a failure");
 }
+
+// ---- another account seen on a candidate's own row is final (code review P2-3) -----------
+
+/// On the whole table, 251 (under the harness by the tree, and with our marker) is this
+/// account's when its row is first read, another account's when it is read again to prove its
+/// link, and this account's again before the send: what that read showed stands, and neither
+/// its tree nor its marker takes it (6.0, A2). Control: no change, and it is given TERM.
+#[test]
+fn a_candidate_seen_as_another_accounts_is_not_sent_to() {
+    for change in [false, true] {
+        let t = whole_world();
+        t.edit(251, |p| p.env = Some([(MARKER.to_string(), M.to_string())].into()));
+        if change {
+            t.at("row 251", Box::new(|p, _| p.get_mut(&251).unwrap().row.mine = false));
+            t.at("row 251", Box::new(|p, _| p.get_mut(&251).unwrap().row.mine = true));
+        }
+        let (sends, _) = term_of(&t, 251);
+        let want: &[libc::c_int] = if change { &[] } else { &[libc::SIGTERM] };
+        assert_eq!(sends, want, "change {change}: {:?}", t.trace());
+    }
+}

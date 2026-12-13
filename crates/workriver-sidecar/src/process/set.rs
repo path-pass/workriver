@@ -616,6 +616,10 @@ const LATE_END: &str = "the close's time ran out before it was seen ended";
 /// Said of a held child whose wait failed.
 const LOST: &str = "its exit could not be observed: a wait for it failed";
 
+/// Said of a candidate a read showed another account's (6.0, A2): it is never taken, by any
+/// tie, in that scan.
+const FOREIGN: &str = "it is not this account's";
+
 /// Said of what the read's own rows give no end of a parent chain for.
 const ENDLESS: &str = "its parent chain in the listing does not end";
 
@@ -1333,6 +1337,7 @@ fn admit(look: &Look, boot: &str, named: &Named, table: &dyn Table, l: &mut List
                     Ok(true) => ties.push(Tie::Parent),
                     Ok(false) => {}
                     Err(why) if why == LATE && !look.late() => return Admitted::Unread,
+                    Err(why) if why == FOREIGN => return Admitted::Out,
                     Err(why) => unknown = Some(format!("whether it is under the harness could not be read: {why}")),
                 }
             }
@@ -1429,12 +1434,21 @@ fn under(by_pid: &HashMap<u32, Brief>, table: &dyn Table, edges: &mut HashMap<u3
                     return Err(LATE.into());
                 }
                 match table.row(child.pid) {
+                    // The candidate itself shown another account's: final (A2), whatever else
+                    // would take it. An ancestor's row of another account is walked through.
+                    Ok(Some(r)) if child.pid == pid && !r.mine && r.start == child.start => Err(FOREIGN.into()),
                     Ok(Some(r)) => Ok(!r.exited && r.start == child.start && r.parent == y),
                     Ok(None) => Ok(false),
                     Err(e) => Err(format!("a process of the chain cannot be read again: {e}")),
                 }
             })
             .clone();
+        // What the candidate's own read gave is its alone: for a process below it, a link
+        // through a process read as another account's is not known.
+        let edge = match edge {
+            Err(why) if why == FOREIGN && x.pid != pid => Err(format!("its ancestor {} was read as another account's", x.pid)),
+            edge => edge,
+        };
         if !edge? {
             return Ok(false);
         }
