@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""A stand-in for the Claude CLI, for signin_test.py alone: it speaks just enough of the
+stream-json line (initialize, a user line, a result) and of the sign-in (the credentials file,
+the refresh, a bearer on Messages) to prove the signin driver and the fixture before a machine
+is opened. What it does on a refusal is made up here: nothing it prints is a measurement of the
+real CLI.
+
+Its environment: CLAUDE_CONFIG_DIR, NODE_EXTRA_CA_CERTS (the fixture's CA), FAKE_CLAUDE_ORIGIN
+(HOST:PORT where both names are reached), and its variants: FAKE_CLAUDE_STICKY=1 reads the
+credentials once, at its start (so a login renamed in while it runs is not seen: only a resume
+sees it); FAKE_CLAUDE_BROKEN=1 never sends its token (so no control can pass); FAKE_CLAUDE_MUTE=1
+answers nothing at all; FAKE_CLAUDE_EARLY_REFRESH=1 refreshes an expired login at its start,
+before it reads its input; FAKE_CLAUDE_SILENT_FAIL=1 gives no result for a failed sign-in (the
+turn never ends); FAKE_CLAUDE_STRAY=1 writes a stray OK result before each turn's start;
+FAKE_CLAUDE_CLOSE_STDOUT=1 closes its output at a failed sign-in and goes on running;
+FAKE_CLAUDE_WAIT_RESET=1 waits out a unified limit's reset and asks again by itself;
+FAKE_CLAUDE_UNOWNED_ERROR=1 answers each prompt with an error result and no start of its turn;
+FAKE_CLAUDE_SKIP_FIRST=1 answers its first prompt OK without asking the API (a later request
+carries the whole history, its marks included). Without
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC it asks GET /api/hello first, a route the fixture does
+not serve. Each prompt's turn starts with `command_lifecycle` `started` naming its UUID and ends
+with its `result` (as the real CLI does, sidecar.md 5B.1).
+"""
+
+import http.client
+import json
+import os
+import socket
+import ssl
+import sys
+import time
+
+SIGNIN, API = "platform.claude.com", "api.anthropic.com"
+CFG = os.environ["CLAUDE_CONFIG_DIR"]
+CREDS = os.path.join(CFG, ".credentials.json")
+HOST, PORT = os.environ["FAKE_CLAUDE_ORIGIN"].rsplit(":", 1)
+CTX = ssl.create_default_context(cafile=os.environ["NODE_EXTRA_CA_CERTS"])
+V = lambda n: os.environ.get(f"FAKE_CLAUDE_{n}") == "1"  # noqa: E731
+STICKY, BROKEN, MUTE, EARLY, SILENT, STRAY, CLOSE, WAIT_RESET, UNOWNED, SKIP_FIRST = (
+    V(n) for n in ("STICKY", "BROKEN", "MUTE", "EARLY_REFRESH", "SILENT_FAIL", "STRAY", "CLOSE_STDOUT", "WAIT_RESET",
+                   "UNOWNED_ERROR", "SKIP_FIRST"))
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+class Conn(http.client.HTTPSConnection):
+    """Reaches HOST:PORT while naming (SNI, Host, the certificate's check) the service's name."""
+
+    def __init__(self, name):
+        super().__init__(name, context=CTX, timeout=30)
+
+    def connect(self):
+        s = socket.create_connection((HOST, int(PORT)), timeout=30)
+        self.sock = CTX.wrap_socket(s, server_hostname=self.host)
+
+
+def call(name, method, path, body=None, headers=None):
+    c = Conn(name)
+    data = json.dumps(body).encode() if body is not None else None
+    h = {"content-type": "application/json", **(headers or {})}
+    c.request(method, path, body=data, headers=h)
+    r = c.getresponse()
+    payload = r.read()
+    c.close()
+    return r.status, {k.lower(): v for k, v in r.getheaders()}, payload
+
+
+def load():
+    try:
+        with open(CREDS) as f:
+            return json.load(f)["claudeAiOauth"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def save(o):
+    tmp = CREDS + ".fake"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"claudeAiOauth": o}, f)
+    os.replace(tmp, CREDS)
+
+
+def refresh(o):
+    st, _, p = call(SIGNIN, "POST", "/v1/oauth/token", {"grant_type": "refresh_token", "refresh_token": o["refreshToken"],
+                                                        "client_id": "fake-client"})
+    if st != 200:
+        return False
+    v = json.loads(p)
+    o.update(accessToken=v["access_token"], refreshToken=v["refresh_token"], expiresAt=int(time.time() * 1000) + v["expires_in"] * 1000)
+    save(o)
+    return True
+
+
+def fail(session, kind, words, refused=True):
+    # The variants touch a refused sign-in alone, not a missing one.
+    if refused and SILENT:
+        return
+    if refused and CLOSE:
+        sys.stdout.flush()
+        os.close(1)
+        time.sleep(3600)
+    out({"type": "assistant", "session_id": session, "error": kind,
+         "message": {"role": "assistant", "content": [{"type": "text", "text": words}]}})
+    out({"type": "result", "subtype": "success", "is_error": True, "result": words, "session_id": session})
+
+
+def turn(session, transcript, held):
+    o = held if STICKY else load()
+    if o is None:
+        return fail(session, "authentication_failed", "Not logged in · Please run /login", refused=False)
+    if o["expiresAt"] < time.time() * 1000 and not refresh(o):
+        return fail(session, "authentication_failed", "Failed to authenticate: OAuth session expired and could not be refreshed")
+    tries = 0
+    while True:
+        hdr = {} if BROKEN else {"authorization": "Bearer " + o["accessToken"]}
+        st, h, p = call(API, "POST", "/v1/messages?beta=true", {"model": "claude-fake", "stream": True,
+                                                                "messages": [{"role": "user", "content": t} for t in transcript]}, hdr)
+        if st == 200:
+            text = "".join(json.loads(line[6:]).get("delta", {}).get("text", "")
+                           for line in p.decode().splitlines() if line.startswith("data: "))
+            out({"type": "assistant", "session_id": session, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+            out({"type": "result", "subtype": "success", "is_error": False, "result": text, "session_id": session})
+            return
+        if st == 401 and tries == 0:
+            tries += 1
+            if refresh(o):
+                continue
+            return fail(session, "authentication_failed", "Failed to authenticate: OAuth session expired and could not be refreshed")
+        if st == 429 and "anthropic-ratelimit-unified-status" in h and WAIT_RESET and tries == 0:
+            tries += 1
+            time.sleep(max(0.0, int(h["anthropic-ratelimit-unified-reset"]) - time.time()) + 0.5)
+            continue
+        if st == 429 and "anthropic-ratelimit-unified-status" in h:
+            out({"type": "rate_limit_event", "session_id": session,
+                 "rate_limit_info": {"status": h["anthropic-ratelimit-unified-status"], "resetsAt": int(h["anthropic-ratelimit-unified-reset"])}})
+            return fail(session, "rate_limit", "You've hit your limit")
+        if st == 429 and tries < 3:
+            tries += 1
+            time.sleep(float(h.get("retry-after", "1")))
+            continue
+        return fail(session, "rate_limit" if st == 429 else "unknown", f"API Error: {st}")
+
+
+def main():
+    a = sys.argv[1:]
+    session = a[a.index("--resume") + 1] if "--resume" in a else a[a.index("--session-id") + 1]
+    store = os.path.join(CFG, f"fake-session-{session}.json")
+    transcript = json.load(open(store)) if "--resume" in a and os.path.exists(store) else []
+    held = load()
+    if MUTE:
+        for _ in sys.stdin:
+            pass
+        return
+    if EARLY and held and held["expiresAt"] < time.time() * 1000:
+        refresh(held)
+    if os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") != "1":
+        try:
+            call(API, "GET", "/api/hello")
+        except OSError:
+            pass
+    for line in sys.stdin:
+        v = json.loads(line)
+        if v.get("type") == "control_request":
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": v["request_id"], "response": {}}})
+        elif v.get("type") == "user":
+            transcript.append(v["message"]["content"])
+            with open(store, "w") as f:
+                json.dump(transcript, f)
+            out({**v, "isReplay": True})
+            if UNOWNED:
+                out({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                     "result": "Not logged in · Please run /login", "session_id": session})
+                continue
+            if SKIP_FIRST and len(transcript) == 1:
+                out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
+                out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
+                continue
+            if STRAY:
+                out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
+            out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
+            turn(session, transcript, held)
+            out({"type": "command_lifecycle", "state": "completed", "command_uuid": v["uuid"]})
+
+
+if __name__ == "__main__":
+    main()
