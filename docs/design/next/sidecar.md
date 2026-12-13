@@ -2633,7 +2633,8 @@ the close has its receipt.
 >
 > **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** The first look keeps its 0.5 s: the read of the machine
 > service's identity in it is bounded by the earlier of that look's bound and its
-> share of what remains of the close (a quarter). Cut by the look's bound, the
+> share of what remains of the close (a quarter), computed once, at the moment the
+> read is asked (`set::cutoff`). Cut by the look's bound, the
 > service is not named yet: no row is judged against it, nothing is made
 > `unverifiable` for that, and the next scan that lists names it. A failed
 > listing builds the leader's set under the boot that same read gave, without
@@ -2650,6 +2651,10 @@ the close has its receipt.
 > not: while it is held its pid is the child's, so a listing's row of it
 > completes that entry (and a join matches the two reads' held entries by it);
 > it gets each signal once. Once reaped or lost, an identity is compared whole.
+> An entry made from the hold alone, its start not read, is marked a placeholder:
+> an identity read whole completes it, and it never replaces one, so a joining
+> close whose own listing failed leaves the start the earlier read gave (the
+> re-check of 2026-12-13). A scan and a join find entries by one index of them.
 >
 > **Built.** When the snapshot ends or its time is up, the harness is given its
 > `leave` and its input is closed before the first signal (unchanged).
@@ -2661,7 +2666,9 @@ the close has its receipt.
 > **Built.** With no leader to wait for, TERM is due at once (unchanged).
 >
 > **Built.** What is due is given at the first look at or after its time, in
-> order, while time remains (unchanged).
+> order, while time remains. When one late look finds TERM and KILL both due,
+> each process has the two in turn, the held leader first, so no batch of TERMs
+> comes before the leader's KILL (the re-check of 2026-12-13).
 >
 > **Built.** At each moment the open entries already held are signalled first,
 > the leader first, by the one send; then the table is listed for new ones and
@@ -2787,7 +2794,9 @@ the close has its receipt.
 > time, or it leaves the tree and session and loses its marker.
 >
 > **Built.** A join keeps the earlier deadline and signals; a failed start runs
-> the same order (TERM due at once); a death is left to 2.8's group rule.
+> the same order (TERM due at once), each of its looks deciding its finish and
+> its wait on the time after its work, never the time the look began at; a death
+> is left to 2.8's group rule.
 >
 > **Built.** `closed` with the close `effect`, or `stopped` at a failed start, is
 > reported only when no leader was started or its exit or reap is known, by the
@@ -2809,7 +2818,12 @@ the close has its receipt.
 > waiting for the connection to take the rows: the page reads the output file
 > itself, the warning changes no agent state at the machine service, and the
 > service settles the agent by its own path (the sidecar gone, the row `lost`,
-> 6.5's end of the recorded harness, the marker sweep's receipt).
+> 6.5's end of the recorded harness, the marker sweep's receipt). The host's
+> last step, the connection's close, waits only within what is left of the
+> shutdown's one deadline, and a failed start's end gives the shutdown that
+> deadline: an end whose harness is not known gone ran to it (a failed start's
+> always; a close's unless the harness's wait failed before), so nothing waits
+> after it.
 >
 > **Built (nothing of the service changed).** 2.6 and 6.5 take their usual
 > course, with the lock free and the recorded harness proved before any signal;
@@ -4036,6 +4050,15 @@ outcome's lists.
 > a named call of the scripted table, never by the speed of the machine (the
 > user: «正确性测试不是不该因机器快慢而过或不过，而是无论机器快慢都应该过»).
 >
+> **Built, by the manager's decision of 2026-12-14 on the re-check.** A cut is
+> made by the named call waiting for the fact that its bound has passed (the
+> product reads no clock of the test's, so a bound cannot be made to pass at a
+> call without one), and it is judged wherever it fell: what was read is a
+> prefix of the order, up to the named call at most; the count not read is the
+> rest; nothing unread has an entry, an environment read or a send; one
+> listing. No test asserts where in the prefix the cut fell. Each test goes red
+> when the one line it guards is removed.
+>
 > **Built.** The bounds of a scan as absolute times of the end: the first look's
 > 0.5 s, the TERM's and the KILL's scan bounds and what TERM's sends yield to, a
 > late look and a joined end (`tests/host.rs`). Each moment lists exactly once,
@@ -4045,7 +4068,17 @@ outcome's lists.
 > **Built.** The listing, the step over the remaining rows and the marker search
 > each cut at a named call: what was read, the count not read, no environment
 > asked after the cut, no entry for what was not read, one listing, and the
-> held leader's lock free.
+> held leader's lock free. A proof cut by a look's bound and a marker not asked
+> for it are each held alone: a member of the harness's session whose link was
+> cut, and a process whose link could not be read and whose marker was not
+> asked, each without an entry and given TERM at the next moment.
+>
+> **Built.** On a close's own times (TERM at 1 s): its TERMs stop before the next
+> process once KILL is due, and so do the reads between the moments, each held
+> alone, the held leader having KILL next; a late look gives TERM and KILL in
+> turn, the leader first; a failed start's look whose work reached KILL's time
+> does not sleep. The cutoff of the machine service's read is asserted as a
+> value; the end waits for the harness's last line to be taken.
 >
 > **Built.** Each check of the whole table's proof held alone (the parent gone,
 > the parent's start, the row's start, the child's start at its link), each case
@@ -4064,16 +4097,18 @@ outcome's lists.
 >
 > **Built.** The leader's KILL refused: the warning, no final notice, the close
 > still begun, the sidecar exiting at once; a failed start likewise, and a close
-> after a failed start not known gone says no `closed`. The real-process tests
-> give TERM only after the harness's own notice that it ignores TERM, wait for
-> events with the end's own deadline and a small margin, and end every process
-> they started also when they fail.
+> after a failed start not known gone says no `closed`, and its last step does
+> not wait for a connection that never drains. The real-process tests close only
+> after the harness's own notice that it ignores TERM (a failed start's end
+> begins after it), compare with the end's own deadline from its start and a
+> small margin, and end every process they started also when they fail.
 >
 > **Built.** On the service's fixture, the sidecar's signals to its harness
 > refused: the row `lost`, the harness ended by the machine service, then
 > `closed` with the close's outcome and its `effect` once. Each send of the
-> service is checked when it is made (the row `lost`, the harness alive), every
-> send is the harness's, and the close has one sweep.
+> service is recorded when it is made and is the harness's; the first is checked
+> against the row `lost` and the harness alive (in this fixture the harness ends
+> at the TERM: one send); and the close has one sweep.
 >
 > **Not built.** With only a known child left, `closed` with that child listed
 > and no 6.5 send.
