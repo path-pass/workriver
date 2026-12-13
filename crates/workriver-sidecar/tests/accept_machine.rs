@@ -1,6 +1,8 @@
 //! The acceptance machine's scripts, without a machine (docs/design/next/accept-ec2.md): each
-//! parses, and ec2.sh walks a whole run and its refusals against a stand-in AWS CLI
-//! (`accept/machine/ec2_test.sh`, `accept/machine/__fixtures__/aws`). No AWS call is made.
+//! parses, ec2.sh walks a whole run of each mode and its refusals against a stand-in AWS CLI
+//! (`accept/machine/ec2_test.sh`, `accept/machine/__fixtures__/aws`), and the Claude half's key
+//! broker runs against a stand-in upstream on 127.0.0.1 (`accept/machine/broker_test.py`). No AWS
+//! call is made, no key is real, no model runs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +17,7 @@ fn every_script_parses() {
         let ok = Command::new("bash").arg("-n").arg(machine().join(s)).status().unwrap().success();
         assert!(ok, "{s} does not parse");
     }
-    for p in ["proxy.py", "upload.py", "__fixtures__/aws"] {
+    for p in ["proxy.py", "broker.py", "broker_test.py", "scan.py", "upload.py", "__fixtures__/aws"] {
         let src = machine().join(p);
         let ok = Command::new("python3")
             .args(["-I", "-c", "import ast, sys; ast.parse(open(sys.argv[1]).read())"])
@@ -25,6 +27,13 @@ fn every_script_parses() {
             .success();
         assert!(ok, "{p} does not parse");
     }
+}
+
+#[test]
+fn the_broker_forwards_the_runs_model_alone_with_the_key_and_logs_no_content() {
+    let out = Command::new("python3").arg("-I").arg(machine().join("broker_test.py")).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && text.contains("broker_test: all passed"), "{text}");
 }
 
 #[test]
