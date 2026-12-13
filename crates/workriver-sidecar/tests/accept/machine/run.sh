@@ -84,13 +84,17 @@ RT=$(mktemp -d /run/accept.XXXXXX)
 chmod 0711 "$RT"
 control_pids=()
 # Every process of the rig's user, until none is left: one pass of pkill misses a process forked
-# while it runs.
+# while it runs. Only pgrep's status 1 says none is left; any other failure of it is not known.
 end_rig() {
-  local i
+  local i s
   for i in $(seq 50); do
     pkill -KILL -u wrrig 2>/dev/null || true
-    pgrep -u wrrig >/dev/null || return 0
-    sleep 0.1
+    s=0; pgrep -u wrrig >/dev/null || s=$?
+    case "$s" in
+      0) sleep 0.1 ;;
+      1) return 0 ;;
+      *) echo "run: pgrep failed ($s)" >&2; return 1 ;;
+    esac
   done
   return 1
 }
@@ -110,7 +114,11 @@ as_rig() { runuser -u wrrig -- "$@"; }
 end_rig || { echo "run: the rig's user's processes do not end" >&2; exit 2; }
 left=""
 [ ! -e /var/spool/cron/crontabs/wrrig ] || left="$left crontab"
-[ -z "$(find /var/spool/cron/atjobs -user wrrig -print -quit 2>/dev/null)" ] || left="$left at"
+# The at spool may be absent (no at installed); present, find must read it.
+if [ -e /var/spool/cron/atjobs ]; then
+  jobs=$(find /var/spool/cron/atjobs -user wrrig -print -quit) || { echo "run: the at spool cannot be read" >&2; exit 2; }
+  [ -z "$jobs" ] || left="$left at"
+fi
 [ ! -e /var/lib/systemd/linger/wrrig ] || left="$left linger"
 [ -z "$left" ] || { echo "run: the rig's user left something to run after its step:$left" >&2; exit 2; }
 

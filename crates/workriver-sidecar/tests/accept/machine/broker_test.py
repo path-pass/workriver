@@ -104,6 +104,20 @@ class Upstream:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
 
+def held_slots(d, want, within=10):
+    """Waits, at most `within` seconds, until the broker holds `want` connections' slots."""
+    path = os.path.join(d, "slots")
+    end = time.time() + within
+    while time.time() < end:
+        try:
+            if int(open(path).read()) == want:
+                return
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.02)
+    fail("the broker did not come to hold %d connections' slots within %d s" % (want, within))
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -112,14 +126,50 @@ def free_port():
     return p
 
 
+# Started as root starts it: the key on standard input, nothing of it in the arguments or the
+# environment. Only the upstream, the CA and the timeout differ from the machine; and the
+# connections' slots are watched: how many are held is written to a file of the test's own
+# (SLOTS), so the test waits on what the broker holds, not on a fixed time.
+BROKER = """
+import os, ssl, sys, threading
+sys.path.insert(0, sys.argv[1])
+import broker
+
+class Watched:
+    def __init__(self, n):
+        self.slots = threading.BoundedSemaphore(n)
+        self.lock = threading.Lock()
+        self.held = 0
+
+    def note(self, by):
+        with self.lock:
+            self.held += by
+            with open(sys.argv[5] + ".new", "w") as f:
+                f.write(str(self.held))
+            os.replace(sys.argv[5] + ".new", sys.argv[5])
+
+    def acquire(self, blocking=True):
+        got = self.slots.acquire(blocking)
+        if got:
+            self.note(1)
+        return got
+
+    def release(self):
+        self.note(-1)
+        self.slots.release()
+
+broker.UPSTREAM = ("127.0.0.1", int(sys.argv[2]))
+broker.TIMEOUT = %d
+broker.threading = type("T", (), {"Lock": threading.Lock, "BoundedSemaphore": Watched})
+broker.serve(int(sys.argv[3]), %d, ssl.create_default_context(cafile=sys.argv[4]))
+"""
+
+
 def start_broker(d, up_port, port, key, log_path):
-    # As root starts it: the key on standard input, nothing of it in the arguments or the
-    # environment. Only the upstream and the CA differ from the machine.
-    code = ("import ssl, sys; sys.path.insert(0, sys.argv[1]); import broker; "
-            "broker.UPSTREAM = ('127.0.0.1', int(sys.argv[2])); broker.TIMEOUT = %d; "
-            "broker.serve(int(sys.argv[3]), %d, ssl.create_default_context(cafile=sys.argv[4]))" % (TIMEOUT, LIMIT))
+    code = BROKER % (TIMEOUT, LIMIT)
     log = open(log_path, "wb")
-    p = subprocess.Popen([sys.executable, "-I", "-B", "-c", code, HERE, str(up_port), str(port), os.path.join(d, "ca.pem")],
+    p = subprocess.Popen([sys.executable, "-I", "-B", "-c", code, HERE, str(up_port), str(port), os.path.join(d, "ca.pem"),
+                          os.path.join(d, "slots")],
                          stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, env={"PATH": "/usr/bin:/bin"})
     p.stdin.write(key)
     p.stdin.close()
@@ -173,7 +223,7 @@ def main():
                 time.sleep(0.05)
             else:
                 fail("the broker did not start: %r" % open(log_path, "rb").read())
-            run(port, up)
+            run(port, up, d)
         finally:
             p.terminate()
             p.wait(timeout=10)
@@ -213,7 +263,7 @@ def main():
     print("broker_test: all passed")
 
 
-def run(port, up):
+def run(port, up, d):
     hdrs = {
         "content-type": "application/json",
         "anthropic-version": "2023-06-01",
@@ -301,12 +351,13 @@ def run(port, up):
     idle = []
     for _ in range(8):
         idle.append(socket.create_connection(("127.0.0.1", port), timeout=10))
-    time.sleep(0.3)
+    held_slots(d, 8)
     status, _, body = ask(port, "POST", "/v1/messages", messages(), {"content-type": "application/json"})
     if status != 503 or b"Refused by the accept broker: busy" not in body:
         fail("past the connections' bound: %d %r" % (status, body))
     for c in idle:
         c.close()
+    held_slots(d, 0)
     slow = socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT + 5)
     slow.sendall(b"POST /v1/messages HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")
     started = time.time()
@@ -318,7 +369,7 @@ def run(port, up):
     slow.close()
     if b"200" in rest or took > TIMEOUT + 3:
         fail("a connection that stopped sending was not ended after its timeout: %.1f s, %r" % (took, rest))
-    time.sleep(0.5)
+    held_slots(d, 0)
     if len(up.seen) != before:
         fail("a refused request reached the upstream")
     ok("bounded before a body is read: 8 connections, the next refused busy; a stalled one ended after its timeout")
