@@ -1082,6 +1082,16 @@ mod tests {
             Ok(rows)
         }
 
+        /// The whole table in one read, as the system gives it (macOS): the unrelated first,
+        /// then ours, none of it delayed.
+        fn brief(&self, by: Option<std::time::Instant>) -> std::io::Result<Option<Vec<crate::process::Brief>>> {
+            self.note("brief".into());
+            let Some(real) = self.real.brief(by)? else { return Ok(None) };
+            let mut rows: Vec<crate::process::Brief> = self.shown.lock().unwrap().unrelated.iter().map(crate::process::Brief::from).collect();
+            rows.extend(self.ours(&real, |r| r.pid, |r| r.parent));
+            Ok(Some(rows))
+        }
+
         fn row(&self, pid: u32) -> std::io::Result<Option<Row>> {
             self.delay();
             match self.unrelated(pid) {
@@ -1195,7 +1205,7 @@ mod tests {
     /// its input; its child, in a session of its own, and that child's child ignore TERM too;
     /// and the harness forks again once its input is closed. Each of the four is proved by
     /// the tree and gets one TERM and one KILL, what is held at a moment before that moment's
-    /// listing, and all are gone before the close's deadline, `ended` in its outcome.
+    /// listing, and all are seen gone before the close's deadline, `ended` in its outcome.
     ///
     /// Real time, on purpose: the order and the deadline are the product's, and the processes
     /// and their signals are real. KILL is due at 3 s and the deadline is 5 s: what is gone
@@ -1253,7 +1263,7 @@ sleep 60;
         h.perform(Effect::EndHarness { leave: Vec::new() });
         let ended = until_ended(&mut h, |_| read(&started));
         read(&started);
-        let Input::Ended { group, left, .. } = ended else { panic!("{ended:?}") };
+        let Input::Ended { group, .. } = ended else { panic!("{ended:?}") };
         let trace = shown.lock().unwrap().trace.clone();
         let roles = ["harness", "child", "grandchild", "late"];
         let pid = |role: &str| started.of(role).unwrap_or_else(|| panic!("the script never forked {role}")).0;
@@ -1265,6 +1275,8 @@ sleep 60;
                 assert_eq!(n, 1, "{role} was sent signal {sig} {n} times: {trace:?}\n{group:?}");
             }
             assert!(!started.alive(role), "{role} is still running: {group:?}");
+            // `ended` is said only of what was read gone before the deadline: past it nothing
+            // is read, and what is still open is `unverifiable`.
             assert!(group.ended.iter().any(|p| p.pid == pid(role)), "{role} is not ended in {group:?}");
         }
         // What was held at a moment had its signal before that moment's listing (the first
@@ -1277,7 +1289,6 @@ sleep 60;
             let kill = at(&format!("signal {} {}", pid(role), libc::SIGKILL)).unwrap();
             assert!(lists.get(2).is_none_or(|l| kill < *l), "{role}'s KILL after the KILL's listing: {trace:?}");
         }
-        assert!(!left.is_zero(), "the end ran to its deadline: {group:?}");
     }
 
     /// The inputs the core is given in `run`, its effects performed as `run` performs them,

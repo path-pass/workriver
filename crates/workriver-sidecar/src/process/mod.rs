@@ -18,7 +18,7 @@ pub mod scripted;
 #[cfg(test)]
 mod tests;
 
-pub use table::{Env, FileId, Holds, Identity, Row, System, Table, Until, Var, boot};
+pub use table::{Brief, Env, FileId, Holds, Identity, Linked, Row, System, Table, Until, Var, boot};
 
 /// A child this process holds, and whether it still holds it (6.0, A1 "we made it"; A3):
 /// running, exited and held unreaped (its pid names nothing else), reaped (its pid is

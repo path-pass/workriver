@@ -1937,3 +1937,130 @@ fn a_row_carries_its_commands_name() {
     assert_eq!(super::table::comm(b"12 (a) (b) c) S 1 12 12 0"), "a) (b) c");
     assert_eq!(super::table::comm(b"12 () S 1"), "");
 }
+
+// ---- the one read of the whole table (sidecar.md 6.1.1) ----------------------------------
+
+/// [`world`] listed as macOS lists the whole table in one read, with no session in it: the
+/// harness's child `250` in a session of its own and that child's child `251`, under the
+/// harness by the tree alone, with no marker.
+fn whole_world() -> Scripted {
+    let t = world();
+    t.whole();
+    t.add(250, HARNESS, 250, 250, 50, Some(&[("HOME", "/h")]));
+    t.add(251, 250, 250, 250, 51, Some(&[("HOME", "/h")]));
+    t
+}
+
+/// The set read from `t` and given TERM: the sends to `pid`, and whether the set has it.
+fn term_of(t: &Scripted, pid: u32) -> (Vec<libc::c_int>, bool) {
+    let mut set = Set::read(t, look()).unwrap();
+    set.signal(t, libc::SIGTERM);
+    (t.sends_to(pid), set.entries().iter().any(|e| e.id().pid == pid))
+}
+
+/// The control: on the one read, the child and its child are taken by the tree, each read
+/// whole as itself and its links proved, and sent TERM; nothing of theirs is asked for its
+/// environment.
+#[test]
+fn the_whole_table_gives_the_tree_by_its_links_proved() {
+    let t = whole_world();
+    for pid in [250, 251] {
+        let (sends, _) = term_of(&t, pid);
+        assert_eq!(sends, [libc::SIGTERM], "{pid}: {:?}", t.trace());
+    }
+    assert!(!t.trace().iter().any(|c| c == "env 250" || c == "env 251"), "{:?}", t.trace());
+}
+
+/// The eight places where what the one read shows is no longer so when it is proved, each
+/// changed right after the listing: no signal without proof (6.0, A1, A2).
+#[test]
+fn what_the_whole_table_shows_is_proved_before_any_signal() {
+    // 1. The parent is gone before its link is proved (its child given to init).
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| {
+        p.remove(&250);
+        p.get_mut(&251).unwrap().row.parent = 1;
+    }));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a parent gone before the proof: {:?}", t.trace());
+
+    // 2. The parent's pid is another process's now.
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| {
+        let mut again = p[&250].clone();
+        again.row.start = 59;
+        again.row.parent = 1;
+        p.insert(250, again);
+    }));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a parent's pid reused: {:?}", t.trace());
+    assert_eq!(t.sends_to(250), [] as [libc::c_int; 0], "the new owner of the parent's pid: {:?}", t.trace());
+
+    // 3. The child's pid is another process's now.
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| {
+        let mut again = p[&251].clone();
+        again.row.start = 58;
+        again.row.parent = 1;
+        p.insert(251, again);
+    }));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a child's pid reused: {:?}", t.trace());
+
+    // 4. The child has another parent when it is read again.
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| p.get_mut(&251).unwrap().row.parent = 1));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a new parent before the proof: {:?}", t.trace());
+
+    // 5. The tree proved, and the parent lost after: the proof stands.
+    let t = whole_world();
+    let mut set = Set::read(&t, look()).unwrap();
+    t.remove(250);
+    t.edit(251, |p| p.row.parent = 1);
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(251), [libc::SIGTERM], "a link proved before the parent exited: {:?}", t.trace());
+
+    // 6. A member of the harness's session, another group, changes its session before the
+    // send: what it was taken by no longer shows.
+    let t = whole_world();
+    t.add(260, 1, 260, HARNESS, 60, Some(&[("HOME", "/h")]));
+    let mut set = Set::read(&t, look()).unwrap();
+    assert!(set.entries().iter().any(|e| e.id().pid == 260), "{:?}", set.entries());
+    t.edit(260, |p| p.row.session = 260);
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(260), [] as [libc::c_int; 0], "a session member that changed session: {:?}", t.trace());
+
+    // 7. The daemon's own branch, though it is in the harness's session and has our marker.
+    let t = whole_world();
+    t.add(270, DAEMON, 270, HARNESS, 70, Some(&[(MARKER, M)]));
+    let (sends, state) = term_of(&t, 270);
+    assert_eq!((sends, state), (vec![], false), "the daemon's branch: {:?}", t.trace());
+
+    // 8. A process the listing shows under the daemon, read again under the harness: A2 is
+    // judged on its row of the listing, never on the later read.
+    let t = whole_world();
+    t.add(280, DAEMON, 280, HARNESS, 80, Some(&[(MARKER, M)]));
+    t.at("list", Box::new(|p, _| p.get_mut(&280).unwrap().row.parent = HARNESS));
+    let (sends, state) = term_of(&t, 280);
+    assert_eq!((sends, state), (vec![], false), "a member that changed parent later: {:?}", t.trace());
+}
+
+/// The one read gives no session: a scan whose time runs out before every row was read whole
+/// asks none of the unread for its environment (what its session ties is never asked, R1),
+/// and says what it did not read, apart from the markers it did not search.
+#[test]
+fn a_whole_table_scan_cut_short_says_what_it_did_not_read() {
+    let t = whole_world();
+    for pid in 400..440 {
+        t.add(pid, 1, pid, pid, 40, Some(&[(MARKER, M)]));
+    }
+    t.slow(Duration::from_millis(2));
+    let until = Instant::now() + Duration::from_millis(40);
+    let set = Set::read_within(&t, look(), Some(until)).unwrap();
+    let read: Vec<String> = t.trace().into_iter().filter(|c| c.starts_with("row 4")).collect();
+    let asked: Vec<String> = t.trace().into_iter().filter(|c| c.starts_with("env 4")).collect();
+    for a in &asked {
+        assert!(read.contains(&a.replace("env", "row")), "{a} asked with its row unread: {:?}", t.trace());
+    }
+    assert!(set.incomplete.iter().any(|w| w.contains("processes listed were not looked at")), "{:?}", set.incomplete);
+    for pid in [250, 251] {
+        assert!(set.entries().iter().any(|e| e.id().pid == pid), "{pid} not taken first: {:?}", set.entries());
+    }
+}

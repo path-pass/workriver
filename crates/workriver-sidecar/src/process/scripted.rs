@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::table::{Env, FileId, Hold, Holds, NoHold, Row, Table};
+use super::table::{Brief, Env, FileId, Hold, Holds, NoHold, Row, Table};
 
 /// One scripted process.
 #[derive(Clone, Debug)]
@@ -31,6 +31,8 @@ struct Inner {
     /// The listing shows no row of another account (a sandbox that refuses the system's whole
     /// table, Linux's `hidepid`).
     foreign_hidden: bool,
+    /// The table is listed by one read of the whole of it ([`Table::brief`], macOS), not row by row.
+    whole: bool,
     no_descriptor: bool,
     refused: HashSet<u32>,
     /// Pids whose row cannot be read (an error, not "no such process").
@@ -71,7 +73,7 @@ pub struct Scripted {
 
 impl Scripted {
     pub fn new(boot: &str) -> Scripted {
-        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, foreign_hidden: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new(), slow: std::time::Duration::ZERO, times: Vec::new() };
+        let inner = Inner { procs: BTreeMap::new(), boot: Ok(boot.into()), unlisted: false, foreign_hidden: false, whole: false, no_descriptor: false, refused: HashSet::new(), unreadable_rows: HashSet::new(), failing_envs: HashSet::new(), sends: Vec::new(), after_hold: None, trace: Vec::new(), at: Vec::new(), slow: std::time::Duration::ZERO, times: Vec::new() };
         Scripted { inner: Arc::new(Mutex::new(inner)) }
     }
 
@@ -91,6 +93,12 @@ impl Scripted {
     pub fn foreign(&self, pid: u32, parent: u32, start: u64) {
         let row = Row { pid, start, parent, group: 0, session: 0, exited: false, mine: false, name: String::new() };
         self.with(|i| i.procs.insert(pid, Proc { row, env: None, files: Vec::new(), dies_at: None }));
+    }
+
+    /// The table is listed by one read of the whole of it from now on, as macOS lists it
+    /// ([`Table::brief`]): no session in it.
+    pub fn whole(&self) {
+        self.with(|i| i.whole = true);
     }
 
     /// The listing shows no row of another account from now on.
@@ -203,6 +211,13 @@ impl Table for Scripted {
             mark(i, "list".into());
             r
         })
+    }
+
+    fn brief(&self, by: Option<std::time::Instant>) -> io::Result<Option<Vec<Brief>>> {
+        if !self.with(|i| i.whole) {
+            return Ok(None);
+        }
+        self.list(by).map(|rows| Some(rows.iter().map(|r| if r.mine { Brief::from(r) } else { Brief { group: 0, exited: false, ..Brief::from(r) } }).collect()))
     }
 
     fn row(&self, pid: u32) -> io::Result<Option<Row>> {
