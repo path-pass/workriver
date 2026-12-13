@@ -297,7 +297,7 @@ approval's message says only that one waits.
 | Notice | Written by | To | Sentence |
 |---|---|---|---|
 | An intent delegated | W12's unit | `teamlead`, the intent channel | `This intent is delegated to you.` It waits and is given at the teamlead's first start (README 9.1 item 18): the turn in which it runs `brief`. Without it a delegated teamlead has a session and no prompt |
-| A finished team closed | X3's unit, when the teamlead of a `finished` team is closed | `manager`, the intent channel | `The team is closed: the intent can be done.` `team finish` prompts the manager while the teamlead still runs, and `intent done` is refused until it is closed; this is the prompt at the right moment |
+| A finished team closed | The unit that accounts the close of a `finished` team's teamlead (S7: its `closed`, or the sweep of a start known dead), whoever asked for the close (X3 or the user): not X3's unit, which only asks | `manager`, the intent channel | `The team is closed: the intent can be done.` `team finish` prompts the manager while the teamlead still runs, and `intent done` is refused until it is closed; this is the prompt at the right moment |
 
 **A closed role is not written the system's "an agent stopped" notices of that time**
 (the user, 2026-12-12; unit R4): at its start its brief lists each of its agents' present
@@ -410,7 +410,7 @@ Product and tests together; estimates, nothing counted. `cli/client.rs` is L3's.
 | `http/brief.rs`, `views/brief.rs`: R18 for four roles, from the reads that exist | New | 480 |
 | `Launch.guide` filled from the role (`agents/sidecars/files.rs`) | Wiring | 50 |
 | `Chat::form`: the head of 5.2 | Change | 40 |
-| The two notices of 5.2 (`work/posts.rs`, X3) | New | 60 |
+| The two notices of 5.2 (`work/posts.rs` for W12's; `agents/consumer.rs`, where a close is accounted, for the finished team's) | New | 60 |
 | `main.rs`: the agent's commands beside the processes' | Wiring | 30 |
 | Tests (section 9) | New | 1,100 |
 | **Total** | | **about 2,700** |

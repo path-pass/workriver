@@ -658,8 +658,8 @@ impl Port for Sqlite {
         first(view, INTENT_BY_NO, params![project.as_str(), no], intent_row, intent)
     }
 
-    fn delegated_to(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<Intent>, Fault> {
-        all(view, &format!("SELECT {INTENT_COLUMNS} FROM intent WHERE machine_id = ?1 AND state = 'delegated' ORDER BY created_at, id"), [machine.as_str()], intent_row, intent)
+    fn delegated_to(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<IntentId>, Fault> {
+        all(view, "SELECT id FROM intent WHERE machine_id = ?1 AND state = 'delegated' ORDER BY created_at, id", [machine.as_str()], single, |r| id("intent", &r.0, IntentId::parse))
     }
 
     fn insert_team(&self, _: Own, unit: &mut Unit<'_>, t: &Team) -> Result<(), Fault> {
@@ -908,9 +908,8 @@ impl Port for Sqlite {
         Ok(())
     }
 
-    fn teams_in(&self, _: Own, view: &View<'_>, machine: &MachineId, states: &[TeamState]) -> Result<Vec<Team>, Fault> {
-        let states: Vec<&str> = states.iter().map(|s| text(TEAM_STATES, *s)).collect();
-        all(view, &format!("SELECT {TEAM_COLUMNS} FROM {TEAMS} WHERE i.machine_id = ?1 AND t.state IN (SELECT value FROM json_each(?2)) ORDER BY t.created_at, t.id"), params![machine.as_str(), json(&states)], team_row, team)
+    fn live_teams_of(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<IntentId>, Fault> {
+        all(view, &format!("SELECT t.intent_id FROM {TEAMS} WHERE i.machine_id = ?1 AND t.state IN ('starting', 'working', 'failed') ORDER BY t.created_at, t.id"), [machine.as_str()], single, |r| id("intent", &r.0, IntentId::parse))
     }
 
     fn open_line(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Option<Line>, Fault> {
@@ -941,8 +940,14 @@ impl Port for Sqlite {
         first(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE intent_id = ?1 AND state NOT IN ('delivered', 'dropped', 'answered') ORDER BY no, id LIMIT 1"), [intent.as_str()], task_row, task)
     }
 
-    fn todo_gates(&self, _: Own, view: &View<'_>, intent: &IntentId) -> Result<Vec<TaskId>, Fault> {
-        all(view, "SELECT id FROM task WHERE intent_id = ?1 AND kind = 'gate' AND state = 'todo' ORDER BY no, id", [intent.as_str()], single, |r| id("task", &r.0, TaskId::parse))
+    fn todo_gates_on(&self, _: Own, view: &View<'_>, machine: &MachineId) -> Result<Vec<TaskId>, Fault> {
+        all(
+            view,
+            "SELECT t.id FROM task t JOIN intent i ON i.id = t.intent_id WHERE i.machine_id = ?1 AND i.state = 'delegated' AND t.kind = 'gate' AND t.state = 'todo' ORDER BY i.created_at, i.id, t.no, t.id",
+            [machine.as_str()],
+            single,
+            |r| id("task", &r.0, TaskId::parse),
+        )
     }
 
     fn findings_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Finding>, Fault> {

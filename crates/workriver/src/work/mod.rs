@@ -40,7 +40,7 @@ use store::{Own, Port};
 use workriver_unit::{Backend, Fault, FaultKind};
 
 use crate::access::chat::{self, Channel, Place, Poster, Scope};
-use crate::access::{Action, AgentRef, BlindTask, Caller, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
+use crate::access::{Action, AgentRef, BlindTask, Caller, Each, Error, Principal, Role, Row, Sight, Target, TaskRef, Thing, Who, Why, authorize, sight};
 use crate::ids::{AgentId, EvidenceId, FindingId, Fresh, InputId, IntentId, LineId, MachineId, MessageId, NoteId, ProjectId, RepositoryId, TaskId, TeamId, TodoId};
 use crate::merges::{self, MergesStore};
 use crate::projects::{self, Here, MachineState, Model, ProjectState, ProjectsStore, RepositoryState, Size, Source, TodoStarts};
@@ -1196,63 +1196,55 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
 }
 
-/// One reaction's outcome for each of its targets: what it came to, or the fault or refusal
-/// that leaves that one for the next run (code.md 2 rule 7).
-pub type Each<K, T> = Vec<(K, Result<T, Error>)>;
-
-/// `one` for each target, each in its own unit; a failure is logged and returned with its
-/// target, and the others are still done.
-fn each<K: std::fmt::Display, T>(reaction: &str, targets: Vec<K>, one: impl Fn(&K) -> Result<T, Error>) -> Each<K, T> {
-    targets
-        .into_iter()
-        .map(|k| {
-            let r = one(&k);
-            if let Err(e) = &r {
-                tracing::warn!(reaction, target = %k, error = %e, "left for the next run");
-            }
-            (k, r)
-        })
-        .collect()
-}
-
 /// `work`'s reactions (permissions.md 7.3; code.md 2), run by the daemon's one consumer in its
-/// pass, as workriver itself: each reads its targets, then acts on each in a unit of its own
-/// that reads again what it needs. Run again, each finds only what is still to do.
+/// pass, as workriver itself, for the machine the pass runs for (`me`): each lists its
+/// targets by their ids alone, then reads and acts on each in units of its own, so a row that
+/// cannot be read fails its own target and no other. Run again, each finds only what is still
+/// to do.
 impl<B: WorkStore> Work<'_, B> {
-    /// X1 over its targets: each intent delegated to this machine with no team here, or a
-    /// live team that tried less than `start_try` ([`Work::start_team`]). For each, the
-    /// teamlead newly claimed, if one was.
-    pub(crate) fn start_teams(&self) -> Result<Each<IntentId, Option<AgentId>>, Error> {
-        Ok(each("start a team", self.teams_to_start()?, |id| self.start_team(id)))
-    }
-
-    /// X2's first target over its targets: each live team of this machine whose intent is
-    /// abandoned or not here is `stopped` ([`Work::stop_team`]). Its second target, the agents
-    /// of a `stopped` team not closed, is `agents`' close in the same pass.
-    pub(crate) fn stop_teams(&self) -> Result<Each<IntentId, bool>, Error> {
-        Ok(each("stop a team", self.teams_to_stop()?, |id| self.stop_team(id)))
-    }
-
-    /// X17 over its targets: each `todo` gate of an intent delegated to this machine
-    /// ([`Work::make_gate_wait`]). For each, whether it waits.
-    pub(crate) fn make_gates_wait(&self) -> Result<Each<TaskId, bool>, Error> {
-        Ok(each("make a gate wait", self.gates_to_wait()?, |id| self.make_gate_wait(id)))
-    }
-
-    /// The intents X1 may have to act on: delegated to this machine, with no team here or
-    /// a live team that tried less than `start_try`. As workriver itself.
-    fn teams_to_start(&self) -> Result<Vec<IntentId>, Error> {
-        self.b.read(|view| {
-            let mut out = Vec::new();
-            for intent in self.b.delegated_to(O, view, &self.here.me)? {
-                match self.b.team(O, view, &intent.id, &self.here.me)? {
-                    None => out.push(intent.id),
-                    Some(t) if intent.start_try > t.tried && matches!(t.state, TeamState::Starting | TeamState::Working | TeamState::Failed) => out.push(intent.id),
-                    Some(_) => {}
-                }
+    /// X1 over its targets: each intent delegated to `me` with no team there, or a live team
+    /// that tried less than `start_try` ([`Work::start_team`]).
+    #[deny(dead_code)]
+    pub(crate) fn start_teams(&self, me: &MachineId) -> Result<Each<IntentId>, Error> {
+        let ids = self.b.read(|view| self.b.delegated_to(O, view, me))?;
+        let one = |id: &IntentId| {
+            let due = self.b.read(|view| {
+                let Some(intent) = self.b.intent(O, view, id)? else { return Ok::<_, Error>(false) };
+                Ok(match self.b.team(O, view, id, me)? {
+                    None => true,
+                    Some(t) => intent.start_try > t.tried && matches!(t.state, TeamState::Starting | TeamState::Working | TeamState::Failed),
+                })
+            })?;
+            if due {
+                self.start_team(me, id)?;
             }
-            Ok(out)
-        })
+            Ok(())
+        };
+        Ok(ids.iter().map(|id| (id.clone(), one(id))).collect())
+    }
+
+    /// X2's first target over its targets: each live team of `me` whose intent is abandoned
+    /// or not here is `stopped` ([`Work::stop_team`]). Its second target, the agents of a
+    /// `stopped` team not closed, is `agents`' close in the same pass.
+    #[deny(dead_code)]
+    pub(crate) fn stop_teams(&self, me: &MachineId) -> Result<Each<IntentId>, Error> {
+        let ids = self.b.read(|view| self.b.live_teams_of(O, view, me))?;
+        let one = |id: &IntentId| {
+            let due = self.b.read(|view| Ok::<_, Error>(self.b.intent(O, view, id)?.is_none_or(|i| i.state == IntentState::Abandoned)))?;
+            if due {
+                self.stop_team(me, id)?;
+            }
+            Ok(())
+        };
+        Ok(ids.iter().map(|id| (id.clone(), one(id))).collect())
+    }
+
+    /// X17 over its targets: each `todo` gate of an intent delegated to `me`
+    /// ([`Work::make_gate_wait`]).
+    #[deny(dead_code)]
+    pub(crate) fn make_gates_wait(&self, me: &MachineId) -> Result<Each<TaskId>, Error> {
+        let ids = self.b.read(|view| self.b.todo_gates_on(O, view, me))?;
+        Ok(ids.iter().map(|id| (id.clone(), self.make_gate_wait(me, id))).collect())
     }
 
     /// X1, start a team: an intent delegated to this machine.
@@ -1267,122 +1259,87 @@ impl<B: WorkStore> Work<'_, B> {
     /// teamlead's row as it is in this unit: while it is `starting`, or running because a
     /// launch claimed for an earlier `start_try` completed since, it only takes `tried` up,
     /// and the launch under way or done answers for the request. A new claim is made only
-    /// for a new team or one whose teamlead is stopped, lost or closed. Returns
-    /// the teamlead newly claimed, a hint only. Safe to run again.
-    /// The seed (`dev`) writes its teams' history through it, as no daemon runs while it
-    /// writes.
-    pub(crate) fn start_team(&self, id: &IntentId) -> Result<Option<AgentId>, Error> {
-        let me = &self.here.me;
+    /// for a new team or one whose teamlead is stopped, lost or closed. Safe to run again.
+    fn start_team(&self, me: &MachineId, id: &IntentId) -> Result<(), Error> {
         self.b.write(|unit| {
             let view = B::view(unit);
-            let Some(intent) = self.b.intent(O, view, id)? else { return Ok(None) };
+            let Some(intent) = self.b.intent(O, view, id)? else { return Ok(()) };
             if intent.state != IntentState::Delegated || intent.machine.as_ref() != Some(me) {
-                return Ok(None);
+                return Ok(());
             }
             let team = self.b.team(O, view, id, me)?;
             let existed = team.is_some();
             let team = match team {
                 None => Team { id: TeamId::new(), intent: id.clone(), machine: me.clone(), state: TeamState::Starting, tried: intent.start_try, fail_reason: None, handoff: None },
-                Some(t) if intent.start_try <= t.tried || matches!(t.state, TeamState::Finished | TeamState::Stopped) => return Ok(None),
+                Some(t) if intent.start_try <= t.tried || matches!(t.state, TeamState::Finished | TeamState::Stopped) => return Ok(()),
                 Some(mut t) => {
                     let lead = self.others.teamlead(view, &intent.project, id)?;
                     // While its close is owed, or it is lost, nothing starts it and the
                     // request is kept: `tried` is left (runtime.md 12.4).
                     if lead.close_owed() || lead.life == Life::Lost {
-                        return Ok(None);
+                        return Ok(());
                     }
                     if lead.close.is_none() && matches!(lead.life, Life::Starting | Life::Running) {
                         t.tried = intent.start_try;
                         self.b.update_team(O, unit, &t)?;
-                        return Ok(None);
+                        return Ok(());
                     }
                     let state = if t.state == TeamState::Working { TeamState::Working } else { TeamState::Starting };
                     Team { state, tried: intent.start_try, fail_reason: None, ..t }
                 }
             };
-            let lead = self.others.claim_teamlead(unit, &intent.project, id, &intent.lead)?;
+            self.others.claim_teamlead(unit, &intent.project, id, &intent.lead)?;
             if existed {
                 self.b.update_team(O, unit, &team)?;
             } else {
                 self.b.insert_team(O, unit, &team)?;
             }
-            Ok(Some(lead))
-        })
-    }
-
-    /// The teams X2's first target may have to act on, as workriver itself: a live team of
-    /// this machine whose intent is abandoned or not here.
-    fn teams_to_stop(&self) -> Result<Vec<IntentId>, Error> {
-        self.b.read(|view| {
-            let mut out = Vec::new();
-            for t in self.b.teams_in(O, view, &self.here.me, &[TeamState::Starting, TeamState::Working, TeamState::Failed])? {
-                if self.b.intent(O, view, &t.intent)?.is_none_or(|i| i.state == IntentState::Abandoned) {
-                    out.push(t.intent);
-                }
-            }
-            Ok(out)
+            Ok(())
         })
     }
 
     /// X2, stop a team, its first target: a live team of this machine whose intent is
-    /// abandoned, or not here, is set `stopped`, and nothing else is written. Returns whether
-    /// it stopped it. Safe to run again.
-    fn stop_team(&self, id: &IntentId) -> Result<bool, Error> {
-        let me = &self.here.me;
+    /// abandoned, or not here, is set `stopped`, and nothing else is written. Safe to run
+    /// again.
+    fn stop_team(&self, me: &MachineId, id: &IntentId) -> Result<(), Error> {
         self.b.write(|unit| {
             let view = B::view(unit);
             let intent = self.b.intent(O, view, id)?;
-            let Some(mut team) = self.b.team(O, view, id, me)? else { return Ok(false) };
+            let Some(mut team) = self.b.team(O, view, id, me)? else { return Ok(()) };
             let ended = intent.as_ref().is_none_or(|i| i.state == IntentState::Abandoned);
             if !matches!(team.state, TeamState::Starting | TeamState::Working | TeamState::Failed) || !ended {
-                return Ok(false);
+                return Ok(());
             }
             team.state = TeamState::Stopped;
             self.b.update_team(O, unit, &team)?;
-            Ok(true)
-        })
-    }
-
-    /// The gates X17 may have to make wait: `todo` gates of the intents delegated to this
-    /// machine. As workriver itself.
-    fn gates_to_wait(&self) -> Result<Vec<TaskId>, Error> {
-        self.b.read(|view| {
-            let mut out = Vec::new();
-            for intent in self.b.delegated_to(O, view, &self.here.me)? {
-                out.extend(self.b.todo_gates(O, view, &intent.id)?);
-            }
-            Ok(out)
+            Ok(())
         })
     }
 
     /// X17, make a gate wait: a `todo` gate whose intent is delegated to this machine and
     /// whose team is `working`, every task it comes after delivered, all checked in the unit
     /// that writes. Sets it `waiting` and posts to the user in its thread. A gate with a
-    /// dropped predecessor is left as it is: the read shows that. Returns whether it waits.
-    /// Safe to run again.
-    /// The seed (`dev`) writes its gates' history through it, as no daemon runs while it
-    /// writes.
-    pub(crate) fn make_gate_wait(&self, id: &TaskId) -> Result<bool, Error> {
-        let me = &self.here.me;
+    /// dropped predecessor is left as it is: the read shows that. Safe to run again.
+    fn make_gate_wait(&self, me: &MachineId, id: &TaskId) -> Result<(), Error> {
         self.b.write(|unit| {
             let view = B::view(unit);
-            let Some(mut task) = self.b.task(O, view, id)? else { return Ok(false) };
+            let Some(mut task) = self.b.task(O, view, id)? else { return Ok(()) };
             let intent = found("intent", &task.intent, self.b.intent(O, view, &task.intent)?)?;
             if task.kind != Kind::Gate || task.state != TaskState::Todo {
-                return Ok(task.kind == Kind::Gate && task.state == TaskState::Waiting);
+                return Ok(());
             }
             let here = intent.state == IntentState::Delegated && intent.machine.as_ref() == Some(me);
             if !here || self.b.team(O, view, &intent.id, me)?.is_none_or(|t| t.state != TeamState::Working) {
-                return Ok(false);
+                return Ok(());
             }
             if self.b.deps_of(O, view, std::slice::from_ref(id))?.iter().any(|(_, _, state)| *state != Some(TaskState::Delivered)) {
-                return Ok(false);
+                return Ok(());
             }
             let sys = system()?;
             task.card = Some(self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?);
             task.state = TaskState::Waiting;
             self.b.update_task(O, unit, &task)?;
-            Ok(true)
+            Ok(())
         })
     }
 }

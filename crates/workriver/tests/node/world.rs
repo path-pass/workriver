@@ -119,6 +119,12 @@ impl World {
 
     /// [`World::pass`] by the daemon of machine `here`, over the same store.
     pub fn pass_on(&self, here: &Here) {
+        let failures = self.pass_failing(here);
+        assert!(failures.is_empty(), "the pass failed: {failures:?}");
+    }
+
+    /// [`World::pass_on`], and what it reported failed.
+    pub fn pass_failing(&self, here: &Here) -> Vec<String> {
         let n = &self.n;
         let things = AgentThings { b: n.b };
         let notices = delivery::ChatNotices { b: n.b, chat: n.chat, facts: n.access, things: &things };
@@ -126,8 +132,7 @@ impl World {
         let looks = Looks::default();
         let work = n.work(here);
         let ag = Agents { b: n.b, here, data: n.dir.path(), runtime: &Quiet, chat: n.chat, delivery: &deliveries, looks: &looks, work: &work };
-        let h = Consumer::default().handle(&ag, Event::Changed, Instant::now());
-        assert!(h.failures.is_empty(), "the pass failed: {:?}", h.failures);
+        Consumer::default().handle(&ag, Event::Changed, Instant::now()).failures
     }
 
     /// A worker of the team, running on this machine.

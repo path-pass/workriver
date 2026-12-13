@@ -254,8 +254,12 @@ impl Gen {
         let waits = after.is_empty();
         let new = NewTask { kind: Kind::Gate, title: "Try it on the staging server".into(), text: "Open the staging page and say whether the new form saves.".into(), line: None, blind: false, after, reviews: None, cause: None };
         let gate = m("gate add", mx.work().add_task(&tl, &l.intent.id, &new))?;
-        if waits && !m("gate waits", mx.work().make_gate_wait(&gate))? {
-            bail!("gate {gate} of intent {} does not wait", l.intent.id);
+        if waits {
+            super::ran("gate waits", mx.work().make_gates_wait(&mx.me))?;
+            let state = mx.b.read(|v| m("gate", crate::work::show_task(mx.b, v, mx.others, &tl, &gate)))?.task.state;
+            if state != TaskState::Waiting {
+                bail!("gate {gate} of intent {} does not wait", l.intent.id);
+            }
         }
         Ok(gate)
     }

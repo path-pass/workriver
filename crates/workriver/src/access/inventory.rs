@@ -224,6 +224,16 @@ pub enum Reaction {
     SpawnLaunch,
 }
 
+/// One run of a reaction over its targets: each target's outcome, its fault or refusal leaving
+/// that one for the next run (code.md 2 rule 7). The pass, which runs every reaction, reports
+/// the failures under the reaction's name.
+pub type Each<K> = Vec<(K, Result<(), Error>)>;
+
+/// The reactions in permissions.md 7.3's order, the order the consumer's pass takes them in.
+pub fn reactions() -> impl Iterator<Item = Reaction> {
+    INVENTORY.iter().filter_map(|r| r.reaction)
+}
+
 impl Reaction {
     /// The reaction as permissions.md names it.
     pub fn name(self) -> &'static str {

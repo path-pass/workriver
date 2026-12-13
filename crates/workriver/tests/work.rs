@@ -958,6 +958,30 @@ fn x11_a_launch_completing_for_a_stopped_team_leaves_it_stopped() {
     assert_eq!(team_of(&w, &id).unwrap().state, TeamState::Stopped);
 }
 
+/// code.md 2 rule 7 through the pass: a target whose row cannot be read fails that target
+/// alone, pass after pass, and keeps no other waiting. One team's row is broken (its handoff
+/// is not an id): X1 still starts the team of an intent delegated after it, and X17 still
+/// makes the other team's gate wait; the broken team's own targets are reported failed.
+#[test]
+fn a_target_whose_row_cannot_be_read_fails_alone_and_the_other_targets_are_done() {
+    let w = World::new();
+    let (one, two) = (w.team("one"), w.team("two"));
+    let (gate_one, gate_two) = (w.task(&one, Kind::Gate, None), w.task(&two, Kind::Gate, None));
+    w.n.raw().execute("UPDATE team SET handoff_message_id = 'not an id' WHERE intent_id = ?1", [one.intent.as_str()]).unwrap();
+    let three = w.intent("three");
+    w.work().delegate(&w.mc, &three, &w.n.me, None, None).unwrap();
+    for pass in 1..=2 {
+        let failures = w.pass_failing(&w.here);
+        for target in [format!("start a team: {}: ", one.intent), format!("make a gate wait: {gate_one}: ")] {
+            assert!(failures.iter().any(|f| f.starts_with(&target)), "pass {pass}: {target} failed alone: {failures:?}");
+        }
+        assert!(failures.iter().all(|f| !f.contains(three.as_str()) && !f.contains(gate_two.as_str())), "pass {pass}: {failures:?}");
+        assert_eq!(w.n.teamleads(&three), vec![(lead_of(&w, &three), 1, Life::Starting)], "pass {pass}: X1 started the team delegated after the broken one");
+        assert_eq!(task_of(&w, &w.user, &gate_two).unwrap().task.state, TaskState::Waiting, "pass {pass}: X17 made the other gate wait");
+        assert_eq!(task_of(&w, &w.user, &gate_one).unwrap().task.state, TaskState::Todo, "pass {pass}");
+    }
+}
+
 #[test]
 fn w13_is_refused_for_an_ended_team_and_for_a_manager_after_the_users_close() {
     // Robustness P2-3, code review P2 (W13).
@@ -977,26 +1001,46 @@ fn w13_is_refused_for_an_ended_team_and_for_a_manager_after_the_users_close() {
     assert_eq!(w.work().start_team_again(&w.user, &id).unwrap(), 1);
 }
 
+/// X17's own unit checks again what its candidate read found: between that read and the
+/// unit that writes, one gate's intent is abandoned and another's team stops working (a
+/// store barrier: the commit of the first gate's wait, which comes before both). Neither
+/// waits nor gets a card; the first does.
 #[test]
-fn x17_a_gate_of_an_abandoned_intent_or_of_a_team_no_longer_working_asks_nothing() {
-    // README 9.1; robustness P2-4, code review P2 (X17), architecture P3-2. (A gate found
-    // and then its intent abandoned before the unit writes is the unit's own check, which a
-    // test cannot put between the pass's read and its unit.)
+fn x17_a_gate_whose_intent_ends_or_whose_team_stops_after_the_candidate_read_asks_nothing() {
+    // README 9.1; robustness P2-4, code review P2 (X17), architecture P3-2.
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     let w = World::new();
-    let t = w.team("one");
-    let gate = w.task(&t, Kind::Gate, None);
-    let _ = w.work().abandon(&w.mc, &t.intent, None).unwrap();
-    w.pass();
-    assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Todo);
-    assert!(w.n.posted("gate_waits").is_empty());
-    // A team no longer working: the same.
-    let u = w.team("two");
-    let gate = w.task(&u, Kind::Gate, None);
-    let _ = w.work().supersede(&w.mc, &u.intent, &new_intent("three"), None).unwrap();
-    w.pass();
-    assert_eq!(team_of(&w, &u.intent).unwrap().state, TeamState::Stopped);
-    assert_eq!(task_of(&w, &w.user, &gate).unwrap().task.state, TaskState::Todo);
-    assert!(w.n.posted("gate_waits").is_empty());
+    let (one, two, three) = (w.team("one"), w.team("two"), w.team("three"));
+    let gates = [w.task(&one, Kind::Gate, None), w.task(&two, Kind::Gate, None), w.task(&three, Kind::Gate, None)];
+    let (armed, fired) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    {
+        let (armed, fired, db) = (armed.clone(), fired.clone(), w.n.data.join("workriver.sqlite"));
+        let (first, two, three) = (gates[0].to_string(), two.intent.to_string(), three.intent.to_string());
+        w.n.b.on_commit(move |tables, _| {
+            if !armed.load(Ordering::SeqCst) || fired.load(Ordering::SeqCst) || !tables.contains(&"task") {
+                return;
+            }
+            let raw = workriver::store::rusqlite::Connection::open(&db).unwrap();
+            let state: String = raw.query_row("SELECT state FROM task WHERE id = ?1", [&first], |r| r.get(0)).unwrap();
+            if state != "waiting" {
+                return;
+            }
+            fired.store(true, Ordering::SeqCst);
+            raw.execute("UPDATE intent SET state = 'abandoned' WHERE id = ?1", [&two]).unwrap();
+            raw.execute("UPDATE team SET state = 'stopped' WHERE intent_id = ?1", [&three]).unwrap();
+        });
+    }
+    armed.store(true, Ordering::SeqCst);
+    let _ = w.pass_failing(&w.here);
+    assert!(fired.load(Ordering::SeqCst), "the barrier ran between the candidate read and the later gates' units");
+    let state = |g: &TaskId| task_of(&w, &w.user, g).unwrap().task;
+    assert_eq!(state(&gates[0]).state, TaskState::Waiting);
+    for g in &gates[1..] {
+        let task = state(g);
+        assert_eq!((task.state, task.card.is_some()), (TaskState::Todo, false), "{g}");
+    }
+    assert_eq!(w.n.posted("gate_waits").len(), 1, "one card, the first gate's");
 }
 
 #[test]

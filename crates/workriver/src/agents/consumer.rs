@@ -565,34 +565,47 @@ impl Consumer {
         self.ask(ag, ActionId::launch(id, g), SweepTarget::Before { agent: id.clone(), generation: g });
     }
 
-    /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: `work`'s and
-    /// `agents`' reactions in the order of permissions.md 7.3 (X1, X2, X3, X17; then X10, X12,
-    /// X14), each target in a unit of its own (a claim among them checks its conditions in its
-    /// own unit, `may_claim`); then each agent's step, which spawns what they claimed.
+    /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: every reaction
+    /// of permissions.md 7.3 that is the pass's, in the table's order (X1, X2, X3, X10, X12,
+    /// X14, X17), for this machine (`ag.me()`, the one holder of it), each target in a unit
+    /// of its own (a claim among them checks its conditions in its own unit, `may_claim`);
+    /// then each agent's step, which spawns what they claimed. The match over the reactions
+    /// has no wildcard: a reaction added to the table does not compile until it is placed, in
+    /// the pass or among those that run elsewhere.
     fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let failed_before = out.failures.len();
         let Some(ids) = pass_agents(ag, out) else { return };
-        let mut reactions: Vec<(&str, Result<(), Error>)> = vec![
-            ("start the teams", targets(ag.work.start_teams(), out)),
-            ("stop the teams", targets(ag.work.stop_teams(), out)),
-            ("close a stopped team's agents", targets(ag.close_for_stopped(&ids), out)),
-            ("close the finished teams' teamleads", targets(ag.close_finished_teamleads(&ids), out)),
-            ("make the gates wait", targets(ag.work.make_gates_wait(), out)),
-            ("recover", targets(ag.recover(), out)),
-            ("start the managers", targets(ag.start_managers(), out)),
-            ("stop the managers", targets(ag.stop_managers(false), out)),
-        ];
-        match ag.remind(crate::ids::now()) {
-            Ok(r) => out.remind_at = r.next,
-            Err(e) => reactions.push(("remind", Err(e))),
-        }
-        for (what, r) in reactions {
-            if let Err(e) = r {
-                tracing::warn!(pass = what, error = %e, "left for the next pass");
-                out.failures.push(format!("{what}: {e}"));
+        let me = ag.me();
+        for reaction in access::reactions() {
+            use access::Reaction::*;
+            let name = reaction.name();
+            match reaction {
+                StartTeam => report(name, ag.work.start_teams(me), out),
+                StopTeam => {
+                    report(name, ag.work.stop_teams(me), out);
+                    report(name, ag.close_for_stopped(&ids), out);
+                }
+                CloseFinishedTeamlead => report(name, ag.close_finished_teamleads(&ids), out),
+                RecoverAgent => report(name, ag.recover(), out),
+                StartStopManagers => {
+                    report(name, ag.start_managers(), out);
+                    report(name, ag.stop_managers(), out);
+                }
+                SendReminder => {
+                    let r = ag.remind(crate::ids::now()).map(|r| {
+                        out.remind_at = r.next;
+                        r.each
+                    });
+                    report(name, r, out);
+                }
+                MakeGateWait => report(name, ag.work.make_gates_wait(me), out),
+                // Not the pass's. In the unit that writes their record: X5, X9, X16, X19, X23.
+                // At a frame or an event of this consumer: X6, X7, X11, X18; X25 at an agent's
+                // step below. At a machine service's report: X13, X22.
+                AcceptInput | Dispatch | Reconcile | PostForRecord | CompleteLaunch | DetectHarnesses | MarkRequestsGone | RecordSidecarNotice | OpenSettleApproval | RecordCheck | CarryOutTeamleadOrder | SpawnLaunch => {}
             }
         }
         // The user's sweeps this machine owes (W30): each asked until its report is recorded.
@@ -941,14 +954,17 @@ impl Consumer {
     }
 }
 
-/// A reaction's targets: each one's failure is reported.
-fn targets<K: std::fmt::Display, T>(r: Result<Each<K, T>, Error>, out: &mut Handled) -> Result<(), Error> {
-    for (k, r) in r? {
-        if let Err(e) = r {
-            out.failures.push(format!("{k}: {e}"));
-        }
+/// One run of `reaction` over its targets, reported: the run's own failure (its targets could
+/// not be listed), or each target's, logged and left for the next pass.
+fn report<K: std::fmt::Display>(reaction: &str, r: Result<Each<K>, Error>, out: &mut Handled) {
+    let failed: Vec<String> = match r {
+        Ok(each) => each.into_iter().filter_map(|(k, r)| r.err().map(|e| format!("{k}: {e}"))).collect(),
+        Err(e) => vec![e.to_string()],
+    };
+    for f in failed {
+        tracing::warn!(reaction, failure = %f, "left for the next pass");
+        out.failures.push(format!("{reaction}: {f}"));
     }
-    Ok(())
 }
 
 /// How long the loop waits before it runs a pass again whose rows it could not read.
@@ -1260,7 +1276,23 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         access::end(self.b, unit, &a.id, End::Closed)?;
         let left = outcome.alive.iter().chain(&outcome.unverifiable).map(|p| p.pid.to_string()).collect::<Vec<_>>();
         let text = if left.is_empty() { format!("Agent {} ({}) was closed.", a.name, a.id) } else { format!("Agent {} ({}) was closed; still there: {}.", a.name, a.id, left.join(", ")) };
-        self.tell(unit, &a, &text)
+        self.tell(unit, &a, &text)?;
+        self.team_closed(unit, &a)
+    }
+
+    /// The notice of a finished team closed (agents-cli.md 5.2), in the unit that accounts
+    /// its teamlead's close (S7, [`Agents::closed_in`]): a teamlead of a team of this machine
+    /// that is `finished` (X3's close, or the user's) tells the manager in the intent's
+    /// channel that the intent can be done, as W17 now takes it. Once: a generation's close is
+    /// accounted once, and no teamlead of a finished team starts again.
+    fn team_closed(&self, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Error> {
+        let Some(intent) = a.intent().filter(|_| a.role() == Role::Teamlead) else { return Ok(()) };
+        if !work::team(self.b, B::view(unit), intent, self.me())?.is_some_and(|t| t.state == TeamState::Finished) {
+            return Ok(());
+        }
+        let channel = Place::main(Channel::Intent(intent.clone()));
+        post(self.b, self.chat, unit, &channel, Recipient::Manager, "The team is closed: the intent can be done.", work::RecordKind::Intent.record(intent))?;
+        Ok(())
     }
 
     /// The closes of `a`'s present generation, read now.
