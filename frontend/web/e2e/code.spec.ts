@@ -102,6 +102,24 @@ test('a file alone: lines between hunks from one read, "show 20", the whole file
   await page.locator('[data-all-files]').click()
 })
 
+test('after a gap is shown, a far jump lands where it was put: the list keeps its whole height while its rows are exchanged', async ({ page, d }) => {
+  await openCode(page, d)
+  await page.locator('[data-file-row="src/long.ts"] button').first().click()
+  const alone = page.locator('[data-alone="src/long.ts"]')
+  await alone.locator('[data-gap="1"] [data-show="all"]').click()
+  await expect(alone.locator('[data-gap="1"]')).toHaveCount(0)
+  // The gap's first line has the focus, as the gap's button had.
+  await expect.poll(() => alone.locator('[data-diff-list]').evaluate(l => l.contains(document.activeElement) && document.activeElement !== l)).toBe(true)
+  // One jump to the end, then frames enough for the list to put its rows there.
+  const at = await alone.locator('[data-virtuoso-scroller]').evaluate(async s => {
+    const end = s.scrollHeight - s.clientHeight
+    s.scrollTop = end
+    for (let k = 0; k < 10; k++) await new Promise(r => requestAnimationFrame(r))
+    return { end, top: s.scrollTop }
+  })
+  expect(at.top).toBeGreaterThanOrEqual(at.end - 1)
+})
+
 test('picked lines go into the conversation’s box as text, by the pointer and by the keyboard', async ({ page, d, browserName }) => {
   await openCode(page, d)
   const box = page.locator('[data-box]')
