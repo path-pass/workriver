@@ -13,6 +13,7 @@ interface Agent {
   state: string
   turn: number | null
   generation: number
+  start_error: string | null
   situation: { row: string }
   waits?: { held: { message: string } | null; waiting: number }
 }
@@ -433,9 +434,24 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
-test('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  const lead = (await i.live()).find(a => a.role === 'teamlead')!
+const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
+  started: [
+    async ({ d }, use) => {
+      const i = await intentOf(d, 14)
+      // Generation one can already say idle in the seed, before the daemon recovers it.
+      await until(i, 'teamlead', a => {
+        if (a.start_error !== null) throw new Error(a.start_error)
+        return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
+      }, 0)
+      await use(i)
+    },
+    { timeout: 120_000 + 5_000 }, // The launch deadline plus time to see its result.
+  ],
+})
+
+processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: i }) => {
+  // The waiting row leaves as the seed's message is taken, moving the end button with it.
+  const lead = await until(i, 'teamlead', a => a.waits?.waiting === 0, 0)
   // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
   type Listed = { pid: number; start: number }
   const answer = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/agents/${lead.id}/processes`)
