@@ -557,7 +557,7 @@ export type Names = { [key in string]: Name };
  * "Needs you" (R22): the gates, the requests, the unread messages a page at a time, the
  * expired sign-ins.
  */
-export type Needs = { gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, };
+export type Needs = { project_titles: { [key in string]: string }, gates: Array<GateNeed>, approvals: Array<ApprovalNeed>, messages: MessagePage, sign_in: Array<MachineSignIn>, };
 
 export type Note = { id: NoteId, intent: string, task: TaskId | null, by: string, text: string, };
 

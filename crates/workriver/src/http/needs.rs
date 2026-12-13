@@ -6,6 +6,7 @@
 //! (21.2 rule 4), with `next` to go on by `GET /api/unread?after=`. A machine cut off joins
 //! with its connection record in N5 (decided by the user 2026-12-09).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -70,6 +71,7 @@ pub(super) struct ApprovalNeed {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct Needs {
+    project_titles: BTreeMap<String, String>,
     gates: Vec<GateNeed>,
     approvals: Vec<ApprovalNeed>,
     messages: MessagePage,
@@ -109,7 +111,7 @@ async fn needs(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) ->
             })
             .collect();
         let next = got.next.map(|n| wire::position("unread", "all", json!(n.to_text())));
-        Ok(axum::Json(Needs { gates, approvals, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect() }))
+        Ok(axum::Json(Needs { project_titles: got.project_titles, gates, approvals, messages: MessagePage::of(&got.messages, next), sign_in: got.sign_in.iter().map(MachineSignIn::from).collect() }))
     })
     .await
 }

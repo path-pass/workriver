@@ -26,11 +26,36 @@ use workriver::ids::{AgentId, ApprovalId, Fresh, IntentId, LineId, MergeRequestI
 use workriver::projects::{self, NewProject};
 use workriver::views;
 use workriver::work::{Delivery, Kind, Level, NewFinding, NewTask};
+use workriver_sidecar::process::{System, Table, runs, table::Hold};
 use workriver_unit::Backend;
 
 const EXE: &str = env!("CARGO_BIN_EXE_workriver-next");
 
 // --- a daemon ---
+
+/// A process listed by this fixture. A later launch can replace its on-disk record.
+struct ListedProcess {
+    hold: Hold,
+    start: u64,
+}
+
+impl ListedProcess {
+    fn new(item: &Value) -> Self {
+        let pid = u32::try_from(item["pid"].as_u64().unwrap()).unwrap();
+        Self { hold: System.hold(pid).unwrap(), start: item["start"].as_u64().unwrap() }
+    }
+
+    fn running(&self) -> Result<bool, String> {
+        runs(&System, self.hold.pid, self.start)
+    }
+
+    fn signal(&self, sig: i32) -> Result<bool, String> {
+        if !self.running()? {
+            return Ok(false);
+        }
+        System.signal(&self.hold, sig).map_err(|e| e.to_string())
+    }
+}
 
 /// A `serve` process, held from its spawn: dropped, its sidecars are ended (the end file),
 /// it is killed and reaped, and nothing of its directory may be left running or listening.
@@ -39,6 +64,7 @@ struct Serve {
     data: PathBuf,
     port: u16,
     log: PathBuf,
+    stopped: Option<(ListedProcess, PathBuf)>,
 }
 
 impl Serve {
@@ -67,7 +93,7 @@ impl Serve {
                 && line.starts_with("serving ")
             {
                 let port = line.rsplit(':').next().and_then(|p| p.trim().parse().ok()).expect("serving names its address");
-                return Ok(Serve { child, data: data.to_path_buf(), port, log });
+                return Ok(Serve { child, data: data.to_path_buf(), port, log, stopped: None });
             }
             if let Some(status) = child.try_wait().unwrap() {
                 return Err(format!("{status}: {}", std::fs::read_to_string(&log).unwrap_or_default()));
@@ -88,6 +114,14 @@ impl Serve {
 
 impl Drop for Serve {
     fn drop(&mut self) {
+        // Even on unwind, undo the unreadable directory and end the harness that
+        // cannot read the end file. Keep its identity until we see it gone.
+        if let Some((harness, dir)) = &self.stopped {
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            if let Err(e) = harness.signal(libc::SIGKILL) {
+                eprintln!("ending stopped harness {}: {e}", harness.hold.pid);
+            }
+        }
         let end = workriver::dev::end_file(&self.data);
         let _ = std::fs::write(&end, b"");
         let _ = self.child.kill();
@@ -97,12 +131,17 @@ impl Drop for Serve {
             // What a stopped daemon must not leave: its sidecars and harnesses still running.
             let left = node::procs::left(&self.data);
             let open = TcpListener::bind(("127.0.0.1", self.port)).is_err();
-            if left.as_ref().is_ok_and(Vec::is_empty) && !open {
+            let stopped = self.stopped.as_ref().map(|(h, _)| h.running()).transpose();
+            if left.as_ref().is_ok_and(Vec::is_empty) && !open && matches!(stopped, Ok(None | Some(false))) {
                 break;
             }
             if Instant::now() >= deadline {
-                eprintln!("left after serve on {}: {left:?}, listening: {open}", self.data.display());
-                break;
+                let problem = format!("left after serve on {}: {left:?}, listening: {open}, stopped harness running: {stopped:?}", self.data.display());
+                if std::thread::panicking() {
+                    eprintln!("{problem}");
+                    return;
+                }
+                panic!("{problem}");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -370,10 +409,8 @@ fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
     (fx, s, user)
 }
 
-/// [`served`], with each agent's working directory made first, as its start finds it (a
-/// teamlead's is the project's folder, which the copy does not hold): its harness comes up
-/// and takes what is sent to it. Without them a teamlead never starts, which some tests of
-/// the records alone rely on.
+/// [`served`], with each recorded working directory made first. The daemon also creates
+/// the project folders it uses when it starts managers and teamleads again.
 fn served_up() -> (Fx, Serve, String) {
     let fx = Fx::new();
     let copy = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -4394,16 +4431,15 @@ fn an_output_file_that_is_a_link_or_a_pipe_is_unreadable_and_answered_at_once() 
 /// TERM until the KILL): the first notice after it finds the line at row 9.
 #[test]
 fn a_look_that_moves_an_agents_line_reaches_the_reader() {
-    use std::os::unix::fs::PermissionsExt;
-    let (fx, s, user) = served_up();
+    let (fx, mut s, user) = served_up();
     let lead = fx.team.lead.id.as_str();
     let dir = fx.data.join("agents").join(lead);
     let until = Instant::now() + Duration::from_secs(60);
     let (sidecar, harness) = loop {
         let got = ok(get(s.port, &format!("/api/agents/{lead}/processes"), &user));
         let items = got["items"].as_array().unwrap();
-        let pid = |car: bool| items.iter().find(|e| e["sidecar"] == json!(car)).map(|e| e["pid"].as_u64().unwrap() as i32);
-        if let (Some(car), Some(harness)) = (pid(true), pid(false)) {
+        let listed = |car: bool| items.iter().find(|e| e["sidecar"] == json!(car)).map(ListedProcess::new);
+        if let (Some(car), Some(harness)) = (listed(true), listed(false)) {
             break (car, harness);
         }
         assert!(Instant::now() < until, "its sidecar and harness never listed: {got}");
@@ -4412,10 +4448,10 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
     let row = || ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"]["situation"]["row"].clone();
     let mut stream = Stream::open(s.port, &user).ok().unwrap();
     stream.next();
+    let (harness, _) = s.stopped.insert((harness, dir.clone()));
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-    // SAFETY: processes of this test's own daemon, by their pids just listed.
-    assert_eq!(unsafe { libc::kill(harness, libc::SIGSTOP) }, 0);
-    assert_eq!(unsafe { libc::kill(sidecar, libc::SIGKILL) }, 0);
+    assert!(harness.signal(libc::SIGSTOP).unwrap());
+    assert!(sidecar.signal(libc::SIGKILL).unwrap());
     while row() != json!("lost") {
         assert!(Instant::now() < until, "never lost: row {}", row());
         std::thread::sleep(Duration::from_millis(100));
@@ -4434,11 +4470,41 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
 
 // --- A4: what waits for an agent (R24 widened) ---
 
+/// The first team's setup messages were handled before its teamlead failed to restart.
+/// X10 leaves that launch stopped until the user asks for another. Its workers have
+/// already stopped too, so the daemon has no new deaths to report to the teamlead.
+fn stopped_teamlead() -> Fx {
+    use workriver::{agents, delivery};
+    Fx::with(|w, team, _| {
+        let n = &w.n;
+        let lead = &team.lead.id;
+        let things = agents::AgentThings { b: n.b };
+        let notices = delivery::ChatNotices { b: n.b, chat: n.chat, facts: n.access, things: &things };
+        let deliveries = delivery::Deliveries { b: n.b, chat: n.chat, things: &things, notices: &notices, facts: n.access };
+        // Settle the manager's mail as well: a failed handoff to it sends a notice back.
+        for recipient in [&team.lead, &w.manager] {
+            for given in n.b.read(|v| deliveries.given(v, &recipient.id)).unwrap() {
+                let done = delivery::Statement { id: given.id, state: delivery::State::Effect, reason: None, generation: Some(recipient.generation), turn: Some(1) };
+                n.b.write(|u| deliveries.stated(u, &recipient.id, &done)).unwrap();
+            }
+        }
+        for member in n.b.read(|v| agents::facts_of(n.b, v, &team.intent)).unwrap() {
+            n.set_life(&member.agent.id, "stopped", false);
+        }
+        let why = "the teamlead could not start";
+        n.put_row(&agents::Agent { start_error: Some(why.into()), ..n.row_of(lead) });
+        w.launched(&team.intent, Err(why));
+    })
+}
+
 #[test]
 fn what_waits_for_an_agent_is_listed_in_its_sidecars_order_for_the_user_alone() {
-    let (fx, s, user) = served();
+    let (fx, s, user) = serve_fx(stopped_teamlead());
     let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
-    // The teamlead never starts here: what is sent to it waits. Written worker, manager, user.
+    // Start with an empty queue and no consumer for it. Written worker, manager, user.
+    let before = agent_row(&s, &user, lead);
+    assert_eq!(before["state"], json!("stopped"), "a running teamlead can consume the queue: {before}");
+    assert_eq!(before["waits"], json!({"held": null, "waiting": 0}), "{}", ok(get(s.port, &format!("/api/agents/{lead}/waiting"), &user)));
     let to_lead = |token: &str, text: &str| ok(post(s.port, "/api/chat/post", token, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
     let worker = to_lead(&fx.worker, "a worker's\nsecond line");
     let manager = to_lead(&fx.manager, "the manager's");

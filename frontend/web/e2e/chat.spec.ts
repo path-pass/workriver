@@ -44,13 +44,16 @@ const list = (page: Page) => page.locator('[data-conversation-list]')
  * 400 px however far the turn, of which the list gives back some 100 px as it measures the
  * rows the turn drew, and a turn can end where it began), so it takes as many turns as the way
  * is long: each turn is waited on until the page has its wheel event and the view has stood
- * still for ten frames, then `done` is asked. At the end of the list that way (its top, or its
- * bottom) `done` is waited for. The tests move the view by the reader's input wherever they
+ * still for ten frames, then `done` is asked. At the edge of a window the next turn is driven
+ * by the next page drawn, up to `oldest` or down to the newest. A turn up without `oldest`
+ * goes only as far as the first request (the test may hold its answer).
+ * The tests move the view by the reader's input wherever they
  * mean the reader: a move of the view that follows no input is the page's, and lets go of
  * nothing (page.md 3.4).
  */
-async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<boolean>) {
+async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<boolean>, oldest?: string) {
   const scroller = list(page).locator('[data-scroller]')
+  const edge = dy > 0 ? 'data-last' : 'data-first'
   await scroller.hover()
   // The wheel events the page has had, counted from the first turn on.
   const had = () =>
@@ -65,9 +68,9 @@ async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<
   while (!(await done())) {
     const before = await had()
     await page.mouse.wheel(0, dy)
-    const end = await scroller.evaluate(
-      (e, { before, down }) =>
-        new Promise<boolean>(ok => {
+    const at = await scroller.evaluate(
+      (e, { before, edge }) =>
+        new Promise<string | null>(ok => {
           let last = e.scrollTop
           let still = 0
           const frame = () => {
@@ -75,14 +78,32 @@ async function wheelUntil(page: Page, dy: number, done: () => boolean | Promise<
               still = 0
               last = e.scrollTop
             } else still++
-            if (still >= 10) ok(down ? e.scrollHeight - e.clientHeight - e.scrollTop <= 1 : e.scrollTop <= 0)
-            else requestAnimationFrame(frame)
+            if (still < 10) return requestAnimationFrame(frame)
+            const end = edge === 'data-last' ? e.scrollHeight - e.clientHeight - e.scrollTop <= 1 : e.scrollTop <= 0
+            ok(end ? e.closest('[data-conversation-list]')!.getAttribute(edge) : null)
           }
           requestAnimationFrame(frame)
         }),
-      { before, down: dy > 0 },
+      { before, edge },
     )
-    if (end) break
+    if (at === null) continue
+    if ((dy < 0 && (!oldest || at === oldest)) || (await done())) break
+    // The page may already have arrived between measuring the edge and testing the target.
+    const moved = await list(page).evaluate((el, { edge, at }) => {
+      const changed = () => el.getAttribute(edge) !== at
+      const newest = () => edge === 'data-last' && el.hasAttribute('data-end')
+      return new Promise<boolean>(ok => {
+        const check = () => {
+          if (!changed() && !newest()) return
+          observer.disconnect()
+          ok(changed())
+        }
+        const observer = new MutationObserver(check)
+        observer.observe(el, { attributeFilter: [edge, 'data-end'] })
+        check()
+      })
+    }, { edge, at })
+    if (!moved) break
   }
   await expect.poll(done).toBe(true)
 }
@@ -218,7 +239,7 @@ test('a_jump_lands_on_the_message_wherever_it_is', async ({ page, d }) => {
   const top = where(await list(page).getAttribute('data-first'))
   // The reader turns the wheel up to the top (on, as a user goes on scrolling) and an older
   // page comes above.
-  await wheelUntil(page, -2000, async () => where(await list(page).getAttribute('data-first')) < top)
+  await wheelUntil(page, -2000, async () => where(await list(page).getAttribute('data-first')) < top, messages[0]!.id)
   // And at its bottom, a newer page below it: this list does not reach the newest.
   await expect(list(page)).not.toHaveAttribute('data-end', '')
   const bottom = where(await list(page).getAttribute('data-last'))
@@ -688,7 +709,7 @@ test('a_long_read_holds_a_bounded_number_of_rows_and_reads_them_again_on_the_way
   })
   // Up to the oldest: the pages below the view are dropped on the way, the list no longer
   // reaches the newest.
-  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === messages[0]!.id)
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === messages[0]!.id, messages[0]!.id)
   await expect(list(page)).not.toHaveAttribute('data-end', '')
   // Back down to the newest: the pages dropped are read again, from the positions kept.
   await wheelUntil(page, 2000, async () => (await list(page).getAttribute('data-end')) === '' && (await list(page).getAttribute('data-last')) === messages[messages.length - 1]!.id)
@@ -856,7 +877,7 @@ test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
   // Up to the oldest: the newest pages are dropped on the way.
-  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
   await settled(page)
   await expect(list(page)).not.toHaveAttribute('data-end', '')
   // To the newest: read anew from the newest, at its bottom.
@@ -923,7 +944,7 @@ test('a_list_with_a_message_pending_still_reads_its_older_pages', async ({ page,
   await page.locator('[data-box]').press('Enter')
   await expect(list(page).locator('[data-row^="draft:"]')).toHaveCount(1)
   // Up to the oldest: each page above is read, the draft's row notwithstanding.
-  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
   release()
 })
 
@@ -1000,7 +1021,7 @@ test('a_selection_holds_its_pages_until_it_is_collapsed_and_the_reads_go_on', as
   // those between it and the view are kept.
   const all = await whole(d, `intent:${i1.id}`)
   expect(all.length, 'more pages than the zone holds').toBeGreaterThan(200)
-  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
   await settled(page)
   await expect(page.locator(`[data-message="${newest}"]`)).toBeAttached()
   expect(await page.evaluate(() => document.getSelection()!.toString())).toBe(text)
@@ -1026,7 +1047,7 @@ test('a_control_focused_in_a_row_stops_no_read', async ({ page, d }) => {
   expect(await control.evaluate(c => document.activeElement === c && c.closest('[data-message]') !== null)).toBe(true)
   const all = await whole(d, `intent:${i1.id}`)
   expect(all.length, 'more pages than the zone holds').toBeGreaterThan(200)
-  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id)
+  await wheelUntil(page, -2000, async () => (await list(page).getAttribute('data-first')) === all[0]!.id, all[0]!.id)
   await settled(page)
 })
 
@@ -1149,8 +1170,19 @@ test.describe('a long message', () => {
     page.on('request', r => r.url().includes(`/api/messages/${long}`) && fulls.push(r.url()))
     await page.locator(`[data-message="${long}"] [data-show-all]`).click()
     await expect(page.locator(`[data-message="${long}"] [data-text]`)).toContainText('line 400 of a long message')
-    // Up until its page is dropped, then back down to it.
-    await wheelUntil(page, -2000, async () => (await page.locator(`[data-message="${long}"]`).count()) === 0)
+    // Let the first older page come only once a turn has ended at the local top. The
+    // reader must scroll on after it comes: the long message is still held one page below.
+    let release!: () => void
+    const held = new Promise<void>(ok => (release = ok))
+    await page.route('**/api/chat?*before=*', async r => {
+      await held
+      await r.continue()
+    }, { times: 1 })
+    const scroller = list(page).locator('[data-scroller]')
+    await wheelUntil(page, -2000, async () => {
+      if (await scroller.evaluate(e => e.scrollTop <= 0)) release()
+      return (await page.locator(`[data-message="${long}"]`).count()) === 0
+    }, messages[0]!.id)
     await wheelUntil(page, 2000, async () => (await page.locator(`[data-message="${long}"]`).count()) === 1)
     // Read again with its page, it is shown whole, as it was: not read whole a second time.
     await expect(page.locator(`[data-message="${long}"] [data-text]`)).toContainText('line 400 of a long message')

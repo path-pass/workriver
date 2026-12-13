@@ -60,6 +60,8 @@ pub struct SignIn {
 /// where the next starts, a position of the `unread` list over every place (page.md 21.2
 /// rule 4).
 pub struct Needs {
+    /// The same open projects that scope the unread list, including its later pages.
+    pub project_titles: BTreeMap<String, String>,
     pub gates: Vec<Gate>,
     pub approvals: Vec<Pending>,
     pub messages: Messages,
@@ -138,7 +140,9 @@ fn signed_out(a: &Agent) -> Result<(MachineId, String, SystemTime), Fault> {
 /// `needs` (page.md 7.2, 14.1): the user's.
 pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>, limit: u32) -> Result<Needs, Error> {
     let scope = the_user(view, c)?;
-    let open = open(b, view, c)?;
+    let projects = projects::open_projects(b, view, c)?;
+    let open = projects.iter().map(|p| p.id.clone()).collect();
+    let project_titles = projects.into_iter().map(|p| (p.id.to_string(), p.title)).collect();
     let waiting = work::waiting_gates(b, view, &open)?;
     let intents = intents_of(b, view, waiting.iter().map(|g| g.task.intent.clone()).collect())?;
     // The gates' lines, read together by their distinct ids.
@@ -158,7 +162,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
     let approvals = approvals(b, view, &open)?;
     let unread = chat.unread_messages(view, &scope, Within::Projects(open), None, limit)?;
     let messages = super::messages(b, view, others, c, unread.messages)?;
-    Ok(Needs { gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)? })
+    Ok(Needs { project_titles, gates, approvals, messages, next: unread.next, sign_in: sign_ins(b, view)? })
 }
 
 /// The requests pending that wait for the user, oldest first, each with its agent: one of an

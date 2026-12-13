@@ -40,7 +40,7 @@ export function useNeedsRead(): LiveRead<AllNeeds> {
         Object.assign(names, page.names)
         after = page.next
       }
-      return { gates: first.gates, approvals: first.approvals, sign_in: first.sign_in, messages, names }
+      return { project_titles: first.project_titles, gates: first.gates, approvals: first.approvals, sign_in: first.sign_in, messages, names }
     },
     () => soundWanted() || notifyWanted(),
   )

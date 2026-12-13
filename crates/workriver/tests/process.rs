@@ -1051,9 +1051,9 @@ struct Spy {
     hellos: Mutex<Vec<(AgentId, Conn)>>,
     /// The daemon's queue.
     queue: std::sync::OnceLock<Handle>,
-    /// V8: what the consumer is told of a launch's deadline, from the true answer (the timer
+    /// V5, V8: what the consumer is told of a launch's deadline, from the true answer (the timer
     /// made late or early); each answer asked, true, with when.
-    deadline_said: Mutex<Option<Box<dyn Fn(Duration) -> Duration + Send>>>,
+    deadline_said: Mutex<Option<Box<dyn Fn(&ActionId, Duration) -> Duration + Send>>>,
     deadlines: Mutex<Vec<(AgentId, u32, Result<Option<Duration>, String>, Instant)>>,
     /// V8: the first launch's ask waits this long before it is made (the consumer's step late
     /// after the claim's commit).
@@ -1088,6 +1088,13 @@ impl Spy {
 
     fn kills_of(&self, a: &AgentId) -> usize {
         guard(&self.kills).iter().filter(|k| &k.0 == a).count()
+    }
+
+    /// Time left on the recorded launch when the consumer first met it.
+    fn first_deadline(&self, a: &AgentId, generation: u32) -> Duration {
+        let reads = guard(&self.deadlines);
+        let first = reads.iter().find(|d| &d.0 == a && d.1 == generation).expect("the launch timer was armed");
+        first.2.clone().unwrap().expect("a recorded deadline")
     }
 }
 
@@ -1171,7 +1178,7 @@ impl Runtime for Spied {
         let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
         guard(&self.spy.deadlines).push((agent.clone(), generation, r.clone(), Instant::now()));
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
-            (Ok(Some(left)), Some(said)) => Ok(Some(said(*left))),
+            (Ok(Some(left)), Some(said)) => Ok(Some(said(&ActionId::launch(agent, generation), *left))),
             _ => r,
         }
     }
@@ -2239,8 +2246,9 @@ fn l3() {
     let launch = Duration::from_secs(2);
     let (x, xdir, sidecar, _harness) = starting_left(&data, port, launch);
     freeze(&xdir, 1);
-    let c = Case::again(&data, port, Some(owner), &Opts { launch, ..Opts::default() }, false);
+    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
     c.until("its deadline came", || c.spy.kills_of(&x) > 0);
+    assert!(c.spy.first_deadline(&x, 1) <= launch, "the original daemon's short deadline survived the restart");
     c.holds("nothing signalled, the row stays starting", || c.state(&x) == AgentState::Starting && alive(sidecar.0, sidecar.1) && c.spy.spawns_of(&x) == 0);
     // Its next launch's harness comes up.
     std::fs::remove_file(xdir.join("mute")).unwrap();
@@ -2248,6 +2256,7 @@ fn l3() {
     c.until("the lock's look: dead", || c.spy.observed_of(&x, Observed::Dead) > 0);
     c.until("the launch claimed again, and up", || c.spy.spawns_of(&x) == 1 && c.state(&x) == AgentState::Idle);
     assert_eq!(c.agent(&x).generation, 2, "a new generation claimed");
+    assert!(c.spy.first_deadline(&x, 2) > BOUND, "the normal restart must have its full test window");
 }
 
 /// L4: a close accepted while `starting`, and the sidecar never connects; as it now ends (W1,
@@ -4556,13 +4565,21 @@ fn v5() {
     let launch = Duration::from_secs(3);
     for case in ["start", "close_first", "release_first"] {
         {
-            let c = Case::lead(Opts { launch, ..Opts::default() });
+            let c = Case::lead(Opts::default());
             let m = c.manager();
             let (g, _s) = c.start_manager(&[]);
+            assert!(c.spy.first_deadline(&m, g) > BOUND, "the initial manager start must have its full test window");
             let session = c.agent(&m).session.clone().expect("its session");
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
             let (go, go_next) = (c.data.join("v5-go"), c.data.join("v5-go-next"));
-            let old = format!("launch:{}/{}", m.as_str(), g + 1);
+            let old = ActionId::launch(&m, g + 1).0;
+            // Only the blocked recovery expires early. Shift its recorded time by the
+            // same amount on both the initial timer read and the check when it fires.
+            let blocked = old.clone();
+            let advance = c.rt.bounds().launch - launch;
+            guard(&c.spy.deadline_said).replace(Box::new(move |action, left| {
+                if action.0 == blocked { left.saturating_sub(advance) } else { left }
+            }));
             {
                 let (old, go, go_next) = (old.clone(), go.clone(), go_next.clone());
                 let first_of_m = format!("launch:{}/", m.as_str());
@@ -4596,6 +4613,7 @@ fn v5() {
                         c.start_manager(&["second"])
                     };
                     assert_eq!(g3, g + 2);
+                    assert!(c.spy.first_deadline(&m, g3) > BOUND, "the user's start must have its full test window");
                     // Its session was never given a message: it is not resumed, and the next
                     // generation comes up on a new one (sidecar.md 5B.2).
                     let next = c.agent(&m).session.clone();
@@ -4814,11 +4832,11 @@ fn v8() {
             let past = launch + Duration::from_millis(500);
             match case {
                 "swept_late" => {
-                    guard(&c.spy.deadline_said).replace(Box::new(|left| left + Duration::from_secs(4)));
+                    guard(&c.spy.deadline_said).replace(Box::new(|_, left| left + Duration::from_secs(4)));
                     v8_gates(&c, &action, &at, Some(past), None);
                 }
                 "spawn_held" => {
-                    guard(&c.spy.deadline_said).replace(Box::new(|left| left + Duration::from_secs(4)));
+                    guard(&c.spy.deadline_said).replace(Box::new(|_, left| left + Duration::from_secs(4)));
                     v8_gates(&c, &action, &at, None, Some(past));
                 }
                 "ask_late" => {
@@ -4827,7 +4845,7 @@ fn v8() {
                 }
                 _ => {
                     let once = AtomicBool::new(false);
-                    guard(&c.spy.deadline_said).replace(Box::new(move |left| if once.swap(true, Ordering::SeqCst) { left } else { left / 6 }));
+                    guard(&c.spy.deadline_said).replace(Box::new(move |_, left| if once.swap(true, Ordering::SeqCst) { left } else { left / 6 }));
                     v8_gates(&c, &action, &at, Some(Duration::from_millis(1500)), None);
                 }
             }
