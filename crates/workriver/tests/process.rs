@@ -3334,6 +3334,9 @@ struct Held {
     /// Each send, by the thread it was made on: each sweep runs on a worker of its own
     /// ([`Taps::thread`] names its action).
     sent_on: Mutex<Vec<(std::thread::ThreadId, u32, i32)>>,
+    /// Called before each send the table makes, on the thread that makes it: what a test
+    /// checks of the moment of a send, when that send is made (never a window it must catch).
+    before: Mutex<Option<Box<dyn Fn(u32, i32) + Send>>>,
 }
 
 impl Held {
@@ -3347,6 +3350,9 @@ impl Held {
     }
 
     fn sent(&self, pid: u32, sig: i32) {
+        if let Some(f) = guard(&self.before).as_ref() {
+            f(pid, sig);
+        }
         guard(&self.sends).push((pid, sig));
         guard(&self.sent_on).push((std::thread::current().id(), pid, sig));
     }
@@ -5136,32 +5142,65 @@ fn h3() {
 /// signals to its harness are refused (the fail point's `unkillable-<generation>`) and the
 /// harness outlives its input (`linger`). The sidecar, its leader not known gone at its forced
 /// end, writes neither `closed` nor `stopped` but a warning that the exit was not confirmed,
-/// and exits on time; the daemon sees it gone, shows the row `lost`, ends the harness itself
-/// and then closes the row, the close's outcome recorded and the close `effect`. Each step is
-/// waited for by what it shows; the bound only reports a hang.
+/// and exits at once; the daemon sees it gone, shows the row `lost`, ends the harness itself
+/// (6.5) and then closes the row by one sweep, the close's outcome recorded and the close
+/// `effect` once. What each send of the daemon met is taken when the send is made (the row
+/// `lost`, the harness alive), never by catching a window; every send is the harness's, and
+/// one sweep of the close is made. Each wait is bounded by the step's own deadline and a
+/// margin, and ends at once on a failed end of the close.
 fn close_unconfirmed() {
-    let hang = Duration::from_secs(60);
+    let margin = Duration::from_secs(3);
+    let b = Bounds::default();
     let c = Case::new();
     let x = c.x();
     let g = c.agent(&x).generation;
     let dir = c.dir(&x);
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
+    c.sweeps(&held, &taps, |_, _| {});
+    let at_send = Arc::new(Mutex::new(Vec::new()));
+    {
+        let (store, x, seen) = (c.b(), x.clone(), Arc::clone(&at_send));
+        *guard(&held.before) = Some(Box::new(move |pid, sig| {
+            let state = store.read(|v| agents::agent(store, v, &x)).unwrap().unwrap().state;
+            guard(&seen).push((pid, sig, state, alive(harness.0, harness.1)));
+        }));
+    }
     std::fs::write(dir.join(format!("unkillable-{g}")), "").unwrap();
     std::fs::write(dir.join("linger"), "").unwrap();
     let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
     let close = c.thing_of("close", &x);
-    c.until_for("the sidecar gone", hang, || !alive(sidecar.0, sidecar.1));
+    let not_failed = |what: &str| {
+        let (state, reason) = c.dstate(&close);
+        assert!(matches!(state, State::Waiting | State::Begun | State::Effect), "{what}: the close ended {state:?} ({reason:?})");
+    };
+    c.until_for("the sidecar gone, by its forced end", workriver_sidecar::host::ending::CLOSE_ALL + margin, || {
+        not_failed("before the sidecar's end");
+        !alive(sidecar.0, sidecar.1)
+    });
     let rows = file_rows(&dir);
     let kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
     assert!(!kinds.iter().any(|k| *k == "closed" || *k == "stopped"), "the sidecar said its harness gone: {kinds:?}");
     let said = rows.iter().any(|r| r.kind == "notice" && r.body["level"] == "warning" && r.body["text"].as_str().is_some_and(|t| t.contains("not confirmed")));
     assert!(said, "the sidecar did not say the exit was not confirmed: {kinds:?}");
-    assert!(alive(harness.0, harness.1), "the harness outlived its sidecar");
-    c.until_for("the row lost", hang, || c.state(&x) == AgentState::Lost);
-    c.until_for("the harness ended by the daemon", hang, || !alive(harness.0, harness.1));
-    c.until_for("the row closed", hang, || c.state(&x) == AgentState::Closed);
+    // 6.5: TERM at the first look `harness_term` after the harness was first seen, KILL at
+    // the first look `harness_kill` after it, looks at most `look_most` apart.
+    c.until_for("the harness ended by the daemon", b.harness_term + b.harness_kill + 2 * b.look_most + margin, || {
+        not_failed("before the harness's end");
+        !alive(harness.0, harness.1)
+    });
+    c.until("the close's effect", || {
+        not_failed("before its effect");
+        c.dstate(&close).0 == State::Effect
+    });
+    assert_eq!(c.state(&x), AgentState::Closed);
     assert!(c.agent(&x).accounted(), "the close's outcome is recorded");
-    c.until_for("the close's effect", hang, || c.dstate(&close).0 == State::Effect);
+    let seen = guard(&at_send).clone();
+    assert!(!seen.is_empty(), "the daemon sent nothing");
+    assert!(seen.iter().all(|s| s.0 == harness.0), "a send to another process than the harness: {seen:?}");
+    assert_eq!((seen[0].2, seen[0].3), (AgentState::Lost, true), "the daemon's first send: the row lost and the harness alive: {seen:?}");
+    assert_eq!(taps.swept_of(""), vec![false], "one sweep, done: {:?}", guard(&taps.swept));
+    assert_eq!(c.moves(&close).iter().filter(|m| *m == "effect").count(), 1, "{:?}", c.moves(&close));
     std::fs::remove_file(dir.join("linger")).unwrap();
 }
 
