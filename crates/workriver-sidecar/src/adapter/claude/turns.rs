@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -39,39 +38,17 @@ pub(super) struct Turn {
     pub(super) items: Items,
 }
 
-/// A `result` frame, by the fields the vendor's schema requires (`SDKResultSuccess`,
-/// `SDKResultError` of `@anthropic-ai/claude-agent-sdk` 0.3.337) of the two subtypes measured:
-/// `success` (also a failed call's and `auto` unable to check an action's, with `is_error`:
-/// 5A.3 row 6) and `error_during_execution` (an interrupted turn's). A frame that does not
-/// decode ends nothing.
-#[derive(Deserialize)]
-#[serde(tag = "subtype")]
-enum Ended {
-    #[serde(rename = "success")]
-    Success {
-        is_error: bool,
-        result: String,
-        /// Not in the schema's `SDKResultSuccess`; measured: null on a failed call (`s6`,
-        /// `p5`), the words on `auto` unable to check an action (`sa`).
-        errors: Option<Vec<String>>,
-        #[serde(flatten)]
-        spent: Spent,
-    },
-    #[serde(rename = "error_during_execution")]
-    Execution {
-        is_error: bool,
-        errors: Vec<String>,
-        #[serde(flatten)]
-        spent: Spent,
-    },
-}
-
-#[derive(Deserialize)]
-struct Spent {
-    usage: Map<String, Value>,
-    #[serde(rename = "modelUsage")]
-    model_usage: Map<String, Value>,
-    total_cost_usd: f64,
+fn usage(frame: &Value) -> Option<Value> {
+    let mut spent = Map::new();
+    for key in ["usage", "modelUsage"] {
+        if let Some(field) = frame.get(key).filter(|v| v.is_object()) {
+            spent.insert(key.into(), field.clone());
+        }
+    }
+    if let Some(cost) = frame.get("total_cost_usd").filter(|v| v.is_number()) {
+        spent.insert("total_cost_usd".into(), cost.clone());
+    }
+    (!spent.is_empty()).then_some(Value::Object(spent))
 }
 
 impl Claude {
@@ -125,23 +102,23 @@ impl Claude {
     /// `result`, the same text as the CLI's error frame before it; `sa` in `errors`. Its usage
     /// as it came. With no turn open it says nothing.
     pub(super) fn result(&mut self, frame: &Value) -> Vec<Fact> {
-        let Ok(ended) = Ended::deserialize(frame) else { return vec![other(frame.clone())] };
         let Some(turn) = self.turns.open.take() else { return Vec::new() };
-        let (how, words, spent) = match ended {
-            Ended::Execution { spent, .. } if turn.interrupted => (HarnessEnd::Interrupted, String::new(), spent),
-            Ended::Execution { is_error, errors, spent } => (if is_error { HarnessEnd::Failed } else { HarnessEnd::Completed }, errors.join("\n"), spent),
-            Ended::Success { is_error, result, errors, spent } => {
-                let errors = errors.unwrap_or_default();
-                let how = if is_error { HarnessEnd::Failed } else { HarnessEnd::Completed };
-                (how, if errors.is_empty() { result } else { errors.join("\n") }, spent)
-            }
-        };
         let mut facts = Vec::new();
-        if matches!(how, HarnessEnd::Failed) && !words.is_empty() {
-            facts.push(Fact::Notice { text: words, level: "error".into(), show: true });
-        }
-        let usage = json!({"usage": spent.usage, "modelUsage": spent.model_usage, "total_cost_usd": spent.total_cost_usd});
-        facts.push(Fact::TurnEnded { turn: turn.name, how, usage: Some(usage), diff: None });
+        let how = if turn.interrupted && frame["subtype"] == "error_during_execution" {
+            HarnessEnd::Interrupted
+        } else if frame["is_error"].as_bool() == Some(true) {
+            let mut words = frame["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
+            if words.trim().is_empty() {
+                words = frame["result"].as_str().unwrap_or_default().to_owned();
+            }
+            if !words.trim().is_empty() {
+                facts.push(Fact::Notice { text: words, level: "error".into(), show: true });
+            }
+            HarnessEnd::Failed
+        } else {
+            HarnessEnd::Completed
+        };
+        facts.push(Fact::TurnEnded { turn: turn.name, how, usage: usage(frame), diff: None });
         facts
     }
 }

@@ -84,9 +84,6 @@ use ending::Ending;
 
 /// What the threads and tasks hand to the loop.
 pub(crate) enum Ev {
-    Line(Vec<u8>),
-    Stderr(String),
-    StdoutClosed,
     LeaderExited(String),
     /// A write to the harness's input failed.
     InputFailed(String),
@@ -219,7 +216,6 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         reconnect_at: Some(Instant::now()),
         timers: Vec::new(),
         harness: None,
-        stdout_closed: false,
         ending: None,
         set: None,
         inputs: VecDeque::new(),
@@ -263,8 +259,6 @@ struct Host {
     reconnect_at: Option<Instant>,
     timers: Vec<(Instant, Timer)>,
     harness: Option<harness::Harness>,
-    /// The harness's output reached its end: its last lines are read.
-    stdout_closed: bool,
     ending: Option<Ending>,
     /// What the end under way signals (6.1 step 3; 2.8): one process a signal.
     set: Option<crate::process::set::Set>,
@@ -313,6 +307,7 @@ impl Host {
             let sleep = tokio::time::sleep_until(next.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600)));
             let look = tokio::time::sleep(Duration::from_millis(20));
             tokio::select! {
+                Some(line) = async { self.harness.as_mut()?.output.recv().await } => self.inputs.push_back(line),
                 ev = self.rx.recv() => if let Some(ev) = ev { self.event(ev) },
                 _ = sleep => self.due(),
                 // The fail point `files` looks for its file this often.
@@ -340,9 +335,6 @@ impl Host {
 
     fn event(&mut self, ev: Ev) {
         match ev {
-            Ev::Line(l) => self.inputs.push_back(Input::Line(l)),
-            Ev::Stderr(s) => self.inputs.push_back(Input::Stderr(s)),
-            Ev::StdoutClosed => self.stdout_closed = true,
             Ev::LeaderExited(status) => {
                 // The harness died (2.8) or a close's end reached it. With no end under way it
                 // died by itself: the members of its group, taken now while the leader is held
@@ -604,7 +596,7 @@ impl Host {
         // no output to wait for.
         let gone = set.gone(&table);
         // Finished on the time after this look's work, never the time it began at.
-        if let Some(f) = e.finish(std::time::Instant::now(), gone, self.stdout_closed || self.harness.is_none()) {
+        if let Some(f) = e.finish(std::time::Instant::now(), gone, self.harness.as_ref().is_none_or(harness::Harness::drained)) {
             let group = set.outcome(&table);
             let left = e.deadline().saturating_duration_since(std::time::Instant::now());
             if f.leader.is_some()
@@ -830,7 +822,6 @@ mod tests {
             reconnect_at: None,
             timers: Vec::new(),
             harness: None,
-            stdout_closed: false,
             ending: None,
             set: None,
             inputs: VecDeque::new(),
@@ -853,6 +844,44 @@ mod tests {
                 unsafe { libc::kill(live.pid() as libc::pid_t, libc::SIGKILL) };
             }
         }
+    }
+
+    /// A tool writes one GiB across both pipes. A slow consumer checks each line
+    /// while the readers push back on the tool instead of buffering its output.
+    #[test]
+    fn a_gibibyte_of_tool_output_does_not_queue_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = host(tmp.path());
+        // Standard output closes first. The error pipe still has half the data to give.
+        let script = r#"
+            write='BEGIN {
+                s = "x"
+                while (length(s) < 16384) s = s s
+                s = substr(s, 2)
+                for (i = 0; i < 32768; i++) print s
+            }'
+            /usr/bin/awk "$write"
+            exec /usr/bin/awk "$write" >&2
+        "#;
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
+        let mut child = harness::start(tmp.path(), &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap();
+        let _ends = Ends(child.hold.clone());
+        let mut bytes = [0usize; 2];
+        let expected = vec![b'x'; 16383];
+        while !child.drained() {
+            let Some(line) = child.output.blocking_recv() else { break };
+            let (stream, line) = match line {
+                Input::Line(line) => (0, line),
+                Input::Stderr(s) => (1, s.into_bytes()),
+                _ => panic!("unexpected pipe event"),
+            };
+            assert!(line == expected, "corrupt output line");
+            bytes[stream] += line.len() + 1;
+            assert!(child.output.len() <= 1, "output queued behind the reader");
+        }
+        assert_eq!(bytes, [1 << 29; 2]);
+        assert!(matches!(h.rx.blocking_recv(), Some(Ev::LeaderExited(_))));
+        child.reap();
     }
 
     /// 6.1 step 4, "`leave`, bounded": the deadline is decided first, and once the moment

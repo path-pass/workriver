@@ -8,11 +8,12 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Stdio};
 
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{self, Receiver, UnboundedSender};
 
 use super::Ev;
 use super::input::Pipe;
 use crate::adapter::{Command, Environment};
+use crate::core::Input;
 use crate::protocol::CloseOutcome;
 use crate::launch::{AGENT_TOKEN, HARNESS_FILE, HOME, HarnessFile, Launch, MARKER, PORT, SIDECAR_TOKEN, TOKEN, USER};
 use crate::process;
@@ -30,9 +31,17 @@ pub struct Harness {
     /// The boot it was started under; none when it could not be read (2.4).
     pub boot: Option<String>,
     input: Pipe,
+    /// One line may wait between the two readers and the loop. A full pipe
+    /// must never hold up write acknowledgements or the child's exit.
+    pub output: Receiver<Input>,
 }
 
 impl Harness {
+    /// Both readers have finished and the loop has taken their last lines.
+    pub fn drained(&self) -> bool {
+        self.output.is_closed() && self.output.is_empty()
+    }
+
     /// Queues bytes for the harness's input, which carry out `entry` if they name one (its
     /// [`Ev::Written`] follows when they are written whole); with `ack`, waits until they
     /// are written, and says whether they were.
@@ -155,7 +164,7 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Envir
     let boot = process::boot().ok();
     let hold = process::ChildHold::new(pid);
     match ready(&mut child, dir, launch, start, boot.clone(), ev, fail, hold.clone()) {
-        Ok(input) => Ok(Harness { child, pid, hold, start, boot, input }),
+        Ok((input, output)) => Ok(Harness { child, pid, hold, start, boot, input, output }),
         // Until everything the harness needs exists, a failure ends it here, and the start
         // failed: a harness whose pipes nobody reads, or whose exit nobody waits for, is
         // never left behind, nor anything its launch ties (6.1 step 3), each process by a
@@ -166,7 +175,7 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Envir
 
 /// What a running harness needs before it counts as started: `harness.json` naming it, its
 /// input, and the threads that read its output and errors and wait for its exit.
-fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boot: Option<String>, ev: UnboundedSender<Ev>, fail: Option<&str>, hold: process::ChildHold) -> Result<Pipe, String> {
+fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boot: Option<String>, ev: UnboundedSender<Ev>, fail: Option<&str>, hold: process::ChildHold) -> Result<(Pipe, Receiver<Input>), String> {
     let pid = child.id();
     // A test's fail point (`files`, sidecar.md 14.1.2 H3): killed while `unrecorded-<generation>`
     // is in `dir`, between the harness's start and the record that names it.
@@ -201,22 +210,21 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
         }
         std::thread::Builder::new().name(name.into()).spawn(f).map(drop).map_err(|e| format!("cannot start the harness's {name} reader: {e}"))
     };
-    let out = ev.clone();
+    let (out, output) = mpsc::channel(1);
+    let err = out.clone();
     helper(
         "output",
         Box::new(move || {
             lines(stdout, |line| {
-                let _ = out.send(Ev::Line(line));
+                let _ = out.blocking_send(Input::Line(line));
             });
-            let _ = out.send(Ev::StdoutClosed);
         }),
     )?;
-    let err = ev.clone();
     helper(
         "errors",
         Box::new(move || {
             lines(stderr, |line| {
-                let _ = err.send(Ev::Stderr(String::from_utf8_lossy(&line).into_owned()));
+                let _ = err.blocking_send(Input::Stderr(String::from_utf8_lossy(&line).into_owned()));
             });
         }),
     )?;
@@ -247,7 +255,7 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
             let _ = ev.send(Ev::LeaderExited(status));
         }),
     )?;
-    Ok(input)
+    Ok((input, output))
 }
 
 /// Ends what a harness whose start failed left, as every end is (2.4; 6.1): the
