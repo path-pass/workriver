@@ -137,12 +137,15 @@ only if the page meets no service of another build, and nothing holds it today: 
 end at a start only through the development entry (`access::end_sessions`, called from
 `B/dev/user.rs:128`), and C3 keeps sessions across starts. So **W1c makes it hold**:
 
-- **The reload on another build.** `vite build` makes one id per build, compiled into the
+- **Another build is found, and the page does not reload itself.** `vite build` makes one id per build, compiled into the
   page as a constant and written beside it as `dist/build.txt`; the service reads that
   file from its embedded build (`B/http/shell.rs`) and names it on every API answer (a
   header, `x-workriver-build`) and in the stream's first event. `client.ts` and
-  `stream.ts` compare it with the page's own before they hand anything on, and on a
-  difference load the document again. Under `vite serve` the page's id is `dev` and is not
+  `stream.ts` compare it with the page's own before they hand anything on. On a
+  difference the page stops, keeps what is on screen and shows one fixed line with a
+  reload control; it never loads the document again by itself (an automatic reload
+  discards unsent text and can loop). **The manager's decision of 2026-12-13**, which the
+  user let go on as it is for now («14条 先这么推进»). **Not built yet.** Under `vite serve` the page's id is `dev` and is not
   compared (that page is no build). **C3 merges after W1c.**
 - **No decode at run time.** The cast in `client.ts` stays the one place bytes become
   types.

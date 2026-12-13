@@ -1951,6 +1951,12 @@ limit, a refused key, overloaded): the message ends not done with Claude's words
 sender is told once, nothing is tried again by itself, and no wait for quota is shown for
 Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
 
+This is what is built. **Changed for Claude by the user on 2026-12-13** («b», to the
+question asked again after the user's correction that a sign-in's expiry starts nothing
+again): before the cutover, after a real measurement, "needs you" says that the sign-in
+expired or the quota is used up, and after the sign-in is back the stopped agents go on.
+How (by themselves or by one "continue all" act) waits for the measurement. **Not built yet.**
+
 ### 5B.5 What N3.1 and N3.2 changed in what the user sees
 
 1. A stop while Claude waits for the model's first words takes effect at once (5B.1, the
@@ -4180,7 +4186,8 @@ no model, no network, no account, nothing of the user's own Codex directory read
   --test codex_real -- --ignored`. That verifies: each case's points against its
   version's list, and **a version with no list fails**. `--collect` reports instead and
   prints the list as the version gave it, and ends as collected, never as passed.
-- **No CI until after the cutover to main** (decision 168). Until then the cases are run
+- **No CI for these cases until after the cutover to main** (decision 168; a workflow that runs the whole suite of next exists since 2026-12-09 at
+  the user's word («让opus现在实装一个跑全量的workflow 以后看cicd的结果», «opus本地照样跑测试，需不需要复查靠cicd»); it installs no harness, so it runs none of these cases). Until then the cases are run
   by hand on the Mac, and on a Linux host with Codex installed when Linux must be
   shown. After the cutover a workflow installs each Codex version and runs them all.
 
@@ -4245,7 +4252,7 @@ removal"). The version is what the handshake's `userAgent` gives: recorded in th
 point whose verdict differs from the list fails the run and is a finding, and the
 adapter is changed for it or the list corrected. Between an update of Codex and that
 run nothing has compared the new version with anything (decision 168: by hand until
-there is a CI), and the adapter does on it what it does on 0.174.0.
+a CI runs these cases; the suite's workflow of 2026-12-09 does not), and the adapter does on it what it does on 0.174.0.
 
 **How commits 5 to 7 are tested.** A Real case of the product runs on the installed
 binary; a version with no list fails the whole run, by M.
@@ -4316,8 +4323,9 @@ The user's decisions: 165 («workriver能检测到设置？ 启动的时候可�
 2026-12-06 «我的意思是workriver启动的时候查一下本机的设置 然后通知user»; «workriver可以只读。
 禁止sidecar发送给harness». Decision 164 stands: workriver sets nothing of that feature.
 
-- **Who reads, and when.** The machine's service, where it detects the machine's
-  harnesses: at its start and on "detect again" ([data.md](data.md), `machine_harness`).
+- **Who reads, and when.** The machine's service: at its start (the user's words above)
+  and when the user adds the harness ("add harness", [runtime.md](runtime.md) section 9,
+  the user's design of 2026-12-13; not built yet) ([data.md](data.md), `machine_harness`).
   No agent's start reads anything, and no sidecar or adapter takes part.
 - **What is read.** Codex's configuration file of the user the service runs as (the one
   under `CODEX_HOME` when the service's environment sets it, else Codex's default place),
@@ -4337,7 +4345,7 @@ The user's decisions: 165 («workriver能检测到设置？ 启动的时候可�
   place are the page's.
 
 **Stated limits.** The value is the user's file as it was at the service's start: a
-change is seen at the next start or "detect again". A project's own Codex
+change is seen at the next start or the next "add harness". A project's own Codex
 configuration, or a managed requirement, can give a thread another value than the
 user's file (seen on 0.174.0 for a project's file); the reminder says what the user's
 file says and claims nothing of one agent.
@@ -4741,7 +4749,8 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 - Whether the question feature is on is read from the user's Codex configuration when
   the machine's service starts. A project's configuration or a managed requirement can
   give one thread another value, and nothing reads those.
-- The cases are run by hand until there is a CI (decision 168): between a change of
+- The cases are run by hand until a CI runs them (decision 168; the suite's workflow of
+  2026-12-09 does not): between a change of
   the installed Codex and the next run, nothing has compared that version with a list.
 
 #### OPEN, for the user
@@ -4791,8 +4800,9 @@ the record of what was chosen between):
 Not verified by anything planned: a real subscription running out. **Codex versions
 other than 0.174.0**: the use cases run on whatever version is installed and are
 compared with that version's list; a version with no list fails the run until the cases
-were collected on it and the list reviewed (14.1.3, rule M). There is no CI before the
-cutover to main (decision 168), so until then that run is made by hand.
+were collected on it and the list reviewed (14.1.3, rule M). No CI runs these cases before
+the cutover to main (decision 168; the suite's workflow of 2026-12-09 does not), so until
+then that run is made by hand.
 
 **On EC2, later** (the user's budget and rules of 2026-11-30; Codex against a cheap
 Bedrock model, no Claude): section 6.2's Linux column and `getsid` on Linux; the lock and

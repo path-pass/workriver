@@ -361,8 +361,12 @@ before a stop.
 - A merge request and its result: the teamlead writes them (`merge_request`,
   `merge_result`; [README.md](README.md) section 5.6).
 - The user's view of a finding, a request to the teamlead: said in a channel.
-- "Detect again" and the behaviour test on the machine page: an order to that machine
-  ([permissions.md](permissions.md) W33, W34, O5).
+- On the machine page, "add harness" ([permissions.md](permissions.md) W33, O5) lets the
+  user select harnesses. The machine finds their paths and versions. The user can edit
+  the paths in the same dialog. Nothing is recorded until the user confirms
+  ([runtime.md](runtime.md) section 9, the user's design of 2026-12-13, not built yet).
+- The behaviour test on the machine page remains a separate order to that machine
+  ([permissions.md](permissions.md) W34, O5).
 
 ## 4. The case table
 
