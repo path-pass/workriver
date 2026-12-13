@@ -128,6 +128,11 @@ def answer(st, svc, op, a):
         if op == "create-role":
             st["roles"][r] = {"tag": tagval([a["tags"]]), "inline": False, "ssm": False}
             return "{}"
+        if op == "list-attached-role-policies":
+            # Answers the one query ec2.sh asks: length(AttachedPolicies).
+            if r not in st["roles"]:
+                err("NoSuchEntity")
+            return "1" if st["roles"][r]["ssm"] else "0"
         if op in ("put-role-policy", "attach-role-policy", "list-role-tags", "delete-role-policy", "detach-role-policy", "delete-role"):
             if r not in st["roles"]:
                 err("NoSuchEntity")

@@ -127,6 +127,12 @@ class Fixture:
     def ms(self):
         return int((time.monotonic() - self.t0) * 1000)
 
+    def us(self):
+        """The fixture's clock in microseconds, for ordering against the driver's frames (read on
+        the same clock): milliseconds, each rounded apart, can put two events 1 ms apart in the
+        wrong order."""
+        return int((time.monotonic() - self.t0) * 1_000_000)
+
     def label(self, value):
         if value is None:
             return "none"
@@ -155,7 +161,7 @@ class Fixture:
     def handle(self, h):
         host = (h.headers.get("host") or "").split(":")[0].lower()
         path, _, query = h.path.partition("?")
-        entry = {"t_ms": self.ms(), "wall": round(time.time(), 3), "host": host, "method": h.command,
+        entry = {"t_ms": self.ms(), "t_us": self.us(), "wall": round(time.time(), 3), "host": host, "method": h.command,
                  "path": path, "query": bool(query)}
         body = b""
         try:

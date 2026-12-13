@@ -113,7 +113,10 @@ def main():
         rw = rows(s)
         if len(rw) != 22:
             fail(f"{len(rw)} rows, 22 expected (11 a group)")
-        ok("the probe, the controls first, every case of both groups")
+        tv = case(out, "9.9.1-quiet", "control_valid")["turns"][0]
+        if [(q["route"], q["after_start"]) for q in tv["requests"]] != [("messages", True)]:
+            fail(f"a turn's requests are not its own window's, marked against its start: {tv['requests']}")
+        ok("the probe, the controls first, every case of both groups; a turn's requests within its own window")
 
         for g in ("9.9.1-product", "9.9.1-quiet"):
             for c in ("control_valid", "control_refresh", "control_no_login"):
@@ -218,6 +221,29 @@ def main():
         if t["stray_results"] != ["success"] or t["ok"] or not t["failed"]:
             fail(f"the stray OK was taken for the turn: {t}")
         ok("a stray OK result before a turn's start is not the turn's: the controls and cases read their own")
+
+        # An error result no started turn owns ends no turn: inconclusive, its raw frame kept; so
+        # the no-login control is not passed by it (nor any control), exit 3.
+        r, s, out, _ = drive(d, "unowned", fb, ["FAKE_CLAUDE_UNOWNED_ERROR=1"], ["--envs", "quiet"])
+        nl = rows(s).get((g, "control_no_login"), {}) if s else {}
+        t = case(out, g, "control_no_login")["turns"][0] if s else {}
+        if r.returncode != 3 or nl.get("class") != "FAILED" or "no terminal failure of MARK-1 seen (inconclusive-unowned)" not in nl.get("words", "") \
+                or t.get("failed") or t.get("ok") or t.get("result") or "Not logged in" not in (t.get("unowned") or {}).get("raw", ""):
+            fail(f"an unowned error: exit {r.returncode}, {nl}, {t}")
+        ok("an error result no started turn owns is inconclusive, its raw frame kept: no control passes by it")
+
+        # Each Messages request is its own turn's: a first turn OK with no request, then one request
+        # carrying both marks in the second, passes no control (it would, read across the case).
+        r, s, out, _ = drive(d, "skip", fb, ["FAKE_CLAUDE_SKIP_FIRST=1"], ["--envs", "quiet"])
+        rw = rows(s) if s else {}
+        cr = case(out, g, "control_refresh") if s else {}
+        both = [q for t in cr.get("turns", []) for q in t["requests"] if q.get("status") == 200
+                and (q.get("marks") or {}).get("MARK-1") and (q.get("marks") or {}).get("MARK-2")]
+        if r.returncode != 3 or "no Messages 200 with B carrying MARK-1 within MARK-1's turn" not in rw.get((g, "control_refresh"), {}).get("words", "") \
+                or "no Messages 200 with A carrying MARK-1" not in rw.get((g, "control_valid"), {}).get("words", "") \
+                or len(both) != 1 or cr["turns"][0]["requests"] or not cr["turns"][1]["ok"]:
+            fail(f"the history request stood in for the first turn: exit {r.returncode}, {rw}, {both}")
+        ok("each Messages request is bound to its own turn: a later request carrying the history stands in for none")
 
         # A refresh the CLI makes at its start, before initialize, counts for the control.
         r, s, out, _ = drive(d, "early", fb, ["FAKE_CLAUDE_EARLY_REFRESH=1"], ["--envs", "quiet", "--cases", "refresh_refused_before"])

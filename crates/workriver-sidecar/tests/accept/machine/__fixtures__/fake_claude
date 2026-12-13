@@ -13,7 +13,10 @@ answers nothing at all; FAKE_CLAUDE_EARLY_REFRESH=1 refreshes an expired login a
 before it reads its input; FAKE_CLAUDE_SILENT_FAIL=1 gives no result for a failed sign-in (the
 turn never ends); FAKE_CLAUDE_STRAY=1 writes a stray OK result before each turn's start;
 FAKE_CLAUDE_CLOSE_STDOUT=1 closes its output at a failed sign-in and goes on running;
-FAKE_CLAUDE_WAIT_RESET=1 waits out a unified limit's reset and asks again by itself. Without
+FAKE_CLAUDE_WAIT_RESET=1 waits out a unified limit's reset and asks again by itself;
+FAKE_CLAUDE_UNOWNED_ERROR=1 answers each prompt with an error result and no start of its turn;
+FAKE_CLAUDE_SKIP_FIRST=1 answers its first prompt OK without asking the API (a later request
+carries the whole history, its marks included). Without
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC it asks GET /api/hello first, a route the fixture does
 not serve. Each prompt's turn starts with `command_lifecycle` `started` naming its UUID and ends
 with its `result` (as the real CLI does, sidecar.md 5B.1).
@@ -33,8 +36,9 @@ CREDS = os.path.join(CFG, ".credentials.json")
 HOST, PORT = os.environ["FAKE_CLAUDE_ORIGIN"].rsplit(":", 1)
 CTX = ssl.create_default_context(cafile=os.environ["NODE_EXTRA_CA_CERTS"])
 V = lambda n: os.environ.get(f"FAKE_CLAUDE_{n}") == "1"  # noqa: E731
-STICKY, BROKEN, MUTE, EARLY, SILENT, STRAY, CLOSE, WAIT_RESET = (
-    V(n) for n in ("STICKY", "BROKEN", "MUTE", "EARLY_REFRESH", "SILENT_FAIL", "STRAY", "CLOSE_STDOUT", "WAIT_RESET"))
+STICKY, BROKEN, MUTE, EARLY, SILENT, STRAY, CLOSE, WAIT_RESET, UNOWNED, SKIP_FIRST = (
+    V(n) for n in ("STICKY", "BROKEN", "MUTE", "EARLY_REFRESH", "SILENT_FAIL", "STRAY", "CLOSE_STDOUT", "WAIT_RESET",
+                   "UNOWNED_ERROR", "SKIP_FIRST"))
 
 
 def out(obj):
@@ -167,6 +171,14 @@ def main():
             with open(store, "w") as f:
                 json.dump(transcript, f)
             out({**v, "isReplay": True})
+            if UNOWNED:
+                out({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                     "result": "Not logged in · Please run /login", "session_id": session})
+                continue
+            if SKIP_FIRST and len(transcript) == 1:
+                out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
+                out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
+                continue
             if STRAY:
                 out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
             out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})

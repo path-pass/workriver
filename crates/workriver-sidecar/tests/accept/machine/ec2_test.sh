@@ -345,6 +345,37 @@ out=$(FAKE_VERDICTS=controls=STOPPED ec2 "$W" run measure || true)
 grep -q '^verdict.controls=STOPPED$' "$W/steps/measure.rec" && grep -q "measure: not passed" <<<"$out" || fail "a fixture not believed is not said: $out"
 ok "signin: setup (with the second version), measure (free, its verdict the controls'), collected; destroy, verify; its own proof serves it alone"
 
+# 8. A role that carries a managed policy (the shape before accept-ec2.md 2.5): no machine is
+# launched for it and no step runs on it; only destroy detaches it.
+attach() {  # the run's role made to carry the managed policy, as the code before 2.5 left it
+  python3 -I - "$FAKE_AWS_STATE" "$(sed -n 's/^name=//p' "$1/manifest")" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1])); st["roles"][sys.argv[2]]["ssm"] = True; json.dump(st, open(sys.argv[1], "w"))
+PY
+}
+W=$t/legacy1; export FAKE_AWS_STATE=$t/stateL1.json
+bundle "$W"
+FAKE_FAIL="ec2 describe-vpcs=Throttling" refused "describe-vpcs" "$W" create signin
+attach "$W"
+n=$(wc -l < "$t/log")
+refused "carries a managed policy (1 attached): destroy first" "$W" create signin
+tail -n +"$((n + 1))" "$t/log" | grep -q '^ec2 run-instances' && fail "a machine was launched for a role with a managed policy"
+tail -n +"$((n + 1))" "$t/log" | grep -q '^iam detach-role-policy' && fail "create detached the managed policy"
+ec2 "$W" destroy >/dev/null
+grep -q '^iam detach-role-policy' "$t/log" || fail "destroy did not detach the managed policy"
+ec2 "$W" verify >/dev/null
+W=$t/legacy2; export FAKE_AWS_STATE=$t/stateL2.json
+bundle "$W"
+ec2 "$W" create signin >/dev/null
+attach "$W"
+n=$(wc -l < "$t/log")
+refused "destroy first" "$W" run setup
+FAKE_FAIL="iam list-attached-role-policies=ServiceFailure" refused "list-attached-role-policies" "$W" run setup
+tail -n +"$((n + 1))" "$t/log" | grep -q -e '^ssm send-command' -e '^iam detach-role-policy' && fail "a step was sent, or the policy detached, for a role with a managed policy"
+[ ! -f "$W/steps/setup.rec" ] || fail "a refused step left a record"
+ec2 "$W" destroy >/dev/null && ec2 "$W" verify >/dev/null
+ok "a role with a managed policy: no launch on a resumed create, no step, a failed read refused; destroy alone detaches it"
+
 # 4. Another account's credentials: refused before anything.
 W=$t/run1
 sed -i.bak 's/^account=.*/account=444455556666/' "$W/manifest"

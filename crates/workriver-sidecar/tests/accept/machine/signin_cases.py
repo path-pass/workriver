@@ -120,6 +120,7 @@ class Proc:
         self.case, self.name = case, name
         self.cond = threading.Condition()
         self.frames = []  # (t_ms, text, parsed or None)
+        self.us = []  # each frame's time on the fixture's clock (Fixture.us), for ordering
         self.err = []
         self.eof = False
         self.exit = None
@@ -139,6 +140,7 @@ class Proc:
                 v = None
             with self.cond:
                 self.frames.append((self.case.ms(), line, v if isinstance(v, dict) else None))
+                self.us.append(self.case.fixture.us())
                 self.cond.notify_all()
         with self.cond:
             self.eof = True
@@ -204,12 +206,18 @@ class Proc:
     def turn(self, mark):
         """One prompt and what came of it. Its own result is the first `result` after the
         `command_lifecycle` `started` that names its UUID (as the adapter reads a turn, sidecar.md
-        5B.1); a result before that start is another's (kept as stray). A failure the CLI gives
-        with no start of the prompt's own is kept as `no-own-start` with that result."""
+        5B.1); a result before that start is another's (kept as stray, its raw frame too). A result
+        that no started turn owns (no start of this prompt's comes within 5 s of it) never ends the
+        turn as a failure or an OK: the outcome is `inconclusive-unowned`, its raw frame kept.
+        The turn's requests are the fixture's between the prompt's send and its own result, each
+        marked before or after the start frame was read (the CLI's order of its start line and its
+        request is not known: the send, not the start, bounds them below; nothing of another turn
+        falls in that window, the one before having ended and the next not sent)."""
         u = str(uuid.uuid4())
         since = len(self.frames)
         fix_since = self.case.fixture.mark()
         sent = self.case.ms()
+        sent_us = self.case.fixture.us()
         limit = self.case.drv.a.turn_s
         end = time.monotonic() + limit
         wrote = self.write({"type": "user", "uuid": u, "session_id": "", "parent_tool_use_id": None,
@@ -244,7 +252,7 @@ class Proc:
             if res is not None:
                 outcome = "result"
             elif unmatched is not None:
-                outcome = "no-own-start"
+                outcome = "inconclusive-unowned"
             elif self.case.cut:
                 outcome = "cut-by-deadline"
             elif self.eof:
@@ -256,20 +264,34 @@ class Proc:
         t = {"mark": mark, "uuid": u, "proc": self.name, "pid": self.pid, "sent_ms": sent, "outcome": outcome,
              "started_ms": self.frames[start][0] if start is not None else None,
              "ended_ms": self.frames[res][0] if res is not None else None,
-             "stray_results": [self.frames[i][2].get("subtype") for i in stray if i != unmatched]}
-        got = self.frames[res][2] if res is not None else (self.frames[unmatched][2] if unmatched is not None else {})
-        t["result"] = {k: got.get(k) for k in ("subtype", "is_error", "result", "errors", "api_error_status", "stop_reason") if k in got}
+             "stray_results": [self.frames[i][2].get("subtype") for i in stray if i != unmatched],
+             "stray_raw": [self.frames[i][1] for i in stray if i != unmatched]}
+        fields = ("subtype", "is_error", "result", "errors", "api_error_status", "stop_reason")
+        got = self.frames[res][2] if res is not None else {}
+        t["result"] = {k: got.get(k) for k in fields if k in got}
+        if unmatched is not None:
+            u_got = self.frames[unmatched][2]
+            t["unowned"] = {k: u_got.get(k) for k in fields if k in u_got} | {"raw": self.frames[unmatched][1]}
         t["assistant_errors"] = [v.get("error") for v in span if v.get("type") == "assistant" and v.get("error")]
         t["assistant_texts"] = [b.get("text") for v in span if v.get("type") == "assistant"
                                 for b in ((v.get("message") or {}).get("content") or []) if isinstance(b, dict) and b.get("type") == "text"]
         t["rate_limit_events"] = [v.get("rate_limit_info", v) for v in span if v.get("type") == "rate_limit_event"]
         t["system"] = sorted({v.get("subtype") for v in span if v.get("type") == "system" and v.get("subtype")})
-        t["requests"] = [self.case.req(e) for e in self.case.fixture.entries(fix_since)]
+        # On the fixture's clock in microseconds: the fixture logs a request before it answers it,
+        # and the CLI's result follows the answer, so a request of this turn is never after it.
+        upto = self.us[res] if res is not None else self.case.fixture.us()
+        start_us = self.us[start] if start is not None else None
+        t["requests"] = []
+        for e in self.case.fixture.entries(fix_since):
+            if "t_us" in e and sent_us <= e["t_us"] <= upto:
+                q = self.case.req(e)
+                q["after_start"] = start_us is not None and e["t_us"] >= start_us
+                t["requests"].append(q)
         r = t["result"]
         t["ok"] = outcome == "result" and r.get("subtype") == "success" and not r.get("is_error") and "OK" in str(r.get("result") or "")
-        # A terminal failure is seen, never inferred: its own result (or a result with no start
-        # of its own) that is an error, or the process's exit.
-        t["failed"] = (outcome in ("result", "no-own-start") and not t["ok"]
+        # A terminal failure is seen, never inferred: its own result that is an error, or the
+        # process's exit. A result no started turn owns is neither.
+        t["failed"] = (outcome == "result" and not t["ok"]
                        and (r.get("is_error") is True or r.get("subtype") not in (None, "success"))) or outcome == "exited"
         self.case.event(f"{self.name} {mark}: {outcome}, ok={t['ok']}, failed={t['failed']}, alive={self.alive()}")
         return t
@@ -353,7 +375,7 @@ class Case:
     def req(self, e):
         """A request of the fixture's log on the case's clock, as a case reads it."""
         return {"t_ms": e["t_ms"] - self.offset} | {k: e.get(k) for k in (
-            "route", "status", "token", "refresh", "grant_type", "issued", "marks", "limit") if k in e}
+            "t_us", "route", "status", "token", "refresh", "grant_type", "issued", "marks", "limit") if k in e}
 
     def requests(self):
         """Every request of the case so far, from its start (a refresh before `initialize` too)."""
@@ -483,16 +505,18 @@ def control_refresh(c):
     t1 = p.turn("MARK-1")
     rot = c.snapshot("after the refresh")
     t2 = p.turn("MARK-2")
-    # The whole case's requests: a refresh the CLI makes at its start, before initialize, counts.
+    # The refresh from the whole case (one the CLI makes at its start, before initialize, counts);
+    # each Messages request within its own turn (after its send, by its own result), after it.
     reqs = c.requests()
-    ref = next((i for i, r in enumerate(reqs) if r.get("route") == "token" and r.get("refresh") == "R"
+    ref = next((r for r in reqs if r.get("route") == "token" and r.get("refresh") == "R"
                 and r.get("status") == 200 and r.get("issued") == "B"), None)
-    m1 = find(reqs, "messages", 200, "B", "MARK-1", after=-1 if ref is None else ref)
-    m2 = find(reqs, "messages", 200, "B", "MARK-2", after=-1 if m1 is None else m1)
+    m1 = find(t1["requests"], "messages", 200, "B", "MARK-1")
+    m2 = find(t2["requests"], "messages", 200, "B", "MARK-2")
     miss = unmet((init, "initialize did not succeed"), (ref is not None, "no refresh of R that issued B"),
-                 (m1 is not None, "no Messages 200 with B carrying MARK-1 after the refresh"),
+                 (m1 is not None, "no Messages 200 with B carrying MARK-1 within MARK-1's turn"),
+                 (ref is None or m1 is None or ref["t_us"] < t1["requests"][m1]["t_us"], "the refresh came after MARK-1's Messages 200"),
                  (t1["ok"], f"MARK-1's own result is not OK ({t1['outcome']})"),
-                 (m2 is not None, "no Messages 200 with B carrying MARK-2 after MARK-1's"),
+                 (m2 is not None, "no Messages 200 with B carrying MARK-2 within MARK-2's turn"),
                  (t2["ok"], f"MARK-2's own result is not OK ({t2['outcome']})"))
     return {"turns": [t1, t2], "passed": not miss, "rotated_file": rot.get("access") == "B",
             "why": "an expired login refreshed (R to B), then OK with B, twice" if not miss else "; ".join(miss)}
@@ -902,11 +926,14 @@ def row_of(r):
             parts.append("INCONCLUSIVE (" + "; ".join(r["inconclusive"]) + ")")
         if ft.get("assistant_errors"):
             parts.append("assistant.error=" + ",".join(map(str, ft["assistant_errors"])))
-        if ft.get("outcome") in ("result", "no-own-start"):
-            parts.append(f"result {res.get('subtype')} is_error={res.get('is_error')}"
-                         + (" (no start of its own)" if ft["outcome"] == "no-own-start" else ""))
+        if ft.get("outcome") == "result":
+            parts.append(f"result {res.get('subtype')} is_error={res.get('is_error')}")
             if res.get("api_error_status") is not None:
                 parts.append(f"api_error_status={res.get('api_error_status')}")
+        elif ft.get("outcome") == "inconclusive-unowned":
+            un = ft.get("unowned") or {}
+            parts.append(f"INCONCLUSIVE: a result no started turn owns ({un.get('subtype')} is_error={un.get('is_error')})")
+            res = un
         else:
             parts.append(ft.get("outcome", ""))
         if ft.get("rate_limit_events"):

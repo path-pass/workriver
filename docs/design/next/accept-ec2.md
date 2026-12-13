@@ -287,9 +287,13 @@ fallback path (the managed policy's own six, and that page's "supported only in 
 launched before 2024" includes us-east-1). Not `ssm:GetParameter(s)`, `ssm:GetDocument`,
 `ssm:DescribeDocument`, `ssm:GetManifest`, inventory, compliance, patching or associations: a
 run sends `AWS-RunShellScript` from the manager's side and installs nothing through SSM.
-`destroy` still detaches the managed policy if it finds it (a role made before), tolerating its
-absence. `ec2_test.sh` checks, for each mode, the whole of what the role may do (every
-statement's actions, exactly) and that no managed policy is attached. GUESSED until the first
+No role is migrated: before the instance is launched (a resumed `create` included) and before
+every step, `ec2.sh` reads the role's attached managed policies (`iam
+list-attached-role-policies`); one attached, or a failed read, refuses with "destroy first".
+Only `destroy` detaches one (a role of the shape before this section), tolerating its absence.
+`ec2_test.sh` checks, for each mode, the whole of what the role may do (every statement's
+actions, exactly), that no managed policy is attached, and the refusals (a resumed create of a
+role that carries one launches nothing; a step on it is not sent; a failed read refuses). GUESSED until the first
 `run setup`: that the agent registers and takes commands with these alone (a role short of one
 fails `setup` with the instance never online, no cost but the instance's minutes).
 
@@ -680,11 +684,15 @@ controls said.
   `user` line a turn (`priority: "later"`, its own UUID). A turn is read as the adapter reads
   one (sidecar.md 5B.1): it starts at the `command_lifecycle` frame `started` that names its
   UUID, and its result is the first `result` after that start; a `result` before it is another's
-  (kept as stray). A turn gets 180 s. Its outcome is its own result, a failure with no start of
-  its own (a `result` and no start within 5 s), the process's exit (the output ended and the
-  process reaped: an end of output alone is `output-closed`, not an exit), or a timeout. OK is
-  the own result's success with "OK" in it; a failure seen is an own error result, an error
-  result with no start, or the exit. **A timeout is never OK and never a failure seen.**
+  (kept as stray, its raw frame too). A turn gets 180 s. Its outcome is its own result; a result
+  no started turn owns (no start of the prompt's within 5 s of it), `inconclusive-unowned`, its
+  raw frame kept; the process's exit (the output ended and the process reaped: an end of output
+  alone is `output-closed`, not an exit); or a timeout. OK is the own result's success with "OK"
+  in it; a failure seen is an own error result or the exit. **A timeout or an unowned result is
+  never OK and never a failure seen.** A turn's requests are the fixture's between the prompt's
+  send and the turn's own result (ordered on the fixture's clock in microseconds), each marked
+  before or after the start was read; a check of a turn reads only its own (the refresh
+  control's refresh alone is read from the whole case, and must come before `MARK-1`'s request).
 - **The deadline** (3000 s) bounds every wait: each turn, `initialize`, the watch, the limit's
   reset, less a reserve (150 s) kept for closing, the report and the archive. A wait the
   deadline cuts marks its case cut, and the table says so; no case starts once it is spent.
@@ -739,7 +747,9 @@ message; a fake that reads its login only at its start shown `not in place` and 
 controls (exit 3, no case run); a failed probe (exit 5); an unexpected route refused and
 counted; the report's files and table; the archive passing `scan.py` with no token or temporary
 path in it. And for each rule above, a fake that breaks it: a stray OK result before each turn's
-start (not taken for the turn); a refresh at the CLI's start, before its `initialize` answer
+start (not taken for the turn); an error result and no start (inconclusive, its raw frame
+kept: no control passes); a first turn OK with no request and a second request carrying both
+marks (no control passes: a request counts for its own turn alone); a refresh at the CLI's start, before its `initialize` answer
 (the refresh control passes); a CLI that answers nothing (no control passes: a failed
 `initialize` and a timeout are no failure seen); a refused sign-in that never ends its turn
 (every return `inconclusive`, none tried); an output closed by a process still running
@@ -772,8 +782,9 @@ GUESSED until `measure` has run, each shown by the controls or the report:
 - Timing: the CLI's retries of a 429 (the plain case's `retry-after: 1` keeps them short), the
   180 s a turn is given, and whether 50 minutes hold all four groups.
 - That the real CLI writes `command_lifecycle` `started` with the prompt's UUID in `-p` stream
-  mode (the adapter relies on it, sidecar.md 5B.1). If it does not, every turn reads as a timeout
-  or `no-own-start`, the controls fail, and the report says which.
+  mode (the adapter relies on it, sidecar.md 5B.1), for a failed sign-in too. If it does not,
+  such turns read as a timeout or `inconclusive-unowned`, the controls fail, and the report
+  keeps the raw frames.
 
 Not learnt this way (the method's limits): the real service's payloads and words, the real
 limit's semantics and reset, a browser sign-in's side effects, macOS's keychain, and whether a

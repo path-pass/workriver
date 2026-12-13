@@ -71,7 +71,7 @@ REVIEW_MODEL_ID=openai.gpt-5.6-luna
 LIFETIME_MIN=180
 # AWS's managed policy for SSM, which no role of a run carries any more (it allows
 # ssm:GetParameter(s) on every parameter of the account: accept-ec2.md section 2.5). Named only so
-# that destroy detaches it from a role made before that change.
+# that destroy detaches it from a role made before that change; create and run refuse such a role.
 ROLE_SSM=arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 BUNDLE=accept-bundle-arm64.tar.gz
 AMI_PARAM=/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
@@ -117,6 +117,14 @@ gone() {
   return 1
 }
 must() { call "$@" || die "aws $1 $2: ${ERR:0:300}"; }
+
+# The role carries no managed policy (accept-ec2.md 2.5): read before the instance is launched
+# and before every step. One there (a role of the shape before 2.5, resumed) is a refusal, never
+# detached here: destroy removes it with the role. A failed read is a refusal too.
+no_managed() {
+  must iam list-attached-role-policies --role-name "$NAME" --query 'length(AttachedPolicies)' --output text
+  [ "$OUT" = 0 ] || die "the role $NAME carries a managed policy ($OUT attached): destroy first, then create again"
+}
 
 # The signed-in account must be the run's: nothing is done in another account.
 the_account() {
@@ -327,6 +335,7 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
   fi
   tagged_group "$(m sg)" || die "the group $(m sg) does not carry $TAGK=$RUN: not used"
 
+  no_managed
   # The instance: the run's client token (a lost answer is recovered by the same call), its own
   # end after LIFETIME_MIN (shutdown, then terminate), IMDSv2 only.
   if [ -z "$(m instance)" ]; then
@@ -467,6 +476,7 @@ do_run() {
   step_def "$step"
   load
   [ "$(m created)" = 1 ] || die "the machine is not created"
+  no_managed
   [ "$(date +%s)" -lt "$(( $(m expires) - SECS - 300 ))" ] || die "the machine ends before $step could: destroy, then create again"
   local why; why=$(may_run "$step") || die "$step may not run: $why"
   step_def "$step"
@@ -669,7 +679,8 @@ do_destroy() {
   else die "the instance profile $NAME does not carry $TAGK=$RUN: not touched"; fi
   if tagged_role "$NAME"; then
     call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
-    # A role made before no managed policy was attached may still carry it.
+    # The one place a managed policy is detached (a role of the shape before accept-ec2.md 2.5):
+    # nothing else detaches, create and run refuse such a role.
     call iam detach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM" || gone || die "detach-role-policy: ${ERR:0:300}"
     retry_until 120 "delete the role" iam delete-role --role-name "$NAME"
     say "role deleted"
