@@ -887,6 +887,42 @@ fn a_frame_that_does_not_decode_ends_the_connection_of_the_real_sidecar() {
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
 }
 
+/// A report the data service cannot apply hangs its sidecar up at each `hello` (the consumer
+/// looks again and nothing counts it): the real sidecar's reconnects back off, the gaps
+/// between its `hello`s doubling from 250 ms up to 5 s, since none of those connections
+/// lived. A connection that lived longer than that ends the backing off: the next reconnect
+/// comes after the first wait again.
+fn a_sidecar_hung_up_at_each_hello_backs_off_to_the_bound() {
+    use workriver_sidecar::host::{RECONNECT_FIRST, RECONNECT_MOST};
+    let mut d = Daemon::start(TOKEN);
+    let i = Instance::new(1, &d.url);
+    let mut child = i.spawn(None);
+    let hello_on = |d: &mut Daemon, conn: u64| {
+        d.wait(Duration::from_secs(15), |g| matches!(g, Got::Frame(c, f) if *c == conn && matches!(**f, ToDaemon::Hello(_)))).unwrap_or_else(|| panic!("hello on connection {conn}: {:?}", d.log));
+        Instant::now()
+    };
+    let mut at = Vec::new();
+    for conn in 1..=7 {
+        at.push(hello_on(&mut d, conn));
+        d.close();
+    }
+    // The waits: 250 ms, 500 ms, 1 s, 2 s, 4 s, then 5 s, each with up to a quarter more.
+    for (k, w) in at.windows(2).enumerate() {
+        let want = (RECONNECT_FIRST * 2u32.pow(k as u32)).min(RECONNECT_MOST);
+        let gap = w[1] - w[0];
+        assert!(gap >= want && gap < want * 5 / 4 + Duration::from_secs(1), "hello {} came {gap:?} after the one before, its wait {want:?}", k + 2);
+    }
+    // Connection 8 lives longer than the longest wait; when it ends, the next comes soon.
+    hello_on(&mut d, 8);
+    std::thread::sleep(RECONNECT_MOST + Duration::from_millis(500));
+    d.close();
+    let closed = Instant::now();
+    let gap = hello_on(&mut d, 9) - closed;
+    assert!(gap < RECONNECT_FIRST * 2 + Duration::from_millis(500), "after a connection that lived, the first wait again: {gap:?}");
+    d.send(&FromDaemon::Refused { reason: "protocol".into() });
+    assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
+}
+
 /// A test daemon that is dropped stops listening, and its thread ends.
 fn a_dropped_test_daemon_listens_no_more() {
     let d = Daemon::start(TOKEN);
@@ -1580,6 +1616,7 @@ fn main() {
         ("a_sidecar_started_with_sigchld_ignored_holds_its_harness", a_sidecar_started_with_sigchld_ignored_holds_its_harness),
         ("a_tool_row_holds_its_process_as_the_loop_read_it", a_tool_row_holds_its_process_as_the_loop_read_it),
         ("a_frame_that_does_not_decode_ends_the_connection_of_the_real_sidecar", a_frame_that_does_not_decode_ends_the_connection_of_the_real_sidecar),
+        ("a_sidecar_hung_up_at_each_hello_backs_off_to_the_bound", a_sidecar_hung_up_at_each_hello_backs_off_to_the_bound),
         ("a_dropped_test_daemon_listens_no_more", a_dropped_test_daemon_listens_no_more),
         ("a_failing_test_leaves_no_process_behind", a_failing_test_leaves_no_process_behind),
         ("a_guard_never_ends_a_process_it_only_remembers", a_guard_never_ends_a_process_it_only_remembers),
