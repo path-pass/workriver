@@ -337,7 +337,7 @@ impl Consumer {
     {
         let Some((conn, _)) = self.bound(agent) else { return };
         match ag.b.read(|view| ag.delivery.given_one(view, thing)) {
-            Ok(Some((_, g))) => {
+            Ok(Some(g)) => {
                 ag.runtime.publish(conn, seam::give(&[g]));
             }
             Ok(None) => {}

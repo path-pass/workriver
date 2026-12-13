@@ -533,7 +533,7 @@ impl Gen {
             delivery::dev::not_ended(mc.b, v, id)?
                 .iter()
                 .filter(|d| d.kind == delivery::Kind::Message && d.state == DState::Waiting)
-                .map(|d| Ok(mc.deliveries.given_one(v, &d.thing).map_err(|e| anyhow!("{e}"))?.expect("a waiting delivery is given").1.id))
+                .map(|d| Ok(mc.deliveries.given_one(v, &d.thing).map_err(|e| anyhow!("{e}"))?.expect("a waiting delivery is given").id))
                 .collect::<anyhow::Result<_>>()
         })?;
         let n = waiting.len();
@@ -1071,7 +1071,7 @@ impl Gen {
                         a.chat.request_void(u, &scope, message.clone()).map_err(|e| anyhow!("{e}"))
                     })?;
                 }
-                let given = a.b.read(|v| a.deliveries.given_one(v, &thing).map_err(|e| anyhow!("{e}")))?.ok_or_else(|| anyhow!("the message {thing} is not given"))?.1.id;
+                let given = a.b.read(|v| a.deliveries.given_one(v, &thing).map_err(|e| anyhow!("{e}")))?.ok_or_else(|| anyhow!("the message {thing} is not given"))?.id;
                 let st = Statement { id: given, state, reason: reason.map(str::to_string), generation: Some(generation), turn: None };
                 a.b.write(|u| a.deliveries.stated(u, manager, &st).map_err(|e| anyhow!("{e}")))?;
             }

@@ -407,12 +407,12 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         self.b.not_ended(O, view, agent)?.iter().map(|t| self.given_of(view, &t.row)).collect()
     }
 
-    /// The delivery of `thing` with its content, and its agent, if it is not ended: what a
-    /// `give` after the commit that raised it carries. A thing with no row, or an ended one,
+    /// The delivery of `thing` with its content, if it is not ended: what a `give` after the
+    /// commit that raised it (with its agent) carries. A thing with no row, or an ended one,
     /// gives nothing.
-    pub fn given_one(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<(AgentId, Given)>, Fault> {
+    pub fn given_one(&self, view: &B::View<'_>, thing: &ThingId) -> Result<Option<Given>, Fault> {
         match self.b.get(O, view, thing)? {
-            Some(d) if !d.state.ended() => Ok(Some((d.agent.clone(), self.given_of(view, &d)?))),
+            Some(d) if !d.state.ended() => Ok(Some(self.given_of(view, &d)?)),
             _ => Ok(None),
         }
     }
