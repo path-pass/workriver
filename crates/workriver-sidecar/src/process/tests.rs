@@ -369,7 +369,7 @@ fn the_acting_process_is_never_signalled() {
     assert!(t.sends_to(ME).is_empty());
     assert_eq!(t.sends_to(201), vec![libc::SIGTERM]);
     assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "the held leader, through its hold");
-    assert_eq!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
+    assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
     assert!(t.sends_to(ME).is_empty());
 }
 
@@ -399,7 +399,7 @@ fn the_daemon_is_in_no_set_by_any_tie() {
         assert!(t.sends_to(DAEMON).is_empty() && t.sends_to(301).is_empty(), "{tie}: {:?}", t.sends());
         let o = set.outcome(&t);
         assert!(!pids(&o.ended).contains(&DAEMON) && !pids(&o.alive).contains(&DAEMON) && !pids(&o.unverifiable).contains(&DAEMON), "{tie}: in no list");
-        assert_eq!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
+        assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
     }
 }
 
@@ -454,7 +454,7 @@ fn another_boot_names_nothing_and_no_boot_compares_nothing() {
     let t = world();
     for boot in ["another", ""] {
         let old = Identity { pid: 201, start: 21, boot: boot.into() };
-        assert!(matches!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
+        assert!(matches!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
     }
     assert!(t.sends().is_empty());
     let mut l = look();
@@ -2063,4 +2063,52 @@ fn a_whole_table_scan_cut_short_says_what_it_did_not_read() {
     for pid in [250, 251] {
         assert!(set.entries().iter().any(|e| e.id().pid == pid), "{pid} not taken first: {:?}", set.entries());
     }
+}
+
+// ---- the daemon a set named, kept as one value (code review P1-2) -----------------------
+
+/// A close that joins the end of a death (2.8) with its own snapshot cut short (nothing
+/// listed) keeps what the death's read named of the daemon: the group member that had TERM
+/// gets KILL, and a member of the harness's session that came after is found by the next
+/// scan and given both. Control: the joining snapshot not cut.
+#[test]
+fn a_join_cut_short_keeps_the_daemon_its_end_named() {
+    use crate::host::tied::{Moment, look_for};
+    for cut in [false, true] {
+        let t = world();
+        t.edit(201, |p| p.dies_at = Some(libc::SIGKILL));
+        t.edit(HARNESS, |p| p.row.exited = true);
+        let child = ChildHold::new(HARNESS);
+        *child.lock() = super::ChildState::Exited;
+        let daemon = Daemon::fixed(Ok(daemon_id()));
+        let died = look_for(ME, daemon.clone(), M, Some((child.clone(), Some(20))), Moment::Died);
+        let mut set = Set::read(&t, died).unwrap();
+        set.signal(&t, libc::SIGTERM);
+        assert_eq!(t.sends_to(201), [libc::SIGTERM], "the death's TERM: {:?}", t.trace());
+        t.add(281, 1, 281, HARNESS, 81, Some(&[("HOME", "/h")]));
+        t.edit(281, |p| p.dies_at = Some(libc::SIGKILL));
+        let close = look_for(ME, daemon, M, Some((child.clone(), Some(20))), Moment::Close { leader_lives: false });
+        let until = if cut { Some(Instant::now()) } else { None };
+        let snap = crate::host::tied::snapshot(&t, close, until);
+        set.join(snap);
+        for sig in [libc::SIGTERM, libc::SIGKILL] {
+            crate::host::ending::give(&mut set, &t, sig, Instant::now() + Duration::from_secs(3600));
+        }
+        let out = set.outcome(&t);
+        assert_eq!(t.sends_to(201), [libc::SIGTERM, libc::SIGKILL], "cut {cut}: the member that had TERM: {out:?}");
+        assert_eq!(t.sends_to(281), [libc::SIGTERM, libc::SIGKILL], "cut {cut}: the member that came after: {out:?}");
+    }
+}
+
+/// Security P3-2: a set of the held leader alone, its first listing cut, says at its first
+/// signal that no listing has named the daemon yet, not that the daemon differs from one a
+/// read named (none had).
+#[test]
+fn a_set_not_listed_yet_says_so_of_the_daemon() {
+    let t = world();
+    let mut set = crate::host::tied::snapshot(&t, look(), Some(Instant::now()));
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM], "{:?}", t.trace());
+    assert!(!set.incomplete.iter().any(|w| w.contains("not the one the read named")), "{:?}", set.incomplete);
+    assert!(set.incomplete.iter().any(|w| w.contains("no listing has named the daemon yet")), "{:?}", set.incomplete);
 }

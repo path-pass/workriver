@@ -402,10 +402,20 @@ pub fn index(rows: Result<Vec<Row>, String>) -> Index {
     rows.map(|rows| rows.into_iter().map(|r| (r.pid, r)).collect())
 }
 
-fn against<L: Linked>(by_pid: &HashMap<u32, L>, r: &L, named: &Result<Identity, String>, boot: &str, stops: &[u32]) -> Against {
+/// What a set knows of the daemon `<data>/lock` names (6.0, A2), **one value**: none, not
+/// named yet (no listing was read into the set: its next scan that lists names it); a read
+/// that could not name it, and why; or the daemon a read named. A later read that lists
+/// nothing changes none of it ([`Set::join`]).
+pub type Named = Option<Result<Identity, String>>;
+
+/// Said of a set that has not named the daemon, its listing not read yet.
+const UNNAMED: &str = "no listing has named the daemon yet";
+
+fn against<L: Linked>(by_pid: &HashMap<u32, L>, r: &L, named: &Named, boot: &str, stops: &[u32]) -> Against {
     match named {
-        Err(why) => Against::Unknown(format!("the daemon is not named: {why}")),
-        Ok(d) => match under_daemon(by_pid, r, d, boot, stops) {
+        None => Against::Unknown(format!("the daemon is not named: {UNNAMED}")),
+        Some(Err(why)) => Against::Unknown(format!("the daemon is not named: {why}")),
+        Some(Ok(d)) => match under_daemon(by_pid, r, d, boot, stops) {
             Ok(true) => Against::Daemon,
             Ok(false) => Against::Nothing,
             Err(why) => Against::Unknown(format!("whether it stands under the daemon is not known: {why}")),
@@ -418,14 +428,14 @@ fn against<L: Linked>(by_pid: &HashMap<u32, L>, r: &L, named: &Result<Identity, 
 /// `stops` where a chain ends short of the daemon (the sidecars the caller identified).
 pub struct Ancestry {
     by_pid: HashMap<u32, Row>,
-    named: Result<Identity, String>,
+    named: Named,
     boot: String,
     stops: Vec<u32>,
 }
 
 impl Ancestry {
     pub fn new(rows: &[Row], named: Result<Identity, String>, boot: &str, stops: Vec<u32>) -> Ancestry {
-        Ancestry { by_pid: rows.iter().map(|r| (r.pid, r.clone())).collect(), named, boot: boot.to_string(), stops }
+        Ancestry { by_pid: rows.iter().map(|r| (r.pid, r.clone())).collect(), named: Some(named), boot: boot.to_string(), stops }
     }
 
     pub fn of(&self, r: &Row) -> Against {
@@ -476,7 +486,7 @@ fn shows(look: &Look, ties: &[Tie], row: &Row, env: Option<&Env>) -> Result<(), 
 /// session ties is never asked for its environment (R1). The deadline is asked before each
 /// of these. **Only an entry of a set is sent to** (private: a test of this module calls
 /// it): the held child is the one its tie names, the proof the entry's own ties.
-pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: Option<&Identity>, e: &Entry, sig: libc::c_int, missing: &mut Option<String>) -> Sent {
+pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: &Named, e: &Entry, sig: libc::c_int, missing: &mut Option<String>) -> Sent {
     let id = &e.id;
     if id.pid == look.me || id.pid <= 1 {
         return Sent::Unverifiable("it is the process that acts".into());
@@ -486,11 +496,13 @@ pub(super) fn send(table: &dyn Table, look: &Look, boot: &str, named: Option<&Id
     if look.late() {
         return Sent::Unverifiable(LATE.into());
     }
-    let named_now = match look.daemon.now_by(look.by) {
-        Ok(d) if d == *id => return Sent::Unverifiable("it is the daemon".into()),
-        Ok(d) if Some(&d) == named => None,
-        Ok(_) => Some("the daemon <data>/lock names is not the one the read named".to_string()),
-        Err(why) => Some(why),
+    let named_now = match (look.daemon.now_by(look.by), named) {
+        (Ok(d), _) if d == *id => return Sent::Unverifiable("it is the daemon".into()),
+        (Ok(d), Some(Ok(n))) if d == *n => None,
+        (Ok(_), Some(Ok(_))) => Some("the daemon <data>/lock names is not the one the read named".to_string()),
+        (Ok(_), Some(Err(why))) => Some(format!("the read could not name it: {why}")),
+        (Ok(_), None) => Some(UNNAMED.to_string()),
+        (Err(why), _) => Some(why),
     };
     if let Some(why) = &named_now {
         *missing = Some(why.clone());
@@ -613,15 +625,12 @@ pub struct Set {
     look: Look,
     /// The boot of the read; empty when it could not be read (nothing compares).
     boot: String,
-    /// The daemon as the read named it: what it excluded by, and what each send must read
-    /// again; why not, when it could not be read.
-    named: Result<Identity, String>,
+    /// The daemon as a read named it: what it excluded by, and what each send must read
+    /// again; why not, when it could not be read; none before a listing was read into it.
+    named: Named,
     pub(crate) entries: Vec<Entry>,
     /// What it needed and could not read, by name.
     pub incomplete: Vec<String>,
-    /// Whether a listing was read into it: a set of the held leader alone, its listing failed
-    /// or out of time ([`Set::held_only`]), names the daemon at its next scan.
-    listed: bool,
 }
 
 impl Set {
@@ -646,11 +655,8 @@ impl Set {
         let rows = Rows::of(table, until).map_err(|e| format!("the processes cannot be listed: {e}"))?;
         // The daemon, asked for only while time remains (a listing may have taken it all),
         // within its share of what is left.
-        let named = if look.late() { Err(LATE.to_string()) } else { look.daemon.now_by(look.by) };
-        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new(), listed: true };
-        if let Err(why) = &set.named {
-            set.note(format!("the daemon's identity: {why}"));
-        }
+        let mut set = Set { look, boot, named: None, entries: Vec::new(), incomplete: Vec::new() };
+        set.name();
         set.scan(table, rows, until, None);
         // The held leader first, whatever the order of the read; one that is not listed (gone
         // from the table, or its read raced) is still held. One no longer held is listed by
@@ -662,6 +668,17 @@ impl Set {
         }
         set.entries.sort_by_key(|e| !e.held());
         Ok(set)
+    }
+
+    /// The daemon named by a read now, with a listing read into the set (A2), asked only while
+    /// the close's time remains (a listing may have taken it all), within its share of what is
+    /// left; what could not be read is noted.
+    fn name(&mut self) {
+        let named = if self.look.late() { Err(LATE.to_string()) } else { self.look.daemon.now_by(self.look.by) };
+        if let Err(why) = &named {
+            self.note(format!("the daemon's identity: {why}"));
+        }
+        self.named = Some(named);
     }
 
     /// The held leader's own entry, by its hold.
@@ -703,14 +720,11 @@ impl Set {
             Err(e) => {
                 let why = format!("the boot cannot be read: {e}");
                 let entries = entries.into_iter().map(|k| Entry::unverifiable(k.id, k.ties, k.listed, why.clone())).collect();
-                return Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why], listed: true };
+                return Set { look, boot: String::new(), named: Some(Err(why.clone())), entries, incomplete: vec![why] };
             }
         };
-        let named = look.daemon.now_by(look.by);
-        let mut set = Set { look, boot, named, entries: Vec::new(), incomplete: Vec::new(), listed: true };
-        if let Err(why) = &set.named {
-            set.note(format!("the daemon's identity: {why}"));
-        }
+        let mut set = Set { look, boot, named: None, entries: Vec::new(), incomplete: Vec::new() };
+        set.name();
         let open = entries.iter().any(|k| k.state == State::Open);
         let none = HashMap::new();
         let by_pid = rows.as_ref().unwrap_or(&none);
@@ -751,7 +765,7 @@ impl Set {
     /// When nothing could be read: the held child alone, and why (6.0, A4).
     pub fn held_only(look: Look, why: String) -> Set {
         let entries = look.held.iter().map(|h| Set::leader(h, String::new())).collect();
-        Set { look, boot: String::new(), named: Err(why.clone()), entries, incomplete: vec![why], listed: false }
+        Set { look, boot: String::new(), named: None, entries, incomplete: vec![why] }
     }
 
     /// The held child alone, its listing failed or out of time, under the boot `table` reads
@@ -797,13 +811,8 @@ impl Set {
             }
         };
         // A set that had no listing names the daemon now, at its first scan that lists (A2).
-        if !self.listed {
-            self.listed = true;
-            self.named = if self.look.late() { Err(LATE.to_string()) } else { self.look.daemon.now_by(self.look.by) };
-            if let Err(why) = &self.named {
-                let why = format!("the daemon's identity: {why}");
-                self.note(why);
-            }
+        if self.named.is_none() {
+            self.name();
         }
         self.scan(table, rows, until, give);
     }
@@ -980,7 +989,7 @@ impl Set {
                 self.entries[i].state = State::Unverifiable(format!("the close's time ran out before it was sent signal {sig}"));
                 continue;
             }
-            let result = send(table, &self.look, &self.boot, self.named.as_ref().ok(), e, sig, &mut missing);
+            let result = send(table, &self.look, &self.boot, &self.named, e, sig, &mut missing);
             let entry = &mut self.entries[i];
             match result {
                 Sent::Sent => {
@@ -1078,7 +1087,8 @@ impl Set {
     /// here that was `unverifiable` and that the later read proves is open again, its
     /// signals had kept: the later read's proof is read afresh, never the earlier doubt.
     /// From then on this set is looked for by the later read's look, and by the daemon both
-    /// reads named: one that differs between them names none.
+    /// reads named: one that differs between them names none; a later read that listed
+    /// nothing, or could not name it, leaves what an earlier read named ([`Named`]).
     pub fn join(&mut self, later: Set) {
         for e in later.entries {
             if let Some(mine) = self.entries.iter_mut().find(|m| m.id.pid == e.id.pid && m.id.start == e.id.start) {
@@ -1108,10 +1118,13 @@ impl Set {
         if self.boot.is_empty() {
             self.boot = later.boot;
         }
-        self.listed |= later.listed;
-        self.named = match (&self.named, later.named) {
-            (Ok(a), Ok(b)) if *a != b => Err("the daemon <data>/lock names changed between two reads".into()),
-            (_, b) => b,
+        self.named = match (self.named.take(), later.named) {
+            (Some(Ok(a)), Some(Ok(b))) if a != b => Some(Err("the daemon <data>/lock names changed between two reads".into())),
+            // A later read that could not name it, or listed nothing, is no evidence that it
+            // changed: what a read named stands, and each send reads it again.
+            (Some(Ok(a)), _) => Some(Ok(a)),
+            (mine, None) => mine,
+            (_, later) => later,
         };
         self.look = later.look;
     }
@@ -1257,7 +1270,7 @@ enum Admitted {
 /// marker asked last. Its row is read whole first (macOS: the whole table's listing gives no
 /// session), as the same process of this account.
 #[allow(clippy::too_many_arguments)]
-fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn Table, l: &mut Listing, live: Option<&Live>, pid: u32, until: Option<Instant>, notes: &mut Vec<String>) -> Admitted {
+fn admit(look: &Look, boot: &str, named: &Named, table: &dyn Table, l: &mut Listing, live: Option<&Live>, pid: u32, until: Option<Instant>, notes: &mut Vec<String>) -> Admitted {
     let leader_row = live.is_some_and(|lv| lv.pid() == pid);
     let Some(b) = l.by_pid.get(&pid).cloned() else { return Admitted::Out };
     if !b.mine || pid == look.me || (b.exited && !leader_row) {
@@ -1314,7 +1327,7 @@ fn admit(look: &Look, boot: &str, named: &Result<Identity, String>, table: &dyn 
 /// shell is gone, and a parent chain that could not be read to its end (`unknown`), are shown,
 /// never signalled.
 #[allow(clippy::too_many_arguments)]
-fn marked(look: &Look, boot: &str, named: &Result<Identity, String>, l: &Listing, pid: u32, env: Option<Env>, unknown: Option<String>, notes: &mut Vec<String>) -> Option<Entry> {
+fn marked(look: &Look, boot: &str, named: &Named, l: &Listing, pid: u32, env: Option<Env>, unknown: Option<String>, notes: &mut Vec<String>) -> Option<Entry> {
     let (b, r) = (l.by_pid.get(&pid)?, l.rows.get(&pid)?);
     let id = Identity { pid, start: r.start, boot: boot.to_string() };
     let (ties, listed) = match &env {
