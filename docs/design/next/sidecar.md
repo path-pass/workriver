@@ -2568,6 +2568,142 @@ started, and one that exited and was reaped before the close (2.8), differ only 
 step 3 finds: nothing for the first; for the second the marker alone, and steps 6
 and 7 run on them. Steps 4 and 5 have nothing to ask or to wait for then.
 
+#### 6.1.1 Proposed changes to steps 3–8 — a slow process table
+
+**What stands.** [Decisions 87 and 93](README.md) (2026-12-01), in the user's
+words and the record's words:
+
+- 87, «一定要按时间来定吗？» — “Time limits, first version: events first.”
+  The record calls for “a short forced end at a close, a few seconds.”
+  The 5 s is this version's choice (14.5).
+- 93, «不正常退出按进程树我能理解» and «进程树可以» — “At a close the harness is first
+  asked to exit the normal way; what is still there and is tied to the agent by
+  the process tree read while the harness lived, or by its session, is ended,
+  marker readable or not, each after its pid and start time are checked again.”
+- Rule A (6.0): “Ownership is proved, never matched.” “A group is a way to find
+  processes, never a thing to signal.” The user on this fix:
+  «修的时候提醒修根本原因 不要打补丁式修改».
+
+**What happens now.** The host waits for the snapshot before it closes the input.
+It waits for another listing before each signal, even for the child it holds.
+In a test with just the harness and its child, both ignored TERM. Holding the
+third listing past 5 s prevented both KILLs. The core wrote `closed` with both
+`unverifiable` while both ran. With the same listing returned at once, both were
+gone at 3.01 s.
+
+**Proposed throughout the following block.** File names are under
+`crates/workriver-sidecar/src/` except where given in full.
+
+> **Proposed — what a send needs** (`process/set.rs:439–580,870–901`).
+> Keep the entry and its proof. The listing already answered whether it stood
+> under this machine service. A parent that has since exited need never be found
+> again. Use the existing single send for each signal, leader first. Exclude
+> the sidecar itself.
+> Read the machine service's identity again before each send, within A2's share.
+> Never send to it. If it is unknown or changed, only the held child qualifies,
+> and the result says `incomplete`.
+>
+> **Proposed — the last read** (`process/table.rs:614–674`).
+> One row of the candidate suffices after those checks. Require the same live
+> identity on this boot and this account. For the child, hold the lock against
+> reap through the send, require it still running and compare its start when
+> recorded. Only that unbroken hold can stand for a missing start. For others
+> take the Linux pid descriptor before the reads and send through it, or on
+> macOS put the row read last, next to the send (A3's small race remains).
+> Require one tie still good. A tree tie stands. A session or group tie needs
+> that same session or group. Only a marker tie needs the complete marker read
+> again, before the row. A changed start, wrong account, missing proof or failed
+> check means no signal and `unverifiable`. A confirmed exit is `ended`.
+>
+> **Proposed — the order** (`host/mod.rs:341–361,520–549,589–619`,
+> `host/ending.rs:98–144`). At the fence (0 s), count the leader as held
+> without a listing. Keep every entry already proved in an end under way.
+> Start step 3. Ask for normal exit when that scan finishes or at 0.5 s,
+> whichever comes first. This gives the scan a chance to see a shell before
+> it loses its parent and leaves half the first second for normal exit even
+> if the scan stalls. Keep the bounded `leave` write and close the input
+> before any signal.
+>
+> **Proposed — the two moments** (14.5). TERM is due at the leader's exit
+> or 1 s from the fence, whichever comes first. KILL is due 2 s from that
+> moment, by 3 s. Use the due time even if the loop woke late. Give overdue
+> signals in order while time remains. With no leader, TERM is due at once.
+> A close joining 2.8 keeps the earlier deadline and every signal already
+> given. Never put off a KILL already due. Keep the last 50 ms for a look.
+> With a 10 s listing and prompt individual checks, normal exit is asked by
+> 0.5 s, TERM by 1 s, KILL by 3 s and the end finishes by 5 s. A first listing
+> that slow can leave only the leader known. A later one cannot delay
+> signals to the leader or any child already found. These are times to act.
+> A stalled host, a slow check of the process itself or many such checks
+> can still run out the clock. No signal guarantees exit.
+>
+> **Proposed — what runs apart** (`host/tied.rs:29–75`,
+> `process/set.rs:616–668,764–838,1070–1142`). Take the whole scan off
+> the loop, including the walks and environment reads. One reader at a time
+> for this end only. It returns each proved entry as it goes. It never signals,
+> reaps or owns the set. If the reader cannot start, keep the set and
+> report the gap. Keep A2's one reader of the machine service's identity
+> per end. Use the identity from the first listing for rescans as today.
+> A slow rescan must never occupy that reader.
+> Keep the child's lock out of the scan's slow reads. Check the same
+> child hold under its lock before the reads and when accepting their proof.
+> A hold once lost or reaped cannot return (`process/mod.rs:31–100`).
+> Discard any proof that used its number if the hold broke, including a walk
+> that stopped there. This changes how A3 protects a scan. The lock at a
+> signal and at reap stays as it is.
+>
+> **Proposed — what waits** (`host/mod.rs:388–401,599–610`).
+> Remove both blocking `rescan` calls. At each moment serve held entries
+> first, then ask for new ones if the reader is free. Never queue rescans.
+> If a close joins a group read (2.8), take the wider snapshot as soon
+> as that read ends. If there is no time, say what was missed.
+> An entry found between the two moments gets TERM at once. One first
+> found at or after KILL gets KILL. Keep one entry per identity and give
+> each signal at most once. Check for due sends before taking more results.
+> An early finish waits for the scan in hand and checks what it added.
+> At 4.95 s stop taking entries, report an unfinished or skipped scan in
+> `incomplete` and drop late replies. Never wait for a stuck call on exit.
+> The reader checks the cutoff between reads. Use the same order for a
+> failed start (`host/harness.rs:259–286`, `host/ending.rs:153–176`),
+> with TERM due at once. An exit alone still takes only the group (2.8).
+>
+> **Proposed — the receipt** (`process/set.rs:905–977`).
+> Keep the last look's answer instead of reading again after time runs out.
+> `ended` needs evidence of exit. `alive` means the last look after the
+> signals saw the same live process. If that look could not be made, or a
+> required check failed, say `unverifiable` and why. Never turn an old
+> sighting or a successful send into a last look. Report missing coverage
+> separately. A process that left the tree and session before it was seen
+> and lost its marker can still escape. So can one whose only tie was
+> lost while the first listing ran.
+>
+> **Proposed — when to say closed** (`host/ending.rs:138–144`,
+> `host/harness.rs:229–249`, `core/mod.rs:512–524,902–918`).
+> Carry whether the leader is known gone into the core. No harness started,
+> a prior reap or a witnessed exit is enough. A failed wait can also give
+> a reason string today. It proves no exit. Only with proof of absence may
+> `Ended` set `Gone` and report `closed` and `effect`, even if another
+> process remains. Show those leftovers as in 6.3. Otherwise write the
+> three lists and gaps in a warning in the sidecar's output, leave the
+> close begun and exit on time. Send neither `closed` nor `stopped`.
+>
+> **Proposed — after the sidecar exits** (`crates/workriver/src/agents/consumer.rs:654–659,697–723,747–763`,
+> `sidecars/mod.rs:507–527,721–793` in that same directory).
+> Keep the shortcut for truly finished starts. With neither final notice,
+> disconnection already leads to 2.6. A running agent becomes `lost` while
+> the answer is `NotKnown`. No new start. Only with the lock free and the
+> same start, boot and recorded live harness does 6.5 apply, to it alone
+> (decision 88). Once `Dead`, the existing sweep for an outstanding close
+> gives the final receipt and ends it once ([delivery.md](delivery.md) R8).
+> It reports its own observations. The earlier warning is no authority to
+> act. No second cleanup job.
+>
+> **Proposed — open for the user** (2.5). If a signal alone asked for the
+> close, no close row exists and the sidecar could not confirm exit, should
+> the agent become `stopped` once proved dead? We recommend this, as for a
+> lost sidecar. Recovery can then run. There is no outstanding close for R8.
+> A confirmed close by hand still reports `closed` as today.
+
 ### 6.2 The marker
 
 `WORKRIVER_AGENT=<agent id>/<generation>/<tag>` **[one-way]** (a process outlives an
@@ -3759,6 +3895,37 @@ never only a list.
 
 Already held and not repeated: a close of a running agent (14.1.1), which reads the
 outcome's lists.
+
+**Proposed tests for 6.1.1** (each case below is proposed).
+
+> **Proposed — the host** (`host/mod.rs:804–860`, `process/table.rs:148–179`).
+> Start a harness and its child that ignore TERM and outlive EOF. Wait for
+> both to be ready. List only their real rows. In the control, see both in
+> the first set, EOF, two successful TERMs, two KILLs and two exits. Now
+> hold the third `Table::list` until the deadline has passed. Keep the clock,
+> single reads and sends real. Require both KILLs before the deadline and
+> both identities gone before test cleanup. Today both KILLs are missing.
+> Check the receipt and the actual sends. Always clean up by checked identity.
+>
+> **Proposed — the other waits** (`host/ending.rs:118–176`).
+> Hold the first listing for 10 s, then separately the second, then a
+> marker read after the child was admitted. On a controlled clock assert
+> the times in 6.1.1, `incomplete` and no action on a late reply. Only the
+> leader is assured in the first case. Cover a normal early exit, a new
+> child between moments, a joining close and a failed start.
+>
+> **Proposed — the checks** (`process/tests.rs:410–440,549–605`, P2, T9, W3).
+> Reuse a pid between admission and TERM, then separately between TERM and
+> KILL. Assert no send to the replacement. Lose the hold during the walk.
+> Change the account, service, session or marker. Deny the descriptor.
+> Each missing proof bars the send. A tree tie needs no environment.
+>
+> **Proposed — the result** (T7, H1–H3, `core/mod.rs:512–524`).
+> Let KILL fail on a live leader, then separately fail its last read or
+> its wait. Expect `alive` in the first case and `unverifiable` in the
+> others. Check that no close ends on timeout, 6.5 touches only a proved harness
+> after the lock is free, and R8 ends a recorded close once. Repeat with
+> only a child left. Expect `closed` and that child listed, no 6.5 send.
 
 **Decided by the user while this was written**: 144 (before every spawn of an agent, what
 its earlier starts left is swept, a start after a recorded close included; what
