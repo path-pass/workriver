@@ -2199,3 +2199,28 @@ fn a_proof_cut_by_a_looks_bound_is_read_again_at_the_next_moment() {
     assert_eq!(t.sends_to(250), [libc::SIGTERM], "the harness's child: {:?}", set.outcome(&t));
     assert_eq!(t.sends_to(251), [libc::SIGTERM], "its child: {:?}", set.outcome(&t));
 }
+
+// ---- a look reads only what it can use (code review P2-9, security P3-1) -----------------
+
+/// The harness died by itself (2.8): the death's look asks its group alone (no session, no
+/// recorded command, no marker), so on the whole table it reads the rows of the leader and its
+/// group's members and no other: none of the 60 unrelated rows is read, and the member the
+/// listing shows at once is given TERM.
+#[test]
+fn a_deaths_look_reads_no_row_it_cannot_use() {
+    use crate::host::tied::{Moment, look_for};
+    let t = world();
+    t.whole();
+    for pid in 400..460 {
+        t.add(pid, 1, pid, pid, 40, Some(&[("HOME", "/h")]));
+    }
+    t.edit(HARNESS, |p| p.row.exited = true);
+    let child = ChildHold::new(HARNESS);
+    *child.lock() = super::ChildState::Exited;
+    let lk = look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child, Some(20))), Moment::Died);
+    let mut set = Set::read(&t, lk).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let unrelated: Vec<String> = t.trace().into_iter().filter(|c| c.starts_with("row 4") || c.starts_with("env 4")).collect();
+    assert!(unrelated.is_empty(), "rows a death's look cannot use were read: {unrelated:?}");
+    assert_eq!(t.sends_to(201), [libc::SIGTERM], "{:?}", t.trace());
+}

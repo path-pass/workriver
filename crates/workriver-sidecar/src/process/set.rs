@@ -840,10 +840,12 @@ impl Set {
             let live = held.as_ref().and_then(|h| h.child.live());
             (Listing::new(rows, &self.look, &self.boot, live.as_ref()), live.as_ref().map(Live::pid))
         };
-        let mut pending = Vec::new();
+        // The entries already taken, by identity, indexed once.
+        let known: HashMap<(u32, u64), usize> = self.entries.iter().enumerate().map(|(k, e)| ((e.id.pid, e.id.start), k)).collect();
+        let mut pending = std::collections::HashSet::new();
         let mut merge = HashMap::new();
-        for b in l.order.clone() {
-            let existing = self.entries.iter().position(|e| e.id.pid == b.pid && e.id.start == b.start);
+        for b in &l.order {
+            let existing = known.get(&(b.pid, b.start)).copied();
             // The account first (6.0, A2): another account's row is never a candidate, and an
             // entry it shows is held, read and signalled no more.
             if !b.mine {
@@ -860,14 +862,18 @@ impl Set {
             if let Some(k) = existing {
                 merge.insert(b.pid, k);
             }
-            pending.push(b.pid);
+            pending.insert(b.pid);
         }
         let total = pending.len();
-        // The steps, each a list of rows in the listing's order.
+        // The steps: the walk in its own order, then the group and the rest in the listing's.
+        // The rest is read only when the look asks something a row could be tied by there (the
+        // held leader's session, a recorded command's session, a marker): a death's look (2.8)
+        // asks its group alone, and reads no other row.
         let tree = held.as_ref().is_some_and(|h| h.tree);
-        let walk: Vec<u32> = top.map(|t| l.below(t, tree)).unwrap_or_default().into_iter().filter(|p| pending.contains(p)).collect();
-        let group: Vec<u32> = pending.iter().copied().filter(|p| !walk.contains(p) && top.is_some_and(|t| l.by_pid[p].group == t)).collect();
-        let rest: Vec<u32> = pending.iter().copied().filter(|p| !walk.contains(p) && !group.contains(p)).collect();
+        let walk: Vec<u32> = top.map(|t| l.below(t, tree)).unwrap_or_default().into_iter().filter(|p| pending.remove(p)).collect();
+        let asks_rest = self.look.by_marker || !self.look.sessions.is_empty() || (top.is_some() && held.as_ref().is_some_and(|h| h.session));
+        let (group, rest): (Vec<u32>, Vec<u32>) = l.order.iter().map(|b| b.pid).filter(|p| pending.contains(p)).partition(|p| top.is_some_and(|t| l.by_pid[p].group == t));
+        let rest = if asks_rest { rest } else { Vec::new() };
         let mut notes = Vec::new();
         let mut untied = Vec::new();
         for (step, pids) in [(Step::Tree, walk), (Step::Group, group), (Step::Rest, rest)] {
