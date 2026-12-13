@@ -4,7 +4,8 @@ shapes ec2.sh asks for (`--query ... --output text`), from a state file, and nev
 anything. Made-up data only: the account is AWS's documentation example.
 
 FAKE_AWS_STATE: the state file (JSON). FAKE_AWS_LOG: every call, one line each.
-FAKE_VERDICTS: CASE=VERDICT,... overriding a case's PASS. FAKE_EXTRA: lines (|-separated) added to
+FAKE_VERDICTS: CASE=VERDICT,... overriding a case's PASS. FAKE_SECRET: describe-secret's answer
+(ARN, a tab, the KMS key or None) in place of the plain one. FAKE_EXTRA: lines (|-separated) added to
 a run's output, as a rig could print them. FAKE_FAIL: OP=ERROR,... the next call
 of OP fails once with ERROR's text (for the retries and refusals).
 """
@@ -242,6 +243,12 @@ def answer(st, svc, op, a):
                     err("InvalidVolume.NotFound" if kind == "volume" else "InvalidNetworkInterfaceID.NotFound")
                 return "{}"
             return " ".join(live)
+    if (svc, op) == ("secretsmanager", "describe-secret"):
+        # The one secret's description, never its value (the fake has no get-secret-value).
+        # FAKE_SECRET: ARN<TAB>KMS, replacing the plain one (a key of its own, another region).
+        if a.get("secret-id") != "workriver/accept/anthropic-key":
+            err("ResourceNotFoundException")
+        return os.environ.get("FAKE_SECRET") or f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:workriver/accept/anthropic-key-Ab12Cd\tNone"
     if svc == "ssm":
         if op == "get-parameter":
             return "ami-0000000000000000b"
@@ -269,7 +276,7 @@ def send(st, a):
     if "/run/systemd/shutdown/scheduled" in text:
         out = f"USEC={int((time.time() + 3 * 3600) * 1e6)}\nMODE=poweroff\nnow {int(time.time())}"
     elif "setup.sh" in text:
-        assert "sha256sum -c -" in text and text.index("sha256sum -c -") < text.index("tar -xzf"), "the digest is checked before unpacking"
+        assert "sha256sum -c -" in text and text.index("sha256sum -c -") < text.index("tar --no-same-owner -xzf"), "the digest is checked before unpacking"
         out = "setup: done"
     elif "upload.py" in text:
         words = text.split()
