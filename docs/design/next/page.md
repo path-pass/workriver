@@ -936,13 +936,15 @@ conversation stays the one that was open.
   view's height on each side of it. The list holds the pages of the rows in the zone and
   drops the others, in the commit after the one that drew them (before the next paint when
   rows came; after the scroll or the change of size that moved the zone otherwise), and reads a page at an end
-  only when the zone reaches past that end (`chat/window.ts`). It holds one page more below
-  the zone, and a list that does not reach the newest reads on once the zone meets its last
-  page: so going down, the page below is in before a page above is dropped (WebKit, where a
-  drop above shortens the range below the view, clamps the view to its end instead of
-  keeping its rows; the user's decision of 2026-12-13, a page over the bound meanwhile). So a page read at an end lies
-  partly in the zone when it comes and is kept, and a page is dropped only when it lies
-  wholly outside the zone, where nothing reads it again: whatever a page's size (a message
+  when the zone reaches past that end (`chat/window.ts`). It holds one page more below the
+  zone, and a list that does not reach the newest asks for the page after its last early, once
+  the zone meets that last page: going down, the page below is then mostly in before a page
+  above is dropped (WebKit, where a drop above shortens the range below the view, clamps the
+  view to its end instead of keeping its rows; the user's decision of 2026-12-13, a page over
+  the bound meanwhile). It is only asked for early: nothing waits for it, and a page above
+  may be dropped before it has come. So a page read at an end lies partly in the zone when it
+  comes, or is the page held below it, and is kept, and a page is dropped only when it lies
+  wholly outside the zone and is not that page, where nothing reads it again: whatever a page's size (a message
   that came is a page of one row; 50 one-line rows can be shorter than the view), the list
   comes to rest and asks nothing more until the reader moves or a notice comes. Each page keeps the
   positions the service gave it, to read the page before it and the one after it (`newer`
@@ -2084,7 +2086,9 @@ graph, tested there, and deleting the old folders breaks no build.
 | As is | `ui/`, `lib/`, `theme.ts`, `index.css`'s tokens, `attachments/`, `content/diagram/`, `agents/Mark.tsx`, `attention/{sound,notice}.ts`, `machines/format.tsx`, `api/http.ts` and the load log |
 | Adapted | `session/` and `content/Chips` (above); `content/{Markdown,Prose}` (the chips of 3.4; the bare URL, below), `work/{Nodes,layout,Findings,GateForm}` → `intents/` and `chat/cards/`, `agents/Agents.tsx`, `machines/{Machines,Settings}`, `attention/NeedsBar` |
 | Dropped at the cutover | Section 2's list, and `mock/`, `api/{actions,terminal,session}.ts`'s old calls, `app/App.tsx`, every `select.ts` over the old whole-state snapshot, and the old `code/` whole (P4 wrote `src/next/code/` anew: the old one reads the old page and draws diff2html's HTML). `@xterm/xterm` leaves this package: it is the client's ([client.md](client.md)) |
-| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; for the agent's output, the left column and the code view's diff list; as published, with no patch: the user's decision of 2026-12-13, which accepts that the output may move some pixels when an older page is put above); `@shadcn/react` 0.3.1 (MIT, no dependencies, its message scroller 20 KB minified, 6.4 KB gzip; chat.md 9; the conversation's list scrolls with it, the user's decision of 2026-12-13; its registry wrapper `ui/primitives/message-scroller.tsx` as shadcn adds it, with the items' `content-visibility: auto` turned off where the list draws them: with it a jump to an old message ended out of view in Chromium, and the way back down read a page twice); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
+| New dependencies | `react-virtuoso` 4.18.24 (MIT; chat.md 9; for the agent's output, the left column and the code view's diff list; as published, with no patch: the user's decision of 2026-12-13, which accepts that the output may move some pixels when an older page is put above); `@shadcn/react` 0.3.1 (MIT, no dependencies, its message scroller 20 KB minified, 6.4 KB gzip; chat.md 9; the conversation's list scrolls with it, the user's decision of 2026-12-13; its registry wrapper `ui/primitives/message-scroller.tsx` as shadcn adds it, less its button (unused; its texts were literals, not the dictionaries'), with the items' `content-visibility: auto` turned off where the list draws them: with it a jump to an old message ended out of view in Chromium, and the way back down read a page twice); `linkify-it` 6.1.0 (MIT, +4.4 KB gzip; decision 147); `eventsource-parser` (MIT; the stream is read by `fetch` with the session's request header (21.2 rule 2), since the browser's `EventSource` sets no header); `@playwright/test` (Apache-2.0, development only). **`package.json` and the lock file have one writer at a time**: P1's first commit adds them; P0's result, if it is another layout library, is added by P3 |
+
+Known: `@shadcn/react` 0.3.1 lets go of the bottom at any turn of the wheel, down included, and takes it again only at a scroll that ends there, so a wheel turned down at the very bottom (nothing moves) leaves the next message below the view until the reader scrolls (the library alone, Chromium and WebKit, 2026-12-13); not ours to correct.
 
 - **The dictionaries are split by domain** in P1's first commit (one i18next namespace per
   folder of `src/next/`, three files each), with `app/`'s table of views, one line a

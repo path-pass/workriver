@@ -75,7 +75,7 @@ describe('the list at rest asks nothing more (u239 architecture review, P1-1)', 
         const end = lo + pages.reduce((a, b) => a + b, 0)
         asked.push(`after ${end}`)
         pages = [...pages, Math.min(50, total - end)]
-      } else if (!dropped) return { asked, pages }
+      } else if (!dropped) return { asked, pages, lo, last }
     }
     throw new Error(`never at rest: ${asked.slice(-4).join(', ')}`)
   }
@@ -99,6 +99,8 @@ describe('the list at rest asks nothing more (u239 architecture review, P1-1)', 
       const r = settle(h, 2000, view, { pages: [50, 50], lo: 500, anchor: 530 + (seed % 60), at: seed % 50 })
       once(r.asked)
       expect(r.pages.length, 'pages held at rest').toBeLessThanOrEqual(view > 1000 ? 8 : 6)
+      const rows = r.pages.reduce((a, b) => a + b, 0)
+      if (r.lo + rows < 2000) expect(r.last, 'the zone ends above the last page held').toBeLessThan(rows - r.pages.at(-1)!)
     }
   })
 

@@ -240,7 +240,8 @@ function Rows({ held, items, at, reads, heard, toNewest }: ListProps) {
     const kept = [w.from, w.to, ...guarded(box.current!).map(page)]
     const from = Math.min(...kept)
     const to = Math.max(...kept)
-    // The pages at the ends are asked for of the list drawn, before what is kept changes it.
+    // The pages at the ends are asked for of the list drawn, before what is kept changes it;
+    // asked only: what is kept changes now, whether or not they have come.
     if (w.older) void r.older(held)
     if (w.onward && !held.end) void r.onward(held)
     r.keep(held, from, to)
