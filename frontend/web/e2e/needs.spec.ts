@@ -99,12 +99,23 @@ test('the "N new" line has its place from the opening: a row\'s control does not
   })
   // A change the needs read follows (a chat notice): the user writes in harbor's channel.
   const poke = async () => expect((await d.api.post('/api/chat/post', { place: `project:${harbor.id}`, text: 'a note' })).status).toBe(200)
-  await open(page, d)
+  await signIn(page, d)
+  // The separate project list may arrive after the inbox has already painted.
+  let release!: () => void
+  const held = new Promise<void>(resolve => (release = resolve))
+  await page.route(u => u.pathname === '/api/projects', async route => {
+    await held
+    await route.continue()
+  })
+  await page.goto(`${new URL(page.url()).origin}/?right=needs`)
   const button = rows(page, 'message').first().getByRole('button', { name: 'mark read' })
   await expect(button).toBeVisible()
   expect(gate, 'small has a gate waiting').toBeDefined()
   const at = async () => (await button.boundingBox())!.y
   const before = await at()
+  const head = await rows(page, 'message').first().getByRole('button').first().innerText()
+  release()
+  expect(head).toContain('harbor, its channel')
   withGate = true
   await poke()
   await expect(page.locator('[data-fresh]')).toHaveText('1 new')

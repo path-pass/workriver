@@ -18,7 +18,6 @@ import { go } from '../app/route'
 import { NO_VERDICT, Verdicts } from '../chat/cards/Gate'
 import { useWritten } from '../chat/cards/written'
 import { useChatText } from '../chat/text'
-import { useProjects } from '../projects/shared'
 import { Button } from '@/ui/primitives/button'
 import { goTo, useNeeds, type AllNeeds } from './shared'
 import { useAttentionText } from './text'
@@ -35,6 +34,7 @@ export function Needs() {
 /** The list as it was opened (useKept): a new opening (`again`) is a new one, from the read as it is. */
 function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
   const { t } = useAttentionText()
+  const [titles] = useState(n.project_titles)
   const gates = useKept(n.gates, g => g.task)
   const approvals = useKept(n.approvals, a => a.approval.id)
   const messages = useKept(n.messages, m => m.id)
@@ -70,7 +70,7 @@ function Opened({ n, again }: { n: AllNeeds; again: () => void }) {
       {messages.shown.length > 0 && (
         <Group kind="messages" count={waiting(messages)}>
           {messages.shown.map(({ row: m, settled, here }) => (
-            <MessageRow key={m.id} m={m} names={n.names} settled={settled} here={here} read={() => messages.settle(m)} />
+            <MessageRow key={m.id} m={m} titles={titles} names={n.names} settled={settled} here={here} read={() => messages.settle(m)} />
           ))}
         </Group>
       )}
@@ -214,14 +214,13 @@ function ApprovalRow({ a, settled }: { a: Answer['approvals'][number]; settled: 
   )
 }
 
-function MessageRow({ m, names, settled, here, read }: { m: Message; names: AllNeeds['names']; settled: boolean; here: boolean; read: () => void }) {
+function MessageRow({ m, titles, names, settled, here, read }: { m: Message; titles: AllNeeds['project_titles']; names: AllNeeds['names']; settled: boolean; here: boolean; read: () => void }) {
   const { t } = useAttentionText()
   const chat = useChatText()
-  const projects = useProjects()
   const act = useAct()
   const c = m.place.channel
   const author = m.author.kind === 'agent' ? nameOf(names, m.author.agent) : m.author.kind === 'user' ? chat.t('you') : chat.t('workriver')
-  const place = c.kind === 'intent' ? nameOf(names, c.id) : t('projectChannel', { project: visible(projects.data?.items.find(p => p.id === c.id)?.title ?? c.id) })
+  const place = c.kind === 'intent' ? nameOf(names, c.id) : t('projectChannel', { project: visible(titles[c.id] ?? c.id) })
   return (
     <Row
       kind="message"

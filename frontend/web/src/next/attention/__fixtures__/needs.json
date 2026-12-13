@@ -2,6 +2,7 @@
  "_": "Captured from the service's own tests (tests/entry.rs): `waits`, GET /api/needs?limit=2 of what_waits_for_the_user_is_read_in_one_answer's records, the unread pages after it (limit 2), the machines and the projects; `asks`, GET /api/needs while the fake harness waits on a file request as the Codex adapter writes it, the request's card and the projects.",
  "waits": {
   "first": {
+   "project_titles": {"01a2603f-bd6f-7099-a5d6-a9616620e3f1": "one", "01a2603f-bdfb-72d1-a096-7366d940d391": "ended"},
    "approvals": [],
    "gates": [
     {
@@ -335,6 +336,7 @@
  },
  "asks": {
   "needs": {
+   "project_titles": {"01a2603f-bd6d-73dd-8039-2e66dbf06810": "one", "01a2603f-bdfc-734d-a8a5-a70a4d129728": "ended"},
    "approvals": [
     {
      "agent": "01a2603f-bd7d-7138-a470-98d26bad1aef",
