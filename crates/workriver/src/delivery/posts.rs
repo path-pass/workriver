@@ -49,16 +49,10 @@ fn text(d: &Delivery) -> String {
         _ => "was not delivered",
     };
     // An entry's reason is the sidecar's text. Only the codes we know have words here.
-    let why = match d.reason.as_deref() {
-        Some(reason::REFUSED) => "refused",
-        Some(reason::NO_OUTPUT) => "no output",
-        Some(reason::TURN_ENDED) => "turn ended",
-        Some(reason::REQUEST_ENDED) => "request ended",
-        Some(reason::CANNOT_READ) => "cannot read",
-        Some(reason::NOT_VISIBLE) => "not visible",
-        _ => return format!("{what} {how}."),
-    };
-    format!("{what} {how}: {why}.")
+    match d.reason.as_deref() {
+        Some(r @ (reason::REFUSED | reason::NO_OUTPUT | reason::TURN_ENDED | reason::REQUEST_ENDED | reason::CANNOT_READ | reason::NOT_VISIBLE)) => format!("{what} {how}: {}.", r.replace('_', " ")),
+        _ => format!("{what} {how}."),
+    }
 }
 
 impl<B: ChatStore + WorkStore + ProjectsStore> Notices<B> for ChatNotices<'_, B> {

@@ -1459,7 +1459,7 @@ fn a_closed_manager_gets_the_recovery_but_not_the_stop_of_its_teamlead() {
     assert_eq!(t.agent(lead).generation, 2);
     let posts: Vec<_> = t.k.w.n.posted("agent").into_iter().filter(|m| m.recipient.as_deref() == Some("manager")).collect();
     assert_eq!(posts.len(), 1, "{posts:?}");
-    assert!(posts[0].text.contains("started again"));
+    assert_eq!(posts[0].text, format!("Agent {lead} stopped and is being started again (generation 2)."));
 }
 
 #[test]
@@ -1545,16 +1545,21 @@ const PAST: std::time::Duration = std::time::Duration::from_secs(1);
 fn a_workers_name_is_not_in_its_quota_reminder_or_close_notice() {
     let t = up();
     let x = t.x();
-    let n = &t.k.w.n;
-    n.raw().execute("UPDATE agent SET name = 'chosen name' WHERE id = ?1", [x.as_str()]).unwrap();
+    let w = &t.k.w;
+    w.n.raw().execute("UPDATE agent SET name = 'chosen name' WHERE id = ?1", [x.as_str()]).unwrap();
     idle_for(&t, &x, agents::FIRST_REMINDER + PAST);
     pass_reminding(&t);
+    let id = w.task(&t.crew.team, workriver::work::Kind::Implement, None);
+    w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
+    idle_for(&t, &x, agents::SECOND_REMINDER + PAST);
+    pass_reminding(&t);
+    assert!(reminded(&t).contains(&(id.to_string(), "task".into(), 2)));
     t.line(&x, json!({"t": "unusable", "reason": "quota", "turn": "h0"}));
-    t.ag().close(&t.k.w.user, &x, 1).unwrap();
+    t.ag().close(&w.user, &x, 1).unwrap();
     t.run();
     t.no_failures();
-    let posts = n.posted("agent");
-    assert_eq!(posts.len(), 3, "{posts:?}");
+    let posts: Vec<_> = w.n.posted("agent").into_iter().filter(|m| m.recipient.as_deref() == Some("teamlead")).collect();
+    assert_eq!(posts.len(), 4, "{posts:?}");
     for post in posts {
         assert!(post.text.contains(x.as_str()) && !post.text.contains("chosen name"), "{}", post.text);
     }

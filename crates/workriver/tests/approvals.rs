@@ -243,7 +243,7 @@ fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
     let id = workriver::delivery::prompt_id(&workriver::ids::ThingId::parse(&thing).unwrap(), &workriver_chat::Recipient::Teamlead.code());
     let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v["text"].as_str().unwrap().to_string()).collect());
     assert_eq!(prompts.len(), 1, "written once to the teamlead's harness");
-    assert_eq!(prompts[0].split_once("\n\n").unwrap().1, "The user answered the gate: fail.");
+    assert_eq!(prompts[0].split_once("\n\n").unwrap().1, "The user answered the gate: fail.\n\nthe button does nothing");
     t.no_failures();
 }
 

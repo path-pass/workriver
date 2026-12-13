@@ -1189,7 +1189,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         self.b.update_task(O, unit, &task)?;
         let text = match verdict {
             Verdict::Pass => "The user answered the gate: pass.",
-            Verdict::Fail(_) => "The user answered the gate: fail.",
+            Verdict::Fail(why) => &format!("The user answered the gate: fail.\n\n{why}"),
         };
         self.posts.gate_answered(unit, &system()?, &thread(&intent, &task), id, text)?;
         Ok(Ok(()))
