@@ -25,17 +25,6 @@ pub(crate) fn quote(s: &str) -> String {
 }
 
 impl Runner {
-    /// git over ssh to `target`, never asking for anything (BatchMode), sharing one
-    /// connection through a control socket in `control` (a folder only the user can read).
-    /// Whatever the user's ssh config says, it forwards no agent, takes no unknown host key
-    /// and sets up none of the config's port forwards.
-    pub fn ssh(target: &str, control: &Path) -> Runner {
-        let opts = ["BatchMode=yes", "ForwardAgent=no", "StrictHostKeyChecking=yes", "ClearAllForwardings=yes", "ConnectTimeout=5", "ServerAliveInterval=10", "ServerAliveCountMax=3", "ControlMaster=auto", "ControlPersist=120"];
-        let mut options: Vec<String> = opts.iter().flat_map(|o| ["-o".to_string(), o.to_string()]).collect();
-        options.extend(["-o".to_string(), format!("ControlPath={}", control.join("ssh-%C").display())]);
-        Runner::Ssh { program: "ssh".into(), options, target: target.into() }
-    }
-
     /// The process that runs `words` (a program and its arguments) there.
     pub fn command(&self, words: &[&str]) -> Command {
         match self {
@@ -52,88 +41,12 @@ impl Runner {
             }
         }
     }
-
-    /// A file's bytes there; None if it cannot be read.
-    pub(crate) fn read(&self, path: &Path) -> Option<Vec<u8>> {
-        match self {
-            Runner::Local => std::fs::read(path).ok(),
-            Runner::Ssh { .. } => self.command(&["cat", "--", &path.to_string_lossy()]).output().ok().filter(|o| o.status.success()).map(|o| o.stdout),
-        }
-    }
-
-    /// A work-tree file as one stat sees it (a symlink's own, not what it points to); None
-    /// over ssh (each file would cost a process: such a file is read every time) and for one
-    /// that cannot be read.
-    pub(crate) fn stat(&self, path: &Path) -> Option<FileStat> {
-        use std::os::unix::fs::MetadataExt;
-        match self {
-            Runner::Local => {
-                let m = std::fs::symlink_metadata(path).ok()?;
-                let ns = |s: i64, n: i64| s as i128 * 1_000_000_000 + n as i128;
-                Some(FileStat { len: m.len(), mtime: ns(m.mtime(), m.mtime_nsec()), ctime: ns(m.ctime(), m.ctime_nsec()), ino: m.ino(), link: m.is_symlink() })
-            }
-            Runner::Ssh { .. } => None,
-        }
-    }
-
-    /// A file there that git does not track yet, as `git add` would take it: a symlink
-    /// (true) with where it points, or the file's bytes. None if it cannot be read.
-    pub(crate) fn read_new(&self, path: &Path) -> Option<(bool, Vec<u8>)> {
-        match self {
-            Runner::Local => match std::fs::symlink_metadata(path).ok()?.is_symlink() {
-                true => self.read_link(path).map(|t| (true, t)),
-                false => self.read(path).map(|b| (false, b)),
-            },
-            // One process, as reading the file alone is: its first byte says which it is.
-            Runner::Ssh { .. } => {
-                let script = r#"if [ -L "$1" ]; then printf L && readlink -- "$1"; else printf F && cat -- "$1"; fi"#;
-                let out = self.command(&["sh", "-c", script, "sh", &path.to_string_lossy()]).output().ok().filter(|o| o.status.success())?.stdout;
-                match out.split_first()? {
-                    (b'L', t) => Some((true, t.strip_suffix(b"\n").unwrap_or(t).to_vec())),
-                    (_, b) => Some((false, b.to_vec())),
-                }
-            }
-        }
-    }
-
-    /// Where a symlink there points; None if it is not one.
-    pub(crate) fn read_link(&self, path: &Path) -> Option<Vec<u8>> {
-        match self {
-            Runner::Local => std::fs::read_link(path).ok().map(|t| t.into_os_string().into_encoded_bytes()),
-            Runner::Ssh { .. } => {
-                let mut out = self.command(&["readlink", "--", &path.to_string_lossy()]).output().ok().filter(|o| o.status.success())?.stdout;
-                out.pop_if(|b| *b == b'\n');
-                Some(out)
-            }
-        }
-    }
 }
 
-/// A work-tree file as one stat sees it: what stands for its bytes until any of it changes.
-/// The change time and the inode catch what size and modification time alone miss (a write
-/// that kept the time, a file replaced by another): neither can be set back by hand.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct FileStat {
-    pub len: u64,
-    /// Modification and change times, in ns since the epoch.
-    pub mtime: i128,
-    pub ctime: i128,
-    pub ino: u64,
-    pub link: bool,
-}
-
-/// How many git processes were run, here and over ssh: for the timing log.
-pub static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Runs git in `dir`; exit codes in `ok` besides 0 count as success. Optional locks are off
-/// so reading never rewrites the index, which the watcher would take for a change.
+/// Runs git in `dir`, bound to it as a place ([`bound_git`]); exit codes in `ok` besides 0
+/// count as success. Optional locks are off so reading never rewrites the index.
 pub(crate) fn run(at: &Runner, dir: &Path, args: &[&str], ok: &[i32]) -> Result<Vec<u8>> {
     run_with(at, dir, args, ok, None)
-}
-
-/// The same, with `input` on git's stdin.
-pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
-    exec(at, dir, args, ok, input, true)
 }
 
 /// **A read happens in its place and nowhere above it**: git is bound to the place itself
@@ -143,45 +56,28 @@ pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input
 /// repository. It leaves git with its options in `$G`, for a script that goes on with the
 /// place as `$1` (shifted away) and its own words after. **Objects are read as they are**
 /// (`--no-replace-objects`): a replacement ref changes nothing of what two ids give.
-/// **The place's own config starts no program** ([`GIT`] for what one setting decides; the
-/// filters here): every filter driver the repository's own config names (local and worktree
-/// scope, with what they include) is emptied for every git of the script, so a clean,
-/// smudge or process filter of the place never runs (and none is required); the user's own
-/// (global, system) are kept. Its names are read just before: one more git, in the same shell.
 pub(crate) fn bound_git() -> String {
-    format!(r#"export GIT_TERMINAL_PROMPT=0; cd -- "$1" || exit 128; shift; G="{GIT} --git-dir=."; if [ -e .git ]; then G="{GIT} --git-dir=.git --work-tree=."; fi; {NO_FILTERS}"#)
+    format!(r#"export GIT_TERMINAL_PROMPT=0; cd -- "$1" || exit 128; shift; G="{GIT} --git-dir=."; if [ -e .git ]; then G="{GIT} --git-dir=.git --work-tree=."; fi"#)
 }
 
-/// Fixed words shared by discovery, bound reads and both sides of the patch-id pipe: no
-/// fsmonitor hook, no lazy fetch of a promisor remote, no signature checked by a program.
+/// The fixed words of every git a read runs: no fsmonitor hook, no lazy fetch of a promisor
+/// remote, no signature checked by a program (with `GIT_TERMINAL_PROMPT=0`: nothing asked).
+/// What else of the place's config could start a program is not read by these reads: a
+/// patch is plumbing's (`diff-tree -p`, no external diff, no textconv), nothing reads the
+/// work tree.
 const GIT: &str = "git --no-optional-locks --no-replace-objects --no-lazy-fetch -c core.fsmonitor=false -c log.showSignature=false";
 
-/// The shell that empties the place's own filter drivers (as `GIT_CONFIG_KEY_<n>` after any
-/// the daemon was given), on one line as every script here: a config git cannot read fails the
-/// script, none named is no change.
-const NO_FILTERS: &str = r#"c=$($G config --show-scope --name-only --get-regexp '^filter\.') || [ $? = 1 ] || exit 128; i=${GIT_CONFIG_COUNT:-0}; t=$(printf '\t'); n=$(printf '\nx'); set -f; IFS=${n%x}; for l in $c; do case "$l" in "local$t"filter.*|"worktree$t"filter.*) d=${l#*"$t"filter.}; d=${d%.*}; for v in clean= smudge= process= required=false; do export "GIT_CONFIG_KEY_$i=filter.$d.${v%%=*}" "GIT_CONFIG_VALUE_$i=${v#*=}"; i=$((i+1)); done;; esac; done; unset IFS; set +f; export GIT_CONFIG_COUNT=$i"#;
-
-fn words<'a>(dir: &'a str, args: &[&'a str], bound: &'a str) -> Vec<&'a str> {
-    let mut words = if bound.is_empty() {
-        let mut words = vec!["env", "GIT_TERMINAL_PROMPT=0"];
-        words.extend(GIT.split_ascii_whitespace());
-        words.extend(["-C", dir]);
-        words
-    } else {
-        vec!["sh", "-c", bound, "sh", dir]
-    };
-    words.extend_from_slice(args);
-    words
+/// The words that run git with `args` in `dir`, bound to it as a place ([`bound_git`]).
+fn words<'a>(dir: &'a str, args: &[&'a str], script: &'a str) -> Vec<&'a str> {
+    ["sh", "-c", script, "sh", dir].into_iter().chain(args.iter().copied()).collect()
 }
 
-/// Runs git in `dir`, bound to it as a place ([`bound_git`]) or not.
-pub(crate) fn exec(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>, bound: bool) -> Result<Vec<u8>> {
+/// The same, with `input` on git's stdin.
+pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let dir_s = dir.to_string_lossy();
     let script = format!("{}; exec $G \"$@\"", bound_git());
-    let words = words(&dir_s, args, if bound { &script } else { "" });
     let started = std::time::Instant::now();
-    CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut cmd = at.command(&words);
+    let mut cmd = at.command(&words(&dir_s, args, &script));
     let out = match input {
         None => cmd.output()?,
         Some(bytes) => {
@@ -215,7 +111,6 @@ pub(crate) fn run_until(at: &Runner, dir: &Path, args: &[&str], mut hit: impl Fn
     use std::io::BufRead;
     let dir_s = dir.to_string_lossy();
     let script = format!("{}; exec $G \"$@\"", bound_git());
-    CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut child = at.command(&words(&dir_s, args, &script)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
     let stderr = child.stderr.take().expect("piped");
     let errors = std::thread::spawn(move || {

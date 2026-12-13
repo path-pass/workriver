@@ -13,6 +13,9 @@ use serde::Serialize;
 
 use crate::*;
 
+/// ponytail: a text file version larger than this is left out of the diff; stream or page when needed.
+pub(crate) const MAX_TEXT: usize = 512 * 1024;
+
 /// A changed file with git's patch of it.
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct FilePatch {

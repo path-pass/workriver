@@ -133,20 +133,16 @@ workriver/
 │   │       │   └── tests.rs          # Append-only, replay rebuilds the same state, and the stored
 │   │       │                         # half of the replay guard.
 │   │       └── tests.rs              # The port's contract on this backend.
-│   └── workriver-scan/               # S: git and the file tree, here or over ssh; no core dependency.
+│   └── workriver-scan/               # S: what the code view reads from git, here or over ssh; no core dependency.
 │       └── src/
 │           ├── lib.rs                # Public exports, Error, Result.
-│           ├── runner.rs             # Local/SSH Runner and checked command execution.
+│           ├── runner.rs             # Local/SSH Runner; every git bound to its place with the fixed
+│           │                         # words (no fsmonitor, no lazy fetch, no signature check, no prompt).
 │           ├── history/
-│           │   ├── mod.rs            # Repo/rev/ref discovery, names, history exports.
-│           │   ├── branches.rs       # Branch membership, fork/squash, patch ids.
-│           │   └── commits.rs        # Batched commit/blob reads, commit metadata, where a branch meets its base, diffs.
-│           ├── files/
-│           │   ├── mod.rs            # FileChange/counts, before/after, live/worktree reads (Known:
-│           │   │                     # a per-file cache by entry and stat; names only or texts;
-│           │   │                     # the size limit on both sides), ignored paths.
-│           │   └── tree.rs           # Module tree and line counts.
-│           └── tests.rs              # Git fixture tests.
+│           │   ├── mod.rs            # A stored name resolved to a commit id; Named.
+│           │   ├── commits.rs        # Where a branch meets its base, what changed (Raw), a range's commits.
+│           │   └── patch.rs          # git's own patch of a window of files, and of one whole file.
+│           └── tests.rs              # Git fixture tests; the proof that the place's config starts no program.
 ```
 
 `Body` and `State` are the domain vocabulary and the aggregate. `records::State::prepare`
