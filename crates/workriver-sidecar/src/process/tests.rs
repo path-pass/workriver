@@ -2303,3 +2303,48 @@ fn a_held_leader_without_its_start_is_one_entry() {
         assert_eq!(lines, 1, "known {known}, joined {joined}: {out:?}");
     }
 }
+
+// ---- the first look keeps its bound (code review P2-2) -----------------------------------
+
+/// A snapshot whose listing fails builds the held leader's set under the boot it already
+/// read: the boot is read once.
+#[test]
+fn a_failed_listing_reads_the_boot_once() {
+    let t = world();
+    t.unlist(true);
+    let set = crate::host::tied::snapshot(&t, look(), None);
+    assert_eq!(set.boot(), BOOT);
+    assert_eq!(t.trace(), ["boot", "list"], "the boot read again");
+}
+
+/// The daemon's identity read at the first look is bounded by that look's bound too, the
+/// earlier of it and its share of the close's time: a read that hangs past the look's bound
+/// leaves the daemon not named yet (no row judged against it, no entry made), and the next
+/// moment, the read ended, names it and takes what the look did not. The bound is the look's
+/// (50 ms here), far below the share (2 s of an 8 s close).
+#[test]
+fn the_daemons_read_at_the_first_look_ends_with_the_looks_bound() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let t = world();
+    let go = Arc::new(AtomicBool::new(false));
+    let g = Arc::clone(&go);
+    let daemon = Daemon::read(move || {
+        while !g.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(daemon_id())
+    });
+    let began = Instant::now();
+    let lk = Look { daemon: daemon.clone(), by: Some(began + Duration::from_secs(8)), ..look() };
+    let mut set = crate::host::tied::snapshot(&t, lk, Some(began + Duration::from_millis(50)));
+    let took = began.elapsed();
+    go.store(true, Ordering::SeqCst);
+    assert!(took < Duration::from_secs(2), "the first look waited for the read's share of the close: {took:?}");
+    assert!(!set.entries().iter().any(|e| e.id().pid == 201), "201 judged against a daemon not named: {:?}", set.entries());
+    while daemon.reading() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    crate::host::ending::give(&mut set, &t, libc::SIGTERM, Instant::now() + Duration::from_secs(3600), None);
+    assert_eq!(t.sends_to(201), [libc::SIGTERM], "{:?} {:?}", set.incomplete, t.trace());
+}

@@ -123,7 +123,7 @@ impl Table for Unkillable {
 /// table that cannot be listed by then gives the held leader alone, and why (6.0, A4), under
 /// the boot when that is read, so that a later moment lists it again.
 pub fn snapshot(table: &dyn Table, look: Look, until: Option<Instant>) -> Set {
-    Set::read_within(table, look.clone(), until).unwrap_or_else(|why| Set::held_only_on(table, look, why))
+    Set::snapshot(table, look, until)
 }
 
 #[cfg(test)]

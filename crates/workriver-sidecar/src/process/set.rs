@@ -112,6 +112,27 @@ impl Daemon {
         (self.read)()
     }
 
+    /// The daemon as it is named now, the read given the earlier of [`DAEMON_SHARE`] of what is
+    /// left before `by` and a look's bound `until` (6.1.1: the first look keeps its 0.5 s).
+    /// None when the look's bound came first, or an earlier read has not ended, with the
+    /// close's time still running: no answer yet, which a later look asks again.
+    pub fn now_within(&self, by: Option<Instant>, until: Option<Instant>) -> Option<Result<Identity, String>> {
+        let Some(until) = until.filter(|u| by.is_none_or(|b| *u < b)) else { return Some(self.now_by(by)) };
+        let asked = Instant::now();
+        let share = by.map(|b| asked + b.saturating_duration_since(asked) / DAEMON_SHARE);
+        if asked >= until || self.busy.load(Ordering::SeqCst) {
+            return None;
+        }
+        match share {
+            Some(s) if s <= until => Some(self.now_by(by)),
+            _ => match self.read_by(until) {
+                Ok(d) => Some(Ok(d)),
+                Err(Some(why)) => Some(Err(why)),
+                Err(None) => None,
+            },
+        }
+    }
+
     /// The daemon as it is named now, the read given [`DAEMON_SHARE`] of what is left before
     /// `by` (none: no bound). **The allowance is one point in time, taken before the reader
     /// is started**, and an answer is taken only when the read ended by then (the reader
@@ -127,8 +148,14 @@ impl Daemon {
         }
         let cutoff = asked + left / DAEMON_SHARE;
         let late = || format!("the daemon's identity was not read within its share of the close's time ({} ms)", (cutoff - asked).as_millis());
+        self.read_by(cutoff).map_err(|e| e.unwrap_or_else(late))
+    }
+
+    /// One read, its answer taken only when it ended by `cutoff`: why not (none: it ran out).
+    /// The read runs on a thread of its own; no other is started while it runs.
+    fn read_by(&self, cutoff: Instant) -> Result<Identity, Option<String>> {
         if self.busy.swap(true, Ordering::SeqCst) {
-            return Err("an earlier read of the daemon's identity has not ended".into());
+            return Err(Some("an earlier read of the daemon's identity has not ended".into()));
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let (read, busy) = (Arc::clone(&self.read), Arc::clone(&self.busy));
@@ -140,13 +167,13 @@ impl Daemon {
         });
         if let Err(e) = spawned {
             self.busy.store(false, Ordering::SeqCst);
-            return Err(format!("the daemon's identity cannot be read: {e}"));
+            return Err(Some(format!("the daemon's identity cannot be read: {e}")));
         }
         #[cfg(test)]
         std::thread::sleep(self.stall);
         match rx.recv_timeout(cutoff.saturating_duration_since(Instant::now())) {
-            Ok((r, ended)) if ended <= cutoff => r,
-            _ => Err(late()),
+            Ok((r, ended)) if ended <= cutoff => r.map_err(Some),
+            _ => Err(None),
         }
     }
 }
@@ -648,20 +675,48 @@ impl Set {
     /// The same, looking for processes no later than `until` (6.1.1: the first snapshot's
     /// nearer bound), the close's own deadline kept for everything else.
     pub fn read_within(table: &dyn Table, look: Look, until: Option<Instant>) -> Result<Set, String> {
+        Set::first(table, look, until).map_err(|(_, why)| why)
+    }
+
+    /// A close's first set (6.1.1), looking for processes no later than `until`: one read of
+    /// `table`, or, when its listing fails or runs out of time, the held leader alone under the
+    /// boot that read gave ([`Set::held_only`], its boot none when that could not be read), so
+    /// that a later moment lists the table again and names the daemon then.
+    pub fn snapshot(table: &dyn Table, look: Look, until: Option<Instant>) -> Set {
+        match Set::first(table, look.clone(), until) {
+            Ok(set) => set,
+            Err((boot, why)) => {
+                let mut set = Set::held_only(look, why);
+                if let Some(boot) = boot {
+                    for e in &mut set.entries {
+                        e.id.boot = boot.clone();
+                    }
+                    set.boot = boot;
+                }
+                set
+            }
+        }
+    }
+
+    /// [`Set::read_within`], or why not and the boot when it was read.
+    fn first(table: &dyn Table, look: Look, until: Option<Instant>) -> Result<Set, (Option<String>, String)> {
         let until = nearer(until, look.by);
         if look.late() {
-            return Err(format!("{LATE}: the processes were not listed"));
+            return Err((None, format!("{LATE}: the processes were not listed")));
         }
-        let boot = table.boot().map_err(|e| format!("the boot cannot be read: {e}"))?;
+        let boot = table.boot().map_err(|e| (None, format!("the boot cannot be read: {e}")))?;
         if look.late() || until.is_some_and(|b| Instant::now() >= b) {
-            return Err(format!("{CUT}: the processes were not listed"));
+            return Err((Some(boot), format!("{CUT}: the processes were not listed")));
         }
-        let rows = Rows::of(table, until).map_err(|e| format!("the processes cannot be listed: {e}"))?;
-        // The daemon, asked for only while time remains (a listing may have taken it all),
-        // within its share of what is left.
+        let rows = match Rows::of(table, until) {
+            Ok(r) => r,
+            Err(e) => return Err((Some(boot), format!("the processes cannot be listed: {e}"))),
+        };
         let mut set = Set { look, boot, named: None, entries: Vec::new(), incomplete: Vec::new() };
-        set.name();
-        set.scan(table, rows, until, None);
+        // The daemon named first; a scan judges no row against a daemon not named yet.
+        if set.name(until) {
+            set.scan(table, rows, until, None);
+        }
         // The held leader first, whatever the order of the read; one that is not listed (gone
         // from the table, or its read raced) is still held. One no longer held is listed by
         // its hold: ended once reaped, unverifiable when its wait failed.
@@ -675,14 +730,21 @@ impl Set {
     }
 
     /// The daemon named by a read now, with a listing read into the set (A2), asked only while
-    /// the close's time remains (a listing may have taken it all), within its share of what is
-    /// left; what could not be read is noted.
-    fn name(&mut self) {
-        let named = if self.look.late() { Err(LATE.to_string()) } else { self.look.daemon.now_by(self.look.by) };
+    /// the close's time remains (a listing may have taken it all), within the earlier of its
+    /// share of what is left and this look's bound `until`; what could not be read is noted.
+    /// False when this look's bound came first (or an earlier read has not ended), the close's
+    /// time still running: it is not named yet, and the next scan that lists asks again.
+    fn name(&mut self, until: Option<Instant>) -> bool {
+        let named = if self.look.late() { Some(Err(LATE.to_string())) } else { self.look.daemon.now_within(self.look.by, until) };
+        let Some(named) = named else {
+            self.note(format!("{CUT}: the daemon was not named, and the processes listed were not looked at"));
+            return false;
+        };
         if let Err(why) = &named {
             self.note(format!("the daemon's identity: {why}"));
         }
         self.named = Some(named);
+        true
     }
 
     /// The held leader's own entry, by its hold.
@@ -728,7 +790,7 @@ impl Set {
             }
         };
         let mut set = Set { look, boot, named: None, entries: Vec::new(), incomplete: Vec::new() };
-        set.name();
+        set.name(None);
         let open = entries.iter().any(|k| k.state == State::Open);
         let none = HashMap::new();
         let by_pid = rows.as_ref().unwrap_or(&none);
@@ -772,20 +834,6 @@ impl Set {
         Set { look, boot: String::new(), named: None, entries, incomplete: vec![why] }
     }
 
-    /// The held child alone, its listing failed or out of time, under the boot `table` reads
-    /// now (6.1.1: the held leader is kept, and a later moment lists the table again and names
-    /// the daemon then). None read: nothing compares, as [`Set::held_only`].
-    pub fn held_only_on(table: &dyn Table, look: Look, why: String) -> Set {
-        let mut set = Set::held_only(look, why);
-        if let Ok(boot) = table.boot() {
-            for e in &mut set.entries {
-                e.id.boot = boot.clone();
-            }
-            set.boot = boot;
-        }
-        set
-    }
-
     /// A new scan at a moment (6.1 step 6): what is not in the set yet, taken by [`admit`],
     /// the scan's one admission: what the held harness still ties by its tree or its session
     /// is taken by that tie and never asked for its environment; what nothing structural ties,
@@ -816,8 +864,8 @@ impl Set {
             }
         };
         // A set that had no listing names the daemon now, at its first scan that lists (A2).
-        if self.named.is_none() {
-            self.name();
+        if self.named.is_none() && !self.name(until) {
+            return;
         }
         self.scan(table, rows, until, give);
     }
