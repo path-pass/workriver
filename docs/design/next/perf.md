@@ -1,6 +1,12 @@
 # next: performance on a large data set
 
-The numbers are the user's and are fixed. The way of measuring is direction; what it needs
+**Whose numbers.** The user accepted the first numbers as aims and left the blocking tier to
+the manager (2026-11-30: «数值可以 我希望你定两档 这个作为努力目标 达不成以后改善不强制阻塞
+另一档作为阻塞目标»). The numbers the user fixed explicitly stay the user's: decision 41
+(switching to a large intent 200 ms / 500 ms, the graph's first layout 1 s / 1.5 s with a
+placeholder; items 2 and 16) and decision 148 (the page idle in WebKit at most 1 % of one
+core, [page.md](page.md) section 21). The others are the manager's and can be adjusted. The
+way of measuring is direction; what it needs
 of the tables is fixed now (section 3). The main document is [README.md](README.md); the
 architecture is [services.md](services.md).
 

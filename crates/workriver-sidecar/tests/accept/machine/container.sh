@@ -6,24 +6,51 @@
 # a live run is refused with it. Needs docker; the container gets NET_ADMIN for the rule, IPv6 on
 # its loopback for the rule's checks, and no seccomp filter (below).
 #
-#   bash crates/workriver-sidecar/tests/accept/machine/container.sh BUNDLE_DIR [arm64|amd64]
+#   bash crates/workriver-sidecar/tests/accept/machine/container.sh BUNDLE_DIR [arm64|amd64] [signin]
 #
 # BUNDLE_DIR: bundle.sh's output (accept-bundle-<arch>.tar.gz and its .sha256). Prints each run's
 # verdict lines and exit, the time taken, and the container's peak memory (cgroup v2). Only when
 # both dry runs passed does it write the digest it proved (accept-bundle-<arch>.proved), which
-# ec2.sh's create requires; a failed proof writes none.
+# ec2.sh's create requires; a failed proof writes none. NOTE: setup.sh installs, and the dry runs
+# start, the real Codex and Claude Code CLIs in the container (against the stand-ins: no key, no
+# account, no model).
+#
+# With `signin`: the signin mode's proof alone, and no real harness. Neither setup.sh nor any
+# harness runs: python3 and openssl from Ubuntu's archive, then the bundle's own signin_test.py
+# (the driver and the fixture against a fake CLI, loopback) and signin_state_test.sh (the hosts
+# file and nat rule code against a fake iptables). It writes accept-bundle-<arch>.proved-signin,
+# which ec2.sh's `create signin` accepts and the other modes do not.
 set -euo pipefail
 
 dir=$(cd "${1:?the bundle folder}" && pwd)
 arch=${2:-arm64}
+proof=${3:-}
 case "$arch" in arm64|amd64) ;; *) echo "container: arm64 or amd64" >&2; exit 2 ;; esac
+case "$proof" in ""|signin) ;; *) echo "container: the third argument is signin or nothing" >&2; exit 2 ;; esac
 b=accept-bundle-$arch.tar.gz
 [ -f "$dir/$b" ] && [ -f "$dir/accept-bundle-$arch.sha256" ] || { echo "container: no bundle in $dir" >&2; exit 2; }
 # Ubuntu 24.04 as pulled for this proof (its index digest).
 sha=$(cat "$dir/accept-bundle-$arch.sha256")
-rm -f "$dir/accept-bundle-$arch.proved"
+rm -f "$dir/accept-bundle-$arch.proved" "$dir/accept-bundle-$arch.proved-signin"
 image=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 started=$(date +%s)
+if [ "$proof" = signin ]; then
+  docker run --rm --platform "linux/$arch" -v "$dir:/bundle:ro" -e SHA="$sha" -e B="$b" \
+    "$image" bash -euo pipefail -c '
+      echo "$SHA  /bundle/$B" | sha256sum -c - >/dev/null
+      tar -xzf "/bundle/$B" -C /opt
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq >/dev/null
+      apt-get install -y -qq --no-install-recommends python3 openssl >/dev/null
+      python3 -I /opt/accept/machine/signin_test.py
+      bash /opt/accept/machine/signin_state_test.sh
+      echo "container: peak memory $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"
+    '
+  echo "container: the signin proof passed in $(( $(date +%s) - started )) s (a fake CLI; no real harness ran)"
+  echo "$sha" > "$dir/accept-bundle-$arch.proved-signin.part"
+  mv "$dir/accept-bundle-$arch.proved-signin.part" "$dir/accept-bundle-$arch.proved-signin"
+  exit 0
+fi
 # seccomp=unconfined: Docker's default profile refuses the user namespace Codex's sandbox makes
 # (an EC2 instance has no such filter; setup.sh checks the namespace either way).
 docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt seccomp=unconfined --sysctl net.ipv6.conf.all.disable_ipv6=0 \

@@ -317,8 +317,9 @@ pub struct IntentEdit {
     pub size: Option<Option<Size>>,
 }
 
-/// What `line add` makes. A line that produces no code names no repository, and then no
-/// branch, base or worktree.
+/// What `line add` makes. As built, a line that produces no code names no repository, and
+/// then no branch, base or worktree. Not built yet: the user decided (2026-12-10) that every
+/// line names a repository, a branch and a base (data.md, `line`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewLine {
     pub title: String,

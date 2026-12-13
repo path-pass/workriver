@@ -3,8 +3,12 @@
 # accept-ec2.md): every AWS call of a run is in here, so no command is typed by hand.
 #
 #   ec2.sh WORK bundle                 build the Linux arm64 bundle into WORK/bundle and prove it
-#                                      in a container (container.sh; no AWS call)
-#   ec2.sh WORK create codex|claude    make the bucket, role, profile, group and instance
+#                                      in a container (container.sh; no AWS call): setup.sh and
+#                                      both harnesses dry, the real Claude Code CLI included
+#   ec2.sh WORK bundle signin          the same bundle, its proof the signin mode's alone: the
+#                                      driver, the fixture and the state code against a fake CLI;
+#                                      no setup.sh, no real harness (for `create signin` only)
+#   ec2.sh WORK create codex|claude|signin   make the bucket, role, profile, group and instance
 #   ec2.sh WORK run STEP               run one step on the machine, then collect its archive
 #   ec2.sh WORK collect STEP           collect a step's archive again (when that part failed)
 #   ec2.sh WORK open STEP              list a collected archive and extract it, safely (the only
@@ -26,7 +30,10 @@
 #   (workriver/accept/anthropic-key, its ARN looked up by `create` and granted exactly), and
 #   nothing of Bedrock. This script never reads the secret's value: root on the machine does, for
 #   a live Claude step, and hands it to the broker.
-# Either way the proxy opens Mantle's host alone.
+# - `signin`: what the Claude CLI does when its subscription sign-in expires and comes back,
+#   measured against a local fixture with made-up logins (accept-ec2.md section 9). No key, no
+#   secret, no model: the role reads the bundle and writes the evidence, nothing else.
+# In the first two the proxy opens Mantle's host alone; `signin` stops it for its run.
 #
 # Steps, in order (each needs the ones it names; `status` says which may run). codex:
 #   setup      the bundle fetched by the role, its SHA-256 checked, unpacked, setup.sh  (free)
@@ -43,6 +50,9 @@
 #   paid-2     the agent's own workriver command, the guide as it is (case own_cli)     (paid)
 #   paid-3     the rest of the first batch (approve, question, stop, decline, cancel,
 #              file)                                                                    (paid)
+# signin:
+#   setup      as above, and the second CLI version (signin.sh setup)                   (free)
+#   measure    the controls, then the cases, both versions, offline (signin.sh measure) (free)
 # A paid step runs once. Before it, every earlier step's archive must be collected and its
 # needs met: paid-1 needs the mode's dry step passed; paid-2 needs paid-1's tool PASS; paid-3
 # needs paid-2 ended with a verdict (a FAIL there is the finding); codex's paid-4 needs paid-3
@@ -59,6 +69,9 @@ MODEL_ID=openai.gpt-6-luna
 # approval_review_preferred_model() (accept-ec2.md section 2.1). No setting chooses another.
 REVIEW_MODEL_ID=openai.gpt-5.6-luna
 LIFETIME_MIN=180
+# AWS's managed policy for SSM, which no role of a run carries any more (it allows
+# ssm:GetParameter(s) on every parameter of the account: accept-ec2.md section 2.5). Named only so
+# that destroy detaches it from a role made before that change; create and run refuse such a role.
 ROLE_SSM=arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 BUNDLE=accept-bundle-arm64.tar.gz
 AMI_PARAM=/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
@@ -81,6 +94,7 @@ rec() { printf '%s=%s\n' "$1" "$2" >> "$M"; }
 # The run's steps, by its mode (a run without a manifest has none yet).
 case "$(m mode)" in
   claude) STEPS="setup dry-claude paid-1 paid-2 paid-3" ;;
+  signin) STEPS="setup measure" ;;
   *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4" ;;
 esac
 
@@ -103,6 +117,21 @@ gone() {
   return 1
 }
 must() { call "$@" || die "aws $1 $2: ${ERR:0:300}"; }
+
+# The role carries no managed policy (accept-ec2.md 2.5), read in one place: `load`, which every
+# subcommand that reads a manifest passes through; destroy and verify alone skip it. One there (a
+# role of the shape before 2.5, resumed) is a refusal, never detached here: destroy removes it
+# with the role. A failed read is the same refusal, whatever AWS answered (a refusal included).
+# A run that has not made its role yet has nothing to read: create makes it with none.
+no_managed() {
+  [ -n "$(m role.made)" ] || return 0
+  local e n s=0
+  e=$(mktemp "${TMPDIR:-/tmp}/ec2.XXXXXX")
+  n=$(aws iam list-attached-role-policies --role-name "$NAME" --query 'length(AttachedPolicies)' --output text 2>"$e") || s=$?
+  local err; err=$(head -c 300 "$e"); rm -f "$e"
+  [ "$s" = 0 ] || die "the role $NAME's managed policies could not be read ($(tr '\n' ' ' <<<"$err")): destroy first, then create again"
+  [ "$n" = 0 ] || die "the role $NAME carries a managed policy ($n attached): destroy first, then create again"
+}
 
 # The signed-in account must be the run's: nothing is done in another account.
 the_account() {
@@ -163,31 +192,42 @@ load() {
   [ -f "$M" ] || die "no manifest in $WORK: create first"
   RUN=$(m run) NAME=$(m name) BUCKET=$(m bucket) ID=$(m instance)
   the_account
+  case "$verb" in destroy|verify) ;; *) no_managed ;; esac
 }
 
 # --- bundle ------------------------------------------------------------------------------------
 do_bundle() {
-  [ ! -e "$WORK/bundle/accept-bundle-arm64.proved" ] || die "$WORK/bundle has a proved bundle already"
+  local proof=${1:-}
+  case "$proof" in
+    ""|signin) ;;
+    *) die "bundle, or bundle signin" ;;
+  esac
+  [ ! -e "$WORK/bundle/accept-bundle-arm64.proved" ] && [ ! -e "$WORK/bundle/accept-bundle-arm64.proved-signin" ] \
+    || die "$WORK/bundle has a proved bundle already"
   # A bundle left by a failed proof is built again.
   rm -f "$WORK/bundle/$BUNDLE" "$WORK/bundle/accept-bundle-arm64.sha256"
   bash "$HERE/bundle.sh" "$WORK/bundle" arm64
-  # Its proof in a container, as on the machine (dry, both harnesses; no AWS host reached).
-  bash "$HERE/container.sh" "$WORK/bundle" arm64
+  # Its proof in a container, as on the machine (no AWS host reached): dry, both harnesses; or
+  # the signin mode's, a fake CLI alone.
+  bash "$HERE/container.sh" "$WORK/bundle" arm64 $proof
 }
 
 # --- create ------------------------------------------------------------------------------------
 do_create() {
   local mode=${1:-}
   case "$mode" in
-    codex|claude) ;;
-    *) die "create codex, or create claude" ;;
+    codex|claude|signin) ;;
+    *) die "create codex, create claude, or create signin" ;;
   esac
   local b=$WORK/bundle/$BUNDLE
   [ -f "$b" ] && [ -f "$WORK/bundle/accept-bundle-arm64.sha256" ] || die "no bundle: run '$0 $WORK bundle' first"
   local sha; sha=$(cat "$WORK/bundle/accept-bundle-arm64.sha256")
   [ "$(sha256 "$b")" = "$sha" ] || die "the bundle is not the one its SHA-256 names"
-  [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved" 2>/dev/null)" = "$sha" ] \
-    || die "the bundle has not passed its proof in a container: run '$0 $WORK bundle' again"
+  # codex and claude need the whole proof; signin either (its own proves what signin runs).
+  if [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved" 2>/dev/null)" = "$sha" ]; then :
+  elif [ "$mode" = signin ] && [ "$(cat "$WORK/bundle/accept-bundle-arm64.proved-signin" 2>/dev/null)" = "$sha" ]; then :
+  else die "the bundle has not passed its proof in a container: run '$0 $WORK bundle' again"
+  fi
   if [ -f "$M" ]; then
     [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
     [ -z "$(m created)" ] || die "created already (status, run, destroy)"
@@ -238,7 +278,10 @@ do_create() {
 
   # The role: EC2 only; the one bundle read, the run's evidence written; for codex inference on
   # the run's model and its review's, short-term keys only, no secret (accept-ec2.md section
-  # 2.1); for claude the one secret's value, nothing of Bedrock (section 2.2). No Get*/List*.
+  # 2.1); for claude the one secret's value, nothing of Bedrock (section 2.2). No Get*/List* of
+  # Bedrock or S3.
+  # Every mode: what SSM's agent needs to be reached by Run Command, and nothing it could read
+  # the account with (section 2.5): no managed policy is attached.
   local trust policy
   trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
   policy=$(python3 -I -c 'import json,sys
@@ -252,7 +295,16 @@ codex = [
   {"Sid": "ShortTermKeysOnly", "Effect": "Allow", "Action": "bedrock-mantle:CallWithBearerToken", "Resource": "*",
    "Condition": {"StringEquals": {"bedrock-mantle:BearerTokenType": "SHORT_TERM"}}}]
 claude = [{"Sid": "TheKey", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": secret}]
-print(json.dumps({"Version": "2012-10-17", "Statement": (codex if mode == "codex" else claude) + [
+# The SSM agent (accept-ec2.md 2.5): its heartbeat, its channels to the service (Run Command
+# and Session Manager), and the older way Run Command reaches it, the message delivery service.
+agent = [{"Sid": "TheAgent", "Effect": "Allow", "Resource": "*", "Action": [
+  "ssm:UpdateInstanceInformation",
+  "ssmmessages:CreateControlChannel", "ssmmessages:CreateDataChannel",
+  "ssmmessages:OpenControlChannel", "ssmmessages:OpenDataChannel",
+  "ec2messages:AcknowledgeMessage", "ec2messages:DeleteMessage", "ec2messages:FailMessage",
+  "ec2messages:GetEndpoint", "ec2messages:GetMessages", "ec2messages:SendReply"]}]
+# signin: the bundle and the evidence alone (no secret, nothing of Bedrock).
+print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude": claude, "signin": []}[mode] + agent + [
   {"Sid": "TheBundle", "Effect": "Allow", "Action": "s3:GetObject",
    "Resource": f"arn:aws:s3:::{b}/bundle/accept-bundle-arm64.tar.gz"},
   {"Sid": "TheEvidence", "Effect": "Allow", "Action": "s3:PutObject", "Resource": f"arn:aws:s3:::{b}/out/{r}/*"}]}))' \
@@ -266,8 +318,6 @@ print(json.dumps({"Version": "2012-10-17", "Statement": (codex if mode == "codex
   tagged_role "$NAME" || die "the role $NAME does not carry $TAGK=$RUN: not used"
   must iam put-role-policy --role-name "$NAME" --policy-name "$NAME" --policy-document "$policy"
   rec role.policy 1
-  must iam attach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM"
-  rec role.ssm 1
   if [ -z "$(m profile.made)" ]; then
     if call iam get-instance-profile --instance-profile-name "$NAME"; then die "an instance profile $NAME exists already: not this run's"; fi
     gone || die "iam get-instance-profile: ${ERR:0:200}"
@@ -370,6 +420,7 @@ srec() { mkdir -p "$WORK/steps"; printf '%s=%s\n' "$2" "$3" >> "$WORK/steps/$1.r
 
 step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
   PAID=0 NEEDS=""
+  case " $STEPS " in *" $1 "*) ;; *) die "no step $1 (steps: $STEPS)" ;; esac
   case "$(m mode)/$1" in
     */setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
     */dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
@@ -381,6 +432,8 @@ step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
     codex/paid-2) HARNESS=codex MODE=live CASES=own_cli SECS=900 PAID=1 NEEDS="paid-1:pass" ;;
     codex/paid-3) HARNESS=codex MODE=live CASES=own_cli_hint SECS=900 PAID=1 NEEDS="paid-1:pass paid-2:ended" ;;
     codex/paid-4) HARNESS=codex MODE=live CASES=escalate,question,stop,file SECS=1800 PAID=1 NEEDS="paid-1:pass paid-3:ended" ;;
+    # One verdict: the controls (the fixture believed); the cases measure and have none.
+    signin/measure) HARNESS=claude MODE=signin CASES=controls SECS=3600 NEEDS="setup:pass" ;;
     *) die "no step $1 (steps: $STEPS)" ;;
   esac
 }
@@ -442,18 +495,22 @@ do_run() {
       "echo '$(m bundle_sha)  /root/$BUNDLE' | sha256sum -c -" \
       'test ! -e /opt/accept' \
       "tar --no-same-owner -xzf /root/$BUNDLE -C /opt" \
-      'bash /opt/accept/machine/setup.sh'
+      'bash /opt/accept/machine/setup.sh' \
+      "$( [ "$(m mode)" = signin ] && echo 'bash /opt/accept/machine/signin.sh setup' || echo true)"
     srec setup status "$STATUS"; srec setup code "${CODE:-none}"
     tail -n 5 "$WORK/steps/setup.out"
-    # The mode's own dry step comes next.
-    judge setup pass >/dev/null && say "setup: done; next: $0 $WORK run dry-$(m mode)" || die "setup did not pass: read $WORK/steps/setup.out"
+    # The mode's own first step comes next.
+    local first; first=$(cut -d' ' -f2 <<<"$STEPS")
+    judge setup pass >/dev/null && say "setup: done; next: $0 $WORK run $first" || die "setup did not pass: read $WORK/steps/setup.out"
     return 0
   fi
   local rid="$RUN-$step" log="/var/lib/accept/$RUN-$step.log"
   [ "$PAID" = 1 ] && say "$step is PAID: $MODE $HARNESS, cases $CASES"
-  # Root keeps the whole log on the machine; only run.sh's own lines come back.
+  local script="run.sh $MODE $HARNESS $CASES"
+  [ "$MODE" != signin ] || script="signin.sh measure"
+  # Root keeps the whole log on the machine; only the script's own lines come back.
   send "$step" "$SECS" 'install -d -m 0700 /var/lib/accept' \
-    "ACCEPT_RUN_ID=$rid bash /opt/accept/machine/run.sh $MODE $HARNESS $CASES > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
+    "ACCEPT_RUN_ID=$rid bash /opt/accept/machine/$script > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
   srec "$step" status "$STATUS"; srec "$step" code "${CODE:-none}"
   # Nothing free-form is taken from the machine's output: a verdict is a fixed word for an asked
   # case, once; the archive's name must be the one derived from the run and the step, its digest
@@ -528,8 +585,7 @@ do_collect() {
 do_open() {
   local step=${1:?a step}
   case " $STEPS " in *" $step "*) [ "$step" != setup ] || die "setup has no archive" ;; *) die "no step $step (steps: $STEPS)" ;; esac
-  [ -f "$M" ] || die "no manifest in $WORK"
-  RUN=$(m run)
+  load
   local a; a="$WORK/out/$(archive_of "$step")"
   [ "$(sr "$step" collected)" = yes ] && [ -f "$a" ] || die "$step's archive is not collected"
   [ ! -e "$WORK/open/$step" ] || die "$WORK/open/$step exists already"
@@ -628,6 +684,8 @@ do_destroy() {
   else die "the instance profile $NAME does not carry $TAGK=$RUN: not touched"; fi
   if tagged_role "$NAME"; then
     call iam delete-role-policy --role-name "$NAME" --policy-name "$NAME" || gone || die "delete-role-policy: ${ERR:0:300}"
+    # The one place a managed policy is detached (a role of the shape before accept-ec2.md 2.5):
+    # nothing else detaches, create and run refuse such a role.
     call iam detach-role-policy --role-name "$NAME" --policy-arn "$ROLE_SSM" || gone || die "detach-role-policy: ${ERR:0:300}"
     retry_until 120 "delete the role" iam delete-role --role-name "$NAME"
     say "role deleted"
@@ -706,7 +764,7 @@ do_verify() {
 }
 
 case "$verb" in
-  bundle) do_bundle ;;
+  bundle) do_bundle "${3:-}" ;;
   create) do_create "${3:-}" ;;
   run) do_run "${3:-}" ;;
   collect) do_collect "${3:-}" ;;

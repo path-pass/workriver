@@ -271,8 +271,13 @@ the open ones.
 | `handoff_message_id?` | Set by `team finish` only |
 
 **`line`** `+u` — `intent_id`, `no`, `title`, **`repository_id?`** (which repository it is
-in; empty, with the next three, for a line that produces no code), `branch?`, `base?`,
-`worktree?`,
+in), `branch?`, `base?`, `worktree?`. **Every line names a repository, a branch and a base**
+(the user, 2026-12-10: «所有的都必须挂在线上 不行吗», «无代码的线-》我不理解。这个为什么是事先决定
+不是事后决定», «可以»): no line is declared ahead as one that produces no code; whether a line
+has code is seen afterwards from its branch's commits, and a line with none has nothing to
+merge and is closed. **Not built yet**: the schema still allows the three empty. **Not
+decided**: whether a project may have no repository at all, and what a line is there.
+Its other columns:
 `state`: `open` / `closed` / `dropped`, `handoff_message_id?` (set by `line close` only).
 A `branch` is checked when it is written (README section 5.3): never its `base`, and
 `feat/`, `fix/`, `chore/` or `spike/` and a name. That prefix is the kind of the work; a
@@ -282,7 +287,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 
 | Column | |
 |---|---|
-| `intent_id`, `no`, `line_id?` | Task numbers start at 1 in each intent, including one that supersedes another |
+| `intent_id`, `no`, `line_id?` | Task numbers start at 1 in each intent, including one that supersedes another. **Every task is on a line** (the user, 2026-12-10, with the decision on `line` above): no task without a line, no rule by task kind. **Not built yet**: the column still allows empty |
 | `kind` | `implement` / `review` / `gate` / `research` |
 | `title`, `text` | |
 | `state` | `todo` / `doing` / `delivered` / `dropped`; a gate: `todo` / `waiting` / `answered` / `dropped` |
@@ -430,10 +435,12 @@ applied is a fault of ours: logged, its binding ended, the position left where i
 | `seen_at` | When it was last detected |
 | `passed_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: the last version that passed; the latest run's outcome and, for a failure, its summary |
 | `quota_seen_at?` | When an agent of that machine and harness last reported `unusable` with reason `quota`, written in the unit that applies it. That the harness is out of quota now is not stored: it is read, as "an agent there, not closed, carries `unusable_reason` `quota`" |
-| `questions?` | Codex only: `on` / `off`, whether its question feature is set in the user's Codex configuration, read there read-only at the machine service's start and on "detect again"; empty when it cannot tell. The one value of that file that is kept ([sidecar.md](sidecar.md) 14.1.3) |
+| `questions?` | Codex only: `on` / `off`, whether its question feature is set in the user's Codex configuration, read there read-only at the machine service's start and when the user adds the harness ("add harness", not built yet); empty when it cannot tell. The one value of that file that is kept ([sidecar.md](sidecar.md) 14.1.3) |
 
-Written from what the machine service reports at its start, on "detect again", and when a
-start fails because the harness is missing. No polling.
+A row is made only when the user confirms "add harness" on the machine's page, never at
+a service's start (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9;
+not built yet, its detail not designed yet); it is updated when a start fails because the
+harness is missing. No polling.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`. The subject is
 the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the

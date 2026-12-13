@@ -40,11 +40,16 @@ docker run --rm --platform "linux/$arch" \
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/accept/bin" "$stage/accept/machine"
+mkdir -p "$stage/accept/bin" "$stage/accept/machine/__fixtures__"
 cp "$out/cache/target-$arch/release/workriver-next" "$stage/accept/bin/"
 rel=$(sed 's|^/target/||' "$out/cache/target-$arch/accept_real.path")
 cp "$out/cache/target-$arch/$rel" "$stage/accept/bin/accept_real"
-cp "$here/setup.sh" "$here/run.sh" "$here/proxy.py" "$here/broker.py" "$here/scan.py" "$here/upload.py" "$stage/accept/machine/"
+cp "$here/setup.sh" "$here/run.sh" "$here/proxy.py" "$here/broker.py" "$here/scan.py" "$here/upload.py" \
+  "$here/signin.sh" "$here/signin_state.sh" "$here/signin_fixture.py" "$here/signin_cases.py" \
+  "$here/signin_test.py" "$here/signin_state_test.sh" "$stage/accept/machine/"
+# The signin mode's own tests, run by container.sh's signin proof: their stand-ins (a fake CLI, a
+# fake iptables), never run by the machine's steps.
+cp "$here/__fixtures__/fake_claude" "$here/__fixtures__/iptables" "$stage/accept/machine/__fixtures__/"
 tar -czf "$out/accept-bundle-$arch.tar.gz" -C "$stage" accept
 (cd "$out" && shasum -a 256 "accept-bundle-$arch.tar.gz" | cut -d' ' -f1 > "accept-bundle-$arch.sha256")
 echo "bundle: $out/accept-bundle-$arch.tar.gz, sha256 $(cat "$out/accept-bundle-$arch.sha256"), built in $(( $(date +%s) - started )) s"
