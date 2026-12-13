@@ -88,6 +88,11 @@ fn who_may_do_what_of_a_merge() {
     // A teamlead of another intent may not read it (substitution).
     let u = w.team("two");
     not_allowed(w.n.b.read(|v| merges::show(w.n.b, v, &u.tl, &id)));
+    // Nor settle it (T13, T13a: the teamlead of its intent): on one machine, the intent's scope
+    // is what keeps two teams apart.
+    not_allowed(w.merges().withdraw(&u.tl, &id));
+    not_allowed(w.merges().done(&u.tl, &id, "b1", Way::FastForward));
+    not_allowed(w.merges().failed(&u.tl, &id, "x"));
 }
 
 #[test]
