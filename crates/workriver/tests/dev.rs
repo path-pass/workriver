@@ -696,6 +696,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("message", "pos"),
     // The page's draft id of the user's post (chat.md 2; page.md P5).
     ("message", "draft"),
+    // A waiting gate's card, kept on its task (data.md 6, `card_message_id`).
+    ("task", "card_message_id"),
 ];
 const LATER_ROWS: &[(&str, &str)] = &[
     // A started to-do's draft, its record card and the card's place in the order.

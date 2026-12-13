@@ -219,6 +219,9 @@ pub struct Task {
     /// A gate: its result, and the answer that completed it.
     pub result: Option<GateResult>,
     pub answer: Option<InputId>,
+    /// A gate: the message that shows it waiting to the user (its card, page.md 8.2), kept in
+    /// the unit that makes it wait.
+    pub card: Option<MessageId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

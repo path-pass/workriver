@@ -1006,6 +1006,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 delivery: None,
                 result: None,
                 answer: None,
+                card: None,
             };
             self.b.insert_task(O, unit, &task)?;
             let mut after = new.after.clone();
@@ -1331,7 +1332,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
                 return Ok(false);
             }
             let sys = system()?;
-            self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?;
+            task.card = Some(self.posts.gate_waits(unit, &sys, &thread(&intent, &task), id)?);
             task.state = TaskState::Waiting;
             self.b.update_task(O, unit, &task)?;
             Ok(true)
