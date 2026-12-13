@@ -241,9 +241,9 @@ fn w26_the_message_of_a_gate_s_answer_is_written_to_the_teamlead_s_harness() {
     t.run();
     let thing: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE record_id = ?1 AND text LIKE 'The user answered%'", [gate.as_str()], |r| r.get(0)).unwrap();
     let id = workriver::delivery::prompt_id(&workriver::ids::ThingId::parse(&thing).unwrap(), &workriver_chat::Recipient::Teamlead.code());
-    let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v.to_string()).collect());
+    let prompts: Vec<String> = t.rig(&lead, |r| r.written.iter().filter(|(v, _)| v["t"] == json!("prompt") && v["id"] == json!(id)).map(|(v, _)| v["text"].as_str().unwrap().to_string()).collect());
     assert_eq!(prompts.len(), 1, "written once to the teamlead's harness");
-    assert!(prompts[0].contains("the button does nothing"), "{}", prompts[0]);
+    assert_eq!(prompts[0].split_once("\n\n").unwrap().1, "The user answered the gate: fail.");
     t.no_failures();
 }
 
