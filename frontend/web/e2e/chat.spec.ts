@@ -218,6 +218,47 @@ async function jumpTo(page: Page, at: string, m: { id: string }) {
   await expect(page.locator('[data-at]')).toHaveCount(1)
 }
 
+test('opening_a_channel_during_flow_measurement_reports_no_error', async ({ page, d }) => {
+  const { messages, at } = await longChannel(d)
+  await signedIn(page, d)
+  // Both answers must be ready before the graph mounts. Release the chat read in the
+  // renderer's first resize delivery, so the node measurement can flush a pending render.
+  // A route fulfilled from the test process would reach the page in a later task.
+  await page.addInitScript(() => {
+    let ready!: () => void
+    let release!: () => void
+    const chat = new Promise<void>(ok => (ready = ok))
+    const measured = new Promise<void>(ok => (release = ok))
+    const json = Response.prototype.json
+    Response.prototype.json = async function () {
+      const body = await json.call(this)
+      const url = new URL(this.url)
+      if (url.pathname === '/api/chat' && url.searchParams.has('around')) {
+        ready()
+        await measured
+      }
+      if (url.pathname.endsWith('/tasks')) await chat
+      return body
+    }
+    const Observer = window.ResizeObserver
+    window.ResizeObserver = class extends Observer {
+      constructor(tell: ResizeObserverCallback) {
+        super((entries, observer) => {
+          if (entries.some(e => e.target.matches('.react-flow__renderer'))) release()
+          tell(entries, observer)
+        })
+      }
+    }
+    // Chromium can report a resize error to the document alone.
+    const errors: string[] = []
+    Object.assign(window, { errors })
+    window.addEventListener('error', e => errors.push(e.message))
+  })
+  await jumpTo(page, at, messages.at(-1)!)
+  await expect(page.locator('.react-flow__node').first()).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([])
+})
+
 test('a_jump_lands_on_the_newest_message', async ({ page, d }) => {
   // The newest is a card taller than the rows around it: drawn at its real size, in view.
   const { messages, at } = await longChannel(d)
@@ -666,6 +707,66 @@ test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_
   await settled(page)
   await expect(page.locator(`[data-message="${start.body.card}"]`)).not.toBeInViewport()
   await expect(page.locator(`[data-message="${kept.id}"]`)).toBeInViewport()
+})
+
+test('the_first_page_replaces_the_placeholder_while_typing_and_messages_continue', async ({ page, d }) => {
+  const harbor = await project(d, 'harbor')
+  const place = `project:${harbor.id}`
+  await signedIn(page, d)
+  // Catch-up must not be what first draws the list. Hold it until the first page is visible.
+  let ready!: (id: string) => void
+  let release!: () => void
+  let follow!: () => void
+  const read = new Promise<string>(ok => (ready = ok))
+  const first = new Promise<void>(ok => (release = ok))
+  const shown = new Promise<void>(ok => (follow = ok))
+  await page.route(u => u.pathname === '/api/chat', async route => {
+    if (new URL(route.request().url()).searchParams.has('after')) {
+      await shown
+      return route.continue()
+    }
+    const response = await route.fetch()
+    const body: ChatPage = await response.json()
+    ready(body.messages.at(-1)!.id)
+    await first
+    await route.fulfill({ response })
+  })
+  await page.goto(`${d.origin}/p/${harbor.id}`)
+  const last = await read
+  const placeholder = page.locator('[data-conversation-title] ~ [data-placeholder]')
+  await expect(placeholder).toBeVisible()
+  // A real controlled input update every frame, starting before the read is released.
+  await page.locator('[data-box]').evaluate(box => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    let n = 0
+    function type() {
+      if (document.querySelector('[data-conversation-list]')) return
+      set.call(box, `typing ${++n}`)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      requestAnimationFrame(type)
+    }
+    type()
+  })
+  await say(d, place, 'During the first read')
+  release()
+  try {
+    do {
+      // Pace the stream by the page's unread reads, which continue even with catch-up held.
+      const reading = page.waitForResponse(r => {
+        const u = new URL(r.url())
+        return u.pathname === '/api/unread' && u.searchParams.get('place') === place
+      })
+      await say(d, place, 'While typing')
+      await reading
+    } while (!(await list(page).isVisible()))
+    await expect(list(page)).toHaveAttribute('data-last', last)
+    await expect(placeholder).toHaveCount(0)
+    await expect(page.locator('[data-box]')).toHaveValue(/^typing /)
+  } finally {
+    follow()
+  }
+  // Catch-up can advance by several pages and drop the earliest new messages.
+  await expect(list(page)).not.toHaveAttribute('data-last', last)
 })
 
 test('an_intent_whose_read_waits_shows_the_list_placeholder', async ({ page, d }) => {

@@ -929,7 +929,10 @@ conversation stays the one that was open.
   head names the worker made for it.
 - **Messages** are real rows: each one the list holds is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
-  it is turned off: with it a jump to an old message ended out of view in Chromium). They are
+  it is turned off: with it a jump to an old message ended out of view in Chromium).
+  **Manager's decision, 2026-12-14.** React Flow has its own React root so measuring its
+  nodes cannot flush the channel's first display or register a sibling's size observers
+  during the same resize delivery. Messages are
   read in pages of 50 (perf.md 3.1). Scrolling up reads the page before. A jump (from "needs
   you", an address) needs a read anchored at a message (section 14.1). A page is read at an
   end when the zone (below) reaches past it. A page is named by `pos`:

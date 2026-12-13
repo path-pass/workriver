@@ -6,7 +6,8 @@
 //
 // The page's marks (perf.md 5, `?perf=1`): `flow:data` when the tasks' read first answered,
 // `flow:drawn` when the graph is first drawn from it.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 import { Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, type AriaLabelConfig, type NodeProps } from '@xyflow/react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
@@ -18,6 +19,7 @@ import { useLive } from '../api/useLive'
 import type { Address } from '../app/address'
 import { FailedRead, Placeholder } from '../app/frames'
 import { Button } from '@/ui/primitives/button'
+import { TooltipProvider } from '@/ui/primitives/tooltip'
 import { perfMark } from '../app/perf'
 import { go } from '../app/route'
 import { branchTail, H, shapeOf, taskName, W, type Positions } from './graph'
@@ -100,11 +102,7 @@ function Tasks({ address, intentNo, lines, pickedLine }: { address: IntentAddres
   }, [tasks.data])
   if (tasks.error !== undefined && tasks.data === undefined) return <FailedRead error={tasks.error} retry={tasks.retry} />
   if (tasks.data === undefined) return <Placeholder rows={4} />
-  return (
-    <ReactFlowProvider>
-      <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} agents={agents.data} pickedLine={pickedLine} />
-    </ReactFlowProvider>
-  )
+  return <Graph address={address} intentNo={intentNo} lines={lines} tasks={tasks.data} agents={agents.data} pickedLine={pickedLine} />
 }
 
 const nodeTypes = { task: memo(TaskNode) }
@@ -123,18 +121,12 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
     () => drawingOf(picture, tasks, { intentNo, branchOf: l => branches.get(l) ?? null, agents: byAgent, picked, pickedLine, nodeRole: t('graph.aria.node') }, edgeWords, caches.current),
     [picture, tasks, intentNo, branches, byAgent, picked, pickedLine, t, edgeWords],
   )
-  const drawn = useRef(false)
-  useEffect(() => {
-    if (!picture || drawn.current) return
-    drawn.current = true
-    requestAnimationFrame(() => perfMark('flow:drawn'))
-  }, [picture])
   if (tasks.length === 0) return <p className="px-6 py-8 text-sm text-ink-2">{t('graph.empty')}</p>
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <LayoutLine state={state} retry={retry} />
       {picture ? (
-        <div className="flow-graph relative min-h-0 flex-1" aria-label={t('graph.label')} data-graph="" data-nodes={nodes.length}>
+        <Canvas count={nodes.length}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -158,12 +150,39 @@ function Graph({ address, intentNo, lines, tasks, agents, pickedLine }: { addres
             <MiniMap pannable nodeClassName={n => `mini-${(n.data as FlowNode['data']).look}`} />
             <Center id={picked} pos={picked ? picture.pos.get(picked) : undefined} />
           </ReactFlow>
-        </div>
+        </Canvas>
       ) : (
         state.kind === 'waiting' && <Placeholder rows={4} />
       )}
     </div>
   )
+}
+
+/**
+ * React Flow synchronously flushes its store when its nodes are measured. Give it its own
+ * root so that flush cannot mount the channel or renew the line key's observer mid-delivery.
+ */
+function Canvas({ count, children }: { count: number; children: ReactNode }) {
+  const { t } = useIntentText()
+  const host = useRef<HTMLDivElement>(null)
+  const root = useRef<Root | null>(null)
+  useLayoutEffect(() => {
+    root.current ??= createRoot(host.current!)
+    root.current.render(
+      <StrictMode>
+        <TooltipProvider delayDuration={400}>
+          <ReactFlowProvider>{children}</ReactFlowProvider>
+        </TooltipProvider>
+      </StrictMode>,
+    )
+  }, [children])
+  useLayoutEffect(() => () => {
+    // Unmount outside the parent commit. Strict Mode reattaches the ref in that same commit.
+    queueMicrotask(() => {
+      if (!host.current) root.current?.unmount()
+    })
+  }, [])
+  return <div ref={host} className="flow-graph relative min-h-0 flex-1" aria-label={t('graph.label')} data-graph="" data-nodes={count} />
 }
 
 /** The viewport that shows the picture's top left corner with a margin. */
@@ -211,6 +230,10 @@ export function LayoutLine({ state, retry }: { state: LayoutState; retry: () => 
 /** Scrolls the picked node into view when the address names one not fully in view. */
 function Center({ id, pos }: { id: string | null; pos: { x: number; y: number } | undefined }) {
   const flow = useReactFlow()
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => perfMark('flow:drawn'))
+    return () => cancelAnimationFrame(frame)
+  }, [])
   const { x, y } = pos ?? { x: NaN, y: NaN }
   useEffect(() => {
     if (id === null || Number.isNaN(x)) return
