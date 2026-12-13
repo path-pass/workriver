@@ -193,6 +193,9 @@ struct History {
     started_harness: bool,
     /// The leader was reaped: the loop holds no harness any more.
     reaped: bool,
+    /// An end finished with the leader not known gone (6.1.1): the loop said so, and the
+    /// record says neither `closed` nor `stopped`; the daemon settles what is left.
+    unconfirmed: bool,
     // The daemon.
     connected: bool,
     events_sent: bool,
@@ -274,7 +277,7 @@ impl History {
             let mut old = Rig::on(&path, 1);
             old.up();
             old.give(vec![prompt("prompt:old/human", 1, "x")]);
-            old.step(Input::Ended { reason: Some("gone".into()), group: CloseOutcome::default(), unlisted: false, left: CLOSE_ALL });
+            old.step(Input::Ended { reason: Some("gone".into()), group: CloseOutcome::default(), unlisted: false, left: CLOSE_ALL, leader_gone: true });
             2
         } else {
             1
@@ -336,6 +339,7 @@ impl History {
             exit_at: None,
             started_harness: false,
             reaped: false,
+            unconfirmed: false,
             connected: false,
             events_sent: false,
             after: None,
@@ -539,7 +543,7 @@ impl History {
                 }
                 // As the loop does: the snapshot before anything else, with the ties certain
                 // now; a close while the end of 2.8 runs adds to its set.
-                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.e.leader_gone());
+                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.e.waited());
                 let held = self.started_harness && !self.reaped;
                 let snap = self.snapshot(Moment::Close { leader_lives });
                 let unnamed = self.last_look_failed;
@@ -685,23 +689,26 @@ impl History {
         }
         let left = end.e.deadline().saturating_duration_since(self.now);
         let held = self.started_harness && !self.reaped;
-        for sig in end.e.moment(self.now) {
+        let sigs = end.e.moment(self.now);
+        // As the loop gives them: what the set holds, then what a new listing adds.
+        if !sigs.is_empty() {
+            workriver_sidecar::host::ending::give(&mut end.set, &t, &sigs, end.e.scan_until(), end.e.next_signal());
+        }
+        for sig in sigs {
             if sig == libc::SIGKILL {
                 end.kill = true;
             } else {
                 end.term = true;
             }
-            end.set.rescan(&t);
-            // The member, in the set and not yet sent this signal, is due it: with no daemon
-            // named it is not sent (sidecar.md 6).
+            // The member, in the set and not sent this signal before, was due it: with no
+            // daemon named it is not sent (sidecar.md 6).
             let due = self.h.member && end.set.entries().iter().any(|e| e.id().pid == MEMBER) && !end.sent.get(&MEMBER).is_some_and(|s| s.contains(&sig));
             if end.unnamed && due {
                 end.doubt.insert(MEMBER);
             }
-            end.set.signal(&t, sig);
         }
         // Decided on what is read after the signals.
-        let gone = end.set.gone(&t);
+        let gone = end.set.gone_until(&t, end.e.next_signal());
         let finished = end.e.finish(self.now, gone, self.h.stdout_closed || !held);
         for (pid, sig) in t.sends() {
             end.sent.entry(pid).or_default().push(sig);
@@ -768,6 +775,9 @@ impl History {
         let clean = group.alive.is_empty() && group.unverifiable.is_empty();
         let incomplete = !group.incomplete.is_empty();
         let head = Reader::open(&self.r.path).map(|r| r.head().unwrap()).unwrap_or(0);
+        // As the loop knows it, by the child's state: none started, its exit seen, or reaped.
+        let leader_gone = !self.started_harness || self.reaped || f.leader.is_some();
+        self.unconfirmed |= !leader_gone;
         if f.leader.is_some() {
             // The loop lets go of a harness whose leader it reaped: its input with it.
             self.reaped = true;
@@ -776,7 +786,7 @@ impl History {
                 self.pipe_closed = true;
             }
         }
-        self.input(Input::Ended { reason: f.leader, group, unlisted: incomplete, left });
+        self.input(Input::Ended { reason: f.leader, group, unlisted: incomplete, left, leader_gone });
         // What could not be read at the end is never recorded as a clean end with nothing
         // to say so.
         if clean && incomplete {
@@ -1493,7 +1503,17 @@ impl History {
         }
         let conn = rusqlite::Connection::open(&self.r.path).unwrap();
         let begun: Vec<String> = conn.prepare("SELECT id FROM entry WHERE state = 'begun'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-        if !begun.is_empty() {
+        if self.unconfirmed {
+            // Not known gone: this start's record says so, and says neither closed nor stopped.
+            let all = all_rows(&self.r);
+            let rows = &all[all.iter().rposition(|r| r.kind == "launch").unwrap_or(0)..];
+            if rows.iter().any(|r| r.kind == "closed" || r.kind == "stopped") {
+                self.violate("settled", "an end whose leader is not known gone is recorded closed or stopped");
+            }
+            if !rows.iter().any(|r| r.kind == "notice" && r.body["level"] == "warning" && r.body["text"].as_str().is_some_and(|t| t.contains("not confirmed"))) {
+                self.violate("settled", "an end whose leader is not known gone says nothing of it");
+            }
+        } else if !begun.is_empty() {
             self.violate("settled", &format!("entries still begun once both sides are quiet: {begun:?}"));
         }
         // What was stated last of each delivery of the last binding is the file's, unless the

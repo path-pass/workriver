@@ -127,13 +127,29 @@ pub fn environment(launch: &Launch, agent_token: &str) -> Environment {
     ])
 }
 
+/// A start that failed: why, what its end ended of the harness's group, and when a harness was
+/// started, its hold (its state says whether it is known gone) with its end's deadline.
+#[derive(Debug)]
+pub struct Failed {
+    pub reason: String,
+    pub group: CloseOutcome,
+    pub started: Option<(process::ChildHold, std::time::Instant)>,
+}
+
+impl Failed {
+    /// A start that failed before any harness was started.
+    fn before_spawn(reason: String) -> Box<Failed> {
+        Box::new(Failed { reason, group: CloseOutcome::default(), started: None })
+    }
+}
+
 /// Starts the harness. `harness.json` says "a harness of this generation is being started"
 /// before, and names the process right after (2.4). `fail`: the fail point (host::FAIL);
 /// `start:output`, `start:errors` or `start:exit` makes that helper's start fail, once a file
 /// `member` is in `dir` (the test's harness writes it when it has started a process of its
 /// group), so the failure comes with the harness's group already more than its leader.
-pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Environment, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Harness, (String, CloseOutcome)> {
-    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| (format!("cannot write {HARNESS_FILE}: {e}"), CloseOutcome::default()))?;
+pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Environment, ev: UnboundedSender<Ev>, fail: Option<&str>) -> Result<Harness, Box<Failed>> {
+    save(dir, &HarnessFile { generation: launch.generation, ..HarnessFile::default() }).map_err(|e| Failed::before_spawn(format!("cannot write {HARNESS_FILE}: {e}")))?;
     let mut cmd = std::process::Command::new(&command.program);
     cmd.args(&command.args)
         .current_dir(&launch.dir)
@@ -147,7 +163,7 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Envir
     for v in &command.remove {
         cmd.env_remove(v);
     }
-    let mut streams = process::StandardStreams::new().map_err(|e| (format!("cannot list the descriptors a harness must not inherit: {e}"), CloseOutcome::default()))?;
+    let mut streams = process::StandardStreams::new().map_err(|e| Failed::before_spawn(format!("cannot list the descriptors a harness must not inherit: {e}")))?;
     // SAFETY: setsid, proc_pidinfo and fcntl are system calls; nothing is allocated between
     // fork and exec (the list's room was made above).
     unsafe {
@@ -158,7 +174,7 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Envir
             streams.apply()
         });
     }
-    let mut child = cmd.spawn().map_err(|e| (format!("cannot start {}: {e}", command.program.display()), CloseOutcome::default()))?;
+    let mut child = cmd.spawn().map_err(|e| Failed::before_spawn(format!("cannot start {}: {e}", command.program.display())))?;
     let pid = child.id();
     let start = process::start(pid);
     let boot = process::boot().ok();
@@ -169,7 +185,10 @@ pub fn start(dir: &Path, launch: &Launch, command: &Command, environment: &Envir
         // failed: a harness whose pipes nobody reads, or whose exit nobody waits for, is
         // never left behind, nor anything its launch ties (6.1 step 3), each process by a
         // signal of its own (A5).
-        Err(reason) => Err((reason, end_failed(child, hold, start, launch))),
+        Err(reason) => {
+            let (group, by) = end_failed(child, hold.clone(), start, launch, dir);
+            Err(Box::new(Failed { reason, group, started: Some((hold, by)) }))
+        }
     }
 }
 
@@ -263,13 +282,15 @@ fn ready(child: &mut Child, dir: &Path, launch: &Launch, start: Option<u64>, boo
 /// machine's moments, one process a signal, each moment's rescan with it, until it is gone or
 /// the forced end's time is up (never longer). The leader is reaped only once its exit
 /// is seen; one still there at the deadline is reported `alive` and reaped by a thread of its
-/// own when it exits, nothing more sent to it. The outcome is the set's.
-fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch) -> CloseOutcome {
+/// own when it exits, nothing more sent to it (lost). The outcome is the set's, with the end's
+/// deadline; whether the harness is known gone is its hold's.
+fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, launch: &Launch, dir: &Path) -> (CloseOutcome, std::time::Instant) {
     let pid = child.id();
     // The forced end's clock runs from before the snapshot: the snapshot counts.
     let began = std::time::Instant::now();
     let by = began + super::ending::CLOSE_ALL;
-    let mut set = super::tied::snapshot(super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, by));
+    let table = super::tied::table(launch, dir, by);
+    let mut set = super::tied::snapshot(&*table, super::tied::look(launch, super::tied::reader(None, launch, by), Some((hold.clone(), start)), super::tied::Moment::Close { leader_lives: true }, by), Some(began + super::ending::FIRST_LOOK));
     let exited = || {
         let how = process::exited(pid).ok().flatten()?;
         let mut g = hold.lock();
@@ -282,7 +303,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
         std::thread::sleep(d);
         std::time::Instant::now()
     };
-    let (out, exit) = super::ending::drive(&process::Until(by), &mut set, began, exited, wait);
+    let (out, exit) = super::ending::drive(&*table, &mut set, began, std::time::Duration::ZERO, exited, wait);
     if exit.is_some() {
         let mut g = hold.lock();
         let _ = child.wait();
@@ -292,7 +313,7 @@ fn end_failed(mut child: Child, hold: process::ChildHold, start: Option<u64>, la
         *hold.lock() = process::ChildState::Lost;
         wait_apart(child);
     }
-    out
+    (out, by)
 }
 
 /// Waits for `child` on a thread of its own: its exit was not seen, so a wait may block.

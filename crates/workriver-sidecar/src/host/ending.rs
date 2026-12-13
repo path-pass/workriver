@@ -11,7 +11,8 @@
 //! that joins an end gives what it added moments of its own, inside what is left of it, and
 //! the end finishes at the deadline whatever is still there. **A look that comes late does
 //! what is overdue**: TERM and then KILL are given at the first look at or after their time,
-//! KILL due a look before the deadline at the latest. With no leader to wait for (none was
+//! KILL due a look before the deadline at the latest; both due at one look, each process has
+//! both in turn, the leader first ([`give`]). With no leader to wait for (none was
 //! started, or it was reaped before the close) TERM is due at once.
 
 use std::time::{Duration, Instant};
@@ -24,6 +25,10 @@ pub const CLOSE_TERM: Duration = Duration::from_secs(1);
 pub const CLOSE_KILL: Duration = Duration::from_secs(2);
 /// How often what is ended is looked at.
 pub const TICK: Duration = Duration::from_millis(50);
+/// The first snapshot of a close looks for processes for at most this long from the close
+/// (6.1.1, 14.5: the design's own number), so that the harness is asked to exit in its own way
+/// within the first second however slow the table is.
+pub const FIRST_LOOK: Duration = Duration::from_millis(500);
 
 /// How the end was left; what it ended is the set's to say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -67,8 +72,11 @@ impl Ending {
         Ending { held: false, ..Ending::new(since, Duration::ZERO) }
     }
 
-    /// Whether the leader has exited (or there is none).
-    pub fn leader_gone(&self) -> bool {
+    /// Whether the wait for the leader is over: none is held, or its wait returned (its exit
+    /// seen, or a wait that failed). It decides only when TERM is due and when the end may
+    /// finish; whether the leader is **known gone** is its hold's alone
+    /// ([`crate::process::ChildHold::known_gone`]).
+    pub fn waited(&self) -> bool {
         !self.held || self.leader.is_some()
     }
 
@@ -119,7 +127,7 @@ impl Ending {
         let mut sigs = Vec::new();
         let deadline = self.deadline();
         self.next_look = now + TICK;
-        if !self.termed && (self.leader_gone() || now >= self.term_at || now >= deadline.checked_sub(TICK).unwrap_or(deadline)) {
+        if !self.termed && (self.waited() || now >= self.term_at || now >= deadline.checked_sub(TICK).unwrap_or(deadline)) {
             self.termed = true;
             // A look before the deadline, so that what it ends is seen gone by then.
             self.kill_at = Some((now + CLOSE_KILL).min(deadline.checked_sub(TICK).unwrap_or(deadline)));
@@ -132,11 +140,44 @@ impl Ending {
         sigs
     }
 
+    /// When the next signal is due: TERM's time before TERM, KILL's after it; none after KILL.
+    /// What a moment's signals are given to yields to it ([`give`]), and so do the reads between
+    /// the moments.
+    pub fn next_signal(&self) -> Option<Instant> {
+        match (self.termed, self.killed) {
+            (false, _) => Some(self.term_at),
+            (true, false) => self.kill_at,
+            (true, true) => None,
+        }
+    }
+
+    /// Until when a scan at this look may look for new processes (6.1.1): the next signal's
+    /// due time (KILL, after TERM), or the last look before the deadline; a look before that,
+    /// so that what it adds is signalled and the due signal is not kept waiting.
+    pub fn scan_until(&self) -> Instant {
+        let last = self.limit.checked_sub(TICK).unwrap_or(self.limit);
+        let next = match self.kill_at {
+            Some(k) if !self.killed => k,
+            _ => last,
+        };
+        next.checked_sub(TICK).unwrap_or(next)
+    }
+
+    /// A look's work after its [`Ending::moment`], the same at every end (6.1 step 5; 6.1.1):
+    /// its signals `sigs` given to `set` on `table` ([`give`]), then whether everything the set
+    /// holds is gone, read after them; each yielding to the next signal.
+    pub fn act(&self, set: &mut crate::process::set::Set, table: &dyn crate::process::Table, sigs: &[libc::c_int]) -> bool {
+        if !sigs.is_empty() {
+            give(set, table, sigs, self.scan_until(), self.next_signal());
+        }
+        set.gone_until(table, self.next_signal())
+    }
+
     /// Read `gone` **after** sending signals. Finish when the leader and everything the set
     /// holds are gone, both pipes have been read to the end and the loop has taken every
     /// line. At the deadline, finish regardless and list any survivors as `alive`.
     pub fn finish(&mut self, now: Instant, gone: bool, drained: bool) -> Option<Finished> {
-        let done = self.leader_gone() && gone && drained;
+        let done = self.waited() && gone && drained;
         if !done && now < self.limit {
             return None;
         }
@@ -144,16 +185,19 @@ impl Ending {
     }
 }
 
-/// An end driven to its finish on one thread (a start that failed, 2.4): its
-/// moments given to `set` on `table`, each with its rescan; `exited` asked at each look
-/// whether the leader has exited (and how); `wait` sleeps up to the given time and gives the
-/// time after it. It returns by the deadline, whatever the processes do: the outcome, and the
-/// leader's exit if it was seen (only then is it to be reaped).
-/// `began` is when the end began, before its snapshot was taken: the snapshot counts.
-pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::Set, began: Instant, mut exited: impl FnMut() -> Option<String>, mut wait: impl FnMut(Duration) -> Instant) -> (crate::protocol::CloseOutcome, Option<String>) {
-    let mut end = Ending::new(began, Duration::ZERO);
+/// An end driven to its finish on one thread (a start that failed, 2.4, with TERM due at once):
+/// begun at `began`, before its snapshot was taken (the snapshot counts against the deadline),
+/// TERM due `term_after` later at the latest; its first look at the time after the snapshot, so
+/// the snapshot takes nothing of the time between TERM and KILL; its moments given to `set` on
+/// `table`, each with its rescan; `exited` asked at each look whether the leader has exited
+/// (and how); `wait` sleeps up to the given time and gives the time after it. Each look's
+/// finish and its wait are decided on the time after its work (a later time `wait` gave kept).
+/// It returns by the deadline, whatever the processes do: the outcome, and the leader's exit if
+/// it was seen (only then is it to be reaped).
+pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::Set, began: Instant, term_after: Duration, mut exited: impl FnMut() -> Option<String>, mut wait: impl FnMut(Duration) -> Instant) -> (crate::protocol::CloseOutcome, Option<String>) {
+    let mut end = Ending::new(began, term_after);
     let mut exit = None;
-    let mut now = began;
+    let mut now = Instant::now().max(began);
     loop {
         if exit.is_none()
             && let Some(how) = exited()
@@ -161,14 +205,25 @@ pub fn drive(table: &dyn crate::process::Table, set: &mut crate::process::set::S
             end.leader_exited(how.clone());
             exit = Some(how);
         }
-        for sig in end.moment(now) {
-            set.rescan(table);
-            set.signal(table, sig);
-        }
-        let gone = set.gone(table);
-        if end.finish(Instant::now().max(now), gone, true).is_some() {
+        let sigs = end.moment(now);
+        let gone = end.act(set, table, &sigs);
+        let after = Instant::now().max(now);
+        if end.finish(after, gone, true).is_some() {
             return (set.outcome(table), exit);
         }
-        now = wait(end.next_due().saturating_duration_since(now).min(TICK));
+        now = wait(end.next_due().saturating_duration_since(after).min(TICK));
     }
+}
+
+/// One moment's signals `sigs` (6.1 step 5; 6.1.1), the same at every end: what the set holds
+/// first, the held leader first, so no listing comes between a process already proved and its
+/// signals; then the table listed for what is new, no later than `until`, each process it adds
+/// given the same. Each process has a moment's signals in turn (TERM and KILL both due at a
+/// late look: each process both, the leader first), and each signal at most once. **Every
+/// send yields to the next signal** (`due`, [`Ending::next_signal`] after the moment): before
+/// each process, once it is due, the moment returns, and what was not reached is left for that
+/// signal and the outcome.
+pub fn give(set: &mut crate::process::set::Set, table: &dyn crate::process::Table, sigs: &[libc::c_int], until: Instant, due: Option<Instant>) {
+    set.signal_until(table, sigs, due);
+    set.rescan_within(table, Some(until), Some((sigs, due)));
 }

@@ -79,7 +79,7 @@ pub enum Settled {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Process {
     pub pid: u32,
-    /// The process's start, as `harness.json` writes it.
+    /// The process's start, as `harness.json` writes it; empty when it was never read.
     pub start: String,
     /// How it was found: a marker read, as `name=value`; empty for a process tied without
     /// one (sidecar.md 14.1.2, "a listed marker").

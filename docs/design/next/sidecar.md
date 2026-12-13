@@ -2205,6 +2205,14 @@ seems to need a rule of its own shows that one of these is read wrongly.
      of its own), never as the child it was; a later scan looks at it
      again for that. **A stated limit**: the process would have to exit, and its number be given
      to a new process of this account, between the two.
+   - **The identity is assumed, a boundary stated by the manager's decision of 2026-12-13 on the two reviews of the close fix (6.1.1) (text only)**: the same pid, the
+     same start time and the same boot are the same process. A table that shows two
+     processes so (a test's scripted table can: after the listing, the candidate's row
+     read again with the same pid and start, its parent now the machine service and its
+     session the harness's) is taken as one process that moved, and the later read decides:
+     with the start changed nothing is sent, with it kept the TERM goes. It has not been
+     seen on a real kernel, and a process cannot move into another tree. Covering it
+     would need a stronger identity, a design of its own, not built.
 4. **A read keeps its answers apart, and one that failed is never an answer.** An
    environment is read only to admit a process that no other tie takes (item 2), and
    **only a complete, unambiguous read that shows the value admits**; **a read that shows
@@ -2581,6 +2589,257 @@ TERM gives no event, so this one deadline stays.
 started, and one that exited and was reaped before the close (2.8), differ only in what
 step 3 finds: nothing for the first; for the second the marker alone, and steps 6
 and 7 run on them. Steps 4 and 5 have nothing to ask or to wait for then.
+
+#### 6.1.1 Steps 3–8 on a slow process table
+
+**What stands.** [Decisions 87 and 93](README.md) (2026-12-01), in the user's
+words and the record's words:
+
+- 87, «一定要按时间来定吗？» — “Time limits, first version: events first.”
+  The record calls for “a short forced end at a close, a few seconds.”
+  The 5 s is this version's choice (14.5).
+- 93, «不正常退出按进程树我能理解» and «进程树可以» — “At a close the harness is first
+  asked to exit the normal way; what is still there and is tied to the agent by
+  the process tree read while the harness lived, or by its session, is ended,
+  marker readable or not, each after its pid and start time are checked again.”
+- Rule A (6.0): “Ownership is proved, never matched.” “A group is a way to find
+  processes, never a thing to signal.” The user on this fix:
+  «修的时候提醒修根本原因 不要打补丁式修改».
+
+**What happened before.** The host waited for the snapshot before it closed the
+input. It waited for another listing before each signal, even for the child it
+held. In a test with just the harness and its child, both ignored TERM. Holding
+the third listing past 5 s prevented both KILLs. The core wrote `closed` with
+both `unverifiable` while both ran. With the same listing returned at once, both
+were gone at 3.01 s. The user confirmed this design for building on 2026-12-14
+(«这份设计可以开始实现-》 开始实现吧»); what follows is as built, and what is not
+built is marked so.
+
+**The user, 2026-12-14, on what the page shows** — «ui变化可以».
+While the close is owed and the machine sees the harness still running after
+the sidecar is gone, the agent is `lost` and the page says “closing: it cannot
+complete: its harness process is still running”.
+It becomes `closed` when the machine has established the harness is gone and
+the close has its receipt.
+
+> **Built.** Decisions 87 and 93, rule A, the one loop, the one send and the
+> one 5 s deadline are kept, including for a close that joins an end under way.
+>
+> **Built.** The held leader counts from the start: the entries already proved
+> are kept, and the snapshot is taken before the harness is asked to exit in its
+> own way, looking for processes for at most the first 0.5 s from the close
+> (`FIRST_LOOK`, 14.5). A snapshot whose listing fails or runs out keeps the held
+> leader under the boot it read, so a later moment lists again.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** The first look keeps its 0.5 s: the read of the machine
+> service's identity in it is bounded by the earlier of that look's bound and its
+> share of what remains of the close (a quarter), computed once, at the moment the
+> read is asked (`set::cutoff`). Cut by the look's bound, the
+> service is not named yet: no row is judged against it, nothing is made
+> `unverifiable` for that, and the next scan that lists names it. A failed
+> listing builds the leader's set under the boot that same read gave, without
+> reading the boot again.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** What a set knows of the machine service is one value: not
+> named yet (no listing has named it), read but not named (why), or named. A
+> send says the one that holds ("no listing has named the daemon yet" for the
+> held leader alone), never that the service differs from a read that named
+> none. A join keeps the identity its own read named unless the later read named
+> another, which then names none.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** The held leader is one entry whether its start was read or
+> not: while it is held its pid is the child's, so a listing's row of it
+> completes that entry (and a join matches the two reads' held entries by it);
+> it gets each signal once. Once reaped or lost, an identity is compared whole.
+> An entry made from the hold alone, its start not read, is marked a placeholder:
+> an identity read whole completes it, and it never replaces one, so a joining
+> close whose own listing failed leaves the start the earlier read gave (the
+> re-check of 2026-12-13). The row a send reads of the held child under its
+> lock completes it too, with no second read, so a table that can never be
+> listed still gives the receipt the start that send proved; one no row ever
+> completed is listed with its start empty, not known, never 0 (the third check
+> of 2026-12-14). A scan and a join find entries by one index of them.
+>
+> **Built.** When the snapshot ends or its time is up, the harness is given its
+> `leave` and its input is closed before the first signal (unchanged).
+>
+> **Built.** TERM is due at the leader's exit or 1 s from the close, whichever
+> comes first; KILL 2 s from the look that gives TERM, at the latest one look
+> (50 ms) before the deadline (unchanged).
+>
+> **Built.** With no leader to wait for, TERM is due at once (unchanged).
+>
+> **Built.** What is due is given at the first look at or after its time, in
+> order, while time remains. When one late look finds TERM and KILL both due,
+> each process has the two in turn, the held leader first, so no batch of TERMs
+> comes before the leader's KILL (the re-check of 2026-12-13).
+>
+> **Built.** At each moment the open entries already held are signalled first,
+> the leader first, by the one send; then the table is listed for new ones and
+> they are given that same signal (`ending::give`). What each identity has had
+> is kept, so it gets each signal at most once.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** The sends to what a scan newly found and the checks of what
+> is still alive yield at one point: before each process, the next signal's due
+> time is checked, and once it is due control returns to the moment, so that the
+> held leader and the members already known get KILL first. What was not reached
+> keeps its place for the KILL and for the final receipt. The one send and the
+> 5 s stay.
+>
+> **Built.** Every send keeps step 6's proofs and A2 and A3, including a fresh
+> read of the machine service's identity and the checks of the process and its
+> tie, with the child's lock held against reap (unchanged).
+>
+> **Built.** A scan has a nearer bound than the deadline: the TERM's scan looks
+> until a look (50 ms) before KILL is due, the KILL's until a look before the
+> last look (4.90 s for a full end), so that what it read is checked and what it
+> added is signalled inside the interval (`Ending::scan_until`).
+>
+> **Built.** The nearer bound is checked before each call and each row: past it
+> nothing more is read and the due signal is given; the end's own deadline stays
+> for the entries already held and for the last look.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** A proof cut by a look's bound while the close's own deadline
+> has not passed leaves its row unread: counted in that step's note of what was
+> not looked at, no entry made, so that the next moment reads it again. Only the
+> close's deadline makes an entry lastingly `unverifiable`.
+>
+> **Built.** Each scan has A2's one whole listing, with the parent links through
+> other accounts; the held leader and earlier proofs are kept when that listing
+> fails or runs out of time.
+>
+> **Built.** On macOS a scan takes pid, parent, start and account, and of this
+> account's processes group and exit state, straight from `KERN_PROC_ALL`
+> (`Table::listing`), without reading each process first.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** A scan's listing is one method of the table, which says
+> whether it gave the whole table or this account's rows: one attempt at the
+> whole table a scan; where the system refuses it, this account's rows are read
+> one by one at once, never the whole table asked again.
+>
+> **Built.** That listing (`Brief`) is kept apart from 14.1.2's full rows: it has
+> no session, so a session still to be read can never be taken for one the
+> system gave.
+>
+> **Built.** On Linux the listing reads each pid's record (the directory gives
+> only numbers), and so does macOS where the whole table is refused; there is
+> no Linux fast path.
+>
+> **A stated limit, written by the manager's decision of 2026-12-13 on the two reviews of this fix (the security review's text; not measured).**
+> On that row-by-row path a listing that does not finish inside a look's bound
+> gives nothing, so the first look keeps the held leader alone. With what is
+> held signalled first, the leader may exit at TERM before any listing finishes;
+> its descendants then lose the tree tie, and those outside its session that
+> show no marker are found by nothing. For a listing that takes between 0.5 s
+> and about 1 s this is worse than before this fix (the snapshot had the close's
+> whole time then, and found them); for a slower listing it is better (the
+> leader is ended), for a faster one the same. How long a listing takes on Linux
+> under load is not measured: no Linux machine was at hand, and that
+> measurement is the user's to decide.
+>
+> **Built.** The listing is indexed by pid and by parent and walked down from
+> the held leader in memory, so a child in the last row comes before the first
+> unrelated process.
+>
+> **Built.** The walk only chooses whom to check first: A2 is applied to the
+> listing, the candidate's own row is read whole with the same start and account,
+> and each link is proved under the child's lock as A1 asks before a tree tie is
+> taken.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** A candidate whose own row, read again for its link, shows
+> another account is final for that scan: no tie takes it and nothing is sent
+> to it. One whose pid, read again, names another process or none is gone for
+> that scan: nothing more is read of what has its pid now, its marker included.
+> The listing is indexed once, by identity for what the set already holds; the
+> tree is taken from the rows still to read, and the rest split once, in the
+> listing's order, into the leader's group and the remaining rows.
+>
+> **Built.** For A2 the walk to the machine service starts at the candidate's
+> row in that listing, whatever a later read shows of its parent.
+>
+> **Built.** A parent gone before the check gives no tree proof, a link that
+> cannot be checked stays unknown, and a link proved before the parent exited
+> stands.
+>
+> **Built.** The leader's group is checked next. At a signal moment what each
+> step proved is given its signal before the next step reads further: the tree,
+> then the group, then the remaining rows for session members.
+>
+> **Built.** The lock is taken for every use of the held pid in a step and given
+> up before the one send, which takes it itself (A3).
+>
+> **Built.** A group can point to a session member but misses other groups in
+> that session, so the remaining eligible processes are read while time remains:
+> on macOS a row is `getsid` between two records of the same start.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** A look reads only the rows it can use: the remaining rows are
+> read only when it asks for a session, has a recorded command's session or
+> searches for a marker. A death's look (2.8) asks none of them and reads none:
+> its group's members get their signal without the account's other rows read
+> first.
+>
+> **Built, in this form.** Each tie is taken from what was read whole of that
+> process in the step that read it: its proved tree link, its session, its
+> group, a recorded command's live session; never from the listing alone. A
+> session a send relies on is checked again at the send. Markers are searched
+> last, among processes no structural tie took, and only those whose row was
+> read (A4).
+>
+> **Built.** Entries a later step proves get the signal of this moment while
+> time remains, still once per identity and signal.
+>
+> **Built.** `incomplete` says apart a listing that failed or was not finished,
+> processes under the harness left unread, processes not looked at and processes
+> not looked at for a marker, with counts.
+>
+> **Built, a stated limit.** Step 7's lists name identified processes only: a
+> process can survive unseen if its parent exits before the link is proved, it
+> appears after the last scan, the listing or remaining searches run out of
+> time, or it leaves the tree and session and loses its marker.
+>
+> **Built.** A join keeps the earlier deadline and signals; a failed start runs
+> the same order (TERM due at once), its deadline counted from before its
+> snapshot and its first look at the time after it, so the snapshot takes
+> nothing of the 2 s between TERM and KILL, and a look that comes that late
+> finds both due and gives them in turn; each of its looks decides its finish
+> and its wait on the time after its work, never the time the look began at.
+> The host's end and a failed start's give a look's signals and read what is
+> gone by one call (`Ending::act`). A death is left to 2.8's group rule.
+>
+> **Built.** `closed` with the close `effect`, or `stopped` at a failed start, is
+> reported only when no leader was started or its exit or reap is known, by the
+> child's state, even if other processes remain.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix.** "Known gone" is one predicate, taken from the child's hold
+> the host keeps for this start (exited or reaped), for a close's end and a
+> failed start's alike; a start that failed after its harness was started keeps
+> that hold too.
+>
+> **Built.** Without that proof (a failed wait gives none), the sidecar writes a
+> warning with the lists and gaps ("the harness's exit was not confirmed"),
+> leaves any close begun and exits without either final notice.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of this fix (the code review's simplification, chosen by the implementer
+> as the decision allowed).** That outcome is final for the start: the warning
+> is committed and the sidecar exits at once, with no second round in which a
+> later input could still say `closed` or `stopped`. Nothing is lost by not
+> waiting for the connection to take the rows: the page reads the output file
+> itself, the warning changes no agent state at the machine service, and the
+> service settles the agent by its own path (the sidecar gone, the row `lost`,
+> 6.5's end of the recorded harness, the marker sweep's receipt). The host's
+> last step, the connection's close, waits only within what is left of the
+> shutdown's one deadline, and a failed start's end gives the shutdown that
+> deadline: an end whose harness is not known gone ran to it (a failed start's
+> always; a close's unless the harness's wait failed before), so nothing waits
+> after it.
+>
+> **Built (nothing of the service changed).** 2.6 and 6.5 take their usual
+> course, with the lock free and the recorded harness proved before any signal;
+> on `Dead` the existing marker sweep for an outstanding close gives its own
+> receipt and settles it once ([delivery.md](delivery.md) R8).
+>
+> **Built, not tested on its own.** With a signal alone and no recorded close, a
+> death confirmed later is left to the usual `stopped` and recovery rules (no R8).
 
 ### 6.2 The marker
 
@@ -3775,6 +4034,102 @@ never only a list.
 Already held and not repeated: a close of a running agent (14.1.1), which reads the
 outcome's lists.
 
+**Tests for 6.1.1**
+
+> **Built.** The host has a test table for the snapshot and both moments
+> (`tied::table`, by the launch's home; nothing of it in a product build),
+> keeping real single reads and sends for a harness and its child that ignore
+> TERM and live past EOF.
+>
+> **Built, without the separate fast control.** The macOS whole listing is fast
+> and each separate read slowed, so reading every row would take over 5 s.
+>
+> **Built, but for the marker.** A child is in its own session and its child at
+> the tail, and the harness forks again after EOF while it still lives. **Not
+> built**: a process tied only by its marker at the tail.
+>
+> **Built.** One TERM and one KILL for each proved identity, the entries already
+> held signalled before that moment's listing, with the harness and its three
+> descendants gone before 5 s and listed as `ended`. The new tree member before
+> the rest of the session search is held by the order of the steps, not by its
+> own assertion.
+>
+> **Built, by the manager's decision of 2026-12-13 on the two reviews of the close fix (6.1.1).** Every test of a result waits for the fact itself or cuts at
+> a named call of the scripted table, never by the speed of the machine (the
+> user: «正确性测试不是不该因机器快慢而过或不过，而是无论机器快慢都应该过»).
+>
+> **Built, by the manager's decision of 2026-12-14 on the re-check.** A cut is
+> made by the named call waiting for the fact that its bound has passed (the
+> product reads no clock of the test's, so a bound cannot be made to pass at a
+> call without one), and it is judged wherever it fell: what was read is a
+> prefix of the order, up to the named call at most; the count not read is the
+> rest; nothing unread has an entry, an environment read or a send; one
+> listing. No test asserts where in the prefix the cut fell. Each test goes red
+> when the one line it guards is removed.
+>
+> **Built.** The bounds of a scan as absolute times of the end: the first look's
+> 0.5 s, the TERM's and the KILL's scan bounds and what TERM's sends yield to, a
+> late look and a joined end (`tests/host.rs`). Each moment lists exactly once,
+> with a new process put in before each listing and signalled there; a moment
+> past its scan bound lists nothing.
+>
+> **Built.** The listing, the step over the remaining rows and the marker search
+> each cut at a named call, by the product's own snapshot: where the cut fell
+> before the listing (the boot's read the slow one), nothing read after the
+> boot, the held leader alone, the cut said; else what was read, the count not
+> read, no environment asked after the cut, no entry for what was not read, one
+> listing, and the held leader's lock free. A proof cut by a look's bound and a
+> marker not asked for it are each held alone: a member of the harness's
+> session whose link was cut, and a process whose link could not be read and
+> whose marker was not asked, each without an entry and given TERM at the next
+> moment; the tree's step counts each row under the harness it did not prove,
+> as the trace shows it.
+>
+> **Built.** On a close's own times (TERM at 1 s): its TERMs stop before the next
+> process once KILL is due, for the members held at the snapshot and for a
+> batch that joins after it, and so do the reads between the moments, each held
+> alone, the held leader having KILL next; a late look (the end's own, half a
+> look before its deadline) gives TERM and KILL in turn, the leader first; a
+> failed start's look whose work reached KILL's time does not sleep, and one
+> whose snapshot took until its deadline gives TERM then KILL. The cutoff of the
+> machine service's read is asserted as a value and as what the read waits by;
+> a join's completion of the held leader's start is asserted as the join
+> returns; the end waits for the harness's last line to be taken, not only for
+> its output to be closed.
+>
+> **Built.** Each check of the whole table's proof held alone (the parent gone,
+> the parent's start, the row's start, the child's start at its link), each case
+> failing when that one check is removed.
+>
+> **Built.** A session member that changed session before the send, a parent
+> that exits before its link is proved, and one that exits after.
+>
+> **Built.** A process shown under the machine service, read again under the
+> harness, is still excluded by the listing.
+>
+> **Partly built.** A parent's or a child's pid that names another process after
+> the listing, a child read again with another parent: no signal to the new
+> owner. Changes between TERM and KILL, and a changed account, service or marker
+> or a lost hold, are held by the earlier tests of rule A.
+>
+> **Built.** The leader's KILL refused: the warning, no final notice, the close
+> still begun, the sidecar exiting at once; a failed start likewise, and a close
+> after a failed start not known gone says no `closed`, and its last step does
+> not wait for a connection that never drains. The real-process tests close only
+> after the harness's own notice that it ignores TERM (a failed start's end
+> begins after it), compare with the end's own deadline from its start and a
+> small margin, and end every process they started also when they fail.
+>
+> **Built.** On the service's fixture, the sidecar's signals to its harness
+> refused: the row `lost`, the harness ended by the machine service, then
+> `closed` with the close's outcome and its `effect` once. Each send of the
+> service is recorded when it is made and is the harness's; the first is checked
+> against the row `lost` and the harness alive (in this fixture the harness ends
+> at the TERM: one send); and the close has one sweep.
+>
+> **Not built.** With only a known child left, `closed` with that child listed
+> and no 6.5 send.
+
 **Decided by the user while this was written**: 144 (before every spawn of an agent, what
 its earlier starts left is swept, a start after a recorded close included; what
 cannot be ended does not stop the spawn and is told) and 145 (with the recorded
@@ -4875,6 +5230,9 @@ a `denied` card is the user's own value, decision 100; it is two-way like the ot
 | The launch deadline, `T_launch`, 120 s | "Starting" that ends in a failed launch | No: nothing says "it will never come up" | **Kept**, one for the whole launch; recorded at the launch's ask (the sweep before its spawn first asked, B8) and read from that record by every reader (2.7) |
 | A message or a stop begun and without its evidence (was `T_confirm`, 60 s) | "Cannot be confirmed" | Yes: its evidence, an error, the turn's end, a death, the user's close (a stop settles no prompt: decision 137) | **Removed**; the page shows how long it has been in progress and that the agent is held at it (4.4) |
 | A close's forced end, `T_close` (was 10 s) | A close that reports what it could not end | Partly: a process's exit is an event and ends each wait early; a process that ignores a signal gives none | **Kept and shortened** to 5 s in all (6.1); a sweep's waits and 2.8 are the same |
+| A close's first snapshot, 0.5 s from the close (6.1.1) | Earlier normal exit can cost a tree tie still unread | Yes, the snapshot finishing ends the wait early | **Added, the design's own number** (`FIRST_LOOK`): inside the first second, leaving half for normal exit when the read is slow. The machine service's identity read in it is bounded by it too (the manager's decision of 2026-12-13 on the two reviews of the close fix (6.1.1)) |
+| A scan's own bound, at each signal of a close (6.1.1) | Nothing, but what one scan reads | Partly: a scan that finishes ends early | **The design's own**: the TERM's scan until a look before KILL is due, the KILL's until a look before the last look; the sends of a scan yield to the next signal's due time (the manager's decision of 2026-12-13 on the two reviews of the close fix (6.1.1)) |
+| The read of the machine service's identity, a quarter of what remains of the close (6.0, A2) | A send not made, `unverifiable` | Yes, the read ending | **The design's own**: a read that hangs never holds the close; at the first look, the earlier of it and the look's bound |
 | A request called ended 5 s after its turn's end with no `resolved` | An approval card that closes as withdrawn | Yes: `resolved` itself (measured to come after the turn's end) | **Removed** (5.5) |
 | **A `denied` card nobody answers, 1 minute** (decision 100) | The card closes as "not approved in time: recorded as declined"; until then it is a pending approval with all that follows (5.5) | No: nothing of Codex ends the offer (measured), and the agent does not wait on it | **Added, as a deadline where no event can come.** The sidecar's timer, counted from the `request` row's time; one constant of the Codex adapter |
 | The sidecar's exit after its harness died (was 5 s) | An agent that becomes `stopped` | Yes: its report being written | **Replaced**; the forced end bounds it (2.8) |

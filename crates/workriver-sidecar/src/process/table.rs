@@ -49,6 +49,61 @@ impl Row {
     }
 }
 
+/// One process as the whole table's one read gives it (sidecar.md 6.1.1: macOS
+/// `KERN_PROC_ALL`): its pid, parent and start and whether it is this account's; of this
+/// account's, its group and whether it has exited. **No session**: the system's record has
+/// none to give, so a session is only ever read with the process's row ([`Table::row`]), and
+/// what this says can never be taken for one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brief {
+    pub pid: u32,
+    pub start: u64,
+    pub parent: u32,
+    /// Its group; 0 for another account's.
+    pub group: u32,
+    /// It has exited and is not reaped yet; false for another account's.
+    pub exited: bool,
+    pub mine: bool,
+}
+
+impl From<&Row> for Brief {
+    fn from(r: &Row) -> Brief {
+        Brief { pid: r.pid, start: r.start, parent: r.parent, group: r.group, exited: r.exited, mine: r.mine }
+    }
+}
+
+/// What a parent chain is walked by (6.0, A2): a process's pid, its parent and its start, as
+/// one listing gives them.
+pub trait Linked {
+    fn pid(&self) -> u32;
+    fn parent(&self) -> u32;
+    fn start(&self) -> u64;
+}
+
+impl Linked for Row {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+    fn parent(&self) -> u32 {
+        self.parent
+    }
+    fn start(&self) -> u64 {
+        self.start
+    }
+}
+
+impl Linked for Brief {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+    fn parent(&self) -> u32 {
+        self.parent
+    }
+    fn start(&self) -> u64 {
+        self.start
+    }
+}
+
 /// One named variable of one process (6.0, A4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Var {
@@ -156,6 +211,14 @@ pub trait Table: Send + Sync {
     /// hole in the chain: unknown). An error once `by` has passed, before the next row of this
     /// account is read.
     fn list(&self, by: Option<std::time::Instant>) -> io::Result<Vec<Row>>;
+    /// The listing a scan reads (6.1.1), with **one attempt at the whole table**: where the
+    /// system gives it in one read (macOS `KERN_PROC_ALL`), every process it shows as [`Brief`]
+    /// says, nothing read of it one by one; where it has no such read (Linux) or refuses it (a
+    /// macOS sandbox), the rows as [`Table::list`] reads them, the whole table not asked again.
+    /// An error is the listing's, never an answer; none is begun once `by` has passed.
+    fn listing(&self, by: Option<std::time::Instant>) -> io::Result<Listed> {
+        Ok(Listed::Rows(self.list(by)?))
+    }
     /// One process, read again; none when no process has that pid.
     fn row(&self, pid: u32) -> io::Result<Option<Row>>;
     /// The variables `names` of one process, from one read of its environment: values only
@@ -174,6 +237,15 @@ pub trait Table: Send + Sync {
     fn signal(&self, hold: &Hold, sig: libc::c_int) -> io::Result<bool>;
     /// One signal to a child this process holds unreaped: its pid names nothing else.
     fn signal_child(&self, pid: u32, sig: libc::c_int) -> io::Result<bool>;
+}
+
+/// One listing of a scan ([`Table::listing`]).
+#[derive(Clone, Debug)]
+pub enum Listed {
+    /// The whole table from one read.
+    Whole(Vec<Brief>),
+    /// Each process's row, read one by one.
+    Rows(Vec<Row>),
 }
 
 /// Said of what the close's time ran out on, before it was read or checked.
@@ -219,6 +291,10 @@ impl Table for System {
         list(by)
     }
 
+    fn listing(&self, by: Option<std::time::Instant>) -> io::Result<Listed> {
+        listing(by)
+    }
+
     fn row(&self, pid: u32) -> io::Result<Option<Row>> {
         row(pid, None)
     }
@@ -251,6 +327,10 @@ impl Table for Until {
 
     fn list(&self, by: Option<std::time::Instant>) -> io::Result<Vec<Row>> {
         list(Some(by.map_or(self.0, |b| b.min(self.0))))
+    }
+
+    fn listing(&self, by: Option<std::time::Instant>) -> io::Result<Listed> {
+        listing(Some(by.map_or(self.0, |b| b.min(self.0))))
     }
 
     fn row(&self, pid: u32) -> io::Result<Option<Row>> {
@@ -320,6 +400,45 @@ pub(super) fn listed(by: Option<std::time::Instant>, all: io::Result<Vec<libproc
         }
     }
     Ok(rows)
+}
+
+/// A scan's listing ([`Table::listing`]): the whole table from one read.
+#[cfg(target_os = "macos")]
+fn listing(by: Option<std::time::Instant>) -> io::Result<Listed> {
+    listing_by(by, &mut |by| records(by), &|by| own(by))
+}
+
+/// [`listing`] from `whole`, the one attempt at the whole table, and `own`, this account's rows
+/// alone, read only where that attempt was refused (a sandbox), and only before `by`.
+#[cfg(target_os = "macos")]
+pub(super) fn listing_by(by: Option<std::time::Instant>, whole: &mut dyn FnMut(Option<std::time::Instant>) -> io::Result<Vec<libproc::kinfo::KinfoProc>>, own: &dyn Fn(Option<std::time::Instant>) -> io::Result<Vec<Row>>) -> io::Result<Listed> {
+    past(by)?;
+    match whole(by) {
+        Ok(all) => Ok(Listed::Whole(all.iter().map(brief_of).collect())),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) => {
+            past(by)?;
+            Ok(Listed::Rows(own(by)?))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// One record of the whole table as [`Brief`] says it: of another account's process its pid,
+/// parent and start alone (6.0, A2).
+#[cfg(target_os = "macos")]
+fn brief_of(k: &libproc::kinfo::KinfoProc) -> Brief {
+    let pid = k.kp_proc.p_pid.max(0) as u32;
+    let start = (k.kp_proc.p_un.tv_sec.max(0) as u64) * 1_000_000 + k.kp_proc.p_un.tv_usec.max(0) as u64;
+    let parent = k.kp_eproc.e_ppid.max(0) as u32;
+    if k.kp_eproc.e_ucred.cr_uid != me() {
+        return Brief { pid, start, parent, group: 0, exited: false, mine: false };
+    }
+    Brief { pid, start, parent, group: k.kp_eproc.e_pgid.max(0) as u32, exited: k.kp_proc.p_stat as u32 == libc::SZOMB, mine: true }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn listing(by: Option<std::time::Instant>) -> io::Result<Listed> {
+    Ok(Listed::Rows(list(by)?))
 }
 
 /// Every process of this account alone, each row read before `by` has passed.

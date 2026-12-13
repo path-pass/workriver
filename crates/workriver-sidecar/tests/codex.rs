@@ -145,7 +145,7 @@ impl Lines {
 
     /// The harness's death, as the host reports it.
     fn dies(&mut self) {
-        self.r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+        self.r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO, leader_gone: true });
     }
 }
 

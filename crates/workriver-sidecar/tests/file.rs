@@ -253,7 +253,7 @@ fn a_new_start_loads_no_body_of_an_ended_entry() {
             r.harness(json!({"t": "output", "turn": h, "text": "ok"}));
             r.harness(json!({"t": "ended", "turn": h, "how": "completed"}));
         }
-        r.step(Input::Ended { reason: None, group: Default::default(), unlisted: false, left: std::time::Duration::from_secs(5) });
+        r.step(Input::Ended { reason: None, group: Default::default(), unlisted: false, left: std::time::Duration::from_secs(5), leader_gone: true });
     }
     // An ended entry keeps its id and its result, and no content (delivery.md R6).
     let (mut w, loaded) = Writer::open(&path, 2).unwrap();

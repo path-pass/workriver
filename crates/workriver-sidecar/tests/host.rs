@@ -6,7 +6,7 @@ use std::io::Read as _;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::time::{Duration, Instant};
 
-use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM, Ending, TICK};
+use workriver_sidecar::host::ending::{CLOSE_ALL, CLOSE_KILL, CLOSE_TERM, Ending, FIRST_LOOK, TICK};
 use workriver_sidecar::host::input::Pipe;
 
 /// One look as the loop takes it, `gone` being what is read after its signals: the signals,
@@ -23,6 +23,39 @@ fn signals(acts: &(Vec<i32>, bool)) -> Vec<i32> {
 
 fn finished(acts: &(Vec<i32>, bool)) -> bool {
     acts.1
+}
+
+/// 6.1.1, the bounds a close's scans and sends are given, as absolute times of its end: the
+/// first look's 0.5 s (14.5); before TERM a scan looks until a look before the last look;
+/// after TERM until a look before KILL is due, and what TERM is given to yields at KILL's
+/// time; after KILL, until a look before the last look, nothing to yield to. A late look gives
+/// TERM and KILL at once, KILL's time a look before the deadline. A close that joins gets its
+/// own moments, within the deadline the join does not move.
+#[test]
+fn the_scan_bounds_are_the_designs_times() {
+    let t0 = Instant::now();
+    let last_scan = t0 + CLOSE_ALL - TICK - TICK;
+    assert_eq!(FIRST_LOOK, Duration::from_millis(500));
+    let mut e = Ending::new(t0, CLOSE_TERM);
+    assert_eq!((e.scan_until(), e.next_signal()), (last_scan, Some(t0 + CLOSE_TERM)));
+    assert_eq!(e.moment(t0 + CLOSE_TERM), [libc::SIGTERM]);
+    let kill = t0 + CLOSE_TERM + CLOSE_KILL;
+    assert_eq!((e.scan_until(), e.next_signal()), (kill - TICK, Some(kill)));
+    assert_eq!(e.moment(kill), [libc::SIGKILL]);
+    assert_eq!((e.scan_until(), e.next_signal()), (last_scan, None));
+
+    let mut late = Ending::new(t0, CLOSE_TERM);
+    assert_eq!(late.moment(t0 + CLOSE_ALL - TICK / 2), [libc::SIGTERM, libc::SIGKILL]);
+    assert_eq!(late.next_signal(), None);
+
+    let mut joined = Ending::new(t0, CLOSE_TERM);
+    assert_eq!(joined.moment(t0 + CLOSE_TERM), [libc::SIGTERM]);
+    joined.join(t0 + Duration::from_secs(2));
+    assert_eq!(joined.deadline(), t0 + CLOSE_ALL);
+    assert_eq!(joined.next_signal(), Some(t0 + Duration::from_secs(2) + CLOSE_TERM));
+    assert_eq!(joined.moment(t0 + Duration::from_secs(3)), [libc::SIGTERM]);
+    let kill = t0 + CLOSE_ALL - TICK;
+    assert_eq!((joined.scan_until(), joined.next_signal()), (kill - TICK, Some(kill)));
 }
 
 /// The loop was busy: its first look comes after the deadline. What is overdue is done, and
@@ -216,13 +249,72 @@ fn a_failed_start_gives_term_first() {
     let t0 = Instant::now();
     let mut now = t0;
     let probe = t.clone();
-    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, || (!probe.alive(100)).then(|| "ended by signal 15".to_string()), |d| {
+    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, Duration::ZERO, || (!probe.alive(100)).then(|| "ended by signal 15".to_string()), |d| {
         now += d.max(Duration::from_millis(1));
         now
     });
     assert_eq!(t.sends_to(100), vec![libc::SIGTERM]);
     assert_eq!(t.sends_to(101), vec![libc::SIGTERM, libc::SIGKILL], "TERM first, KILL after it did not end it");
     assert!(exit.is_some() && out.alive.is_empty(), "{out:?}");
+}
+
+/// 6.1.1: at each moment what the set already holds has its signal before the table is
+/// listed again for what is new, so a slow listing never comes between a held process and
+/// its signal; and each of the two moments lists the table exactly once. The harness and a
+/// member of its session, both held from the snapshot, get TERM before the TERM's listing and
+/// KILL before the KILL's; a new member of the session that appears at each moment's first
+/// signal is found by that moment's listing and given that moment's signal there (102: TERM
+/// then KILL; 103: KILL alone).
+#[test]
+fn at_each_moment_what_is_held_is_signalled_before_the_table_is_listed() {
+    use workriver_sidecar::process::Row;
+    use workriver_sidecar::process::scripted::Proc;
+    let (t, mut set) = failed_start();
+    for pid in [100, 101] {
+        t.edit(pid, |p| p.dies_at = Some(libc::SIGKILL));
+    }
+    let member = |pid: u32| Proc { row: Row { pid, start: 3, parent: 1, group: pid, session: 100, exited: false, mine: true, name: String::new() }, env: None, files: Vec::new(), dies_at: Some(libc::SIGKILL) };
+    t.at("child 100", Box::new(move |p, _| {
+        p.insert(102, member(102));
+    }));
+    t.at("child 100", Box::new(move |p, _| {
+        p.insert(103, member(103));
+    }));
+    t.clear_trace();
+    let t0 = Instant::now();
+    let mut now = t0;
+    let probe = t.clone();
+    workriver_sidecar::host::ending::drive(&t, &mut set, t0, Duration::ZERO, || (!probe.alive(100)).then(|| "ended by signal 9".to_string()), |d| {
+        now += d.max(Duration::from_millis(1));
+        now
+    });
+    let trace = t.trace();
+    let lists: Vec<usize> = trace.iter().enumerate().filter(|(_, c)| *c == "list").map(|(i, _)| i).collect();
+    assert_eq!(lists.len(), 2, "one listing a moment: {trace:?}");
+    let sends = |what: &str| trace.iter().enumerate().filter(|(_, c)| *c == what).map(|(i, _)| i).collect::<Vec<_>>();
+    let (leader, member) = (sends("child 100"), sends("signal 101"));
+    assert_eq!((leader.len(), member.len()), (2, 2), "{trace:?}");
+    for (moment, list) in lists.iter().enumerate() {
+        assert!(leader[moment] < member[moment] && member[moment] < *list, "moment {moment}: the leader, then the member, then the listing: {trace:?}");
+    }
+    assert_eq!(t.sends_to(102), [libc::SIGTERM, libc::SIGKILL], "{trace:?}");
+    assert_eq!(t.sends_to(103), [libc::SIGKILL], "{trace:?}");
+    let (term102, kill103) = (sends("signal 102")[0], sends("signal 103")[0]);
+    assert!(lists[0] < term102 && term102 < leader[1], "102's TERM at the TERM's listing: {trace:?}");
+    assert!(lists[1] < kill103, "103's KILL at the KILL's listing: {trace:?}");
+}
+
+/// A moment whose scan bound has passed lists nothing: what is held has its signal, and the
+/// outcome says the later moment's processes were not listed.
+#[test]
+fn a_moment_past_its_scan_bound_lists_nothing() {
+    let (t, mut set) = failed_start();
+    t.clear_trace();
+    workriver_sidecar::host::ending::give(&mut set, &t, &[libc::SIGTERM], Instant::now(), None);
+    let trace = t.trace();
+    assert!(!trace.iter().any(|c| c == "list"), "{trace:?}");
+    assert!(trace.iter().any(|c| c == "child 100"), "{trace:?}");
+    assert!(set.incomplete.iter().any(|w| w.contains("a later moment's processes were not listed")), "{:?}", set.incomplete);
 }
 
 /// What cannot be ended does not hold the failed start past its forced end: it returns
@@ -234,7 +326,7 @@ fn a_failed_start_ends_by_its_deadline() {
     t.refuse(101);
     let t0 = Instant::now();
     let mut now = t0;
-    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, || None, |d| {
+    let (out, exit) = workriver_sidecar::host::ending::drive(&t, &mut set, t0, Duration::ZERO, || None, |d| {
         now += d.max(Duration::from_millis(1));
         now
     });

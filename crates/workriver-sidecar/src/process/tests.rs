@@ -369,7 +369,7 @@ fn the_acting_process_is_never_signalled() {
     assert!(t.sends_to(ME).is_empty());
     assert_eq!(t.sends_to(201), vec![libc::SIGTERM]);
     assert_eq!(t.sends_to(HARNESS), vec![libc::SIGTERM], "the held leader, through its hold");
-    assert_eq!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
+    assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &mut Entry::taken(Identity { pid: ME, start: 10, boot: BOOT.into() }), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the process that acts".into()));
     assert!(t.sends_to(ME).is_empty());
 }
 
@@ -399,7 +399,7 @@ fn the_daemon_is_in_no_set_by_any_tie() {
         assert!(t.sends_to(DAEMON).is_empty() && t.sends_to(301).is_empty(), "{tie}: {:?}", t.sends());
         let o = set.outcome(&t);
         assert!(!pids(&o.ended).contains(&DAEMON) && !pids(&o.alive).contains(&DAEMON) && !pids(&o.unverifiable).contains(&DAEMON), "{tie}: in no list");
-        assert_eq!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
+        assert_eq!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &mut Entry::taken(daemon_id()), libc::SIGTERM, &mut None), Sent::Unverifiable("it is the daemon".into()));
     }
 }
 
@@ -454,7 +454,7 @@ fn another_boot_names_nothing_and_no_boot_compares_nothing() {
     let t = world();
     for boot in ["another", ""] {
         let old = Identity { pid: 201, start: 21, boot: boot.into() };
-        assert!(matches!(send(&t, &look(), BOOT, Some(&daemon_id()), &Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
+        assert!(matches!(send(&t, &look(), BOOT, &Some(Ok(daemon_id())), &mut Entry::taken(old), libc::SIGTERM, &mut None), Sent::Unverifiable(_)), "{boot:?}");
     }
     assert!(t.sends().is_empty());
     let mut l = look();
@@ -1550,7 +1550,7 @@ fn an_answer_is_taken_only_if_its_read_ended_within_the_allowance() {
             std::thread::sleep(Duration::from_millis(135));
             Ok(daemon_id())
         })
-        .stalled(Duration::from_millis(185));
+        .stalled(|_| std::thread::sleep(Duration::from_millis(185)));
         let asked = Instant::now();
         let answer = slow.now_by(Some(asked + Duration::from_millis(limit)));
         assert!(answer.is_err(), "limit {limit} ms: an answer that ended at 135 ms was taken at {} ms", asked.elapsed().as_millis());
@@ -1559,7 +1559,7 @@ fn an_answer_is_taken_only_if_its_read_ended_within_the_allowance() {
         std::thread::sleep(Duration::from_millis(10));
         Ok(daemon_id())
     })
-    .stalled(Duration::from_millis(185));
+    .stalled(|_| std::thread::sleep(Duration::from_millis(185)));
     assert_eq!(quick.now_by(Some(Instant::now() + Duration::from_millis(400))), Ok(daemon_id()), "a read that ended in time");
 }
 
@@ -1936,4 +1936,741 @@ fn a_row_carries_its_commands_name() {
     assert_eq!(listed.name, me.name, "listed as read");
     assert_eq!(super::table::comm(b"12 (a) (b) c) S 1 12 12 0"), "a) (b) c");
     assert_eq!(super::table::comm(b"12 () S 1"), "");
+}
+
+// ---- the one read of the whole table (sidecar.md 6.1.1) ----------------------------------
+
+/// [`world`] listed as macOS lists the whole table in one read, with no session in it: the
+/// harness's child `250` in a session of its own and that child's child `251`, under the
+/// harness by the tree alone, with no marker.
+fn whole_world() -> Scripted {
+    let t = world();
+    t.whole();
+    t.add(250, HARNESS, 250, 250, 50, Some(&[("HOME", "/h")]));
+    t.add(251, 250, 250, 250, 51, Some(&[("HOME", "/h")]));
+    t
+}
+
+/// The set read from `t` and given TERM: the sends to `pid`, and whether the set has it.
+fn term_of(t: &Scripted, pid: u32) -> (Vec<libc::c_int>, bool) {
+    let mut set = Set::read(t, look()).unwrap();
+    set.signal(t, libc::SIGTERM);
+    (t.sends_to(pid), set.entries().iter().any(|e| e.id().pid == pid))
+}
+
+/// The control: on the one read, the child and its child are taken by the tree, each read
+/// whole as itself and its links proved, and sent TERM; nothing of theirs is asked for its
+/// environment.
+#[test]
+fn the_whole_table_gives_the_tree_by_its_links_proved() {
+    let t = whole_world();
+    for pid in [250, 251] {
+        let (sends, _) = term_of(&t, pid);
+        assert_eq!(sends, [libc::SIGTERM], "{pid}: {:?}", t.trace());
+    }
+    assert!(!t.trace().iter().any(|c| c == "env 250" || c == "env 251"), "{:?}", t.trace());
+}
+
+/// The eight places where what the one read shows is no longer so when it is proved, each
+/// changed right after the listing: no signal without proof (6.0, A1, A2).
+#[test]
+fn what_the_whole_table_shows_is_proved_before_any_signal() {
+    // 1. The parent is gone before its link is proved (its child given to init).
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| {
+        p.remove(&250);
+        p.get_mut(&251).unwrap().row.parent = 1;
+    }));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a parent gone before the proof: {:?}", t.trace());
+
+    // 2. The parent's pid is another process's now.
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| {
+        let mut again = p[&250].clone();
+        again.row.start = 59;
+        again.row.parent = 1;
+        p.insert(250, again);
+    }));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a parent's pid reused: {:?}", t.trace());
+    assert_eq!(t.sends_to(250), [] as [libc::c_int; 0], "the new owner of the parent's pid: {:?}", t.trace());
+
+    // 3. The child's pid is another process's now.
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| {
+        let mut again = p[&251].clone();
+        again.row.start = 58;
+        again.row.parent = 1;
+        p.insert(251, again);
+    }));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a child's pid reused: {:?}", t.trace());
+
+    // 4. The child has another parent when it is read again.
+    let t = whole_world();
+    t.at("list", Box::new(|p, _| p.get_mut(&251).unwrap().row.parent = 1));
+    assert_eq!(term_of(&t, 251).0, [] as [libc::c_int; 0], "a new parent before the proof: {:?}", t.trace());
+
+    // 5. The tree proved, and the parent lost after: the proof stands.
+    let t = whole_world();
+    let mut set = Set::read(&t, look()).unwrap();
+    t.remove(250);
+    t.edit(251, |p| p.row.parent = 1);
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(251), [libc::SIGTERM], "a link proved before the parent exited: {:?}", t.trace());
+
+    // 6. A member of the harness's session, another group, changes its session before the
+    // send: what it was taken by no longer shows.
+    let t = whole_world();
+    t.add(260, 1, 260, HARNESS, 60, Some(&[("HOME", "/h")]));
+    let mut set = Set::read(&t, look()).unwrap();
+    assert!(set.entries().iter().any(|e| e.id().pid == 260), "{:?}", set.entries());
+    t.edit(260, |p| p.row.session = 260);
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(260), [] as [libc::c_int; 0], "a session member that changed session: {:?}", t.trace());
+
+    // 7. The daemon's own branch, though it is in the harness's session and has our marker.
+    let t = whole_world();
+    t.add(270, DAEMON, 270, HARNESS, 70, Some(&[(MARKER, M)]));
+    let (sends, state) = term_of(&t, 270);
+    assert_eq!((sends, state), (vec![], false), "the daemon's branch: {:?}", t.trace());
+
+    // 8. A process the listing shows under the daemon, read again under the harness: A2 is
+    // judged on its row of the listing, never on the later read.
+    let t = whole_world();
+    t.add(280, DAEMON, 280, HARNESS, 80, Some(&[(MARKER, M)]));
+    t.at("list", Box::new(|p, _| p.get_mut(&280).unwrap().row.parent = HARNESS));
+    let (sends, state) = term_of(&t, 280);
+    assert_eq!((sends, state), (vec![], false), "a member that changed parent later: {:?}", t.trace());
+}
+
+/// Each check of the proof on the whole table alone (code review P2-6): one change each, with
+/// nothing else that would refuse the candidate, so that each case fails when its one check is
+/// removed. None of them is asked for its environment.
+#[test]
+fn each_check_of_the_whole_tables_proof_holds_alone() {
+    // `unread`: its pid names another process, so nothing of it is read again (its marker
+    // included); a child whose link alone is not proved is still asked for its own marker.
+    let not_taken = |t: &Scripted, pid: u32, what: &str, unread: bool| {
+        let mut set = Set::read(t, look()).unwrap();
+        set.signal(t, libc::SIGTERM);
+        assert!(!set.entries().iter().any(|e| e.id().pid == pid), "{what}: {pid} taken: {:?}", t.trace());
+        assert_eq!(t.sends_to(pid), [] as [libc::c_int; 0], "{what}: {:?}", t.trace());
+        assert!(!unread || !t.trace().iter().any(|c| *c == format!("env {pid}")), "{what}: {pid} asked for its environment: {:?}", t.trace());
+    };
+    // Calls on 251's way (whole_world): `row 251` (its row), then its link: `row 250` (the
+    // parent read with it) and `row 251` (itself again). 250's own link was proved before:
+    // `row 200`, `row 250`.
+
+    // The parent exists: 250 is gone once its own link was proved, its child's row still
+    // naming it.
+    let t = whole_world();
+    t.at("row 250", Box::new(|_, _| {}));
+    t.at("row 250", Box::new(|p, _| {
+        p.remove(&250);
+    }));
+    not_taken(&t, 251, "a parent gone between its link and its child's", false);
+
+    // The parent's start: 250's pid is another process's once its own link was proved, its
+    // child's row still naming it.
+    let t = whole_world();
+    t.at("row 250", Box::new(|_, _| {}));
+    t.at("row 250", Box::new(|p, _| p.get_mut(&250).unwrap().row.start = 59));
+    not_taken(&t, 251, "a parent's pid reused between its link and its child's", false);
+
+    // The row's start: 251, listed outside the harness's tree and session, has its pid taken,
+    // before its row is read whole, by a process the daemon started in the harness's session
+    // (a tie of its own if its row were taken; and A2 is judged on the listing's row).
+    let t = whole_world();
+    t.edit(251, |p| p.row.parent = 1);
+    t.at("list", Box::new(|p, _| {
+        let r = &mut p.get_mut(&251).unwrap().row;
+        r.start = 58;
+        r.parent = DAEMON;
+        r.session = HARNESS;
+    }));
+    not_taken(&t, 251, "a child's pid reused before its row was read", true);
+
+    // The child's start at its link: 251's pid is another process's once its row was read,
+    // under the same parent, and that process shows our marker (a tie of its own if it were
+    // asked).
+    let t = whole_world();
+    t.at("row 251", Box::new(|p, _| {
+        let q = p.get_mut(&251).unwrap();
+        q.row.start = 58;
+        q.env = Some([(MARKER.to_string(), M.to_string())].into());
+    }));
+    not_taken(&t, 251, "a child's pid reused between its row and its link", true);
+}
+
+/// [`whole_world`] with 40 processes of this account after it in the listing (400 to 439),
+/// each a session of its own, our marker in each: nothing structural ties them, so a scan
+/// reads each row whole for its session and then asks it for its marker.
+fn crowded() -> Scripted {
+    let t = whole_world();
+    for pid in 400..440 {
+        t.add(pid, 1, pid, pid, 40, Some(&[(MARKER, M)]));
+    }
+    t
+}
+
+/// The calls of `t` that read `what` (`row` or `env`) of the 40 processes after the world.
+fn of_the_crowd(t: &Scripted, what: &str) -> Vec<u32> {
+    t.trace().iter().filter_map(|c| c.strip_prefix(&format!("{what} "))?.parse().ok()).filter(|p| (400..440).contains(p)).collect()
+}
+
+/// A first look of `t`, by the product's snapshot, cut at the first call `call` at the latest
+/// ([`cut_at`]): the set when the table was listed. When the cut fell before the listing (the
+/// boot's read was the slow one), none: then nothing was read after the boot, the held leader
+/// alone is kept, the cut is said, and the leader's lock is free.
+fn snapshot_cut_at(t: &Scripted, call: &str) -> Option<Set> {
+    let lk = look();
+    let child = lk.held.as_ref().unwrap().child.clone();
+    let set = crate::host::tied::snapshot(t, lk, Some(cut_at(t, call)));
+    assert!(child.live().is_some(), "the held leader's lock is still had");
+    if t.trace().iter().any(|c| c == "list") {
+        return Some(set);
+    }
+    assert_eq!(t.trace(), ["boot"], "something was read after the cut");
+    assert_eq!(set.entries().iter().map(|e| e.id().pid).collect::<Vec<_>>(), [HARNESS]);
+    assert!(set.incomplete.iter().any(|w| w.contains("this look's time ran out: the processes were not listed")), "{:?}", set.incomplete);
+    None
+}
+
+/// A first look cut at its listing (its bound passes as the boot is read): nothing is listed,
+/// no row is read, the held leader alone is kept, and the cut is said.
+#[test]
+fn a_scan_cut_at_its_listing_reads_nothing() {
+    assert!(snapshot_cut_at(&crowded(), "boot").is_none(), "listed after the cut");
+}
+
+/// A scan cut while it reads the rows nothing structural ties (its bound passes as 410, the
+/// 11th of them, is read, at the latest). Wherever the cut fell: the rows read of the 40 are a
+/// prefix of them, 410 at most; the count not looked at is the rest; none was asked for its
+/// marker (each count said); none has an entry; the listing is read once; the tree, which
+/// comes first, was taken once any of the 40 was read; the leader's lock is free.
+#[test]
+fn a_scan_cut_in_its_rows_says_what_it_did_not_read() {
+    let t = crowded();
+    let Some(set) = snapshot_cut_at(&t, "row 410") else { return };
+    let read = of_the_crowd(&t, "row");
+    let k = read.len() as u32;
+    assert!(k <= 11 && read.iter().copied().eq(400..400 + k), "rows read past the cut: {read:?}");
+    assert_eq!(of_the_crowd(&t, "env"), [] as [u32; 0], "asked for a marker after the cut: {:?}", t.trace());
+    assert_eq!(t.trace().iter().filter(|c| *c == "list").count(), 1);
+    if k > 0 {
+        assert!(set.incomplete.iter().any(|w| w.contains(&format!(": {} of the", 40 - k)) && w.contains("were not looked at")), "{:?}", set.incomplete);
+        assert!(set.incomplete.iter().any(|w| w.contains(&format!(": {k} processes nothing structural ties were not looked at for a marker"))), "{:?}", set.incomplete);
+    }
+    let pids: Vec<u32> = set.entries().iter().map(|e| e.id().pid).collect();
+    assert!(k == 0 || (pids.contains(&250) && pids.contains(&251)), "the tree not taken first: {pids:?}");
+    assert!(!pids.iter().any(|p| (400..440).contains(p)), "an entry made after the cut: {pids:?}");
+}
+
+/// A scan cut in its marker search (its bound passes as 410's environment is read, at the
+/// latest). Wherever the cut fell: the rows read of the 40 are a prefix of them, and so are
+/// those asked for their marker, 410 at most, asked only once every row was read; what was
+/// asked has its entry by its marker and nothing else of the 40 has one; the count not asked
+/// is the rows read less those asked; the listing is read once.
+#[test]
+fn a_scan_cut_in_its_marker_search_says_what_it_did_not_ask() {
+    let t = crowded();
+    let Some(set) = snapshot_cut_at(&t, "env 410") else { return };
+    let (rows, envs) = (of_the_crowd(&t, "row"), of_the_crowd(&t, "env"));
+    let (kr, ke) = (rows.len() as u32, envs.len() as u32);
+    assert!(rows.iter().copied().eq(400..400 + kr), "{rows:?}");
+    assert!(ke <= 11 && envs.iter().copied().eq(400..400 + ke), "asked past the cut: {envs:?}");
+    assert!(ke == 0 || kr == 40, "a marker asked before every row was read: {:?}", t.trace());
+    assert_eq!(t.trace().iter().filter(|c| *c == "list").count(), 1);
+    if kr > ke {
+        assert!(set.incomplete.iter().any(|w| w.contains(&format!(": {} processes nothing structural ties were not looked at for a marker", kr - ke))), "{:?}", set.incomplete);
+    }
+    let taken: Vec<u32> = set.entries().iter().map(|e| e.id().pid).filter(|p| (400..440).contains(p)).collect();
+    assert_eq!(taken, envs);
+}
+
+// ---- the daemon a set named, kept as one value (code review P1-2) -----------------------
+
+/// A close that joins the end of a death (2.8) with its own snapshot cut short (nothing
+/// listed) keeps what the death's read named of the daemon: the group member that had TERM
+/// gets KILL, and a member of the harness's session that came after is found by the next
+/// scan and given both. Control: the joining snapshot not cut.
+#[test]
+fn a_join_cut_short_keeps_the_daemon_its_end_named() {
+    use crate::host::tied::{Moment, look_for};
+    for cut in [false, true] {
+        let t = world();
+        t.edit(201, |p| p.dies_at = Some(libc::SIGKILL));
+        t.edit(HARNESS, |p| p.row.exited = true);
+        let child = ChildHold::new(HARNESS);
+        *child.lock() = super::ChildState::Exited;
+        let daemon = Daemon::fixed(Ok(daemon_id()));
+        let died = look_for(ME, daemon.clone(), M, Some((child.clone(), Some(20))), Moment::Died);
+        let mut set = Set::read(&t, died).unwrap();
+        set.signal(&t, libc::SIGTERM);
+        assert_eq!(t.sends_to(201), [libc::SIGTERM], "the death's TERM: {:?}", t.trace());
+        t.add(281, 1, 281, HARNESS, 81, Some(&[("HOME", "/h")]));
+        t.edit(281, |p| p.dies_at = Some(libc::SIGKILL));
+        let close = look_for(ME, daemon, M, Some((child.clone(), Some(20))), Moment::Close { leader_lives: false });
+        let until = if cut { Some(Instant::now()) } else { None };
+        let snap = crate::host::tied::snapshot(&t, close, until);
+        set.join(snap);
+        for sig in [libc::SIGTERM, libc::SIGKILL] {
+            crate::host::ending::give(&mut set, &t, &[sig], Instant::now() + Duration::from_secs(3600), None);
+        }
+        let out = set.outcome(&t);
+        assert_eq!(t.sends_to(201), [libc::SIGTERM, libc::SIGKILL], "cut {cut}: the member that had TERM: {out:?}");
+        assert_eq!(t.sends_to(281), [libc::SIGTERM, libc::SIGKILL], "cut {cut}: the member that came after: {out:?}");
+    }
+}
+
+/// Security P3-2: a set of the held leader alone, its first listing cut, says at its first
+/// signal that no listing has named the daemon yet, not that the daemon differs from one a
+/// read named (none had).
+#[test]
+fn a_set_not_listed_yet_says_so_of_the_daemon() {
+    let t = world();
+    let mut set = crate::host::tied::snapshot(&t, look(), Some(Instant::now()));
+    set.signal(&t, libc::SIGTERM);
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM], "{:?}", t.trace());
+    assert!(!set.incomplete.iter().any(|w| w.contains("not the one the read named")), "{:?}", set.incomplete);
+    assert!(set.incomplete.iter().any(|w| w.contains("no listing has named the daemon yet")), "{:?}", set.incomplete);
+}
+
+// ---- a moment's sends yield to the next signal (code review P1-3, P2-4; re-check P2-1, P2-2)
+
+/// Members of the held leader's session, each its own group under pid 1, none ending at TERM:
+/// `1000` and on.
+const MEMBER: u32 = 1000;
+
+/// [`world`] on the whole table, the held leader ignoring TERM, and `n` [`MEMBER`]s.
+fn with_members(n: u32) -> Scripted {
+    let t = world();
+    t.whole();
+    t.edit(HARNESS, |p| p.dies_at = Some(libc::SIGKILL));
+    for pid in MEMBER..MEMBER + n {
+        t.add(pid, 1, pid, HARNESS, 90, Some(&[("HOME", "/h")]));
+        t.edit(pid, |p| p.dies_at = Some(libc::SIGKILL));
+    }
+    t
+}
+
+/// A close's snapshot of `t`, its held leader living: the set, and the leader's hold. The set
+/// has no deadline of its own (a slow machine does not make a send `unverifiable`).
+fn closing(t: &Scripted) -> (Set, ChildHold) {
+    use crate::host::tied::{Moment, look_for};
+    let child = ChildHold::new(HARNESS);
+    let lk = look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child.clone(), Some(20))), Moment::Close { leader_lives: true });
+    (crate::host::tied::snapshot(t, lk, None), child)
+}
+
+/// The real end of a close (`ending::drive`, TERM due `term_after` from its start, KILL 2 s
+/// after the look that gives TERM) on `t`, begun before its snapshot ([`closing`]), its held
+/// leader exited once the table has it gone: the outcome. The end's own deadline stays. `wait`
+/// as the loop's.
+fn close_on(t: &Scripted, term_after: Duration, wait: impl FnMut(Duration) -> Instant) -> crate::protocol::CloseOutcome {
+    let began = Instant::now();
+    let (mut set, child) = closing(t);
+    let exited = || {
+        let gone = !t.alive(HARNESS);
+        if gone {
+            *child.lock() = super::ChildState::Exited;
+        }
+        gone.then(|| "killed".to_string())
+    };
+    crate::host::ending::drive(t, &mut set, began, term_after, exited, wait).0
+}
+
+/// The loop's wait: a sleep, and the time after it.
+fn sleep(d: Duration) -> Instant {
+    std::thread::sleep(d);
+    Instant::now()
+}
+
+/// The first call `at` of `t` after the held leader's TERM and after the call `gate` (none: no
+/// gate) waits until KILL is due: it waits for that fact, 2 s after the leader's TERM was
+/// sent (the look that gave TERM came before it), wherever the call falls.
+fn kill_due_at(t: &Scripted, at: &str, gate: Option<&str>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let term: Arc<Mutex<Option<Instant>>> = Arc::default();
+    let seen = Arc::clone(&term);
+    t.at(&format!("child {HARNESS}"), Box::new(move |_, _| *seen.lock().unwrap() = Some(Instant::now())));
+    let open = Arc::new(AtomicBool::new(gate.is_none()));
+    if let Some(gate) = gate {
+        let open = Arc::clone(&open);
+        t.at(gate, Box::new(move |_, _| open.store(true, Ordering::SeqCst)));
+    }
+    // Each call `at` has a hook of its own (the scripted table spends one a call): the first
+    // past the TERM and the gate waits, a later one finds KILL due already. Enough for every
+    // look before TERM, one each 50 ms for 1 s, to read the row.
+    for _ in 0..64 {
+        let (term, open) = (Arc::clone(&term), Arc::clone(&open));
+        t.at(at, Box::new(move |_, _| {
+            if let Some(kill) = term.lock().unwrap().filter(|_| open.load(Ordering::SeqCst)).map(|t| t + crate::host::ending::CLOSE_KILL) {
+                std::thread::sleep(kill.saturating_duration_since(Instant::now()));
+            }
+        }));
+    }
+}
+
+/// The members `t` sent `sig` before the held leader's KILL, in order.
+fn before_the_leaders_kill(t: &Scripted, sig: libc::c_int) -> Vec<u32> {
+    let sends = t.sends();
+    let kill = sends.iter().position(|s| *s == (HARNESS, libc::SIGKILL)).unwrap_or_else(|| panic!("the held leader had no KILL: {sends:?}"));
+    sends[..kill].iter().filter(|(p, s)| *p >= MEMBER && *s == sig).map(|(p, _)| *p).collect()
+}
+
+/// Control: one member, the close's own times. Each of the two has TERM and KILL, the leader
+/// first, and both are `ended`.
+#[test]
+fn one_member_at_a_close_has_term_and_kill_after_the_leader() {
+    let t = with_members(1);
+    let out = close_on(&t, crate::host::ending::CLOSE_TERM, sleep);
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
+    assert_eq!(t.sends_to(MEMBER), [libc::SIGTERM, libc::SIGKILL]);
+    assert!(pids(&out.ended).contains(&HARNESS) && pids(&out.ended).contains(&MEMBER), "{out:?}");
+}
+
+/// A close's TERM to 40 members: once KILL is due (here when the send to the fifth has been
+/// made) the TERMs stop before the next process, and the held leader has KILL next (code
+/// review P2-4: [`Set::signal_until`]'s yield alone). The members held at the snapshot, and a
+/// batch that joins after it (re-check P2-2: given TERM by the TERM's rescan, with the same
+/// yield). What had TERM is a prefix of the members, the fifth at most, wherever KILL fell
+/// due; none has TERM after the leader's KILL; and the members not reached are `ended` by
+/// their KILL in the outcome.
+#[test]
+fn a_closes_term_stops_where_kill_is_due() {
+    for joined in [false, true] {
+        let t = with_members(40);
+        if joined {
+            // Out of the table until the snapshot's listing has been read.
+            let mut batch = Vec::new();
+            for pid in MEMBER..MEMBER + 40 {
+                t.edit(pid, |p| batch.push(p.clone()));
+                t.remove(pid);
+            }
+            t.at("list", Box::new(move |procs, _| procs.extend(batch.drain(..).map(|p| (p.row.pid, p)))));
+        }
+        kill_due_at(&t, &format!("signal {}", MEMBER + 4), None);
+        let out = close_on(&t, crate::host::ending::CLOSE_TERM, sleep);
+        let termed = before_the_leaders_kill(&t, libc::SIGTERM);
+        assert!(termed.len() <= 5 && termed.iter().copied().eq(MEMBER..MEMBER + termed.len() as u32), "joined {joined}: TERM before the leader's KILL: {termed:?}");
+        assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
+        let after: Vec<u32> = t.sends().into_iter().skip_while(|s| *s != (HARNESS, libc::SIGKILL)).filter(|(_, s)| *s == libc::SIGTERM).map(|(p, _)| p).collect();
+        assert_eq!(after, [] as [u32; 0], "TERM after the leader's KILL");
+        for pid in MEMBER..MEMBER + 40 {
+            assert!(pids(&out.ended).contains(&pid), "joined {joined}: {pid} not ended: {out:?}");
+        }
+    }
+}
+
+/// The same for what is read between the moments (code review P2-4: [`Set::gone_until`]'s
+/// yield alone): every member had TERM; once KILL is due (here as the fifth member's row is
+/// read after its TERM) no further row is read, and the held leader has KILL next. The rows
+/// read after the last TERM and before the leader's KILL are a prefix of the members, the
+/// fifth at most.
+#[test]
+fn a_closes_look_between_its_moments_stops_where_kill_is_due() {
+    let t = with_members(40);
+    // The fifth member's row read after its TERM was sent: by the look.
+    kill_due_at(&t, &format!("row {}", MEMBER + 4), Some(&format!("signal {}", MEMBER + 4)));
+    close_on(&t, crate::host::ending::CLOSE_TERM, sleep);
+    let trace = t.trace();
+    let kill = trace.iter().enumerate().filter(|(_, c)| **c == format!("child {HARNESS}")).nth(1).map(|(i, _)| i).expect("the leader's KILL");
+    let last_term = trace[..kill].iter().rposition(|c| c.starts_with("signal ")).expect("a member's TERM");
+    let read: Vec<u32> = trace[last_term..kill].iter().filter_map(|c| c.strip_prefix("row ")?.parse().ok()).filter(|p| *p >= MEMBER).collect();
+    assert!(read.len() <= 5 && read.iter().copied().eq(MEMBER..MEMBER + read.len() as u32), "rows read before the leader's KILL: {read:?}");
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
+}
+
+/// A look that comes late, TERM and KILL both due (re-check P2-1): each process has both in
+/// turn, the held leader first, as 6.1 orders them, and no member has its TERM before the
+/// leader's KILL. The look is the end's own, at its deadline less half a look.
+#[test]
+fn a_late_look_gives_term_and_kill_in_turn_the_leader_first() {
+    use crate::host::ending::{CLOSE_TERM, Ending, TICK};
+    let t = with_members(3);
+    let (mut set, _child) = closing(&t);
+    let mut end = Ending::new(Instant::now(), CLOSE_TERM);
+    let sigs = end.moment(end.deadline() - TICK / 2);
+    end.act(&mut set, &t, &sigs);
+    let (term, kill) = (libc::SIGTERM, libc::SIGKILL);
+    let order: Vec<(u32, libc::c_int)> = t.sends().into_iter().filter(|(p, _)| *p == HARNESS || *p >= MEMBER).collect();
+    assert_eq!(order, [(HARNESS, term), (HARNESS, kill), (MEMBER, term), (MEMBER, kill), (MEMBER + 1, term), (MEMBER + 1, kill), (MEMBER + 2, term), (MEMBER + 2, kill)]);
+}
+
+/// A failed start's end (TERM due at once) whose snapshot took until half a look before its
+/// deadline (re-check P1-1): its first look is at the time after the snapshot, TERM and KILL
+/// both due there, and the leader has the two, in turn. The snapshot's boot waits for that
+/// fact, wherever the end began.
+#[test]
+fn a_failed_starts_end_entered_late_gives_term_then_kill() {
+    use crate::host::ending::{CLOSE_ALL, TICK};
+    let t = with_members(0);
+    let late = Instant::now() + CLOSE_ALL - TICK / 2;
+    t.at("boot", Box::new(move |_, _| std::thread::sleep(late.saturating_duration_since(Instant::now()))));
+    close_on(&t, Duration::ZERO, sleep);
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
+}
+
+/// A failed start's end (TERM due at once) whose first TERM takes until KILL is due (re-check
+/// P2-2): the loop does not sleep after that work, it gives KILL at once: its wait is computed
+/// from the time after the work, not from the look's.
+#[test]
+fn an_end_whose_work_reached_kills_time_does_not_sleep() {
+    let t = with_members(0);
+    // The TERM's send, the end's first look: it returns once KILL is due (2 s after that look,
+    // which came before it).
+    t.at(&format!("child {HARNESS}"), Box::new(|_, _| std::thread::sleep(crate::host::ending::CLOSE_KILL)));
+    let mut asked = Vec::new();
+    close_on(&t, Duration::ZERO, |d| {
+        asked.push(d);
+        sleep(d)
+    });
+    assert_eq!(asked.first(), Some(&Duration::ZERO), "the first wait: {asked:?}");
+    assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL]);
+}
+
+// ---- a cut by a look's bound leaves the row unread (security P2-1) -----------------------
+
+/// A look's bound, from when a test sets it: on an ordinary machine the scripted calls before
+/// the named one ([`cut_at`]) come nowhere near it, so the cut falls there. On a slower one it
+/// may fall before; no test asserts where it fell, only what holds wherever it did (what was
+/// read is a prefix of the order, the rest is counted, nothing unread is taken).
+const FAR: Duration = Duration::from_secs(2);
+
+/// A look's bound that passes at the first call `call` of `t`, at the latest: that call waits
+/// for the fact that it has passed.
+fn cut_at(t: &Scripted, call: &str) -> Instant {
+    let until = Instant::now() + FAR;
+    t.at(call, Box::new(move |_, _| std::thread::sleep(until.saturating_duration_since(Instant::now()))));
+    until
+}
+
+/// The first look's bound passes while the harness's child 250 is proved (after its own row,
+/// before its link, at the latest), 250 a member of the harness's session as well (security
+/// P2-1, re-check P2-8: a proof cut is no entry, whatever else would take it): wherever the cut
+/// fell, 250 has no entry at that look, and the tree's step counts each process under the
+/// harness it did not prove (re-check P2-5: 250 and its child 251 when the cut fell at 250);
+/// the next moment reads it again, proves it and gives it TERM. Only the close's deadline makes
+/// an entry `unverifiable` for lack of time.
+#[test]
+fn a_proof_cut_by_a_looks_bound_is_read_again_at_the_next_moment() {
+    let t = whole_world();
+    t.edit(250, |p| p.row.session = HARNESS);
+    let Some(mut set) = snapshot_cut_at(&t, "row 250") else { return };
+    assert!(!set.entries().iter().any(|e| e.id().pid == 250), "250 was given an entry at the look that could not prove it: {:?}", set.entries());
+    // The tree's step, walked from the harness itself, ran unless the cut fell before the daemon
+    // was named; what it proved has its row read and an entry.
+    let trace = t.trace();
+    let unproved = [HARNESS, 201, 250, 251].iter().filter(|p| !(trace.contains(&format!("row {p}")) && set.entries().iter().any(|e| e.id().pid == **p))).count();
+    let walked = !set.incomplete.iter().any(|w| w.contains("the daemon was not named"));
+    assert!(!walked || set.incomplete.iter().any(|w| w.contains(&format!("this look's time ran out: {unproved} processes the listing shows under the harness were not read"))), "{unproved} not proved: {:?} {:?}", set.incomplete, t.trace());
+    crate::host::ending::give(&mut set, &t, &[libc::SIGTERM], Instant::now() + Duration::from_secs(3600), None);
+    assert_eq!(t.sends_to(250), [libc::SIGTERM], "{:?}", set.outcome(&t));
+}
+
+/// A process nothing structural ties, whose link to the harness could not be read (its
+/// parent's row cannot be), carrying our marker (re-check P2-8): the look's bound passes in the
+/// rows, before the marker search (as 410 is read, at the latest), so its marker is not asked.
+/// It has no entry then, not one lastingly `unverifiable` for what was not read: the next
+/// moment asks its marker and gives it TERM.
+#[test]
+fn a_marker_not_asked_for_a_looks_bound_is_asked_at_the_next_moment() {
+    let t = crowded();
+    t.unreadable_row(250);
+    t.edit(251, |p| p.env = Some([(MARKER.to_string(), M.to_string())].into()));
+    let Some(mut set) = snapshot_cut_at(&t, "row 410") else { return };
+    assert!(!set.entries().iter().any(|e| e.id().pid == 251), "251 has an entry for a marker not asked: {:?}", set.entries());
+    t.clear_trace();
+    crate::host::ending::give(&mut set, &t, &[libc::SIGTERM], Instant::now() + Duration::from_secs(3600), None);
+    assert_eq!(t.sends_to(251), [libc::SIGTERM], "{:?} {:?}", set.outcome(&t), t.trace());
+}
+
+// ---- a look reads only what it can use (code review P2-9, security P3-1) -----------------
+
+/// The harness died by itself (2.8): the death's look asks its group alone (no session, no
+/// recorded command, no marker), so on the whole table it reads the rows of the leader and its
+/// group's members and no other: none of the 60 unrelated rows is read, and the member the
+/// listing shows at once is given TERM.
+#[test]
+fn a_deaths_look_reads_no_row_it_cannot_use() {
+    use crate::host::tied::{Moment, look_for};
+    let t = world();
+    t.whole();
+    for pid in 400..460 {
+        t.add(pid, 1, pid, pid, 40, Some(&[("HOME", "/h")]));
+    }
+    t.edit(HARNESS, |p| p.row.exited = true);
+    let child = ChildHold::new(HARNESS);
+    *child.lock() = super::ChildState::Exited;
+    let lk = look_for(ME, Daemon::fixed(Ok(daemon_id())), M, Some((child, Some(20))), Moment::Died);
+    let mut set = Set::read(&t, lk).unwrap();
+    set.signal(&t, libc::SIGTERM);
+    let unrelated: Vec<String> = t.trace().into_iter().filter(|c| c.starts_with("row 4") || c.starts_with("env 4")).collect();
+    assert!(unrelated.is_empty(), "rows a death's look cannot use were read: {unrelated:?}");
+    assert_eq!(t.sends_to(201), [libc::SIGTERM], "{:?}", t.trace());
+}
+
+/// Code review P3-3, macOS: a scan's listing makes one attempt at the whole table; where it is
+/// refused, this account's rows are read once, the whole table not asked again; any other
+/// failure is the listing's.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_scans_listing_asks_the_whole_table_once() {
+    use std::cell::Cell;
+    use std::io::Error;
+    let own_rows = |_: Option<Instant>| Ok(vec![Row { pid: 7, start: 1, parent: 1, group: 7, session: 7, exited: false, mine: true, name: String::new() }]);
+    let (whole, own) = (Cell::new(0), Cell::new(0));
+    let counted = |_: Option<Instant>| {
+        own.set(own.get() + 1);
+        own_rows(None)
+    };
+    for errno in [libc::EPERM, libc::EACCES] {
+        let mut refused = |_: Option<Instant>| {
+            whole.set(whole.get() + 1);
+            Err(Error::from_raw_os_error(errno))
+        };
+        let got = super::table::listing_by(None, &mut refused, &counted).unwrap();
+        assert!(matches!(got, super::table::Listed::Rows(ref r) if r.len() == 1), "refused ({errno}): {got:?}");
+    }
+    assert_eq!((whole.get(), own.get()), (2, 2), "one attempt at the whole table and one fallback, each time");
+    let mut failed = |_: Option<Instant>| Err(Error::from_raw_os_error(libc::EIO));
+    assert!(super::table::listing_by(None, &mut failed, &counted).is_err(), "a failed read is no answer");
+    assert_eq!(own.get(), 2, "no fallback for a failure");
+}
+
+// ---- another account seen on a candidate's own row is final (code review P2-3) -----------
+
+/// On the whole table, 251 (under the harness by the tree, and with our marker) is this
+/// account's when its row is first read, another account's when it is read again to prove its
+/// link, and this account's again before the send: what that read showed stands, and neither
+/// its tree nor its marker takes it (6.0, A2). Control: no change, and it is given TERM.
+#[test]
+fn a_candidate_seen_as_another_accounts_is_not_sent_to() {
+    for change in [false, true] {
+        let t = whole_world();
+        t.edit(251, |p| p.env = Some([(MARKER.to_string(), M.to_string())].into()));
+        if change {
+            t.at("row 251", Box::new(|p, _| p.get_mut(&251).unwrap().row.mine = false));
+            t.at("row 251", Box::new(|p, _| p.get_mut(&251).unwrap().row.mine = true));
+        }
+        let (sends, _) = term_of(&t, 251);
+        let want: &[libc::c_int] = if change { &[] } else { &[libc::SIGTERM] };
+        assert_eq!(sends, want, "change {change}: {:?}", t.trace());
+    }
+}
+
+// ---- the held leader is one entry, its start read or not (code review P2-1) -------------
+
+/// The held leader's start could not be read at its start: until a listing shows its row its
+/// entry is a placeholder. A first listing that failed, then a later one (the next moment's, or
+/// a joining close's) that shows its row: that is the same child while it is held, its entry
+/// completed from the row, never a second entry; a join's completes it as it returns (re-check
+/// P2-7). And the other way (code review P1-1): a first listing read its start, then a joining
+/// close's listing failed: its placeholder never replaces the start read. And no listing ever
+/// (re-check P1-2): the row its first send reads and proves completes it; before that, the
+/// outcome says its start is not known, never 0. Each way TERM and KILL once, and one line of
+/// it in the outcome, with the start the row gave. Control: its start known.
+#[test]
+fn a_held_leader_without_its_start_is_one_entry() {
+    for (known, first_listed, joined, listed) in [(true, false, false, true), (false, false, false, true), (false, false, true, true), (false, true, true, true), (false, false, false, false)] {
+        let case = format!("known {known}, first listed {first_listed}, joined {joined}, listed later {listed}");
+        let t = world();
+        t.edit(HARNESS, |p| p.dies_at = Some(libc::SIGKILL));
+        t.unlist(!first_listed);
+        let mut lk = look();
+        lk.held.as_mut().unwrap().start = known.then_some(20);
+        let mut set = crate::host::tied::snapshot(&t, lk.clone(), None);
+        t.unlist(first_listed);
+        if joined {
+            // A close that joins: its own read lists the leader's row, or fails.
+            set.join(crate::host::tied::snapshot(&t, lk, None));
+            let starts: Vec<u64> = set.entries().iter().filter(|e| e.id().pid == HARNESS).map(|e| e.id().start).collect();
+            assert_eq!(starts, [20], "{case}: as the join returns");
+        }
+        if !listed {
+            let before = set.interrupted("");
+            assert_eq!(before.unverifiable.iter().filter(|p| p.pid == HARNESS).map(|p| p.start.as_str()).collect::<Vec<_>>(), [""], "{case}: {before:?}");
+        }
+        t.unlist(!listed);
+        for sig in [libc::SIGTERM, libc::SIGKILL] {
+            crate::host::ending::give(&mut set, &t, &[sig], Instant::now() + Duration::from_secs(3600), None);
+        }
+        let out = set.outcome(&t);
+        assert_eq!(t.sends_to(HARNESS), [libc::SIGTERM, libc::SIGKILL], "{case}: {:?}", t.trace());
+        let lines: Vec<&crate::protocol::Process> = out.ended.iter().chain(&out.alive).chain(&out.unverifiable).filter(|p| p.pid == HARNESS).collect();
+        assert_eq!(lines.len(), 1, "{case}: {out:?}");
+        assert_eq!(lines[0].start, "20", "{case}: {out:?}");
+    }
+}
+
+// ---- the first look keeps its bound (code review P2-2) -----------------------------------
+
+/// A snapshot whose listing fails builds the held leader's set under the boot it already
+/// read: the boot is read once.
+#[test]
+fn a_failed_listing_reads_the_boot_once() {
+    let t = world();
+    t.unlist(true);
+    let set = crate::host::tied::snapshot(&t, look(), None);
+    assert_eq!(set.boot(), BOOT);
+    assert_eq!(t.trace(), ["boot", "list"], "the boot read again");
+}
+
+/// The daemon's identity read at the first look is bounded by that look's bound too (code
+/// review P2-2, re-check P2-6): the cutoff of a read is computed once, at the moment it is
+/// asked, the earlier of its share of the close's time (a quarter of what is left) and the
+/// look's bound; that value is what is asserted, and it is the one the read waits by (re-check
+/// P2-4: seen where the caller has started the reader). A read asked before the look's bound
+/// starts its reader, and is cut at that bound: the daemon not named yet, no second reader
+/// started while it runs; once it has ended, the next read is a fresh one. And at the snapshot: a set
+/// whose read was cut judges no row against a daemon not named, and the next moment names it.
+#[test]
+fn the_daemons_read_at_the_first_look_ends_with_the_looks_bound() {
+    use super::set::{Cutoff, cutoff};
+    use std::sync::Mutex;
+    use std::sync::mpsc::channel;
+    let (t0, ms) = (Instant::now(), Duration::from_millis);
+    let close = Some(t0 + ms(8000));
+    assert_eq!(cutoff(t0, close, Some(t0 + ms(50))), Cutoff::Look(t0 + ms(50)));
+    assert_eq!(cutoff(t0, close, Some(t0 + ms(3000))), Cutoff::Share(t0 + ms(2000)));
+    assert_eq!(cutoff(t0, close, None), Cutoff::Share(t0 + ms(2000)));
+    assert_eq!(cutoff(t0 + ms(4000), close, None), Cutoff::Share(t0 + ms(5000)));
+    assert_eq!(cutoff(t0, None, Some(t0 + ms(50))), Cutoff::Look(t0 + ms(50)));
+    assert_eq!(cutoff(t0, None, None), Cutoff::Unbounded);
+    assert_eq!(cutoff(t0 + ms(50), close, Some(t0 + ms(50))), Cutoff::Cut);
+    assert_eq!(cutoff(t0 + ms(8000), close, Some(t0 + ms(50))), Cutoff::Late);
+
+    // A reader that says it started, and answers once it is let go.
+    let (started, has_started) = channel();
+    let (release, go) = channel::<()>();
+    let go = Mutex::new(go);
+    let started = Mutex::new(started);
+    let (waits, waited_by) = channel();
+    let waits = Mutex::new(waits);
+    let daemon = Daemon::read(move || {
+        let _ = started.lock().unwrap().send(());
+        let _ = go.lock().unwrap().recv();
+        Ok(daemon_id())
+    })
+    .stalled(move |c| waits.lock().unwrap().send(c).unwrap());
+    assert_eq!(daemon.within_at(t0, close, Some(t0 + ms(50))), None, "a read cut by the look's bound names nothing yet");
+    assert_eq!(waited_by.try_recv(), Ok(t0 + ms(50)), "the cutoff the read waited by");
+    has_started.recv().expect("the reader was started");
+    assert!(daemon.reading());
+    assert_eq!(daemon.now_within(Some(Instant::now() + ms(8000)), Some(Instant::now() + ms(3_600_000))), None, "a second read while the first runs");
+    assert!(has_started.try_recv().is_err(), "a second reader was started");
+
+    // At the snapshot, the same reader still hanging.
+    let t = world();
+    let lk = Look { daemon: daemon.clone(), by: Some(Instant::now() + ms(8000)), ..look() };
+    let mut set = crate::host::tied::snapshot(&t, lk, Some(Instant::now() + ms(50)));
+    assert!(!set.entries().iter().any(|e| e.id().pid == 201), "201 judged against a daemon not named: {:?}", set.entries());
+    drop(release);
+    while daemon.reading() {
+        std::thread::yield_now();
+    }
+    assert_eq!(daemon.now_by(Some(Instant::now() + ms(8000))), Ok(daemon_id()), "a fresh read once the first has ended");
+    crate::host::ending::give(&mut set, &t, &[libc::SIGTERM], Instant::now() + Duration::from_secs(3600), None);
+    assert_eq!(t.sends_to(201), [libc::SIGTERM], "{:?} {:?}", set.incomplete, t.trace());
 }

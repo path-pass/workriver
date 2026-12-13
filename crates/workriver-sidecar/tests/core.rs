@@ -37,7 +37,7 @@ fn ended(r: &mut Rig) {
 }
 
 fn ended_with(r: &mut Rig, left: Duration) {
-    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left });
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left, leader_gone: true });
 }
 
 /// The `seq` of the request the last `pending_added` reported.
@@ -1067,7 +1067,7 @@ fn a_stop_to_do_when_the_harness_dies_ends_not_done_in_that_step() {
     r.give(vec![prompt(M1, 1, "late")]);
     r.give(vec![stop("order:s1", 1, 1)]);
     assert_eq!(r.states("order:s1"), vec!["todo"]);
-    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO, leader_gone: true });
     assert_eq!(r.exited, Some(0), "nothing left of the forced end's time: it exits in that step");
     assert_eq!(kept(&r, "order:s1"), "not_done:turn_ended");
     assert_eq!(r.states("order:s1"), vec!["todo", "not_done:turn_ended"]);
@@ -1131,7 +1131,7 @@ fn a_group_that_could_not_be_listed_is_said_so_beside_the_close() {
     let mut r = Rig::new(1);
     r.up();
     r.give(vec![close(1)]);
-    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: true, left: Duration::from_secs(4) });
+    r.step(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: true, left: Duration::from_secs(4), leader_gone: true });
     let rows = rows_of(&r, false);
     let closed = rows.iter().position(|x| x.kind == "closed").unwrap();
     assert!(rows[..closed].iter().any(|x| x.kind == "notice" && x.body["show"] == true && x.body["level"] == "warning"), "{rows:?}");
@@ -1475,7 +1475,7 @@ fn a_new_generation_sends_no_row_of_an_earlier_one() {
         let mut r = Rig::on(&path, 1);
         r.up();
         r.give(vec![prompt(M1, 1, "quick")]);
-        r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5) });
+        r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5), leader_gone: true });
         assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::Stopped { .. })));
     }
     {
@@ -1663,11 +1663,35 @@ fn an_exit_waits_until_the_connection_took_every_notice_up_to_closed() {
     assert_eq!(r.exited, Some(0));
 }
 
+/// 6.1.1: an end whose harness is not known gone (the forced end ran out with it there, a
+/// failed wait, a failed start whose harness was not seen to exit) is final for its start.
+/// The warning is written and the sidecar exits at once, whatever the connection has taken
+/// (the daemon reads the file): no input after it is taken, so no close that comes then
+/// begins a second end, which, with no harness left to hold, would say `closed`.
+#[test]
+fn an_end_not_known_gone_is_final_for_its_start() {
+    let not_gone = [
+        Input::Ended { reason: Some("its exit cannot be read".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(4), leader_gone: false },
+        Input::SpawnFailed { reason: "the start failed".into(), group: CloseOutcome::default(), leader_gone: false },
+    ];
+    for end in not_gone {
+        let mut r = replay_of(300);
+        r.step(end.clone());
+        assert_eq!(r.exited, Some(0), "{end:?}: the sidecar waits for the connection, a close can still come");
+        let before = r.effects.len();
+        r.give(vec![close(1)]);
+        assert!(r.effects[before..].is_empty(), "{end:?}: an input after the warning was taken: {:?}", &r.effects[before..]);
+        let kinds: Vec<String> = rows_of(&r, false).into_iter().map(|x| x.kind).collect();
+        assert!(!kinds.iter().any(|k| k == "closed" || k == "stopped"), "{end:?}: {kinds:?}");
+        assert!(rows_of(&r, false).iter().any(|x| x.kind == "notice" && x.body["level"] == "warning"), "{end:?}: no warning");
+    }
+}
+
 #[test]
 fn a_delivery_read_while_the_exit_waits_for_the_connection_is_carried_out() {
     let mut r = replay_of(300);
     // The harness dies; `stopped` is written and the exit waits for the connection.
-    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(4) });
+    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(4), leader_gone: true });
     assert_eq!(r.exited, None);
     r.give(vec![prompt(M1, 1, "late"), stop("order:s1", 1, 1), close(1)]);
     // The harness is reaped: the close's end looks for its markers only, and ends.
@@ -1723,7 +1747,7 @@ fn when_the_harness_dies_everything_begun_is_settled_then_stopped() {
     r.harness(json!({"t": "request", "req": 1, "kind": "command", "options": ["accept"]}));
     let seq = opened(&r);
     r.give(vec![answer("order:a1", 1, seq, "accept"), prompt(M2, 2, "quick")]);
-    r.step(Input::Ended { reason: Some("the harness exited with status 1".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5) });
+    r.step(Input::Ended { reason: Some("the harness exited with status 1".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5), leader_gone: true });
     assert_eq!(r.states(M1), vec!["begun", "unknown"]);
     assert_eq!(r.states("order:a1"), vec!["begun", "unknown"]);
     assert_eq!(r.states(M2), vec!["todo"]);
@@ -1741,7 +1765,7 @@ fn a_harness_that_fails_before_up_is_ended_and_stopped() {
     r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
     r.harness(json!({"t": "fail", "reason": "no thread"}));
     assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
-    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5) });
+    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5), leader_gone: true });
     assert!(matches!(r.sent.last(), Some(ToDaemon::Stopped { reason: Some(s), .. }) if s == "no thread"));
 }
 
@@ -1752,7 +1776,7 @@ fn a_broken_input_ends_the_harness_and_settles_what_was_begun() {
     r.give(vec![prompt(M1, 1, "silent")]);
     r.step(Input::InputBroken { reason: "EPIPE".into() });
     assert!(r.effects.iter().any(|e| matches!(e, Effect::EndHarness { .. })));
-    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5) });
+    r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(5), leader_gone: true });
     assert_eq!(r.states(M1), vec!["begun", "unknown"]);
     assert!(matches!(r.sent.last(), Some(ToDaemon::Stopped { reason: Some(s), .. }) if s.contains("input")));
 }
@@ -1900,7 +1924,7 @@ fn a_piece_the_adapter_holds_is_given_out_at_the_flush_and_at_the_end() {
         if end == "flush" {
             r.step(Input::Timer(Timer::Flush));
         } else {
-            r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(4) });
+            r.step(Input::Ended { reason: Some("exited".into()), group: CloseOutcome::default(), unlisted: false, left: Duration::from_secs(4), leader_gone: true });
         }
         let text: String = rows_of(&r, true).iter().filter(|x| x.kind == "delta").map(|x| x.body["text"].as_str().unwrap().to_owned()).collect();
         assert_eq!(text, "last piece", "{end}");

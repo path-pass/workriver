@@ -18,7 +18,7 @@ pub mod scripted;
 #[cfg(test)]
 mod tests;
 
-pub use table::{Env, FileId, Holds, Identity, Row, System, Table, Until, Var, boot};
+pub use table::{Brief, Env, FileId, Holds, Identity, Linked, Listed, Row, System, Table, Until, Var, boot};
 
 /// A child this process holds, and whether it still holds it (6.0, A1 "we made it"; A3):
 /// running, exited and held unreaped (its pid names nothing else), reaped (its pid is
@@ -90,6 +90,13 @@ impl ChildHold {
     /// Whether its pid is still its own: running, or exited and held.
     pub fn held(&self) -> bool {
         matches!(self.state(), ChildState::Running | ChildState::Exited)
+    }
+
+    /// Whether it is known gone: its exit was seen, or it was reaped (6.1.1). **The one
+    /// answer to "is the harness gone"** for every end: a failed wait (lost) is not, and
+    /// neither is a child still running, whatever else says it ended.
+    pub fn known_gone(&self) -> bool {
+        matches!(self.state(), ChildState::Exited | ChildState::Reaped)
     }
 
     /// Its pid as a fact, under its lock, while it is held; none once it is reaped or lost.

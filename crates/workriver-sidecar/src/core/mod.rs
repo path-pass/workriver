@@ -73,8 +73,9 @@ pub enum Input {
     /// be (the `launch` row then has none, 4.3).
     Spawned { pid: u32, start: Option<u64>, pgid: u32, sid: u32, boot: Option<String> },
     /// The harness could not be started; `group`: what its failed start ended of its group,
-    /// and what it left, when it was already running (2.8).
-    SpawnFailed { reason: String, group: CloseOutcome },
+    /// and what it left, when it was already running (2.8). `leader_gone`: the harness is
+    /// known gone (never started, or its exit was seen), by its child's state.
+    SpawnFailed { reason: String, group: CloseOutcome, leader_gone: bool },
     /// A write to the harness's input failed: its input is unusable.
     InputBroken { reason: String },
     /// A write that names this entry went into the harness's input whole (14.1.3, "The
@@ -90,8 +91,10 @@ pub enum Input {
     /// leader exited (and was reaped) and what was tied to it was signalled, one process a
     /// signal (2.8, 6.1). `unlisted`: what the end needed could not all be read (the
     /// outcome's `incomplete` names it). `left`: what is left of the forced
-    /// end's time, which is all an exit may still wait (2.8 step 4).
-    Ended { reason: Option<String>, group: CloseOutcome, unlisted: bool, left: Duration },
+    /// end's time, which is all an exit may still wait (2.8 step 4). `leader_gone`: the
+    /// leader is known gone (none was started, its exit was seen, or it was reaped), by its
+    /// child's state; else the forced end ran out with it still there, or its wait failed.
+    Ended { reason: Option<String>, group: CloseOutcome, unlisted: bool, left: Duration, leader_gone: bool },
     Timer(Timer),
     /// TERM, INT or HUP: a close by hand (2.5).
     Signal,
@@ -500,16 +503,20 @@ impl Core {
                     self.out(out, None);
                 }
             }
-            Input::SpawnFailed { reason, group } => {
+            Input::SpawnFailed { reason, group, leader_gone } => {
                 self.harness = Harness::Gone;
-                self.gone(Some(reason), group);
+                if leader_gone {
+                    self.gone(Some(reason), group);
+                } else {
+                    self.unconfirmed(Some(reason), group);
+                }
             }
             Input::InputBroken { reason } => self.fact(crate::adapter::Fact::Failed { reason: format!("the harness's input is broken: {reason}") }),
             Input::Written { entry } => self.written(&entry),
             Input::Drained { taken } => {
                 self.taken = self.taken.max(taken.min(self.handed));
             }
-            Input::Ended { reason, group, unlisted, left } => {
+            Input::Ended { reason, group, unlisted, left, leader_gone } => {
                 // The output's end: what the adapter still holds is given first.
                 self.adapter_flush();
                 self.harness = Harness::Gone;
@@ -520,7 +527,11 @@ impl Core {
                     self.row("notice", json!({"text": format!("what the end of the harness's processes needed could not all be read ({}): whether anything of it is still running is not known", group.incomplete.join("; ")), "level": "warning", "show": true}));
                 }
                 let reason = self.stop_reason.clone().or(reason);
-                self.gone(reason, group);
+                if leader_gone {
+                    self.gone(reason, group);
+                } else {
+                    self.unconfirmed(reason, group);
+                }
             }
             Input::Timer(t) => self.timer(t),
             Input::Signal => self.close(None),
@@ -916,6 +927,31 @@ impl Core {
         self.row("stopped", json!({"reason": reason, "group": group}));
         self.commit();
         self.exit(0);
+    }
+
+    /// The end is over and the harness is not known gone (6.1.1, 14.1.2): the forced end ran
+    /// out with it still there, or its wait failed. `closed` and `stopped` say it is gone, so
+    /// neither is written: what was found and what could not be read go out as a warning, a
+    /// close stays begun, and **the sidecar exits at once, whatever the connection has taken**:
+    /// this is final for its start, no input after it is taken (a close that came then would
+    /// begin a second end with no harness to hold). The daemon reads the file, and, seeing it
+    /// exit without either, settles the start in its own way.
+    fn unconfirmed(&mut self, reason: Option<String>, group: CloseOutcome) {
+        let mut text = String::from("the harness's exit was not confirmed by the end of its forced end: it may still be running");
+        if let Some(r) = &reason {
+            text.push_str(&format!(" ({r})"));
+        }
+        let list = |what: &str, ps: &[crate::protocol::Process]| (!ps.is_empty()).then(|| format!("{what}: {}", ps.iter().map(|p| p.pid.to_string()).collect::<Vec<_>>().join(", ")));
+        let parts: Vec<String> = [list("ended", &group.ended), list("still running", &group.alive), list("unverifiable", &group.unverifiable), (!group.incomplete.is_empty()).then(|| format!("not read: {}", group.incomplete.join("; ")))]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !parts.is_empty() {
+            text.push_str(&format!("; {}", parts.join("; ")));
+        }
+        self.row("notice", json!({"text": text, "level": "warning", "show": true, "group": group}));
+        self.flush();
+        self.exit_status = Some(0);
     }
 
     /// The fence (6.1 step 1), once, for a harness that may have a pipe: from here nothing

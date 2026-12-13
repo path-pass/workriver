@@ -156,7 +156,7 @@ impl Product {
                     Effect::SetTimer(t @ (Timer::Flush | Timer::Head), _) => due.push_back(Input::Timer(t)),
                     Effect::EndHarness { .. } => {
                         self.end();
-                        due.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO });
+                        due.push_back(Input::Ended { reason: None, group: CloseOutcome::default(), unlisted: false, left: Duration::ZERO, leader_gone: true });
                     }
                     _ => {}
                 }

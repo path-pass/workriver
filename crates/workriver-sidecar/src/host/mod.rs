@@ -216,6 +216,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         reconnect_at: Some(Instant::now()),
         timers: Vec::new(),
         harness: None,
+        leader: None,
         ending: None,
         set: None,
         inputs: VecDeque::new(),
@@ -259,6 +260,11 @@ struct Host {
     reconnect_at: Option<Instant>,
     timers: Vec<(Instant, Timer)>,
     harness: Option<harness::Harness>,
+    /// The hold of this start's harness, from its start to the sidecar's exit, kept when the
+    /// harness is let go (reaped, lost, or a start that failed): **whether it is known gone is
+    /// this hold's state alone** ([`crate::process::ChildHold::known_gone`]); none when no
+    /// harness was started.
+    leader: Option<crate::process::ChildHold>,
     ending: Option<Ending>,
     /// What the end under way signals (6.1 step 3; 2.8): one process a signal.
     set: Option<crate::process::set::Set>,
@@ -344,7 +350,8 @@ impl Host {
                 if self.ending.is_none() {
                     let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                     let daemon = tied::reader(None, &self.launch, by);
-                    self.set = Some(tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Died, by)));
+                    let table = tied::table(&self.launch, &self.dir, by);
+                    self.set = Some(tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Died, by), None));
                     self.ending = Some(Ending::new(now, Duration::ZERO).within(by));
                 }
                 if let Some(e) = &mut self.ending {
@@ -496,10 +503,20 @@ impl Host {
             Effect::StartHarness(command) => match harness::start(&self.dir, &self.launch, &command, &self.environment, self.tx.clone(), self.fail.as_deref()) {
                 Ok(h) => {
                     let (pid, start, boot) = (h.pid, h.start, h.boot.clone());
-                    self.harness = Some(h);
+                    self.keep(h);
                     self.inputs.push_back(Input::Spawned { pid, start, pgid: pid, sid: pid, boot });
                 }
-                Err((reason, group)) => self.inputs.push_back(Input::SpawnFailed { reason, group }),
+                Err(f) => {
+                    let harness::Failed { reason, group, started } = *f;
+                    // The failed start's end is the shutdown's: its deadline is the one every
+                    // later wait is held to, the connection's close included (an end whose
+                    // harness is not known gone ran to it, so nothing waits after it).
+                    self.leader = started.map(|(hold, by)| {
+                        self.shutdown_by.get_or_insert(Instant::from_std(by));
+                        hold
+                    });
+                    self.inputs.push_back(Input::SpawnFailed { reason, group, leader_gone: self.leader_known_gone() })
+                }
             },
             Effect::Fence => {
                 self.shutdown_by.get_or_insert(Instant::from_std(self.began) + CLOSE_ALL);
@@ -516,12 +533,15 @@ impl Host {
                 // are certain now (6.1 step 3): the tree only while the leader lives, its
                 // session while it is held; once it is reaped, or none was started, the two
                 // markers alone. A close while the end of 2.8 runs adds to that end's set.
-                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.leader_gone());
+                let leader_lives = self.ending.as_ref().is_none_or(|e| !e.waited());
                 let leader = self.harness.as_ref().map(|h| (h.hold.clone(), h.start));
                 // One read of the daemon's identity per end: a close that joins the end under way
                 // reads by that end's reader (6.0, A2).
                 let daemon = tied::reader(self.set.as_ref(), &self.launch, by);
-                let snap = tied::snapshot(tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, by));
+                let table = tied::table(&self.launch, &self.dir, by);
+                // Within the first moments of the close (6.1.1): the harness is asked to exit in
+                // its own way however slow the table is.
+                let snap = tied::snapshot(&*table, tied::look(&self.launch, daemon, leader, tied::Moment::Close { leader_lives }, by), Some(self.began + ending::FIRST_LOOK));
                 match &mut self.set {
                     Some(set) => set.join(snap),
                     None => self.set = Some(snap),
@@ -564,7 +584,7 @@ impl Host {
     /// Else what the pipe takes now is written, without waiting; the input is closed when it
     /// is written whole or the write fails.
     fn leave_on(&mut self) {
-        let over = self.ending.as_ref().is_some_and(|e| e.leader_gone() || e.signalled());
+        let over = self.ending.as_ref().is_some_and(|e| e.waited() || e.signalled());
         let Some(h) = self.harness.as_mut() else { return };
         if !h.leaving() {
             return;
@@ -575,30 +595,27 @@ impl Host {
         h.go_on_leaving();
     }
 
-    /// The end under way: at each moment the set is scanned again for its markers and
-    /// signalled, one process a signal (TERM, then KILL); then the leader is reaped and the
-    /// outcome is the set's (2.8, 6.1 steps 5 to 7).
+    /// The end under way: at each moment the set is signalled and then scanned again for what
+    /// is new, which is signalled too, one process a signal (TERM, then KILL; [`Ending::act`]);
+    /// then the leader is reaped and the outcome is the set's (2.8, 6.1 steps 5 to 7).
     fn tick_ending(&mut self, now: Instant) {
         let Some(e) = self.ending.as_mut() else { return };
         let by = e.deadline();
         // Every read of this end bounded by its one deadline (6.1 step 5).
-        let table = crate::process::Until(by);
+        let table = tied::table(&self.launch, &self.dir, by);
+        let table = &*table;
         let sigs = e.moment(now.into_std());
         // `leave` written, this look's moment decided first (its TERM 1 s after step 4).
         self.leave_on();
         let e = self.ending.as_mut().expect("the end under way");
-        let set = self.set.get_or_insert_with(|| tied::snapshot(tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by)));
-        for sig in sigs {
-            set.rescan(&table);
-            set.signal(&table, sig);
-        }
-        // Decided on what is read after this look's signals. With no harness there is
-        // no output to wait for.
-        let gone = set.gone(&table);
+        let set = self.set.get_or_insert_with(|| tied::snapshot(table, tied::look(&self.launch, tied::reader(None, &self.launch, by), None, tied::Moment::Close { leader_lives: false }, by), None));
+        // Decided on what is read after this look's signals, yielding to the next signal.
+        let gone = e.act(set, table, &sigs);
         // Finished on the time after this look's work, never the time it began at.
         if let Some(f) = e.finish(std::time::Instant::now(), gone, self.harness.as_ref().is_none_or(harness::Harness::drained)) {
-            let group = set.outcome(&table);
+            let group = set.outcome(table);
             let left = e.deadline().saturating_duration_since(std::time::Instant::now());
+            let leader_gone = self.leader_known_gone();
             if f.leader.is_some()
                 && let Some(h) = self.harness.take()
             {
@@ -607,8 +624,21 @@ impl Host {
             self.ending = None;
             self.set = None;
             let unlisted = !group.incomplete.is_empty();
-            self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left });
+            self.inputs.push_back(Input::Ended { reason: f.leader.map(|r| format!("the harness {r}")), group, unlisted, left, leader_gone });
         }
+    }
+
+    /// The harness started, kept: it and its hold.
+    fn keep(&mut self, h: harness::Harness) {
+        self.leader = Some(h.hold.clone());
+        self.harness = Some(h);
+    }
+
+    /// Whether this start's harness is known gone, by its hold alone: none was started, its
+    /// exit was seen, or it was reaped. Never by a reason, and never by whether the host still
+    /// has the harness (a lost one, or a failed start's, is let go and not gone).
+    fn leader_known_gone(&self) -> bool {
+        self.leader.as_ref().is_none_or(crate::process::ChildHold::known_gone)
     }
 
     fn connect(&mut self) {
@@ -822,6 +852,7 @@ mod tests {
             reconnect_at: None,
             timers: Vec::new(),
             harness: None,
+            leader: None,
             ending: None,
             set: None,
             inputs: VecDeque::new(),
@@ -920,7 +951,7 @@ mod tests {
         // into `got`; it and what it runs ignore TERM, so the TERM's moment ends nothing.
         let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
-        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         h.began = std::time::Instant::now();
         h.perform(Effect::EndHarness { leave: vec![b'l'; 1 << 20] });
@@ -970,7 +1001,7 @@ mod tests {
         let mut h = host(&dir);
         let script = "trap '' TERM; while [ ! -e go ]; do sleep 0.01; done; exec cat > got";
         let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], remove: Vec::new() };
-        h.harness = Some(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
         let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
         h.began = std::time::Instant::now() - CLOSE_TERM - Duration::from_millis(50);
         h.perform(Effect::EndHarness { leave: b"leave".to_vec() });
@@ -1043,5 +1074,551 @@ mod tests {
         let by = std::time::Instant::now() + Duration::from_secs(2);
         assert_eq!(h.set.as_ref().unwrap().daemon().now_by(Some(by)), Ok(named), "a fresh read once the first has ended");
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    // ---- a close on a slow table (sidecar.md 6.1.1) ---------------------------------------
+
+    use std::sync::Mutex;
+
+    use crate::process::{Env, Holds, Row, Table};
+    use crate::process::table::{FileId, Hold, NoHold};
+
+    /// What a test asks of the table an end of its host reads ([`Seen`]).
+    #[derive(Default)]
+    struct Shown {
+        /// The real processes shown: this one (the harness the test started) and what stands
+        /// under it in the real listing; no other process of the machine is shown or read.
+        ours: Option<u32>,
+        /// Rows of this account that are no process, shown before the real ones.
+        unrelated: Vec<Row>,
+        /// What each read of one process's row or environment takes.
+        delay: Duration,
+        /// A KILL to the held child is refused, as the system refuses a signal.
+        refuse_child_kill: bool,
+        /// Every listing and every signal, in order.
+        trace: Vec<String>,
+        /// Each real process of ours the table showed, by pid: its start and its parent, as
+        /// shown (who the test's processes were, whenever they ended).
+        seen: std::collections::HashMap<u32, (u64, u32)>,
+    }
+
+    /// The machine's table under the end's deadline, as [`Shown`] says (the seam of
+    /// `tied::table`).
+    struct Seen {
+        real: crate::process::Until,
+        shown: Arc<Mutex<Shown>>,
+    }
+
+    impl Seen {
+        fn note(&self, what: String) {
+            self.shown.lock().unwrap().trace.push(what);
+        }
+
+        fn delay(&self) {
+            let d = self.shown.lock().unwrap().delay;
+            std::thread::sleep(d);
+        }
+
+        fn unrelated(&self, pid: u32) -> Option<Row> {
+            self.shown.lock().unwrap().unrelated.iter().find(|r| r.pid == pid).cloned()
+        }
+
+        fn seen(&self, pid: u32) -> bool {
+            self.shown.lock().unwrap().seen.contains_key(&pid)
+        }
+
+        /// Kept: a real process of ours as it was shown.
+        fn shown_as(&self, pid: u32, start: u64, parent: u32) {
+            self.shown.lock().unwrap().seen.insert(pid, (start, parent));
+        }
+
+        /// Of the real rows, ours alone: the harness and what stands under it.
+        fn ours<R: Clone>(&self, rows: &[R], pid: impl Fn(&R) -> u32, parent: impl Fn(&R) -> u32) -> Vec<R> {
+            let Some(top) = self.shown.lock().unwrap().ours else { return Vec::new() };
+            let parents: std::collections::HashMap<u32, u32> = rows.iter().map(|r| (pid(r), parent(r))).collect();
+            let under = |mut p: u32| {
+                for _ in 0..64 {
+                    if p == top {
+                        return true;
+                    }
+                    match parents.get(&p) {
+                        Some(&q) if q > 1 => p = q,
+                        _ => return false,
+                    }
+                }
+                false
+            };
+            rows.iter().filter(|r| under(pid(r))).cloned().collect()
+        }
+    }
+
+    impl Table for Seen {
+        fn boot(&self) -> std::io::Result<String> {
+            self.real.boot()
+        }
+
+        /// Each row of this account read as the system's listing reads it, one by one: the
+        /// unrelated first, then ours, each after its delay, none begun past `by`.
+        fn list(&self, by: Option<std::time::Instant>) -> std::io::Result<Vec<Row>> {
+            self.note("list".into());
+            let real = self.real.list(by)?;
+            let mut rows = self.shown.lock().unwrap().unrelated.clone();
+            let ours = self.ours(&real, |r| r.pid, |r| r.parent);
+            for r in &ours {
+                self.shown_as(r.pid, r.start, r.parent);
+            }
+            rows.extend(ours);
+            for _ in &rows {
+                if by.is_some_and(|b| std::time::Instant::now() >= b) {
+                    return Err(std::io::Error::other(crate::process::table::LATE));
+                }
+                self.delay();
+            }
+            Ok(rows)
+        }
+
+        /// The whole table in one read, as the system gives it (macOS): the unrelated first,
+        /// then ours, none of it delayed.
+        fn listing(&self, by: Option<std::time::Instant>) -> std::io::Result<crate::process::Listed> {
+            let crate::process::Listed::Whole(real) = self.real.listing(by)? else { return Ok(crate::process::Listed::Rows(self.list(by)?)) };
+            self.note("brief".into());
+            let mut rows: Vec<crate::process::Brief> = self.shown.lock().unwrap().unrelated.iter().map(crate::process::Brief::from).collect();
+            let ours = self.ours(&real, |r| r.pid, |r| r.parent);
+            for r in &ours {
+                self.shown_as(r.pid, r.start, r.parent);
+            }
+            rows.extend(ours);
+            Ok(crate::process::Listed::Whole(rows))
+        }
+
+        fn row(&self, pid: u32) -> std::io::Result<Option<Row>> {
+            self.delay();
+            match self.unrelated(pid) {
+                Some(r) => Ok(Some(r)),
+                None => {
+                    let row = self.real.row(pid)?;
+                    let ours = self.shown.lock().unwrap().ours;
+                    if let Some(r) = row.as_ref().filter(|r| ours == Some(r.pid) || self.seen(r.parent)) {
+                        self.shown_as(r.pid, r.start, r.parent);
+                    }
+                    Ok(row)
+                }
+            }
+        }
+
+        fn env(&self, pid: u32, names: &[&str]) -> Env {
+            self.delay();
+            match self.unrelated(pid) {
+                Some(_) => Env::Values(vec![None; names.len()]),
+                None => self.real.env(pid, names),
+            }
+        }
+
+        fn holds(&self, pid: u32, file: FileId) -> std::io::Result<Holds> {
+            self.real.holds(pid, file)
+        }
+
+        fn hold(&self, pid: u32) -> Result<Hold, NoHold> {
+            self.real.hold(pid)
+        }
+
+        fn signal(&self, hold: &Hold, sig: libc::c_int) -> std::io::Result<bool> {
+            self.note(format!("signal {} {sig}", hold.pid));
+            self.real.signal(hold, sig)
+        }
+
+        fn signal_child(&self, pid: u32, sig: libc::c_int) -> std::io::Result<bool> {
+            self.note(format!("signal {pid} {sig}"));
+            if sig == libc::SIGKILL && self.shown.lock().unwrap().refuse_child_kill {
+                return Err(std::io::Error::from_raw_os_error(libc::EPERM));
+            }
+            self.real.signal_child(pid, sig)
+        }
+    }
+
+    /// A host of `dir` whose ends read the table `shown` describes, and whose daemon is
+    /// named as no process is (nothing stands under it).
+    fn seen_host(dir: &Path, shown: &Arc<Mutex<Shown>>) -> Host {
+        let boot = crate::process::boot().unwrap();
+        tied::tests::read_file_by(&dir.join("lock"), Arc::new(move || Ok(Identity { pid: 99_999_999, start: 1, boot: boot.clone() })));
+        let s = Arc::clone(shown);
+        tied::tests::table_by(dir, Arc::new(move |by| Box::new(Seen { real: crate::process::Until(by), shown: Arc::clone(&s) }) as Box<dyn Table>));
+        host(dir)
+    }
+
+    /// `n` rows of this account that are no process (pids no system gives), each its own
+    /// session and group under pid 1, with no marker.
+    fn unrelated(n: u32) -> Vec<Row> {
+        (0..n).map(|i| 100_000_000 + i).map(|pid| Row { pid, start: 1, parent: 1, group: pid, session: pid, exited: false, mine: true, name: "unrelated".into() }).collect()
+    }
+
+    /// Processes a test started, each by its pid and the start read when it was first seen
+    /// under its parent: sent KILL when the test returns, if still that process.
+    #[derive(Default)]
+    struct Started(Mutex<Vec<(String, u32, u64)>>);
+
+    impl Started {
+        /// The process `pid` that a line of the script named `role`, under `parent`: as the
+        /// test's table showed it to the close, whenever it ended.
+        fn take(&self, role: &str, pid: u32, parent: u32, shown: &Shown) {
+            let &(start, under) = shown.seen.get(&pid).unwrap_or_else(|| panic!("{role} {pid} was never shown to the close"));
+            assert_eq!(under, parent, "{role} {pid} is not under {parent}");
+            self.0.lock().unwrap().push((role.into(), pid, start));
+        }
+
+        fn of(&self, role: &str) -> Option<(u32, u64)> {
+            self.0.lock().unwrap().iter().find(|(r, ..)| r == role).map(|(_, p, s)| (*p, *s))
+        }
+
+        fn alive(&self, role: &str) -> bool {
+            let (pid, start) = self.of(role).unwrap();
+            crate::process::System.row(pid).ok().flatten().is_some_and(|r| r.start == start && !r.exited)
+        }
+    }
+
+    impl Drop for Started {
+        fn drop(&mut self) {
+            for (_, pid, start) in self.0.lock().unwrap().iter() {
+                crate::testing::signal_checked(*pid, *start, libc::SIGKILL);
+            }
+        }
+    }
+
+    /// The loop of `run` for an end under way: the threads' events taken as they come, the end
+    /// looked at when it is due, until the end hands the core its `Ended` (or its start's
+    /// failure). The end finishes by its own deadline: that deadline and [`MARGIN`] (for the
+    /// loop's own turn) bound the wait, and the hand-over is asserted by it.
+    fn until_ended(h: &mut Host) -> Input {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let mut stop = None;
+        loop {
+            if let Some(i) = h.inputs.iter().position(|i| matches!(i, Input::Ended { .. } | Input::SpawnFailed { .. })) {
+                return h.inputs.remove(i).unwrap();
+            }
+            let stop = *stop.get_or_insert_with(|| h.ending.as_ref().expect("an end under way").deadline() + MARGIN);
+            let now = std::time::Instant::now();
+            assert!(now < stop, "the end did not hand over by its deadline");
+            if h.ending.as_ref().is_some_and(|e| e.next_due() <= now) {
+                h.tick_ending(Instant::now());
+                continue;
+            }
+            // As `run` waits: a line of the harness, an event, or the end's next look.
+            let next = h.ending.as_ref().map_or(stop, |e| e.next_due()).min(stop);
+            rt.block_on(async {
+                tokio::select! {
+                    Some(line) = async { h.harness.as_mut()?.output.recv().await } => h.inputs.push_back(line),
+                    ev = h.rx.recv() => if let Some(ev) = ev { h.event(ev) },
+                    _ = tokio::time::sleep_until(Instant::from_std(next)) => {}
+                }
+            });
+        }
+    }
+
+    /// What a test's loop may take past an end's own deadline to hand its end over (a failed
+    /// start's end, run within its start, the same): its own turn, never the end's.
+    const MARGIN: Duration = Duration::from_millis(500);
+
+    /// The processes a test's script starts loop while `alive` is there: the guard removes
+    /// it when the test returns, failed or not, and each ends by itself, whether the test ever
+    /// learnt its pid or not.
+    struct Alive(std::path::PathBuf);
+
+    impl Drop for Alive {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// 6.1.1, the cause itself: a close on a table where reading every row takes longer than
+    /// the close (each of 550 unrelated rows of this account takes 10 ms to read, shown
+    /// before ours, as a machine under load reads them). The harness ignores TERM and outlives
+    /// its input; its child, in a session of its own, and that child's child ignore TERM too;
+    /// and the harness forks again once its input is closed. Each of the four is proved by
+    /// the tree and gets one TERM and one KILL, what is held at a moment before that moment's
+    /// listing, and all are seen gone before the close's deadline, `ended` in its outcome.
+    ///
+    /// Real time, on purpose: the order and the deadline are the product's, and the processes
+    /// and their signals are real. KILL is due at 3 s and the deadline is 5 s: what is gone
+    /// before the deadline has two seconds to go, on a fast machine and a slow one. macOS:
+    /// the listing read in one call is macOS's (Linux reads each pid's record).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_slow_table_does_not_keep_the_signals_from_what_the_close_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let shown = Arc::new(Mutex::new(Shown { unrelated: unrelated(550), delay: Duration::from_millis(10), ..Shown::default() }));
+        let mut h = seen_host(&dir, &shown);
+        std::fs::write(dir.join("alive"), "").unwrap();
+        let _alive = Alive(dir.join("alive"));
+        // Each process ignores TERM before it is noted, and lives while `alive` is there. The
+        // harness says `ready` once its child and grandchild are noted.
+        let script = r#"
+use POSIX ();
+$SIG{TERM} = 'IGNORE';
+$| = 1;
+sub note { open(my $f, '>>', 'pids') or die; print $f "@_\n"; close $f; }
+sub live { while (-e 'alive') { select(undef, undef, undef, 0.02); } POSIX::_exit(0); }
+my $c = fork();
+if ($c == 0) {
+    POSIX::setsid();
+    my $g = fork();
+    if ($g == 0) { live(); }
+    note("grandchild $g $$");
+    live();
+}
+note("child $c $$");
+until (do { local $/; open(my $f, '<', 'pids'); <$f> } =~ /grandchild/) { select(undef, undef, undef, 0.01); }
+print "ready\n";
+while (<STDIN>) {}
+my $l = fork();
+if ($l == 0) { POSIX::setsid(); live(); }
+note("late $l $$");
+live();
+"#;
+        let command = crate::adapter::Command { program: "/usr/bin/perl".into(), args: vec!["-e".into(), script.into()], remove: Vec::new() };
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
+        let leader = h.harness.as_ref().unwrap().pid;
+        shown.lock().unwrap().ours = Some(leader);
+        ready(&mut h);
+        h.began = std::time::Instant::now();
+        h.perform(Effect::EndHarness { leave: Vec::new() });
+        let ended = until_ended(&mut h);
+        let Input::Ended { group, .. } = ended else { panic!("{ended:?}") };
+        let started = Started::default();
+        {
+            let shown = shown.lock().unwrap();
+            started.take("harness", leader, std::process::id(), &shown);
+            for l in std::fs::read_to_string(dir.join("pids")).unwrap().lines() {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                started.take(w[0], w[1].parse().unwrap(), w[2].parse().unwrap(), &shown);
+            }
+        }
+        let trace = shown.lock().unwrap().trace.clone();
+        let roles = ["harness", "child", "grandchild", "late"];
+        let pid = |role: &str| started.of(role).unwrap_or_else(|| panic!("the script never forked {role}")).0;
+        let at = |what: &str| trace.iter().position(|t| t == what);
+        let lists: Vec<usize> = trace.iter().enumerate().filter(|(_, t)| *t == "list" || *t == "brief").map(|(i, _)| i).collect();
+        // The snapshot's listing, the TERM's and the KILL's.
+        assert_eq!(lists.len(), 3, "{trace:?}");
+        for role in roles {
+            for sig in [libc::SIGTERM, libc::SIGKILL] {
+                let n = trace.iter().filter(|t| **t == format!("signal {} {sig}", pid(role))).count();
+                assert_eq!(n, 1, "{role} was sent signal {sig} {n} times: {trace:?}\n{group:?}");
+            }
+            assert!(!started.alive(role), "{role} is still running: {group:?}");
+            // `ended` is said only of what was read gone before the deadline: past it nothing
+            // is read, and what is still open is `unverifiable`.
+            assert!(group.ended.iter().any(|p| p.pid == pid(role)), "{role} is not ended in {group:?}");
+        }
+        // What was held at a moment had its signal before that moment's listing.
+        for role in ["harness", "child", "grandchild"] {
+            let term = at(&format!("signal {} {}", pid(role), libc::SIGTERM)).unwrap();
+            assert!(term < lists[1], "{role}'s TERM after the TERM's listing: {trace:?}");
+        }
+        for role in roles {
+            let kill = at(&format!("signal {} {}", pid(role), libc::SIGKILL)).unwrap();
+            assert!(kill < lists[2], "{role}'s KILL after the KILL's listing: {trace:?}");
+        }
+    }
+
+    /// The inputs the core is given in `run`, its effects performed as `run` performs them,
+    /// but for those that reach a harness or a connection (none here): each committed row kept.
+    fn give(h: &mut Host, rows: &mut Vec<crate::file::Row>, input: Input) {
+        h.began = std::time::Instant::now();
+        for e in h.core.step(&now_text(), input) {
+            match e {
+                Effect::Commit(tx) => {
+                    rows.extend(tx.rows.iter().cloned());
+                    h.perform(Effect::Commit(tx));
+                }
+                Effect::EndHarness { .. } | Effect::Exit(_) | Effect::Fence => h.perform(e),
+                _ => {}
+            }
+        }
+    }
+
+    /// The end waits for the harness's output to be drained, as `run` drains it (re-check
+    /// P2-9): a harness that writes two lines (one more than the channel holds) and exits at the
+    /// end of its input. Its exit seen and its first line taken, the readers finish and the
+    /// channel is closed with the last line in it (re-check P2-6): a look does not finish the
+    /// end; once the loop has taken that line too, the next look finishes it, before the
+    /// deadline, its exit seen.
+    #[test]
+    fn an_end_finishes_once_the_harness_s_lines_are_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let shown = Arc::new(Mutex::new(Shown::default()));
+        let mut h = seen_host(&dir, &shown);
+        let mut rows = Vec::new();
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), "echo one; echo two; read x; exit 0".into()], remove: Vec::new() };
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
+        give(&mut h, &mut rows, Input::Signal);
+        // The end's first look closes the input (no `leave`); the harness exits.
+        h.tick_ending(Instant::now());
+        loop {
+            match h.rx.blocking_recv().expect("the host's events") {
+                ev @ Ev::LeaderExited(_) => break h.event(ev),
+                ev => h.event(ev),
+            }
+        }
+        let output = &mut h.harness.as_mut().unwrap().output;
+        let first = output.blocking_recv().expect("the first line");
+        while !output.is_closed() {
+            std::thread::yield_now();
+        }
+        assert_eq!(output.len(), 1, "the last line is not in the closed channel");
+        h.inputs.push_back(first);
+        h.tick_ending(Instant::now());
+        assert!(!h.inputs.iter().any(|i| matches!(i, Input::Ended { .. })), "the end finished with the harness's last line not taken");
+        while let Some(line) = h.harness.as_mut().unwrap().output.blocking_recv() {
+            h.inputs.push_back(line);
+        }
+        h.tick_ending(Instant::now());
+        let lines = h.inputs.iter().filter(|i| matches!(i, Input::Line(_))).count();
+        assert_eq!(lines, 2, "the harness's lines were not taken");
+        let Some(Input::Ended { left, leader_gone, reason, .. }) = h.inputs.iter().find(|i| matches!(i, Input::Ended { .. })) else { panic!("no end once the lines were taken") };
+        assert!(leader_gone, "the harness's exit was not seen: {reason:?}");
+        assert!(!left.is_zero(), "the end waited for its deadline");
+    }
+
+    /// A harness that ignores TERM and whose KILL the system refuses (here, the test's table):
+    /// its exit is never seen. Its TERM waits for its notice that the trap is set ([`DEAF`]).
+    fn deaf_harness(dir: &Path) -> (Host, Arc<Mutex<Shown>>) {
+        let shown = Arc::new(Mutex::new(Shown { refuse_child_kill: true, ..Shown::default() }));
+        let h = seen_host(dir, &shown);
+        (h, shown)
+    }
+
+    /// [`deaf_harness`]'s script: the trap set, then its notice, the file `member` (which the
+    /// start's fail point waits for before it fails, so a failed start's end begins after it)
+    /// and a line (which a test waits for before it closes), then a process that keeps the
+    /// ignored TERM (the test ends it by its hold).
+    const DEAF: &str = "trap '' TERM; : > member; echo member; exec sleep 60";
+
+    /// The harness's first line, its notice that it is ready, taken before anything of the end
+    /// begins (60 s: only against a script that hangs).
+    fn ready(h: &mut Host) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let line = rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), h.harness.as_mut().unwrap().output.recv()).await });
+        assert!(matches!(line, Ok(Some(Input::Line(_)))), "the harness never said it was ready: {line:?}");
+    }
+
+    /// The host's last step (`run`'s, after its exit was set), the connection up and not
+    /// drained (it never says it is down), on a paused clock: how long it waited.
+    fn last_step(h: &mut Host) -> Duration {
+        let (ws, _undrained) = unbounded_channel::<Message>();
+        h.ws = Some(ws);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+        rt.block_on(async {
+            let t = Instant::now();
+            h.flush().await;
+            t.elapsed()
+        })
+    }
+
+    /// 6.1.1, the state: a close whose harness is still running at the deadline (its KILL
+    /// refused, so its exit is not known) is not said `closed`: the sidecar writes a warning
+    /// with what it found, leaves the close begun, and exits on time; the data service's
+    /// own path settles it (2.6, 6.5).
+    #[test]
+    fn a_close_whose_leader_is_not_known_gone_is_not_said_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let (mut h, shown) = deaf_harness(&dir);
+        let mut rows = Vec::new();
+        give(&mut h, &mut rows, Input::Connected);
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![] }));
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Events { after: 0 }));
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), DEAF.into()], remove: Vec::new() };
+        h.keep(harness::start(&dir, &h.launch, &command, &h.environment, h.tx.clone(), None).unwrap());
+        let _ends = Ends(h.harness.as_ref().unwrap().hold.clone());
+        ready(&mut h);
+        let close = crate::testing::close(1);
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![close.clone()] }));
+        assert!(h.ending.is_some(), "the close began no end");
+        let ended = until_ended(&mut h);
+        assert!(h.harness.as_ref().is_some_and(|x| x.hold.state() == crate::process::ChildState::Running), "the harness is not running");
+        give(&mut h, &mut rows, ended);
+        let kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
+        assert!(!kinds.contains(&"closed") && !kinds.contains(&"stopped"), "{kinds:?}: {:?}", shown.lock().unwrap().trace);
+        assert!(rows.iter().any(|r| r.kind == "notice" && r.body["level"] == "warning" && r.body["text"].as_str().is_some_and(|t| t.contains("not confirmed"))), "{rows:?}");
+        let c = rusqlite::Connection::open_with_flags(dir.join("output.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let state: String = c.query_row("SELECT state FROM entry WHERE id = ?1", [&close.id], |r| r.get(0)).unwrap();
+        assert_eq!(state, "begun", "the close is not left begun");
+        assert_eq!(h.exit, Some(0), "the sidecar does not exit");
+    }
+
+    /// 6.1.1, the reviewers' path: a start that failed with its harness not known gone, the
+    /// connection up and not yet given the rows, then the close that waited while the start's
+    /// end held the loop. The failed start is final: the sidecar exits with the warning, and the
+    /// close begins no end with no harness to hold, which would say `closed` while it runs.
+    #[test]
+    fn a_close_after_a_failed_start_not_known_gone_says_no_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let (mut h, _shown) = deaf_harness(&dir);
+        h.fail = Some("start:output".into());
+        let mut rows = Vec::new();
+        give(&mut h, &mut rows, Input::Connected);
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![] }));
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Events { after: 0 }));
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), DEAF.into()], remove: Vec::new() };
+        h.perform(Effect::StartHarness(command));
+        let returned = Instant::now();
+        // The guard first, so that a failed assertion leaves no process behind.
+        let recorded: crate::launch::HarnessFile = serde_json::from_slice(&std::fs::read(dir.join(crate::launch::HARNESS_FILE)).unwrap()).unwrap();
+        let started = Started::default();
+        started.0.lock().unwrap().push(("harness".into(), recorded.pid.unwrap(), recorded.start.unwrap()));
+        // The failed start's end began once the harness said it was ready (the fail point waits
+        // for it); its deadline, from then, is the shutdown's.
+        let by = h.shutdown_by.expect("the failed start's end gave the shutdown its deadline");
+        assert!(returned <= by + MARGIN, "the failed start's end returned {:?} past its deadline", returned - by);
+        let failed = until_ended(&mut h);
+        assert!(matches!(failed, Input::SpawnFailed { leader_gone: false, .. }), "{failed:?}");
+        give(&mut h, &mut rows, failed);
+        let close = crate::testing::close(1);
+        give(&mut h, &mut rows, Input::Frame(crate::protocol::FromDaemon::Give { deliveries: vec![close] }));
+        if h.ending.is_some() {
+            let ended = until_ended(&mut h);
+            give(&mut h, &mut rows, ended);
+        }
+        let kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
+        assert!(started.alive("harness"), "the harness is not running at the end");
+        assert!(!kinds.contains(&"closed") && !kinds.contains(&"stopped"), "written while the harness runs, never known gone: {kinds:?}");
+        assert_eq!(h.exit, Some(0), "the sidecar did not exit with the warning");
+    }
+
+    /// The same at a start that failed (2.4): its harness still running at the deadline, its
+    /// KILL refused, is not said `stopped`.
+    #[test]
+    fn a_failed_start_whose_leader_is_not_known_gone_is_not_said_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let (mut h, _shown) = deaf_harness(&dir);
+        h.fail = Some("start:output".into());
+        let mut rows = Vec::new();
+        let command = crate::adapter::Command { program: "/bin/sh".into(), args: vec!["-c".into(), DEAF.into()], remove: Vec::new() };
+        h.perform(Effect::StartHarness(command));
+        let returned = Instant::now();
+        // The guard first, so that a failed assertion leaves no process behind.
+        let recorded: crate::launch::HarnessFile = serde_json::from_slice(&std::fs::read(dir.join(crate::launch::HARNESS_FILE)).unwrap()).unwrap();
+        let started = Started::default();
+        started.0.lock().unwrap().push(("harness".into(), recorded.pid.unwrap(), recorded.start.unwrap()));
+        // The failed start's end began once the harness said it was ready (the fail point waits
+        // for it); its deadline, from then, is the shutdown's.
+        let by = h.shutdown_by.expect("the failed start's end gave the shutdown its deadline");
+        assert!(returned <= by + MARGIN, "the failed start's end returned {:?} past its deadline", returned - by);
+        let failed = until_ended(&mut h);
+        assert!(started.alive("harness"), "the harness is not running");
+        give(&mut h, &mut rows, failed);
+        let kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
+        assert!(!kinds.contains(&"stopped") && !kinds.contains(&"closed"), "{kinds:?}");
+        assert!(rows.iter().any(|r| r.kind == "notice" && r.body["level"] == "warning" && r.body["text"].as_str().is_some_and(|t| t.contains("not confirmed"))), "{rows:?}");
+        // Final for the start (re-check P2-3): the sidecar exits, and its last step does not wait
+        // for the connection, whatever it has taken.
+        assert_eq!(h.exit, Some(0), "the sidecar does not exit");
+        assert_eq!(last_step(&mut h), Duration::ZERO, "the last step waited for the connection");
     }
 }
