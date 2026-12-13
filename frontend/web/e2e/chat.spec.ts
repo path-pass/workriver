@@ -212,51 +212,122 @@ async function longChannel(d: Daemon) {
 /** A jump to `m`: drawn in view and marked as the one jumped to. */
 async function jumpTo(page: Page, at: string, m: { id: string }) {
   await page.goto(`${new URL(page.url()).origin}${at}#m-${m.id}`)
+  await checkJump(page, m)
+}
+
+async function checkJump(page: Page, m: { id: string }) {
   const row = page.locator(`[data-message="${m.id}"]`)
   await expect(row).toBeInViewport()
   await expect(row).toHaveAttribute('data-at', '')
   await expect(page.locator('[data-at]')).toHaveCount(1)
 }
 
-test('opening_a_channel_during_flow_measurement_reports_no_error', async ({ page, d }) => {
+type MeasurementWindow = typeof window & {
+  connect(): void
+  released: boolean
+  releasedBeforeNodes?: boolean
+  renewed: Promise<void>
+  errors: string[]
+}
+
+// WebKit delivers the renderer's resize before the nodes'. With a shared React root,
+// measuring the nodes flushes the pending update and WebKit reports a resize error.
+// Chromium passes even with a shared root: this ordering catches no regression there.
+async function duringMeasurement(page: Page, d: Daemon, trigger: 'chat' | 'lines') {
   const { messages, at } = await longChannel(d)
+  const target = messages.at(-1)!
   await signedIn(page, d)
-  // Both answers must be ready before the graph mounts. Release the chat read in the
-  // renderer's first resize delivery, so the node measurement can flush a pending render.
-  // A route fulfilled from the test process would reach the page in a later task.
-  await page.addInitScript(() => {
+  // Hold the graph until the pending read is ready. Release it inside the renderer's
+  // first delivery: a round trip to the test process would miss that delivery.
+  await page.addInitScript(trigger => {
+    const w = window as MeasurementWindow
+    w.errors = []
+    window.addEventListener('error', e => w.errors.push(e.message))
     let ready!: () => void
     let release!: () => void
-    const chat = new Promise<void>(ok => (ready = ok))
-    const measured = new Promise<void>(ok => (release = ok))
+    let renew!: () => void
+    w.released = false
+    w.renewed = new Promise<void>(ok => (renew = ok))
+    const pending = new Promise<void>(ok => (ready = ok))
+    const measured = new Promise<void>(ok => {
+      release = () => {
+        w.released = true
+        ok()
+      }
+    })
+    let refreshing = false
+    let intents = 0
+    let machines = 0
+    if (trigger === 'lines') {
+      // The change stream's first event makes every view read again. Let it through
+      // only once the initial line key and channel have mounted.
+      const mounted = new Promise<void>(ok => (w.connect = ok))
+      const fetch = window.fetch
+      window.fetch = async (input, init) => {
+        if (input === '/api/changes') {
+          await mounted
+          refreshing = true
+        }
+        return fetch(input, init)
+      }
+    }
     const json = Response.prototype.json
     Response.prototype.json = async function () {
       const body = await json.call(this)
       const url = new URL(this.url)
-      if (url.pathname === '/api/chat' && url.searchParams.has('around')) {
+      if (trigger === 'chat' && url.pathname === '/api/chat' && url.searchParams.has('around')) {
         ready()
         await measured
       }
-      if (url.pathname.endsWith('/tasks')) await chat
+      if (refreshing && (/^\/api\/intents\/[^/]+$/.test(url.pathname) || url.pathname === '/api/machines')) {
+        // The middle reads both in parallel. The title also reads the intent and
+        // the sidebar reads machines, so either first answer can be another view's.
+        if (url.pathname === '/api/machines') machines++
+        else intents++
+        if (intents === 2 && machines === 2) ready()
+        await measured
+      }
+      if (url.pathname.endsWith('/tasks')) await pending
       return body
     }
+    let row: Element | undefined
     const Observer = window.ResizeObserver
     window.ResizeObserver = class extends Observer {
+      observe(el: Element, options?: ResizeObserverOptions) {
+        super.observe(el, options)
+        if (w.released && el === row) renew()
+        if (!w.released && el.matches('[data-line-key] > div')) row = el
+      }
       constructor(tell: ResizeObserverCallback) {
         super((entries, observer) => {
-          if (entries.some(e => e.target.matches('.react-flow__renderer'))) release()
+          if (entries.some(e => e.target.matches('.react-flow__node'))) w.releasedBeforeNodes ??= w.released
+          if (!w.released && entries.some(e => e.target.matches('.react-flow__renderer'))) release()
           tell(entries, observer)
         })
       }
     }
-    // Chromium can report a resize error to the document alone.
-    const errors: string[] = []
-    Object.assign(window, { errors })
-    window.addEventListener('error', e => errors.push(e.message))
-  })
-  await jumpTo(page, at, messages.at(-1)!)
-  await expect(page.locator('.react-flow__node').first()).toBeVisible()
-  expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([])
+  }, trigger)
+  await page.goto(`${new URL(page.url()).origin}${at}#m-${target.id}`)
+  if (trigger === 'lines') {
+    await checkJump(page, target)
+    await expect(page.locator('[data-line-key]')).toBeVisible()
+    await expect(page.locator('[data-level="two"] h2')).toBeVisible()
+    await page.evaluate(() => (window as MeasurementWindow).connect())
+  }
+  await expect(page.locator('.react-flow__node').first()).toBeInViewport()
+  expect(await page.evaluate(() => (window as MeasurementWindow).released)).toBe(true)
+  if (trigger === 'lines') await page.evaluate(() => (window as MeasurementWindow).renewed)
+  await checkJump(page, target)
+  if (test.info().project.name === 'webkit') expect(await page.evaluate(() => (window as MeasurementWindow).releasedBeforeNodes)).toBe(true)
+  expect(await page.evaluate(() => (window as MeasurementWindow).errors)).toEqual([])
+}
+
+test('opening_a_channel_during_flow_measurement_reports_no_error', async ({ page, d }) => {
+  await duringMeasurement(page, d, 'chat')
+})
+
+test('refreshing_the_line_key_during_flow_measurement_reports_no_error', async ({ page, d }) => {
+  await duringMeasurement(page, d, 'lines')
 })
 
 test('a_jump_lands_on_the_newest_message', async ({ page, d }) => {
