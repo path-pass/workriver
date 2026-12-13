@@ -50,6 +50,8 @@ interface Seen {
   mentioned: { id: string; name: string }[]
   /** The names typed, as written. */
   typed: string[]
+  /** A failed read of the prose replaces the previous text's hints. */
+  error?: unknown
 }
 
 /** One entry of the "#" completion. */
@@ -125,10 +127,12 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   useEffect(() => {
     let gone = false
     const timer = setTimeout(async () => {
-      const { proseSpans } = await import('@/content/proseSpans')
-      const prose = proseSpans(text)
+      const parser = await import('@/content/proseSpans').catch(error => {
+        if (!gone) setSeen({ mentioned: [], typed: [], error })
+      })
+      if (gone || !parser) return
+      const prose = parser.proseSpans(text)
       const now: Seen = { mentioned: named === undefined ? [] : namedAgents(text, prose, named), typed: [...new Set(typedNames(text, prose).map(f => f.written))] }
-      if (gone) return
       setSeen(now)
       const missing = now.typed.filter(n => !resolved.has(n))
       if (missing.length > 0) calls.names(place.project, missing).then(got => !gone && setResolved(r => new Map([...r, ...got.map(g => [g.name, g] as const)])), () => {})
@@ -347,6 +351,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       </div>
       {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(f => f.filter((_, j) => j !== k))} />}
       <Under who={who} mentioned={seen.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
+      {seen.error !== undefined && <RefusalLine error={seen.error} />}
       {tried && stop !== null && (
         <p role="alert" className="mt-1 text-xs text-del" data-problem={stop.kind}>
           {stop.kind === 'noText' ? t('compose.noText') : stop.kind === 'tooMany' ? t('compose.tooMany', { most: stop.most }) : stop.kind === 'longName' ? t('compose.longName', { name: stop.name, most: stop.most }) : t('compose.tooLarge', { most: stop.most / 1024 / 1024 })}

@@ -1470,7 +1470,7 @@ on the page. The user asks the teamlead in its channel.
 | Not signed in, or the session ended | The sign-in form: the account's name and password ([services.md](services.md) 4.2) |
 | A machine cut off | On the machine's card, its intents' rows and beside each of its agents: "cut off since 14:02"; after 2 minutes with agents not closed, a row of "needs you" (7.2); its inputs "not delivered: <machine> cut off"; its reads (6.2, a diff, a raw frame) "the machine is cut off" ([services.md](services.md) 6.3, 6.4) |
 | A refusal of a write | In place, in the service's words from the dictionaries; the code kept for "copy details" |
-| A failed read | In its place: "could not read: <words>" and "try again"; never an empty list or a zero in its place |
+| A failed read | In its place: "could not read: <words>" and "try again"; never an empty list or a zero in its place. If a module fails to load, the affected part reports the failure in place and stays unavailable until the next attempt, keeping the draft or plain text visible. |
 | Not here | "not here" (section 3.3) |
 
 ## 12. The page's text

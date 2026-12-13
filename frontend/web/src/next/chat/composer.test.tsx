@@ -101,6 +101,63 @@ async function typeAtCaret(s: string) {
 const key = (k: string, o: KeyboardEventInit = {}) => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })))
 
 describe('the input box', () => {
+  it('a prose import rejected after another edit leaves no error on the new text', async () => {
+    let started!: () => void, fail!: () => void
+    const loading = new Promise<void>(ok => { started = ok })
+    vi.doMock('@/content/proseSpans', () => new Promise<never>((_, reject) => {
+      fail = () => reject(new Error('parser unavailable'))
+      started()
+    }))
+    vi.useFakeTimers()
+    try {
+      await draw()
+      await type('first draft')
+      act(() => { vi.runOnlyPendingTimers() })
+      await loading
+      await type('second draft')
+      await act(async () => {
+        fail()
+        await vi.dynamicImportSettled()
+      })
+      expect(host.querySelector('[role=alert]')).toBeNull()
+      expect(box().value).toBe('second draft')
+    } finally {
+      vi.doUnmock('@/content/proseSpans')
+      vi.useRealTimers()
+    }
+  })
+
+  it('a failed prose import clears old hints, keeps the draft and leaves the next edit free to load it', async () => {
+    const readHints = async () => {
+      act(() => { vi.runOnlyPendingTimers() })
+      await act(async () => { await vi.dynamicImportSettled() })
+    }
+    vi.useFakeTimers()
+    try {
+      await draw()
+      await type('ask @worker-3')
+      await readHints()
+      const hints = () => host.querySelector('[data-under]')!.textContent
+      expect(hints()).toContain('worker-3')
+
+      vi.doMock('@/content/proseSpans', () => { throw new Error('parser unavailable') })
+      await type('new draft')
+      await readHints()
+      expect(host.querySelector('[role=alert]')).not.toBeNull()
+      expect(hints()).not.toContain('worker-3')
+      expect(box().value).toBe('new draft')
+
+      vi.doUnmock('@/content/proseSpans')
+      await type('ask @worker-4')
+      await readHints()
+      expect(host.querySelector('[role=alert]')).toBeNull()
+      expect(hints()).toContain('worker-4')
+    } finally {
+      vi.doUnmock('@/content/proseSpans')
+      vi.useRealTimers()
+    }
+  })
+
   it('Enter sends, as the text resolves, and the box is free at once; Shift+Enter does not send', async () => {
     await draw()
     await type('fix i14#5 with @worker-3')

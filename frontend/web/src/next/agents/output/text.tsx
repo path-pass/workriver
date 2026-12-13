@@ -5,13 +5,12 @@
 // and the decoded text) as written: HTML shown as the text it is, no diagram drawn, no chip.
 // What one row costs is bounded: a text is drawn again only when it changed, folded by lines
 // and characters, and one over `LARGE` is shown folded as plain text with its size.
-import { createContext, lazy, memo, Suspense, useContext, useState, type ReactNode } from 'react'
+import { createContext, memo, useContext, useState, type ReactNode } from 'react'
 import { contentLang } from '@/i18n'
 import { visible } from '@/content/visible'
+import { MarkdownView } from '../../app/MarkdownView'
 import { Opened, useOpenedIn } from '../../chat/opened'
 import { useAgentsText } from '../text'
-
-const MarkdownView = lazy(() => import('@/content/Markdown'))
 
 /** A text longer than this, in characters, is shown folded as plain text with its size and "show all" (page.md 5.3). */
 export const LARGE = 50_000
@@ -78,9 +77,7 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
   if (text.length > LARGE) return <Plain text={text} />
   return (
     <div data-prose="">
-      <Suspense fallback={<p className="whitespace-pre-wrap">{visible(text)}</p>}>
-        <MarkdownView text={text} asWritten webLinks />
-      </Suspense>
+      <MarkdownView text={text} asWritten webLinks />
     </div>
   )
 })
