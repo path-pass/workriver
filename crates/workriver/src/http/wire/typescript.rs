@@ -59,9 +59,15 @@ fn generated() -> String {
 #[test]
 fn the_committed_file_is_what_the_types_write() {
     let now = generated();
-    if std::env::var_os("WIRE_WRITE").is_some() {
-        std::fs::write(committed(), &now).expect("the committed file written");
-        return;
+    // The switch is the value 1 and nothing else: any other value is a mistake, said so,
+    // never taken for "write" or for "compare".
+    match std::env::var_os("WIRE_WRITE") {
+        None => {}
+        Some(v) if v == "1" => {
+            std::fs::write(committed(), &now).expect("the committed file written");
+            return;
+        }
+        Some(v) => panic!("WIRE_WRITE is {v:?}: it writes the file only as 1; unset it to compare"),
     }
     let there = std::fs::read_to_string(committed()).unwrap_or_default();
     assert!(there == now, "{} is not what the wire's types write: run `{WRITE}`", committed().display());
