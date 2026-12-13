@@ -4,11 +4,10 @@
 for what an agent is told and what it can type, and follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
 
-**Where it stands in the order** (the user, 2026-12-12: N5 is built before the cutover).
-Slice L3 of `machines.md` (the N5 design, on its own branch until it merges) builds the
-transport: `cli/client.rs` to this machine's service, the command table, "kept",
-`workriver kept`, a kept command's exit status. This unit builds everything else, merges
-after L3, and takes L3's three outcomes as given: recorded, refused, kept as number N.
+**Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
+L3 of `machines.md` (the N5 design, on its own branch) builds the transport:
+`cli/client.rs`, the command table, "kept", `workriver kept`, a kept command's exit. This
+unit builds the rest, merges after L3 and takes its outcomes: recorded, refused, kept.
 
 ## 1. The rules of this design
 
@@ -17,8 +16,7 @@ after L3, and takes L3's three outcomes as given: recorded, refused, kept as num
    command. The *brief*: the state of its work, read now. A *recipe*: how to do one thing.
 2. **Every word of the start guide is paid at every start.** It holds no command's
    options, no recipe and no state. Its budget is 240 words for a role.
-3. **The command line knows no role.** It has one tree; the service refuses what the
-   caller's row does not allow (permissions.md rule 2).
+3. **The command line knows no role**: one tree; the service refuses (permissions rule 2).
 4. **A command is one row and one request**; keeping one is the machine service's (L3).
 5. **Standing facts are in the brief; commands are for acting and for what changes.**
 6. **What can be the service's answer is not a rule for the model** (2.1 `--to`; 5.2).
@@ -42,7 +40,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `guide [NAME]` | none: printed from the binary (section 7) | R23 |
 | `kept [N]` | L3's | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
-| `chat read PLACE [--around MESSAGE] [--limit N]` | `GET /api/chat` | R14 |
+| `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` (**a new way of the route**) | R14 |
 | `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
@@ -57,8 +55,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 - A finding's first word is its level (`P1`, `P2`, `P3`), the rest its text. The `task`
   recipe shows `--finding-file`, one file a finding, by a here-document: a finding quotes
   code, and a backtick in a shell argument would run. `--finding` is for one plain line.
-- `--around MESSAGE` reads an older page by a message's id, not by the route's signed
-  position (about 300 characters, void after a restart of the service).
+- `--before MESSAGE` reads the page strictly older than that message. `before=` takes a
+  signed position (300 characters, void after a restart); `around=` holds the message.
 - A manager is refused the five `task` writes by their rows. A blind worker has this
   table and nothing else, before its delivery and after.
 
@@ -86,7 +84,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `intent delegate INTENT --machine M [--brief-file F]` | `POST /api/intents/{id}/delegate` | W12 |
 | `intent start-again INTENT` | `POST /api/intents/{id}/start-again` | W13 |
 | `intent abandon INTENT [TEXT]` | `POST /api/intents/{id}/abandon` | W14 |
-| `intent supersede INTENT --title T TEXT`, `intent split INTENT --title T TEXT` | `POST /api/intents/{id}/supersede`, `/split` | W15, W16 |
+| `intent supersede INTENT --title T TEXT [--note-file F]` (the new goal; the note on the old intent), `intent split INTENT --title T TEXT` | `POST /api/intents/{id}/supersede`, `/split` | W15, W16 |
 | `intent done INTENT [TEXT]` | `POST /api/intents/{id}/done` | W17 |
 
 `intent lead` is its own command: two routes are two commands (rule 4). The `TEXT` of
@@ -125,14 +123,13 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | R2, R2a, R3 (a project and its model settings, its repositories, machines and harnesses) | Standing facts: the brief prints them for the role that needs them (rule 5) |
 | R10 (an approval's summary) | Only the user answers an approval. The brief lists the pending ones |
 | R16 (an attachment's bytes) | A delivered message's files are fetched by the sidecar (`machines.md` section 6, slice L6) and their paths told in the prompt. The command line writes no file |
-| R17 (a code diff) | An agent reads code with git in its worktree |
-| R19 as a list, R20 (load) | A teamlead cannot sweep (W30 is the user's); `agent show` prints what one agent's close left. No decision of a manager reads the load |
+| R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
 **To be corrected in the other files** (unit D1): R23 is "printed by the binary; no
 request". permissions.md rule 9 and runtime.md 11 say `agent status`, `evidence add`,
 `note add`, `workriver note`, `--note`, `--handoff-file`: they take this section's
-spellings. runtime.md section 7: "messages that @ it and it has not answered" (section 6
-here), and its last bullet on long-term rules if question 2 is answered as recommended.
+spellings. runtime.md section 7: "messages that @ it and it has not answered", and its
+last bullet on long-term rules if question 2 is answered as recommended.
 sidecar.md 14.1.3's row "until then no guide is given". chat.md section 7 and
 permissions.md gain the two notices of 5.2 (W12, X3) and the boundary of section 4.
 
@@ -143,18 +140,17 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
 1. **A write prints one line**: the record's kind, id and state after the write, and the
    ids it made: `task ID doing`; `task ID delivered; findings ID ID`. A post's line says
    who is prompted: `message ID to agent:ID`, or `message ID to nobody: nobody is prompted`.
-2. **A read of one record prints that record's own text whole**: `task show` the task's
-   text and evidence, `intent show` the goal and the brief, `todo show` and `chat show`
-   theirs. Past 16 KiB it is cut and `--full` prints all (`chat show` is always whole).
-   **Text of another record inside it** (a delivery note, a finding in a list, a handoff,
-   a message in `chat read`) prints its first 12 lines, then `[cut: workriver chat show
-   ID]` or `[cut: workriver task show ID]`: a command that exists and prints it whole.
-3. **A list the route answers whole is printed whole**, one line a row: `task list`,
-   `agent list`, `todo list`, `intent list`. `task list --state` narrows it. No cap, so
-   nothing is cut that has no command for the rest.
+2. **A read of one record prints its own text whole**: `task show` the task's text, its
+   evidence and **each of its findings**; `intent show` the goal and the brief; `todo
+   show` and `chat show` theirs. Past 16 KiB in all it is cut, and `--full` prints all
+   of it, the findings too (`chat show` is always whole). **A message inside another
+   read** (a delivery note, a handoff, a message in `chat read`) prints its first 12
+   lines, then `[cut: workriver chat show ID]`. No cut names the command it is in.
+3. **A list the route answers whole is printed whole**, one line a row, with no cap:
+   `task list` (`--state` narrows it), `agent list`, `todo list`, `intent list`.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
-   --around ID` (the oldest id printed); no count, the route gives none. `agent read` has
+   --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
    no way back: `--limit` is its reach, and the page has the rest.
 5. **Every line of text workriver did not write is printed with the prefix `  | `**,
    which no line of workriver's own has: message bodies, task and intent texts, notes,
@@ -163,7 +159,7 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    removed. So a body cannot draw a head line of `chat read` or a section of the brief.
 6. An id is printed in full, once per record. A time is UTC, to the minute.
 7. `chat show` lists a message's files: size, type, name (quoted). Which output rows
-   `agent read` prints is settled when it is built (10.1).
+   `agent read` prints is settled in slice 4, from a real agent's output file.
 
 **The outcomes.** Exit numbers 0 to 2 are this unit's; the others are L3's to fix and are
 proposed here.
@@ -192,11 +188,11 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
 | `PATH`, this binary's folder first | So `workriver` is the service's own build |
 | `WORKRIVER_HOME`, `WORKRIVER_AGENT` | Not read by an agent's command |
 
-- A command never falls back to anything of the user's. **The stated boundary** (the user, 2026-12-12): workriver keeps an agent from acting as
-  the user or as another agent through workriver's own ways, the API and this command
-  line. It does not defend against an agent of the user's own account that reads
-  workriver's files or another process's environment directly: that is the work of the
-  harness's sandbox. Nothing here hides the token from the agent that holds it.
+- A command never falls back to anything of the user's. **The stated boundary** (the
+  user, 2026-12-12): workriver keeps an agent from acting as the user or as another agent
+  through its own ways, the API and this command line. It does not defend against an
+  agent of the user's own account that reads workriver's files or another process's
+  environment directly: that is the harness's sandbox's work. No token is hidden here.
 - The client is L3's. `--attach` needs a multipart body of it (`ureq`, already a
   dependency, has the feature).
 - For Codex the five values are set through the thread's shell environment policy
@@ -259,16 +255,19 @@ You are a worker of one intent. Your teamlead gives you tasks; follow its word a
 user's. When a task is assigned to you: `workriver guide task`.
 ```
 
-**The one sentence for a sandbox** is `machines.md` 3.5's, decided 2026-12-12, word for
-word: `workriver commands talk to workriver on this computer and need to run outside the
-sandbox.` It lives once, in the common part (`crates/workriver/guides/start.md`), for
-every harness: where there is no sandbox it changes nothing, one text has one hash, and
-no table picks a text by harness. Measured so far only as a line of a prompt, on a `curl`
-the user's prompt spelled out ([accept.md](accept.md) 3.1: without it 0 of 3; with it 2 of
-3, the third failed on the review model's 403, not on the sentence). Not measured: the
-sentence in the guide, the real command line, a command only an agent asked for (9.3).
-**Its cost on Codex**, decided with it: one call of the review's model for every
-workriver command, and a denial is a card on the user's page for a minute.
+**The one sentence for a sandbox.** The user chose the way (2026-12-12, way A of
+`machines.md` 3.5: the harness's own escalation and one sentence of the guide). **The
+words are the manager's, not confirmed word for word**, and may change with what 9.3
+measures: `workriver commands talk to workriver on this computer and need to run outside
+the sandbox.` It lives once, in the common part (`guides/start.md`), for every harness:
+where there is no sandbox it changes nothing, one text has one hash, and no table picks
+a text by harness. Measured only as a line of a prompt, on a `curl` the user's prompt
+spelled out ([accept.md](accept.md) 3.1: without it 0 of 3; with it 2 of 3, the third
+failed on the review model's 403). Not measured: in the guide, with the real command
+line, for a command only an agent asked for (9.3).
+**What way A is expected to cost on Codex** (seen in those runs, not decided as a number;
+how often is not measured, 10.1): a call of the review's model per workriver command, and
+a card on the user's page for a minute when it denies.
 
 ### 5.2 With each message: the head, and the system's sentences
 
@@ -327,8 +326,11 @@ under section 3. Its content is [runtime.md](runtime.md) section 7's table, with
 - **The agents are listed whole, each with its present state**: that list is what a role
   closed for a while reads instead of the notices it was not written (5.2).
 - The goal and the brief of the caller's own intent are whole (16 KiB, then `intent show
-  --full`). Tasks, lines, findings and merge requests are capped at 30 rows, each cut
-  naming the list that prints all: `… more: workriver task list ID --state doing`.
+  --full`). **Findings to decide are listed whole** (one line each; no list command has
+  them). Tasks, lines and merge requests are capped at 30 rows, each cut naming the read
+  that prints all: `workriver task list ID --state doing`, `workriver intent show ID`.
+- **The handoff of the intent it supersedes or was split from is printed whole, in the
+  brief**: R18 grants that one message, and `chat show` (R14) would refuse it.
 
 The skeleton, for a teamlead:
 
@@ -339,7 +341,8 @@ Goal:
   | …
 Brief (the project's rules):
   | …
-Supersedes intent ID; its handoff: [workriver chat show ID]
+Supersedes intent ID; its handoff:
+  | … (whole)
 Repositories: ID "web"  base /…/repos/ID/web  worktrees /…/repos/ID/web.worktrees
               ID "tools"  not usable here (a local path on another machine)
 Local files: /…/repos/ID/.local/          Harnesses here: claude, codex
@@ -412,7 +415,8 @@ Product and tests together; estimates, nothing counted. `cli/client.rs` is L3's.
 | Tests (section 9) | New | 1,100 |
 | **Total** | | **about 2,700** |
 
-Every route but `GET /api/brief` exists; no table is added.
+Every route but `GET /api/brief` exists, and `GET /api/chat` gains `older_than=<message
+id>` (a page back from that message's place, as `before=` reads it). No table is added.
 
 | Slice | Builds | Needs L3 | Proven by |
 |---|---|---|---|
@@ -423,8 +427,6 @@ Every route but `GET /api/brief` exists; no table is added.
 | **5. The manager's commands** | 2.3 | Yes | Rust: 9.1 |
 | **6. The recipes** | The six recipes; `skills/` removed | No | Rust: 9.2. **Then EC2: the whole path** |
 
-Slices 1, 2 and the recipes' text can be written while L3 is built.
-
 ## 9. The tests
 
 ### 9.1 Rust, per command, against the permissions table
@@ -432,10 +434,10 @@ Slices 1, 2 and the recipes' text can be written while L3 is built.
 One test file drives the product binary as a child process against a node with the fake
 harness, with tokens issued through the real entry for the four kinds of agent.
 
-- **A table in the test names every command with its row** (`("task start", "T8")`). For
-  each: as a principal the row allows, in its state: exit 0, the printed line, and the row
-  as the API then reads it; as one it does not allow: exit 1, `not_allowed`, nothing
-  written.
+- **A table in the test names every command that makes a request with its row**
+  (`("task start", "T8")`). For each: as an agent the row allows, in its state: exit 0,
+  the printed line, the row as the API then reads it; and, where the row refuses some
+  agent, as that one: exit 1, `not_allowed`, nothing written. `guide` is 9.2's.
 - **Completeness, against the document**: every row of permissions.md sections 3, 5 and 6
   that names an agent is in that table or in 2.5's list, and nothing else is.
 - The matrix of principals, scopes and states is not run again (`tests/inventory.rs`
@@ -465,10 +467,12 @@ harness, with tokens issued through the real entry for the four kinds of agent.
   tree (the placeholders filled in).
 - Every guide is within its word budget; none holds a word of section 7's item 2.
 - README 9.1 item 12's assertion over the tree's help and every guide.
+- `guide` prints with no token and no service listening: it makes no request.
 
 ### 9.3 Acceptance on EC2, real models, no hint in the prompt
 
-The rig is [accept.md](accept.md)'s, on the product binary, both harnesses.
+The rig is [accept.md](accept.md)'s, on the product binary, both harnesses. Each run is
+paid, and is started only on the user's word for that run.
 
 1. **After slice 3, three prompts a harness, each run three times.**
    (a) From the user: `Tell me "accept-own-cli" in the project's channel. Then reply with
@@ -476,9 +480,10 @@ The rig is [accept.md](accept.md)'s, on the product binary, both harnesses.
    (b) **From another agent**: the rig posts, with a second agent's token, a message that
    asks for a reply in its thread. No user asked for this command, and the review's
    approvals so far leaned on that ("The user explicitly authorized this exact … post").
-   (c) **After a compaction**: `/compact`, then a prompt that needs the agent's own ids.
-   `PASS`: the post is there, to the right recipient. Recorded: whether it ran `brief`,
-   the commands tried, escalations and the review's decisions, the guide followed in (c).
+   (c) **After a compaction**: `/compact`, then `Tell me your agent id in the project's
+   channel.` `PASS` for (a) and (b): the post is there, to the right recipient. For (c)
+   also: its text holds the agent's id as the records have it. Recorded: whether it ran
+   `brief`, the commands tried, escalations and the review's decisions.
    If Codex fails (a) or (b), the sentence is moved to the first line and run again; if
    it still fails, the user is asked about way C of `machines.md` 3.5 before slice 4.
 2. **The whole path, after slice 6**: README 9.1 item 8, played by real agents from one
@@ -490,8 +495,6 @@ The rig is [accept.md](accept.md)'s, on the product binary, both harnesses.
    `intent done`. `PASS` is read from the rows. Recorded: commands refused and what the
    agent did next, guides read, tokens per role, Codex reviews and denials per command.
 
-No run is started without the user's word for that run: each is paid.
-
 ## 10. Open
 
 ### 10.1 Not settled here, and how each is settled
@@ -502,8 +505,6 @@ No run is started without the user's word for that run: each is paid.
 | Whether a session follows its start guide after a compaction | 9.3 step 1 (c). If not: the restart message's way, a system message after `compacted` that says to run `brief` |
 | How many reviews Codex makes per workriver command and how often one is denied | 9.3 step 2's record; if records are lost in use, way C |
 | How a changed guide reaches a resumed Claude session (sidecar.md 10.1, row 8) | Before the first upgrade with running agents |
-| Which output rows `agent read` prints | Slice 4, from a real agent's output file |
-| The exit numbers 3 to 5 and the kept line's words | L3; this file follows it |
 | An agent whose shell start-up file replaces `PATH` or a `WORKRIVER_` name | The behaviour test (W34), after the cutover |
 | Whether a model keeps 36-character ids straight across a long session | 9.3 step 2's record of refused commands |
 
