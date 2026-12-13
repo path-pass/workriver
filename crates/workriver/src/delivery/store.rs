@@ -84,12 +84,12 @@ pub trait Port: Backend {
     /// The user's stops and closes of the agent not ended, then the last that ended, by
     /// written number.
     fn user_orders(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Vec<Delivery>, Fault>;
-    /// Raises `thing` on the unit: it is given after the unit commits, and not at all if the
-    /// unit rolls back.
-    fn raise(&self, own: Own, unit: &mut Self::Unit<'_>, thing: &ThingId) -> Result<(), Fault>;
+    /// Raises `thing`, delivered to `agent`, on the unit: it is given after the unit commits,
+    /// and not at all if the unit rolls back.
+    fn raise(&self, own: Own, unit: &mut Self::Unit<'_>, thing: &ThingId, agent: &AgentId) -> Result<(), Fault>;
     /// Calls `f` after every committed change to `delivery`'s tables, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn() + Send + Sync>);
     /// Calls `f` after every commit whose unit raised things ([`Port::raise`]), with each once,
     /// outside the unit.
-    fn raised(&self, own: Own, f: Box<dyn Fn(Vec<ThingId>) + Send + Sync>);
+    fn raised(&self, own: Own, f: Box<dyn Fn(Vec<(ThingId, AgentId)>) + Send + Sync>);
 }

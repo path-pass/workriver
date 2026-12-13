@@ -281,7 +281,7 @@ where
 /// The only insert: a new row with the next written number, raised to be given.
 fn insert<B: DeliveryStore>(b: &B, unit: &mut B::Unit<'_>, d: &Delivery) -> Result<Delivery, Fault> {
     let d = b.put(O, unit, d)?;
-    b.raise(O, unit, &d.thing)?;
+    b.raise(O, unit, &d.thing, &d.agent)?;
     Ok(d)
 }
 
@@ -329,7 +329,12 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     pub fn of_message(&self, unit: &mut B::Unit<'_>, a: &Addressed) -> Result<(), Fault> {
         let thing = ThingId::parse(a.message.as_str()).map_err(|_| broken(format!("message {} is no thing id", a.message)))?;
         if a.void {
-            return self.b.raise(O, unit, &thing);
+            // The row names its agent; a message whose delivery was never written has none to
+            // give again.
+            return match self.b.get(O, B::view(unit), &thing)? {
+                Some(d) => self.b.raise(O, unit, &thing, &d.agent),
+                None => Ok(()),
+            };
         }
         let view = B::view(unit);
         let agent = match &a.recipient {
@@ -452,8 +457,9 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
         Port::watch(self.b, O, f)
     }
 
-    /// Calls `f` after every commit that raised things, with each once: what to give (R2).
-    pub fn on_given(&self, f: Box<dyn Fn(Vec<ThingId>) + Send + Sync>) {
+    /// Calls `f` after every commit that raised things, with each once and the agent it is
+    /// delivered to: what to give (R2).
+    pub fn on_given(&self, f: Box<dyn Fn(Vec<(ThingId, AgentId)>) + Send + Sync>) {
         self.b.raised(O, f)
     }
 }

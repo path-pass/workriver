@@ -72,7 +72,7 @@ impl Keeper {
         let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: w.n.b, chat: w.n.chat, things, notices, facts: w.n.access }));
         let told = Arc::new(Mutex::new(BTreeSet::new()));
         let t = Arc::clone(&told);
-        d.on_given(Box::new(move |things| t.lock().unwrap().extend(things)));
+        d.on_given(Box::new(move |things| t.lock().unwrap().extend(things.into_iter().map(|(thing, _)| thing))));
         Keeper { w, things, notices, told }
     }
 

@@ -865,7 +865,7 @@ pub fn watch<B: AgentsStore>(b: &B, f: Box<dyn Fn() + Send + Sync>) {
 /// each as [`Event::Give`]: the dispatch gives it to its agent's sidecar (delivery.md R2).
 /// `node` calls it once when it assembles, and so does the tests' world.
 pub fn tell_on_commits<B: DeliveryStore + ChatStore + AgentsStore>(deliveries: &Deliveries<'_, B>, put: std::sync::Arc<dyn Fn(Event) + Send + Sync>) {
-    deliveries.on_given(Box::new(move |things| things.into_iter().for_each(|thing| put(Event::Give { thing }))));
+    deliveries.on_given(Box::new(move |things| things.into_iter().for_each(|(thing, agent)| put(Event::Give { thing, agent }))));
 }
 
 /// Connects to `wake` (the daemon's [`Daemon::changed`]) the commit notice of every owner

@@ -1396,7 +1396,7 @@ fn a_system_post_to_a_bound_teamlead_is_given_to_its_sidecar_on_the_queue_s_next
     let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
     let post: String = t.k.w.n.raw().query_row("SELECT id FROM message WHERE recipient = 'teamlead' AND text LIKE '%stopped: its harness exited.'", [], |r| r.get(0)).unwrap();
     let post = ThingId::parse(&post).unwrap();
-    assert!(told.iter().any(|e| matches!(e, Event::Give { thing } if *thing == post)), "the commit handed on the post: {told:?}");
+    assert!(told.iter().any(|e| matches!(e, Event::Give { thing, agent } if *thing == post && *agent == lead)), "the commit handed on the post, naming its agent: {told:?}");
     for e in told {
         let h = t.consumer.borrow_mut().handle(&t.ag(), e, t.clock.get());
         assert!(h.failures.is_empty(), "{:?}", h.failures);
@@ -1414,7 +1414,8 @@ fn a_route_s_post_raises_its_thing_and_its_handling_gives_it_to_the_agent_s_side
     // the unit; the commit hands it on, as the daemon's listener puts it: `Event::Give`.
     w.work().assign(&t.crew.team.tl, &id, &x).unwrap();
     let told: Vec<Event> = t.told.lock().unwrap().drain(..).collect();
-    let [Event::Give { thing }] = &told[..] else { panic!("the commit handed on the post, once: {told:?}") };
+    let [Event::Give { thing, agent }] = &told[..] else { panic!("the commit handed on the post, once: {told:?}") };
+    assert_eq!(*agent, x, "the event names the agent the post is delivered to");
     let thing = thing.clone();
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     let h = t.consumer.borrow_mut().handle(&t.ag(), told.into_iter().next().unwrap(), t.clock.get());

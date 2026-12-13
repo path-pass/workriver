@@ -26,9 +26,9 @@ const COUNTER: Table = Table { name: "counter", columns: &["name", "next"], key:
 /// The tables `delivery` registers at schema version 1: what its notice is of.
 pub const V1: &[Table] = &[DELIVERY, COUNTER];
 
-/// What a unit raises for a thing that is given after the commit: its type is the kind, and
-/// the listener gets the thing as it was raised.
-struct Give(ThingId);
+/// What a unit raises for a thing that is given after the commit, with the agent it is
+/// delivered to: its type is the kind, and the listener gets both as they were raised.
+struct Give(ThingId, AgentId);
 
 /// Creates the tables and indexes (the step of schema version 1; data.md 6.1).
 pub fn v1(c: &Connection) -> rusqlite::Result<()> {
@@ -234,14 +234,14 @@ impl Port for Sqlite {
         });
     }
 
-    fn raise(&self, _: Own, unit: &mut Unit<'_>, thing: &ThingId) -> Result<(), Fault> {
-        unit.raise(Give(thing.clone()));
+    fn raise(&self, _: Own, unit: &mut Unit<'_>, thing: &ThingId, agent: &AgentId) -> Result<(), Fault> {
+        unit.raise(Give(thing.clone(), agent.clone()));
         Ok(())
     }
 
-    fn raised(&self, _: Own, f: Box<dyn Fn(Vec<ThingId>) + Send + Sync>) {
+    fn raised(&self, _: Own, f: Box<dyn Fn(Vec<(ThingId, AgentId)>) + Send + Sync>) {
         self.on_commit(move |_, raised| {
-            let things: std::collections::BTreeSet<ThingId> = raised.of::<Give>().map(|g| g.0.clone()).collect();
+            let things: std::collections::BTreeSet<(ThingId, AgentId)> = raised.of::<Give>().map(|g| (g.0.clone(), g.1.clone())).collect();
             if !things.is_empty() {
                 f(things.into_iter().collect());
             }
