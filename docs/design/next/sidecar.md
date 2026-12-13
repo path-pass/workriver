@@ -760,6 +760,11 @@ entry(id TEXT PRIMARY KEY,           -- the delivery's id
 **An entry is the agent's, not one start's** ([delivery.md](delivery.md) R7): its key is
 the delivery's id alone, and every start of the agent reads and writes the same rows.
 
+Event rows are appended in generation order. The sidecar reads the last row's sequence
+and generation together. If that generation is earlier than this start, there is no
+first row of this generation and nothing to replay. This leaves the reads of the
+entries and of a resumed session's history unchanged.
+
 **What a row means is part of the format: the entries are format 3.** No earlier format
 was released and no installation has a file of one, so no file is migrated: a file of a
 format this version does not know is not opened for writing (below), and every reader
@@ -964,6 +969,10 @@ that has a notice, and every step of an entry, is committed at once.
 
 The sidecar is one loop, one thread: it takes the next of a frame from its connection, a line
 from the harness, a timer, the harness's exit. So "when it is read" is one place.
+The two pipe readers share a channel with room for one line. When it fills they wait,
+so the pipes slow the writer down. Output is drained when both readers have
+finished and the loop has taken the last line, subject to the same forced end (6.1).
+The harness's exit and receipts of writes use the loop's other channel.
 
 **The core is a function of one input.** Everything of sections 3.5 and 4 (the entries,
 turns, the cursor) is in a core that is called with one input (a frame of
@@ -1375,7 +1384,12 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   (`multi`; Claude's says so, Codex's does not, 5B.7). The answer is
   `{<question id>: [text, …]}`, written as `{answers: {<id>: {answers: […]}}}`: exactly one
   text for a question that does not take several, one or more for one that does (W27).
-  The adapter decodes it as that type where it writes the reply; one that does not read
+  Before opening the card the Codex adapter reads the form by type. It needs at least
+  one question, distinct string ids, string texts and choice labels, and either a choice
+  or room for a typed answer to each question. An unreadable form gets the error reply
+  above at once. Extra fields stay in the native request. This does not change the
+  user's decision to show and accept options the page does not know.
+  The adapter decodes the answer where it writes the reply. One that does not read
   as it (or, for Claude, leaves a question out) writes nothing and is `not_done`,
   `cannot_read`, and the question stays open.
   **The adapter gives it as a request the harness waits on** (`holds: true`, 4.5),
@@ -1879,7 +1893,7 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 | A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
 | The model's first output | `ModelOutput` at a `content_block_start` while a turn of ours is open: the message's evidence (5.2). Every block's start comes before its `assistant` frame (s1), and the line always has `--include-partial-messages`: one source. An `assistant` frame with `error` is never output (5B.3) | 5A.3 rows 4, 5 |
 | A stop | `interrupt` (`control_request`), marked on the open turn; its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2). An interrupt that meets a turn's end stops neither that turn nor the next (s14: both end `success`), so the mark ends with the turn it was written in and nothing carries it to the next. **No prompt of ours is in the CLI's queue when an interrupt is written**, so s14's order (the next prompt written after the turn's `result`) is the only one: the core writes a prompt only when the agent is free (`core/entries.rs`, the first message begun under `free()`), and free needs no harness turn running and no message begun (`core/mod.rs`, `under_way`); the turn runs from its `TurnStarted` to its `TurnEnded` (`core/facts.rs`), that is, from `started` to the `result` here, and the interrupt is written only while it runs (`core/entries.rs`, `stop`). A prompt written while a turn the CLI started by itself runs waits in the CLI's queue (`later`), but no turn of ours runs then and no interrupt is written: its stop waits for its `started` | 5A.3 row 11 |
-| The turn's end | A `result` is read by the fields the vendor's schema requires of its subtype (`SDKResultSuccess`, `SDKResultError` of `@anthropic-ai/claude-agent-sdk` 0.3.337: `is_error`, `usage`, `modelUsage`, `total_cost_usd`; `result` of `success`, `errors` of an error), for the two subtypes measured, `success` and `error_during_execution`; one that does not decode is an `other` row and ends nothing. It ends the turn of ours that is open. `how`: `Interrupted` when it is `error_during_execution` after our interrupt in that turn (s5), or after our deny with `interrupt` (s4; 5B.7); else `Failed` when `is_error` (a boolean in both subtypes; an `error_during_execution` with no interrupt of ours is not shown, 5A.3 row 6); else `Completed`. A failed turn's words are the result's alone, a shown `notice` (level `error`): its `errors`, one a line, else its `result` (the table in 5B.3). `usage`: `{usage, modelUsage, total_cost_usd}` as they came. A `result` with no turn of ours open gives nothing | 5A.3 rows 4, 6, 12 |
+| The turn's end | Every frame with `type: "result"` ends the open turn, including a bare result or one with an unknown subtype. With no turn of ours open it gives nothing. The end is `Interrupted` for `subtype: "error_during_execution"` after our interrupt in that turn (s5) or our deny with `interrupt` (s4, 5B.7). Otherwise it is `Failed` when `is_error` is the boolean `true`, and `Completed` in all other cases. A failed turn shows an error notice with the strings in its `errors` array, one per line, falling back to its `result` string. With no words there is no notice. Usage keeps each object-valued `usage` and `modelUsage` and the numeric `total_cost_usd` as received. With none of these, usage is absent. | 5A.3 rows 4, 6, 12 for the measured frames. Accepting any result is the adapter's rule. |
 | Compaction | `system` `compact_boundary`: `Compacted` | 5A.3 row 15 |
 | `leave` | The trait's default: nothing written; the closed input, then the host's TERM and KILL (6.1). A command Claude runs is in a session of its own and can outlive the CLI: the close follows the host's rule as it stands (the user's decision); nothing is added | 5A.3 row 16 |
 
@@ -1940,7 +1954,7 @@ with it at its `result`.
   cannot be named from what was shown before it: a stream event, an `assistant` frame or a
   tool's result with no turn of ours open (a turn the CLI started by itself; after the
   turn's `result`), an `assistant` frame or a delta with no block open, a tool's result of a
-  tool use not reported started, a `result` that does not decode.
+  tool use not reported started. Every top-level `result` follows 5B.1's turn-end rule.
 
 ### 5B.4 No "cannot be used now"
 
@@ -3091,7 +3105,8 @@ fact `Reverted`:
 - **The facts are not held.** `Unusable` and the turn's end go to the core at once, so the
   message is to do before anything else can happen. What the adapter holds is its own next
   write: **no `turn/start` is written while a revert has no reply**; the one asked for
-  meanwhile is written when the reply comes, whatever the reply says.
+  meanwhile is written when the last reply comes, whatever it says. Each call names
+  its own turn, so a reply concerns only that turn even if another tip has since failed.
 - **The harness dies while the revert has no reply**: the message is to do already, and
   stays so. A try whose `turn/start` was held at that moment is begun and ends `unknown`,
   as any begun message of a harness that died, though no byte of it was written

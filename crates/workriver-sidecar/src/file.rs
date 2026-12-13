@@ -465,14 +465,29 @@ fn entry_of(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
 
 fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::Result<Loaded> {
     let file = identity(conn)?;
-    let head: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM event", [], |r| r.get(0))?;
-    let first: Option<i64> = conn.query_row("SELECT MIN(seq) FROM event WHERE generation = ?1", [generation], |r| r.get(0))?;
+    // Starts append in generation order. A new start has nothing to replay. An
+    // unreadable generation proves nothing, so use the ordinary read then (B3).
+    let (head, replay) = conn.query_row("SELECT seq, generation FROM event ORDER BY seq DESC LIMIT 1", [], |r| {
+        Ok((r.get::<_, i64>(0)?, !matches!(r.get::<_, u32>(1), Ok(last) if last < generation)))
+    }).optional()?.unwrap_or((0, false));
     // Every entry, whatever start wrote it: an entry is the agent's (4.1).
     let mut stmt = conn.prepare("SELECT id, kind, what, order_no, no, void, state, result, reason, generation, turn, at FROM entry ORDER BY order_no, no, id")?;
     let entries = stmt.query_map([], entry_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
-    // A row that cannot be read is no row to replay (B3).
-    let rows = stmt.query_map([generation], row_of)?.filter_map(Result::transpose).collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut first = None;
+    let mut rows = Vec::new();
+    if replay {
+        let mut stmt = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE generation = ?1 ORDER BY seq")?;
+        let mut events = stmt.query([generation])?;
+        while let Some(r) = events.next()? {
+            // Even an unreadable row occupies a position, but it is not replayed (B3).
+            if first.is_none() {
+                first = Some(r.get::<_, i64>(0)? as u64);
+            }
+            if let Some(row) = row_of(r)? {
+                rows.push(row);
+            }
+        }
+    }
     let fresh = match resume {
         Some(session) => fresh(conn, session)?,
         None => false,
@@ -481,7 +496,7 @@ fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::R
         Some(session) if !fresh => guide(conn, session)?,
         _ => None,
     };
-    Ok(Loaded { head: head as u64, file, first: first.map(|f| f as u64), entries, rows, guide, fresh })
+    Ok(Loaded { head: head as u64, file, first, entries, rows, guide, fresh })
 }
 
 /// Whether `session` was created here and never given a prompt: a `launch` row of this file
@@ -903,8 +918,8 @@ mod tests {
         }
     }
 
-    /// The SQLite steps of reading the guide `session` holds, on the file at `path`.
-    fn steps_of_guide(path: &Path, session: &str) -> (Option<String>, u64) {
+    /// Count SQLite instructions, independent of the machine and its load.
+    fn steps_of<T>(path: &Path, read: impl FnOnce(&Connection) -> T) -> (T, u64) {
         unsafe extern "C" fn tick(n: *mut std::ffi::c_void) -> std::ffi::c_int {
             // SAFETY: the pointer is the counter below, alive while the handler is set.
             unsafe { *n.cast::<u64>() += 1 };
@@ -915,9 +930,40 @@ mod tests {
         // SAFETY: the handler is removed before the counter goes out of scope; the connection
         // is used on this thread only.
         unsafe { rusqlite::ffi::sqlite3_progress_handler(conn.handle(), 1, Some(tick), (&raw mut steps).cast()) };
-        let got = guide(&conn, session).unwrap();
+        let got = read(&conn);
         unsafe { rusqlite::ffi::sqlite3_progress_handler(conn.handle(), 0, None, std::ptr::null_mut()) };
         (got, steps)
+    }
+
+    #[test]
+    fn a_new_generation_does_not_scan_earlier_output() {
+        let steps = |n: u32| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("output.sqlite");
+            let (writer, _) = Writer::open(&path, 1).unwrap();
+            writer.conn.execute("WITH RECURSIVE rows(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM rows WHERE i < ?1)
+                INSERT INTO event(generation, turn, kind, at, body) SELECT 1, 1, 'message', 't', '{}' FROM rows", [n]).unwrap();
+            let (loaded, steps) = steps_of(&path, |c| load(c, 2, None).unwrap());
+            assert_eq!((loaded.head, loaded.first), (u64::from(n), None));
+            assert!(loaded.rows.is_empty());
+            steps
+        };
+        assert_eq!(steps(10), steps(2000));
+    }
+
+    #[test]
+    fn an_unreadable_last_generation_does_not_skip_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (writer, _) = Writer::open(&dir.path().join("output.sqlite"), 2).unwrap();
+        let insert = "INSERT INTO event (generation, turn, kind, at, body) VALUES
+            (1, 1, 'message', 't', '{}'),
+            (2, 1, 'message', 't', '{}'),
+            (2, 2, 'message', 't', '{}'),
+            ('x', 3, 'message', 't', '{}')";
+        writer.conn.execute_batch(insert).unwrap();
+        let loaded = load(&writer.conn, 2, None).unwrap();
+        assert_eq!((loaded.head, loaded.first), (4, Some(2)));
+        assert_eq!(loaded.rows.iter().map(|row| row.seq).collect::<Vec<_>>(), [2, 3]);
     }
 
     /// A guided `prompt` row gives the session its guide only when its message's entry ended
@@ -1021,7 +1067,7 @@ mod tests {
                 t.execute("INSERT INTO entry (id, kind, what, order_no, no, void, state, result, generation, turn, at) VALUES (?1, 'prompt', NULL, 1000, 1, 0, 'ended', 'effect', ?2, 1, 't')", params![id, generation]).unwrap();
             }
             t.commit().unwrap();
-            let (got, steps) = steps_of_guide(&path, "s2");
+            let (got, steps) = steps_of(&path, |c| guide(c, "s2").unwrap());
             assert_eq!(got.as_deref(), Some("g2"));
             steps
         };

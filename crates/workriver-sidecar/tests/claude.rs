@@ -388,36 +388,39 @@ fn a_result_marked_an_error_is_a_failed_turn_with_its_words() {
 fn a_result_with_no_turn_open_says_nothing() {
     let mut x = rig(launch(None, None, None));
     x.up();
-    let r = result("success", false, json!(null));
+    let r = json!({"type": "result", "is_error": true, "result": "no turn"});
     x.line(r.clone());
     assert!(x.rows("turn").is_empty());
     assert!(x.frames().contains(&r));
+    assert!(x.notices().is_empty());
+    assert!(x.rows("other").is_empty());
 }
 
-/// A `result` is read by the fields the vendor's schema requires of its subtype (`subtype`,
-/// `is_error`, `usage`, `modelUsage`, `total_cost_usd`; `result` of a success, `errors` of an
-/// error): one without them (`is_error` missing, or not a boolean), or of a subtype no case
-/// showed, is an `other` row and ends nothing; the turn's genuine `result` after it ends it.
-/// Red: a frame of `type: "result"` alone ending the turn as completed; an
-/// `error_during_execution` with no boolean `is_error` ending it as failed.
+/// Synthetic results exercise the adapter's contract. Requiring a known subtype or a full
+/// usage record would leave the next prompt waiting. A bare result must end its turn too.
 #[test]
-fn a_result_that_does_not_decode_ends_nothing() {
+fn any_result_ends_the_turn_and_releases_the_next_prompt() {
     let mut x = rig(launch(None, None, None));
     x.up();
     x.prompt("p1", "hello");
     x.begins();
-    let bare = json!({"type": "result"});
-    let unshown = json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0});
-    let no_flag = json!({"type": "result", "subtype": "error_during_execution", "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0});
-    let text_flag = json!({"type": "result", "subtype": "error_during_execution", "is_error": "true", "errors": [], "usage": {}, "modelUsage": {}, "total_cost_usd": 0});
-    let frames = [bare, unshown, no_flag, text_flag];
-    for f in &frames {
-        x.line(f.clone());
-    }
-    assert!(x.turn_rows().is_empty());
-    assert_eq!(x.rows("other").into_iter().map(|r| r.body["native"].clone()).collect::<Vec<_>>(), frames);
-    x.line(result("success", false, json!(null)));
-    assert_eq!(x.turn_rows().pop().unwrap()["how"], "finished");
+    x.r.give(vec![workriver_sidecar::testing::prompt("p2", 2, "next")]);
+    assert_eq!(x.prompts().len(), 1);
+    x.line(json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "result": "turn limit reached", "errors": ["", ""], "usage": {"input_tokens": 4}, "modelUsage": false}));
+    assert_eq!(x.prompts().len(), 2);
+    assert_eq!(x.prompts()[1]["message"]["content"], "next");
+    let end = x.turn_rows().pop().unwrap();
+    assert_eq!(end["why"], "failed");
+    assert_eq!(end["usage"], json!({"usage": {"input_tokens": 4}}));
+    assert_eq!(x.notices(), vec![json!({"text": "turn limit reached", "level": "error", "show": true})]);
+
+    x.begins();
+    x.line(json!({"type": "result"}));
+    let ends = x.turn_rows();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[1]["how"], "finished");
+    assert!(ends[1].get("why").is_none());
+    assert!(ends[1]["usage"].is_null());
 }
 
 /// `compact_boundary` is a compaction (5A.3 row 15, s13). Red: it kept as a frame only.

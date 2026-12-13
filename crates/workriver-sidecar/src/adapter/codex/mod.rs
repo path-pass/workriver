@@ -68,7 +68,7 @@ impl Codex {
             Some(Call::Interrupt) => Vec::new(),
             Some(Call::Limits) => self.limits_read(result),
             // Its frame row is what a revert's reply leaves, taken or refused (section 10).
-            Some(Call::Revert) => self.reverted(result, out),
+            Some(Call::Revert { turn }) => self.reverted(turn, result, out),
             Some(Call::Approve { instance }) => self.approved(instance, result),
             // A reply to no call of ours: kept as it came.
             None => vec![other(native.clone())],
