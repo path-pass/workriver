@@ -19,16 +19,18 @@ test('go to shows the answer of its present opening, never an older one', async 
   let started!: () => void
   const hold = new Promise<void>(ok => (release = ok))
   const begun = new Promise<void>(ok => (started = ok))
+  // Both answers are made by the test from one list, read once here: the stub reaches no
+  // service, so what the page shows depends on the order of the answers alone.
+  const list = await d.api.get<{ items: { title: string }[] }>('/api/projects')
   await page.route('**/api/projects', async r => {
-    const res = await r.fetch()
-    const body = await res.json()
     const k = ++i
+    const body = structuredClone(list)
     body.items[0].title = k === 1 ? 'First read' : 'Second read'
     if (k === 1) {
       started()
       await hold
     }
-    await r.fulfill({ response: res, json: body })
+    await r.fulfill({ json: body })
   })
   try {
     await page.keyboard.press('ControlOrMeta+k')
