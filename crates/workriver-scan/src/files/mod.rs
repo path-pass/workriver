@@ -196,7 +196,9 @@ pub fn live_with(at: &Runner, dir: &Path, known: &mut Known, want: &Want) -> Res
     let dir = dir.to_path_buf();
     let texts = matches!(want, Want::Texts);
     let id_wanted = |path: &str| matches!(want, Want::Names(ids) if ids.contains(path));
-    let out = run(at, &dir, &["diff", "HEAD", "--no-renames", "-z", "--raw", "--no-abbrev"], &[])?;
+    // A submodule's own work is not looked into (its git would run with its own config): its
+    // pointer is, as below.
+    let out = run(at, &dir, &["diff", "HEAD", "--no-renames", "--ignore-submodules=dirty", "-z", "--raw", "--no-abbrev"], &[])?;
     let mut listed = raw(&out);
     // git names no mode for an untracked file: as `git add` would take it, a symlink (120000,
     // its text where it points), else a regular file (over ssh, where there is no stat, as the

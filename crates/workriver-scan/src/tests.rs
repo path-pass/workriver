@@ -110,7 +110,8 @@ exec sh -c "$4"
     patch_ids(&at, dir, &["HEAD".into()]).unwrap();
 
     let calls = lines(&dir.join("calls"));
-    assert_eq!(calls.len(), 7, "{calls:?}");
+    // Four places, each with its filters read first: the place found, then 2 + 2 + 3 + 3.
+    assert_eq!(calls.len(), 11, "{calls:?}");
     for call in calls {
         let words: Vec<_> = call.split_whitespace().collect();
         assert!(words.contains(&"prompt=0"), "{call}");
@@ -139,6 +140,182 @@ fn named_file_ids_hash_the_bytes_workriver_reads() {
     let expected = git(&at, repo, &["hash-object", "--no-filters", "--", "new.txt"]).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].after_id, expected.trim());
+}
+
+/// A program the repository's own config names: a script that marks its name in `marks` each
+/// time it runs and ends at once (a filter passes its input on, a textconv its file).
+fn trap(bin: &Path, marks: &Path, name: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let then = match name {
+        "clean" | "smudge" | "subclean" => "exec cat",
+        "textconv" => "exec cat \"$1\"",
+        "gpg" => "cat >/dev/null; exit 1",
+        "extdiff" => "exit 0",
+        _ => "exit 1",
+    };
+    let path = bin.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\necho \"$*\" >> '{}'\n{then}\n", marks.join(name).display())).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// git's output for `args` with `input` on its stdin, trimmed.
+fn git_out(dir: &Path, args: &[&str], input: &str) -> String {
+    use std::io::Write;
+    let mut c = Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "agent-a").env("GIT_AUTHOR_EMAIL", "a@example.invalid").env("GIT_COMMITTER_NAME", "agent-a").env("GIT_COMMITTER_EMAIL", "a@example.invalid").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = c.wait_with_output().unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// The marks made so far, each with what its program was given, sorted by name.
+fn marks_in(marks: &Path) -> Vec<String> {
+    let mut made: Vec<String> = std::fs::read_dir(marks).unwrap().map(|e| e.unwrap().path()).map(|p| format!("{}: {}", p.file_name().unwrap().to_string_lossy(), std::fs::read_to_string(&p).unwrap().trim().replace('\n', " | "))).collect();
+    made.sort();
+    made
+}
+
+/// The security audit's finding: a repository's own config (which an agent can write) names
+/// programs that git starts while reading: an fsmonitor hook, a promisor remote's upload-pack
+/// (a lazy fetch of a missing blob), a signature check, filters (clean, smudge, process; the
+/// submodule's own too) and diff drivers (external, textconv). A real repository armed with
+/// all of them, each git itself is first shown to run (so the trap is live); then every read
+/// workriver-scan offers, here and through an ssh stand-in: none of them runs.
+#[test]
+fn a_repositorys_config_starts_no_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (bin, marks, sub, repo) = (root.join("bin"), root.join("marks"), root.join("sub"), root.join("repo"));
+    for d in [&bin, &marks, &sub, &repo] {
+        std::fs::create_dir(d).unwrap();
+    }
+    let repo = repo.as_path();
+    sh(&sub, &["init", "-q", "-b", "main"]);
+    write(&sub, ".gitattributes", "*.txt filter=mark\n");
+    write(&sub, "s.txt", "one\n");
+    sh(&sub, &["add", "."]);
+    sh(&sub, &["commit", "-q", "-m", "sub"]);
+    sh(repo, &["init", "-q", "-b", "main"]);
+    write(repo, ".gitattributes", "*.txt filter=mark diff=mark\n*.dat filter=pr'o$c* diff=mark\n");
+    write(repo, "a.txt", "one\n");
+    write(repo, "b.dat", "one\n");
+    sh(repo, &["add", "."]);
+    sh(repo, &["commit", "-q", "-m", "base"]);
+    sh(repo, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &sub.to_string_lossy(), "sub"]);
+    sh(repo, &["commit", "-q", "-m", "sub"]);
+    let base = rev(repo, "HEAD");
+    write(repo, "a.txt", "one\ntwo\n");
+    write(repo, "b.dat", "one\ntwo\n");
+    sh(repo, &["commit", "-q", "-am", "two\n\nTask: u1#1"]);
+    let main = rev(repo, "HEAD");
+    // A signed commit (any signature: only checking it takes a program).
+    let top = rev(repo, "HEAD^{tree}");
+    let who = "agent-a <a@example.invalid> 1700000000 +0000";
+    let signed = git_out(repo, &["hash-object", "-t", "commit", "-w", "--stdin"], &format!("tree {top}\nparent {main}\nauthor {who}\ncommitter {who}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQ==\n -----END PGP SIGNATURE-----\n\nsigned\n"));
+    sh(repo, &["update-ref", "refs/heads/signed", &signed]);
+    // A commit whose blob is not here, as in a partial clone.
+    let gone = "ab".repeat(20);
+    let missing = git_out(repo, &["mktree", "--missing"], &format!("100644 blob {gone}\tgone.txt\n"));
+    let lazy = git_out(repo, &["commit-tree", &missing, "-p", &main, "-m", "lazy"], "");
+    sh(repo, &["update-ref", "refs/heads/lazy", &lazy]);
+    // The submodule has work of its own; the work tree changed and has a new file.
+    // Of the same size as before: only a filter can tell whether it changed.
+    write(repo, "sub/s.txt", "two\n");
+    write(repo, "a.txt", "one\ntwo\nthree\n");
+    write(repo, "b.dat", "one\ntwX\n");
+    write(repo, "c.txt", "new\n");
+
+    let trap = |name: &str| trap(&bin, &marks, name);
+    let origin = sub.to_string_lossy();
+    for (k, v) in [
+        ("core.fsmonitor", trap("fsmonitor")),
+        ("core.repositoryformatversion", "1".into()),
+        ("extensions.partialClone", "origin".into()),
+        ("remote.origin.url", origin.to_string()),
+        ("remote.origin.promisor", "true".into()),
+        ("remote.origin.uploadpack", trap("uploadpack")),
+        ("log.showSignature", "true".into()),
+        ("gpg.program", trap("gpg")),
+        ("filter.mark.clean", trap("clean")),
+        ("filter.mark.smudge", trap("smudge")),
+        // A name the shell that empties it must take as it is.
+        ("filter.pr'o$c*.process", trap("proc")),
+        ("diff.mark.command", trap("extdiff")),
+        ("diff.mark.textconv", trap("textconv")),
+        ("diff.external", trap("extdiff")),
+    ] {
+        sh(repo, &["config", k, &v]);
+    }
+    sh(&repo.join("sub"), &["config", "filter.mark.clean", &trap("subclean")]);
+
+    // Each is live: git as anyone would run it starts it.
+    let plain = |args: &[&str]| {
+        Command::new("git").arg("-C").arg(repo).args(args).stdin(std::process::Stdio::null()).output().unwrap();
+    };
+    plain(&["--no-optional-locks", "status"]);
+    // Apart: a process filter that fails ends the git it runs in.
+    plain(&["--no-optional-locks", "diff", "HEAD", "--raw", "--", "sub"]);
+    plain(&["cat-file", "-p", &gone]);
+    plain(&["log", "-1", "signed"]);
+    plain(&["--no-optional-locks", "diff", "HEAD", "--raw"]);
+    plain(&["log", "-p", "-1", &main]);
+    plain(&["--no-optional-locks", "diff", "--", "a.txt"]);
+    let armed: Vec<String> = marks_in(&marks).into_iter().map(|m| m.split(':').next().unwrap().to_string()).collect();
+    assert_eq!(armed, ["clean", "extdiff", "fsmonitor", "gpg", "proc", "smudge", "subclean", "textconv", "uploadpack"]);
+    for e in std::fs::read_dir(&marks).unwrap() {
+        std::fs::remove_file(e.unwrap().path()).unwrap();
+    }
+
+    let ssh = Runner::Ssh { program: "/bin/sh".into(), options: vec![fake_ssh(root, "while [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n")], target: "box".into() };
+    let mut failed = vec![];
+    for at in [Runner::Local, ssh] {
+        let mut ok = |what: &str, r: Result<()>| {
+            if let Err(e) = r {
+                failed.push(format!("{what} ({at:?}): {e}"));
+            }
+        };
+        ok("toplevel", toplevel(&at, repo).map(drop));
+        ok("head", head(&at, repo).map(drop));
+        ok("common_dir", common_dir(&at, repo).map(drop));
+        ok("git_dirs", git_dirs(&at, repo).map(drop));
+        assert!(has_rev(&at, repo, "signed"));
+        ok("resolve", resolve(&at, repo, "signed").map(drop));
+        ok("refs", refs(&at, repo).map(drop));
+        ok("names", names(&at, repo, "main", "signed").map(drop));
+        ok("branch", branch(&at, repo, "main", "signed", None, &|_| true).map(drop));
+        ok("squashed", squashed(&at, repo, "main", "signed", &base).map(drop));
+        ok("patch_id", patch_id(&at, repo, &main).map(drop));
+        ok("patch_ids", patch_ids(&at, repo, &[main.clone(), signed.clone()]).map(drop));
+        ok("commits", commits(&at, repo, &[main.clone(), signed.clone()]).map(drop));
+        ok("diff", diff(&at, repo, &base, &main).map(drop));
+        ok("merge_base", merge_base(&at, repo, "main", "signed").map(drop));
+        ok("base_before", base_before(&at, repo, "main", &signed).map(drop));
+        ok("is_ancestor", is_ancestor(&at, repo, &main, &signed).map(drop));
+        ok("commit, brings_base", commit(&at, repo, &main).and_then(|c| brings_base(&at, repo, &c, &base)).map(drop));
+        ok("changed_in", changed_in(&at, repo, &main).map(drop));
+        ok("newest", newest(&at, repo, &base, &signed, 10).map(drop));
+        ok("in_range", in_range(&at, repo, &base, &signed, &main).map(drop));
+        let of = Diffed::Range { from: &base, to: &main };
+        ok("changed, patches, whole", changed(&at, repo, &base, &main).and_then(|l| patches(&at, repo, of, &l, 0, 10, 1 << 20).and(whole(&at, repo, of, &l, 0))).map(drop));
+        ok("live", live(&at, repo, "main").map(drop));
+        ok("worktrees", worktrees(&at, repo).map(drop));
+        ok("worktree_of", worktree_of(&at, repo, "main").map(drop));
+        ok("live_in", live_in(&at, repo).map(drop));
+        ok("live_with texts", live_with(&at, repo, &mut Known::default(), &Want::Texts).map(drop));
+        let ids = Want::Names(["a.txt", "b.dat", "c.txt"].map(String::from).into());
+        ok("live_with names", live_with(&at, repo, &mut Known::default(), &ids).map(drop));
+        ok("ignored", ignored(&at, repo, &[repo.join("a.txt"), repo.join("c.txt")]).map(drop));
+        ok("tree", tree(&at, repo).map(drop));
+        // The missing blob: git fails to read it rather than fetch it.
+        let of = Diffed::Range { from: &main, to: &lazy };
+        let _ = commit(&at, repo, &lazy);
+        let _ = diff(&at, repo, &main, &lazy);
+        let _ = patch_ids(&at, repo, std::slice::from_ref(&lazy));
+        let _ = changed(&at, repo, &main, &lazy).map(|l| (patches(&at, repo, of, &l, 0, 10, 1 << 20), whole(&at, repo, of, &l, 0)));
+    }
+    assert_eq!(marks_in(&marks), Vec::<String>::new(), "programs run; reads that failed: {failed:?}");
+    assert_eq!(failed, Vec::<String>::new());
 }
 
 /// The same reading through an ssh stand-in that runs the command line in a local shell:

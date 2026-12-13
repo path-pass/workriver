@@ -143,12 +143,23 @@ pub(crate) fn run_with(at: &Runner, dir: &Path, args: &[&str], ok: &[i32], input
 /// repository. It leaves git with its options in `$G`, for a script that goes on with the
 /// place as `$1` (shifted away) and its own words after. **Objects are read as they are**
 /// (`--no-replace-objects`): a replacement ref changes nothing of what two ids give.
+/// **The place's own config starts no program** ([`GIT`] for what one setting decides; the
+/// filters here): every filter driver the repository's own config names (local and worktree
+/// scope, with what they include) is emptied for every git of the script, so a clean,
+/// smudge or process filter of the place never runs (and none is required); the user's own
+/// (global, system) are kept. Its names are read just before: one more git, in the same shell.
 pub(crate) fn bound_git() -> String {
-    format!(r#"export GIT_TERMINAL_PROMPT=0; cd -- "$1" || exit 128; shift; G="{GIT} --git-dir=."; if [ -e .git ]; then G="{GIT} --git-dir=.git --work-tree=."; fi"#)
+    format!(r#"export GIT_TERMINAL_PROMPT=0; cd -- "$1" || exit 128; shift; G="{GIT} --git-dir=."; if [ -e .git ]; then G="{GIT} --git-dir=.git --work-tree=."; fi; {NO_FILTERS}"#)
 }
 
-// Fixed words shared by discovery, bound reads and both sides of the patch-id pipe.
+/// Fixed words shared by discovery, bound reads and both sides of the patch-id pipe: no
+/// fsmonitor hook, no lazy fetch of a promisor remote, no signature checked by a program.
 const GIT: &str = "git --no-optional-locks --no-replace-objects --no-lazy-fetch -c core.fsmonitor=false -c log.showSignature=false";
+
+/// The shell that empties the place's own filter drivers (as `GIT_CONFIG_KEY_<n>` after any
+/// the daemon was given), on one line as every script here: a config git cannot read fails the
+/// script, none named is no change.
+const NO_FILTERS: &str = r#"c=$($G config --show-scope --name-only --get-regexp '^filter\.') || [ $? = 1 ] || exit 128; i=${GIT_CONFIG_COUNT:-0}; t=$(printf '\t'); n=$(printf '\nx'); set -f; IFS=${n%x}; for l in $c; do case "$l" in "local$t"filter.*|"worktree$t"filter.*) d=${l#*"$t"filter.}; d=${d%.*}; for v in clean= smudge= process= required=false; do export "GIT_CONFIG_KEY_$i=filter.$d.${v%%=*}" "GIT_CONFIG_VALUE_$i=${v#*=}"; i=$((i+1)); done;; esac; done; unset IFS; set +f; export GIT_CONFIG_COUNT=$i"#;
 
 fn words<'a>(dir: &'a str, args: &[&'a str], bound: &'a str) -> Vec<&'a str> {
     let mut words = if bound.is_empty() {
