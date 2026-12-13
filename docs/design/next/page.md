@@ -1050,11 +1050,13 @@ conversation stays the one that was open.
   message shows at once at the bottom with its own state line. They are handled **one per
   turn, in the order written**, like a chat: all the user's messages are level 1 (order
   number 1000) and are written in the order sent, so the agent's sidecar keeps that order ([delivery.md](delivery.md) R4). The page posts
-  the messages of one conversation one at a time, in the order of Enter, each once the one before is answered
-  (not waiting on the agent's turn); one held or refused keeps its state, and the ones after it go on. While they wait
+  all its messages, of every conversation and recipient, one at a time in the order of Enter, each once the one
+  before is answered (not waiting on the agent's turn); one held or refused keeps its state, and the ones after it
+  go on (the manager's decision, 2026-12-13; its cost: a post to another recipient waits behind an earlier slow
+  one). While they wait
   each says its place and how long it has waited ("not delivered · 2nd in line · 1 min");
   the one being handled says "in progress"; then each takes its end. A message to another
-  recipient has its own line and does not wait behind these.
+  recipient has its own line at its agent and does not wait behind these there.
 - **Take back** (W25), on the user's own message while it is `waiting`, and nowhere else
   (decision 111). After the click: "take-back asked" until the row ends (decision 173;
   while the agent's machine is cut off or the agent is not running, that is until it is

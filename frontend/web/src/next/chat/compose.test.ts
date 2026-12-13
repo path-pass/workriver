@@ -231,6 +231,40 @@ describe('the outbox', () => {
     expect(o.snapshot().map(p => p.draft)).toEqual(['b'])
   })
 
+  it('one queue for the page: a post in a thread of a channel, and one in another conversation to another recipient, wait until the post before is settled', async () => {
+    const answers: { ok: (v: unknown) => void; no: (e: unknown) => void }[] = []
+    const send = vi.fn((_: Post) => new Promise((ok, no) => answers.push({ ok, no })))
+    const all = new Outboxes(send)
+    const channel = all.of({ project: 'p', intent: 'i' })
+    const thread = all.of({ project: 'p', intent: 'i', root: 'r' })
+    const other = all.of({ project: 'p' })
+    // To the same recipient, in the channel and then in a thread of it.
+    channel.add(item('a'))
+    thread.add(item('c'))
+    // To another recipient, in another conversation.
+    other.add(item('b'))
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a'])
+    // Each drawn at once in its own conversation.
+    expect([channel, thread, other].map(o => o.snapshot().map(p => [p.draft, p.state]))).toEqual([[['a', 'sending']], [['c', 'sending']], [['b', 'sending']]])
+    answers[0]!.no(new Unreachable())
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c'])
+    answers[1]!.ok({})
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c', 'b'])
+    // Sent again through the same queue: after what is being posted.
+    all.release()
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c', 'b'])
+    answers[2]!.ok({})
+    await settle()
+    expect(send.mock.calls.map(c => c[0].draft)).toEqual(['a', 'c', 'b', 'a'])
+    answers[3]!.ok({})
+    await settle()
+    expect([channel, thread, other].map(o => o.snapshot().map(p => p.state))).toEqual([['sent'], ['sent'], ['sent']])
+  })
+
   it("asks for the browser's leave warning only while a post is held or sending; nothing is stored, nothing runs otherwise", async () => {
     const leaving = () => {
       const e = new Event('beforeunload', { cancelable: true })

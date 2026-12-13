@@ -2,8 +2,9 @@
 // hands the box's text over at once: the item is drawn at the bottom from its draft, "not
 // delivered", and replaced by the written row by its draft id; what it posts is made here when
 // it is sent (the names in it resolved then, compose.ts). The box never waits for an earlier
-// message; the posts of one conversation go to the service one at a time, in the order of
-// Enter, each once the one before is answered, so they are written in the order sent (7.1).
+// message; the posts of the whole page, of every conversation and recipient, go to the service
+// one at a time, in the order of Enter (`Turns`), each once the one before is answered. So they
+// are written in the order sent (7.1).
 // One held or refused keeps its state and the ones after it go on. A post that gets no answer (the service cannot be reached) is held, "not sent yet",
 // and sent again under the same draft id when the stream is back, so a lost answer never posts
 // twice; a refused one stays with its refusal. Either way its row offers "send again" and
@@ -43,13 +44,26 @@ export function sentSince(before: ReadonlySet<string>, pending: readonly Pending
 /** The id of the row drawn for a draft: never a message's. */
 export const pendingId = (draft: string) => `draft:${draft}`
 
+/** The page's one queue of posts: each runs once the one asked for before it is settled. */
+export class Turns {
+  private last: Promise<void> = Promise.resolve()
+
+  /** Runs `post` after every post asked for before it; `post` never fails. */
+  add(post: () => Promise<void>) {
+    this.last = this.last.then(post)
+  }
+}
+
 export class Outbox {
   private items: readonly Pending[] = []
   private readonly heard = new Set<() => void>()
-  /** The posts asked for, one after another: the last one's end. */
-  private turn: Promise<void> = Promise.resolve()
+  /** The post at its turn and not settled yet, by draft: what settles it. */
+  private readonly settling = new Map<string, () => void>()
 
-  constructor(private readonly send: (p: Post) => Promise<unknown> = post) {}
+  constructor(
+    private readonly send: (p: Post) => Promise<unknown> = post,
+    private readonly turns: Turns = new Turns(),
+  ) {}
 
   readonly subscribe = (f: () => void) => {
     this.heard.add(f)
@@ -84,25 +98,38 @@ export class Outbox {
     if (this.items.some(i => drafts.has(i.draft))) this.set(this.items.filter(i => !drafts.has(i.draft)))
   }
 
-  /** Sends `o` after every post asked for before it; at the success, what made its post is let
-   *  go (the row keeps what it shows). */
+  /** Sends `o` after every post of the page asked for before it; at the success, what made its
+   *  post is let go (the row keeps what it shows). */
   private go({ draft, message, post }: Outgoing) {
     this.put({ draft, message, post, state: 'sending' })
-    this.turn = this.turn.then(() => this.post(draft))
+    this.turns.add(() => this.post(draft))
   }
 
   /** Makes and sends the post of `draft`, at its turn, if it is still there to be sent (one
-   *  removed before its turn is not). Never fails: its end is the item's state. */
-  private async post(draft: string) {
+   *  removed before its turn is not); ends when it is answered. Never fails:
+   *  its end is the item's state. */
+  private post(draft: string): Promise<void> {
     const i = this.items.find(i => i.draft === draft)
-    if (i === undefined || i.state !== 'sending') return
+    if (i === undefined || i.state !== 'sending') return Promise.resolve()
     const { message, post } = i
-    try {
-      await this.send(await post())
-      this.put({ draft, message, state: 'sent' })
-    } catch (error) {
-      this.put(error instanceof Unreachable || error instanceof SignedOut ? { draft, message, post, state: 'held' } : { draft, message, post, state: 'refused', error })
-    }
+    const settled = new Promise<void>(ok => this.settling.set(draft, ok))
+    void (async () => {
+      try {
+        await this.send(await post())
+        this.put({ draft, message, state: 'sent' })
+      } catch (error) {
+        this.put(error instanceof Unreachable || error instanceof SignedOut ? { draft, message, post, state: 'held' } : { draft, message, post, state: 'refused', error })
+      }
+      this.settle(draft)
+    })()
+    return settled
+  }
+
+  /** Ends the turn of `draft`'s post, once: its answer. */
+  private settle(draft: string) {
+    const ok = this.settling.get(draft)
+    this.settling.delete(draft)
+    ok?.()
   }
 
   /** Replaces the item of its draft, while it is there (a removed one stays removed). */
@@ -116,9 +143,11 @@ export class Outbox {
   }
 }
 
-/** One outbox per conversation (a channel, or a thread of it), the page's. */
+/** One outbox per conversation (a channel, or a thread of it), the page's, all posting through
+ *  the page's one queue. */
 export class Outboxes {
   private readonly by = new Map<string, Outbox>()
+  private readonly turns = new Turns()
   private warning = false
 
   constructor(private readonly send: (p: Post) => Promise<unknown> = post) {}
@@ -127,7 +156,7 @@ export class Outboxes {
     const key = `${c.intent ?? c.project}/${c.root ?? ''}`
     let o = this.by.get(key)
     if (o === undefined) {
-      this.by.set(key, (o = new Outbox(this.send)))
+      this.by.set(key, (o = new Outbox(this.send, this.turns)))
       o.subscribe(this.changed)
     }
     return o
