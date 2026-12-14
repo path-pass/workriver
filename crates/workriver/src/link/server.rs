@@ -20,7 +20,7 @@ use workriver_unit::Backend;
 
 use super::wire::{self, Down, Frame, Link, Opening, Outcome, Up};
 use crate::access::{self, Caller, Connection, Facts, Secret};
-use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Seen};
+use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Runtime, Seen};
 use crate::http::Accepted;
 use crate::ids::MachineId;
 use crate::node::Parts;
@@ -348,30 +348,6 @@ impl Server {
         }
     }
 
-    /// R19 is checked by the view before this read. The senders belong
-    /// to the binding: losing it fails all outstanding reads at once.
-    pub fn processes(&self) -> Result<Seen, String> {
-        let missing = || "the machine is cut off".to_string();
-        let (parts, _) = self.data.as_ref().ok_or_else(missing)?;
-        let request = workriver_unit::new_id();
-        let (tx, rx) = std::sync::mpsc::channel();
-        {
-            let mut all = self.bound.lock().unwrap();
-            let b = all.get_mut(parts.me).ok_or_else(missing)?;
-            b.down.try_send((Down::Processes { request: request.clone() }, None)).map_err(|_| "cannot send the process read")?;
-            b.reads.insert(request, tx);
-        }
-        rx.recv().map_err(|_| missing())?
-    }
-
-    pub fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
-        self.send(to, Some(frame))
-    }
-
-    pub fn hang_up(&self, to: Conn) {
-        self.send(to, None);
-    }
-
     fn send(&self, to: Conn, frame: Option<FromDaemon>) -> bool {
         let mut all = self.bound.lock().unwrap();
         for b in all.values_mut() {
@@ -386,8 +362,38 @@ impl Server {
         }
         false
     }
+}
 
-    pub fn hang_up_all(&self) {
+impl Runtime for Server {
+    fn order(&'static self, order: MachineOrder, _: &mut Vec<Event>) {
+        self.order(order);
+    }
+
+    /// R19 is checked by the view before this read. The senders belong
+    /// to the binding: losing it fails all outstanding reads at once.
+    fn processes(&self) -> Result<Seen, String> {
+        let missing = || "the machine is cut off".to_string();
+        let (parts, _) = self.data.as_ref().ok_or_else(missing)?;
+        let request = workriver_unit::new_id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut all = self.bound.lock().unwrap();
+            let b = all.get_mut(parts.me).ok_or_else(missing)?;
+            b.down.try_send((Down::Processes { request: request.clone() }, None)).map_err(|_| "cannot send the process read")?;
+            b.reads.insert(request, tx);
+        }
+        rx.recv().map_err(|_| missing())?
+    }
+
+    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        self.send(to, Some(frame))
+    }
+
+    fn hang_up(&self, to: Conn) {
+        self.send(to, None);
+    }
+
+    fn hang_up_all(&self) {
         for (_, b) in self.bound.lock().unwrap().drain() { self.lost(b) }
     }
 }

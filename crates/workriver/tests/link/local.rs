@@ -20,8 +20,8 @@ impl Remote {
         Remote { root: root.to_owned(), worker: Mutex::default(), server: Arc::new(server), restarted: root.join("prepared").exists() }
     }
 
-    pub fn order(&self, order: MachineOrder) {
-        match &order {
+    pub fn before_order(&self, order: &MachineOrder) {
+        match order {
             MachineOrder::Start(l) if l.role == Role::Worker => {
                 fs::write(self.root.join("worker"), l.agent.as_str()).unwrap();
                 hold(&self.root, "A1");
@@ -30,7 +30,6 @@ impl Remote {
             MachineOrder::Sweep(_, SweepTarget::Marker { .. }) => hold(&self.root, "C3"),
             _ => {}
         }
-        self.server.order(order);
     }
 
     pub fn frame(&self, conn: Conn, frame: &FromDaemon) {

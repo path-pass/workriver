@@ -1080,10 +1080,22 @@ struct Spied {
     spy: Arc<Spy>,
 }
 
+impl Spied {
+    fn runtime(&self) -> &dyn Runtime {
+        match self.spy.remote.get() {
+            Some(m) => m.server.as_ref(),
+            None => self.inner.as_ref(),
+        }
+    }
+}
+
 impl Runtime for Spied {
     fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
         match self.spy.remote.get() {
-            Some(m) => m.order(order),
+            Some(m) => {
+                m.before_order(&order);
+                self.runtime().order(order, pending);
+            }
             None => self.run_order(order, pending),
         }
     }
@@ -1092,26 +1104,23 @@ impl Runtime for Spied {
         if let FromDaemon::Give { deliveries } = &frame {
             guard(&self.spy.first_give).entry(to).or_insert_with(|| deliveries.iter().map(|d| d.id.clone()).collect());
         }
-        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); return m.server.publish(to, frame) }
-        self.inner.publish(to, frame)
+        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); }
+        self.runtime().publish(to, frame)
     }
 
     fn hang_up(&self, conn: Conn) {
-        if let Some(m) = self.spy.remote.get() { return m.server.hang_up(conn) }
-        self.inner.hang_up(conn)
+        self.runtime().hang_up(conn)
     }
 
     fn hang_up_all(&self) {
         if self.spy.panic_hang_up.load(Ordering::SeqCst) {
             panic!("the test's runtime panics in hang_up_all");
         }
-        if let Some(m) = self.spy.remote.get() { return m.server.hang_up_all() }
-        self.inner.hang_up_all()
+        self.runtime().hang_up_all()
     }
 
     fn processes(&self) -> Result<agents::Seen, String> {
-        if let Some(m) = self.spy.remote.get() { return m.server.processes() }
-        self.inner.processes()
+        self.runtime().processes()
     }
 }
 
