@@ -155,9 +155,9 @@ pub fn end_file(data: &Path) -> PathBuf {
 /// executable as `host`; the daemon adds `--lock-fd <n>` (the lock the sidecar is born
 /// holding, sidecar.md 2.2) and the instance directory, last. `tag` is the directory's own
 /// ([`Claim::tag`], sidecar.md 6.2), never a constant.
-pub fn sidecar_settings(data: &Path, port: u16, exe: &Path, tag: String) -> sidecars::Settings {
+pub fn sidecar_settings(data: &Path, port: u16, exe: &Path, tag: String, path: String) -> sidecars::Settings {
     let command: Vec<OsString> = vec![exe.into(), "host".into()];
-    sidecars::Settings { data: data.to_path_buf(), port, path: node::login_path(), tag, command, bounds: Bounds::default() }
+    sidecars::Settings { data: data.to_path_buf(), port, path, tag, command, bounds: Bounds::default() }
 }
 
 /// The role `host [--lock-fd <n>] <dir>`: a sidecar with the fake adapter, whose harness is

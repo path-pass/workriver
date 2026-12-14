@@ -455,6 +455,7 @@ BUILD_UNIT="systemd-run -qG --wait --pipe --uid=wrbuild --working-directory=/hom
 -p PrivateNetwork=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=read-only \
 -p ReadWritePaths=/home/wrbuild/src \
 -p PrivateTmp=yes -p PrivateDevices=yes -p TasksMax=10000 -p TimeoutStopSec=5"
+BUILD_ENV="/usr/bin/env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/home/wrbuild/git/bin:/usr/bin:/bin"
 # The quoted programs expand on the instance.
 # shellcheck disable=SC2016
 build_setup() {
@@ -473,7 +474,11 @@ test "$(pnpm -v)" = 12.18.0'
   fi
   send build-setup 1200 'set -e; export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq build-essential git curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev >/dev/null
+apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev zlib1g-dev >/dev/null
+# Ubuntu 24.04 ships Git 2.43. The code reader needs --no-lazy-fetch (2.45).
+curl -fsS https://www.kernel.org/pub/software/scm/git/git-2.55.1.tar.xz -o /opt/git.tar.xz
+echo "7bc345dba23c9089fa71bcf4e793d13d204fdc99b96abc118b3a29c18159eb16  /opt/git.tar.xz" | sha256sum -c -
+chmod 644 /opt/git.tar.xz
 id wrbuild >/dev/null 2>&1 || useradd -m wrbuild
 for f in /etc/cron.deny /etc/at.deny; do echo wrbuild >> "$f"; done
 systemctl mask --now systemd-resolved.service
@@ -489,9 +494,11 @@ PROXY
 systemctl stop wr-proxy.service 2>/dev/null || true
 systemd-run -G --unit=wr-proxy --uid=nobody /usr/bin/python3 -I /opt/wr-proxy.py 8899 $hosts" \
     'for i in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:8899 && break; sleep 0.1; done
-runuser -u wrbuild -- env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/usr/bin:/bin \
+runuser -u wrbuild -- '"$BUILD_ENV"' \
   https_proxy=http://127.0.0.1:8899 HTTPS_PROXY=http://127.0.0.1:8899 bash -eu -o pipefail <<'"'"'TOOLS'"'"'
 cd "$HOME"
+tar -xJf /opt/git.tar.xz
+make -C git-2.55.1 -j4 prefix="$HOME/git" NO_RUST=1 NO_GETTEXT=1 NO_TCLTK=1 NO_CURL=1 NO_EXPAT=1 install >/dev/null
 base=https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu
 curl -fsS "$base/rustup-init" -o rustup-init
 hash=$(curl -fsS "$base/rustup-init.sha256" | cut -d" " -f1)
@@ -517,6 +524,7 @@ refusal=$(curl -sv --proxy "$proxy" --max-time 10 -o /dev/null https://example.c
 grep -q "403 Refused by the accept proxy" <<<"$refusal"
 curl -sS --proxy "$proxy" --max-time 20 -o /dev/null "https://$1/"
 CHECK' \
+    "$BUILD_UNIT -- $BUILD_ENV CARGO_NET_OFFLINE=true git --no-lazy-fetch version" \
     "$BUILD_UNIT -- /usr/bin/python3 -I - <<'CHECK'" \
     'import errno, socket, sys, tempfile
 if [name for _, name in socket.if_nameindex()] != ["lo"]:
@@ -558,7 +566,7 @@ do_put() {
     "python3 -I -c 'import boto3; boto3.client(\"s3\", region_name=\"us-east-1\").download_file(\"$BUCKET\", \"source.tar.gz\", \"/root/source.tar.gz\", ExtraArgs={\"ExpectedBucketOwner\":\"$ACCOUNT\"})'" \
     "echo '$sha  /root/source.tar.gz' | sha256sum -c -" \
     'systemd-run -qG --wait --pipe --uid=wrbuild -p NoNewPrivileges=yes -p RuntimeMaxSec=870 \
-  /usr/bin/env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/usr/bin:/bin \
+  '"$BUILD_ENV"' \
   CARGO_HTTP_PROXY=http://127.0.0.1:8899 HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899 \
   bash -ec "cd /home/wrbuild; rm -rf src; mkdir src; cd src; tar --no-same-owner -xzf -; cargo fetch --locked; '"$page"'" </root/source.tar.gz'
   [ "$STATUS" = Success ] || die "put failed: read $WORK/steps/put.out"
@@ -589,7 +597,7 @@ build_result() {
   send "$step" "$((secs + 120))" 'set -e; umask 077' \
     "rc=0
 $BUILD_UNIT -p RuntimeMaxSec=$((secs+10)) \
-/usr/bin/env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/usr/bin:/bin CARGO_NET_OFFLINE=true \
+$BUILD_ENV CARGO_NET_OFFLINE=true \
 timeout -k 5 $secs python3 -I -c 'import base64,json,os,sys; a=json.loads(base64.b64decode(sys.argv[1])); os.execvp(a[0],a)' $args \
 </dev/null >/root/$name $stderr || rc=\$?
 python3 -I -c 'import boto3; boto3.client(\"s3\",region_name=\"us-east-1\").put_object(Bucket=\"$BUCKET\",Key=\"out/$RUN/$name\",Body=open(\"/root/$name\",\"rb\"),ExpectedBucketOwner=\"$ACCOUNT\")'

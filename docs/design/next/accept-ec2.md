@@ -848,7 +848,14 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   the checkout, including the target directory and pnpm store. Runs share these until then.
 - Fetching with Cargo on the instance avoids a second local dependency tree and shipping
   vendored crates for each commit. Root retains the normal network for Ubuntu packages,
-  SSM and S3. During setup and put, the build user reaches only section 2.4's proxy on
+  Git, SSM and S3. Ubuntu 24.04's Git 2.43 refuses the code reader's `--no-lazy-fetch`.
+  For build mode, root downloads Git 2.55.1 from kernel.org and checks its
+  [SHA-256](https://www.kernel.org/pub/software/scm/git/sha256sums.asc) against the
+  value in the script. The build user compiles it once and installs it under `$HOME/git`.
+  The manager chose to omit Git's HTTP helpers (`NO_CURL=1 NO_EXPAT=1`) and their
+  development packages. The run unit has no network and reads only local repositories.
+  Setup tries `git --no-lazy-fetch version` in the run unit with the run environment.
+  During setup and put, the build user reaches only section 2.4's proxy on
   loopback, with DNS and direct connections blocked. CONNECT to port 443 is allowed for
   `static.rust-lang.org` (rustup, Rust 1.100.0 per mise.toml), `index.crates.io` and
   `static.crates.io` (`cargo fetch --locked`). Only `ACCEPT_PAGE=1` at creation adds
@@ -864,7 +871,10 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   in the checkout and temporary directory and fail with a read-only filesystem in
   the build user's home directory (`/home/wrbuild`). Failure stops creation with `destroy now`.
 - `run --` takes literal arguments. Use Bash explicitly for a script. SSM retains the
-  arguments. The build user runs offline with a private loopback and a fresh environment.
+  arguments. The build user runs offline with a private loopback. The command starts
+  with only `HOME=/home/wrbuild`, `CARGO_NET_OFFLINE=true` and `PATH` (the build user's
+  Cargo, Node and Git bin directories, then `/usr/bin` and `/bin`). No login shell
+  supplies `SHELL` or `USER`. The unit leaves the open-file limit at systemd's default.
   `ACCEPT_SECONDS` defaults to 1800. GNU timeout sends TERM, then KILL after 5 s.
   A transient systemd service bounds the whole group and removes stragglers on exit.
   The manager wants several commits per machine. In the run and fetch unit on Ubuntu
