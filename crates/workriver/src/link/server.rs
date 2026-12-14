@@ -1,5 +1,5 @@
 //! The data service's listener (machines.md 3.1).
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -13,7 +13,7 @@ use anyhow::{Context, bail};
 use axum::{Extension, Router, extract::{Request, State}, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}, routing::{get, post}};
 use hyper_util::rt::TokioIo;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio_tungstenite::{WebSocketStream, tungstenite::{handshake::server::create_response, protocol::{Role, frame::coding::CloseCode}}};
 use workriver_sidecar::protocol::FromDaemon;
 use workriver_unit::Backend;
@@ -68,9 +68,16 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     let mut ids = req.headers().get_all(wire::MACHINE).iter();
     let Some(id) = ids.next().and_then(|id| MachineId::parse(id.to_str().ok()?).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
     if ids.next().is_some() { return StatusCode::BAD_REQUEST.into_response() }
-    let Ok(place) = server.opening.clone().try_acquire_owned() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     let on = hyper::upgrade::on(&mut req);
     let Ok(mut response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
+    let db = server.db.clone();
+    let machine = id.clone();
+    match tokio::task::spawn_blocking(move || db.read(|v| projects::machine(db.as_ref(), v, &machine))).await {
+        Ok(Ok(Some(_))) => {}
+        Ok(Ok(None)) => return StatusCode::UNAUTHORIZED.into_response(),
+        _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+    let place = server.place(&id).await;
     // A check for an earlier upgrade must never reserve a number on its
     // replacement, even when both belong to the same machine process.
     let binding = workriver_unit::new_id();
@@ -123,7 +130,7 @@ struct Bound {
 pub struct Server {
     db: Arc<Sqlite>,
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
-    opening: Arc<Semaphore>,
+    opening: tokio::sync::Mutex<VecDeque<(MachineId, watch::Sender<()>)>>,
     data: Option<(Parts, Handle)>,
     next: AtomicU64,
     #[cfg(feature = "stand-in")]
@@ -134,7 +141,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, opening: Arc::new(Semaphore::new(4)), data: None, next: AtomicU64::new(1),
+        Self { db, opening: Default::default(), data: None, next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             notice: None,
             bound: Mutex::default(), refused: Mutex::default() }
@@ -152,11 +159,28 @@ impl Server {
         self.refused.lock().unwrap().get(id).cloned()
     }
 
-    async fn connection(&self, id: MachineId, binding: String, mut link: Link, until: tokio::time::Instant, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
+    /// Only unfinished openings compete for these four places. Give
+    /// preference to replacing this machine's own oldest attempt.
+    async fn place(&self, id: &MachineId) -> watch::Receiver<()> {
+        let mut waiting = self.opening.lock().await;
+        waiting.retain(|(_, tx)| !tx.is_closed());
+        if waiting.len() == 4 {
+            let oldest = waiting.iter().position(|(m, _)| m == id).unwrap_or(0);
+            let (_, end) = waiting.remove(oldest).unwrap();
+            end.send_replace(());
+            end.closed().await;
+        }
+        let (end, place) = watch::channel(());
+        waiting.push_back((id.clone(), end));
+        place
+    }
+
+    async fn connection(&self, id: MachineId, binding: String, mut link: Link, until: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
         // Only a complete M1 (or a frame rejected for size) is an
         // opening. EOF, silence and a failed upgrade are transport ends.
         let frame = tokio::select! {
             biased;
+            _ = place.changed() => return Ok(()),
             _ = tokio::time::sleep_until(until) => bail!("no complete opening within 30 seconds"),
             frame = link.receive() => frame,
         };
@@ -167,26 +191,17 @@ impl Server {
         };
         let db = self.db.clone();
         let machine = id.clone();
-        let checked = tokio::task::spawn_blocking(move || {
-            let check = || -> anyhow::Result<Opening> {
-                let opening = opening?;
-                opening.check(&machine)?;
-                projects::open_machine(db.as_ref(), &machine, &opening.command_table)?;
-                Ok(opening)
-            };
-            match check() {
-                Ok(m) => Ok(m),
-                Err(e) => {
-                    let known = db.read(|v| projects::machine(db.as_ref(), v, &machine)).is_ok_and(|m| m.is_some());
-                    Err((e, known))
-                }
-            }
+        let checked = tokio::task::spawn_blocking(move || -> anyhow::Result<Opening> {
+            let opening = opening?;
+            opening.check(&machine)?;
+            projects::open_machine(db.as_ref(), &machine, &opening.command_table)?;
+            Ok(opening)
         }).await?;
         let opening = match checked {
             Ok(m) => Arc::new(m),
-            Err((e, known)) => {
+            Err(e) => {
                 tracing::warn!(machine = %id, error = %e, "machine opening refused");
-                if known && !matches!(e.downcast_ref::<crate::access::Error>(), Some(crate::access::Error::Fault(_))) {
+                if !matches!(e.downcast_ref::<crate::access::Error>(), Some(crate::access::Error::Fault(_))) {
                     self.refused.lock().unwrap().insert(id, Refusal { at: SystemTime::now(), reason: e.to_string() });
                 }
                 if wire::oversized(&e) {

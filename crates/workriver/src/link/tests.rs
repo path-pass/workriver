@@ -424,17 +424,28 @@ async fn socket_http_answers_outside_the_upgrade() {
     post(&r.path).await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn socket_unopened_links_have_their_own_budget() {
+#[tokio::test]
+async fn a_registered_machine_replaces_its_oldest_unopened_link_and_binds() {
     let r = rig().await;
+    let mut first = client::connect(&r.path, &r.id).await.unwrap();
     let mut held = Vec::new();
-    for _ in 0..4 {
-        held.push(client::connect(&r.path, &machine()).await.unwrap());
+    for _ in 0..3 {
+        held.push(client::connect(&r.path, &r.id).await.unwrap());
     }
-    assert!(client::connect(&r.path, &r.id).await.is_err());
     post(&r.path).await;
-    drop(held);
-    client::connect(&r.path, &r.id).await.unwrap();
+    let mut next = client::connect(&r.path, &r.id).await.unwrap();
+    let opening = Opening {
+        machine: r.id.to_string(), start: new_id(), command_table: new_id(),
+        remaining: vec![], acted: vec![],
+    };
+    next.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+    assert!(matches!(first.next().await, None | Some(Err(_)) | Some(Ok(Message::Close(_)))));
+    for peer in &mut held { answers(peer).await }
+    tokio::time::timeout(wire::SILENCE, async {
+        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    assert_eq!(r.server.bound(&r.id).unwrap().start, opening.start);
+    answers(&mut next).await;
 }
 
 async fn until_opening_ends(mut peer: wire::Socket, began: Instant) {
@@ -475,9 +486,9 @@ async fn socket_partial_opening_releases_its_place_at_the_deadline() {
 async fn socket_records_only_a_known_machines_rejected_opening() {
     let r = rig().await;
     let unknown = machine();
-    let mut peer = client::connect(&r.path, &unknown).await.unwrap();
-    peer.send(Message::text("{}")).await.unwrap();
-    closed_with(&mut peer, CloseCode::Policy).await;
+    let e = client::connect(&r.path, &unknown).await.err().expect("an unknown id upgraded");
+    assert!(matches!(e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+        Some(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 401));
     assert!(r.server.refused(&unknown).is_none());
     let mut peer = client::connect(&r.path, &r.id).await.unwrap();
     peer.send(Message::text("{}")).await.unwrap();
@@ -503,7 +514,10 @@ fn socket_survives_a_failed_accept() {
         let data = root.path().join("data");
         let listener = Listener::bind(&data).await.unwrap();
         let path = data.join("api.sock");
-        let server = Arc::new(Server::new(Arc::new(Sqlite::open_main(&data).unwrap())));
+        let db = Arc::new(Sqlite::open_main(&data).unwrap());
+        let id = machine();
+        projects::add_machine(db.as_ref(), &user(&AccessFacts { b: db.as_ref() }), &id, "here").unwrap();
+        let server = Arc::new(Server::new(db));
         let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
         // SAFETY: valid local storage. Only the isolated child's soft limit changes.
         assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
@@ -535,7 +549,6 @@ fn socket_survives_a_failed_accept() {
         }).await;
         drop(held);
         drop(peer);
-        let id = machine();
         tokio::select! {
             _ = service => panic!("listener ended"),
             opened = client::connect(&path, &id) => { opened.unwrap(); }
