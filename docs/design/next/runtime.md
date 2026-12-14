@@ -894,8 +894,10 @@ start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) 
 and has no rules of its own: its tokens, the marker on its processes and the once of its
 order to start name it.
 
-- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** A start accounted for has no close left that is not ended: the unit that accounts for it ends every close of it `effect` ([delivery.md](delivery.md) R8). Known dead: the row is `stopped`, or it
-  is `starting` and the observation answers `dead` for its spawn. Accounted for:
+- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** A start accounted for has no close left that is not ended: the unit that accounts for it ends every close of it `effect` ([delivery.md](delivery.md) R8). Known dead: the row is `stopped`.
+  A `starting` launch with no close observed dead on the machine start that made it
+  fails (X11). Only M1 of a different machine start settles a launch of the previous
+  one and can claim it again in that unit. Accounted for:
   `closed_generation` is the present start and `close_outcome` is set. One function
   records a death, on every path (an observation from any state; a launch that failed; the
   sidecar's own `stopped`; a claim that never ran; a restart of the machine service, for
@@ -904,8 +906,7 @@ order to start name it.
   same unit claims the new start of each worker among those deaths that X10's conditions
   allow**; a manager and a teamlead are started by their rules from the row as it then
   is. No column says why an agent died. Every claim checks the two
-  conditions in the claiming unit: X1, X10, X12, T17, and a launch that replaces a spawn
-  known dead.
+  conditions in the claiming unit: X1, X10, X12 and T17.
 - **Claiming** writes the start whole (`harness`, `model`, `dir`, `started_by`; [data.md](data.md)
   6.1), on the machine the row names, which is the one that claims it: a role's `dir` is
   derived there from that machine's data directory and the project (section 7), never kept
