@@ -397,7 +397,9 @@ pub enum Report {
     Spawned(Result<ChildId, Fail>, CloseOutcome),
     Killed(Killed, bool),
     Observed { shows: Observed, left: Option<Result<Option<std::time::Duration>, String>> },
-    Deadline { left: Result<Option<std::time::Duration>, String>, due: bool },
+    Accepted { left: Result<Option<std::time::Duration>, String> },
+    KillDeferred { left: Result<Option<std::time::Duration>, String> },
+    Deadline { left: Result<Option<std::time::Duration>, String> },
 }
 
 /// What goes into the daemon's one queue (runtime.md 12.1 item 4, 12.8). The entry makes
@@ -468,7 +470,7 @@ pub trait Local: Send + Sync {
                 self.start(l, pending);
                 // Acceptance sets the time. The timer must cover Before too.
                 let left = self.deadline(&agent, generation);
-                (agent, generation, Report::Deadline { left, due: false })
+                (agent, generation, Report::Accepted { left })
             }
             MachineOrder::Kill(a, g) => {
                 // O2 checks the machine clock at execution, too.
@@ -477,7 +479,7 @@ pub trait Local: Send + Sync {
                         let not_started = self.observe(&a, g) == Observed::NotStarted;
                         Report::Killed(self.kill(&a, g), not_started)
                     }
-                    left => Report::Deadline { left, due: false },
+                    left => Report::KillDeferred { left },
                 };
                 (a, g, report)
             }
@@ -492,7 +494,7 @@ pub trait Local: Send + Sync {
             }
             MachineOrder::Deadline { agent, generation } => {
                 let left = self.deadline(&agent, generation);
-                (agent, generation, Report::Deadline { left, due: true })
+                (agent, generation, Report::Deadline { left })
             }
             MachineOrder::Sweep(action, target) => return self.sweep(&action, &target),
         };

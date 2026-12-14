@@ -1300,11 +1300,8 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
         for _ in 0..TRIES {
             let before = rows()?;
-            let runtime = self.runtime;
-            let seen = std::thread::Builder::new().name("machine-processes".into())
-                .spawn(move || runtime.processes())
-                .map_err(|e| Error::Fault(Fault::new(FaultKind::Unavailable, e.to_string())))?
-                .join().map_err(|_| Error::Fault(Fault::new(FaultKind::Unavailable, "the machine's process read panicked")))?
+            let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.runtime.processes()))
+                .map_err(|_| Error::Fault(Fault::new(FaultKind::Unavailable, "the machine's process read panicked")))?
                 .map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {

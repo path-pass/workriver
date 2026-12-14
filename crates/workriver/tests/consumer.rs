@@ -1395,7 +1395,7 @@ fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
     assert_eq!(h.launches_again, vec![(x.clone(), g)], "the deadline is asked for again");
     let answered = || {
         t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
-        let report = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { due: true, .. } } if *agent == x && *generation == g));
+        let report = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { .. } } if *agent == x && *generation == g));
         t.consumer.borrow_mut().handle(&t.ag(), report, t.clock.get())
     };
     *t.m.left.lock().unwrap() = Some(Err("the clock cannot be read".into()));
@@ -2519,7 +2519,7 @@ fn the_deadline_and_the_kill_each_wait_for_their_report() {
     t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
     let killed = || t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Kill(a, n) if *a == x && *n == g));
     assert!(!killed(), "the deadline report is pending");
-    let deadline = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { due: true, .. } } if *agent == x && *generation == g));
+    let deadline = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { .. } } if *agent == x && *generation == g));
     t.handle(deadline);
     assert!(killed());
     assert!(!t.looks.of(&x, g).cannot_end, "the kill report is pending");
@@ -2585,7 +2585,7 @@ fn the_machine_reads_a_start_once_at_opening_outside_the_consumer() {
     let mut observation = None;
     let mut deadline = None;
     while consumer.is_none() || observation.is_none() || deadline.is_none() {
-        let (what, thread) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let (what, thread) = rx.recv().unwrap();
         match what {
             "hang_up" => consumer = Some(thread),
             "observe" => observation = Some(thread),
@@ -2600,14 +2600,10 @@ fn the_machine_reads_a_start_once_at_opening_outside_the_consumer() {
 }
 
 #[test]
-fn the_machine_answers_a_process_read_outside_the_reader() {
+fn a_failed_process_read_is_not_an_empty_list() {
     let t = T::new();
-    let (tx, rx) = std::sync::mpsc::channel();
-    *t.m.reads.lock().unwrap() = Some(tx);
-    assert!(t.ag().processes().is_err(), "a failed report is not an empty list");
-    let (what, thread) = rx.recv().unwrap();
-    assert_eq!(what, "processes");
-    assert_ne!(thread, std::thread::current().id());
+    let Err(e) = t.ag().processes() else { panic!("a failed read gave a list") };
+    assert!(e.to_string().contains("the test's machine lists no processes"), "{e}");
 }
 
 #[test]
@@ -2715,8 +2711,10 @@ fn x25_reopening_a_claim_approves_once_and_never_replaces_an_ended_pair() {
 fn a_repeated_deadline_report_asks_for_one_end_until_the_machine_answers() {
     let (t, x, g) = resuming();
     *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
-    let due = Event::Report { agent: x.clone(), generation: g, report: agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)), due: true } };
+    let due = Event::Report { agent: x.clone(), generation: g, report: agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)) } };
     t.handle(due.clone());
+    // A start's acceptance may arrive while the machine still owes the kill.
+    t.handle(Event::Report { agent: x.clone(), generation: g, report: agents::Report::Accepted { left: Ok(Some(std::time::Duration::ZERO)) } });
     t.handle(due);
     assert_eq!(t.m.out.lock().unwrap().iter().filter(|o| matches!(o, Out::Kill(a, n) if *a == x && *n == g)).count(), 1);
     t.no_failures();
@@ -2732,7 +2730,7 @@ fn three_passes_before_a_report_give_each_order_once() {
         matches!(e, Event::Report { agent, generation, report } if *agent == x && *generation == g && matches(report))
     }).count();
     assert_eq!(reports(|r| matches!(r, agents::Report::Spawned(..))), 1);
-    assert_eq!(reports(|r| matches!(r, agents::Report::Deadline { due: false, .. })), 1);
+    assert_eq!(reports(|r| matches!(r, agents::Report::Accepted { .. })), 1);
     t.restart_quiet();
     for _ in 0..3 {
         t.handle(Event::Look { agent: x.clone() });
@@ -2746,12 +2744,12 @@ fn a_timer_already_asked_waits_for_its_report() {
     let (t, x, g) = resuming();
     let due = Event::LaunchDue { agent: x.clone(), generation: g };
     let count = || t.queue.borrow().iter().filter(|e| {
-        matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { due: true, .. } } if *agent == x && *generation == g)
+        matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { .. } } if *agent == x && *generation == g)
     }).count();
     t.handle(due.clone());
     t.handle(due.clone());
     assert_eq!(count(), 1);
-    let report = t.run_to(|e| matches!(e, Event::Report { report: agents::Report::Deadline { due: true, .. }, .. }));
+    let report = t.run_to(|e| matches!(e, Event::Report { report: agents::Report::Deadline { .. }, .. }));
     t.handle(report);
     t.handle(due);
     assert_eq!(count(), 1);
@@ -2773,4 +2771,17 @@ fn a_lock_released_before_the_look_reports_is_still_seen() {
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     t.no_failures();
+}
+
+#[test]
+fn x25_team_stopped_while_x2_cannot_write_its_close() {
+    let (t, x, g) = resuming();
+    let db = t.k.w.n.raw();
+    db.execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
+    db.execute_batch("CREATE TRIGGER no_close BEFORE INSERT ON delivery WHEN NEW.kind='close' BEGIN SELECT RAISE(ABORT,'no close'); END").unwrap();
+    t.handle(Event::Changed);
+    assert!(!t.failures.borrow().is_empty(), "X2 could not write the close");
+    let tokens: i64 = db.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2", (x.as_str(), g), |r| r.get(0)).unwrap();
+    let spawned = t.m.out.lock().unwrap().iter().filter(|o| matches!(o, Out::Spawn(a, n, _) if *a == x && *n == g)).count();
+    assert_eq!((tokens, spawned), (0, 0), "X25's team check");
 }

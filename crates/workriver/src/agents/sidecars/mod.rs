@@ -658,6 +658,8 @@ impl Sidecars {
             Ok(None) => return Err(Fail::Failed("the launch's deadline: no time is kept for it".into())),
             Err(why) => return Err(Fail::Failed(format!("the launch's deadline: {why}"))),
         }
+        #[cfg(test)]
+        self.exec.at("clock", &action);
         let spawned = c.spawn();
         // The daemon's copy, closed without an unlock: the child holds the lock from its fork.
         drop(held);
@@ -729,6 +731,8 @@ impl Local for Sidecars {
         // The launch is told off (2.7): the lock kept for it goes, it is not started any more,
         // and a sweep before it still to come ends with nothing sent.
         self.exec.hands.told_off(agent, generation);
+        #[cfg(test)]
+        self.exec.at("ending", &ActionId::launch(agent, generation));
         let Some(h) = lock(&self.children).get(&(agent.clone(), generation)).cloned() else { return Killed::NoChild };
         let mut state = lock(&h.state);
         match *state {
@@ -946,6 +950,60 @@ mod tests {
     }
 
     #[test]
+    fn a_kill_before_the_deadline_leaves_the_launch_alone() {
+        use crate::agents::{MachineOrder, Report};
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _) = runtime(data.path(), vec![]);
+        let rt = Box::leak(Box::new(rt));
+        let agent = AgentId::new();
+        before(rt, &agent);
+        let mut pending = Vec::new();
+        rt.order(MachineOrder::Kill(agent.clone(), 1), &mut pending);
+        assert!(matches!(&pending[..], [Event::Report { report: Report::KillDeferred { left: Ok(Some(t)) }, .. }] if !t.is_zero()));
+        assert!(rt.exec.hands.keeps(&agent, 1));
+        assert!(!rt.exec.hands.is_told_off(&agent, 1));
+    }
+
+    #[test]
+    fn a_kill_at_the_last_clock_read_finds_the_child() {
+        use std::sync::mpsc::channel;
+        let data = tempfile::tempdir().unwrap();
+        let fifo = data.path().join("input");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (rt, h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exec /bin/cat < \"$1\"".into(), "sh".into(), fifo.into_os_string()]);
+        let agent = AgentId::new();
+        before(&rt, &agent);
+        let (clock, at_clock) = channel();
+        let (ending, at_end) = channel();
+        let at_end = Mutex::new(at_end);
+        rt.gate(Gates {
+            sweep_at: Some(Arc::new(move |point, _| match point {
+                "clock" => {
+                    clock.send(()).unwrap();
+                    lock(&at_end).recv().unwrap();
+                }
+                "ending" => { let _ = ending.send(()); }
+                _ => {}
+            })),
+            ..Default::default()
+        });
+        let (locked, result) = std::thread::scope(|scope| {
+            let spawn = scope.spawn(|| rt.spawn(&launch(&agent)));
+            at_clock.recv().unwrap();
+            let locked = rt.children.try_lock().is_err();
+            let killed = rt.kill(&agent, 1);
+            spawn.join().unwrap().unwrap();
+            (locked, killed)
+        });
+        if result == Killed::NoChild {
+            rt.kill(&agent, 1);
+        }
+        while !matches!(h.next_report(), Event::ChildExited { .. }) {}
+        assert!(locked, "the child table must already cover the last clock read");
+        assert_eq!(result, Killed::Signalled);
+    }
+
+    #[test]
     fn a_repeated_start_after_the_child_exits_does_not_spawn_again() {
         let data = tempfile::tempdir().unwrap();
         let (rt, h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
@@ -953,18 +1011,24 @@ mod tests {
         let agent = AgentId::new();
         let action = ActionId::launch(&agent, 1);
         rt.start(launch(&agent), &mut Vec::new());
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while h.spawn_result(&agent).is_none() || rt.held() != 0 {
-            assert!(std::time::Instant::now() < until, "the first child did not exit");
-            std::thread::yield_now();
+        let (mut spawned, mut exited) = (None, None);
+        while spawned.is_none() || exited.is_none() {
+            match h.next_report() {
+                Event::Report { report: crate::agents::Report::Spawned(result, _), .. } => spawned = Some(result.unwrap()),
+                Event::ChildExited { child, .. } => exited = Some(child),
+                Event::Look { .. } => {}
+                e => panic!("unexpected report: {e:?}"),
+            }
         }
-        h.spawn_result(&agent).unwrap().unwrap();
+        assert_eq!(spawned, exited);
         rt.start(launch(&agent), &mut Vec::new());
-        while !h.swept_waiting(&action) {
-            assert!(std::time::Instant::now() < until, "the repeated order did not finish");
-            std::thread::yield_now();
+        loop {
+            match h.next_report() {
+                Event::Swept(s) if s.action == action && s.superseded => break,
+                Event::Look { .. } => {}
+                e => panic!("unexpected report: {e:?}"),
+            }
         }
-        assert!(h.swept(&action)[0].superseded);
         assert_eq!(rt.next_child.load(Ordering::SeqCst), 2, "one child");
     }
 

@@ -309,7 +309,7 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Report { agent, generation, report } => {
-                let timer = matches!(report, Report::Deadline { .. } | Report::Killed(..) | Report::Observed { left: Some(_), .. });
+                let timer = matches!(report, Report::Accepted { .. } | Report::KillDeferred { .. } | Report::Deadline { .. } | Report::Killed(..) | Report::Observed { left: Some(_), .. });
                 let r = self.report(ag, &agent, generation, report, now, &mut out);
                 if timer && r.is_err() { out.launches_again.push((agent.clone(), generation)); }
                 self.failed(ag, &agent, r, &mut out);
@@ -876,7 +876,9 @@ impl Consumer {
         let current = |c: &mut Self| -> Result<Option<Agent>, Error> {
             Ok(c.read(ag, id)?.filter(|a| a.generation == g && a.machine.as_ref() == Some(ag.me()) && !a.accounted()))
         };
-        let (left, due) = match report {
+        let due = matches!(report, Report::Deadline { .. });
+        let deferred = matches!(report, Report::KillDeferred { .. });
+        let left = match report {
             Report::Spawned(result, before) => {
                 let Some(entry) = self.agents.get_mut(id) else { return Ok(()) };
                 let Some(child) = entry.child.as_mut().filter(|c| c.generation == g && c.id.is_none()) else { return Ok(()) };
@@ -912,7 +914,7 @@ impl Consumer {
                 }
                 if let Killed::NotNow(why) = result {
                     out.agents |= ag.looks.cannot_end(id, g);
-                    (Err(why), false)
+                    Err(why)
                 } else {
                     self.entry(id).child = None;
                     self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
@@ -931,18 +933,18 @@ impl Consumer {
                     }
                 }
                 let Some(left) = left.filter(|_| a.state == AgentState::Starting) else { return Ok(()) };
-                (left, false)
+                left
             }
-            Report::Deadline { left, due } => {
+            Report::Accepted { left } | Report::Deadline { left } | Report::KillDeferred { left } => {
                 if due {
                     self.entry(id).timing.take_if(|n| *n == g);
-                } else {
+                } else if deferred {
                     self.entry(id).ending.take_if(|n| *n == g);
                 }
                 if !current(self)?.is_some_and(|a| a.state == AgentState::Starting) {
                     return Ok(());
                 }
-                (left, due)
+                left
             }
         };
         match left {

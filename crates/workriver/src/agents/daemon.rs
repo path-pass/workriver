@@ -379,14 +379,6 @@ impl Handle {
         self.shared.next().expect("the test machine does not stop its queue")
     }
 
-    #[cfg(test)]
-    pub fn spawn_result(&self, agent: &AgentId) -> Option<Result<super::ChildId, super::Fail>> {
-        self.shared.lock().events.iter().find_map(|q| match &q.event {
-            Event::Report { agent: a, report: super::Report::Spawned(result, _), .. } if a == agent => Some(result.clone()),
-            _ => None,
-        })
-    }
-
     /// Every `Swept` of `action` that waits in the queue (a runtime's test).
     #[cfg(test)]
     pub fn swept(&self, action: &ActionId) -> Vec<crate::agents::runtime::Swept> {
