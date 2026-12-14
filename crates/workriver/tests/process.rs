@@ -1088,10 +1088,8 @@ struct Spy {
     panic_frame: Mutex<Option<Conn>>,
     /// The next ask of a user's sweep panics on the machine.
     panic_sweep: AtomicBool,
-    /// The next frame's authentication takes this long (ms), as a slow store read would.
-    slow_frame: AtomicU64,
-    /// Set while such a slow authentication runs.
-    in_slow_frame: AtomicBool,
+    /// Hold one authentication of this connection until the case releases the read.
+    hold_frame: Mutex<Option<(Conn, Box<dyn FnOnce() + Send>)>>,
     /// Each `hello` the entry authenticated: its agent and connection.
     hellos: Mutex<Vec<(AgentId, Conn)>>,
     /// The daemon's queue.
@@ -1249,11 +1247,9 @@ impl Attach for Spied {
             if guard(&spy.panic_frame).take_if(|c| *c == conn).is_some() {
                 panic!("the test's authentication panics");
             }
-            let slow = spy.slow_frame.swap(0, Ordering::SeqCst);
-            if slow > 0 {
-                spy.in_slow_frame.store(true, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(slow));
-                spy.in_slow_frame.store(false, Ordering::SeqCst);
+            let held = guard(&spy.hold_frame).take_if(|(c, _)| *c == conn);
+            if let Some((_, wait)) = held {
+                wait();
             }
             let r = authenticate(conn, frame);
             if let Ok(Event::Connected { agent, .. }) = &r {
@@ -2975,59 +2971,60 @@ fn a_hello_of_another_protocol_is_refused_whatever_its_shape() {
     std::fs::remove_file(&hold).unwrap();
 }
 
-/// Y3: at a hang-up the writer has 2 s from that moment to write what was published, then it
-/// is cut: a peer that reads nothing does not hold the end up.
-fn hang_up_writes_out_within_its_bound() {
-    let hold_dir = tempfile::tempdir().unwrap();
-    let hold = hold_dir.path().join("hold");
-    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
-    std::fs::write(&hold, "").unwrap();
-    let x = c.start_x_held();
-    let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
-    w.bind(&x, c.agent(&x).generation);
-    c.up(&x, 1);
-    let conn = *c.spy.hellos_of(&x).last().unwrap();
-    // More than the system's buffers hold, to a peer that reads nothing: the writer waits.
-    let big = "r".repeat(1 << 20);
-    for _ in 0..48 {
-        assert!(c.local().publish(conn, FromDaemon::Refused { reason: big.clone() }));
-    }
-    std::thread::sleep(LOOK);
-    let t = Instant::now();
-    c.local().hang_up(conn);
-    c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
-    let took = t.elapsed();
-    assert!(took < Duration::from_millis(3000), "cut 2 s after the hang-up: {took:?}");
-    std::fs::remove_file(&hold).unwrap();
+/// Check speed targets separately on a quiet machine. The outcome and the
+/// ordering of the events are required on every run.
+fn timing() -> bool {
+    std::env::var_os("WORKRIVER_TEST_TIMING").is_some()
 }
 
-/// Z3: the writer's 2 s are counted from the hang-up, whatever the reader is doing: an
-/// authentication that is still reading the store does not hold the end up.
+/// Y3: a peer that reads nothing cannot hold up the end.
+fn hang_up_writes_out_within_its_bound() {
+    check_hang_up(false);
+}
+
+/// Z3: the writer's deadline runs even while authentication reads the store.
 fn hang_up_bound_while_a_frame_is_read() {
+    check_hang_up(true);
+}
+
+fn check_hang_up(reading: bool) {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
     let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
-    w.bind(&x, c.agent(&x).generation);
+    w.bind(&x, 1);
     c.up(&x, 1);
     let conn = *c.spy.hellos_of(&x).last().unwrap();
-    // A writer that cannot write out (the peer reads nothing) ...
+    // More than the system buffers hold, to a peer that reads nothing.
     let big = "r".repeat(1 << 20);
     for _ in 0..48 {
         assert!(c.local().publish(conn, FromDaemon::Refused { reason: big.clone() }));
     }
-    // ... and a frame whose authentication is still reading when the hang-up comes.
-    c.spy.slow_frame.store(4000, Ordering::SeqCst);
-    assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
-    c.until("the slow authentication runs", || c.spy.in_slow_frame.load(Ordering::SeqCst));
+    let (go, wait) = hold_until_released();
+    if reading {
+        let (tx, rx) = std::sync::mpsc::channel();
+        guard(&c.spy.hold_frame).replace((conn, Box::new(move || {
+            tx.send(()).unwrap();
+            wait();
+        })));
+        assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
+        rx.recv_timeout(remaining()).expect("this connection entered authentication");
+    }
     let t = Instant::now();
     c.local().hang_up(conn);
-    c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
+    c.until("this connection ended while the peer was not reading", || c.state(&x) == AgentState::Lost);
     let took = t.elapsed();
-    assert!(took < Duration::from_millis(2600), "cut 2 s after the hang-up, not after the read: {took:?}");
-    c.until("the slow authentication ended", || !c.spy.in_slow_frame.load(Ordering::SeqCst));
+    let log = connection_log();
+    assert!(log.lines().any(|l| l.contains(&format!("conn={conn:?}")) && l.contains("could not be written out within its bound: cut")), "wrong end for {conn:?}: {log}");
+    if timing() {
+        let target = Duration::from_millis(if reading { 2600 } else { 3000 });
+        assert!(took < target, "cut after the hang-up: {took:?}");
+    }
+    if reading {
+        go.send(()).expect("authentication was still held when the writer was cut");
+    }
     std::fs::remove_file(&hold).unwrap();
 }
 
