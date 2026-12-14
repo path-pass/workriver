@@ -37,6 +37,7 @@ impl Place {
 
 /// An agent's role, as workriver's records say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Role {
     Manager,
     Teamlead,

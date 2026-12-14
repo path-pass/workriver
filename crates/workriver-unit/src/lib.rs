@@ -254,7 +254,17 @@ macro_rules! ids {
         /// One canonical spelling, a lower-case UUID, so that two different records are never
         /// equal as text. Only `parse` makes one.
         #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize), serde(try_from = "String"))]
         pub struct $name(String);
+
+        #[cfg(feature = "stand-in")]
+        impl TryFrom<String> for $name {
+            type Error = BadId;
+
+            fn try_from(id: String) -> Result<Self, BadId> {
+                Self::parse(&id)
+            }
+        }
 
         impl $name {
             pub fn parse(id: &str) -> Result<$name, BadId> {

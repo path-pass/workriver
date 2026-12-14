@@ -1151,7 +1151,10 @@ impl Runtime for Spied {
     }
 
     fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
-        self.run_order(order, pending);
+        match self.spy.remote.get() {
+            Some(m) => m.order(order, pending),
+            None => self.run_order(order, pending),
+        }
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -1180,9 +1183,6 @@ impl Runtime for Spied {
 
 impl Local for Spied {
     fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
-        if let Some(m) = self.spy.remote.get() {
-            return m.start(&launch);
-        }
         let action = ActionId::launch(&launch.agent, launch.generation);
         let target = SweepTarget::Before { agent: launch.agent.clone(), generation: launch.generation };
         if let Some(late) = guard(&self.spy.ask_late).take() {
@@ -1208,17 +1208,16 @@ impl Local for Spied {
         if self.spy.kills_not_now.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
             return Killed::NotNow("the test's runtime cannot show the child's identity now".into());
         }
-        match self.spy.remote.get() { Some(m) => m.kill(agent, generation), None => self.inner.kill(agent, generation) }
+        self.inner.kill(agent, generation)
     }
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
-        let o = match self.spy.remote.get() { Some(m) => m.observe(agent, generation), None => self.inner.observe(agent, generation) };
+        let o = self.inner.observe(agent, generation);
         guard(&self.spy.observed).push((agent.clone(), generation, o));
         o
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
-        if let Some(m) = self.spy.remote.get() { return m.deadline(agent, generation); }
         let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
         guard(&self.spy.deadlines).push((agent.clone(), generation, r.clone(), Instant::now()));
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
@@ -1236,7 +1235,7 @@ impl Local for Spied {
         }
         guard(&self.spy.asked).push((action.clone(), target.clone()));
         guard(&self.spy.asked_at).push((action.0.clone(), Instant::now()));
-        match self.spy.remote.get() { Some(m) => m.sweep(action, target), None => self.inner.sweep(action, target) }
+        self.inner.sweep(action, target)
     }
 }
 

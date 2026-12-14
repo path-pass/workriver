@@ -3,7 +3,7 @@
 //! machine opening or recovery here. The sidecars still connect directly to
 //! the data service. Steps 5–7 replace this file with the product link.
 use super::*;
-use serde_json::Value;
+use agents::MachineOrder;
 use std::os::unix::net::UnixStream;
 use workriver_sidecar::protocol::{EntryState, ToDaemon};
 
@@ -14,20 +14,13 @@ fn listen(path: &Path) -> UnixListener {
     UnixListener::bind(path).unwrap()
 }
 
-fn send(s: &UnixStream, value: &Value) -> std::io::Result<()> {
+fn send(s: &UnixStream, value: &impl serde::Serialize) -> std::io::Result<()> {
     serde_json::to_writer(s, value)?;
     s.shutdown(std::net::Shutdown::Write)
 }
 
-fn read(s: &UnixStream) -> Value {
+fn read<T: serde::de::DeserializeOwned>(s: &UnixStream) -> T {
     serde_json::from_reader(s).unwrap()
-}
-
-fn name(v: &Value) -> AgentId {
-    AgentId::parse(v.as_str().unwrap()).unwrap()
-}
-fn take<T: serde::de::DeserializeOwned>(v: &Value) -> T {
-    serde_json::from_value(v.clone()).unwrap()
 }
 
 pub struct Remote {
@@ -43,26 +36,7 @@ impl Remote {
         let queue = spy.queue.get().unwrap().clone();
         std::thread::spawn(move || {
             for s in reports.incoming() {
-                let v = read(&s.unwrap());
-                let report = match v[0].as_str().unwrap() {
-                    "spawned" => Event::Report {
-                        agent: name(&v[1]), generation: take(&v[2]),
-                        report: agents::Report::Spawned(take::<Result<u64, Fail>>(&v[3]).map(ChildId), take(&v[4])),
-                    },
-                    "exit" => {
-                        Event::ChildExited { agent: name(&v[1]), generation: take(&v[2]), child: ChildId(take(&v[3])), error: take(&v[4]) }
-                    }
-                    "look" => Event::Look { agent: name(&v[1]) },
-                    "swept" => Event::Swept(agents::Swept {
-                        of: Some((name(&v[1]), take(&v[2]))),
-                        action: ActionId(take(&v[3])),
-                        outcome: take(&v[4]),
-                        incomplete: take(&v[5]),
-                        superseded: take(&v[6]),
-                        failed: take(&v[7]),
-                    }),
-                    _ => unreachable!(),
-                };
+                let report: Event = read(&s.unwrap());
                 let late = match &report {
                     Event::Swept(s) if dir.join("late").exists() => Some(s.action.clone()),
                     _ => None,
@@ -82,56 +56,16 @@ impl Remote {
         Remote { root: root.to_owned(), worker: Mutex::default(), restarted: root.join("prepared").exists() }
     }
 
-    fn call<T: serde::de::DeserializeOwned>(&self, v: Value) -> T {
-        let s = UnixStream::connect(self.root.join("orders")).unwrap();
-        send(&s, &v).unwrap();
-        take(&read(&s))
-    }
-
-    pub fn start(&self, l: &Launch) {
-        if l.role == Role::Worker {
-            hold(&self.root, "A1");
+    pub fn order(&self, order: MachineOrder, pending: &mut Vec<Event>) {
+        match &order {
+            MachineOrder::Start(l) if l.role == Role::Worker => hold(&self.root, "A1"),
+            MachineOrder::Kill(..) => hold(&self.root, "T1"),
+            MachineOrder::Sweep(_, SweepTarget::Marker { .. }) => hold(&self.root, "C3"),
+            _ => {}
         }
-        self.call::<()>(json!([
-            "start",
-            l.agent.as_str(),
-            l.generation,
-            l.role.as_str(),
-            l.project.as_str(),
-            l.intent.as_ref().map(IntentId::as_str),
-            l.name,
-            l.harness,
-            l.harness_path,
-            l.model,
-            l.dir,
-            l.resume,
-            l.agent_token,
-            l.sidecar_token
-        ]));
-    }
-
-    pub fn kill(&self, a: &AgentId, g: u32) -> Killed {
-        hold(&self.root, "T1");
-        self.call(json!(["kill", a.as_str(), g]))
-    }
-
-    pub fn sweep(&self, action: &ActionId, target: &SweepTarget) {
-        let (a, g) = match target {
-            SweepTarget::Marker { agent, generation } => {
-                hold(&self.root, "C3");
-                (agent, generation)
-            }
-            SweepTarget::Before { agent, generation } => (agent, generation),
-            SweepTarget::Processes(_) => unreachable!("these cases have no user sweep"),
-        };
-        self.call::<()>(json!(["sweep", a.as_str(), g, action.as_str()]));
-    }
-
-    pub fn observe(&self, a: &AgentId, g: u32) -> Observed {
-        self.call(json!(["look", a.as_str(), g]))
-    }
-    pub fn deadline(&self, a: &AgentId, g: u32) -> Result<Option<Duration>, String> {
-        self.call(json!(["deadline", a.as_str(), g]))
+        let s = UnixStream::connect(self.root.join("orders")).unwrap();
+        send(&s, &order).unwrap();
+        pending.extend(read::<Vec<Event>>(&s));
     }
 
     pub fn frame(&self, conn: Conn, frame: &FromDaemon) {
@@ -198,24 +132,15 @@ pub fn machine_service(args: &[String]) -> i32 {
     let path = root.clone();
     std::thread::spawn(move || {
         loop {
-            let v = match queue.next_report() {
-                Event::Report { agent, generation, report: agents::Report::Spawned(result, before) } => {
-                    if fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str()) {
-                        hold(&path, "A3");
-                    }
-                    json!(["spawned", agent.as_str(), generation, result.map(|c| c.0), before])
-                }
-                Event::ChildExited { agent, generation, child, error } => json!(["exit", agent.as_str(), generation, child.0, error]),
-                Event::Look { agent } => json!(["look", agent.as_str()]),
-                Event::Swept(s) => {
-                    let (a, g) = s.of.unwrap();
-                    json!(["swept", a.as_str(), g, s.action.0, s.outcome, s.incomplete, s.superseded, s.failed])
-                }
-                _ => unreachable!(),
-            };
+            let event = queue.next_report();
+            if let Event::Report { agent, report: agents::Report::Spawned(..), .. } = &event
+                && fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str())
+            {
+                hold(&path, "A3");
+            }
             // A report to a service the test killed is lost on today's runtime.
             if let Ok(s) = UnixStream::connect(&reports) {
-                drop(send(&s, &v));
+                drop(send(&s, &event));
             }
         }
     });
@@ -223,69 +148,28 @@ pub fn machine_service(args: &[String]) -> i32 {
     fs::write(root.join("ready"), "").unwrap();
     for s in orders.incoming() {
         let s = s.unwrap();
-        let v = read(&s);
-        let (agent, generation) = (name(&v[1]), take(&v[2]));
-        let answer = match v[0].as_str().unwrap() {
-            "start" => {
-                let role = match v[3].as_str().unwrap() {
-                    "manager" => Role::Manager,
-                    "teamlead" => Role::Teamlead,
-                    "worker" => Role::Worker,
-                    _ => unreachable!(),
-                };
-                if role == Role::Worker {
-                    fs::write(root.join("worker"), agent.as_str()).unwrap();
-                    if args[2].starts_with('T') {
-                        let mute = rt.dir(&agent).join("mute");
-                        if generation == 1 {
-                            fs::write(mute, "").unwrap();
-                        } else if mute.exists() {
-                            fs::remove_file(mute).unwrap();
-                        }
-                    }
+        let order: MachineOrder = read(&s);
+        if let MachineOrder::Start(l) = &order && l.role == Role::Worker {
+            fs::write(root.join("worker"), l.agent.as_str()).unwrap();
+            if args[2].starts_with('T') {
+                let mute = rt.dir(&l.agent).join("mute");
+                if l.generation == 1 {
+                    fs::write(mute, "").unwrap();
+                } else if mute.exists() {
+                    fs::remove_file(mute).unwrap();
                 }
-                rt.start(Launch {
-                    agent,
-                    generation,
-                    role,
-                    project: workriver::ids::ProjectId::parse(v[4].as_str().unwrap()).unwrap(),
-                    intent: v[5].as_str().map(|i| IntentId::parse(i).unwrap()),
-                    name: take(&v[6]),
-                    harness: take(&v[7]),
-                    harness_path: take(&v[8]),
-                    model: take(&v[9]),
-                    dir: take(&v[10]),
-                    resume: take(&v[11]),
-                    agent_token: take(&v[12]),
-                    sidecar_token: take(&v[13]),
-                }, &mut Vec::new());
-                Value::Null
             }
-            "kill" => {
-                let result = rt.kill(&agent, generation);
-                if result == Killed::Signalled {
-                    writeln!(fs::OpenOptions::new().create(true).append(true).open(root.join("signals")).unwrap(), "{agent} {generation}")
-                        .unwrap();
-                    hold(&root, "T3");
-                    hold(&root, "T2");
-                }
-                json!(result)
+        }
+        let mut pending = Vec::new();
+        rt.order(order, &mut pending);
+        for event in &pending {
+            if let Event::Report { agent, generation, report: agents::Report::Killed(Killed::Signalled, _) } = event {
+                writeln!(fs::OpenOptions::new().create(true).append(true).open(root.join("signals")).unwrap(), "{agent} {generation}").unwrap();
+                hold(&root, "T3");
+                hold(&root, "T2");
             }
-            "look" => json!(rt.observe(&agent, generation)),
-            "deadline" => json!(rt.deadline(&agent, generation)),
-            "sweep" => {
-                let id = ActionId(take(&v[3]));
-                let target = if id.launch_of().is_some() {
-                    SweepTarget::Before { agent, generation }
-                } else {
-                    SweepTarget::Marker { agent, generation }
-                };
-                rt.sweep(&id, &target);
-                Value::Null
-            }
-            _ => unreachable!(),
-        };
-        drop(send(&s, &answer));
+        }
+        drop(send(&s, &pending));
     }
     unreachable!()
 }

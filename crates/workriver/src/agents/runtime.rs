@@ -17,6 +17,7 @@ use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
 /// delivery's ([`crate::delivery::Delivery::action`]) or, for a user's sweep, `order:<id>`;
 /// the sidecar reads it as opaque.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub struct ActionId(pub String);
 
 impl ActionId {
@@ -50,11 +51,13 @@ pub struct Conn(pub u64);
 
 /// A sidecar child the daemon started, as the runtime numbers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub struct ChildId(pub u64);
 
 /// What a launch starts (runtime.md 9; data.md 6.2). Its tokens are secrets: `Debug` shows
 /// none of them.
 #[derive(Clone)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub struct Launch {
     pub agent: AgentId,
     pub generation: u32,
@@ -215,6 +218,7 @@ pub enum ListedAs {
 /// An entry of the list (sidecar.md 6.3; inputs.md 2.4): what a sweep will need of a process,
 /// **read as one fact**. A sweep carries it whole.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub struct Entry {
     pub pid: u32,
     pub start: u64,
@@ -332,6 +336,7 @@ pub enum ProcessOutcome {
 /// them; what is left with a dead generation's marker, for its close; or what every
 /// generation below one to be started left, before its spawn (sidecar.md 6.4, section 9).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum SweepTarget {
     Processes(Vec<Entry>),
     Marker { agent: AgentId, generation: u32 },
@@ -344,6 +349,7 @@ pub enum SweepTarget {
 /// one `Swept` (sidecar.md 12.2): `failed` says why it did not run to its end, and then
 /// `outcome` says nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub struct Swept {
     pub of: Option<(AgentId, u32)>,
     pub action: ActionId,
@@ -374,6 +380,7 @@ impl Swept {
 /// What the consumer gives a machine. Start includes Before and the spawn.
 /// At the timer the machine checks how much time remains (sidecar.md 2.7).
 #[derive(Debug)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum MachineOrder {
     Start(Launch),
     Kill(AgentId, u32),
@@ -385,6 +392,7 @@ pub enum MachineOrder {
 /// A local result travels through the same queue as an exit or a Swept.
 /// A launch is ready only when the sidecar says so, never by Spawned.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Report {
     Spawned(Result<ChildId, Fail>, CloseOutcome),
     Killed(Killed, bool),
@@ -397,27 +405,34 @@ pub enum Report {
 /// sends a child's exit, a sweep's completion and `Look`; `Changed`, `Give` and `LaunchDue`
 /// are the daemon's own, and so is `Look` from the shell's timer. `Changed` names no agent: the consumer's pass reads the rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Event {
     /// A sidecar said `hello` on `conn`; its agent and generation are its token's, as the
     /// entry authenticated it, never the frame's word.
+    #[cfg_attr(feature = "stand-in", serde(skip))]
     Connected { conn: Conn, agent: AgentId, generation: u32, hello: Box<Hello> },
     /// A frame that came on `conn` after its `hello`. Whose it is, is the binding's.
+    #[cfg_attr(feature = "stand-in", serde(skip))]
     Frame { conn: Conn, frame: ToDaemon },
+    #[cfg_attr(feature = "stand-in", serde(skip))]
     Disconnected { conn: Conn },
     /// A sidecar child this daemon spawned exited.
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
     /// Rows were committed: the store's change notice.
+    #[cfg_attr(feature = "stand-in", serde(skip))]
     Changed,
     /// Look at this agent again: the shell's timer after a step of the consumer's own that did
     /// not complete, or the runtime's word after `NotKnown` (sidecar.md 2.6: whatever answered
     /// `NotKnown` owes the next look).
     Look { agent: AgentId },
     /// The launch timer of that generation ran out (sidecar.md 2.7).
+    #[cfg_attr(feature = "stand-in", serde(skip))]
     LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
     Report { agent: AgentId, generation: u32, report: Report },
     /// A committed unit wrote or voided the delivery of this thing to this agent
     /// (`tell_on_commits`): it is given to the agent's bound sidecar (delivery.md R2).
+    #[cfg_attr(feature = "stand-in", serde(skip))]
     Give { thing: ThingId, agent: AgentId },
 }
 

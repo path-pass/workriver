@@ -2179,6 +2179,7 @@ dependencies = [
 name = "workriver-chat"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "workriver-unit",
 ]
 
@@ -2220,6 +2221,7 @@ dependencies = [
 name = "workriver-unit"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "uuid",
 ]
 
