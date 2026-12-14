@@ -1,7 +1,7 @@
 //! Baseline for the cuts. Carry today's local Runtime calls to the other
 //! process unchanged, including their synchronous returns. No retry, replay,
 //! machine opening or recovery here. The sidecars still connect directly to
-//! the data end. Steps 5–7 replace this file with the product link.
+//! the data service. Steps 5–7 replace this file with the product link.
 use super::*;
 use serde_json::Value;
 use std::os::unix::net::UnixStream;
@@ -84,7 +84,6 @@ impl Remote {
 
     fn call<T: serde::de::DeserializeOwned>(&self, v: Value) -> T {
         let s = UnixStream::connect(self.root.join("orders")).unwrap();
-        s.set_read_timeout(Some(BOUND)).unwrap();
         send(&s, &v).unwrap();
         take(&read(&s))
     }
@@ -169,7 +168,7 @@ impl Remote {
     }
 }
 
-pub fn machine_end(args: &[String]) -> i32 {
+pub fn machine_service(args: &[String]) -> i32 {
     let root = PathBuf::from(&args[0]);
     let data = root.join("machine");
     fs::create_dir_all(&data).unwrap();
@@ -214,7 +213,7 @@ pub fn machine_end(args: &[String]) -> i32 {
                 }
                 _ => unreachable!(),
             };
-            // A report to an end the test killed is lost on today's runtime.
+            // A report to a service the test killed is lost on today's runtime.
             if let Ok(s) = UnixStream::connect(&reports) {
                 drop(send(&s, &v));
             }

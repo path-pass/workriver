@@ -93,8 +93,8 @@ fn main() {
         Some("--host") => host(&args[2..]),
         Some("--shape") => program::shape(&args[2..]),
         Some("--link") => link::cases(&args[2..]),
-        Some("--link-data") => link::data_end(&args[2..]),
-        Some("--link-machine") => link::machine_end(&args[2..]),
+        Some("--link-data-service") => link::data_service(&args[2..]),
+        Some("--link-machine-service") => link::machine_service(&args[2..]),
         Some("--daemon") => daemon(&args[2..]),
         Some("--named") => named(&args[2..]),
         Some("--linger") => linger(Path::new(&args[2])),
@@ -627,7 +627,9 @@ impl Case {
         let users = Some(Users { user, project, manager: manager.clone() });
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
-        if delegated {
+        if delegated && c.spy.remote.get().is_some() {
+            link::up(&c, &lead);
+        } else if delegated {
             c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
         }
         // The manager closed by the user stays closed: no generation of it is claimed, so no
