@@ -242,7 +242,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
 }
 
 #[test]
-fn a_changed_or_removed_local_machine_and_another_registered_id_are_refused() {
+fn a_changed_local_machine_and_another_id_even_if_removed_are_refused() {
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
     let file: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("workriver.json")).unwrap()).unwrap();
@@ -263,8 +263,10 @@ fn a_changed_or_removed_local_machine_and_another_registered_id_are_refused() {
     refuse(node::B, "other", "another machine");
     refuse(node::A, "desk", "machine_id");
     refuse(id, "renamed", "machine_name");
-    rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap().execute("UPDATE machine SET state='removed' WHERE id=?1", [id]).unwrap();
-    refuse(id, "desk", "removed");
+    let b = open(&data);
+    projects::remove_machine(&b, &user(&b, &facts), &node::mid(id), &node::mid(node::B)).unwrap();
+    drop(b);
+    refuse(node::B, "other", "belongs to another machine");
 }
 
 #[test]

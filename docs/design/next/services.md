@@ -589,8 +589,9 @@ output of every agent of every machine.
   first start makes that row. So "the always-on machine", the default of a manager's
   machine (U23), is that id. Its row cannot be removed. Only an empty machine
   table admits this first registration. A later start requires that same local
-  row, active and with the same name. Neither a machine added on the page nor
-  a connection can supply or change the local identity.
+  row with the same name. Another machine's id, even after removal, is refused.
+  Neither a machine added on the page nor a connection can supply or change
+  the local identity.
 - **A project's manager** runs on the machine its own row names, the always-on machine
   by default (U23; decision 185). That decides where the manager's process and its working copy are,
   and nothing about a repository.
