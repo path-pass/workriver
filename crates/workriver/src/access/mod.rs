@@ -69,7 +69,7 @@ pub fn older<B: AccessStore>(b: &B) -> Option<Why> {
 }
 
 pub(crate) fn ahead<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, machine: &crate::projects::Machine, code: &'static str, proof: String) -> Why {
-    let why = Why::new(code, format!("this data is older than what machines have applied: {proof}")).with("machine", &machine.name);
+    let why = Why::new(code, format!("This data is older than what machines have applied: {proof}")).with("machine", &machine.name);
     b.change_access(O, unit, store::Change::Ahead(machine.id.clone(), why.clone()));
     why
 }

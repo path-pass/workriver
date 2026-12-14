@@ -322,7 +322,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     assert_eq!(current.start, bound.start);
     assert_eq!(current.acted, [(a.to_string(), 5)]);
     let reason = write().unwrap_err().to_string();
-    assert!(reason.contains("this data is older than what machines have applied: here started an agent this data does not have"), "{reason}");
+    assert!(reason.contains("This data is older than what machines have applied: here started an agent this data does not have"), "{reason}");
     assert_eq!(server.refused(&id).unwrap().at, last.at);
     answers(&mut next).await;
 
