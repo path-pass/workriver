@@ -1,6 +1,15 @@
 //! The machine service's connection to the data service (services.md 4.1).
+pub mod client;
 pub mod server;
 pub mod wire;
+
+/// On macOS and Linux sun_path occupies the rest of sockaddr_un.
+fn check_path(path: &std::path::Path) -> anyhow::Result<()> {
+    let limit = size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path);
+    anyhow::ensure!(path.as_os_str().len() < limit, "{} exceeds the socket path limit of {limit} bytes including the terminator", path.display());
+    std::os::unix::net::SocketAddr::from_pathname(path)?;
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;

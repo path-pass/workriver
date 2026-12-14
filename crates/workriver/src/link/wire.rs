@@ -4,11 +4,45 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use futures_util::{SinkExt, StreamExt};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::net::UnixStream;
 use tokio::time::{self, Instant, Interval, MissedTickBehavior};
 use tokio_tungstenite::{WebSocketStream, tungstenite::{Error, Message, Utf8Bytes, protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCode}}};
 use workriver_sidecar::host::FRAME;
+
+pub(super) const ENDPOINT: &str = "/api/v1/machine";
+pub(super) const MACHINE: &str = "x-workriver-machine";
+
+/// M1, always the first text frame. The two lists name agents and their
+/// start numbers. A machine service has one start across all reconnects.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Opening {
+    pub machine: String,
+    pub start: String,
+    pub ledger: String,
+    pub remaining: Vec<(String, u32)>,
+    pub acted: Vec<(String, u32)>,
+}
+
+impl Opening {
+    pub(super) fn check(&self, machine: &crate::ids::MachineId) -> anyhow::Result<()> {
+        use crate::ids::{AgentId, canonical_id};
+        anyhow::ensure!(self.machine == machine.as_str(), "machine differs from the request");
+        canonical_id("machine service start", &self.start)?;
+        canonical_id("ledger", &self.ledger)?;
+        let mut seen = std::collections::HashSet::new();
+        for (agent, generation) in &self.acted {
+            anyhow::ensure!(seen.insert(agent), "duplicate highest start");
+            anyhow::ensure!(*generation != 0, "invalid highest start");
+            AgentId::parse(agent)?;
+        }
+        for (agent, generation) in &self.remaining {
+            anyhow::ensure!(*generation != 0, "invalid old start");
+            AgentId::parse(agent)?;
+        }
+        Ok(())
+    }
+}
 
 pub(super) const SILENCE: Duration = Duration::from_secs(30);
 pub(super) type Socket = WebSocketStream<UnixStream>;
@@ -45,7 +79,7 @@ impl Frame {
 
 /// M0 is the same in both directions, including while waiting for M1.
 pub(super) struct Link {
-    socket: Socket,
+    pub(super) socket: Socket,
     ping: Interval,
     heard: Instant,
 }

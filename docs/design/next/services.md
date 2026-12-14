@@ -170,9 +170,11 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   notices), which are notifications on one ordered connection (sidecar.md 3.1); **that a
   sidecar's connection to the machine service ended; and the machine service's
   observation of a start** (section 5.2). Its heartbeat is the protocol's own ping and
-  pong. The opening request carries the machine's id, the identity of this start of the
-  machine service, and the starts of before whose sidecar it could not end (section 5.3;
-  almost always none).
+  pong. At `/api/v1/machine` the request names the machine in `x-workriver-machine`.
+  Its first text frame (M1) carries the same id, the identity of this start of the machine
+  service, its ledger's identity, the starts of before whose sidecar it could not end
+  (section 5.3) and each agent's highest start acted on. Accepting a launch alone is no
+  act. Only a whole opening that passes the checks replaces a bound connection.
 - **Everything the machine service sends up the WebSocket leaves it through one queue,
   in the order it happened there**: a sidecar's frame passed on, a connection's end, an
   observation made. The data service handles them one at a time in that order. This is
@@ -552,7 +554,7 @@ lines that name a thing is not a count of lines that will be deleted.
 
 | New | Rests on |
 |---|---|
-| The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | Nothing built. One hop of a kept-open ssh connection was measured at p95 13.7 ms (recorded in the former sync.md) |
+| The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | The socket file, M0 and M1 are exercised together in `link`. The two services do not run separately yet. One hop of a kept-open ssh connection was measured at p95 13.7 ms (recorded in the former sync.md) |
 | The machine service as a process of its own | `agents/sidecars/` is the machine's half already: 3,002 lines and 1,011 of tests |
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
 | The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` | The position rule of sidecar.md 3.5 |

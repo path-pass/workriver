@@ -1,8 +1,21 @@
-use super::server::Listener;
+use crate::access::{self, Caller, Connection, Standing};
+use crate::agents::{AccessFacts, ActionId};
+use crate::ids::{AgentId, MachineId};
 use crate::node::take_lock;
+use crate::projects;
+use crate::store::{Sqlite, machine::Record};
+use futures_util::{SinkExt, StreamExt};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+use super::client::{self, Client};
+use super::server::{Listener, Server};
+use super::wire::{self, Frame, Link, Opening};
 use tokio::net::UnixStream;
+use tokio::time::Instant;
+use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::{Role, frame::coding::CloseCode}}};
+use workriver_unit::new_id;
 
 #[tokio::test]
 async fn the_two_services_lock_independently_in_private_directories() {
@@ -60,15 +73,13 @@ async fn socket_path_counts_bytes_and_the_terminator() {
     let n = max - root.path().join("界/api.sock").as_os_str().len() - 1;
     let d = |n| root.path().join(format!("界{}", "a".repeat(n)));
     let _server = Listener::bind(&d(n)).await.unwrap();
-    assert!(Listener::bind(&d(n + 1)).await.is_err());
+    let path = d(n + 1).join("api.sock");
+    let err = Listener::bind(&d(n + 1)).await.err().unwrap().to_string();
+    assert!(err.contains(path.to_str().unwrap()) && err.contains(&max.to_string()), "{err}");
+    fs::create_dir_all(d(n + 1).join("agents")).unwrap();
+    let r = Record::open(&d(n + 1)).unwrap();
+    assert!(Client::new(machine(), Arc::new(r)).run(&path, Vec::new).await.is_err());
 }
-
-use crate::access::{self, Caller, Connection, Standing};
-use crate::agents::{AccessFacts, ActionId};
-use crate::ids::{AgentId, MachineId};
-use crate::projects;
-use crate::store::{Sqlite, machine::Record};
-use workriver_unit::new_id;
 
 fn machine() -> MachineId {
     MachineId::parse(&new_id()).unwrap()
@@ -129,12 +140,6 @@ fn only_the_highest_launch_acted_on_is_reported_for_each_agent() {
     assert_eq!(r.acted().unwrap(), expected);
 }
 
-use super::wire::{self, Frame, Link};
-use futures_util::{SinkExt, StreamExt};
-use std::time::Duration;
-use tokio::time::Instant;
-use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::{Role, frame::coding::CloseCode}}};
-
 async fn pair() -> (wire::Socket, wire::Socket) {
     let (a, b) = UnixStream::pair().unwrap();
     let socket = |s, role| WebSocketStream::from_raw_socket(s, role, Some(wire::config()));
@@ -173,7 +178,7 @@ async fn a_pong_renews_the_thirty_seconds_at_either_end() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_sender_refuses_one_byte_over_and_can_still_send_the_limit() {
     let (a, b) = pair().await;
     let (mut receiver, mut sender) = (Link::new(a), Link::new(b));
@@ -199,7 +204,7 @@ async fn closed_with(peer: &mut wire::Socket, code: CloseCode) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_peer_that_sends_one_byte_over_gets_1009() {
     let (mut peer, b) = pair().await;
     let mut receiver = Link::new(b);
@@ -209,4 +214,165 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
     };
     let ((), result) = tokio::join!(send, receiver.read());
     assert!(result.unwrap_err().to_string().contains("64 MiB"));
+}
+
+async fn answers(socket: &mut wire::Socket) {
+    socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
+    loop {
+        match socket.next().await.unwrap().unwrap() {
+            Message::Ping(_) => continue,
+            Message::Pong(data) if data == b"here"[..] => return,
+            _ => panic!("no pong on the bound connection"),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
+    let d = tempfile::tempdir().unwrap();
+    let data = d.path().join("data");
+    let path = data.join("api.sock");
+    let listener = Listener::bind(&data).await.unwrap();
+    let db = Arc::new(Sqlite::open_main(&data).unwrap());
+    let id = machine();
+    let facts = AccessFacts { b: db.as_ref() };
+    projects::add_machine(db.as_ref(), &user(&facts), &id, "here").unwrap();
+    let server = Arc::new(Server::new(db));
+    let service = tokio::spawn(listener.serve(server.clone()));
+    let other = d.path().join("machine");
+    let _lock = take_lock(&other).unwrap();
+    fs::create_dir(other.join("agents")).unwrap();
+    let record = Arc::new(Record::open(&other).unwrap());
+    let client = Client::new(id.clone(), record.clone());
+    let a = AgentId::parse(&new_id()).unwrap();
+    let old = [(a.clone(), 4)];
+    let mut first = client.open(&path, &old).await.unwrap();
+    answers(&mut first.socket).await;
+    let bound = server.bound(&id).unwrap();
+    assert_eq!(bound.ledger, record.identity().unwrap());
+    assert_eq!(bound.remaining, [(a.to_string(), 4)]);
+    assert!(bound.acted.is_empty());
+
+    // A ping between fragments confirms that the server read the first
+    // part and has not replaced the binding on the strength of the header.
+    use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
+    let mut other = client::connect(&path, &id).await.unwrap();
+    let mut wrong = (*bound).clone();
+    wrong.ledger = new_id();
+    let mut text = serde_json::to_string(&wrong).unwrap();
+    let tail = text.split_off(text.len() - 1);
+    other.send(Message::Frame(Fragment::message(text, OpCode::Data(Data::Text), false))).await.unwrap();
+    answers(&mut other).await;
+    answers(&mut first.socket).await;
+    let before = SystemTime::now();
+    other.send(Message::Frame(Fragment::message(tail, OpCode::Data(Data::Continue), true))).await.unwrap();
+    closed_with(&mut other, CloseCode::Policy).await;
+    let refused = server.refused(&id).unwrap();
+    assert!(refused.at >= before && refused.at <= SystemTime::now());
+    assert!(refused.reason.contains("another data directory"));
+    answers(&mut first.socket).await;
+
+    for (field, bad) in [
+        ("machine", serde_json::json!(new_id())),
+        ("start", serde_json::json!("invalid")),
+        ("ledger", serde_json::json!("invalid")),
+        ("remaining", serde_json::json!([[a.as_str(), 0]])),
+        ("acted", serde_json::json!([["invalid", 1]])),
+        ("acted", serde_json::json!([[a.as_str(), 1], [a.as_str(), 2]])),
+    ] {
+        let mut invalid = serde_json::to_value(bound.as_ref()).unwrap();
+        invalid[field] = bad;
+        let mut attempt = client::connect(&path, &id).await.unwrap();
+        attempt.send(Message::text(invalid.to_string())).await.unwrap();
+        closed_with(&mut attempt, CloseCode::Policy).await;
+        answers(&mut first.socket).await;
+    }
+    // One extra byte on an otherwise valid M1, including its envelope.
+    let mut big = serde_json::to_string(bound.as_ref()).unwrap();
+    big.push_str(&" ".repeat(64 * 1024 * 1024 + 1 - big.len()));
+    let mut attempt = client::connect(&path, &id).await.unwrap();
+    attempt.send(Message::text(big)).await.unwrap();
+    closed_with(&mut attempt, CloseCode::Size).await;
+    assert!(Arc::ptr_eq(&server.bound(&id).unwrap(), &bound));
+    answers(&mut first.socket).await;
+    let last = server.refused(&id).unwrap();
+    assert!(last.reason.contains("64 MiB"));
+
+    let launch = ActionId::launch(&a, 5).0;
+    record.accept(&launch, "launch", 5, a.as_str(), Some(&a), None).unwrap();
+    record.mark(&a, 5).unwrap();
+    let mut next = client.open(&path, &old).await.unwrap();
+    answers(&mut next.socket).await;
+    closed_with(&mut first.socket, CloseCode::Normal).await;
+    drop(first);
+    let current = server.bound(&id).unwrap();
+    assert_eq!(current.start, bound.start);
+    assert_eq!(current.acted, [(a.to_string(), 5)]);
+    assert_eq!(server.refused(&id).unwrap().at, last.at);
+    answers(&mut next.socket).await;
+
+    let restarted = Client::new(id.clone(), record);
+    let mut third = restarted.open(&path, &[]).await.unwrap();
+    answers(&mut third.socket).await;
+    closed_with(&mut next.socket, CloseCode::Normal).await;
+    assert_ne!(server.bound(&id).unwrap().start, current.start);
+    answers(&mut third.socket).await;
+    service.abort();
+    assert!(service.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_machine_reopens_with_the_same_start_and_backs_off_until_a_long_connection() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("api.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    fs::create_dir(d.path().join("agents")).unwrap();
+    let client = Client::new(machine(), Arc::new(Record::open(d.path()).unwrap()));
+    let running = tokio::spawn(async move { client.run(&path, Vec::new).await });
+    let mut start = None;
+    for (delay, live) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (16, 0), (30, 30), (30, 31), (1, 0)] {
+        let then = Instant::now();
+        let (stream, _) = listener.accept().await.unwrap();
+        assert_eq!(then.elapsed(), Duration::from_secs(delay));
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let opening: Opening = serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
+        assert_eq!(start.get_or_insert(opening.start.clone()), &opening.start);
+        if live > 0 {
+            // Exactly the bound does not reset the wait. Longer does.
+            let connected = Instant::now();
+            while connected.elapsed() < Duration::from_secs(live) {
+                assert!(matches!(socket.next().await.unwrap().unwrap(), Message::Ping(_)));
+                socket.flush().await.unwrap();
+            }
+        }
+        socket.close(None).await.unwrap();
+    }
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn the_upgrade_requires_the_versioned_path_and_one_machine_id() {
+    use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+    let d = tempfile::tempdir().unwrap();
+    let data = d.path().join("data");
+    let listener = Listener::bind(&data).await.unwrap();
+    let server = Server::new(Arc::new(Sqlite::open_main(&data).unwrap()));
+    let running = tokio::spawn(listener.serve(Arc::new(server)));
+    let id = new_id();
+    for (path, ids) in [
+        ("/api/v1/machine", vec![]),
+        ("/api/v1/machine", vec!["invalid"]),
+        ("/api/v1/machine", vec![id.as_str(), id.as_str()]),
+        ("/api/machine", vec![id.as_str()]),
+    ] {
+        let mut request = format!("ws://localhost{path}").into_client_request().unwrap();
+        for id in ids {
+            request.headers_mut().append("x-workriver-machine", id.parse().unwrap());
+        }
+        let stream = UnixStream::connect(data.join("api.sock")).await.unwrap();
+        assert!(matches!(tokio_tungstenite::client_async(request, stream).await, Err(Error::Http(r)) if r.status() == 400));
+    }
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
 }
