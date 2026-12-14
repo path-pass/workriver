@@ -86,13 +86,17 @@ enum Cmd {
     },
 }
 
-/// The log, as `RUST_LOG` asks, never with an HTTP client's own lines: what a client logs of a
-/// request or an answer at any level would carry the user's token or a code (rule 2).
+/// The log, as `RUST_LOG` asks, without HTTP or WebSocket traces. A
+/// request, answer or launch frame can carry a code or tokens (rule 2).
+fn show(target: &str) -> bool {
+    !["ureq", "hyper", "httparse", "tungstenite", "tokio_tungstenite"].iter().any(|prefix| target.starts_with(prefix))
+}
+
 fn log() {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::{EnvFilter, Layer, filter};
-    let no_client = filter::filter_fn(|m| !(m.target().starts_with("ureq") || m.target().starts_with("hyper") || m.target().starts_with("httparse")));
+    let no_client = filter::filter_fn(|m| show(m.target()));
     let layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(EnvFilter::from_default_env()).with_filter(no_client);
     let _ = tracing_subscriber::registry().with(layer).try_init();
 }
@@ -200,4 +204,36 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+#[tokio::test]
+async fn a_start_at_trace_logs_neither_token() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::Role}};
+    use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
+    use workriver::{access, agents, ids::{Fresh, AgentId, ProjectId}};
+
+    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    let layer = tracing_subscriber::fmt::layer().with_writer(|| tracing_subscriber::fmt::MakeWriter::make_writer(&LOG))
+        .with_filter(tracing_subscriber::EnvFilter::new("trace"))
+        .with_filter(tracing_subscriber::filter::filter_fn(|m| show(m.target())));
+    tracing_subscriber::registry().with(layer).try_init().unwrap();
+    tracing::trace!("log enabled");
+    let start = agents::MachineOrder::Start(agents::Launch {
+        agent: AgentId::new(), generation: 1, role: access::Role::Worker, project: ProjectId::new(), intent: None,
+        name: "worker".into(), harness: "test".into(), harness_path: None, model: None, dir: ".".into(), resume: None,
+        agent_token: access::Secret::sample(), sidecar_token: access::Secret::sample(),
+    });
+    let (a, b) = tokio::net::UnixStream::pair().unwrap();
+    let mut a = WebSocketStream::from_raw_socket(a, Role::Server, None).await;
+    let mut b = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
+    a.send(Message::text(serde_json::to_string(&start).unwrap())).await.unwrap();
+    let frame = b.next().await.unwrap().unwrap().into_text().unwrap();
+    let agents::MachineOrder::Start(l) = start else { unreachable!() };
+    let text = String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned();
+    assert!(text.contains("log enabled"));
+    for token in [l.agent_token, l.sidecar_token] {
+        assert!(frame.contains(token.expose()));
+        assert!(!text.contains(token.expose()), "a token reached the log");
+    }
 }
