@@ -330,7 +330,7 @@ fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
     (fx, s, user)
 }
 
-/// [`served`], with each recorded working directory made first. The daemon also creates
+/// [`served`], with each recorded working directory made first. The machine also creates
 /// the project folders it uses when it starts managers and teamleads again.
 fn served_up() -> (Fx, Serve, String) {
     let fx = Fx::new();

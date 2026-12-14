@@ -15,10 +15,8 @@
 //! wait in the queue). A stop closes the listener and joins the thread; no child is
 //! signalled.
 //!
-//! The product's process that runs it is not built yet (no `main.rs`): only tests and the
-//! development build start a node. At the cutover the sidecar's executable is a hidden
-//! subcommand of the one binary, `workriver host --dir <dir>`, which calls
-//! `workriver_sidecar::host::run` with the adapters' table (sidecar.md 14.1.1).
+//! The product starts the services from `main.rs`. The machine starts the
+//! hidden `host --lock-fd N <dir>` of that same executable (sidecar.md 2.2).
 
 use std::fs::File;
 use std::io::Read;
@@ -150,6 +148,16 @@ pub fn take_lock(data: &Path) -> anyhow::Result<File> {
     named_lock(data, "lock")
 }
 
+/// Name the machine service before anything can act, including the
+/// login shell. Process sets read this identity to exclude it (2.1, 6.0).
+pub(crate) fn machine_lock(data: &Path) -> anyhow::Result<File> {
+    let lock = take_lock(data)?;
+    workriver_sidecar::host::lock::Holder::me(None)
+        .and_then(|h| h.write(&lock, &data.join("lock")))
+        .context("the daemon's identity cannot be written into its lock")?;
+    Ok(lock)
+}
+
 /// The data service and the machine service can share a directory.
 pub fn serve_lock(data: &Path) -> anyhow::Result<File> {
     named_lock(data, "serve.lock")
@@ -184,14 +192,7 @@ impl Node {
     pub fn open(s: Settings, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
-        // Never through a link: the file locked is the one the daemon names itself in.
-        let lock_path = s.data.join("lock");
-        let lock = take_lock(&s.data)?;
-        // The daemon is a named identity (2.1; 6.0, A2): whatever builds a set of processes to
-        // end reads it here and drops it. Before the listener and anything that could act.
-        workriver_sidecar::host::lock::Holder::me(None)
-            .and_then(|h| h.write(&lock, &lock_path))
-            .context("the daemon's identity cannot be written into its lock")?;
+        let lock = machine_lock(&s.data)?;
         let db = Self::store(&s.data)?;
         Self::assemble(s, lock, db, |h, port, _| Service::Local(runtime(h, port)))
     }
@@ -365,6 +366,18 @@ impl Node {
 impl Drop for Node {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Neither service passes its caller's workriver variables to a child.
+///
+/// # Safety
+/// Call at the entry before starting any threads.
+pub unsafe fn clear_environment() {
+    let ours: Vec<std::ffi::OsString> = std::env::vars_os().map(|(k, _)| k).filter(|k| k.as_encoded_bytes().starts_with(b"WORKRIVER_")).collect();
+    for k in ours {
+        // SAFETY: the caller's: one thread.
+        unsafe { std::env::remove_var(k) };
     }
 }
 

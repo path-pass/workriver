@@ -1,5 +1,5 @@
 //! `workriver-next`, the development build's executable (docs/design/next/page.md 21.3, A0),
-//! built only with the feature `dev`; the product's entries are not built yet.
+//! built only with the feature `dev`.
 //!
 //! - `serve` on a prepared data directory, and `machine` beside it.
 //!   The fake harness or the program for each adapter is chosen at seed time.
@@ -111,11 +111,7 @@ fn main() {
             let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
-                let lock = workriver::node::take_lock(&data)?;
-                let file = workriver::settings::read(&data)?;
-                let tag = workriver::agents::sidecars::tag(&data).map_err(anyhow::Error::msg)?;
-                let settings = dev::sidecar_settings(&data, port, &std::env::current_exe()?, tag, workriver::node::login_path());
-                let machine = workriver::machine::Machine::new(file.machine_id, file.socket, settings, lock)?;
+                let machine = workriver::machine::Machine::open(&data, port)?;
                 // Local development tests the data service's agent API.
                 // Forwarding a command through the machine is M6 in L3.
                 machine.sidecars.agent_port.set(|data| match dev::user::daemon(data).map_err(|e| e.to_string())? {

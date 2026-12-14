@@ -1,7 +1,7 @@
 //! The machine service. Its only store is the machine's execution record.
 //! All sidecars, child exits and looks go through the same queue.
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot, watch};
@@ -28,9 +28,26 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// The machine entry in both builds. Only the development entry
+    /// lets its caller choose the port of the sidecar listener.
+    pub fn open(data: &Path, port: u16) -> anyhow::Result<Arc<Self>> {
+        Self::open_with(data, port, vec![std::env::current_exe()?.into_os_string(), "host".into()])
+    }
+
+    pub fn open_with(data: &Path, port: u16, command: Vec<std::ffi::OsString>) -> anyhow::Result<Arc<Self>> {
+        let lock = crate::node::machine_lock(data)?;
+        let file = crate::settings::read(data)?;
+        let settings = sidecars::Settings {
+            data: data.to_owned(), port, path: crate::node::login_path(),
+            tag: sidecars::tag(data).map_err(anyhow::Error::msg)?,
+            command, bounds: sidecars::Bounds::default(),
+        };
+        Self::new(file.machine_id, file.socket, settings, lock)
+    }
+
+    /// The caller holds the lock and has already recorded its identity.
     pub fn new(id: MachineId, socket: PathBuf, settings: sidecars::Settings, lock: std::fs::File) -> anyhow::Result<Arc<Self>> {
         crate::link::check_path(&socket)?;
-        workriver_sidecar::host::lock::Holder::me(None)?.write(&lock, &settings.data.join("lock"))?;
         let queue = Handle::new();
         let port = settings.port;
         let data = settings.data.clone();
@@ -219,7 +236,7 @@ mod tests {
             data: root.path().join("machine"), command: vec![], port: 0,
             path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
         };
-        let lock = crate::node::take_lock(&settings.data).unwrap();
+        let lock = crate::node::machine_lock(&settings.data).unwrap();
         let m = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap();
         let first = m.connected();
         let id = ActionId(format!("order:{}", workriver_unit::new_id()));

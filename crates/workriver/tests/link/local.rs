@@ -74,17 +74,8 @@ impl Remote {
 pub fn machine_service(args: &[String]) -> i32 {
     let root = PathBuf::from(&args[0]);
     let data = root.join("machine");
-    let lock = daemon_node::take_lock(&data).unwrap();
-    let settings = sidecars::Settings {
-        data: data.clone(),
-        port: args[1].parse().unwrap(),
-        path: daemon_node::login_path(),
-        tag: sidecars::tag(&data).unwrap(),
-        command: vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()],
-        bounds: Bounds::default(),
-    };
-    let file = workriver::settings::read(&data).unwrap();
-    let machine = workriver::machine::Machine::new(file.machine_id, file.socket, settings, lock).unwrap();
+    let command = vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()];
+    let machine = workriver::machine::Machine::open_with(&data, args[1].parse().unwrap(), command).unwrap();
     if args[2] == "check" {
         let dir = root.clone();
         assert!(machine.checking.set(Arc::new(move |status| match status {

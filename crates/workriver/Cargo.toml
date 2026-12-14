@@ -94,6 +94,11 @@ stand-in = ["workriver-sidecar/testing"]
 # (`serve` on the fake harness, `seed`) and the source of ids and time a generator sets. Never in the product.
 dev = ["stand-in", "workriver-unit/seeded", "rusqlite/functions", "dep:fastrand"]
 
+# Build on its own without the test dependencies below.
+[[bin]]
+name = "workriver"
+path = "src/main.rs"
+
 # The development build's executable (src/bin/workriver-next.rs).
 [[bin]]
 name = "workriver-next"

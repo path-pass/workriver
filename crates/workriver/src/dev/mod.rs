@@ -7,7 +7,6 @@ pub mod seed;
 pub mod serve;
 pub mod user;
 
-use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -15,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
-use crate::agents::sidecars::{self, Bounds};
+use crate::agents::sidecars;
 use crate::ids::MachineId;
 use crate::node;
 
@@ -128,16 +127,6 @@ pub fn instance(data: &Path, agent: &crate::ids::AgentId) -> anyhow::Result<Path
 /// development build's way to end them with no signal (a daemon's stop signals no child).
 pub fn end_file(data: &Path) -> PathBuf {
     data.join("end")
-}
-
-/// How the development daemon launches a sidecar, in one place (page.md 21.3: N2.3 changes
-/// how a sidecar is launched, and whichever of the two merges second adapts this alone): this
-/// executable as `host`; the daemon adds `--lock-fd <n>` (the lock the sidecar is born
-/// holding, sidecar.md 2.2) and the instance directory, last. `tag` is the directory's own
-/// ([`Claim::tag`], sidecar.md 6.2), never a constant.
-pub fn sidecar_settings(data: &Path, port: u16, exe: &Path, tag: String, path: String) -> sidecars::Settings {
-    let command: Vec<OsString> = vec![exe.into(), "host".into()];
-    sidecars::Settings { data: data.to_path_buf(), port, path, tag, command, bounds: Bounds::default() }
 }
 
 /// The role `host [--lock-fd <n>] <dir>`: a sidecar with the fake adapter, whose harness is

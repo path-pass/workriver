@@ -119,7 +119,7 @@ pub struct Settings {
     pub tag: String,
     /// The command line that starts a sidecar; `--lock-fd <n>` (the lock it is born holding,
     /// 2.2) and the instance directory follow it, the directory last. In the product: this
-    /// executable, `host`, `--dir`.
+    /// executable and `host`.
     pub command: Vec<OsString>,
     pub bounds: Bounds,
 }
