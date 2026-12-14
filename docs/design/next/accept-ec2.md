@@ -840,9 +840,11 @@ attribute and the machine's scheduled poweroff and deadline. Losing the manager 
 cancel it. This needs a working guest and leaves the bucket and IAM resources. Even on
 failure run **destroy then verify** (section 5), until `verified=` is in the manifest.
 
-- `put` sends only a Git archive of the commit (excluding .env and .env.*) to the role's
-  single readable object, `source.tar.gz`. Root checks SHA-256 before `wrbuild` unpacks it.
-  Each put replaces the checkout. Repeated runs after one put share the checkout and target.
+- `put` resolves the commit and archives it in the repository containing the script,
+  regardless of the caller's directory. The archive excludes files named `.env` or matching
+  `.env.*` at any depth. This is only a name filter. Root checks the SHA-256 of the role's
+  single readable object, `source.tar.gz`, before `wrbuild` unpacks it. Each put replaces
+  the checkout, including the target directory and pnpm store. Runs share these until then.
 - Fetching with Cargo on the instance avoids a second local dependency tree and shipping
   vendored crates for each commit. Root retains the normal network for Ubuntu packages,
   SSM and S3. During setup and put, the build user reaches only section 2.4's proxy on
@@ -850,18 +852,36 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   `static.rust-lang.org` (rustup, Rust 1.100.0 per mise.toml), `index.crates.io` and
   `static.crates.io` (`cargo fetch --locked`). Only `ACCEPT_PAGE=1` at creation adds
   `nodejs.org` and `registry.npmjs.org` (setup.sh's Node 24.16.0, pnpm 12.18.0 and the
-  frozen web lockfile, install scripts off). No browser installation.
+  frozen web lockfile, install scripts off). The proxy checks the CONNECT name and port.
+  It cannot see what passes through a tunnel to a shared CDN. No browser installation.
+- The manager kept the proxy and chose to test isolation on the guest. Each build create
+  ends setup with a root DNS and direct HTTPS control for `static.crates.io`. Given that
+  same IPv4 address, `wrbuild` must fail to connect directly. It must also fail to
+  connect to either metadata address and to resolve the host. Through the proxy it must
+  reach the registry host and get the proxy's own 403 for an unlisted host.
+  Inside the same systemd settings as a run, only `lo` may exist. Writes must succeed
+  in the checkout and temporary directory and fail with a read-only filesystem in
+  `~/.cargo/bin`. Failure stops creation with `destroy now`.
 - `run --` takes literal arguments. Use Bash explicitly for a script. SSM retains the
   arguments. The build user runs offline with a private loopback and a fresh environment.
   `ACCEPT_SECONDS` defaults to 1800. GNU timeout sends TERM, then KILL after 5 s.
   A transient systemd service bounds the whole group and removes stragglers on exit.
-  The exit status comes back with a separate SHA-256 checked combined log in `$W/out`
-  even on failure. Inspect the log for actual test counts. A zero with no matching test
+  The manager wants several commits per machine. Run and fetch mount the filesystem
+  read-only with a writable checkout and private temporary space. This keeps the home,
+  toolchain and Cargo cache used by the next online put read-only during commands.
+  The pnpm store lives inside the checkout so even hard-linked files go with it.
+  Run returns a SHA-256 checked combined log in `$W/out` even on command failure.
+  Run and fetch print `remote exit: N` and return N for a collected result. A script
+  refusal has no such line, even if its status also equals N. Tar warnings go to
+  `$W/steps/fetch-*.out`. Inspect the log for actual test counts. A zero with no matching test
   proves nothing. Results are unscreened. Fetch takes a checkout-relative path and uses
   section 3's extraction checks into `$W/open/fetch-*` (regular files and directories,
   200 MiB total). Keep secrets out of inputs and outputs.
 - `EC2_TEST_RECORD=/absolute/path bash "${E%.sh}_test.sh"` records the stand-in's build
-  calls. Guest installation, network isolation, process cleanup and timing need a real run.
+  calls. The stand-in cannot run the guest checks. They sample setup and the run unit
+  at creation only. They do not test each put, later changes to the rules, cron or at,
+  or distinguish a missing IPv6 route from a blocked connection. Installation, a second
+  put after a build, process cleanup and timing still need a real run.
 
 ### 10.1 First run (sidecar.md 6.1.1)
 
@@ -876,10 +896,12 @@ fn main() { for _ in 0..30 {
     println!("{} {} {}", rows.len(), rows.iter().filter(|r| r.mine).count(), us);
 } }'
 for n in 500 5000; do for busy in 0 20; do
-  ACCEPT_FOREIGN=$((n/4)) rig run -- bash -ec 'sleep 3; for ((i=0;i<$2;i++)); do yes >/dev/null & done
-  p=(/proc/[0-9]*); for ((i=${#p[@]};i<$1;i++)); do sleep 120 & done; sleep 2; target/release/examples/listing' _ "$n" "$busy"
+  rig run -- bash -ec 'for ((i=0;i<$2;i++)); do yes >/dev/null & done
+  p=(/proc/[0-9]*); for ((i=${#p[@]};i<$1;i++)); do sleep 120 & done; target/release/examples/listing' _ "$n" "$busy"
 done; done
 ```
-1. Check all 30 rows (total, own, µs), both accounts present, totals near target, no fork errors.
+1. Check all 30 rows (total, own, µs) and look for fork errors. The manager chose the run's
+   own sleepers. Totals should be near the target, own rows near the target less the
+   system processes.
 2. Report median, p95, maximum and count ≥500000 µs per cell. This times one listing, not the full look.
 3. Keep the logs with commit and type. Destroy and verify as above even if the probe fails.

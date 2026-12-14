@@ -102,6 +102,8 @@ def answer(st, svc, op, a):
             return bk["tag"]
         if op == "put-public-access-block":
             return ""
+        if op in ("put-object", "get-object"):
+            assert a["expected-bucket-owner"] == (ACCOUNT if op == "put-object" else [ACCOUNT, sys.argv[-1]])
         if op == "put-object":
             bk["objects"][a["key"]] = hashlib.sha256(open(a["body"], "rb").read()).hexdigest()
             return "{}"
@@ -282,6 +284,8 @@ def answer(st, svc, op, a):
                 return f"{c['status']}\t{c['code']}"
             if q == "StandardOutputContent":
                 return c["out"]
+            if q == "StandardErrorContent":
+                return c.get("stderr", "")
             return ""
         if op == "cancel-command":
             return ""
@@ -292,7 +296,7 @@ def send(st, a):
     cmds = json.loads(a["parameters"])["commands"]
     text = "\n".join(cmds)
     cid = f"c{len(st['commands']) + 1}"
-    status, code, out = "Success", 0, ""
+    status, code, out, stderr = "Success", 0, "", ""
     if "/run/systemd/shutdown/scheduled" in text:
         minutes = st["instances"][a["instance-ids"]]["minutes"]
         out = os.getenv("FAKE_TIMER", f"USEC={int((time.time() + minutes * 60) * 1e6)}\nMODE=poweroff\nnow {int(time.time())}")
@@ -304,18 +308,25 @@ def send(st, a):
         run = a["comment"].split()[1]
         bucket = st["buckets"]["wr-accept-" + run]
         if step == "build-setup":
-            assert "wr-proxy.py 8899 static.rust-lang.org index.crates.io static.crates.io" in text
-            assert "iptables ip6tables" in text and "--default-toolchain 1.100.0" in text
+            assert "--default-toolchain 1.100.0" in text
+            if os.getenv("FAKE_SETUP_FAIL"):
+                status, code = "Failed", 1
         elif step == "put":
             assert bucket["objects"]["source.tar.gz"] + "  /root/source.tar.gz" in text
             assert text.index("sha256sum -c -") < text.index("tar --no-same-owner")
             assert "--uid=wrbuild" in text and "cargo fetch --locked" in text
+            if "pnpm install" in text:
+                assert "--ignore-scripts" in text and "--store-dir=./.pnpm-store" in text
             if os.getenv("FAKE_PUT_FAIL"):
                 status, code = "Failed", 1
         else:
             line = next(line for line in text.splitlines() if "timeout -k" in line)
             words = shlex.split(line)
-            assert {"--uid=wrbuild", "PrivateNetwork=yes", "CARGO_NET_OFFLINE=true"} <= set(words)
+            # The guest checks the run unit during setup. Commands use that same unit.
+            probe = next(s for s in st["scripts"] if "--default-toolchain" in s)
+            unit = next(l.split(" -- ", 1)[0] for l in probe.splitlines() if l.startswith("systemd-run ") and "--wait" in l)
+            assert line.startswith(unit + " ")
+            assert "CARGO_NET_OFFLINE=true" in words
             i = words.index("timeout")
             assert int(words[i+3]) + 120 == int(json.loads(a["parameters"])["executionTimeout"][0])
             args = json.loads(base64.b64decode(words[i+8]))
@@ -324,8 +335,9 @@ def send(st, a):
             assert f'Key="{key}"' in text and f'ExpectedBucketOwner="{ACCOUNT}"' in text
             if step.startswith("run-"):
                 data = json.dumps(args).encode()
-                code = int(os.getenv("FAKE_EXIT", "0"))
-                status = "Failed" if code else "Success"
+                code = os.getenv("FAKE_EXIT", "0")
+                status = os.getenv("FAKE_STATUS", "Success" if code == "0" else "Failed")
+                assert "2>&1" in words
             else:
                 assert args[:4] == ["tar", "-czf", "-", "--"]
                 buf = io.BytesIO()
@@ -334,9 +346,15 @@ def send(st, a):
                     member.size = 2
                     archive.addfile(member, io.BytesIO(b"ok"))
                 data = buf.getvalue()
+                stderr = "tar: socket ignored"
+                if "2>&1" in words:
+                    data = stderr.encode() + data
+                    stderr = ""
             st["archives"][name] = base64.b64encode(data).decode()
             digest = hashlib.sha256(data).hexdigest()
             bucket["objects"][key] = digest
+            if os.getenv("FAKE_BAD_SHA"):
+                digest = "missing"
             out = f"{digest}  /root/{name}"
     elif "setup.sh" in text:
         assert "sha256sum -c -" in text and text.index("sha256sum -c -") < text.index("tar --no-same-owner -xzf"), "the digest is checked before unpacking"
@@ -378,7 +396,7 @@ def send(st, a):
         lines.append(f"run: exit {code}")
         status = "Success" if code == 0 else "Failed"
         out = "\n".join(lines)
-    st["commands"][cid] = {"status": status, "code": code, "out": out}
+    st["commands"][cid] = {"status": status, "code": code, "out": out, "stderr": stderr}
     return cid
 
 

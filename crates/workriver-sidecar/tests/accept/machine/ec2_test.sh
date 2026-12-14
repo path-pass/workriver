@@ -24,6 +24,7 @@ ec2() { bash "$here/ec2.sh" "$@"; }
 refused() {  # refused WHAT ARGS...: ec2.sh must exit nonzero and say WHAT
   local what=$1; shift
   local out; if out=$(ec2 "$@" 2>&1); then fail "not refused: $*"; fi
+  if grep -q '^remote exit:' <<<"$out"; then fail "remote exit on refusal: $out"; fi
   grep -q -- "$what" <<<"$out" || fail "refused without '$what': $out"
 }
 bundle() {  # a bundle of made-up bytes, where `bundle` would put one
@@ -44,7 +45,7 @@ build_test() {
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
   W=$t/build; export FAKE_AWS_STATE=$t/build.json FAKE_AWS_LOG=$t/build.log
-  unset ACCEPT_PAGE ACCEPT_INSTANCE_TYPE ACCEPT_MAX_MIN ACCEPT_SECONDS ACCEPT_FOREIGN
+  unset ACCEPT_PAGE ACCEPT_INSTANCE_TYPE ACCEPT_MAX_MIN ACCEPT_SECONDS
   mkdir "$t/repo"; cd "$t/repo"
   git init -q
   printf '%s\n' '[tools]' 'rust = "1.100.0"' 'node = "24"' 'pnpm = "12.18.0"' >mise.toml
@@ -56,9 +57,22 @@ build_test() {
   git add file mise.toml .env.example nested/.env.example
   git -c user.name=test -c user.email=test@example.invalid commit -qm example
   git branch local-only
+  for tool in rust node pnpm; do
+    git switch -qc "wrong-$tool" local-only
+    sed -i.bak "s/^$tool = .*/$tool = \"0\"/" mise.toml
+    git -c user.name=test -c user.email=test@example.invalid commit -qm "$tool" mise.toml
+  done
+  git switch -q local-only
   echo staged >file; git add file; echo changed >file; echo ignored >extra
+  # The script lives below the source root. Invoke it from a different repository.
+  mkdir rig
+  cp "$here/ec2.sh" "$here/proxy.py" rig/
+  local here=$PWD/rig
+  git init -q "$t/other-repo"
+  cd "$t/other-repo"
   ACCEPT_INSTANCE_TYPE=t4g.medium refused ACCEPT_INSTANCE_TYPE "$W" create build
-  ACCEPT_MAX_MIN=0 refused ACCEPT_MAX_MIN "$W" create build
+  ACCEPT_PAGE=2 refused ACCEPT_PAGE "$W" create build
+  for minutes in 0 29 1441; do ACCEPT_MAX_MIN=$minutes refused ACCEPT_MAX_MIN "$W" create build; done
   [ ! -e "$FAKE_AWS_LOG" ] || fail "invalid launch reached AWS"
   ec2 "$W" create build >/dev/null
   python3 -I - "$FAKE_AWS_STATE" <<'PY'
@@ -76,26 +90,38 @@ assert p["TheBundle"]["Action"] == "s3:GetObject" and p["TheEvidence"]["Action"]
 PY
   refused "put a commit" "$W" run -- true
   refused "no such commit" "$W" put unknown
+  refused "rust 1.100.0" "$W" put wrong-rust
+  n=$(wc -l <"$FAKE_AWS_LOG")
   ec2 "$W" put local-only >/dev/null
   [ "$(tar -xOzf "$W/source.tar.gz" file)" = committed ] || fail "not the commit"
   [ "$(tar -tzf "$W/source.tar.gz" | grep -v '/$')" = $'file\nmise.toml' ] || fail "unexpected archive contents"
   refused "run --" "$W" run setup
-  ACCEPT_SECONDS=0 refused ACCEPT_SECONDS "$W" run -- true
+  for seconds in 0 86401; do ACCEPT_SECONDS=$seconds refused ACCEPT_SECONDS "$W" run -- true; done
+  refused relative "$W" fetch ""
+  refused relative "$W" fetch file other
   ACCEPT_SECONDS=16000 refused "ends before" "$W" run -- true
   refused relative "$W" fetch ../other
   refused relative "$W" fetch /absolute
   arg=$'a b\\c\n"quote" $HOME ;&'
   rc=0
-  FAKE_EXIT=37 ACCEPT_SECONDS=19 ACCEPT_FOREIGN=200 ec2 "$W" run -- printf '%s' "$arg" "" >/dev/null || rc=$?
-  [ "$rc" = 37 ] || fail "exit $rc, wanted 37"
+  out=$(FAKE_EXIT=2 ACCEPT_SECONDS=19 ec2 "$W" run -- printf '%s' "$arg" "") || rc=$?
+  [ "$rc" = 2 ] || fail "remote exit code: $rc"
+  grep -qx 'remote exit: 2' <<<"$out" || fail "remote exit 2: $rc, $out"
   python3 -I -c 'import sys,json; assert json.load(open(sys.argv[1])) == ["printf", "%s", sys.argv[2], ""]' "$W"/out/*.log "$arg"
-  grep -q 'range(200)' "$FAKE_AWS_LOG" || fail "no foreign processes requested"
-  rc=0
-  FAKE_EXIT=124 ACCEPT_SECONDS=1 ec2 "$W" run -- sleep 5 >/dev/null || rc=$?
-  [ "$rc" = 124 ] || fail "timeout status"
-  ec2 "$W" run -- cargo test --locked -p workriver-sidecar >/dev/null
-  [ "$(find "$W/out" -name '*.log' | wc -l)" -eq 3 ] || fail "lost a run"
+  out=$(ec2 "$W" run -- cargo test --locked -p workriver-sidecar)
+  grep -qx 'remote exit: 0' <<<"$out" || fail "remote success: $out"
+  [ "$(find "$W/out" -name '*.log' | wc -l)" -eq 2 ] || fail "lost a run"
+  FAKE_STATUS=Failed refused "incomplete result" "$W" run -- true
+  FAKE_STATUS=Success FAKE_EXIT=1 refused "incomplete result" "$W" run -- false
+  FAKE_STATUS=Cancelled FAKE_EXIT=1 refused "incomplete result" "$W" run -- false
+  FAKE_EXIT=01 refused "incomplete result" "$W" run -- false
+  FAKE_BAD_SHA=1 refused "incomplete result" "$W" run -- true
+  FAKE_EXIT=256 refused "incomplete result" "$W" run -- false
   ec2 "$W" fetch results >/dev/null
+  grep -qx 'tar: socket ignored' "$W"/steps/fetch-*.out || fail "no tar warning in step output"
+  if tail -n +"$((n + 1))" "$FAKE_AWS_LOG" | grep -E '^(iam list-.*-tags|ec2 describe-(instances|security-groups)|s3api get-bucket-tagging) '; then
+    fail "put, run or fetch read tags"
+  fi
   ec2 "$W" fetch result.txt >/dev/null
   [ "$(cat "$W"/open/*/results/one)" = ok ] && [ "$(cat "$W"/open/*/result.txt)" = ok ] || fail "fetch"
   FAKE_CORRUPT=1 refused "digest mismatch" "$W" fetch changed
@@ -103,29 +129,33 @@ PY
   refused "put a commit" "$W" run -- true
   ec2 "$W" destroy >/dev/null
   ec2 "$W" verify >/dev/null
+  refused "create build first" "$W" put HEAD
   grep -Eq 'secretsmanager|bedrock|authorize-security-group-ingress|attach-role-policy' "$FAKE_AWS_LOG" && fail "unexpected grant"
-  ok "build: commit only, no page, argv, separate logs, exit and timeout, fetch file and tree, bad digest, failed put, destroy and verify"
+  ok "build: commit only, no page, argv, separate logs, remote exit distinct from refusal, fetch file and tree, bad digest, failed put, destroy and verify"
 
   W=$t/page; export FAKE_AWS_STATE=$t/page.json
+  mkdir -p "$W"; echo mode=codex >"$W/manifest"
+  echo created=1 >>"$W/manifest"
+  refused "create build first" "$W" put HEAD
+  rm "$W/manifest"
   ACCEPT_PAGE=1 ACCEPT_INSTANCE_TYPE=c7g.2xlarge ACCEPT_MAX_MIN=90 FAKE_BEHAVIOUR=stop refused "not terminate" "$W" create build
   FAKE_TIMER='USEC=1' refused "wrong shutdown timer" "$W" create build
   FAKE_TIMER=$'USEC=1999999999000000\nMODE=poweroff\nnow 1900000000' refused "wrong shutdown timer" "$W" create build
   [ ! -e "$W/steps/build-setup.rec" ] || fail "setup before timer check"
+  refused "create build first" "$W" put HEAD
+  FAKE_SETUP_FAIL=1 refused "build setup failed: .*destroy now" "$W" create build
   ec2 "$W" create build >/dev/null
+  refused "different pnpm pin" "$W" put wrong-pnpm
+  refused "different node pin" "$W" put wrong-node
   ec2 "$W" put HEAD >/dev/null
   python3 -I - "$FAKE_AWS_STATE" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
 assert s["launch"]["user-data"].endswith("+90") and s["launch"]["instance-type"] == "c7g.2xlarge"
 assert "node-v24.16.0" in s["scripts"][0] and "pnpm@12.18.0" in s["scripts"][0]
-assert "pnpm install --frozen-lockfile" in s["scripts"][1]
-next(iter(s["instances"].values()))["tag"] = "another"
-json.dump(s, open(sys.argv[1], "w"))
+assert "pnpm install --frozen-lockfile" in s["scripts"][-1]
 PY
-  refused "does not carry" "$W" run -- true
-  refused "does not carry" "$W" put HEAD
-  refused "does not carry" "$W" fetch file
-  ok "build: terminate and timer checked, resumed type and lifetime, optional page pins, foreign tag refused"
+  ok "build: terminate and timer checked, resumed type and lifetime, optional page pins"
   if [ -n "${EC2_TEST_RECORD:-}" ]; then
     sed "s|$t|DRY|g" "$FAKE_AWS_LOG" >"$EC2_TEST_RECORD"
   fi

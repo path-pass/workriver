@@ -450,6 +450,10 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
 # --- build: the manager's commit and commands, without a harness or a key ----------------------
 # Only setup and dependency fetch can reach the proxy. A command gets its own loopback,
 # including for tests that listen on arbitrary ports, and a cgroup that ends with the command.
+# Probe and command use the same mounts. Only the checkout survives a run writable.
+BUILD_UNIT="systemd-run -qG --wait --pipe --uid=wrbuild --working-directory=/home/wrbuild/src \
+-p PrivateNetwork=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ReadWritePaths=/home/wrbuild/src \
+-p PrivateTmp=yes -p PrivateDevices=yes -p TasksMax=10000 -p TimeoutStopSec=5"
 # The quoted programs expand on the instance.
 # shellcheck disable=SC2016
 build_setup() {
@@ -494,31 +498,58 @@ echo "$hash  rustup-init" | sha256sum -c -
 chmod +x rustup-init
 ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.0
 rustc --version | grep "^rustc 1\.100\.0 "' \
-    "$tools" 'TOOLS'
+    "$tools" 'mkdir -p src
+TOOLS
+host=static.crates.io
+ip=$(getent ahostsv4 "$host" | head -1 | cut -d" " -f1)
+test -n "$ip"
+curl -sS --noproxy "*" --max-time 20 --resolve "$host:443:$ip" -o /dev/null "https://$host/"
+runuser -u wrbuild -- bash -eu -s -- "$host" "$ip" <<'"'"'CHECK'"'"'
+for url in "https://$1/" http://169.254.169.254/ "http://[fd00:ec2::254]/"; do
+  rc=0
+  curl -s --noproxy "*" --resolve "$1:443:$2" --max-time 5 -o /dev/null "$url" || rc=$?
+  [ "$rc" = 7 ] || { echo "direct $url: curl $rc, expected 7"; exit 1; }
+done
+if getent hosts "$1" >/dev/null; then echo "direct DNS succeeded"; exit 1; fi
+proxy=http://127.0.0.1:8899
+refusal=$(curl -sv --proxy "$proxy" --max-time 10 -o /dev/null https://example.com/ 2>&1 || true)
+grep -q "403 Refused by the accept proxy" <<<"$refusal"
+curl -sS --proxy "$proxy" --max-time 20 -o /dev/null "https://$1/"
+CHECK' \
+    "$BUILD_UNIT -- /usr/bin/python3 -I - <<'CHECK'" \
+    'import errno, socket, sys, tempfile
+if [name for _, name in socket.if_nameindex()] != ["lo"]:
+    sys.exit("expected only loopback")
+with tempfile.TemporaryFile(dir="."), tempfile.TemporaryFile(dir="/tmp"):
+    pass
+try:
+    with tempfile.TemporaryFile(dir="/home/wrbuild/.cargo/bin"):
+        sys.exit("cargo bin writable")
+except OSError as e:
+    if e.errno != errno.EROFS:
+        raise
+CHECK'
   [ "$STATUS" = Success ] || die "build setup failed: read $WORK/steps/build-setup.out; destroy now"
 }
 
 build_ready() {
   [ "$(m mode)" = build ] && [ "$(m created)" = 1 ] && [ -z "$(m destroyed)" ] || die "create build first"
   load
-  if ! tagged_role "$NAME" || ! tagged_profile "$NAME" || ! tagged_group "$(m sg)" ||
-     ! tagged_bucket "$BUCKET" || ! tagged_instance "$ID"; then
-    die "a resource does not carry $TAGK=$RUN: not used"
-  fi
   (( $(date +%s) + $1 + 300 < $(m expires) )) || die "the machine ends before $verb could"
 }
 
 do_put() {
-  local commit archive=$WORK/source.tar.gz page=true
-  commit=$(git rev-parse --verify --end-of-options "${1:?put COMMIT}^{commit}") || die "no such commit"
-  git show "$commit:mise.toml" | grep -qx 'rust = "1.100.0"' || die "this build needs mise.toml's rust 1.100.0"
+  local repo commit archive=$WORK/source.tar.gz page=true
+  repo=$(git -C "$HERE" rev-parse --show-toplevel)
+  commit=$(git -C "$repo" rev-parse --verify --end-of-options "${1:?put COMMIT}^{commit}") || die "no such commit"
+  git -C "$repo" show "$commit:mise.toml" | grep -qx 'rust = "1.100.0"' || die "this build needs mise.toml's rust 1.100.0"
   if [ "$(m page)" = 1 ]; then
-    git show "$commit:mise.toml" | grep -qx 'node = "24"' || die "different node pin"
-    git show "$commit:mise.toml" | grep -qx 'pnpm = "12.18.0"' || die "different pnpm pin"
-    page='cd frontend/web && pnpm install --frozen-lockfile --ignore-scripts'
+    git -C "$repo" show "$commit:mise.toml" | grep -qx 'node = "24"' || die "different node pin"
+    git -C "$repo" show "$commit:mise.toml" | grep -qx 'pnpm = "12.18.0"' || die "different pnpm pin"
+    page='cd frontend/web && pnpm install --frozen-lockfile --ignore-scripts --store-dir=./.pnpm-store'
   fi
   build_ready 900
-  git -C "$(git rev-parse --show-toplevel)" archive --format=tar.gz "$commit" -- . ':(glob,exclude)**/.env' ':(glob,exclude)**/.env.*' > "$archive"
+  git -C "$repo" archive --format=tar.gz "$commit" -- . ':(glob,exclude)**/.env' ':(glob,exclude)**/.env.*' > "$archive"
   local sha; sha=$(sha256 "$archive")
   rec commit ""
   must s3api put-object --bucket "$BUCKET" --key source.tar.gz --body "$archive" --expected-bucket-owner "$ACCOUNT"
@@ -537,40 +568,29 @@ do_put() {
 # Only the argument vector goes into the unprivileged command. Keep it opaque through
 # SSM, sh and systemd (which otherwise expands dollar signs). No test output through SSM.
 build_result() {
-  local secs=180 suffix=tar.gz foreign=0
+  local secs=180 suffix=tar.gz stderr=""
   if [ "$verb" = run ]; then
     [ "${1:-}" = -- ] && [ "$#" -gt 1 ] || die "run -- COMMAND..."
     shift
-    secs=${ACCEPT_SECONDS:-1800} suffix=log foreign=${ACCEPT_FOREIGN:-0}
+    secs=${ACCEPT_SECONDS:-1800} suffix=log stderr='2>&1'
     [[ "$secs" =~ ^[1-9][0-9]{0,4}$ && "$secs" -le 86400 ]] || die "ACCEPT_SECONDS: 1 to 86400"
-    [[ "$foreign" =~ ^(0|[1-9][0-9]{0,3})$ && "$foreign" -le 5000 ]] || die "ACCEPT_FOREIGN: 0 to 5000"
   else
     [ "$#" = 1 ] && [[ "$1" != /* && "/$1/" != */../* && -n "$1" ]] || die "fetch a relative path"
     set -- tar -czf - -- "$1"
   fi
   [ -n "$(m commit)" ] || die "put a commit first"
   build_ready "$((secs + 120))"
-  local step name args load_cmd=true
+  local step name args
   step="$verb-$(python3 -I -c 'import secrets; print(secrets.token_hex(5))')"
   name="$step.$suffix"
   args=$(python3 -I -c 'import base64,json,sys; print(base64.b64encode(json.dumps(sys.argv[1:]).encode()).decode())' "$@")
-  if (( foreign )); then
-    # For the Linux listing measurement: fixed sleepers of another account, no caller code.
-    load_cmd="systemd-run -qG --unit=$step --uid=daemon -p PrivateNetwork=yes -p TasksMax=6000 -p RuntimeMaxSec=$((secs+60)) \
-/usr/bin/python3 -I -c 'import os,time
-for _ in range($foreign):
-    if not os.fork(): break
-time.sleep($((secs+60)))'
-trap 'systemctl stop $step' EXIT"
-  fi
   srec "$step" commit "$(m commit)"
-  send "$step" "$((secs + 120))" 'set -e; umask 077' "$load_cmd" \
+  send "$step" "$((secs + 120))" 'set -e; umask 077' \
     "rc=0
-systemd-run -qG --wait --pipe --uid=wrbuild --working-directory=/home/wrbuild/src \
--p PrivateNetwork=yes -p NoNewPrivileges=yes -p TasksMax=10000 -p RuntimeMaxSec=$((secs+10)) -p TimeoutStopSec=5 \
+$BUILD_UNIT -p RuntimeMaxSec=$((secs+10)) \
 /usr/bin/env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/home/wrbuild/node/bin:/usr/bin:/bin CARGO_NET_OFFLINE=true \
 timeout -k 5 $secs python3 -I -c 'import base64,json,os,sys; a=json.loads(base64.b64decode(sys.argv[1])); os.execvp(a[0],a)' $args \
-</dev/null >/root/$name 2>&1 || rc=\$?
+</dev/null >/root/$name $stderr || rc=\$?
 python3 -I -c 'import boto3; boto3.client(\"s3\",region_name=\"us-east-1\").put_object(Bucket=\"$BUCKET\",Key=\"out/$RUN/$name\",Body=open(\"/root/$name\",\"rb\"),ExpectedBucketOwner=\"$ACCOUNT\")'
 sha256sum /root/$name
 exit \"\$rc\""
@@ -587,6 +607,7 @@ exit \"\$rc\""
   mv "$dest.part" "$dest"
   say "$step: $dest"
   if [ "$verb" = fetch ] && [ "$CODE" = 0 ]; then extract "$step" "$dest"; fi
+  echo "remote exit: $CODE"
   return "$CODE"
 }
 
