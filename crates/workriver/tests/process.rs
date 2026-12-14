@@ -28,7 +28,7 @@ use node::world::World;
 use serde_json::json;
 use workriver::access::{self, Bound, Role};
 use workriver::agents::sidecars::{self, Attach, Authenticate, Bounds, Sidecars};
-use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Runtime, SweepTarget, Timings, Unknown};
+use workriver::agents::{self, ActionId, AgentState, ChildId, Conn, Detected, Event, Fail, Handle, Killed, Launch, NewWorker, OBSERVE_AGAIN, Observed, Local, Runtime, SweepTarget, Timings, Unknown};
 use workriver::delivery::{Delivery, Kind, State, reason};
 use workriver::ids::{AgentId, IntentId, MessageId, ThingId};
 use workriver::node::{self as daemon_node, Opened, Settings};
@@ -1148,6 +1148,35 @@ impl Runtime for Spied {
         machine.send(order).unwrap();
     }
 
+    fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
+        self.run_order(order, pending);
+    }
+
+    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        if let FromDaemon::Give { deliveries } = &frame {
+            guard(&self.spy.first_give).entry(to).or_insert_with(|| deliveries.iter().map(|d| d.id.clone()).collect());
+        }
+        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); }
+        self.inner.publish(to, frame)
+    }
+
+    fn hang_up(&self, conn: Conn) {
+        self.inner.hang_up(conn)
+    }
+
+    fn hang_up_all(&self) {
+        if self.spy.panic_hang_up.load(Ordering::SeqCst) {
+            panic!("the test's runtime panics in hang_up_all");
+        }
+        self.inner.hang_up_all()
+    }
+
+    fn processes(&self) -> Result<agents::Seen, String> {
+        self.inner.processes()
+    }
+}
+
+impl Local for Spied {
     fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
         if let Some(m) = self.spy.remote.get() {
             return m.start(&launch);
@@ -1180,33 +1209,10 @@ impl Runtime for Spied {
         match self.spy.remote.get() { Some(m) => m.kill(agent, generation), None => self.inner.kill(agent, generation) }
     }
 
-    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
-        if let FromDaemon::Give { deliveries } = &frame {
-            guard(&self.spy.first_give).entry(to).or_insert_with(|| deliveries.iter().map(|d| d.id.clone()).collect());
-        }
-        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); }
-        self.inner.publish(to, frame)
-    }
-
-    fn hang_up(&self, conn: Conn) {
-        self.inner.hang_up(conn)
-    }
-
-    fn hang_up_all(&self) {
-        if self.spy.panic_hang_up.load(Ordering::SeqCst) {
-            panic!("the test's runtime panics in hang_up_all");
-        }
-        self.inner.hang_up_all()
-    }
-
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         let o = match self.spy.remote.get() { Some(m) => m.observe(agent, generation), None => self.inner.observe(agent, generation) };
         guard(&self.spy.observed).push((agent.clone(), generation, o));
         o
-    }
-
-    fn processes(&self) -> Result<agents::Seen, String> {
-        self.inner.processes()
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {

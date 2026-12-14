@@ -4,10 +4,10 @@
 use workriver::access::{AgentRef, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
 use workriver::projects::{self, Here, Model, NewProject, Source};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use workriver::agents::looks::Looks;
-use workriver::agents::{ActionId, AgentThings, Agents, ChildId, Conn, Consumer, Detected, Event, Fail, Killed, Launch, Observed, Runtime, SweepTarget};
+use workriver::agents::{AgentThings, Agents, Conn, Consumer, Detected, Event, MachineOrder, Runtime};
 use workriver::delivery::{self, Deliveries};
 use workriver_sidecar::protocol::FromDaemon;
 use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
@@ -198,21 +198,11 @@ impl World {
     }
 }
 
-/// The runtime of [`World::pass`]: it starts, signals and reaches nothing. A pass asks it
-/// only to spawn a claim (after the sweep before it, which it never answers) and to sweep.
+/// A pass can order work, but this machine sends no reports.
 struct Quiet;
 
 impl Runtime for Quiet {
-    fn start(&'static self, _: Launch, _: &mut Vec<Event>) {}
-
-
-    fn spawn(&self, _: &Launch) -> Result<ChildId, Fail> {
-        panic!("a pass spawns only once the sweep before the spawn is answered, which this runtime never does")
-    }
-
-    fn kill(&self, _: &AgentId, _: u32) -> Killed {
-        Killed::Signalled
-    }
+    fn order(&'static self, _: MachineOrder, _: &mut Vec<Event>) {}
 
     fn publish(&self, _: Conn, _: FromDaemon) -> bool {
         false
@@ -222,17 +212,7 @@ impl Runtime for Quiet {
 
     fn hang_up_all(&self) {}
 
-    fn observe(&self, _: &AgentId, _: u32) -> Observed {
-        panic!("a pass observes nothing")
-    }
-
     fn processes(&self) -> Result<workriver::agents::Seen, String> {
         Err("this runtime lists no processes".into())
     }
-
-    fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
-        Ok(None)
-    }
-
-    fn sweep(&self, _: &ActionId, _: &SweepTarget) {}
 }

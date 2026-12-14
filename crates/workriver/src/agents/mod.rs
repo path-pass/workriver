@@ -57,7 +57,7 @@ use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, Local, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
@@ -1300,12 +1300,12 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
         for _ in 0..TRIES {
             let before = rows()?;
-            let (reply, reports) = std::sync::mpsc::channel();
             let runtime = self.runtime;
-            std::thread::Builder::new().name("machine-processes".into())
-                .spawn(move || runtime.order(MachineOrder::Processes(reply), &mut Vec::new()))
-                .map_err(|e| Error::Fault(Fault::new(FaultKind::Unavailable, e.to_string())))?;
-            let seen = reports.recv().map_err(|e| Error::Fault(Fault::new(FaultKind::Unavailable, e.to_string())))?.map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
+            let seen = std::thread::Builder::new().name("machine-processes".into())
+                .spawn(move || runtime.processes())
+                .map_err(|e| Error::Fault(Fault::new(FaultKind::Unavailable, e.to_string())))?
+                .join().map_err(|_| Error::Fault(Fault::new(FaultKind::Unavailable, "the machine's process read panicked")))?
+                .map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {
                 return Ok(listing(&before, seen));

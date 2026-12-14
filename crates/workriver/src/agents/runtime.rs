@@ -380,8 +380,6 @@ pub enum MachineOrder {
     Observe { agent: AgentId, generation: u32, starting: bool },
     Deadline { agent: AgentId, generation: u32 },
     Sweep(ActionId, SweepTarget),
-    /// A read answers its own caller outside the consumer's loop.
-    Processes(std::sync::mpsc::Sender<Result<Seen, String>>),
 }
 
 /// A local result travels through the same queue as an exit or a Swept.
@@ -431,10 +429,29 @@ pub trait Runtime: Send + Sync {
         machine.send(order).expect("the machine receives until the consumer ends");
     }
 
+    /// Reports go back through the queue, even when already known.
+    fn order(&'static self, order: MachineOrder, pending: &mut Vec<Event>);
+    /// Writes one frame to a connection and returns. `false`: that connection is gone.
+    fn publish(&self, to: Conn, frame: FromDaemon) -> bool;
+    /// Ends a connection (runtime.md 12.1 item 4, 12.3); its sidecar says `hello` again.
+    fn hang_up(&self, conn: Conn);
+    /// Ends every sidecar connection, those yet to bind included: a consumer that panicked
+    /// is begun again as at the daemon's start (runtime.md 12.7).
+    fn hang_up_all(&self);
+    /// One read of this machine's processes, made when asked, never polled (sidecar.md 6.3):
+    /// every process whose marker has this data directory's tag; with each instance
+    /// directory's fence, the sidecar its lock's file names, and the harness a dead
+    /// sidecar left, read with the processes as one fact. `Err`: the boot or the table as a
+    /// whole cannot be read (nothing is listed then).
+    fn processes(&self) -> Result<Seen, String>;
+}
+
+/// Only the machine has these operations. The consumer has a Runtime.
+pub trait Local: Send + Sync {
     /// Local adapter (runtime.md 12.8). Only enqueue reports, even when
     /// the machine knows the answer before the order returns. A sweep
     /// already queues its own Swept on completion.
-    fn order(&'static self, order: MachineOrder, pending: &mut Vec<Event>) {
+    fn run_order(&'static self, order: MachineOrder, pending: &mut Vec<Event>) {
         let (agent, generation, report) = match order {
             MachineOrder::Start(l) => {
                 let (agent, generation) = (l.agent.clone(), l.generation);
@@ -468,10 +485,6 @@ pub trait Runtime: Send + Sync {
                 (agent, generation, Report::Deadline { left, due: true })
             }
             MachineOrder::Sweep(action, target) => return self.sweep(&action, &target),
-            MachineOrder::Processes(reply) => {
-                let _ = reply.send(self.processes());
-                return;
-            }
         };
         pending.push(Event::Report { agent, generation, report });
     }
@@ -489,23 +502,10 @@ pub trait Runtime: Send + Sync {
     /// returns without waiting; the exit comes as [`Event::ChildExited`]. It holds none (after a
     /// daemon's restart): nothing (sidecar.md 12.1; decision 88). Says what it did.
     fn kill(&self, agent: &AgentId, generation: u32) -> Killed;
-    /// Writes one frame to a connection and returns. `false`: that connection is gone.
-    fn publish(&self, to: Conn, frame: FromDaemon) -> bool;
-    /// Ends a connection (runtime.md 12.1 item 4, 12.3); its sidecar says `hello` again.
-    fn hang_up(&self, conn: Conn);
-    /// Ends every sidecar connection, those yet to bind included: a consumer that panicked
-    /// is begun again as at the daemon's start (runtime.md 12.7).
-    fn hang_up_all(&self);
     /// What this machine shows of a generation with no connection: a local observation, never a
     /// wait. With `NotKnown` it has arranged the event that brings the next look (sidecar.md
     /// 2.6): the child's exit, the lock's thread, or its own timer, as [`Event::Look`].
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
-    /// One read of this machine's processes, made when asked, never polled (sidecar.md 6.3):
-    /// every process whose marker has this data directory's tag; with each instance
-    /// directory's fence, the sidecar its lock's file names, and the harness a dead
-    /// sidecar left, read with the processes as one fact. `Err`: the boot or the table as a
-    /// whole cannot be read (nothing is listed then).
-    fn processes(&self) -> Result<Seen, String>;
     /// What is left of the launch deadline of `agent`'s `generation`, by the time kept with
     /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed; none when no time is kept
     /// (only the launch's ask makes its record: read it after the ask). Only reads. `Err`: it
@@ -517,7 +517,7 @@ pub trait Runtime: Send + Sync {
     fn sweep(&self, action: &ActionId, target: &SweepTarget);
 }
 
-/// What [`Runtime::kill`] did.
+/// What [`Local::kill`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Killed {

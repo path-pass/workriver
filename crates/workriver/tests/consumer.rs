@@ -2693,3 +2693,56 @@ fn a_repeated_deadline_report_asks_for_one_end_until_the_machine_answers() {
     assert_eq!(t.m.out.lock().unwrap().iter().filter(|o| matches!(o, Out::Kill(a, n) if *a == x && *n == g)).count(), 1);
     t.no_failures();
 }
+
+#[test]
+fn three_passes_before_a_report_give_each_order_once() {
+    let (t, x, g) = resuming();
+    for _ in 0..3 {
+        t.handle(Event::Changed);
+    }
+    let reports = |matches: fn(&agents::Report) -> bool| t.queue.borrow().iter().filter(|e| {
+        matches!(e, Event::Report { agent, generation, report } if *agent == x && *generation == g && matches(report))
+    }).count();
+    assert_eq!(reports(|r| matches!(r, agents::Report::Spawned(..))), 1);
+    assert_eq!(reports(|r| matches!(r, agents::Report::Deadline { due: false, .. })), 1);
+    t.restart_quiet();
+    for _ in 0..3 {
+        t.handle(Event::Look { agent: x.clone() });
+    }
+    assert_eq!(reports(|r| matches!(r, agents::Report::Observed { .. })), 1);
+    t.no_failures();
+}
+
+#[test]
+fn a_timer_already_asked_waits_for_its_report() {
+    let (t, x, g) = resuming();
+    let due = Event::LaunchDue { agent: x.clone(), generation: g };
+    let count = || t.queue.borrow().iter().filter(|e| {
+        matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { due: true, .. } } if *agent == x && *generation == g)
+    }).count();
+    t.handle(due.clone());
+    t.handle(due.clone());
+    assert_eq!(count(), 1);
+    let report = t.run_to(|e| matches!(e, Event::Report { report: agents::Report::Deadline { due: true, .. }, .. }));
+    t.handle(report);
+    t.handle(due);
+    assert_eq!(count(), 1);
+    t.no_failures();
+}
+
+#[test]
+fn a_lock_released_before_the_look_reports_is_still_seen() {
+    let t = up();
+    let x = t.x();
+    t.cut(&x);
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), agents::Unknown::Held);
+    let look = Event::Look { agent: x.clone() };
+    t.handle(look.clone());
+    // The lock's waiter can wake us before the machine queues its first answer.
+    t.m.dead.lock().unwrap().insert((x.clone(), 1));
+    t.handle(look);
+    assert_eq!(t.queue.borrow().iter().filter(|e| matches!(e, Event::Report { agent, report: agents::Report::Observed { .. }, .. } if *agent == x)).count(), 1);
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}

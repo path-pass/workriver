@@ -57,6 +57,10 @@ struct Entry {
     spawned: Option<u32>,
     /// O2 is outstanding, or the machine signalled and we await the exit.
     ending: Option<u32>,
+    /// Reads awaiting the machine's report on this connection (12.8).
+    /// The generation and whether another look came before the report.
+    looking: Option<(u32, bool)>,
+    timing: Option<u32>,
     /// How this generation's launch failed, known to the consumer and not yet written.
     failed_launch: Option<FailedLaunch>,
 }
@@ -95,7 +99,7 @@ pub struct Handled {
     /// owes that look (sidecar.md 2.6).
     pub deadlines: Vec<AgentId>,
     /// The launch timers asked for, each with what is left by the time kept with the launch
-    /// (sidecar.md 2.7: the runtime's [`Runtime::deadline`]): a generation met `starting` for
+    /// (sidecar.md 2.7: the time left reported by the machine): a generation met `starting` for
     /// the first time in this consumer's life, or one whose timer fired before its time. At
     /// each, [`Event::LaunchDue`].
     pub launches: Vec<(AgentId, u32, std::time::Duration)>,
@@ -295,7 +299,9 @@ impl Consumer {
             }
             Event::LaunchDue { agent, generation } => {
                 let r = self.read(ag, &agent).map(|row| {
-                    if row.is_some_and(|a| a.generation == generation && a.state == AgentState::Starting) {
+                    if row.is_some_and(|a| a.generation == generation && a.state == AgentState::Starting)
+                        && self.entry(&agent).timing.replace(generation) != Some(generation)
+                    {
                         self.order(ag, MachineOrder::Deadline { agent: agent.clone(), generation }, &mut out);
                     }
                 });
@@ -716,6 +722,12 @@ impl Consumer {
         if matches!(a.state, AgentState::Stopped | AgentState::Closed) {
             return self.observed(ag, &a, Observed::Dead, now, out);
         }
+        let entry = self.entry(id);
+        if let Some((generation, again)) = &mut entry.looking && *generation == g {
+            *again = true;
+            return Ok(());
+        }
+        entry.looking = Some((g, false));
         let starting = a.state == AgentState::Starting && self.met.insert((id.clone(), g));
         self.order(ag, MachineOrder::Observe { agent: id.clone(), generation: g, starting }, out);
         Ok(())
@@ -861,82 +873,90 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if let Report::Spawned(result, before) = report {
-            let Some(entry) = self.agents.get_mut(id) else { return Ok(()) };
-            let Some(child) = entry.child.as_mut().filter(|c| c.generation == g && c.id.is_none()) else { return Ok(()) };
-            if !before.is_empty() {
-                ag.b.write(|unit| {
-                    let mut row = ag.row(B::view(unit), id)?;
-                    if row.generation == g && !row.accounted() {
-                        row.close_outcome = Some(before.json());
-                        ag.b.update_agent(O, unit, &row)?;
+        let current = |c: &mut Self| -> Result<Option<Agent>, Error> {
+            Ok(c.read(ag, id)?.filter(|a| a.generation == g && a.machine.as_ref() == Some(ag.me()) && !a.accounted()))
+        };
+        let (left, due) = match report {
+            Report::Spawned(result, before) => {
+                let Some(entry) = self.agents.get_mut(id) else { return Ok(()) };
+                let Some(child) = entry.child.as_mut().filter(|c| c.generation == g && c.id.is_none()) else { return Ok(()) };
+                if !before.is_empty() {
+                    ag.b.write(|unit| {
+                        let mut row = ag.row(B::view(unit), id)?;
+                        if row.generation == g && !row.accounted() {
+                            row.close_outcome = Some(before.json());
+                            ag.b.update_agent(O, unit, &row)?;
+                        }
+                        Ok::<_, Error>(())
+                    })?;
+                }
+                match result {
+                    Ok(id) => child.id = Some(id),
+                    Err(f) => {
+                        entry.child = None;
+                        entry.failed_launch = Some(FailedLaunch { generation: g, why: f.to_string(), missing: f == Fail::HarnessMissing });
+                        self.fail_launch(ag, id)?;
+                        // A close that arrived while the spawn was pending still needs its sweep.
+                        self.observe(ag, id, now, out)?;
                     }
-                    Ok::<_, Error>(())
-                })?;
+                }
+                return Ok(());
             }
-            match result {
-                Ok(id) => child.id = Some(id),
-                Err(f) => {
-                    entry.child = None;
-                    entry.failed_launch = Some(FailedLaunch { generation: g, why: f.to_string(), missing: f == Fail::HarnessMissing });
+            Report::Killed(Killed::NoChild, false) | Report::Killed(Killed::Signalled, _) => {
+                return Ok(()); // Only an exit or a look can show death.
+            }
+            Report::Killed(result, _) => {
+                self.entry(id).ending.take_if(|n| *n == g);
+                if !current(self)?.is_some_and(|a| a.state == AgentState::Starting) {
+                    return Ok(());
+                }
+                if let Killed::NotNow(why) = result {
+                    out.agents |= ag.looks.cannot_end(id, g);
+                    (Err(why), false)
+                } else {
+                    self.entry(id).child = None;
+                    self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
                     self.fail_launch(ag, id)?;
-                    // A close that arrived while the spawn was pending still needs its sweep.
-                    self.observe(ag, id, now, out)?;
+                    return self.observe(ag, id, now, out);
                 }
             }
-            return Ok(());
-        }
-        if matches!(report, Report::Killed(Killed::NotNow(_), _) | Report::Deadline { due: false, .. })
-            && let Some(e) = self.agents.get_mut(id)
-            && e.ending == Some(g)
-        {
-            e.ending = None;
-        }
-        if matches!(report, Report::Killed(Killed::NoChild, false) | Report::Killed(Killed::Signalled, _)) {
-            return Ok(()); // Only an exit or a look can show death.
-        }
-        let Some(a) = self.read(ag, id)? else { return Ok(()) };
-        if a.generation != g || a.machine.as_ref() != Some(ag.me()) || a.accounted() {
-            return Ok(());
-        }
-        if matches!(report, Report::Observed { left: Some(Ok(None)), .. }) {
-            self.met.remove(&(id.clone(), g));
-        }
-        if let Report::Observed { shows, .. } = &report {
-            if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
-                self.observed(ag, &a, *shows, now, out)?;
+            Report::Observed { shows, left } => {
+                let again = self.entry(id).looking.take_if(|(n, _)| *n == g).is_some_and(|(_, again)| again);
+                let Some(a) = current(self)? else { return Ok(()) };
+                if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
+                    self.observed(ag, &a, shows, now, out)?;
+                    // A lock's one wake may have preceded this answer.
+                    if again && matches!(shows, Observed::NotKnown(_)) {
+                        self.observe(ag, id, now, out)?;
+                    }
+                }
+                let Some(left) = left.filter(|_| a.state == AgentState::Starting) else { return Ok(()) };
+                (left, false)
             }
-        }
-        match report {
-            _ if a.state != AgentState::Starting => {}
-            Report::Observed { left: None, .. } => {}
-            Report::Observed { left: Some(Ok(None)), .. } => {}
-            Report::Deadline { left: Ok(None), .. } => {
-                self.met.remove(&(id.clone(), g));
+            Report::Deadline { left, due } => {
+                if due {
+                    self.entry(id).timing.take_if(|n| *n == g);
+                } else {
+                    self.entry(id).ending.take_if(|n| *n == g);
+                }
+                if !current(self)?.is_some_and(|a| a.state == AgentState::Starting) {
+                    return Ok(());
+                }
+                (left, due)
             }
-            Report::Observed { left: Some(Ok(Some(left))), .. } => out.launches.push((id.clone(), g, left)),
-            Report::Observed { left: Some(Err(ref why)), .. } |
-            Report::Deadline { left: Err(ref why), .. } | Report::Killed(Killed::NotNow(ref why), _) => {
-                if matches!(report, Report::Killed(..)) { out.agents |= ag.looks.cannot_end(id, g); }
+        };
+        match left {
+            Ok(Some(left)) if due && left.is_zero() => {
+                if self.entry(id).ending.replace(g) != Some(g) {
+                    self.order(ag, MachineOrder::Kill(id.clone(), g), out);
+                }
+            }
+            Ok(Some(left)) => out.launches.push((id.clone(), g, left)),
+            Ok(None) => { self.met.remove(&(id.clone(), g)); }
+            Err(why) => {
                 tracing::warn!(agent = %id, generation = g, why, "the deadline is asked again after the pause");
                 out.launches_again.push((id.clone(), g));
             }
-            Report::Deadline { left: Ok(Some(left)), due } => {
-                if due && left.is_zero() {
-                    if self.entry(id).ending.replace(g) != Some(g) {
-                        self.order(ag, MachineOrder::Kill(id.clone(), g), out);
-                    }
-                } else {
-                    out.launches.push((id.clone(), g, left));
-                }
-            }
-            Report::Killed(Killed::NoChild, true) => {
-                self.entry(id).child = None;
-                self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
-                self.fail_launch(ag, id)?;
-                self.observe(ag, id, now, out)?;
-            }
-            Report::Spawned(..) | Report::Killed(..) => unreachable!(),
         }
         Ok(())
     }

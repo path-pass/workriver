@@ -15,7 +15,7 @@ use workriver_sidecar::process::scripted::Scripted;
 use crate::store::machine::{Record, Stage, rows};
 use super::{Bounds, Settings, Sidecars, lock};
 use crate::agents::daemon::Handle;
-use crate::agents::runtime::{ActionId, Entry, Found, Runtime, SweepTarget};
+use crate::agents::runtime::{ActionId, Entry, Found, Local, Runtime, SweepTarget};
 use crate::ids::{AgentId, Fresh};
 
 const BOOT: &str = "b1";

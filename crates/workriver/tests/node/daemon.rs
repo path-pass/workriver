@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
 use workriver::access::Role;
-use workriver::agents::{self, ActionId, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
+use workriver::agents::{self, ActionId, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Local, Runtime, SweepTarget, Swept};
 use workriver::delivery::{self, Deliveries, Delivery, Kind, New, Order, Origin, Sender, State};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
@@ -83,19 +83,8 @@ impl Machine {
 }
 
 impl Runtime for Machine {
-    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
-        *self.last_launch.lock().unwrap() = Some(launch.clone());
-        if let Some(error) = self.spawn_error.lock().unwrap().take() {
-            return Err(error);
-        }
-        let child = ChildId(self.children.fetch_add(1, Ordering::SeqCst));
-        self.out.lock().unwrap().push(Out::Spawn(launch.agent.clone(), launch.generation, child));
-        Ok(child)
-    }
-
-    fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
-        self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
-        if self.cannot_kill.load(Ordering::SeqCst) { Killed::NotNow("held".into()) } else { Killed::Signalled }
+    fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
+        self.run_order(order, pending);
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -119,6 +108,28 @@ impl Runtime for Machine {
         self.all_hung_up.lock().unwrap().push(Instant::now());
     }
 
+    fn processes(&self) -> Result<workriver::agents::Seen, String> {
+        self.reading("processes");
+        Err("the test's machine lists no processes".into())
+    }
+}
+
+impl Local for Machine {
+    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
+        *self.last_launch.lock().unwrap() = Some(launch.clone());
+        if let Some(error) = self.spawn_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        let child = ChildId(self.children.fetch_add(1, Ordering::SeqCst));
+        self.out.lock().unwrap().push(Out::Spawn(launch.agent.clone(), launch.generation, child));
+        Ok(child)
+    }
+
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
+        self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
+        if self.cannot_kill.load(Ordering::SeqCst) { Killed::NotNow("held".into()) } else { Killed::Signalled }
+    }
+
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         self.reading("observe");
         let key = (agent.clone(), generation);
@@ -126,11 +137,6 @@ impl Runtime for Machine {
             return Observed::Dead;
         }
         Observed::NotKnown(self.shows.lock().unwrap().get(&key).copied().unwrap_or(workriver::agents::Unknown::Unsure))
-    }
-
-    fn processes(&self) -> Result<workriver::agents::Seen, String> {
-        self.reading("processes");
-        Err("the test's machine lists no processes".into())
     }
 
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {

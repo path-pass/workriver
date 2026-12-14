@@ -25,7 +25,7 @@ use super::hand::{Hands, Tried, Turn};
 use crate::store::machine::{Deadline, Rec, Record, Stage};
 use super::{Settings, lock as guard};
 use crate::agents::daemon::Handle;
-use crate::agents::runtime::{ActionId, Entry, Event, Found, Launch, Report, Runtime, SweepTarget, Swept};
+use crate::agents::runtime::{ActionId, Entry, Event, Found, Launch, Local, Report, SweepTarget, Swept};
 use crate::ids::AgentId;
 
 /// TERM, then this long for the set to go, then KILL (6.4).
@@ -48,7 +48,7 @@ pub(super) struct Guard {
     of: Option<(AgentId, u32)>,
     action: ActionId,
     ended: bool,
-    start: Option<(Launch, &'static dyn Runtime)>,
+    start: Option<(Launch, &'static dyn Local)>,
     /// A test's tap, told `swept:done` or `swept:failed` as the `Swept` goes.
     #[cfg(feature = "stand-in")]
     tap: Option<Arc<dyn Fn(&str, &ActionId) + Send + Sync>>,
@@ -375,7 +375,7 @@ impl Exec {
         self.run_order(action, asked, None)
     }
 
-    pub(super) fn run_order(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget, start: Option<(Launch, &'static dyn Runtime)>) {
+    pub(super) fn run_order(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget, start: Option<(Launch, &'static dyn Local)>) {
         // The launch's state is the ask's, before anything of the ask can return (2.2): it only
         // moves forward, so every ask of the id may make it.
         if let Some((agent, generation)) = action.launch_of() {

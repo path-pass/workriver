@@ -39,7 +39,7 @@ use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
 
-use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget, Unknown};
+use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Local, Runtime, Seen, SweepTarget, Unknown};
 use super::daemon::Handle;
 use crate::ids::AgentId;
 
@@ -581,7 +581,7 @@ impl Sidecars {
 }
 
 impl Sidecars {
-    /// [`Runtime::spawn`] with the lock it was given (none: the sweep before it did not keep
+    /// [`Local::spawn`] with the lock it was given (none: the sweep before it did not keep
     /// one).
     fn spawn_held(&self, l: &Launch, held: Option<lock::Lock>) -> Result<ChildId, Fail> {
         reaps_its_children().map_err(Fail::Failed)?;
@@ -678,7 +678,7 @@ impl Sidecars {
 impl Sidecars {
     /// Keep the launch on the machine throughout Before. Tests can watch
     /// the spawn through the runtime they placed in front of this one.
-    pub fn start_with(&self, launch: Launch, runtime: &'static dyn Runtime) {
+    pub fn start_with(&self, launch: Launch, runtime: &'static dyn Local) {
         let action = ActionId::launch(&launch.agent, launch.generation);
         let target = SweepTarget::Before { agent: launch.agent.clone(), generation: launch.generation };
         self.exec.run_order(&action, &target, Some((launch, runtime)));
@@ -686,6 +686,28 @@ impl Sidecars {
 }
 
 impl Runtime for Sidecars {
+    fn order(&'static self, order: super::MachineOrder, pending: &mut Vec<Event>) {
+        self.run_order(order, pending);
+    }
+
+    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        Sidecars::publish(self, to, frame)
+    }
+
+    fn hang_up(&self, conn: Conn) {
+        Sidecars::hang_up(self, conn);
+    }
+
+    fn hang_up_all(&self) {
+        Sidecars::hang_up_all(self);
+    }
+
+    fn processes(&self) -> Result<Seen, String> {
+        self.read_processes()
+    }
+}
+
+impl Local for Sidecars {
     fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
         self.start_with(launch, self);
     }
@@ -729,18 +751,6 @@ impl Runtime for Sidecars {
         }
         *state = ChildState::Signalled;
         Killed::Signalled
-    }
-
-    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
-        Sidecars::publish(self, to, frame)
-    }
-
-    fn hang_up(&self, conn: Conn) {
-        Sidecars::hang_up(self, conn);
-    }
-
-    fn hang_up_all(&self) {
-        Sidecars::hang_up_all(self);
     }
 
     /// 2.6's table, and the look it owes with each `NotKnown`. `Dead` only on evidence: what
@@ -819,10 +829,6 @@ impl Runtime for Sidecars {
         self.grace(agent, generation, &id, &*table);
         self.look_again(agent, generation, Look::Running);
         Observed::NotKnown(Unknown::Runs)
-    }
-
-    fn processes(&self) -> Result<Seen, String> {
-        self.read_processes()
     }
 
     /// 6.4: one execution per action id, in a worker of its own; its one `Swept` comes

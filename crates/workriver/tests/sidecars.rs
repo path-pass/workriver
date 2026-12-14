@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use workriver::access::Role;
 use workriver::agents::sidecars::{Bounds, Settings, Sidecars};
-use workriver::agents::{ActionId, Fail, Handle, Killed, Launch, Observed, Runtime, SweepTarget, Unknown};
+use workriver::agents::{ActionId, Fail, Handle, Killed, Launch, Observed, Local, SweepTarget, Unknown};
 use workriver::ids::{AgentId, Fresh, ProjectId};
 use workriver::node::login_path_of;
 
