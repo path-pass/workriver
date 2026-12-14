@@ -1035,8 +1035,9 @@ pub fn restart_rows() {
     sql.execute_batch("CREATE TRIGGER fail_second BEFORE UPDATE OF generation ON agent
         WHEN NEW.role='worker' AND NEW.generation=2 AND EXISTS(SELECT 1 FROM agent WHERE role='worker' AND generation=2)
         BEGIN SELECT RAISE(ABORT,'second claim failed'); END;").unwrap();
+    let by = End::after(SILENCE + READ_BACK);
     let mut failed = opening(&owner.data, &second, &left, &acted);
-    assert!(matches!(failed.read().unwrap(), Message::Close(_)));
+    assert!(matches!(frame(&Fixture, "failed opening closed", by, &mut failed), Message::Close(_)));
     assert_eq!(row(&a), (1, Starting));
     assert_eq!(row(&b), (1, Lost));
     let recorded = || sql.query_row("SELECT service_start FROM machine WHERE id=?1", [w.n.me.as_str()], |r| r.get::<_, String>(0)).unwrap();
@@ -1091,15 +1092,23 @@ fn api() -> (Case, Arc<workriver::link::server::Server>) {
 
 type MachineSocket = tokio_tungstenite::tungstenite::WebSocket<std::os::unix::net::UnixStream>;
 
-fn down(ws: &mut MachineSocket) -> serde_json::Value {
-    use tokio_tungstenite::tungstenite::Message;
-    loop {
-        match ws.read().unwrap() {
-            Message::Text(text) => return serde_json::from_str(&text).unwrap(),
-            Message::Ping(_) | Message::Pong(_) => continue,
-            _ => panic!("the link ended or sent an invalid frame"),
-        }
-    }
+fn frame(wait: &impl Wait, what: &str, by: End, ws: &mut MachineSocket) -> tokio_tungstenite::tungstenite::Message {
+    use std::io::ErrorKind;
+    use tokio_tungstenite::tungstenite::{Error, Message};
+    ws.get_mut().set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+    wait.until(what, by, || match ws.read() {
+        Ok(Message::Ping(_) | Message::Pong(_)) => None,
+        Ok(message) => Some(message),
+        Err(Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => None,
+        Err(e) => panic!("{what}: {e}"),
+    })
+}
+
+fn down(c: &Case, what: &str, by: End, ws: &mut MachineSocket) -> serde_json::Value {
+    let tokio_tungstenite::tungstenite::Message::Text(text) = frame(c, what, by, ws) else {
+        panic!("expected {what}, the link ended or sent an invalid frame");
+    };
+    serde_json::from_str(&text).unwrap()
 }
 
 fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table: &str, start: &str, acted: serde_json::Value) -> MachineSocket {
@@ -1157,14 +1166,14 @@ pub fn older() {
     assert_eq!(db.execute("DELETE FROM agent WHERE id NOT IN (SELECT id FROM previous.agent)", []).unwrap(), 1);
     let subscribe = || {
         let mut stream = node::stream::Stream::open(c.port, &user).unwrap();
-        assert_eq!(stream.next().0, "stream");
+        assert_eq!(c.until("change stream opened", End::Input, || stream.try_next()).0, "stream");
         stream
     };
     let mut raised = subscribe();
     let away = connect();
     let why = access::older(c.b()).unwrap();
     assert!(why.contains("b started an agent"));
-    c.until("projects changed", End::Input, || raised.next_change("projects", *CASE_END));
+    c.until("projects changed", End::Input, || raised.try_next_change("projects"));
     let projects = || c.http("GET", "/api/projects", &user, None).1;
     assert_eq!(projects()["older"], json!({"code":"older.start","params":{"machine":"b"}}));
     assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
@@ -1178,7 +1187,7 @@ pub fn older() {
     server.order(agents::MachineOrder::Sweep(agents::ActionId(new_id()), agents::SweepTarget::Processes(Vec::new())));
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
-        let frame = down(&mut here);
+        let frame = down(&c, "processes request", End::Input, &mut here);
         assert!(frame["Processes"]["request"].is_string(), "{frame}");
         drop(here);
         c.until("the read returned after disconnect", End::Event, || read.is_finished().then_some(()));
@@ -1197,7 +1206,7 @@ pub fn older() {
     let mut removed = subscribe();
     assert_eq!(status(node::B), 200);
     assert!(access::older(c.b()).is_none());
-    c.until("projects changed", End::Input, || removed.next_change("projects", *CASE_END));
+    c.until("projects changed", End::Input, || removed.try_next_change("projects"));
     assert!(projects()["older"].is_null());
     Fixture.until("second start handled even while cut off", End::Input, || (recorded() == second).then_some(()));
     let _here = bind(node::A, &table, &second, json!([[manager, 1]]));
@@ -1243,7 +1252,7 @@ fn sweep_report(first: Refusal) {
     let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
     let sweep = inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap();
     let order = inputs::order(&sweep.id);
-    let frame = down(&mut ws);
+    let frame = down(&c, "sweep order", End::Input, &mut ws);
     assert_eq!(frame["Order"]["Sweep"][0], json!(order));
     let report = agents::Swept { action: order, of: None, outcome: vec![], incomplete: vec![], superseded: false, failed: None };
     let send = |machine: &str, table: &str| post(&c, "outcome", machine, table, json!({"Sweep":report}));
@@ -1273,7 +1282,7 @@ pub fn processes_other_table() {
     let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
-        let frame = down(&mut ws);
+        let frame = down(&c, "processes request", End::Input, &mut ws);
         let request = frame["Processes"]["request"].as_str().unwrap();
         let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![] };
         let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":seen}}));
@@ -1304,8 +1313,9 @@ pub fn processes_retry(lost: bool) {
         machine.check();
         incoming(&api)
     });
+    let by = End::after(SILENCE + READ_BACK);
     let mut ws = accept(stream).unwrap();
-    let opening = down(&mut ws);
+    let opening = down(&c, "machine opening", by, &mut ws);
     assert_eq!(opening["machine"], node::A);
     let table = opening["command_table"].as_str().unwrap();
     let bound = bind(&c, &server, node::A, table, opening["start"].as_str().unwrap(), json!([]));
@@ -1328,7 +1338,7 @@ pub fn processes_retry(lost: bool) {
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
         let mut bound = bound;
-        let frame = down(&mut bound);
+        let frame = down(&c, "processes request", End::Input, &mut bound);
         let request = frame["Processes"]["request"].as_str().unwrap();
         ws.send(Message::text(frame.to_string())).unwrap();
         let (mut first, body) = answer(&mut machine);
