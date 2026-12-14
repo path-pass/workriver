@@ -17,7 +17,7 @@ impl Restart {
         let data = &owner.data;
         let port = free_port();
         let mut d = DaemonProcess::spawn(data, port, args);
-        let agents = ready(data).iter().map(|a| AgentId::parse(a).unwrap()).collect();
+        let agents = d.ready(data).iter().map(|a| AgentId::parse(a).unwrap()).collect();
         d.kill();
         let file = daemon_node::take_lock(data).unwrap();
         lock::Holder::me(None).unwrap().write(&file, &data.join("lock")).unwrap();
@@ -296,7 +296,7 @@ pub fn scope() {
         sidecars::tag(&other.data).unwrap()
     };
     let mut d = DaemonProcess::spawn(&other.data, free_port(), &["--world", ""]);
-    ready(&other.data);
+    d.ready(&other.data);
     d.kill();
     let dir = other.data.join("agents").join(Names::read(&other.data).lead.as_str());
     let foreign = sidecar_of(&dir).unwrap();
