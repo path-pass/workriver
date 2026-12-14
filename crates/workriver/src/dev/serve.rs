@@ -12,7 +12,6 @@ use workriver_unit::Backend;
 
 use crate::agents;
 use crate::node::{Node, Opened};
-use crate::projects;
 
 /// What `serve` does first, as a process, before it starts a thread or another process (rule
 /// 2 point 3; client.md 3): the environment checked to be the user's ([`super::user::here`]),
@@ -58,14 +57,6 @@ pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<(Opened, super::He
         Ok(()) => println!("bound {machine}"),
         Err(code) => println!("refused {machine}: {code}"),
     });
-    let b = opened.parts().b;
-    // The places its agents start in: nothing of the next model makes them yet (a start
-    // runs its harness in the agent's directory, which must be there), so the daemon makes
-    // them for the projects there are when it starts.
-    let projects = b.read(|v| projects::open_projects_here(b, v)).context("the projects cannot be read")?;
-    for p in projects {
-        super::places(data, &p.id)?;
-    }
     Ok((opened, held))
 }
 

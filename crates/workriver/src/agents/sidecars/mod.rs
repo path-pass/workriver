@@ -52,6 +52,8 @@ mod sweep_tests;
 mod sweep;
 
 pub use files::{read_tag, tag};
+#[cfg(feature = "dev")]
+pub(crate) use files::project_places;
 
 use connection::Line;
 
@@ -932,6 +934,58 @@ mod tests {
             resume: None,
             agent_token: crate::access::Secret::sample(),
             sidecar_token: crate::access::Secret::sample(),
+        }
+    }
+
+    #[test]
+    fn the_machine_makes_both_places_and_uses_its_own_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let (rt, _) = runtime(data, vec![]);
+        let dir = std::fs::File::open(data).unwrap();
+        let mut l = launch(&AgentId::new());
+        let manager = crate::projects::manager_dir(data, &l.project);
+        let repo = crate::projects::project_dir(data, &l.project);
+        let write = |l: &Launch| {
+            rt.launch_file(l, "/bin/echo".into(), &dir).unwrap();
+            wl::Launch::read(data).unwrap().dir
+        };
+        l.role = Role::Manager;
+        assert_eq!(write(&l), manager);
+        assert!(manager.is_dir() && repo.is_dir());
+        std::fs::set_permissions(&repo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(repo.join("keep"), "content").unwrap();
+        l.role = Role::Teamlead;
+        assert_eq!(write(&l), repo);
+        assert_eq!(std::fs::metadata(&repo).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(std::fs::read(repo.join("keep")).unwrap(), b"content");
+        l.role = Role::Worker;
+        assert_eq!(write(&l), Path::new(&l.dir));
+    }
+
+    #[test]
+    fn a_file_or_link_in_either_place_stops_the_launch_at_that_path() {
+        for link in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let data = tmp.path();
+            let (rt, _) = runtime(data, vec![]);
+            let dir = std::fs::File::open(data).unwrap();
+            let l = launch(&AgentId::new());
+            let bad = if link {
+                let parent = data.join("repos");
+                std::os::unix::fs::symlink(data, &parent).unwrap();
+                parent
+            } else {
+                let path = crate::projects::manager_dir(data, &l.project);
+                std::fs::create_dir(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, "").unwrap();
+                path
+            };
+            let error = rt.launch_file(&l, "/bin/echo".into(), &dir).unwrap_err();
+            assert!(error.contains(bad.to_str().unwrap()), "{error}");
+            assert!(!data.join("launch.json").exists());
+            assert!(!data.join(l.project.as_str()).exists());
         }
     }
 
