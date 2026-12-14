@@ -1281,7 +1281,9 @@ pub fn processes_other_table() {
     });
 }
 
-pub fn processes_retry() {
+/// Either the first post fails, or it succeeds but its confirmation is lost.
+pub fn processes_retry(lost: bool) {
+    let (c, server, _rt) = api();
     use std::io::{BufRead, BufReader};
     use tokio_tungstenite::tungstenite::{accept, Message};
     let owner = Owner::new();
@@ -1295,10 +1297,21 @@ pub fn processes_retry() {
     let mut ws = accept(api.accept().unwrap().0).unwrap();
     let opening = down(&mut ws);
     assert_eq!(opening["machine"], node::A);
-    let request = workriver_unit::new_id();
-    ws.send(Message::text(json!({"Processes":{"request":request}}).to_string())).unwrap();
-    let answer = |status: &str| {
-        let mut s = BufReader::new(api.accept().unwrap().0);
+    let table = opening["command_table"].as_str().unwrap();
+    let bound = bind(&c, &server, node::A, table, opening["start"].as_str().unwrap(), json!([]));
+    api.set_nonblocking(true).unwrap();
+    let answer = |machine: &mut Service| {
+        let stream = until("the machine's process answer", || {
+            machine.check();
+            match api.accept() {
+                Ok((s, _)) => Some(s),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
+                Err(e) => panic!("{e}"),
+            }
+        });
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(BOUND)).unwrap();
+        let mut s = BufReader::new(stream);
         let mut head = String::new();
         while !head.ends_with("\r\n\r\n") { assert_ne!(s.read_line(&mut head).unwrap(), 0) }
         assert!(head.starts_with("POST /api/v1/processes "), "the machine opened a new link instead of repeating the answer");
@@ -1306,11 +1319,36 @@ pub fn processes_retry() {
         let mut body = vec![0; n];
         s.read_exact(&mut body).unwrap();
         let message: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(message["request"], request);
-        write!(s.into_inner(), "HTTP/1.1 {status}\r\nContent-Length: 2\r\n\r\nok").unwrap();
-        message
+        (s.into_inner(), message)
     };
-    let first = answer("503 Service Unavailable");
-    assert_eq!(answer("200 OK"), first);
+    std::thread::scope(|scope| {
+        let read = scope.spawn(|| server.processes());
+        let mut bound = bound;
+        let frame = down(&mut bound);
+        let request = frame["Processes"]["request"].as_str().unwrap();
+        ws.send(Message::text(frame.to_string())).unwrap();
+        let (mut first, body) = answer(&mut machine);
+        assert_eq!(body["request"], request);
+        let accept = || {
+            let response = post(&c, "processes", node::A, table, body.clone());
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            response
+        };
+        if lost {
+            drop(accept());
+        } else {
+            write!(first, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n").unwrap();
+        }
+        drop(first);
+        let (mut again, repeated) = answer(&mut machine);
+        assert_eq!(repeated, body);
+        again.write_all(accept().as_bytes()).unwrap();
+        drop(again);
+        assert_eq!(json!(read.join().unwrap()), body["result"]);
+        until("the machine finished posting the answer", || {
+            machine.check();
+            (fs::read_to_string(root.join("processes-confirmed")).ok().as_deref() == Some(request)).then_some(())
+        });
+    });
     machine.kill();
 }

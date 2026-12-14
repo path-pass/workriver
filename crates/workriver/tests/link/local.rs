@@ -121,6 +121,7 @@ pub fn machine_service(args: &[String]) -> i32 {
                 hold(&path, "T2");
                 if path.join("wait-exit").exists() { fs::remove_file(path.join("wait-exit")).unwrap(); }
             }
+            "processes:confirmed" => fs::write(path.join("processes-confirmed"), a.as_str()).unwrap(),
             "confirmed" if a.0.starts_with("order:") => {
                 fs::write(path.join("sweep-confirmed"), a.as_str()).unwrap();
             }

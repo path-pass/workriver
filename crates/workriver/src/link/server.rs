@@ -555,7 +555,9 @@ async fn processes(State(server): State<Arc<Server>>, headers: HeaderMap, axum::
     let Some(table) = header(&headers, "x-workriver-command-table") else { return StatusCode::BAD_REQUEST.into_response() };
     let mut all = server.bound.lock().unwrap();
     let Some(bound) = all.get_mut(&id).filter(|b| b.opening.command_table == table) else { return StatusCode::UNAUTHORIZED.into_response() };
-    let Some(read) = bound.reads.remove(&answer.request) else { return StatusCode::NOT_FOUND.into_response() };
-    drop(read.send(answer.result));
+    // The first confirmation can be lost after the reader got its answer.
+    if let Some(read) = bound.reads.remove(&answer.request) {
+        drop(read.send(answer.result));
+    }
     "ok".into_response()
 }

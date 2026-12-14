@@ -73,11 +73,17 @@ impl Client {
                     tokio::spawn(async move {
                         let result = tokio::task::spawn_blocking(move || sidecars.processes()).await
                             .unwrap_or_else(|_| Err("the process read panicked".into()));
-                        let body = serde_json::to_vec(&wire::Processes { request, result }).expect("a process answer encodes");
+                        let answer = wire::Processes { request, result };
+                        let body = serde_json::to_vec(&answer).expect("a process answer encodes");
                         let head = json_post("processes", &id, &table, body.len());
                         tokio::select! {
                             _ = link.changed() => {}
-                            _ = until_confirmed(&path, &head, &body) => {}
+                            _ = until_confirmed(&path, &head, &body) => {
+                                #[cfg(feature = "stand-in")]
+                                if let Some(at) = sidecars.gates().sweep_at {
+                                    at("processes:confirmed", &crate::agents::ActionId(answer.request));
+                                }
+                            }
                         }
                     });
                 }
