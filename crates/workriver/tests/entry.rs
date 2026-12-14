@@ -7,6 +7,8 @@
 //! blind reviewer, each by its own token.
 
 mod node;
+#[path = "entry/product.rs"]
+mod product;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Write};
