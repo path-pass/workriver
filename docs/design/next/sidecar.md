@@ -3954,11 +3954,12 @@ that the daemon sent the harness no signal.
 
 For the link tests the manager required one allowance for the surviving
 roles to reconnect. Count from restoring the link or reopening the data
-service, allowing the link client's longest retry pause (30 s) and 3 s
-for read-back. Check the first `give` on each new connection before waiting
+service. Allow the link client's longest retry pause (30 s), then the
+sidecar's longest pause (5 s plus a quarter for jitter) and 3 s for
+read-back. Check the first `give` on each new connection before waiting
 for a turn or a close. A new generation on a restarted machine has its
-own launch. A replacement binding after a hang-up has the same allowance
-from the hang-up.
+own launch. For the replacement link binding alone, allow 30 s and 3 s
+for read-back from the hang-up.
 
 The manager required one wait for a fact in the process and link tests.
 Each call names its end. Even a successful read fails if it returns late.

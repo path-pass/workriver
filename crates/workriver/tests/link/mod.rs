@@ -694,7 +694,7 @@ fn run(point: &str, cut: Option<&str>) {
         assert_eq!(upgrade_status(port, Some(wrong.expose())), 503);
         assert_eq!([sidecar_of(&dir), harness_of(&dir)], old);
         assert_eq!(count(), 1);
-        reconnect = Some(End::after(SILENCE + READ_BACK));
+        reconnect = Some(End::By(reconnect_deadline() + SILENCE));
         fs::write(root.join("restore"), "").unwrap();
     } else if machine_kill {
         run.machine.kill();
@@ -744,7 +744,7 @@ fn run(point: &str, cut: Option<&str>) {
         run.data.as_mut().unwrap().kill();
         run.data = Some(Service::start(&root, "--link-data-service", port, point));
         run.until("data reopened", End::TestAction, || root.join("reopened").exists().then_some(()));
-        reconnect = Some(End::after(SILENCE + READ_BACK));
+        reconnect = Some(End::By(reconnect_deadline() + SILENCE));
     }
     let release = |mut s: std::os::unix::net::UnixStream| {
         // A gate in the killed process has no reader.
