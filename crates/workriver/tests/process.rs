@@ -1190,6 +1190,12 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Spy {
+    // Authentication precedes queueing the hello. Only a bound connection gets its first give.
+    fn bound(&self, a: &AgentId) -> Option<Conn> {
+        let conn = *self.hellos_of(a).last()?;
+        guard(&self.first_give).contains_key(&conn).then_some(conn)
+    }
+
     fn hellos_of(&self, a: &AgentId) -> Vec<Conn> {
         guard(&self.hellos).iter().filter(|h| &h.0 == a).map(|h| h.1).collect()
     }
@@ -1960,7 +1966,7 @@ fn r1() {
     d.kill();
     // A daemon on that directory and port.
     let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-    c.until("both sidecars bound again", || c.local().connections() == 2 && c.state(&x) == AgentState::Working);
+    c.until("both sidecars bound again", || c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Working);
     let until_t = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until_t {
         let a = c.agent(&x);
@@ -2011,7 +2017,7 @@ fn c1() {
     c.local().hang_up_all();
     // Each says `hello` again, on a connection of its own that is new.
     c.until("both bound again, each on a new connection", || {
-        [&x, &lead].iter().zip(&before).all(|(a, b)| c.spy.hellos_of(a).iter().any(|k| !b.contains(k) && k.0 > b.iter().map(|k| k.0).max().unwrap_or(0)))
+        [&x, &lead].iter().zip(&before).all(|(a, b)| c.spy.bound(a).is_some_and(|k| b.iter().all(|old| k.0 > old.0)))
             && c.local().connections() == 2
     });
     c.settle();
@@ -2143,7 +2149,7 @@ fn r2() {
     d2.kill();
     // A second start with nothing new: nothing applied.
     let c = Case::again(&data, port, Some(owner), &Opts::default(), true);
-    c.until("both sidecars bound", || c.local().connections() == 2);
+    c.until("both sidecars bound", || c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some());
     c.settle();
     c.holds("nothing applied again", || {
         c.moves(&m).is_empty() && c.count("SELECT COUNT(*) FROM message") == after && c.position(&x) == Some((1, head)) && c.state(&x) == AgentState::Idle && c.agent(&x).turn == 1
@@ -2219,7 +2225,7 @@ fn k3() {
     let x = Names::read(&data).x.unwrap();
     d.kill();
     let c = Case::again(&data, port, Some(owner), &Opts { again: remaining(), ..Opts::test_silence() }, false);
-    c.until("both bound again", || c.local().connections() == 2 && c.state(&x) == AgentState::Idle);
+    c.until("both bound again", || c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Idle);
     let (p, gx) = (sidecar_of(&c.dir(&x)).unwrap(), c.agent(&x).generation);
     freeze(&c.dir(&x), gx);
     c.until("the row lost", || c.state(&x) == AgentState::Lost);
@@ -2402,7 +2408,7 @@ fn l2() {
     std::fs::write(dir.join("mute"), "").unwrap();
     std::fs::remove_file(&hold).unwrap();
     let p = sidecar_of(&dir).unwrap();
-    c.until("its sidecar bound", || c.local().connections() == 2);
+    c.until("its sidecar bound", || c.local().connections() == 2 && c.spy.bound(&x).is_some());
     let harness = until("its harness started", || harness_of(&dir));
     assert_eq!(c.state(&x), AgentState::Starting);
     c.expired(&x, 1);
@@ -4678,7 +4684,7 @@ fn v3() {
         let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
-        c.until("the lead bound again", || c.local().connections() >= 1 && c.state(&lead).running());
+        c.until("the lead bound again", || c.local().connections() >= 1 && c.spy.bound(&lead).is_some() && c.state(&lead).running());
         c.holds("no sweep asked for the agent", || guard(&c.spy.asked).iter().all(|(_, t)| !names(t, &lead)));
         let l = c.list();
         let far = entries_of(&l, old.of("far"));
