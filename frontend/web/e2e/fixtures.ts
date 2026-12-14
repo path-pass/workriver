@@ -1,5 +1,6 @@
 // The page signed in on a daemon of its own, per test.
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
+import type { Agent } from '../src/next/api/wire'
 import { daemon, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
 
 export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options: Options } }>({
@@ -11,6 +12,20 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
   },
 })
 export { expect }
+
+/** Generation one can already say idle in the seed, before the daemon recovers it. */
+export function running(a: Agent) {
+  if (a.start_error !== null) throw new Error(a.start_error)
+  return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
+}
+
+export async function idleManager(d: Daemon, project: string) {
+  await expect.poll(async () => {
+    const { items } = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${project}&state=live`)
+    const manager = items.find(a => a.role === 'manager' && a.intent === null)
+    return manager !== undefined && running(manager) && manager.state === 'idle'
+  }).toBe(true)
+}
 
 /** Signs in and enters the project `title` (level two). */
 export async function enter(page: Page, d: Daemon, title: string, through?: Forward) {

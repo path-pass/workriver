@@ -1,7 +1,7 @@
 // The user's actions on the left column, one test per row of page.md 10 (W1 to W17 but W7,
 // which is the machines' view, P7). Each goes through the page to the service and checks
 // what the service recorded or refused, and what the page shows after.
-import { act, choose, enter, expect, pick, rewrite, row, test } from './fixtures'
+import { act, choose, enter, expect, idleManager, pick, rewrite, row, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 test('W1: add a project', async ({ page, d }) => {
@@ -73,9 +73,7 @@ test("W6: start the manager again; the service's refusal is shown in place", asy
   )
   // The daemon has brought the manager back (idle) before the page asks: the service refuses.
   const harbor = await project(d, 'harbor')
-  await expect
-    .poll(async () => (await d.api.get(`/api/agents?project=${harbor.id}&state=live`)).items.find((a: { role: string }) => a.role === 'manager')?.state)
-    .toBe('idle')
+  await idleManager(d, harbor.id)
   await enter(page, d, 'harbor')
   const line = page.locator('[data-level="two"] [data-manager-line]')
   await expect(line).toContainText('stopped: made up')

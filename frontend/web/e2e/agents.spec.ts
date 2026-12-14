@@ -3,20 +3,9 @@
 // agents are fake-harness scripts with real sidecars; the user's messages to them are posted
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
+import type { Agent } from '../src/next/api/wire'
 import { lostWorker, project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, placeOf, positioned, rewrite, settled, test } from './fixtures'
-
-interface Agent {
-  id: string
-  name: string
-  role: string
-  state: string
-  turn: number | null
-  generation: number
-  start_error: string | null
-  situation: { row: string }
-  waits?: { held: { message: string } | null; waiting: number }
-}
+import { atFirstMeasured, expect, placeOf, positioned, rewrite, running, settled, test } from './fixtures'
 
 /** Harbor's intent `no`, and its live agents as the service lists them now. */
 async function intentOf(d: Daemon, no: number) {
@@ -337,10 +326,14 @@ test("a row's own frame, read when asked and shown as text; a row with none says
   }
 })
 
+// A begun message is held separately from the waiting count and can still add output.
+function readyForReply(a: Agent) {
+  return running(a) && a.situation.row === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0
+}
+
 test("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d }) => {
   const i = await intentOf(d, 14)
-  // The teamlead once it has taken what waited for it and is idle.
-  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0)
+  const lead = await until(i, 'teamlead', readyForReply)
   await openAgents(page, d, i, lead.id)
   await expect(output(page)).toBeVisible()
   const last = Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))
@@ -365,7 +358,7 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
 
 test('a reply that comes while the output puts itself at its end is drawn there, in view', async ({ page, d }) => {
   const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0)
+  const lead = await until(i, 'teamlead', readyForReply)
   // A view lower than the output, so that its end is below its top.
   await page.setViewportSize({ width: 1280, height: 520 })
   // The output's first page is read before the reply is asked for, and given to the page once
@@ -441,16 +434,10 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
-function running(a: Agent) {
-  if (a.start_error !== null) throw new Error(a.start_error)
-  return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
-}
-
 const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
   started: [
     async ({ d }, use) => {
       const i = await intentOf(d, 14)
-      // Generation one can already say idle in the seed, before the daemon recovers it.
       await until(i, 'teamlead', running)
       await use(i)
     },
@@ -517,7 +504,7 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
 
 test('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d }) => {
   const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0)
+  const lead = await until(i, 'teamlead', readyForReply)
   await openAgents(page, d, i, lead.id)
   // An empty scroller also has a zero gap. Grow only rows already drawn.
   await expect(output(page).locator('[data-seq]').last()).toBeInViewport()
