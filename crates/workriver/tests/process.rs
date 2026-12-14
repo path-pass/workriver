@@ -1133,16 +1133,25 @@ struct Spy {
     /// V5, V8: what the consumer is told of a launch's deadline, from the true answer (the timer
     /// made late or early); each answer asked, true, with when.
     deadline_said: Mutex<Option<Box<dyn Fn(&ActionId, Duration) -> Duration + Send>>>,
-    deadlines: Mutex<Vec<(AgentId, u32, Result<Option<Duration>, String>, Instant)>>,
+    deadlines: Mutex<Vec<DeadlineRead>>,
     /// Only the named worker generation gets a short launch record.
     expiry: Mutex<Option<(PathBuf, u32, Duration)>>,
-    /// V8: the first launch's ask waits this long before it is made (the consumer's step late
-    /// after the claim's commit).
-    ask_late: Mutex<Option<Duration>>,
+    /// V8: hold the first ask after the claim but before the machine sees it.
+    ask_late: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// V8: while set, every read of a launch's deadline fails (recorded as failed).
     deadline_fails: AtomicBool,
     /// Each spawn's result.
     spawned: Mutex<Vec<(AgentId, u32, Result<(), String>)>>,
+}
+
+#[derive(Debug)]
+struct DeadlineRead {
+    agent: AgentId,
+    generation: u32,
+    left: Result<Option<Duration>, String>,
+    read_at: Instant,
+    before: u64,
+    after: u64,
 }
 
 fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1171,11 +1180,29 @@ impl Spy {
         guard(&self.kills).iter().filter(|k| &k.0 == a).count()
     }
 
-    /// Time left on the recorded launch when the consumer first met it.
-    fn first_deadline(&self, a: &AgentId, generation: u32) -> Duration {
+    /// The consumer may first hear about a normal launch very late.
+    /// Add back only time actually spent since the machine was asked.
+    fn full_window(&self, a: &AgentId, g: u32) {
+        let action = ActionId::launch(a, g);
+        let asked = guard(&self.asked_at).iter().find(|r| r.0 == action.0).unwrap().1;
         let reads = guard(&self.deadlines);
-        let first = reads.iter().find(|d| &d.0 == a && d.1 == generation).expect("the launch timer was armed");
-        first.2.clone().unwrap().expect("a recorded deadline")
+        let first = reads.iter().find(|d| &d.agent == a && d.generation == g && matches!(d.left, Ok(Some(_)))).unwrap();
+        let left = first.left.clone().unwrap().unwrap();
+        assert!(left + first.read_at.duration_since(asked) >= Bounds::default().launch, "{action} received only {left:?}");
+    }
+
+    fn check_restart(&self, a: &AgentId, g: u32, recorded: &(String, u64)) {
+        assert_eq!(recorded.0, workriver_sidecar::process::boot().unwrap());
+        let reads = guard(&self.deadlines);
+        let mut seen = false;
+        for d in reads.iter().filter(|d| &d.agent == a && d.generation == g) {
+            let left = d.left.clone().unwrap().expect("the time was kept");
+            let earliest = Duration::from_nanos(recorded.1.saturating_sub(d.after));
+            let latest = Duration::from_nanos(recorded.1.saturating_sub(d.before));
+            assert!((earliest..=latest).contains(&left), "{a}/{g}: {left:?} outside {earliest:?}..={latest:?}");
+            seen = true;
+        }
+        assert!(seen, "the restarted daemon read no deadline for {a}/{g}");
     }
 }
 
@@ -1227,7 +1254,7 @@ impl Local for Spied {
             )).unwrap();
         }
         if let Some(late) = guard(&self.spy.ask_late).take() {
-            std::thread::sleep(late);
+            late();
         }
         guard(&self.spy.asked).push((action.clone(), target));
         guard(&self.spy.asked_at).push((action.0, Instant::now()));
@@ -1264,8 +1291,10 @@ impl Local for Spied {
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
+        let before = boot_time();
         let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
-        guard(&self.spy.deadlines).push((agent.clone(), generation, r.clone(), Instant::now()));
+        let read = DeadlineRead { agent: agent.clone(), generation, left: r.clone(), read_at: Instant::now(), before, after: boot_time() };
+        guard(&self.spy.deadlines).push(read);
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
             (Ok(Some(left)), Some(said)) => Ok(Some(said(&ActionId::launch(agent, generation), *left))),
             _ => r,
@@ -2354,10 +2383,12 @@ fn l3() {
     // The deadline is the one recorded with the launch (2.7), by the daemon that asked it.
     let launch = Duration::from_secs(2);
     let (x, xdir, sidecar, _harness) = starting_left(&data, port, launch);
+    let recorded = recorded_time(&data, &x, 1);
     freeze(&xdir, 1);
     let c = Case::after_restart(&data, port, owner, &x, 1);
     c.until("its deadline came", || c.spy.kills_of(&x) > 0);
-    assert!(c.spy.first_deadline(&x, 1) <= launch, "the original daemon's short deadline survived the restart");
+    assert_eq!(recorded_time(&data, &x, 1), recorded);
+    c.spy.check_restart(&x, 1, &recorded);
     assert!(alive(sidecar.0, sidecar.1));
     // Its next launch's harness comes up.
     std::fs::remove_file(xdir.join("mute")).unwrap();
@@ -2366,7 +2397,7 @@ fn l3() {
     c.up(&x, 2);
     assert_eq!(c.spy.spawns_of(&x), 1);
     assert_eq!(c.agent(&x).generation, 2, "a new generation claimed");
-    assert!(c.spy.first_deadline(&x, 2) > BOUND, "the normal restart must have its full test window");
+    c.spy.full_window(&x, 2);
 }
 
 /// L4: a close accepted while `starting`, and the sidecar never connects; as it now ends (W1,
@@ -3575,6 +3606,25 @@ fn gate_sweeps(rt: &Sidecars, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(
     });
 }
 
+/// The same boot clock as the machine's launch record (2.7). Bracket the
+/// read so descheduling either side of it cannot change the verdict.
+fn boot_time() -> u64 {
+    #[cfg(target_os = "linux")]
+    let id = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    let id = libc::CLOCK_MONOTONIC;
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: a supported clock and a writable timespec.
+    assert_eq!(unsafe { libc::clock_gettime(id, &mut t) }, 0);
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+}
+
+fn recorded_time(data: &Path, agent: &AgentId, g: u32) -> (String, u64) {
+    let id = ActionId::launch(agent, g);
+    let row = machine(data).into_iter().find(|r| r.id == id.0 && r.generation == g).unwrap();
+    (row.boot.unwrap(), row.deadline.unwrap())
+}
+
 /// One row of `machine.sqlite`: the action, its generation, kind, state and outcome.
 #[derive(Debug, Clone)]
 struct Action {
@@ -3584,12 +3634,14 @@ struct Action {
     state: String,
     outcome: Option<serde_json::Value>,
     marked: bool,
+    boot: Option<String>,
+    deadline: Option<u64>,
 }
 
 fn machine(data: &Path) -> Vec<Action> {
     let path = data.join("agents").join("machine.sqlite");
     let c = workriver::store::rusqlite::Connection::open_with_flags(path, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let mut q = c.prepare("SELECT a.id, a.generation, a.kind, a.state, a.outcome, b.may_have_run FROM action a LEFT JOIN beside b ON b.id = a.id ORDER BY a.rowid").unwrap();
+    let mut q = c.prepare("SELECT a.id, a.generation, a.kind, a.state, a.outcome, b.may_have_run, b.boot, b.deadline FROM action a LEFT JOIN beside b ON b.id = a.id ORDER BY a.rowid").unwrap();
     q.query_map([], |r| {
         Ok(Action {
             id: r.get(0)?,
@@ -3598,6 +3650,8 @@ fn machine(data: &Path) -> Vec<Action> {
             state: r.get(3)?,
             outcome: r.get::<_, Option<String>>(4)?.map(|o| serde_json::from_str(&o).unwrap()),
             marked: r.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0,
+            boot: r.get(6)?,
+            deadline: r.get::<_, Option<i64>>(7)?.map(|t| u64::try_from(t).unwrap()),
         })
     })
     .unwrap()
@@ -4767,7 +4821,7 @@ fn v5() {
             let c = Case::lead(Opts::default());
             let m = c.manager();
             let (g, _s) = c.start_manager(&[]);
-            assert!(c.spy.first_deadline(&m, g) > BOUND, "the initial manager start must have its full test window");
+            c.spy.full_window(&m, g);
             let session = c.agent(&m).session.clone().expect("its session");
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
             let (go, wait) = hold_until_released();
@@ -4794,16 +4848,25 @@ fn v5() {
             c.crash_gone(&m, g);
             c.until("the old launch held", || taps.at_of("lock", &old) >= 1);
             let asked = guard(&c.spy.asked_at).iter().find(|a| a.0 == old).map(|a| a.1).unwrap();
-            c.until("the launch failed", || c.state(&m) == AgentState::Stopped && c.agent(&m).generation == g + 1 && c.agent(&m).start_error.is_some());
+            let left = c.local().deadline(&m, g + 1).unwrap().unwrap().saturating_sub(advance);
+            c.until_for("the blocked launch failed", left + READ_BACK, || {
+                let row = c.agent(&m);
+                assert_eq!(row.generation, g + 1);
+                assert!(matches!(row.state, AgentState::Starting | AgentState::Stopped));
+                row.state == AgentState::Stopped && row.start_error.is_some()
+            });
             let took = asked.elapsed();
-            assert!(took >= launch.mul_f64(0.9) && took <= launch + Duration::from_secs(2), "{case}: on time: {took:?}");
+            assert!(took >= launch, "{case}: the blocked launch failed early: {took:?}");
+            if timing() {
+                assert!(took <= launch + Duration::from_secs(2), "{case}: on time: {took:?}");
+            }
             assert!(taps.swept_of(&old).is_empty(), "{case}: its worker still held");
             let sends = guard(&held.sends).len();
             match case {
                 "start" => {
                     let (g3, s3) = c.start_manager(&["far", "second"]);
                     assert_eq!(g3, g + 2);
-                    assert!(c.spy.first_deadline(&m, g3) > BOUND, "the user's start must have its full test window");
+                    c.spy.full_window(&m, g3);
                     // Its session was never given a message: it is not resumed, and the next
                     // generation comes up on a new one (sidecar.md 5B.2).
                     let next = c.agent(&m).session.clone();
@@ -4962,36 +5025,6 @@ fn u4() {
     }
 }
 
-/// The gates of V8: the sweep before `launch` tapped (`lock` noted in `at`), held at `swept`
-/// for `swept_hold` after `lock`, and the spawn held at its last step (after `launch.json` and
-/// the mark) for `spawn_hold` after `lock`.
-fn v8_gates(c: &Case, launch: &str, at: &Arc<Mutex<Option<Instant>>>, swept_hold: Option<Duration>, spawn_hold: Option<Duration>) {
-    let (want, a) = (launch.to_string(), Arc::clone(at));
-    let sweep_at: Arc<dyn Fn(&str, &ActionId) + Send + Sync> = Arc::new(move |point: &str, action: &ActionId| {
-        if action.0 != want {
-            return;
-        }
-        if point == "lock" {
-            guard(&a).get_or_insert(Instant::now());
-        }
-        if point == "swept:done"
-            && let (Some(hold), Some(t)) = (swept_hold, *guard(&a))
-        {
-            std::thread::sleep((t + hold).saturating_duration_since(Instant::now()));
-        }
-    });
-    let a = Arc::clone(at);
-    let written: Option<Arc<dyn Fn() + Send + Sync>> = spawn_hold.map(|hold| {
-        let f: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            if let Some(t) = *guard(&a) {
-                std::thread::sleep((t + hold).saturating_duration_since(Instant::now()));
-            }
-        });
-        f
-    });
-    c.local().gate(sidecars::Gates { sweep_at: Some(sweep_at), written, ..sidecars::Gates::default() });
-}
-
 /// V8: the deadline is a time kept with the launch (2.7, B8), on a worker's resume (its
 /// generation 2), `T_launch` 3 s.
 /// - `swept_late`: the `Swept` handled after the deadline and before the timer (the consumer
@@ -5005,7 +5038,7 @@ fn v8_gates(c: &Case, launch: &str, at: &Arc<Mutex<Option<Instant>>>, swept_hold
 /// - `timer_early`: the timer fired while the recorded clock says not yet (the consumer told
 ///   an earlier time once; the sweep held past that): it is armed again, nothing fails, the
 ///   worker comes up.
-/// - `restart`: the daemon restarted near the deadline, its worker's sidecar alive and not up
+/// - `restart`: the daemon restarted with a recorded deadline, its worker's sidecar alive and not up
 ///   (held before its loop): the deadline is the recorded one, not a new one: it has passed
 ///   when the record says so; nothing is killed that the daemon does not hold (the row stays
 ///   `starting`, no new start claimed, and once released the sidecar binds and the worker
@@ -5013,7 +5046,7 @@ fn v8_gates(c: &Case, launch: &str, at: &Arc<Mutex<Option<Instant>>>, swept_hold
 /// - `restart` with `machine.sqlite` lost: no time is kept and none is made (the deadline's
 ///   read only reads, and makes no record): no launch timer in the queue, the launch is not
 ///   failed past `T_launch`, the sidecar's late `up` completes it; the sweep before the next
-///   generation says the first `incomplete` (it has no launch record), never complete.
+///   generation checks the exact marker without inventing a record for the first.
 /// - `read_failed`: the first reads of the deadline fail while the launch's record cannot be
 ///   written; then the reads come back (no time yet), then the record is written and its sweep
 ///   held at the lock: the launch is met once a time is read, and fails at that deadline.
@@ -5027,36 +5060,66 @@ fn v8() {
             }
             let x = c.x();
             c.stop_dead(&x, 1);
-            let at = Arc::new(Mutex::new(None));
-            let action = format!("launch:{}/2", x.as_str());
-            let past = launch + Duration::from_millis(500);
-            match case {
-                "swept_late" => {
-                    guard(&c.spy.deadline_said).replace(Box::new(|_, left| left + Duration::from_secs(4)));
-                    v8_gates(&c, &action, &at, Some(past), None);
-                }
-                "spawn_held" => {
-                    guard(&c.spy.deadline_said).replace(Box::new(|_, left| left + Duration::from_secs(4)));
-                    v8_gates(&c, &action, &at, None, Some(past));
-                }
-                "ask_late" => {
-                    guard(&c.spy.ask_late).replace(launch + Duration::from_secs(1));
-                    v8_gates(&c, &action, &at, None, None);
-                }
-                _ => {
+            let action = ActionId::launch(&x, 2);
+            let (go, wait) = hold_until_released();
+            let (reached, held) = std::sync::mpsc::channel();
+            let pause = move || {
+                reached.send(boot_time()).unwrap();
+                wait();
+            };
+            if case == "ask_late" {
+                guard(&c.spy.ask_late).replace(Box::new(pause));
+            } else {
+                if case == "timer_early" {
                     let once = AtomicBool::new(false);
-                    guard(&c.spy.deadline_said).replace(Box::new(move |_, left| if once.swap(true, Ordering::SeqCst) { left } else { Duration::from_millis(1) }));
-                    v8_gates(&c, &action, &at, Some(Duration::from_millis(1500)), None);
+                    guard(&c.spy.deadline_said).replace(Box::new(move |id, left| {
+                        if id == &action && !once.swap(true, Ordering::SeqCst) { Duration::from_millis(1) } else { left }
+                    }));
+                } else {
+                    // Defer the consumer's timer. The machine's own final check still
+                    // sees the true deadline.
+                    guard(&c.spy.deadline_said).replace(Box::new(|_, _| remaining()));
                 }
+                let mut gates = sidecars::Gates::default();
+                if case == "spawn_held" {
+                    gates.written = Some(Arc::new(pause));
+                } else {
+                    let action = ActionId::launch(&x, 2);
+                    gates.sweep_at = Some(Arc::new(move |point, id| {
+                        if point == "swept:done" && id == &action { pause(); }
+                    }));
+                }
+                c.local().gate(gates);
             }
             let claimed = Instant::now();
             assert_eq!(c.resume(&x), 2);
+            let at_gate = held.recv_timeout(remaining()).expect("the intended launch gate");
+            match case {
+                "ask_late" => {
+                    let held_at = Instant::now();
+                    c.until("the claim is older than T_launch", || held_at.elapsed() > launch);
+                    assert_eq!(c.local().deadline(&x, 2).unwrap(), None);
+                }
+                "timer_early" => c.starting(&x, 2, |_| {
+                    let reads = guard(&c.spy.deadlines);
+                    let again = reads.iter().filter(|d| d.agent == x && d.generation == 2 && d.left.as_ref().is_ok_and(|t| t.is_some_and(|v| !v.is_zero()))).nth(1).is_some();
+                    again && c.launch_pending(&x, 2)
+                }),
+                _ => {
+                    let left = || c.local().deadline(&x, 2).unwrap().unwrap();
+                    if case == "spawn_held" {
+                        assert!(at_gate < recorded_time(&c.data, &x, 2).1, "the spawn must reach the hold before expiry");
+                    }
+                    c.until_for("the recorded launch expired", left() + READ_BACK, || left().is_zero());
+                }
+            }
+            drop(go);
             let spawned = |c: &Case| guard(&c.spy.spawned).iter().find(|s| s.0 == x && s.1 == 2).map(|s| s.2.clone());
             match case {
                 "swept_late" | "spawn_held" => {
                     let r = until("the spawn asked", || spawned(&c));
                     assert!(r.as_ref().is_err_and(|e| e.contains("past its deadline")), "{case}: no child: {r:?}");
-                    c.until("the launch failed", || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2 && c.agent(&x).start_error.is_some());
+                    c.expired(&x, 2);
                 }
                 _ => {
                     let r = until("the spawn made", || spawned(&c));
@@ -5065,7 +5128,7 @@ fn v8() {
                     if case == "ask_late" {
                         assert!(claimed.elapsed() > launch, "the spawn later than T_launch after the claim");
                     } else {
-                        let answers: Vec<Duration> = guard(&c.spy.deadlines).iter().filter(|d| d.0 == x && d.1 == 2).filter_map(|d| d.2.clone().ok().flatten()).collect();
+                        let answers: Vec<Duration> = guard(&c.spy.deadlines).iter().filter(|d| d.agent == x && d.generation == 2).filter_map(|d| d.left.clone().ok().flatten()).collect();
                         assert!(answers.len() >= 2 && answers[1] > Duration::ZERO, "the timer fired early and was armed again: {answers:?}");
                         assert!(!guard(&c.spy.kills).iter().any(|k| k.0 == x && k.1 == 2), "nothing killed");
                     }
@@ -5085,7 +5148,7 @@ fn v8() {
             let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--starting", "--launch-ms", &launch.as_millis().to_string()]);
             let x = AgentId::parse(&d.ready(&data)[0]).unwrap();
             let readied = Instant::now();
-            std::thread::sleep(Duration::from_millis(1500));
+            let recorded = recorded_time(&data, &x, 1);
             d.kill();
             if lost {
                 for f in ["machine.sqlite", "machine.sqlite-wal", "machine.sqlite-shm"] {
@@ -5093,16 +5156,16 @@ fn v8() {
                 }
             }
             let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-            let restarted = Instant::now();
-            c.until("the deadline met", || guard(&c.spy.deadlines).iter().any(|d| d.0 == x));
+            let left = || Duration::from_nanos(recorded.1.saturating_sub(boot_time()));
+            c.until_for("the deadline met", left() + READ_BACK, || guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 1));
             if lost {
-                let held = Instant::now() + launch + Duration::from_secs(2);
-                while Instant::now() < held {
+                loop {
                     assert!(c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1, "lost: the launch is not failed\n{}", c.dump());
                     assert!(!c.launch_pending(&x, 1), "lost: no launch timer");
-                    std::thread::sleep(Duration::from_millis(50));
+                    if left().is_zero() { break }
+                    std::thread::sleep(Duration::from_millis(20));
                 }
-                assert!(guard(&c.spy.deadlines).iter().filter(|d| d.0 == x).all(|d| d.2 == Ok(None)), "lost: no time kept: {:?}", guard(&c.spy.deadlines));
+                assert!(guard(&c.spy.deadlines).iter().filter(|d| d.agent == x).all(|d| d.left == Ok(None)), "lost: no time kept: {:?}", guard(&c.spy.deadlines));
                 let launch1 = format!("launch:{}/1", x.as_str());
                 assert!(machine(&data).iter().all(|a| a.id != launch1), "lost: no record made by the read");
                 std::fs::remove_file(data.with_extension("hold")).unwrap();
@@ -5117,10 +5180,15 @@ fn v8() {
                 assert_eq!(rec.state, "done", "lost: {rec:?}");
                 assert!(incomplete_of(rec.outcome.as_ref().unwrap()).is_empty(), "lost: nothing said of generation 1: {rec:?}");
             } else {
-                let first = guard(&c.spy.deadlines).iter().find(|d| d.0 == x).unwrap().2.clone().unwrap().expect("a time kept");
-                assert!(first + restarted.duration_since(readied) <= launch, "the recorded deadline, not a new one: {first:?} left");
-                let zero = until("the deadline passed", || guard(&c.spy.deadlines).iter().find(|d| d.0 == x && d.2.as_ref().is_ok_and(|l| l.is_some_and(|l| l.is_zero()))).map(|d| d.3));
-                assert!(zero >= before + launch && zero <= readied + launch + Duration::from_secs(2), "when the record says: {:?} after the daemon's start", zero.duration_since(before));
+                assert_eq!(recorded_time(&data, &x, 1), recorded, "the original deadline survived restart");
+                c.until_for("the deadline passed", left() + READ_BACK, || {
+                    guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 1 && d.left == Ok(Some(Duration::ZERO)))
+                });
+                c.spy.check_restart(&x, 1, &recorded);
+                if timing() {
+                    let zero = guard(&c.spy.deadlines).iter().find(|d| d.agent == x && d.generation == 1 && d.left == Ok(Some(Duration::ZERO))).unwrap().read_at;
+                    assert!(zero >= before + launch && zero <= readied + launch + Duration::from_secs(2), "when the record says: {:?}", zero.duration_since(before));
+                }
                 c.holds("nothing ends it: starting, no new start claimed", || c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1);
                 std::fs::remove_file(data.with_extension("hold")).unwrap();
                 c.up(&x, 1);
@@ -5142,7 +5210,7 @@ fn v8() {
         db.execute_batch(&format!("CREATE TRIGGER v8_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
         c.spy.deadline_fails.store(true, Ordering::SeqCst);
         assert_eq!(c.resume(&x), 2);
-        let reads = |c: &Case| guard(&c.spy.deadlines).iter().filter(|d| d.0 == x && d.1 == 2).map(|d| d.2.clone()).collect::<Vec<_>>();
+        let reads = |c: &Case| guard(&c.spy.deadlines).iter().filter(|d| d.agent == x && d.generation == 2).map(|d| d.left.clone()).collect::<Vec<_>>();
         c.until("a read of its deadline failed", || reads(&c).iter().any(Result::is_err));
         c.spy.deadline_fails.store(false, Ordering::SeqCst);
         c.until("a read that found no time", || reads(&c).contains(&Ok(None)));
@@ -5451,7 +5519,7 @@ fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     let ignored = args.iter().any(|a| a == "--ignored");
     let chosen: Vec<_> = CASES.iter().filter(|(n, _)| {
-        (!ignored || n.starts_with("hang_up_") || *n == "v10") && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
+        (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
     }).collect();
     println!("running {} cases", chosen.len());
     let mut failed = Vec::new();
