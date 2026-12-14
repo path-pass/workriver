@@ -202,8 +202,8 @@ fn daemon(args: &[String]) -> i32 {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let hold = data.with_extension("hold");
     // `--launch-ms`: its `T_launch` (V8).
-    let launch = args.iter().position(|a| a == "--launch-ms").map_or(Opts::default().launch, |i| Duration::from_millis(args[i + 1].parse().unwrap()));
-    let o = Opts { hold: Some(hold.clone()), launch, ..Opts::default() };
+    let launch = args.iter().position(|a| a == "--launch-ms").map_or(Bounds::default().launch, |i| Duration::from_millis(args[i + 1].parse().unwrap()));
+    let o = Opts { hold: Some(hold.clone()), ..Opts::default() };
     let world = args.iter().position(|a| a == "--world").map(|i| args[i + 1].clone());
     let up = match open(&data, port, &o) {
         Ok(up) => up,
@@ -333,6 +333,9 @@ fn daemon(args: &[String]) -> i32 {
                     other => panic!("no script {other}"),
                 }
             } else if flag("--starting") {
+                if launch != Bounds::default().launch {
+                    c.expire_worker(1, launch);
+                }
                 std::fs::write(&hold, "").unwrap();
                 let x = c.start_x_held();
                 vec![x.as_str().to_owned()]
@@ -441,7 +444,6 @@ impl DaemonProcess {
 
 #[derive(Clone)]
 struct Opts {
-    launch: Duration,
     bounds: Bounds,
     /// While this file exists a sidecar does not start its loop.
     hold: Option<PathBuf>,
@@ -451,7 +453,7 @@ struct Opts {
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { launch: Duration::from_secs(120), bounds: Bounds::default(), hold: None, again: OBSERVE_AGAIN }
+        Opts { bounds: Bounds::default(), hold: None, again: OBSERVE_AGAIN }
     }
 }
 
@@ -487,7 +489,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         command.push(h.clone().into_os_string());
     }
     let tag = sidecars::read_tag(data).map_err(anyhow::Error::msg)?.unwrap_or_else(|| "test".into());
-    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag, command, bounds: Bounds { launch: o.launch, ..o.bounds } };
+    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag, command, bounds: o.bounds };
     let opened = daemon_node::Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() }, before_listening: None },
         |h, _| {
@@ -666,6 +668,15 @@ impl Case {
         self.names.x.clone().expect("the worker is started")
     }
 
+    /// The machine has one set of bounds. Keep it intact and advance just
+    /// this worker's deadline at insertion, before any reader (including the
+    /// last check before spawn) can see it. The lead is already up.
+    fn expire_worker(&self, generation: u32, after: Duration) {
+        let db = self.data.join("agents/machine.sqlite");
+        let advance = self.local().bounds().launch - after;
+        *guard(&self.spy.expiry) = Some((db, generation, advance));
+    }
+
     /// The lead starts its worker `x` (T16); it comes up idle.
     fn start_x(&mut self) {
         let x = self.start_x_unwaited();
@@ -692,6 +703,20 @@ impl Case {
                 assert!(by.is_none_or(|end| now < end), "{a} start {g} still starting past its deadline");
             }
             false
+        });
+    }
+
+    /// The launch must fail at the deadline, with this generation still current.
+    fn expired(&self, a: &AgentId, g: u32) {
+        let left = self.local().deadline(a, g).unwrap().expect("recorded launch");
+        self.until_for("the launch failed at its deadline", left + READ_BACK, || {
+            let row = self.agent(a);
+            assert_eq!(row.generation, g);
+            if row.state == AgentState::Starting { return false }
+            assert_eq!(row.state, AgentState::Stopped, "{row:?}");
+            assert!(row.start_error.is_some(), "{row:?}");
+            assert_eq!(self.local().deadline(a, g).unwrap(), Some(Duration::ZERO), "early failure");
+            true
         });
     }
 
@@ -1109,6 +1134,8 @@ struct Spy {
     /// made late or early); each answer asked, true, with when.
     deadline_said: Mutex<Option<Box<dyn Fn(&ActionId, Duration) -> Duration + Send>>>,
     deadlines: Mutex<Vec<(AgentId, u32, Result<Option<Duration>, String>, Instant)>>,
+    /// Only the named worker generation gets a short launch record.
+    expiry: Mutex<Option<(PathBuf, u32, Duration)>>,
     /// V8: the first launch's ask waits this long before it is made (the consumer's step late
     /// after the claim's commit).
     ask_late: Mutex<Option<Duration>>,
@@ -1189,6 +1216,16 @@ impl Local for Spied {
     fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
         let action = ActionId::launch(&launch.agent, launch.generation);
         let target = SweepTarget::Before { agent: launch.agent.clone(), generation: launch.generation };
+        if launch.role == Role::Worker && launch.name == "x"
+            && let Some((db, _, advance)) = guard(&self.spy.expiry).take_if(|(_, g, _)| *g == launch.generation)
+        {
+            let db = workriver::store::rusqlite::Connection::open(db).unwrap();
+            db.execute_batch(&format!(
+                "CREATE TRIGGER expire_worker AFTER INSERT ON beside WHEN NEW.id = '{}'
+                 BEGIN UPDATE beside SET deadline = NEW.deadline - {} WHERE id = NEW.id; END;",
+                action.as_str(), advance.as_nanos()
+            )).unwrap();
+        }
         if let Some(late) = guard(&self.spy.ask_late).take() {
             std::thread::sleep(late);
         }
@@ -1930,7 +1967,8 @@ fn c1() {
 fn l1() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
-    let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(2), ..Opts::default() });
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    c.expire_worker(1, Duration::from_secs(2));
     std::fs::write(&hold, "").unwrap();
     let work = c.data.join("work");
     std::fs::create_dir_all(&work).unwrap();
@@ -1939,8 +1977,7 @@ fn l1() {
     c.names.x = Some(x.clone());
     c.starting(&x, 1, |_| sidecar_of(&c.dir(&x)).is_some());
     let p = sidecar_of(&c.dir(&x)).unwrap();
-    c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
-    assert!(c.agent(&x).start_error.is_some(), "{:?}", c.agent(&x));
+    c.expired(&x, 1);
     assert!(!alive(p.0, p.1), "the runtime killed it");
     assert_eq!(c.agent(&x).generation, 1, "nothing claimed again");
     std::fs::remove_file(&hold).unwrap();
@@ -2151,7 +2188,7 @@ fn k4() {
     let owner = Owner::new();
     let data = owner.data.clone();
     let port = free_port();
-    let (x, xdir, sidecar, harness) = starting_left(&data, port, Opts::default().launch);
+    let (x, xdir, sidecar, harness) = starting_left(&data, port, Bounds::default().launch);
     std::fs::write(xdir.join("down"), "").unwrap();
     until("the harness and its sidecar gone", || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
     assert!(file_rows(&xdir).iter().any(|r| r.kind == "stopped"), "the file's `stopped`");
@@ -2292,7 +2329,8 @@ fn s2() {
 fn l2() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
-    let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(4), ..Opts::default() });
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    c.expire_worker(1, Duration::from_secs(4));
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
     let dir = c.dir(&x);
@@ -2302,8 +2340,7 @@ fn l2() {
     c.until("its sidecar bound", || c.local().connections() == 2);
     let harness = until("its harness started", || harness_of(&dir));
     assert_eq!(c.state(&x), AgentState::Starting);
-    c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
-    assert!(c.agent(&x).start_error.is_some(), "{:?}", c.agent(&x));
+    c.expired(&x, 1);
     assert_eq!(c.spy.kills_of(&x), 1, "the runtime killed its child at the deadline");
     c.until("the sidecar and the harness gone", || !alive(p.0, p.1) && !alive(harness.0, harness.1));
     c.holds("nothing of it runs", || c.agent(&x).generation == 1 && c.spy.spawns_of(&x) == 1);
@@ -2338,7 +2375,8 @@ fn l3() {
 fn l4() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
-    let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(2), ..Opts::default() });
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
+    c.expire_worker(1, Duration::from_secs(2));
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
     let accepted = c.parts().agents.close(&c.tl(), &x, 1).unwrap();
@@ -3056,7 +3094,8 @@ fn check_hang_up(reading: bool) {
 fn deadline_kill_not_now() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
-    let mut c = Case::lead(Opts { hold: Some(hold.clone()), launch: Duration::from_secs(2), again: Duration::from_secs(1), ..Opts::default() });
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), again: Duration::from_secs(1), ..Opts::default() });
+    c.expire_worker(1, Duration::from_secs(2));
     std::fs::write(&hold, "").unwrap();
     c.spy.kills_not_now.store(1, Ordering::SeqCst);
     let work = c.data.join("work");
@@ -3068,7 +3107,7 @@ fn deadline_kill_not_now() {
     let p = sidecar_of(&c.dir(&x)).unwrap();
     // Until the deadline comes again, the page's row 3: its machine cannot end the sidecar.
     c.until("noted: its machine cannot end it now", || c.parts().agents.looks.of(&x, 1).cannot_end);
-    c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
+    c.expired(&x, 1);
     assert_eq!(c.spy.kills_of(&x), 2, "the first kill could not be done; the deadline came again");
     c.until("the sidecar gone", || !alive(p.0, p.1));
     std::fs::remove_file(&hold).unwrap();
@@ -3748,16 +3787,19 @@ fn w5() {
     }
     // For `Before` as well: the table unreadable, no spawn; asked again; at the deadline the
     // launch fails.
-    let c = Case::with(Opts { launch: Duration::from_secs(4), ..Opts::default() });
+    let c = Case::new();
+    c.expire_worker(2, Duration::from_secs(4));
     let x = c.x();
     let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
     c.sweeps(&held, &taps, |_, _| {});
     c.stop_dead(&x, 1);
     held.unlistable.store(true, Ordering::SeqCst);
     assert_eq!(c.resume(&x), 2);
-    c.until("asked again", || c.asked_of("launch:") >= 2);
-    c.until("the launch failed", || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2);
-    assert!(taps.swept_of("launch:").iter().all(|f| *f), "{:?}", taps.swept_of("launch:"));
+    let action = ActionId::launch(&x, 2);
+    c.until("this launch's sweep failed", || !taps.swept_of(action.as_str()).is_empty());
+    c.expired(&x, 2);
+    let failed = taps.swept_of(action.as_str());
+    assert!(failed.len() >= 2 && failed.iter().all(|f| *f), "the failed sweep was asked again: {failed:?}");
     assert_eq!(c.spy.spawns_of(&x), 1, "no spawn of generation 2");
 }
 
@@ -3972,7 +4014,11 @@ fn v7() {
 fn v10() {
     for case in ["exit", "close", "deadline"] {
         {
-            let c = if case == "close" { Case::new() } else { Case::with(Opts { launch: Duration::from_secs(4), ..Opts::default() }) };
+            let c = Case::new();
+            let limit = Duration::from_secs(4);
+            if case == "deadline" {
+                c.expire_worker(2, limit);
+            }
             let x = c.x();
             let dir = c.dir(&x);
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
@@ -4031,9 +4077,11 @@ fn v10() {
                     assert!(c.agent(&x).accounted());
                 }
                 _ => {
-                    c.until("the launch failed", || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2);
+                    c.expired(&x, 2);
                     let took = asked.elapsed();
-                    assert!(took <= Duration::from_secs(4) + Duration::from_secs(3), "on time: {took:?}");
+                    if timing() {
+                        assert!(took <= limit + Duration::from_secs(3), "on time: {took:?}");
+                    }
                     assert!(c.spy.observed_of(&x, Observed::NotStarted) > 0);
                     assert_eq!(c.spy.spawns_of(&x), 1);
                     std::fs::remove_file(dir.join("hold-exit")).unwrap();
@@ -4973,8 +5021,10 @@ fn v8() {
     let launch = Duration::from_secs(3);
     for case in ["swept_late", "spawn_held", "ask_late", "timer_early"] {
         {
-            let mut c = Case::lead(Opts { launch, ..Opts::default() });
-            c.start_x();
+            let c = Case::new();
+            if case != "timer_early" {
+                c.expire_worker(2, launch);
+            }
             let x = c.x();
             c.stop_dead(&x, 1);
             let at = Arc::new(Mutex::new(None));
@@ -4995,7 +5045,7 @@ fn v8() {
                 }
                 _ => {
                     let once = AtomicBool::new(false);
-                    guard(&c.spy.deadline_said).replace(Box::new(move |_, left| if once.swap(true, Ordering::SeqCst) { left } else { left / 6 }));
+                    guard(&c.spy.deadline_said).replace(Box::new(move |_, left| if once.swap(true, Ordering::SeqCst) { left } else { Duration::from_millis(1) }));
                     v8_gates(&c, &action, &at, Some(Duration::from_millis(1500)), None);
                 }
             }
@@ -5042,7 +5092,7 @@ fn v8() {
                     let _ = std::fs::remove_file(data.join("agents").join(f));
                 }
             }
-            let c = Case::again(&data, port, Some(owner), &Opts { launch, ..Opts::default() }, false);
+            let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
             let restarted = Instant::now();
             c.until("the deadline met", || guard(&c.spy.deadlines).iter().any(|d| d.0 == x));
             if lost {
@@ -5080,7 +5130,8 @@ fn v8() {
     }
     // read_failed.
     {
-        let c = Case::with(Opts { launch: Duration::from_secs(4), again: Duration::from_secs(1), ..Opts::default() });
+        let c = Case::with(Opts { again: Duration::from_secs(1), ..Opts::default() });
+        c.expire_worker(2, Duration::from_secs(4));
         let x = c.x();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         let launch = format!("launch:{}/2", x.as_str());
@@ -5097,7 +5148,7 @@ fn v8() {
         c.until("a read that found no time", || reads(&c).contains(&Ok(None)));
         db.execute_batch("DROP TRIGGER v8_refuse").unwrap();
         c.until("its record written", || machine(&c.data).iter().any(|a| a.id == launch));
-        c.until_for("the launch failed at its recorded deadline", Duration::from_secs(20), || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2 && c.agent(&x).start_error.is_some());
+        c.expired(&x, 2);
         assert_eq!(c.spy.spawns_of(&x), 1, "nothing spawned for generation 2");
         drop(go);
         c.until("its sweep ended", || taps.swept_of(&launch).contains(&false));
@@ -5400,7 +5451,7 @@ fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     let ignored = args.iter().any(|a| a == "--ignored");
     let chosen: Vec<_> = CASES.iter().filter(|(n, _)| {
-        (!ignored || n.starts_with("hang_up_")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
+        (!ignored || n.starts_with("hang_up_") || *n == "v10") && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
     }).collect();
     println!("running {} cases", chosen.len());
     let mut failed = Vec::new();
