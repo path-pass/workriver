@@ -645,6 +645,7 @@ fn run(point: &str, cut: Option<&str>) {
     let at = (point == "A4").then(deadline);
     println!("{point} reached");
     let machine_kill = cut.is_some_and(|n| n.starts_with('M'));
+    let late = cut == Some("M-late");
     if cut == Some("link") {
         assert!(data.join("api.sock").exists(), "the data service must be listening on the socket file");
         let wrong = access::Secret::sample();
@@ -667,7 +668,7 @@ fn run(point: &str, cut: Option<&str>) {
         if point == "T2" { fs::remove_file(root.join("wait-exit")).unwrap(); }
         if point == "A6" {
             assert!(matches!(sidecars::holding(&dir), sidecars::Holding::Nothing(_)));
-            if cut != Some("M-late") {
+            if !late {
                 held.take().unwrap().write_all(&[1]).unwrap();
                 until("the old child wrote its Holder", || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
             }
@@ -682,7 +683,7 @@ fn run(point: &str, cut: Option<&str>) {
         }
         if point == "A6" {
             let remaining: Vec<(String, Option<u32>)> = serde_json::from_slice(&fs::read(root.join("remaining")).unwrap()).unwrap();
-            if cut == Some("M-late") {
+            if late {
                 assert_eq!(remaining, [(x.to_string(), Some(1))]);
                 assert_eq!(current(), (1, "lost".into()));
                 let token: String = ro(&data).query_row(
@@ -702,12 +703,9 @@ fn run(point: &str, cut: Option<&str>) {
                     assert!(matches!(state.as_str(), "lost" | "stopped"), "{state}");
                     state == "stopped"
                 });
-                assert_eq!(fs::read_to_string(dir.join("starts")).unwrap().trim(), "1");
-                assert!(!root.join("worker-bound").exists());
-                assert!(harness_of(&dir).is_none());
-                return;
+            } else {
+                assert!(remaining.is_empty(), "{remaining:?}");
             }
-            assert!(remaining.is_empty(), "{remaining:?}");
         }
     } else if cut.is_some() {
         run.data.as_mut().unwrap().kill();
@@ -746,7 +744,7 @@ fn run(point: &str, cut: Option<&str>) {
     } else {
         assert!(alive(old_lead.0, old_lead.1));
     }
-    let g = if machine_kill && !close { 2 } else { 1 };
+    let g = if machine_kill && !close && !late { 2 } else { 1 };
     if close {
         run.until("close accounted", || {
             assert!(matches!(state().as_str(), "waiting" | "begun" | "effect"));
@@ -790,7 +788,7 @@ fn run(point: &str, cut: Option<&str>) {
         if let Some((pid, born)) = old[0] {
             assert!(!alive(pid, born));
         }
-    } else {
+    } else if !late {
         run.until("worker bound and up", || {
             let (generation, state) = current();
             assert!(!matches!(state.as_str(), "closed" | "stopped"), "{state}");
@@ -879,8 +877,21 @@ fn run(point: &str, cut: Option<&str>) {
         assert!(sidecar_of(&manager_dir).is_none());
     }
     run.until("teamlead reconnected", || {
-        ro_agent(&data, &names.lead) == Some((lead_before + u32::from(machine_kill), "idle".into()))
+        let (generation, state) = ro_agent(&data, &names.lead).unwrap();
+        let expected = lead_before + u32::from(machine_kill);
+        if generation < expected { return false }
+        assert_eq!(generation, expected, "the teamlead started again");
+        assert!(!matches!(state.as_str(), "stopped" | "closed"), "teamlead {generation} {state}");
+        state == "idle"
     });
+    if late {
+        // The worker's death can precede the teamlead's second launch.
+        // Check the worker again after the teamlead has actually come up.
+        assert_eq!(current(), (1, "stopped".into()));
+        assert_eq!(fs::read_to_string(dir.join("starts")).unwrap().trim(), "1");
+        assert!(!root.join("worker-bound").exists());
+        assert!(harness_of(&dir).is_none());
+    }
     run.check("completion");
 }
 
