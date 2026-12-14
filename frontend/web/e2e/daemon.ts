@@ -207,6 +207,9 @@ export async function served(binary: string, data: string, port: number, env: No
         if (line === word) {
           machine = spawn(binary, ['machine', '--data', data, '--port', '0'], { env, stdio: ['ignore', log, log] })
           watch('machine', machine)
+        } else if (line.startsWith('refused ')) {
+          clearTimeout(until)
+          fail(new Error(line))
         } else if (machine && line === binding) {
           clearTimeout(until)
           bound = true

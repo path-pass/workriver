@@ -64,7 +64,10 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
             before(b, instance)
         })),
     }, lock)?;
-    opened.on_bound(|machine| println!("bound {machine}"));
+    opened.on_opening(|machine, result| match result {
+        Ok(()) => println!("bound {machine}"),
+        Err(code) => println!("refused {machine}: {code}"),
+    });
     let b = opened.parts().b;
     // The places its agents start in: nothing of the next model makes them yet (a start
     // runs its harness in the agent's directory, which must be there), so the daemon makes

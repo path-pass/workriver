@@ -116,6 +116,17 @@ fn prepared(root: &Path) -> PathBuf {
 }
 
 #[test]
+fn a_refused_opening_reports_the_machine_and_reason() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let me = workriver::dev::machine_of(&data).unwrap().unwrap();
+    let db = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    db.execute("UPDATE machine SET command_table=?1", [workriver_unit::new_id()]).unwrap();
+    let refused = Serve::start(&data).err().expect("a different command table was accepted");
+    assert_eq!(refused, format!("refused {me}: projects.other_table"));
+}
+
+#[test]
 fn a_start_neither_registers_harnesses_nor_changes_the_machine() {
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());

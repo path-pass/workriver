@@ -45,6 +45,8 @@ impl Pair {
                 if line.starts_with("serving ") {
                     s.port = line.rsplit(':').next().unwrap().parse().expect("serving names its address");
                     s.machine = Some(machine.spawn().map_err(|e| e.to_string())?);
+                } else if line.starts_with("refused ") {
+                    return Err(line);
                 } else if let Some(id) = line.strip_prefix("bound ") {
                     assert_eq!(id, workriver::dev::machine_of(data).unwrap().unwrap().as_str());
                     s.bound = true;

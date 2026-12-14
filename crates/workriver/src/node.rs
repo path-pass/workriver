@@ -250,8 +250,8 @@ impl Opened {
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn on_bound(&self, ready: fn(&MachineId)) {
-        self.link.as_ref().unwrap().ready.set(ready).unwrap();
+    pub(crate) fn on_opening(&self, report: fn(&MachineId, Result<(), &str>)) {
+        self.link.as_ref().unwrap().opening_result.set(report).unwrap();
     }
 
     /// What was put together: a caller may read and record through it before the start.

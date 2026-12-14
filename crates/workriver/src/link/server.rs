@@ -145,7 +145,7 @@ pub struct Server {
     // installed only once that runtime exists, before listening.
     data: std::sync::OnceLock<(Parts, Handle)>,
     #[cfg(feature = "dev")]
-    pub(crate) ready: std::sync::OnceLock<fn(&MachineId)>,
+    pub(crate) opening_result: std::sync::OnceLock<fn(&MachineId, Result<(), &str>)>,
     next: AtomicU64,
     #[cfg(feature = "stand-in")]
     pub checked: Option<Arc<dyn Fn(Conn) + Send + Sync>>,
@@ -159,7 +159,7 @@ impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
         Self { db, bind: Default::default(), opening: Default::default(), data: Default::default(),
             #[cfg(feature = "dev")]
-            ready: Default::default(),
+            opening_result: Default::default(),
             next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             checked: None,
@@ -245,6 +245,12 @@ impl Server {
             Err(e) => {
                 drop(turn);
                 tracing::warn!(machine = %id, error = %e, "machine opening refused");
+                #[cfg(feature = "dev")]
+                if let Some(report) = self.opening_result.get() {
+                    let code = e.downcast_ref::<access::Error>().map(access::Error::code)
+                        .unwrap_or(if wire::oversized(&e) { "1009" } else { "1008" });
+                    report(&id, Err(code));
+                }
                 if !matches!(e.downcast_ref::<crate::access::Error>(), Some(crate::access::Error::Fault(_))) {
                     self.refused.lock().unwrap().insert(id, Refusal { at: SystemTime::now(), reason: e.to_string() });
                 }
@@ -270,7 +276,7 @@ impl Server {
         if let Some((_, queue)) = self.data.get() {
             queue.put(Event::LinkOpened { machine: guard.id.clone() });
             #[cfg(feature = "dev")]
-            if let Some(ready) = self.ready.get() { ready(&guard.id) }
+            if let Some(report) = self.opening_result.get() { report(&guard.id, Ok(())) }
         }
         drop(turn);
         let guard = &guard;

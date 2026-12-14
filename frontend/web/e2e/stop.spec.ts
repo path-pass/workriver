@@ -49,6 +49,18 @@ async function live(data: string): Promise<string[]> {
   return up
 }
 
+test('a refused opening reports the reason and releases both locks', async () => {
+  const { dir, data } = shared()
+  try {
+    execFileSync('sqlite3', [join(data, 'workriver.sqlite'), 'UPDATE machine SET command_table=id'])
+    await expect(target(data)).rejects.toThrow(/refused .+: projects\.other_table/)
+    expect(held(join(data, 'serve.lock'))).toBe(false)
+    expect(held(join(data, 'lock'))).toBe(false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('a refused machine start reaps the page and releases the outer lock', async () => {
   const { dir, data } = shared()
   const pin = await hold(join(data, 'lock'))
