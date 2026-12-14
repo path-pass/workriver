@@ -109,7 +109,6 @@ impl Remote {
 pub fn machine_service(args: &[String]) -> i32 {
     let root = PathBuf::from(&args[0]);
     let data = root.join("machine");
-    fs::create_dir_all(&data).unwrap();
     let lock = daemon_node::take_lock(&data).unwrap();
     workriver_sidecar::host::lock::Holder::me(None).unwrap().write(&lock, &data.join("lock")).unwrap();
     let queue = Handle::new();
