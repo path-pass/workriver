@@ -120,6 +120,27 @@ fn role(r: Role) -> &'static str {
     }
 }
 
+/// Make both places on the machine executing the start. Unlike an instance
+/// directory a project's existing contents and permissions belong to its user.
+pub(crate) fn project_places(data: &Path, project: &crate::ids::ProjectId) -> Result<(PathBuf, PathBuf), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let manager = crate::projects::manager_dir(data, project);
+    let repo = crate::projects::project_dir(data, project);
+    for place in [&manager, &repo] {
+        for path in [place.parent().unwrap(), place.as_path()] {
+            match std::fs::DirBuilder::new().mode(0o700).create(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let m = path.symlink_metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+                    if !m.is_dir() { return Err(format!("{} must be a directory, not a link or file", path.display())) }
+                }
+                Err(e) => return Err(format!("{} cannot be made: {e}", path.display())),
+            }
+        }
+    }
+    Ok((manager, repo))
+}
+
 impl Sidecars {
     pub(super) fn launch_file(&self, l: &Launch, harness_path: PathBuf, dir: &File) -> Result<(), String> {
         let port = self.s.port;
@@ -128,6 +149,7 @@ impl Sidecars {
             Some(read) => read(&self.s.data)?,
             None => port,
         };
+        let (manager, repo) = project_places(&self.s.data, &l.project)?;
         let file = wl::Launch {
             protocol: PROTOCOL,
             agent: l.agent.to_string(),
@@ -137,7 +159,11 @@ impl Sidecars {
             harness: l.harness.clone(),
             harness_path,
             model: l.model.clone(),
-            dir: PathBuf::from(&l.dir),
+            dir: match l.role {
+                Role::Manager => manager,
+                Role::Teamlead => repo,
+                Role::Worker => PathBuf::from(&l.dir),
+            },
             resume: l.resume.clone(),
             daemon: format!("ws://127.0.0.1:{}/api/sidecar", self.s.port),
             home: self.s.data.clone(),

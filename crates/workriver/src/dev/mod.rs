@@ -117,14 +117,6 @@ fn private_down(under: &Path, path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The places a project's agents start in on this machine, under the data directory `data`:
-/// the manager's and the project's (`projects::manager_dir`, `projects::project_dir`). Nothing
-/// of the next model makes them yet, and a start runs its harness there.
-pub fn places(data: &Path, project: &crate::ids::ProjectId) -> anyhow::Result<()> {
-    private_down(data, &crate::projects::manager_dir(data, project))?;
-    private_down(data, &crate::projects::project_dir(data, project))
-}
-
 /// An agent's instance directory, `<data>/agents/<id>/`, as the runtime makes it.
 pub fn instance(data: &Path, agent: &crate::ids::AgentId) -> anyhow::Result<PathBuf> {
     let dir = data.join("agents").join(agent.as_str());

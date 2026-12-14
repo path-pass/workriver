@@ -429,7 +429,7 @@ impl Gen {
             };
             let project = m("project add", projects::add_project(a.b, a.here, &self.user, &agents::RoleRows(a.b), &new))?;
             // Its agents' places on the first machine, as `serve` makes them.
-            super::places(&a.data, &project)?;
+            crate::agents::sidecars::project_places(&a.data, &project).map_err(anyhow::Error::msg)?;
             let mut repos = Vec::new();
             for (k, repo) in ["app", "infra", "docs"].iter().enumerate().take(2 + i % 2) {
                 let source = if k == 1 && self.machines.len() > 1 {
