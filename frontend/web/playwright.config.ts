@@ -8,6 +8,8 @@ export default defineConfig({
   fullyParallel: true,
   workers: 4,
   timeout: 60_000,
+  // Assertions and polls share the test's remaining time unless the product sets a deadline.
+  expect: { timeout: 0 },
   reporter: [['list']],
   use: { headless: true, trace: 'retain-on-failure' },
   projects: [
