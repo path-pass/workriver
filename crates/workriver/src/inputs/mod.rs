@@ -266,8 +266,8 @@ pub fn owed<B: InputsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> R
 pub fn swept<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, machine: &MachineId, order: &ActionId, report: &CloseOutcome) -> Result<(), Fault> {
     let broken = || Fault::new(FaultKind::Broken, format!("a user's sweep came back as {order}, which is no sweep's order"));
     let id = order.as_str().strip_prefix("order:").and_then(|t| InputId::parse(t).ok()).ok_or_else(broken)?;
-    let sweep = b.sweep(O, B::view(unit), &id)?.filter(|s| &s.machine == machine).ok_or_else(broken)?;
-    if sweep.report.is_some() { return Ok(()) }
+    b.sweep(O, B::view(unit), &id)?.filter(|s| &s.machine == machine).ok_or_else(broken)?;
+    // The port confirms only an accepted sweep. A repeat keeps its first report.
     b.confirm(O, unit, &id, report)?;
     Ok(())
 }

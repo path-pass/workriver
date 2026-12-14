@@ -969,6 +969,27 @@ fn a_starting_generation_the_machine_shows_dead_is_recorded_dead_and_its_close_c
 // ---- round 2: evidence names its delivery ---------------------------------------------------
 
 #[test]
+fn a_late_sweep_cannot_close_a_start_the_row_does_not_show_stopped() {
+    let t = up();
+    let x = t.x();
+    lose(&t, &x);
+    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let close = close_of(&t, &x);
+    let action = t.row(&close).action();
+    let lost = t.agent(&x);
+    t.m.dead.lock().unwrap().insert((x.clone(), 1));
+    t.tell(Event::Look { agent: x.clone() });
+    let end = t.run_to(|e| matches!(e, Event::Swept(s) if s.action.0 == action));
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    // Restore the row from before the look. The close itself is still owed.
+    t.k.w.n.put_row(&lost);
+    t.handle(end);
+    assert_eq!(t.agent(&x), lost);
+    assert_eq!(t.state(&close).0, State::Waiting);
+    t.no_failures();
+}
+
+#[test]
 fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
     let t = up();
     let x = t.x();
@@ -2885,6 +2906,38 @@ fn a_dead_start_found_after_its_deadline_is_not_started_again() {
     }});
     assert_eq!(t.agent(&x).generation, g);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn a_spawn_failure_before_the_launch_tokens_exist_changes_nothing() {
+    let (t, x, g) = resuming();
+    let before = t.agent(&x);
+    assert_eq!(before.state, AgentState::Starting);
+    t.handle(Event::Report {
+        agent: x.clone(), generation: g,
+        report: agents::Report::Spawned(Err(agents::Fail::Failed("no child".into())), Default::default()),
+    });
+    assert_eq!(t.agent(&x), before);
+    t.no_failures();
+}
+
+#[test]
+fn a_spawn_failure_can_only_settle_its_own_machines_start() {
+    let (t, x, g) = resuming();
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.handle(Event::Changed);
+    let failed = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Spawned(Err(_), _) }
+        if agent == &x && *generation == g));
+    let before = t.agent(&x);
+    assert_eq!(before.state, AgentState::Starting);
+    let other = workriver::projects::Here { me: node::mid(node::B) };
+    let ag = agents::Agents { here: &other, ..t.ag() };
+    let h = agents::Consumer::default().handle(&ag, failed.clone(), t.clock.get());
+    assert!(h.failures.is_empty(), "{:?}", h.failures);
+    assert_eq!(t.agent(&x), before);
+    t.handle(failed);
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no child"));
     t.no_failures();
 }
 

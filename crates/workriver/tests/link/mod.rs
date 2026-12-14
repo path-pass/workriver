@@ -989,9 +989,8 @@ pub fn restart_rows() {
     assert_eq!(row(&a), (2, Stopped));
 }
 
-pub fn older() {
-    use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
-    use workriver_unit::new_id;
+/// The real data service. The test drives the machine end of api.sock.
+fn api() -> (Case, Arc<workriver::link::server::Server>, tokio::runtime::Runtime) {
     let owner = Owner::new();
     let data = owner.data.clone();
     let port = free_port();
@@ -1004,30 +1003,57 @@ pub fn older() {
     let c = Case::build(up, data.clone(), port, Some(owner), false, false);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let listener = rt.block_on(workriver::link::server::Listener::bind(&data)).unwrap();
-    let _serve = rt.spawn(listener.serve(server.clone()));
-    let socket = || {
-        let s = std::os::unix::net::UnixStream::connect(data.join("api.sock")).unwrap();
-        s.set_read_timeout(Some(BOUND)).unwrap();
-        s
-    };
-    let bind = |machine: &str, table: &str, start: &str, acted| {
-        let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
-        req.headers_mut().insert("x-workriver-machine", machine.parse().unwrap());
-        let (mut ws, _) = tungstenite::client(req, socket()).unwrap();
-        ws.send(Message::text(json!({"machine":machine,"start":start,"command_table":table,"remaining":[],"acted":acted}).to_string())).unwrap();
-        until("opening taken", || server.bound(&node::mid(machine)).filter(|m| m.start == start));
-        ws
-    };
+    rt.spawn(listener.serve(server.clone()));
+    (c, server, rt)
+}
+
+type MachineSocket = tokio_tungstenite::tungstenite::WebSocket<std::os::unix::net::UnixStream>;
+
+fn down(ws: &mut MachineSocket) -> serde_json::Value {
+    use tokio_tungstenite::tungstenite::Message;
+    loop {
+        match ws.read().unwrap() {
+            Message::Text(text) => return serde_json::from_str(&text).unwrap(),
+            Message::Ping(_) | Message::Pong(_) => continue,
+            _ => panic!("the link ended or sent an invalid frame"),
+        }
+    }
+}
+
+fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table: &str, start: &str, acted: serde_json::Value) -> MachineSocket {
+    use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
+    let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
+    req.headers_mut().insert("x-workriver-machine", machine.parse().unwrap());
+    let socket = std::os::unix::net::UnixStream::connect(c.data.join("api.sock")).unwrap();
+    let (mut ws, _) = tungstenite::client(req, socket).unwrap();
+    ws.send(Message::text(json!({"machine":machine,"start":start,"command_table":table,"remaining":[],"acted":acted}).to_string())).unwrap();
+    let id = node::mid(machine);
+    let by = Instant::now() + Duration::from_secs(33);
+    wait(|| {
+        assert!(Instant::now() < by, "no binding by the opening deadline");
+        assert!(server.refused(&id).is_none(), "opening refused");
+        server.bound(&id).is_some_and(|m| m.start == start)
+    });
+    ws
+}
+
+fn post(c: &Case, method: &str, machine: &str, table: &str, value: serde_json::Value) -> String {
+    let mut s = std::os::unix::net::UnixStream::connect(c.data.join("api.sock")).unwrap();
+    let body = value.to_string();
+    write!(s, "POST /api/v1/{method} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len()).unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+pub fn older() {
+    use workriver_unit::new_id;
+    let (c, server, _rt) = api();
+    let bind = |machine: &str, table: &str, start: &str, acted| bind(&c, &server, machine, table, start, acted);
     let table = new_id();
     let manager = &c.users.as_ref().unwrap().manager;
-    let report = |n: u32, table: &str| {
-        let mut s = socket();
-        let body = json!({"Start":{"agent":manager,"generation":n,"result":{"Ok":1},"before":agents::CloseOutcome::default(),"left":{"Ok":null}}}).to_string();
-        write!(s, "POST /api/v1/outcome HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {}\r\nx-workriver-command-table: {table}\r\n\r\n{body}",body.len(),node::A).unwrap();
-        let mut answer = String::new();
-        s.read_to_string(&mut answer).unwrap();
-        answer
-    };
+    let report = |n: u32, table: &str| post(&c, "outcome", node::A, table,
+        json!({"Start":{"agent":manager,"generation":n,"result":{"Ok":1},"before":agents::CloseOutcome::default(),"left":{"Ok":null}}}));
     let user = c.user_token();
     let status = |id: &str| c.http("POST", &format!("/api/machines/{id}/remove"), &user, None).0;
     let first = new_id();
@@ -1037,7 +1063,7 @@ pub fn older() {
     assert!(access::older(c.b()).is_none());
     // The same statement is harmless before we put the older data back.
     let db = c.n.raw();
-    let copy = data.join("copy");
+    let copy = c.data.join("copy");
     db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
     let b = node::mid(node::B);
     let worker = c.n.put_agent(Role::Worker, &c.users.as_ref().unwrap().project, Some(&c.names.intent),
@@ -1061,8 +1087,8 @@ pub fn older() {
     server.order(agents::MachineOrder::Sweep(agents::ActionId(new_id()), agents::SweepTarget::Processes(Vec::new())));
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
-        let frame = here.read().unwrap().into_text().unwrap();
-        assert!(frame.contains("Processes") && !frame.contains("Order"), "{frame}");
+        let frame = down(&mut here);
+        assert!(frame["Processes"]["request"].is_string(), "{frame}");
         drop(here);
         assert!(read.join().unwrap().is_err());
     });
@@ -1088,4 +1114,77 @@ pub fn older() {
     assert!(access::older(c.b()).unwrap().contains("here started"));
     assert!(server.bound(&node::mid(node::A)).is_some());
     assert_ne!(status(node::A), 200);
+}
+
+enum Refusal {
+    OtherMachine,
+    OtherTable,
+    FailedCommit,
+}
+
+pub fn outcome_other_machine() {
+    sweep_report(Refusal::OtherMachine);
+}
+
+pub fn outcome_other_table() {
+    sweep_report(Refusal::OtherTable);
+}
+
+pub fn outcome_failed_commit() {
+    sweep_report(Refusal::FailedCommit);
+}
+
+fn sweep_report(first: Refusal) {
+    use workriver::inputs::{self, InputView};
+    use workriver_unit::new_id;
+    let (c, server, _rt) = api();
+    let table = new_id();
+    let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
+    let user = &c.users.as_ref().unwrap().user;
+    let entry = agents::Entry {
+        pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()),
+        agent: c.names.lead.clone(), sidecar: false, fence: None, command: "none".into(),
+    };
+    let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
+    let sweep = inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap();
+    let order = inputs::order(&sweep.id);
+    let frame = down(&mut ws);
+    assert_eq!(frame["Order"]["Sweep"][0], json!(order));
+    let report = agents::Swept { action: order, of: None, outcome: vec![], incomplete: vec![], superseded: false, failed: None };
+    let send = |machine: &str, table: &str| post(&c, "outcome", machine, table, json!({"Sweep":report}));
+    let receipt = || match c.b().read(|v| inputs::show_input(c.b(), v, user, &sweep.id)).unwrap() {
+        InputView::Sweep(s) => s,
+        _ => panic!("expected a sweep"),
+    };
+    match first {
+        Refusal::OtherMachine => assert!(send(node::B, &table).starts_with("HTTP/1.1 401")),
+        Refusal::OtherTable => assert!(send(node::A, &new_id()).starts_with("HTTP/1.1 401")),
+        Refusal::FailedCommit => {
+            let db = c.n.raw();
+            db.execute_batch("CREATE TRIGGER fail_confirm AFTER UPDATE OF progress ON sweep BEGIN SELECT RAISE(ABORT,'failed'); END").unwrap();
+            assert!(send(node::A, &table).starts_with("HTTP/1.1 503"));
+            db.execute_batch("DROP TRIGGER fail_confirm").unwrap();
+        }
+    }
+    assert_eq!(receipt(), sweep);
+    assert!(send(node::A, &table).starts_with("HTTP/1.1 200"));
+    assert_eq!(receipt().report, Some(report.as_close()));
+}
+
+pub fn processes_other_table() {
+    use workriver_unit::new_id;
+    let (c, server, _rt) = api();
+    let table = new_id();
+    let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
+    std::thread::scope(|scope| {
+        let read = scope.spawn(|| server.processes());
+        let frame = down(&mut ws);
+        let request = frame["Processes"]["request"].as_str().unwrap();
+        let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![] };
+        let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":seen}}));
+        assert!(answer(&new_id()).starts_with("HTTP/1.1 401"));
+        assert!(answer(&table).starts_with("HTTP/1.1 200"));
+        drop(ws);
+        assert_eq!(read.join().unwrap(), Ok(seen));
+    });
 }
