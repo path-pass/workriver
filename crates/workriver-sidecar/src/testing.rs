@@ -1616,8 +1616,7 @@ pub mod program {
                             let release = std::env::var("FAKE_RELEASE").unwrap();
                             let out = out.clone();
                             std::thread::spawn(move || {
-                                let until = Instant::now() + Duration::from_secs(60);
-                                while !Path::new(&release).exists() && Instant::now() < until {
+                                while !Path::new(&release).exists() {
                                     std::thread::sleep(Duration::from_millis(10));
                                 }
                                 let mut o = out.lock().unwrap();

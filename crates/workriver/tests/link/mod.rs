@@ -379,7 +379,13 @@ fn run(point: &str, cut: Option<&str>) {
             assert_eq!(state(), "waiting");
             assert!(old[0].is_none());
         }
-        "A3" | "A4" | "A6" => assert_eq!(current(), (1, "starting".into())),
+        // Spawned is held, but the sidecar can already have said ready.
+        "A3" => {
+            let (generation, state) = current();
+            assert_eq!(generation, 1);
+            assert!(matches!(state.as_str(), "starting" | "idle"), "{state}");
+        }
+        "A4" | "A6" => assert_eq!(current(), (1, "starting".into())),
         "A5" => {
             run.until("the turn in progress", || current().1 == "working");
             assert!(previous_session.is_some());
@@ -446,7 +452,8 @@ fn run(point: &str, cut: Option<&str>) {
         }
     }
     if cut == Some("D-C5") {
-        run.until("the late report handled", || root.join("handled").exists());
+        let id = workriver::delivery::close_id(thing.as_ref().unwrap());
+        run.until("the late report handled", || fs::read_to_string(root.join("handled")).ok().as_ref() == Some(&id));
     }
     if point == "C1" {
         fs::write(dir.join("resume"), "").unwrap();
@@ -523,6 +530,7 @@ fn run(point: &str, cut: Option<&str>) {
                         fs::read_to_string(root.join("regiven")).ok().as_ref() == prompt.as_ref()
                     });
                 }
+                assert_eq!(state(), "begun");
                 fs::write(dir.join("release"), "").unwrap();
             }
             let expected = if point == "A5" && machine_kill { "unknown" } else { "effect" };
@@ -559,6 +567,13 @@ fn run(point: &str, cut: Option<&str>) {
     }
     if !machine_kill && let Some(at) = at {
         assert_eq!(deadline(), at);
+    }
+    // A row already idle before the restart cannot prove a new hello.
+    if cut.is_some() && !machine_kill {
+        run.until("teamlead hello", || root.join(names.lead.as_str()).exists());
+        if point == "A5" {
+            run.until("manager hello", || root.join(manager.as_str()).exists());
+        }
     }
     if point == "A5" {
         assert_eq!(session(), previous_session);

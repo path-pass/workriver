@@ -6,7 +6,7 @@
 //! that runs until it is killed. With no role it runs the cases; arguments that are not flags
 //! choose cases by a part of their name.
 //!
-//! Every wait has a bound (10 s, with what was waited for in the failure); every process a
+//! Link cases watch both services with one guard for a hung run. Every process a
 //! case started (sidecars, harnesses, daemons) is ended by its guard, by pid and start time,
 //! also when the case fails; ports are chosen by the system and never 47820.
 
@@ -5279,10 +5279,19 @@ fn close_unconfirmed() {
     std::fs::remove_file(dir.join("linger")).unwrap();
 }
 
+// A cut runs its own control first. A3 has only the return until M8.
+// Keep the three launch deadline cases behind --link.
+macro_rules! link_case {
+    ($name:literal) => {
+        ($name, || assert_eq!(link::cases(&[$name.into()]), 0))
+    };
+}
+
 const CASES: &[(&str, fn())] = &[
     ("exited_before_reaping", exited_before_reaping),
-    ("D-A1", || assert_eq!(link::cases(&["D-A1".into()]), 0)),
-    ("D-A2", || assert_eq!(link::cases(&["D-A2".into()]), 0)),
+    link_case!("D-A1"), link_case!("D-A2"), link_case!("A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("A6"),
+    link_case!("D-P1"), link_case!("D-P2"),
+    link_case!("D-C1"), link_case!("D-C2"), link_case!("D-C3"), link_case!("D-C4"), link_case!("D-C5"),
     ("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish), ("close_unconfirmed", close_unconfirmed)];
 
 fn cases(args: &[String]) -> i32 {

@@ -49,7 +49,8 @@ impl Remote {
                     let pass = queue.passes();
                     queue.changed();
                     while queue.passes() == pass { std::thread::yield_now(); }
-                    fs::write(dir.join("handled"), "").unwrap();
+                    assert_eq!(queue.begun(), 1, "the same consumer handled the late report");
+                    fs::write(dir.join("handled"), action.as_str()).unwrap();
                 }
             }
         });
@@ -82,6 +83,9 @@ impl Remote {
     pub fn notice(&self, e: &Event) {
         match e {
             Event::Connected { agent, conn, .. } => {
+                if self.restarted {
+                    fs::write(self.root.join(agent.as_str()), "").unwrap();
+                }
                 if fs::read_to_string(self.root.join("worker")).ok().as_deref() == Some(agent.as_str()) {
                     *guard(&self.worker) = Some(*conn);
                 }
@@ -89,7 +93,7 @@ impl Remote {
             Event::Frame { conn, frame } if *guard(&self.worker) == Some(*conn) => match frame {
                 // Only a give on this new worker binding can elicit the
                 // existing prompt's entry while the harness is held.
-                ToDaemon::Entry(e) if self.restarted && e.id.starts_with("prompt:") => {
+                ToDaemon::Entry(e) if self.restarted && e.id.starts_with("prompt:") && !matches!(e.state, EntryState::Ended { .. }) => {
                     fs::write(self.root.join("regiven"), &e.id).unwrap();
                 }
                 ToDaemon::Entry(e) if matches!(e.state, EntryState::Ended { .. }) && e.id.starts_with("prompt:") => hold(&self.root, "P2"),
@@ -133,9 +137,10 @@ pub fn machine_service(args: &[String]) -> i32 {
     std::thread::spawn(move || {
         loop {
             let event = queue.next_report();
-            if let Event::Report { agent, report: agents::Report::Spawned(..), .. } = &event
+            if let Event::Report { agent, report: agents::Report::Spawned(result, _), .. } = &event
                 && fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str())
             {
+                assert!(result.is_ok(), "the worker spawn failed: {result:?}");
                 hold(&path, "A3");
             }
             // A report to a service the test killed is lost on today's runtime.
