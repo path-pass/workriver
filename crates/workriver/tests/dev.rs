@@ -82,6 +82,16 @@ fn listens(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_err()
 }
 
+#[test]
+fn the_project_count_decides_whether_a_profile_is_empty() {
+    let mut p = profile::named("empty").unwrap();
+    p.name = "unnamed".into();
+    p.check().unwrap();
+    p.name = "empty".into();
+    p.projects = 1;
+    assert!(p.check().is_err());
+}
+
 /// `seed`, and what it reported.
 fn seed(data: &Path, profile: &str, seed: u64) -> serde_json::Value {
     let out = Command::new(EXE).args(["seed", "--data"]).arg(data).args(["--profile", profile, "--seed", &seed.to_string()]).output().unwrap();
