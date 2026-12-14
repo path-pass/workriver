@@ -1,7 +1,4 @@
-//! Baseline for the cuts. Carry today's local Runtime calls to the other
-//! process unchanged, including their synchronous returns. No retry, replay,
-//! machine opening or recovery here. The sidecars still connect directly to
-//! the data service. Steps 5–7 replace this file with the product link.
+//! Only orders and their outcomes still use the temporary test sockets.
 use super::*;
 use agents::MachineOrder;
 use std::os::unix::net::UnixStream;
@@ -26,11 +23,12 @@ fn read<T: serde::de::DeserializeOwned>(s: &UnixStream) -> T {
 pub struct Remote {
     root: PathBuf,
     worker: Mutex<Option<Conn>>,
+    pub server: Arc<workriver::link::server::Server>,
     restarted: bool,
 }
 
 impl Remote {
-    pub fn new(root: &Path, spy: &Spy) -> Remote {
+    pub fn new(root: &Path, spy: &Arc<Spy>, opened: &mut Opened) -> Remote {
         let dir = root.to_owned();
         let reports = listen(&root.join("reports"));
         let queue = spy.queue.get().unwrap().clone();
@@ -54,7 +52,12 @@ impl Remote {
                 }
             }
         });
-        Remote { root: root.to_owned(), worker: Mutex::default(), restarted: root.join("prepared").exists() }
+        let mut server = opened.machine_server();
+        let tap = Arc::downgrade(spy);
+        server.notice = Some(Arc::new(move |event| {
+            if let Some(spy) = tap.upgrade() { spy.remote.get().unwrap().notice(event) }
+        }));
+        Remote { root: root.to_owned(), worker: Mutex::default(), server: Arc::new(server), restarted: root.join("prepared").exists() }
     }
 
     pub fn order(&self, order: MachineOrder, pending: &mut Vec<Event>) {
@@ -81,9 +84,10 @@ impl Remote {
     }
 
     pub fn notice(&self, e: &Event) {
+        let reopened = self.restarted || self.root.join("restore").exists();
         match e {
             Event::Connected { agent, conn, .. } => {
-                if self.restarted {
+                if reopened {
                     fs::write(self.root.join(agent.as_str()), "").unwrap();
                 }
                 if fs::read_to_string(self.root.join("worker")).ok().as_deref() == Some(agent.as_str()) {
@@ -93,7 +97,7 @@ impl Remote {
             Event::Frame { conn, frame } if *guard(&self.worker) == Some(*conn) => match frame {
                 // Only a give on this new worker binding can elicit the
                 // existing prompt's entry while the harness is held.
-                ToDaemon::Entry(e) if self.restarted && e.id.starts_with("prompt:") && !matches!(e.state, EntryState::Ended { .. }) => {
+                ToDaemon::Entry(e) if reopened && e.id.starts_with("prompt:") && !matches!(e.state, EntryState::Ended { .. }) => {
                     fs::write(self.root.join("regiven"), &e.id).unwrap();
                 }
                 ToDaemon::Entry(e) if matches!(e.state, EntryState::Ended { .. }) && e.id.starts_with("prompt:") => hold(&self.root, "P2"),
@@ -109,9 +113,6 @@ impl Remote {
 pub fn machine_service(args: &[String]) -> i32 {
     let root = PathBuf::from(&args[0]);
     let data = root.join("machine");
-    let lock = daemon_node::take_lock(&data).unwrap();
-    workriver_sidecar::host::lock::Holder::me(None).unwrap().write(&lock, &data.join("lock")).unwrap();
-    let queue = Handle::new();
     let settings = sidecars::Settings {
         data: data.clone(),
         port: args[1].parse().unwrap(),
@@ -120,7 +121,8 @@ pub fn machine_service(args: &[String]) -> i32 {
         command: vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()],
         bounds: Bounds::default(),
     };
-    let rt: &'static Sidecars = Box::leak(Box::new(Sidecars::new(settings, queue.clone())));
+    let machine = workriver::machine::Machine::new(node::mid(node::A), root.join("data/api.sock"), settings).unwrap();
+    let rt = machine.sidecars;
     let path = root.clone();
     rt.gate(sidecars::Gates {
         sweep_at: Some(Arc::new(move |p, a| match p {
@@ -133,9 +135,9 @@ pub fn machine_service(args: &[String]) -> i32 {
     });
     let reports = root.join("reports");
     let path = root.clone();
+    let runner = machine.clone();
     std::thread::spawn(move || {
-        loop {
-            let event = queue.next_report();
+        runner.run(move |event| {
             if let Event::Report { agent, report: agents::Report::Spawned(result, _), .. } = &event
                 && fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str())
             {
@@ -146,7 +148,7 @@ pub fn machine_service(args: &[String]) -> i32 {
             if let Ok(s) = UnixStream::connect(&reports) {
                 drop(send(&s, &event));
             }
-        }
+        }).unwrap();
     });
     let orders = listen(&root.join("orders"));
     fs::write(root.join("ready"), "").unwrap();
@@ -157,7 +159,7 @@ pub fn machine_service(args: &[String]) -> i32 {
             fs::write(root.join("worker"), l.agent.as_str()).unwrap();
         }
         let mut pending = Vec::new();
-        rt.order(order, &mut pending);
+        machine.order(order, &mut pending);
         for event in &pending {
             if let Event::Report { agent, generation, report: agents::Report::Killed(Killed::Signalled, _) } = event {
                 writeln!(fs::OpenOptions::new().create(true).append(true).open(root.join("signals")).unwrap(), "{agent} {generation}").unwrap();

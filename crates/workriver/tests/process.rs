@@ -1116,11 +1116,12 @@ impl Runtime for Spied {
         if let FromDaemon::Give { deliveries } = &frame {
             guard(&self.spy.first_give).entry(to).or_insert_with(|| deliveries.iter().map(|d| d.id.clone()).collect());
         }
-        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); }
+        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); return m.server.publish(to, frame) }
         self.inner.publish(to, frame)
     }
 
     fn hang_up(&self, conn: Conn) {
+        if let Some(m) = self.spy.remote.get() { return m.server.hang_up(conn) }
         self.inner.hang_up(conn)
     }
 
@@ -1128,6 +1129,7 @@ impl Runtime for Spied {
         if self.spy.panic_hang_up.load(Ordering::SeqCst) {
             panic!("the test's runtime panics in hang_up_all");
         }
+        if let Some(m) = self.spy.remote.get() { return m.server.hang_up_all() }
         self.inner.hang_up_all()
     }
 
@@ -1211,7 +1213,6 @@ impl Attach for Spied {
                 spy.in_slow_frame.store(false, Ordering::SeqCst);
             }
             let r = authenticate(conn, frame);
-            if let (Some(m), Ok(e)) = (spy.remote.get(), &r) { m.notice(e); }
             if let Ok(Event::Connected { agent, .. }) = &r {
                 guard(&spy.hellos).push((agent.clone(), conn));
             }
@@ -5267,6 +5268,7 @@ macro_rules! link_case {
 }
 
 const CASES: &[(&str, fn())] = &[
+    ("link_disconnect", link::disconnect),
     ("link_wait_fails_on_a_failed_start", link::wait_failure),
     ("exited_before_reaping", exited_before_reaping),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("A6"),

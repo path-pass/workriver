@@ -150,9 +150,23 @@ pub fn data_service(args: &[String]) -> i32 {
     let data = root.join("data");
     let port = args[1].parse().unwrap();
     let point = args[2].as_str();
-    let opened = open(&data, port, &Opts::default()).unwrap();
-    let remote = Remote::new(root, &opened.spy);
+    let mut opened = open(&data, 0, &Opts::default()).unwrap();
+    let remote = Remote::new(root, &opened.spy, &mut opened.opened);
+    let server = remote.server.clone();
     assert!(opened.spy.remote.set(remote).is_ok());
+    let path = data.clone();
+    let gates = root.to_owned();
+    std::thread::spawn(move || {
+        use workriver::link::server::Listener;
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let listener = runtime.block_on(Listener::bind(&path)).unwrap();
+        let service = runtime.spawn(listener.serve(server.clone()));
+        wait(|| gates.join("cut").exists());
+        service.abort();
+        assert!(runtime.block_on(service).unwrap_err().is_cancelled());
+        wait(|| gates.join("restore").exists());
+        runtime.block_on(async { Listener::bind(&path).await.unwrap().serve(server).await.unwrap() });
+    });
     if data.join("names.json").exists() {
         let _case = Case::from_up(opened, &data, port);
         fs::write(root.join("reopened"), "").unwrap();
@@ -165,6 +179,11 @@ pub fn data_service(args: &[String]) -> i32 {
         let u = c.users.as_ref().unwrap();
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
         up(&c, &u.manager, 2);
+        assert_eq!(upgrade_status(port, Some(&c.agent_token(&u.manager))), 401);
+        let old = Bound::Sidecar { agent: u.manager.clone(), generation: 1 };
+        let old = c.b().write(|unit| access::issue(c.b(), unit, &old)).unwrap();
+        assert_eq!(upgrade_status(port, Some(old.expose())), 401);
+        assert_eq!(upgrade_status(c.node.as_ref().unwrap().addr().port(), Some(old.expose())), 404);
     }
     // Read every committed change, including a stopped row overwritten
     // before the next read, and count settlements of the same delivery.
@@ -316,6 +335,11 @@ impl Run {
     }
 }
 
+/// The three roles lose only their connection, in the middle of a turn.
+pub fn disconnect() {
+    run("A5", Some("link"));
+}
+
 fn run(point: &str, cut: Option<&str>) {
     let mut owner = Owner::new();
     let root = owner.data.parent().unwrap().to_owned();
@@ -464,7 +488,24 @@ fn run(point: &str, cut: Option<&str>) {
     let at = (point == "A4").then(deadline);
     println!("{point} reached");
     let machine_kill = cut.is_some_and(|n| n.starts_with('M'));
-    if machine_kill {
+    if cut == Some("link") {
+        assert!(data.join("api.sock").exists(), "the data service must be listening on the socket file");
+        let wrong = access::Secret::sample();
+        assert_eq!(upgrade_status(port, Some(wrong.expose())), 401);
+        fs::write(root.join("cut"), "").unwrap();
+        run.until("only the bindings are lost", || {
+            assert_eq!(state(), "begun");
+            [&x, &names.lead, &manager].into_iter().all(|id| {
+                let (_, state) = ro_agent(&data, id).unwrap();
+                assert!(!matches!(state.as_str(), "closed" | "stopped" | "starting"), "{state}");
+                state == "lost"
+            })
+        });
+        assert_eq!(upgrade_status(port, Some(wrong.expose())), 503);
+        assert_eq!([sidecar_of(&dir), harness_of(&dir)], old);
+        assert_eq!(count(), 1);
+        fs::write(root.join("restore"), "").unwrap();
+    } else if machine_kill {
         run.machine.kill();
         fs::remove_file(root.join("ready")).unwrap();
         run.machine = Service::start(&root, "--link-machine-service", port, point);
@@ -544,6 +585,7 @@ fn run(point: &str, cut: Option<&str>) {
         run.until("worker bound and up", || {
             let (generation, state) = current();
             assert!(!matches!(state.as_str(), "closed" | "stopped"), "{state}");
+            assert!(generation <= g, "worker passed start {g} and reached {generation}");
             generation == g && matches!(state.as_str(), "idle" | "working")
         });
         if !machine_kill {
@@ -560,7 +602,7 @@ fn run(point: &str, cut: Option<&str>) {
         if message {
             if point == "A5" && !machine_kill {
                 assert_eq!(state(), "begun");
-                if cut == Some("D-A5") {
+                if matches!(cut, Some("D-A5" | "link")) {
                     run.until("the worker answered the new service's give", || {
                         fs::read_to_string(root.join("regiven")).ok().as_ref() == prompt.as_ref()
                     });
