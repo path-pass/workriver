@@ -3,7 +3,7 @@
 // when shown again (rule 4: page after page, until a page has no `newer`).
 import type { Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, settled, test } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test } from './fixtures'
 
 interface Message {
   id: string
@@ -402,7 +402,7 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   await expect(at).toBeInViewport()
 })
 
-test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
+fixedTest('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
   test.setTimeout(180_000)
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)
@@ -619,6 +619,7 @@ test('a_page_put_above_is_drawn_once_where_it_stays_and_moves_nothing', async ({
 
 test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   expect((await whole(d, `project:${harbor.id}`)).length, 'more than a page: one comes above').toBeGreaterThan(50)
   // The new message's to-do, made beforehand: its start posts its card in the project's channel.
   const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
@@ -649,6 +650,7 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
 
 test('a_list_opens_at_its_newest', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const all = await whole(d, `project:${harbor.id}`)
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
@@ -663,6 +665,7 @@ test('a_list_opens_at_its_newest', async ({ page, d }) => {
 test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, d }) => {
   await measuredLate(page)
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
@@ -752,6 +755,7 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
 
 test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_view', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
@@ -1062,6 +1066,7 @@ test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
 
 test('a_list_away_from_the_newest_goes_back_to_it_and_a_message_sent_there_is_drawn_there', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const place = `project:${harbor.id}`
   const first = (await whole(d, place))[0]!.id
   await signedIn(page, d)
@@ -1120,7 +1125,7 @@ test('a_list_with_a_message_pending_still_reads_its_older_pages', async ({ page,
   release()
 })
 
-test('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
+fixedTest('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)

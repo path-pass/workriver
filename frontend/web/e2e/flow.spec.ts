@@ -4,7 +4,7 @@
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, settled, test } from './fixtures'
+import { expect, settled, test, workersStopped } from './fixtures'
 
 interface Task {
   id: string
@@ -158,6 +158,7 @@ test('a_change_of_the_open_intent_redraws_no_node', async ({ page, d }) => {
   // The change the dev build gives live under an open flow today: the user's own edit of the
   // intent (W9). The graph reads again (an intent's notice) and draws nothing again.
   const i = await busiest(d)
+  await workersStopped(d, i)
   await openFlow(page, d, i.project, i.id)
   await settled(page)
   const w = await watchNodes(page)

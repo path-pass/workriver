@@ -1,7 +1,7 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
 // open view reads again; offline, what is shown stays and a bar says so.
 import { forward, project, type Forward } from './daemon'
-import { enter, expect, row, settled, test } from './fixtures'
+import { enter, expect, fixedTest, row, settled, test } from './fixtures'
 
 let net: Forward
 test.beforeEach(async ({ d }) => {
@@ -48,7 +48,7 @@ test('a_lost_connection_keeps_what_is_shown_and_reads_again_when_back', async ({
   await expect(row(page, 'i13')).toBeVisible()
 })
 
-test('the stream is one request while nothing changes', async ({ page, d }) => {
+fixedTest('the stream is one request while nothing changes', async ({ page, d }) => {
   const api: string[] = []
   page.on('request', r => new URL(r.url()).pathname.startsWith('/api/') && api.push(new URL(r.url()).pathname))
   await enter(page, d, 'harbor')

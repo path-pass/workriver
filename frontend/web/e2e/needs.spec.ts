@@ -3,7 +3,7 @@
 // a head opening its row where it is, and a new row's sound and notification (a request the
 // fake harness raises, as the Codex adapter writes it, while the page is open).
 import type { Page, Request } from '@playwright/test'
-import { expect, rewrite, test } from './fixtures'
+import { expect, managersRestarted, rewrite, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Needs {
@@ -64,6 +64,7 @@ function pageErrors(page: Page) {
 }
 
 test('the groups count what the service holds, in their order', async ({ page, d }) => {
+  await managersRestarted(d)
   const n = await needs(d)
   const messages = await unread(d)
   expect(n.gates.length, 'small has a gate waiting').toBeGreaterThan(0)
@@ -186,6 +187,7 @@ test("a request that comes while the page is open sounds and notifies once; it w
     }
     Object.assign(window, { AudioContext: Audio, Notification: Note })
   })
+  await managersRestarted(d)
   const harbor = await project(d, 'harbor')
   // An idle lead may still have the seed's hold message ahead of ours.
   let lead: { id: string; intent: string } | undefined

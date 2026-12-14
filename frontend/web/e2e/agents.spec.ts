@@ -5,7 +5,7 @@
 import type { Page } from '@playwright/test'
 import type { Agent } from '../src/next/api/wire'
 import { lostWorker, project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, placeOf, positioned, rewrite, running, settled, test } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, placeOf, positioned, rewrite, running, settled, test, workersStopped } from './fixtures'
 
 /** Harbor's intent `no`, and its live agents as the service lists them now. */
 async function intentOf(d: Daemon, no: number) {
@@ -28,6 +28,8 @@ const line = (page: Page, id: string) => page.locator(`li[data-agent="${id}"]`)
 
 test('the list: the teamlead first, then the workers by name, each with its role, start number and the row the service decided', async ({ page, d }) => {
   const i = await intentOf(d, 13)
+  await workersStopped(d, i)
+  await until(i, 'teamlead', a => a.situation.row === 'working')
   await openAgents(page, d, i)
   await settled(page)
   const agents = await i.live()
@@ -60,23 +62,8 @@ test('what waits under a line: held at an unconfirmed message, "may be stuck" pa
   await expect(line(page, stopped.id).locator('[data-order="stop"]')).toHaveText('your stop of turn 3: not delivered: that turn has ended')
 })
 
-// No agent of this copy runs or starts, so nothing writes to the agents while the case counts
-// reads: every agent but the managers closed, its close accounted for; each manager stopped by a
-// failed launch that waits for "start again". The agents closed in the seed, the reviewer among
-// them, are as seeded; the intent's live ones are closed beside them, and counted as they are.
-test.describe('fixed agents', () => {
-  test.use({
-    seeded: {
-      profile: 'small',
-      options: {
-        edit: `
-    update agent set state='closed', closed_generation=generation, close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role<>'manager' and not (closed_generation is generation and close_outcome is not null);
-    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`,
-      },
-    },
-  })
-
-  test('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
+fixedTest.describe('fixed agents', () => {
+  fixedTest('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
     const p = await project(d, 'harbor')
     const closedOnes = (await d.api.get<{ items: (Agent & { intent: string; blind: string | null })[] }>(`/api/agents?project=${p.id}&state=closed`)).items
     const reviewer = closedOnes.find(a => a.blind !== null)!
@@ -412,6 +399,7 @@ test('a reply that comes while the output puts itself at its end is drawn there,
 
 test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
   const i = await intentOf(d, 13)
+  await workersStopped(d, i)
   // The teamlead in its "hold" turn, which runs until stopped: what is posted to it waits, and its sidecar takes a message back.
   const lead = await until(i, 'teamlead', a => a.situation.row === 'working')
   const before = (await d.api.get<{ items: { first_line: string }[] }>(`/api/agents/${lead.id}/waiting`)).items.length

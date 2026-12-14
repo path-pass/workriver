@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, placeOf, positioned, test } from './fixtures'
+import { atFirstMeasured, expect, managersRestarted, placeOf, positioned, test } from './fixtures'
 
 interface Agent {
   id: string
@@ -211,6 +211,7 @@ test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => 
 test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d }) => {
   // The channel of the project with the most unread messages to the user.
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const unread = async () => (await d.api.get<{ items: Message[] }>(`/api/unread?place=project:${harbor.id}`)).items
   const before = await unread()
   test.skip(before.length < 2, `small has ${before.length} unread messages in harbor's channel`)
