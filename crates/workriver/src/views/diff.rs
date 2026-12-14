@@ -162,6 +162,9 @@ fn listed(entries: Vec<scan::Raw>) -> Vec<(String, String)> {
 /// The refusal of a line's code git could not read here.
 fn unreadable(id: &LineId, e: scan::Error) -> Error {
     tracing::warn!(line = %id, error = %e, "a line's code could not be read");
+    if let scan::Error::GitTooOld { found, required } = &e {
+        return Error::Invalid(Why::new("diff.git_too_old", e.to_string()).with("found", found).with("required", required));
+    }
     Error::Invalid(Why::new("diff.unreadable", format!("line {id}'s code cannot be read here: its repository, its branch or its base is not there")).with("line", id))
 }
 

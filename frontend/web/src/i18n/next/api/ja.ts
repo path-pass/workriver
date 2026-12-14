@@ -30,6 +30,7 @@ const ja: OneForm<typeof en> = {
     diff_no_code: 'このラインはコードを生みません。',
     diff_not_in_line: 'そのコミットはこのラインのものではありません。',
     diff_no_base: 'このラインのブランチはベースと交わりません。',
+    diff_git_too_old: 'このマシンの Git は {{found}} です。コードを読むには Git {{required}} 以上が必要です。',
     diff_unreadable: 'このラインのコードはここでは読めません：リポジトリ、ブランチ、またはベースがありません。',
     diff_elsewhere: 'このラインのコードは別のマシンにあり、ここからは読みません。',
     diff_not_changed: 'そのファイルはこの読み込みの変更ファイルではありません。',

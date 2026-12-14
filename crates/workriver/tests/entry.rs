@@ -2976,6 +2976,53 @@ fn nothing_above_the_place_is_read() {
     assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
 }
 
+/// Positions belong to one process. Get them with the real git, then put an older one
+/// first on this daemon's PATH so the reads from a position reach git too.
+#[test]
+fn every_code_read_names_the_old_git_and_the_version_needed() {
+    let fx = Fx::new();
+    let r = repo(&fx);
+    let home = TempDir::new().unwrap();
+    let path = format!("{}:{}", home.path().display(), std::env::var("PATH").unwrap());
+    let s = Serve::with(&fx.data, &[("WORKRIVER_USER", "1"), ("HOME", home.path().to_str().unwrap()), ("PATH", &path)]).unwrap();
+    let user = s.standing();
+    let line = format!("/api/lines/{}", fx.line.as_str());
+    let first = ok(get(s.port, &format!("{line}/diff?limit=1"), &user));
+    let next = first["files"]["next"].as_str().unwrap();
+    let reading = first["reading"].as_str().unwrap();
+    let commit = format!("commit={}", r.c1);
+    let one = ok(get(s.port, &format!("{line}/diff?{commit}"), &user));
+    let of_one = one["reading"].as_str().unwrap();
+
+    let git = home.path().join("git");
+    std::fs::write(&git, r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'git version 2.43.0'; exit 0; fi
+for arg do
+    if [ "$arg" = --no-lazy-fetch ]; then echo 'unknown option: --no-lazy-fetch' >&2; exit 129; fi
+done
+: > "$HOME/unprotected"
+exit 1
+"#).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let reads = [
+        "diff".to_string(),
+        format!("diff?{commit}"),
+        format!("diff?after={next}"),
+        format!("whole?reading={reading}&path=a.txt"),
+        format!("whole?{commit}&reading={of_one}&path=a.txt"),
+    ];
+    let answers = reads.map(|read| get(s.port, &format!("{line}/{read}"), &user));
+    assert!(!home.path().join("unprotected").exists());
+    assert_eq!(answers.each_ref().map(|a| a.code()), ["diff.git_too_old"; 5]);
+    for a in answers {
+        assert_eq!(a.status, 422, "{}", a.body);
+        let why = &a.json()["refused"];
+        assert_eq!(why["params"], json!({"found": "2.43.0", "required": "2.45"}));
+        let message = why["message"].as_str().unwrap();
+        assert!(message.contains("2.43.0") && message.contains("2.45"), "{message}");
+    }
+}
+
 /// An answer never carries this machine's paths or git's own words: what git could not read
 /// is said in the service's words; git's go to the log.
 #[test]
