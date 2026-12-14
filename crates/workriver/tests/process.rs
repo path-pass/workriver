@@ -662,7 +662,7 @@ impl Case {
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
         if delegated && c.rt.is_none() {
-            link::up(&c, &lead, 1, End::after(Bounds::default().launch + READ_BACK));
+            link::up(&c, &lead, 1);
         } else if delegated {
             c.up(&lead, 1);
         }
@@ -738,7 +738,7 @@ impl Case {
     /// claimed, only this start can satisfy the wait. The machine already
     /// charged the sweep and any restart to the time it returns.
     fn starting(&self, a: &AgentId, g: u32, ready: impl Fn(&agents::Agent) -> bool) {
-        let by = self.launch_deadline(a, g);
+        let by = self.launch_deadline(&self.data, a, g);
         self.until(&format!("{a} start {g}"), End::By(by), || {
             ready(&self.start_row(a, g)?).then_some(())
         });
@@ -918,14 +918,17 @@ impl Case {
         (row.state == want).then_some(row)
     }
 
-    fn launch_deadline(&self, a: &AgentId, g: u32) -> Instant {
+    fn launch_deadline(&self, data: &Path, a: &AgentId, g: u32) -> Instant {
         self.until("the time of the launch recorded", End::BeforeLaunch, || {
-            // The first launch may still be creating the machine's database.
-            if self.local().deadline(a, g).unwrap().is_none() {
-                self.start_row(a, g)?;
-                return None;
+            // The local runtime opens the record lazily. The machine service
+            // opens it before listening.
+            if self.rt.as_ref().is_none_or(|rt| rt.deadline(a, g).unwrap().is_some())
+                && let Some(time) = launch_time(data, a, g)
+            {
+                return Some(launch_end(&time) - self.rt.as_ref().map_or(Duration::ZERO, |rt| rt.gates().offset(a, g)));
             }
-            Some(launch_end(&recorded_time(&self.data, a, g)) - self.local().gates().offset(a, g))
+            self.start_row(a, g)?;
+            None
         })
     }
 
@@ -2062,7 +2065,7 @@ fn e5() {
     c.names.x = Some(x.clone());
     c.starting(&x, 1, |_| sidecar_of(&c.dir(&x)).is_some());
     assert_eq!(c.state(&x), AgentState::Starting);
-    let by = c.launch_deadline(&x, 1);
+    let by = c.launch_deadline(&c.data, &x, 1);
     let accepted = c.parts().agents.close(&c.tl(), &x, c.agent(&x).generation).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
     std::fs::remove_file(&hold).unwrap();
@@ -2412,7 +2415,7 @@ fn k4() {
     // Nothing is read of the dead start's file (delivery.md row 17): its `stopped` is not
     // read, so the launch is one observed dead and is claimed again (runtime.md 12.4). The
     // next start's harness goes down too, and its live `stopped` fails its launch.
-    let stopped = c.until("the second launch failed", End::By(c.launch_deadline(&x, 2)), || {
+    let stopped = c.until("the second launch failed", End::By(c.launch_deadline(&c.data, &x, 2)), || {
         c.in_state(&x, AgentState::Stopped).filter(|row| row.generation == 2)
     });
     assert!(stopped.start_error.is_some(), "the launch failed with a reason");
@@ -2553,7 +2556,7 @@ fn l2() {
     let x = c.start_x_held();
     let dir = c.dir(&x);
     std::fs::write(dir.join("mute"), "").unwrap();
-    let by = c.launch_deadline(&x, 1);
+    let by = c.launch_deadline(&c.data, &x, 1);
     std::fs::remove_file(&hold).unwrap();
     let p = sidecar_of(&dir).unwrap();
     c.until("its sidecar bound", End::By(by), || (c.local().connections() == 2 && c.spy.bound(&x).is_some()).then_some(()));
@@ -3436,7 +3439,7 @@ fn t7() {
     let c = Case::new();
     let x = c.x();
     let dir = c.dir(&x);
-    let (hp, hs) = c.until("its harness is recorded", End::By(c.launch_deadline(&x, 1)), || harness_of(&dir));
+    let (hp, hs) = c.until("its harness is recorded", End::By(c.launch_deadline(&c.data, &x, 1)), || harness_of(&dir));
     let (sp, ss) = sidecar_of(&dir).unwrap();
     assert!(alive(hp, hs) && alive(sp, ss));
     let by = close_deadline();
@@ -4074,7 +4077,7 @@ fn w5() {
     held.unlistable.store(true, Ordering::SeqCst);
     assert_eq!(c.resume(&x), 2);
     let action = ActionId::launch(&x, 2);
-    c.until("Before failed and was tried again", End::By(c.launch_deadline(&x, 2)), || {
+    c.until("Before failed and was tried again", End::By(c.launch_deadline(&c.data, &x, 2)), || {
         c.start_row(&x, 2)?;
         let failed = taps.swept_of(action.as_str());
         assert!(failed.iter().all(|f| *f), "unexpected success: {failed:?}");
@@ -4232,7 +4235,7 @@ fn v7() {
             c.stop_dead(&x, 1);
             assert_eq!(c.resume(&x), 2);
             let launch = format!("launch:{}/2", x.as_str());
-            let by = c.launch_deadline(&x, 2);
+            let by = c.launch_deadline(&c.data, &x, 2);
             match case {
                 "after_failed" => c.until("the failed Swept", End::By(by), || (taps.swept_of(&launch) == vec![true]).then_some(())),
                 "look" => c.until("the Swept made", End::By(by), || (taps.swept_of(&launch) == vec![false]).then_some(())),
@@ -4310,7 +4313,7 @@ fn v10() {
             assert!(alive(sidecar.0, sidecar.1), "the sidecar has not exited");
             assert_eq!(c.resume(&x), 2);
             let launch = format!("launch:{}/2", x.as_str());
-            let by = c.launch_deadline(&x, 2);
+            let by = c.launch_deadline(&c.data, &x, 2);
             c.until("put aside for the lock", End::By(by), || (taps.at_of("aside", &launch) >= 1).then_some(()));
             assert_eq!(c.spy.spawns_of(&x), 1);
             assert!(machine(&c.data).iter().any(|a| a.id == launch && a.state != "done"));
@@ -5017,7 +5020,7 @@ fn v9() {
             let go = hold_launch(&c, &held, &taps, recovery.clone());
             guard(&held.refuse).insert(s.pid("far"));
             c.crash_gone(&m, g);
-            c.until("the recovery's launch held", End::By(c.launch_deadline(&m, g + 1)), || (taps.at_of("lock", &recovery) >= 1).then_some(()));
+            c.until("the recovery's launch held", End::By(c.launch_deadline(&c.data, &m, g + 1)), || (taps.at_of("lock", &recovery) >= 1).then_some(()));
             c.close_manager();
             c.until("the row closed", End::Released, || (c.state(&m) == AgentState::Closed).then_some(()));
             drop(go);
@@ -5088,7 +5091,7 @@ fn v5() {
                 });
             }
             c.crash_gone(&m, g);
-            let by = c.launch_deadline(&m, g + 1);
+            let by = c.launch_deadline(&c.data, &m, g + 1);
             c.until("the old launch held", End::By(by), || (taps.at_of("lock", &old) >= 1).then_some(()));
             let by = c.advance_launch(&m, g + 1, launch);
             c.expired_by(&m, g + 1, by);
@@ -5342,7 +5345,7 @@ fn v8() {
                 c.local().gate(gates);
             }
             assert_eq!(c.resume(&x), 2);
-            let gate_by = if case == "ask_late" { End::BeforeLaunch } else { End::By(c.launch_deadline(&x, 2)) };
+            let gate_by = if case == "ask_late" { End::BeforeLaunch } else { End::By(c.launch_deadline(&c.data, &x, 2)) };
             let at_gate = c.receive("the intended launch gate", gate_by, &held);
             let mut expiry = None;
             match case {
@@ -5374,7 +5377,7 @@ fn v8() {
                     c.expired_by(&x, 2, expiry.unwrap());
                 }
                 _ => {
-                    let r = c.until("the spawn made", End::By(c.launch_deadline(&x, 2)), || spawned(&c));
+                    let r = c.until("the spawn made", End::By(c.launch_deadline(&c.data, &x, 2)), || spawned(&c));
                     assert!(r.is_ok(), "{case}: {r:?}");
                     c.up(&x, 2);
                     if case == "ask_late" {
@@ -5495,7 +5498,7 @@ fn v8() {
         let by = Instant::now() + agents::MOST_PAUSE + READ_BACK;
         db.execute_batch("DROP TRIGGER v8_refuse").unwrap();
         c.until("its record written", End::By(by), || (machine(&c.data).iter().any(|a| a.id == launch)).then_some(()));
-        c.until("the accepted launch held at the lock", End::By(c.launch_deadline(&x, 2)), || {
+        c.until("the accepted launch held at the lock", End::By(c.launch_deadline(&c.data, &x, 2)), || {
             (taps.at_of("lock", &launch) > 0).then_some(())
         });
         let by = c.advance_launch(&x, 2, Duration::from_secs(4));
@@ -5646,7 +5649,7 @@ fn h3() {
         std::fs::write(dir.join("linger"), "").unwrap();
         let spawns = c.spy.spawns_of(&x);
         assert_eq!(c.resume(&x), 2);
-        c.until("the sidecar killed before the record named it", End::By(c.launch_deadline(&x, 2)), || {
+        c.until("the sidecar killed before the record named it", End::By(c.launch_deadline(&c.data, &x, 2)), || {
             (workriver_sidecar::host::lock::try_once(&dir).is_ok() && workriver_sidecar::launch::HarnessFile::read(&dir).is_some_and(|h| h.generation == 2 && h.before_start())).then_some(())
         });
         // With its sidecar gone, what shows the marker is its harness.

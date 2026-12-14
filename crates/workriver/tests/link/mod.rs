@@ -303,7 +303,7 @@ pub fn data_service(args: &[String]) -> i32 {
     if point == "A5" {
         let u = c.users.as_ref().unwrap();
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
-        up(&c, &u.manager, 2, End::after(Bounds::default().launch + READ_BACK));
+        up(&c, &u.manager, 2);
         let processes = |who| workriver::views::machine::of_agent(&c.parts().agents, who, &u.manager);
         let other = c.n.caller_of(&c.n.stand_agent(&c.names.lead));
         assert!(processes(&other).is_err());
@@ -355,8 +355,11 @@ pub fn data_service(args: &[String]) -> i32 {
     if point == "A2" {
         wait_for_agent(&c, &x, 1, "launch held", End::TestAction, |_| root.join("held").exists());
         c.close(&x, 1);
-    } else if !matches!(point, "A1" | "A3" | "A4" | "A6" | "T1" | "T2" | "T3") {
-        up(&c, &x, 1, End::after(Bounds::default().launch + READ_BACK));
+    } else if point.starts_with('T') {
+        // The owner can read the recorded end once we publish "prepared".
+        c.launch_deadline(&root.join("machine"), &x, 1);
+    } else if !matches!(point, "A1" | "A3" | "A4" | "A6") {
+        up(&c, &x, 1);
         if point.starts_with('C') {
             if matches!(point, "C3" | "C4" | "C5") {
                 if point == "C4" {
@@ -472,7 +475,8 @@ fn wait_for_agent(c: &Case, agent: &AgentId, generation: u32, what: &str, by: En
     });
 }
 
-pub fn up(c: &Case, agent: &AgentId, generation: u32, by: End) {
+pub fn up(c: &Case, agent: &AgentId, generation: u32) {
+    let by = End::By(c.launch_deadline(&c.data.with_file_name("machine"), agent, generation));
     wait_for_agent(c, agent, generation, &format!("{agent} start {generation}"), by, |state| state == AgentState::Idle);
 }
 
@@ -582,7 +586,7 @@ fn run(point: &str, cut: Option<&str>) {
         });
     } else {
         gate.set_nonblocking(true).unwrap();
-        let by = if point.starts_with('T') { End::after(Bounds::default().launch + READ_BACK) } else { End::TestAction };
+        let by = if point.starts_with('T') { End::By(launch_end(&recorded_time(machine_dir, &x, 1))) } else { End::TestAction };
         held = Some(run.until(point, by, || {
             if point.starts_with('T') {
                 assert_eq!(current().1, "starting", "the launch settled before {point}");
