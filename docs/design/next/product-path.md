@@ -119,18 +119,15 @@ computer has no ssh server; so nothing is pushed, and the merge is in `T/src/not
 
 Each step: **who** · the act · then visible · (a proof where the page cannot show it) ·
 timeout · the unit that makes it pass (the cutover plan, with the coverage check's RX, Z0
-and P8) · *today* on `next` at `7a26ddcd`, read in the code, not run. A control named in
+and P8) · implementation notes. Section 7 gives the last step reached. A control named in
 the design only in Chinese, or not at all, is marked [O8].
 
 1. **Test** · makes `T`, the repository, the configuration file, the stand-in · — · — ·
-   10 s · L1 (the test writes all four settings before either service starts) · *today*: nothing reads a configuration file;
-   the machine's id is a file the one process writes at its first claim (`dev/mod.rs:79`).
+   10 s · L1. The test writes all four settings before either service starts.
 2. **Test** · starts `workriver serve --data T/data` and `workriver machine --data T/data`
    in either order. Each reads the file. `serve` registers `case-host` once (services.md 10)
    · the page's address shows the sign-in form (page.md 11) · 10 s · L1 (the two services),
-   C3 (the form) · *today*: **fails here.** No product binary:
-   the one executable is `workriver-next`, built only with `dev` (`Cargo.toml:94`,
-   `bin/workriver-next.rs:2`); no `serve`, `machine` or `account` entry of the product.
+   C3 (the password form).
 3. **User, on a terminal** · `workriver account password`, given `case` and
    `river-case-2026` (services.md 4.2; O4) · exits 0 · 10 s · C3 · *today*: no password
    anywhere; sign-in takes a one-time code (`http/session.rs:164`).
@@ -153,12 +150,10 @@ the design only in Chinese, or not at all, is marked [O8].
    (page.md 6.1) · 10 s · page W1 · *today*: built ("Add a project", `Column.tsx:117`).
 7. **User** · the project's "⋯" → settings → repositories → add (page.md 4, 10 W3; [O9]):
    name `notes`, a folder on `case-host`, `T/src/notes` · listed with its folder · 10 s ·
-   page W3 · *today*: built (`ProjectSettings.tsx:139`), but refused while `case-host`
-   has no row (`projects/mod.rs:217`).
+   page W3 · uses the local row made at step 2.
 8. **workriver** · starts the manager (X12, no start ever claimed; O10) · its line, on level
    two's head and in "manager": "idle since …" (page.md 5.3 row 15) · 60 s · L1 (the start
-   through the machine service), C2 slice 1 (its guide) · *today*: X12 runs
-   (`agents/mod.rs:1149`); the launch's guide is always empty (`sidecars/files.rs:141`).
+   through the machine service), C2 slice 1 (its guide), RX (first launch).
 9. **User** · the intent list's "＋" (page.md 4, W8; its name [O8]): title `Second line`,
    goal `Add the line two to notes.txt.`, size `S`, teamlead `claude` · a row `i1` `Second
    line` `S`, "Draft", "no machine yet" ("还没有机器" [O8]) · 10 s · page W8, P8 (size),
@@ -168,9 +163,8 @@ the design only in Chinese, or not at all, is marked [O8].
     (page.md 4, 10 W12; [O8]) · on delegation workriver writes to the teamlead in
     `i1`'s channel: "This intent is delegated to you." (agents-cli.md 5.2). The teamlead
     gets it at its first start. "Waiting to start", then "Under way", `case-host` at the
-    line's right end (README 5.2; page.md 4) · 60 s · RX (X1), L1, W1 · *today*:
-    delegation built (`acts.tsx:126`); X1 runs only
-    in the seed (`work/mod.rs:645`, `dev/seed/mod.rs:661`); no notice; no 5.2 word.
+    line's right end (README 5.2; page.md 4) · 60 s · L1 (launch), RX (X1), R4 (notice), W1 (state).
+    The consumer runs X1, X17 and X3. Their product-path checks still need this case.
 11. **Teamlead** · rule L1 · `i1`'s flow: nodes `i1#1` "Add the second line" and `i1#2`
     "Read notes.txt" (a double frame), an edge between them; the line key
     `feat/second-line`, `notes`, open (page.md 5.1); in the channel the card "i1#1
@@ -181,8 +175,7 @@ the design only in Chinese, or not at all, is marked [O8].
     water (page.md 8.1, 5.1) · 60 s · C2 slice 4 · *today*: as step 11.
 13. **workriver** · makes `i1#2` wait (X17) · `i1`: "Needs you" and the number 1, and 1
     on `Case notes` on level one (page.md 4); `i1#2` violet; "needs you" lists the gate
-    (page.md 7.2) · 60 s · RX (X17), W1 · *today*: X17 runs only in the seed
-    (`work/mod.rs:1266`).
+    (page.md 7.2) · 60 s · RX (X17), W1.
 14. **Teamlead** · rule L2 · in `i1`'s agents, `w-impl`: "closed by its teamlead"
     (page.md 5.3 row 6) · 60 s · C2 slice 4 · *today*: the route exists (`team.rs:55`).
 15. **User** · `i1#2`'s card: "pass" (page.md 8.2) · "answered: pass" (page.md 9); the
@@ -200,9 +193,7 @@ the design only in Chinese, or not at all, is marked [O8].
 19. **workriver** · closes the finished team's teamlead (X3) · the teamlead's line
     "closed by workriver". Once the team is closed, workriver writes to the manager in
     `i1`'s channel: "The team is closed: the intent can be done." (agents-cli.md 5.2) ·
-    60 s · RX (X3 and the notice) · *today*: X3 has no code, only an
-    inventory row (`access/inventory.rs:597`); `intent done` is refused while the
-    teamlead runs (`work/mod.rs:616`).
+    60 s · RX (X3), R4 (notice).
 20. **Manager** · rule M2 · `i1` under "ended (1)", "Done" (page.md 4; README 5.2); the
     project channel has the manager's message to the user; `Case notes` shows 1 · 60 s ·
     C2 slice 5 · *today*: the route and the fold are built (`intents.rs:39`,
@@ -254,32 +245,30 @@ O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
 
 ## 7. Step, unit, state today
 
-| Step | Unit | Baseline on `next` at `7a26ddcd` |
+**Step 1 passes. Step 2 has both processes up and awaits the password form (C3).**
+The three-agent restart with the product binary is an internal control. It
+supplies records directly and does not count as step 8 or step 10.
+
+| Step | Unit | Implementation, independent of progress through the case |
 |---|---|---|
-| 1 fixture, configuration | L1 | Not built |
-| **2 the product's entries and sign-in form** | **L1, C3** | **Not built: the case stops here** |
+| 1 fixture, configuration | L1 | Section 2 |
+| **2 the product's entries and sign-in form** | **L1, C3** | Both entries built, password form pending |
 | 3 account password | C3 | Not built |
 | 4 sign in | C3, Z0 | Not built (a code) |
-| 5 the machine and its harness | L1, O13 | Card built; no product record, no row |
+| 5 the machine and its harness | L1, O13 | Local row and W33 confirmation built |
 | 6 add a project | page W1 | Built |
-| 7 add the repository | page W3 | Built; refused without the machine's row |
-| 8 the manager starts | L1, C2 s1 | X12 runs; no guide |
+| 7 add the repository | page W3 | Uses the local row |
+| 8 the manager starts | L1, C2 s1, RX | X12 runs. Guide in C2 |
 | 9 new intent | page W8, P8, W1 | Built but size; state word from the row |
-| 10 delegate, team starts | RX (X1, notice), L1, W1 | Delegation built; X1 not run |
+| 10 delegate, team starts | L1, RX, R4, W1 | X1 runs. R4 owns the notice |
 | 11 lines, tasks, a worker | C2 s2-4, L3 | No command line, no brief; routes exist |
 | 12 the worker delivers | C2 s4 | As 11 |
-| 13 the gate waits | RX (X17), W1 | X17 not run |
+| 13 the gate waits | RX (X17), W1 | X17 runs in the consumer |
 | 14 the worker closed | C2 s4 | Route exists |
 | 15 the gate passed | page W26 | Built |
 | 16 line closed, merge asked | C2 s4 | Routes exist |
 | 17 merge now | C2 s3, s5 | Route exists |
 | 18 merged, team finished | C2 s4, W1 | Routes and view exist; no 5.2 word |
-| 19 the teamlead closed, notice | RX (X3, notice) | Not built |
+| 19 the teamlead closed, notice | RX, R4 | X3 runs in the consumer |
 | 20 intent done | C2 s5 | Route and fold built |
 | 21 read, all closed | page | Built |
-
-**Reading it:** the case first fails at step 2 and would next stop at steps 3 and 4 (C3),
-5 and 7 (the machine's own row), 10 (X1), 11 (the command line), 13 (X17) and 19 (X3).
-With L1 (its own row included), C3 and Z0 it reaches step 9; P8 passes 9; RX with W1's
-words passes 10; L3 and C2 slices 1 to 5 take it on to the end, with RX's X17 at 13 and
-X3 at 19. Steps 6, 15 and 21 need nothing new.
