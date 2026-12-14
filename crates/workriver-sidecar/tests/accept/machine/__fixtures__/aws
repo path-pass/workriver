@@ -234,14 +234,18 @@ def answer(st, svc, op, a):
                 if not x:
                     err("InvalidInstanceID.NotFound")
                 if "State.Name, BlockDeviceMappings" in q:
-                    return f"{x['state']}\t{x['volume']}\t{x['eni']}\t2026-12-11T00:00:00Z"
+                    row = f"{x['state']}\t{x['volume']}\t{x['eni']}\t2026-12-11T00:00:00Z"
+                    if "Tags[?Key=='wr-accept'].Value | [0]" in q:
+                        row += "\t" + (x["tag"] or "None")
+                    return row
                 if "Tags" in q:
                     return x["tag"] or "None"
                 return x["state"]
             f = a.get("filters", [])
             f = f if isinstance(f, list) else [f]
             v = [x.split("Values=")[1] for x in f if x.startswith("Name=tag:wr-accept")][0]
-            return " ".join(k for k, x in st["instances"].items() if x["tag"] == v and x["state"] != "terminated")
+            states = next(t.split("Values=")[1].split(",") for t in f if t.startswith("Name=instance-state-name,"))
+            return "\t".join(k for k, x in st["instances"].items() if x["tag"] == v and x["state"] in states)
         if op == "describe-instance-attribute":
             return os.getenv("FAKE_BEHAVIOUR") or st["instances"][a["instance-id"]]["behaviour"]
         if op == "terminate-instances":

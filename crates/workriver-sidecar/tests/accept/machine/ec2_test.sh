@@ -265,21 +265,46 @@ s = json.load(open(sys.argv[1])); assert sys.argv[2] in s["roles"], "the role wa
 PY
 ok "a role without the run's tag is not touched"
 
-# 3. An AWS refusal stops the script; a lost answer of run-instances is recovered by the token.
+# 3. A create resumes in its own mode. Only a missing instance is retried after launch.
 W=$t/run3; export FAKE_AWS_STATE=$t/state3.json
 bundle "$W"
 FAKE_FAIL="iam create-role=AccessDenied" refused "refused by AWS" "$W" create codex
-ec2 "$W" create codex >/dev/null
+refused "this run's mode is codex" "$W" create build
+FAKE_FAIL="ec2 describe-instances=InvalidInstanceID.NotFound" ec2 "$W" create codex >/dev/null
 grep -q '^created=1$' "$W/manifest" || fail "the create did not resume"
 W=$t/run4; export FAKE_AWS_STATE=$t/state4.json
 bundle "$W"
-FAKE_FAIL="ec2 run-instances=InvalidParameterValue) Invalid IAM Instance Profile name" ec2 "$W" create codex >/dev/null
-[ "$(grep -c '^ec2 run-instances' "$t/log")" -ge 3 ] || fail "run-instances was not tried again"
-ok "a refusal stops; a create resumes from its manifest; the profile's delay is waited out"
+n=$(wc -l < "$t/log")
+FAKE_FAIL="ec2 run-instances=InvalidParameterValue) Invalid IAM Instance Profile name,ec2 describe-instances=Throttling" \
+  refused "Throttling" "$W" create codex
+[ "$(tail -n +"$((n + 1))" "$t/log" | grep -c '^ec2 run-instances')" = 2 ] || fail "run-instances was not tried again"
+python3 -I - "$FAKE_AWS_STATE" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+next(iter(s["instances"].values()))["tag"] = "another"
+json.dump(s, open(sys.argv[1], "w"))
+PY
+refused "does not carry wr-accept=.*: not used" "$W" create codex
+# If destroy skips the recorded id, fail immediately instead of retrying the busy group.
+FAKE_FAIL="ec2 delete-security-group=AccessDenied" refused "does not carry wr-accept=.*: not touched" "$W" destroy
+tail -n +"$((n + 1))" "$t/log" | grep -Eq '^ec2 terminate-instances|^ssm send-command' && fail "used another run's instance"
+ok "create resumes in its own mode, retries profile delay and instance visibility, stops on other errors or another run's tag"
+
+W=$t/timer; export FAKE_AWS_STATE=$t/timer.json
+bundle "$W"
+FAKE_TIMER=$'USEC=1900000001000000\nMODE=reboot\nnow 1900000000' refused "wrong shutdown timer" "$W" create codex
+FAKE_TIMER=$'USEC=1899999999000000\nMODE=poweroff\nnow 1900000000' refused "wrong shutdown timer" "$W" create codex
+FAKE_TIMER=$'USEC=1900010802000000\nMODE=poweroff\nnow 1900000000' refused "wrong shutdown timer" "$W" create codex
+FAKE_TIMER=$'USEC=+1900000001000000\nMODE=poweroff\nnow 1900000000' refused "wrong shutdown timer" "$W" create codex
+FAKE_TIMER=$'USEC=1900000001000000\nMODE=poweroff\nnow +1900000000' refused "wrong shutdown timer" "$W" create codex
+FAKE_TIMER=$'USEC=1900000000000000\nMODE=poweroff\nnow 1900000000' refused "wrong shutdown timer" "$W" create codex
+grep -q '^created=' "$W/manifest" && fail "created with a bad shutdown timer"
+ok "bundle mode requires a poweroff timer with valid timestamps in the run's lifetime"
 
 # 5. The review's control: a manifest with the run's identity and no flags (a create that died
 # after its first calls), a tagged role and a named bucket left: verify must not pass, and
-# destroy deletes them by name, after the tag. An untagged bucket of the name stops both.
+# destroy deletes them by name, after the tag. Lost launch replies left no instance ids.
+# An untagged bucket of the name stops both.
 W=$t/run5; export FAKE_AWS_STATE=$t/state5.json
 mkdir -p "$W"
 printf '%s\n' "account=111122223333" "region=us-east-1" "run=20261211-c0ffee" "mode=codex" \
@@ -289,10 +314,13 @@ import json, sys
 s = {"buckets": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee", "objects": {}}},
      "roles": {"wr-accept-20261211-c0ffee": {"tag": "20261211-c0ffee", "inline": True, "ssm": False}},
      "profiles": {}, "groups": {}, "instances": {}, "commands": {}, "archives": {}, "failed": [], "n": 0}
+for i, state in enumerate(("running", "stopped")):
+    s["instances"][f"i-{i}"] = {"state": state, "tag": "20261211-c0ffee", "volume": f"vol-{i}", "eni": f"eni-{i}"}
 json.dump(s, open(sys.argv[1], "w"))
 PY
-refused "LEFT" "$W" verify
+refused "LEFT: describe-instances" "$W" verify
 grep -q '^verified=' "$W/manifest" && fail "a run with a role and a bucket left was verified"
+FAKE_FAIL="ec2 describe-instances=Throttling" refused "Throttling" "$W" destroy
 ec2 "$W" destroy >/dev/null
 ec2 "$W" verify >/dev/null
 python3 -I - "$FAKE_AWS_STATE" <<'PY' || fail "destroy left the role or the bucket"
@@ -311,7 +339,7 @@ json.dump(s, open(sys.argv[1], "w"))
 PY
 refused "not touched" "$W" destroy
 refused "LEFT" "$W" verify
-ok "the control: names probed whatever the flags; a left tagged role and bucket fail verify and are destroyed; an untagged one stops both"
+ok "destroy finds tagged instances without recorded ids, probes role and bucket by name and refuses an untagged bucket"
 
 # 6. The Claude half: the role reads the one secret, by its exact ARN, and nothing of Bedrock;
 # the secret's value is never asked for here; its own steps, in their order.
@@ -490,7 +518,8 @@ for v in "collect measure" "status" "open measure"; do
   refused "carries a managed policy (1 attached): destroy first" "$W" $v
 done
 tail -n +"$((n + 1))" "$t/log" | grep -q -e '^ssm send-command' -e '^s3api get-object' && fail "a refused collect reached the machine or the bucket"
-ec2 "$W" destroy >/dev/null && ec2 "$W" verify >/dev/null
+ACCEPT_DESTROY_UNCOLLECTED=1 ec2 "$W" destroy >/dev/null
+ec2 "$W" verify >/dev/null
 ok "a role with a managed policy: no launch on a resumed create, no step, no collect, status or open; a failed read says destroy first; destroy alone detaches it"
 
 # 4. Another account's credentials: refused before anything.

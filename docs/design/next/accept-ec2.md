@@ -454,7 +454,7 @@ machine's lifetime.
 
 ## 5. Create, destroy, verify
 
-- **Create** requires the bundle's proof (`accept-bundle-arm64.proved`, written by
+- **Create** in the three bundle modes requires the bundle's proof (`accept-bundle-arm64.proved`, written by
   `container.sh` only when both dry runs passed, holding the digest it proved, which must be the
   bundle's; for `create signin` also `accept-bundle-arm64.proved-signin`, the signin mode's own
   proof, section 7, which the other modes refuse); a bundle left by a failed proof is refused,
@@ -464,17 +464,22 @@ machine's lifetime.
   (`head-bucket` must say 404), the role, the profile, the group. Interrupted, it is run again
   and goes on from the manifest, reading each existing thing's tag again before using it; the
   image and the instance type are recorded before the launch; `run-instances` carries the run's
-  client token. The new profile's delay is waited out (that
-  one error, for three minutes). A refusal by AWS (access denied) stops it, said as such.
-- **Every verb** first checks that the signed-in account is the manifest's.
+  client token. Launch waits up to three minutes for the new profile. The wait for running
+  also covers an instance not yet visible to EC2. The same read checks the instance tag.
+  Every mode requires a scheduled poweroff after the guest's current time and within its
+  lifetime (one second for rounding). A refusal by AWS stops the run.
+- **Every verb** using AWS checks the signed-in account against the manifest. The manager
+  chose the same tag checks for all modes, at create and before deletion. Between them the
+  script uses the recorded instance id and supplies the expected bucket owner on transfers.
 - **Destroy** first removes the role's inline policy (the role must carry the run's tag), before
   anything that can stop it: that is what ends the key's use (section 2.1). Then it refuses
   while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it up; with the policy
   gone the archive can no longer be uploaded). It works from the manifest and checks the tag
   before each deletion: a thing without `wr-accept=<run>` is not touched (the script stops and
   says so). The profile, the role and the bucket are found by their names, whatever create
-  recorded of them. It tolerates what is gone
-  already (a missing thing is told apart from a refused call), waits for the instance to be
+  recorded of them. Destroy ends both the recorded instance and any other live instances
+  with this run's tag, even if the launch reply was lost before an id was recorded.
+  It tolerates what is gone already (a missing thing is told apart from a refused call), waits for the instance to be
   terminated, retries the group while its network interface detaches (ten minutes), and empties
   the bucket of every version, delete marker and unfinished upload before deleting it. Run
   again, it does nothing to what is gone.

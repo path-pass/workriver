@@ -231,6 +231,9 @@ check_bundle() {
 
 do_create() {
   local mode=${1:-} sha="" disk=16 type page
+  if [ -f "$M" ]; then
+    [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
+  fi
   case "$mode" in
     codex|claude|signin) check_bundle "$mode" ;;
     build)
@@ -246,7 +249,6 @@ do_create() {
     *) die "create codex, create claude, create signin or create build" ;;
   esac
   if [ -f "$M" ]; then
-    [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
     [ -z "$(m created)" ] || die "created already (status, run, destroy)"
     say "resuming the create the manifest records"
   else
@@ -397,11 +399,15 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
     done
   fi
   ID=$(m instance)
-  tagged_instance "$ID" || die "the instance does not carry $TAGK=$RUN: not used"
   local deadline=$(( $(date +%s) + 600 ))
   while :; do
-    must ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].[State.Name, BlockDeviceMappings[0].Ebs.VolumeId, NetworkInterfaces[0].NetworkInterfaceId, LaunchTime]' --output text
-    [ "$(cut -f1 <<<"$OUT")" = running ] && break
+    if call ec2 describe-instances --instance-ids "$ID" --output text \
+        --query "Reservations[0].Instances[0].[State.Name, BlockDeviceMappings[0].Ebs.VolumeId, NetworkInterfaces[0].NetworkInterfaceId, LaunchTime, Tags[?Key=='$TAGK'].Value | [0]]"; then
+      [ "$(cut -f5 <<<"$OUT")" = "$RUN" ] || die "the instance does not carry $TAGK=$RUN: not used"
+      [ "$(cut -f1 <<<"$OUT")" = running ] && break
+    elif [[ "$ERR" != *"(InvalidInstanceID.NotFound)"* ]]; then
+      die "describe-instances: ${ERR:0:300}"
+    fi
     [ "$(date +%s)" -lt "$deadline" ] || die "the instance is not running after 10 min"
     nap 10
   done
@@ -428,15 +434,13 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
     'cat /run/systemd/shutdown/scheduled' 'echo "now $(date -u +%s)"'
   local usec; usec=$(sed -n 's/^USEC=//p' "$WORK/steps/created-check.out")
   [ "$STATUS" = Success ] && [ -n "$usec" ] || die "no scheduled shutdown on the machine: destroy now"
-  if [ "$mode" = build ]; then
-    local now; now=$(sed -n 's/^now //p' "$WORK/steps/created-check.out")
-    if ! [[ "$usec" =~ ^[1-9][0-9]{15}$ && "$now" =~ ^[1-9][0-9]{9}$ ]] ||
-       ! grep -qx MODE=poweroff "$WORK/steps/created-check.out" ||
-       (( usec / 1000000 <= now || usec / 1000000 > now + LIFETIME_MIN * 60 + 1 )); then
-      die "wrong shutdown timer: destroy now"
-    fi
-    build_setup "$page"
+  local now; now=$(sed -n 's/^now //p' "$WORK/steps/created-check.out")
+  if ! [[ "$usec" =~ ^[1-9][0-9]{15}$ && "$now" =~ ^[1-9][0-9]{9}$ ]] ||
+     ! grep -qx MODE=poweroff "$WORK/steps/created-check.out" ||
+     (( usec / 1000000 <= now || usec / 1000000 > now + LIFETIME_MIN * 60 + 1 )); then
+    die "wrong shutdown timer: destroy now"
   fi
+  if [ "$mode" = build ]; then build_setup "$page"; fi
   rec expires "$(( usec / 1000000 ))"
   rec created 1
   say "created: run $RUN; the machine ends itself at $(date -u -r "$(( usec / 1000000 ))" +%H:%MZ 2>/dev/null || date -u -d "@$(( usec / 1000000 ))" +%H:%MZ)"
@@ -818,6 +822,12 @@ retry_until() {  # retry_until SECONDS WHAT aws-args...: until done or gone
   done
 }
 
+live_instances() {
+  must ec2 describe-instances --filters "Name=tag:$TAGK,Values=$RUN" \
+    Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down \
+    --query 'Reservations[].Instances[].InstanceId' --output text
+}
+
 do_destroy() {
   load
   # First, before anything that can stop it: the role's inline policy, the grant the short-term
@@ -832,12 +842,19 @@ do_destroy() {
       [ "${ACCEPT_DESTROY_UNCOLLECTED:-}" = 1 ] || die "$s's archive is not collected (the role's policy is gone already, so it cannot be uploaded now: ACCEPT_DESTROY_UNCOLLECTED=1 gives it up)"
     fi
   done
-  if [ -n "$ID" ]; then
-    if tagged_instance "$ID"; then
-      call ec2 terminate-instances --instance-ids "$ID" >/dev/null || gone || die "terminate: ${ERR:0:300}"
+  # A lost run-instances answer leaves no id. Check every tag again before termination.
+  live_instances
+  local id ids=$ID
+  set -f
+  for id in $OUT; do
+    [ "$id" = "$ID" ] || ids="$ids $id"
+  done
+  for id in $ids; do
+    if tagged_instance "$id"; then
+      call ec2 terminate-instances --instance-ids "$id" >/dev/null || gone || die "terminate: ${ERR:0:300}"
       local deadline=$(( $(date +%s) + 900 ))
       while :; do
-        if call ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].State.Name' --output text; then
+        if call ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text; then
           [ "$OUT" = terminated ] && break
         elif gone; then break; else die "describe-instances: ${ERR:0:300}"; fi
         [ "$(date +%s)" -lt "$deadline" ] || die "the instance is not terminated after 15 min"
@@ -846,7 +863,8 @@ do_destroy() {
       say "instance terminated"
     elif gone; then say "instance gone already"
     else die "the instance does not carry $TAGK=$RUN: not touched"; fi
-  fi
+  done
+  set +f
   local sg; sg=$(m sg)
   if [ -n "$sg" ]; then
     if tagged_group "$sg"; then retry_until 600 "delete the group" ec2 delete-security-group --group-id "$sg"; say "group deleted"
@@ -929,13 +947,14 @@ do_verify() {
   set -f
   for k in "ec2 describe-volumes --filters Name=tag:$TAGK,Values=$RUN --query Volumes[].VolumeId" \
            "ec2 describe-network-interfaces --filters Name=tag:$TAGK,Values=$RUN --query NetworkInterfaces[].NetworkInterfaceId" \
-           "ec2 describe-security-groups --filters Name=tag:$TAGK,Values=$RUN --query SecurityGroups[].GroupId" \
-           "ec2 describe-instances --filters Name=tag:$TAGK,Values=$RUN Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down --query Reservations[].Instances[].InstanceId"; do
+           "ec2 describe-security-groups --filters Name=tag:$TAGK,Values=$RUN --query SecurityGroups[].GroupId"; do
     # shellcheck disable=SC2086
     must $k --output text
     [ -z "$OUT" ] && check ok "anything tagged ($(cut -d' ' -f2 <<<"$k"))" || check "tagged: $OUT" "$(cut -d' ' -f2 <<<"$k")"
   done
   set +f
+  live_instances
+  [ -z "$OUT" ] && check ok "anything tagged (describe-instances)" || check "tagged: $OUT" describe-instances
   if [ "$left" = 0 ]; then
     rec verified "$(date -u +%FT%TZ)"
     say "verified: nothing of run $RUN is left. Keep the evidence ($WORK/out) where it belongs; then WORK may go."
