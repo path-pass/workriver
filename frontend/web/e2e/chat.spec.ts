@@ -1148,6 +1148,7 @@ test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_sta
   // opens, so that what it reads at rest is its own doing alone.
   const place = `project:${harbor.id}`
   const answers = async () => (await whole(d, place)).filter(m => m.author.kind === 'system').length
+  await managersRestarted(d, harbor.id)
   const had = await answers()
   for (let k = 1; k <= 160; k++) {
     const posted = await d.api.post(`/api/chat/post`, { place, text: `Line ${k}` })
