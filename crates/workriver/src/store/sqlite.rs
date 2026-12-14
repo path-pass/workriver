@@ -18,7 +18,6 @@ use workriver_unit::{Backend, Fault, FaultKind};
 
 use super::error::{Error, Result};
 use super::read::ReadHandle;
-use super::registry::Schema;
 use super::database::Store;
 
 type Listener = dyn Fn(&[&str], &Raised) + Send + Sync;
@@ -181,12 +180,20 @@ impl Backend for Sqlite {
 }
 
 impl Sqlite {
-    /// Opens (creating it if new) the database at `path`, migrated to the newest version of
-    /// `schema`, as a backend.
-    pub fn open(path: &Path, schema: &Schema) -> Result<Sqlite> {
-        let store = Store::open(path, schema)?;
+    /// The data service's main file. Its commits must survive a loss of power.
+    pub(crate) fn open_main(data: &Path) -> Result<Sqlite> {
+        Store::open(&data.join("workriver.sqlite"), &super::schema(), true).map(Self::from_store)
+    }
+
+    /// The seed and the tests' own fixtures need no full disk flush.
+    #[cfg(feature = "stand-in")]
+    pub fn open(path: &Path, schema: &super::Schema) -> Result<Sqlite> {
+        Store::open(path, schema, false).map(Self::from_store)
+    }
+
+    fn from_store(store: Store) -> Sqlite {
         let (read, version) = (store.read_handle(), store.schema_version());
-        Ok(Sqlite { store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()) })
+        Sqlite { store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()) }
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the

@@ -171,7 +171,7 @@ impl Node {
         workriver_sidecar::host::lock::Holder::me(None)
             .and_then(|h| h.write(&lock, &lock_path))
             .context("the daemon's identity cannot be written into its lock")?;
-        let shared = Arc::new(Sqlite::open(&s.data.join("workriver.sqlite"), &crate::store::schema()).context("the store cannot be opened")?);
+        let shared = Arc::new(Sqlite::open_main(&s.data).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
         crate::files::remove_unnamed(b, &crate::files::dir(&s.data)).context("the attachments no row names cannot be removed")?;
