@@ -33,16 +33,18 @@ fn take<T: serde::de::DeserializeOwned>(v: &Value) -> T {
 pub struct Remote {
     root: PathBuf,
     worker: Mutex<Option<Conn>>,
+    restarted: bool,
 }
 
 impl Remote {
     pub fn new(root: &Path, spy: &Spy) -> Remote {
+        let dir = root.to_owned();
         let reports = listen(&root.join("reports"));
         let queue = spy.queue.get().unwrap().clone();
         std::thread::spawn(move || {
             for s in reports.incoming() {
                 let v = read(&s.unwrap());
-                queue.put(match v[0].as_str().unwrap() {
+                let report = match v[0].as_str().unwrap() {
                     "spawned" => Event::Report {
                         agent: name(&v[1]), generation: take(&v[2]),
                         report: agents::Report::Spawned(take::<Result<u64, Fail>>(&v[3]).map(ChildId), take(&v[4])),
@@ -60,10 +62,24 @@ impl Remote {
                         failed: take(&v[7]),
                     }),
                     _ => unreachable!(),
-                });
+                };
+                let late = match &report {
+                    Event::Swept(s) if dir.join("late").exists() => Some(s.action.clone()),
+                    _ => None,
+                };
+                queue.put(report);
+                if let Some(action) = late {
+                    // The next pass after the report was taken proves the
+                    // consumer finished applying it, even if it wrote nothing.
+                    while queue.swept_waiting(&action) { std::thread::yield_now(); }
+                    let pass = queue.passes();
+                    queue.changed();
+                    while queue.passes() == pass { std::thread::yield_now(); }
+                    fs::write(dir.join("handled"), "").unwrap();
+                }
             }
         });
-        Remote { root: root.to_owned(), worker: Mutex::default() }
+        Remote { root: root.to_owned(), worker: Mutex::default(), restarted: root.join("prepared").exists() }
     }
 
     fn call<T: serde::de::DeserializeOwned>(&self, v: Value) -> T {
@@ -138,6 +154,11 @@ impl Remote {
                 }
             }
             Event::Frame { conn, frame } if *guard(&self.worker) == Some(*conn) => match frame {
+                // Only a give on this new worker binding can elicit the
+                // existing prompt's entry while the harness is held.
+                ToDaemon::Entry(e) if self.restarted && e.id.starts_with("prompt:") => {
+                    fs::write(self.root.join("regiven"), &e.id).unwrap();
+                }
                 ToDaemon::Entry(e) if matches!(e.state, EntryState::Ended { .. }) && e.id.starts_with("prompt:") => hold(&self.root, "P2"),
                 ToDaemon::Entry(e) if matches!(e.state, EntryState::Ended { .. }) && e.id.starts_with("close:") => hold(&self.root, "C2"),
                 ToDaemon::Closed { .. } => hold(&self.root, "C2"),

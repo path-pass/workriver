@@ -167,6 +167,10 @@ pub fn data_end(args: &[String]) -> i32 {
             "CREATE TABLE stopped(agent TEXT);
          CREATE TRIGGER saw_stop AFTER UPDATE OF state ON agent WHEN NEW.state = 'stopped'
          BEGIN INSERT INTO stopped VALUES(NEW.id); END;
+         CREATE TABLE accounted(agent TEXT, generation INTEGER);
+         CREATE TRIGGER saw_accounting AFTER UPDATE OF closed_generation ON agent
+         WHEN NEW.closed_generation IS NOT NULL AND NEW.closed_generation=NEW.generation
+         BEGIN INSERT INTO accounted VALUES(NEW.id, NEW.closed_generation); END;
          CREATE TABLE settled(thing TEXT);
          CREATE TRIGGER saw_effect AFTER UPDATE OF state ON delivery WHEN NEW.state = 'effect'
          BEGIN INSERT INTO settled VALUES(NEW.thing_id); END;",
@@ -400,11 +404,20 @@ fn run(point: &str, cut: Option<&str>) {
             root.join("reopened").exists().then_some(())
         });
     }
+    // In D-C5 first let the new service apply the recorded result. The
+    // original report is still held on the machine and will arrive late.
+    if cut == Some("D-C5") {
+        until("the close applied from the record", || (state() == "effect").then_some(()));
+        fs::write(root.join("late"), "").unwrap();
+    }
     if let Some(mut s) = held {
         // A gate in the killed process has no reader.
         if let Err(e) = s.write_all(&[1]) {
             assert!(cut.is_some() && e.kind() == std::io::ErrorKind::BrokenPipe, "{e}");
         }
+    }
+    if cut == Some("D-C5") {
+        until("the late report handled", || root.join("handled").exists().then_some(()));
     }
     if point == "C1" {
         fs::write(dir.join("resume"), "").unwrap();
@@ -428,6 +441,10 @@ fn run(point: &str, cut: Option<&str>) {
         });
         let outcome: String =
             ro(&data).query_row("SELECT close_outcome FROM agent WHERE id=?1 AND closed_generation=1", [x.as_str()], |r| r.get(0)).unwrap();
+        if matches!(point, "C2" | "C3" | "C4" | "C5") {
+            let times: i64 = ro(&data).query_row("SELECT count(*) FROM accounted WHERE agent=?1 AND generation=1", [x.as_str()], |r| r.get(0)).unwrap();
+            assert_eq!(times, 1, "the close accounted once");
+        }
         if point == "A2" {
             assert!(!dir.join("harness.log").exists() && harness_of(&dir).is_none());
         }
@@ -472,6 +489,11 @@ fn run(point: &str, cut: Option<&str>) {
         if message {
             if point == "A5" && !machine_kill {
                 assert_eq!(state(), "begun");
+                if cut == Some("D-A5") {
+                    until("the worker answered the new service's give", || {
+                        (fs::read_to_string(root.join("regiven")).ok().as_ref() == prompt.as_ref()).then_some(())
+                    });
+                }
                 fs::write(dir.join("release"), "").unwrap();
             }
             let expected = if point == "A5" && machine_kill { "unknown" } else { "effect" };
