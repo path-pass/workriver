@@ -137,7 +137,17 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
 /// link, never with a wait, a regular file, nothing made where a link points); another holder
 /// is "another daemon runs".
 pub fn take_lock(data: &Path) -> anyhow::Result<File> {
-    let lock = workriver_sidecar::host::lock::open_file(&data.join("lock")).context("the data directory's lock cannot be opened")?;
+    named_lock(data, "lock")
+}
+
+/// The data service and the machine service can share a directory.
+pub(crate) fn serve_lock(data: &Path) -> anyhow::Result<File> {
+    named_lock(data, "serve.lock")
+}
+
+fn named_lock(data: &Path, name: &str) -> anyhow::Result<File> {
+    private_data(data)?;
+    let lock = workriver_sidecar::host::lock::open_file(&data.join(name)).context("the data directory's lock cannot be opened")?;
     match lock.try_lock() {
         Ok(()) => Ok(lock),
         Err(std::fs::TryLockError::WouldBlock) => Err(anyhow!("another daemon runs on {} (or a seed writes it)", data.display())),
@@ -162,7 +172,6 @@ impl Node {
     pub fn open(s: Settings, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
-        private_data(&s.data)?;
         // Never through a link: the file locked is the one the daemon names itself in.
         let lock_path = s.data.join("lock");
         let lock = take_lock(&s.data)?;

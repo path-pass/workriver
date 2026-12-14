@@ -40,6 +40,8 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "s
 # with axum). Turned down: JSON with the files in base64, a third larger against the post's
 # budget, and a parser of our own.
 axum = { version = "0.8.9", features = ["ws", "multipart"] }
+# The machine link, with the same WebSocket client as the sidecar.
+tokio-tungstenite = "0.29.0"
 # The halves of a sidecar's WebSocket (agents/sidecars.rs); already in the lock file, through
 # axum and the sidecar crate. The same version and features as the sidecar's.
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
@@ -99,9 +101,7 @@ required-features = ["dev"]
 
 [dev-dependencies]
 workriver = { path = ".", features = ["dev"] }
-# A WebSocket client for the entry's refusals and bounds (tests/process.rs, A2 and A3): the one
-# the sidecar's client already brings (0.29.0, MIT, in the lock).
-tokio-tungstenite = "0.29.0"
+tokio = { version = "1.54.1", features = ["test-util"] }
 
 # N2.2's acceptance through real sidecar processes (sidecar.md 14.1.1): one test binary with a
 # main of its own, which is also the sidecar, the fake harness and a daemon that is killed.
