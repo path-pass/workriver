@@ -61,7 +61,7 @@ Not repeated here. Each row is settled where it points.
 | Events, snapshots, observations; positions; one bound connection; a machine service started again | services.md 5 |
 | Orders and reports, acted on once per id; the machine's record of its acts | services.md 6.2; sidecar.md 4.1, 6.0 |
 | A machine cut off: three facts kept apart; a machine removed | services.md 6.3, 6.5 |
-| An agent's commands: a row first, kept, applied once in order, one outcome | services.md 7 |
+| An agent's commands: a row first, kept, applied once in order, one outcome | services.md 7 (L3) |
 | The output: its path, its pages, its tables | services.md 8; data.md 6.2 |
 | What is sent to an agent across a cut, and every failure of it | delivery.md, whole; its section 8 |
 | The tables: `machine`, `agent_position`, `output_file`, `output`, `command`, `action` | data.md 6 |
@@ -751,7 +751,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 
 | What happens | What follows | By |
 |---|---|---|
-| The link is cut in the middle of a turn | The turn goes on; its events are in the agent's file; nothing new reaches the agent. Back: a look, what is owed, kept commands in order, the `give` with everything not ended, output behind all else | services.md 5.3, 6.3; delivery.md section 8 |
+| The link is cut in the middle of a turn | The turn goes on; its events are in the agent's file; nothing new reaches the agent. Back: a look, what is owed, kept commands in order (L3), the `give` with everything not ended, output behind all else (L2) | services.md 5.3, 6.3; delivery.md section 8 |
 | Cut while a page of output, a command or a report is on its way | The request fails or its answer is lost. It is sent again and answered as the first was: the output by its position, the command by its `seq` and the one outcome, the report by the order's id | services.md 5, 7 |
 | Cut in the middle of a push | A push has its own connection (5.4). If that was cut too: git moves a ref only after every object is there, and discards what came of a push that did not end, so the mirror's refs are as before; the next look pushes again, from nothing. If it was not, the push goes on and ends | 5.3, 5.4 |
 | A push whose connection died without closing | Ended after 30 s by its ssh's own probe. The look it held is then free | 5.4 |
@@ -1041,8 +1041,9 @@ up. Restart the killed service on its own files. There are 16 controls and
 **Other checks, outside the 30 cuts.** `link_disconnect` drops the link alone
 (sidecar.md 14.1.1, C1). `link_late_holder`, `old_*` and `link_restart_rows`
 check old processes, exceptions and which agents can resume. The consumer,
-sidecar and store tests cover local transaction and file boundaries. Repeated
-orders, late reports and lost confirmations are also tested separately.
+sidecar and store tests cover local transaction and file boundaries.
+Separate checks cover repeated orders, late reports and a lost HTTP
+confirmation for an `End` result.
 A local check does not imply a kill of each service at that point.
 
 - `link/tests.rs` checks table ownership after removal, replacement of a binding
@@ -1054,6 +1055,31 @@ A local check does not imply a kill of each service at that point.
   covers the other proof and the result that ended offline. Neither proof
   permits local removal. The pause tests hold background work and resume it.
   The page tests use the development sign-in.
+
+**Not cut in L1.** These are the original plan's case numbers. The table
+above numbers the actual process cuts separately. The later slices below
+are proposed for the remaining checks.
+
+- **P2.** Interrupt the first entry before commit, then give the delivery again.
+  No further cut is planned. This is one SQLite unit, so the file has no entry.
+  `a_delivery_whose_entry_never_reached_the_file_is_given_to_the_next_start` checks that
+  case from outside the transaction. `a_delivery_given_twice_is_one_entry_stated_twice`
+  checks a replay after commit.
+- **P3.** In L6 reconnect the same sidecar with the entry still to do, then take it back.
+  `an_entry_to_do_goes_on_at_the_next_start` covers a new start and
+  `a_take_back_of_a_message_to_do_ends_it_taken_back` covers taking back queued work.
+- **P4.** In L6 cut after committing `begun` and before the first byte. Check recovery
+  with the original sidecar and with its replacement. `begun_is_committed_before_the_first_byte`
+  checks the order and `a_new_start_ends_what_the_last_began_unknown` checks replacement.
+- **C3.** In L8 replace the sidecar while its first close entry is still uncommitted.
+  `a_close_waits_while_the_sidecar_is_neither_bound_nor_known_dead` checks the wait.
+  `a_close_with_the_sidecar_dead_is_effect_by_the_sweep_and_every_other_row_stays`
+  checks the sweep after death.
+- **C10/S12.** In L3 lose the confirmation after commit for each kind of order
+  (`Start`, `End`, `Sweep`). `a_lost_confirmation_repeats_the_same_outcome_after_the_pause`
+  uses `End`. D-C5 covers a late sweep report after settlement. In L8 kill the machine service after
+  the end signal and before its result is recorded. D-T3 kills the data service there.
+  M-T2 kills the machine service after the result is recorded. L1 has no M-T3.
 
 **The order, what each needs before it starts, and its size.** The sizes are estimates
 of changed lines, product and tests together, from what each slice lists in section 10
