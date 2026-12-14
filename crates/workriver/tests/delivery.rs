@@ -464,8 +464,12 @@ fn a_sweep_finds_its_close_open_until_its_start_is_accounted_for() {
     let k = Keeper::new();
     let c = k.crew();
     let close = order(&k, &new(&c.x.id, Order::Close, Sender::System));
-    let swept = |agent: &AgentId, thing: &ThingId| k.w.n.b.read(|v| k.d().swept(v, agent, thing)).unwrap();
+    let swept = |agent: &AgentId, thing: &ThingId| k.w.n.b.read(|v| k.d().swept(v, agent, 1, thing)).unwrap();
     assert!(swept(&c.x.id, &close.thing));
+    let later = order(&k, &New { generation: 2, ..new(&c.x.id, Order::Close, Sender::System) });
+    assert!(!swept(&c.x.id, &later.thing), "a close of another start");
+    let stop = order(&k, &new(&c.x.id, Order::Stop { turn: 4 }, Sender::User));
+    assert!(!swept(&c.x.id, &stop.thing), "an order other than a close");
     assert_eq!(k.row(&close.thing).state, State::Waiting, "a read");
     k.on(|d, u| d.start_over(u, &c.x.id, 1));
     assert_eq!(k.row(&close.thing).state, State::Effect);

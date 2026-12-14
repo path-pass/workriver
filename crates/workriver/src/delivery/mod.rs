@@ -438,8 +438,9 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// R8: the machine service ended what `agent`'s dead start left, under the close
     /// `thing`'s id: whether that close is `agent`'s and not ended. The unit that accounts for
     /// the start ends it ([`start_over`]).
-    pub fn swept(&self, view: &B::View<'_>, agent: &AgentId, thing: &ThingId) -> Result<bool, Fault> {
-        Ok(self.b.get(O, view, thing)?.is_some_and(|d| d.agent == *agent && !d.state.ended()))
+    pub fn swept(&self, view: &B::View<'_>, agent: &AgentId, generation: u32, thing: &ThingId) -> Result<bool, Fault> {
+        Ok(self.b.get(O, view, thing)?.is_some_and(|d|
+            d.kind == Kind::Close && d.agent == *agent && d.generation == Some(generation) && !d.state.ended()))
     }
 
     /// R8, in the unit that accounts for `agent`'s start `generation`: [`start_over`].

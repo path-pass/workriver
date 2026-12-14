@@ -341,7 +341,7 @@ impl Gen {
                     Some(_) => out.unverifiable.push(p),
                 }
             }
-            a.b.write(|u| inputs::swept(a.b, u, &inputs::order(&sweep.id), &out))?;
+            a.b.write(|u| inputs::swept(a.b, u, &sweep.machine, &inputs::order(&sweep.id), &out))?;
         }
         Ok(())
     }

@@ -263,10 +263,11 @@ pub fn owed<B: InputsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> R
 /// unit: the sweep its order names is `confirmed` with it. One already confirmed stays as it
 /// is: the order was asked again by a pass that did not know of the first end, and its machine
 /// acts on an order once and answers it again from its record (sidecar.md 6.0, B4).
-pub fn swept<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, order: &ActionId, report: &CloseOutcome) -> Result<(), Fault> {
+pub fn swept<B: InputsStore>(b: &B, unit: &mut B::Unit<'_>, machine: &MachineId, order: &ActionId, report: &CloseOutcome) -> Result<(), Fault> {
     let broken = || Fault::new(FaultKind::Broken, format!("a user's sweep came back as {order}, which is no sweep's order"));
     let id = order.as_str().strip_prefix("order:").and_then(|t| InputId::parse(t).ok()).ok_or_else(broken)?;
-    b.sweep(O, B::view(unit), &id)?.ok_or_else(broken)?;
+    let sweep = b.sweep(O, B::view(unit), &id)?.filter(|s| &s.machine == machine).ok_or_else(broken)?;
+    if sweep.report.is_some() { return Ok(()) }
     b.confirm(O, unit, &id, report)?;
     Ok(())
 }

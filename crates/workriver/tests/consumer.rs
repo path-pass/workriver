@@ -2843,3 +2843,65 @@ fn a_lost_first_look_still_asks_for_the_launch_time_on_reopening() {
     assert!(t.queue.borrow().iter().any(took_time), "the first answer was lost");
     t.no_failures();
 }
+
+#[test]
+fn a_lost_start_order_is_looked_at_and_given_with_the_same_pair() {
+    let (t, x, g) = resuming();
+    t.handle(Event::Changed);
+    let first = t.m.last_launch.lock().unwrap().take().unwrap();
+    t.queue.borrow_mut().clear();
+    t.handle(Event::LinkOpened { machine: t.k.w.n.me.clone() });
+    assert!(t.queue.borrow().iter().any(|e| matches!(e, Event::Report {
+        agent, generation, report: agents::Report::Observed { left: Some(_), .. }
+    } if *agent == x && *generation == g)));
+    t.handle(Event::Report { agent: x, generation: g, report: agents::Report::Observed {
+        shows: agents::Observed::NotStarted, left: Some(Ok(None)),
+    }});
+    let repeated = t.m.last_launch.lock().unwrap().take().unwrap();
+    assert_eq!(first.generation, repeated.generation);
+    assert!(first.agent_token.expose() == repeated.agent_token.expose());
+    assert!(first.sidecar_token.expose() == repeated.sidecar_token.expose());
+    t.no_failures();
+}
+
+#[test]
+fn a_dead_start_found_after_its_deadline_is_not_started_again() {
+    let (t, x, g) = resuming();
+    t.restart_quiet();
+    t.handle(Event::Report { agent: x.clone(), generation: g, report: agents::Report::Observed {
+        shows: agents::Observed::Dead, left: Some(Ok(Some(std::time::Duration::ZERO))),
+    }});
+    assert_eq!(t.agent(&x).generation, g);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn a_spawn_failure_after_reopening_finds_the_order_in_the_row() {
+    let (t, x, g) = resuming();
+    t.handle(Event::Changed);
+    t.restart_quiet();
+    let failed = Event::Report {
+        agent: x.clone(), generation: g,
+        report: agents::Report::Spawned(Err(agents::Fail::Failed("no child".into())), Default::default()),
+    };
+    t.handle(failed.clone());
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no child"));
+    t.handle(failed);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn after_reopening_the_deadline_and_the_proof_of_death_can_arrive_separately() {
+    let (t, x, g) = resuming();
+    t.restart_quiet();
+    let report = |report| t.handle(Event::Report { agent: x.clone(), generation: g, report });
+    report(agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)) });
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    report(agents::Report::Observed { shows: agents::Observed::Dead, left: None });
+    assert_eq!(t.agent(&x).generation, g);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}

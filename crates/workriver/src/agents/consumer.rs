@@ -136,8 +136,8 @@ pub struct Consumer {
     /// The generations found `starting` when it began: an earlier consumer may have spawned
     /// them, so each is observed before any spawn (runtime.md 12.2).
     unsure: HashSet<(AgentId, u32)>,
-    /// The agents whose row it could not read when it began.
-    unreadable: HashSet<AgentId>,
+    /// Agents still to be read at this opening, including any whose first read failed.
+    first_read: HashSet<AgentId>,
     /// Generations whose launch this consumer ordered or whose deadline
     /// reached it. A look lost with a link supplied no deadline.
     met: HashSet<(AgentId, u32)>,
@@ -169,28 +169,31 @@ impl Consumer {
         let ids = ag.b.read(|view| Ok::<_, Error>(ag.b.open(O, view, ag.me())?))?;
         let mut c = Consumer { machine, ..Self::default() };
         let mut out = Handled::default();
-        let mut read = Vec::new();
-        for id in ids {
-            match ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, &id)?)) {
-                Ok(Some(a)) => {
-                    if a.state == AgentState::Starting {
-                        c.unsure.insert((a.id.clone(), a.generation));
-                    }
-                    read.push(id);
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    c.unreadable.insert(id.clone());
-                    c.failed(ag, &id, Err(e), &mut out);
-                }
-            }
-        }
-        for id in &read {
-            let r = c.observe(ag, id, now, &mut out);
-            c.failed(ag, id, r, &mut out);
-        }
+        c.opened(ag, ids, now, &mut out);
         c.pass(ag, &mut out);
         Ok((c, out))
+    }
+
+    /// At start-up or on a new link, a previous order may have been
+    /// lost, acted on or still be running. Look before giving it again.
+    fn opened<B>(&mut self, ag: &Agents<'_, B>, ids: Vec<AgentId>, now: Instant, out: &mut Handled)
+    where
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        self.asked.clear();
+        self.met.clear();
+        for id in ids {
+            if self.bound(&id).is_some() { continue }
+            let e = self.entry(&id);
+            e.looking = None;
+            e.timing = None;
+            e.ending = None;
+            e.child = None;
+            e.spawned = None;
+            self.first_read.insert(id.clone());
+            let r = self.observe(ag, &id, now, out);
+            self.failed(ag, &id, r, out);
+        }
     }
 
     fn order<B: ChatStore>(&self, ag: &Agents<'_, B>, order: MachineOrder, out: &mut Handled) {
@@ -210,15 +213,14 @@ impl Consumer {
         self.agents.entry(agent.clone()).or_default()
     }
 
-    /// The agent's row as read now, and what it tells of an agent whose row it could not
-    /// read when it began.
+    /// A start found on the first successful read may already have been ordered.
     fn read<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId) -> Result<Option<Agent>, Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let a = ag.b.read(|view| Ok::<_, Error>(ag.b.agent(O, view, id)?))?;
         if let Some(a) = &a
-            && self.unreadable.remove(id)
+            && self.first_read.remove(id)
             && a.state == AgentState::Starting
         {
             self.unsure.insert((id.clone(), a.generation));
@@ -267,16 +269,9 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::LinkOpened { machine } => {
-                // O3 is a fresh look. A report in flight on the old link
-                // cannot arrive on this one.
-                if machine == *ag.me() {
-                    if let Some(ids) = pass_agents(ag, &mut out) {
-                        for id in ids {
-                            self.entry(&id).looking = None;
-                            let r = self.observe(ag, &id, now, &mut out);
-                            self.failed(ag, &id, r, &mut out);
-                        }
-                    }
+                if machine == *ag.me() && let Some(ids) = pass_agents(ag, &mut out) {
+                    self.opened(ag, ids, now, &mut out);
+                    self.pass(ag, &mut out);
                 }
             }
             Event::LinkLost { conn } | Event::Disconnected { conn } => {
@@ -363,7 +358,7 @@ impl Consumer {
                 let Some((agent, generation)) = s.of.clone() else {
                     // A user's sweep (W30): its row confirmed with the machine's report.
                     let report = s.as_close();
-                    if let Err(e) = ag.b.write(|unit| inputs::swept(ag.b, unit, &s.action, &report)) {
+                    if let Err(e) = ag.b.write(|unit| inputs::swept(ag.b, unit, ag.me(), &s.action, &report)) {
                         tracing::warn!(action = %s.action, error = %e, "a user's sweep's report was not recorded; the pass asks for it again");
                         out.failures.push(format!("a user's sweep {}: {e}", s.action));
                         out.pass_again = true;
@@ -416,7 +411,7 @@ impl Consumer {
         self.agents.remove(id);
         self.met.retain(|(a, _)| a != id);
         self.unsure.retain(|(a, _)| a != id);
-        self.unreadable.remove(id);
+        self.first_read.remove(id);
     }
 
     /// A unit of `agent` failed: logged; its binding ended; its deadline set.
@@ -814,9 +809,11 @@ impl Consumer {
         }
         let outcome = s.as_close();
         ag.b.write(|unit| {
-            if ag.delivery.swept(B::view(unit), id, &thing)? {
+            if ag.delivery.swept(B::view(unit), id, g, &thing)? {
                 let a = ag.row(B::view(unit), id)?;
-                ag.closed_in(unit, a, g, &outcome)?;
+                if a.machine.as_ref() == Some(ag.me()) && a.generation == g && a.state == AgentState::Stopped {
+                    ag.closed_in(unit, a, g, &outcome)?;
+                }
             }
             Ok::<_, Error>(())
         })
@@ -894,9 +891,14 @@ impl Consumer {
         let deferred = matches!(report, Report::KillDeferred { .. });
         let left = match report {
             Report::Spawned(result, before) => {
-                let Some(entry) = self.agents.get_mut(id) else { return Ok(()) };
-                let Some(child) = entry.child.as_mut().filter(|c| c.generation == g && c.id.is_none()) else { return Ok(()) };
-                if !before.is_empty() {
+                // The original O1 is the authorized row, not a child
+                // handle in this consumer. Its result may follow ready.
+                let Some(a) = current(self)? else { return Ok(()) };
+                if a.state == AgentState::Stopped { return Ok(()) }
+                if a.state == AgentState::Starting && ag.b.read(|v| access::launch_tokens(ag.b, v, id, g))?.is_none() {
+                    return Ok(());
+                }
+                if !before.is_empty() && a.close_outcome != Some(before.json()) {
                     ag.b.write(|unit| {
                         let mut row = ag.row(B::view(unit), id)?;
                         if row.generation == g && !row.accounted() {
@@ -906,15 +908,20 @@ impl Consumer {
                         Ok::<_, Error>(())
                     })?;
                 }
+                let entry = self.entry(id);
                 match result {
-                    Ok(id) => child.id = Some(id),
-                    Err(f) => {
+                    Ok(child) => {
+                        if let Some(held) = entry.child.as_mut().filter(|c| c.generation == g && c.id.is_none()) {
+                            held.id = Some(child);
+                        }
+                    }
+                    Err(f) if a.state == AgentState::Starting => {
                         entry.child = None;
                         entry.failed_launch = Some(FailedLaunch { generation: g, why: f.to_string(), missing: f == Fail::HarnessMissing });
                         self.fail_launch(ag, id)?;
-                        // A close that arrived while the spawn was pending still needs its sweep.
                         self.observe(ag, id, now, out)?;
                     }
+                    Err(_) => {}
                 }
                 return Ok(());
             }
@@ -940,6 +947,15 @@ impl Consumer {
                 let again = self.entry(id).looking.take_if(|(n, _)| *n == g).is_some_and(|(_, again)| again);
                 let Some(a) = current(self)? else { return Ok(()) };
                 if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
+                    // Death may be reported with the time at opening, or
+                    // separately after the machine confirmed the deadline.
+                    if shows == Observed::Dead && a.state == AgentState::Starting
+                        && (self.entry(id).ending == Some(g) || matches!(left, Some(Ok(Some(remaining))) if remaining.is_zero()))
+                    {
+                        self.entry(id).failed_launch.get_or_insert(FailedLaunch {
+                            generation: g, why: "the sidecar was gone at the launch deadline".into(), missing: false,
+                        });
+                    }
                     self.observed(ag, &a, shows, now, out)?;
                     // A lock's one wake may have preceded this answer.
                     if again && matches!(shows, Observed::NotKnown(_)) {
