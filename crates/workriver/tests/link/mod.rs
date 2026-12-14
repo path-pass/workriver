@@ -327,7 +327,11 @@ pub fn data_service(args: &[String]) -> i32 {
                     std::mem::forget(shapes);
                 }
                 crash(&dir, 1);
-                wait_for_agent(&c, &x, 1, |state| state == AgentState::Stopped);
+                wait(|| {
+                    let a = c.agent(&x);
+                    assert_eq!(a.generation, 1);
+                    after_crash(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{x}: {e}"))
+                });
             }
             c.close(&x, 1);
         } else {
@@ -376,6 +380,20 @@ pub fn wait_failure() {
     }
     assert!(check_start(Stopped, Some("failed")).is_err());
     assert!(check_start(Stopped, None).is_ok());
+    assert_eq!(after_crash(Lost, None), Ok(false));
+    assert_eq!(after_crash(Stopped, None), Ok(true));
+    assert!(after_crash(Closed, None).is_err());
+    assert!(after_crash(Stopped, Some("failed")).is_err());
+}
+
+fn after_crash(state: AgentState, error: Option<&str>) -> Result<bool, &str> {
+    // The connection may end before the machine can prove death.
+    if let Some(why) = error { return Err(why) }
+    match state {
+        AgentState::Closed => Err("closed before the close was asked"),
+        AgentState::Starting => Err("the worker started again"),
+        _ => Ok(state == AgentState::Stopped),
+    }
 }
 
 fn check_start(state: AgentState, error: Option<&str>) -> Result<(), &str> {
