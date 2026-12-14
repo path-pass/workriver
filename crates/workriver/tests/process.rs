@@ -878,7 +878,15 @@ impl Case {
     }
 
     fn launch_deadline(&self, a: &AgentId, g: u32) -> Instant {
-        Instant::now() + self.local().deadline(a, g).unwrap().expect("recorded launch") + READ_BACK
+        until("the time of the launch recorded", || {
+            let now = Instant::now();
+            let left = self.local().deadline(a, g).unwrap();
+            if left.is_none() {
+                let row = self.agent(a);
+                assert!(row.generation < g || row.start_error.is_none(), "{a} start {g}: {:?}", row.start_error);
+            }
+            left.map(|left| now + left + READ_BACK)
+        })
     }
 
     /// This close is complete only with its own effect and the same start accounted for.
@@ -1157,8 +1165,8 @@ struct Spy {
     first_give: Mutex<std::collections::HashMap<Conn, Vec<String>>>,
     /// The spawns the machine made.
     spawns: Mutex<Vec<AgentId>>,
-    /// Each observation and what it answered.
-    observed: Mutex<Vec<(AgentId, u32, Observed)>>,
+    /// Each observation, what it answered and when it started.
+    observed: Mutex<Vec<(AgentId, u32, Observed, Instant)>>,
     kills: Mutex<Vec<(AgentId, u32)>>,
     sweeps: Mutex<Vec<Instant>>,
     /// Every sweep asked of the runtime, in order.
@@ -1170,9 +1178,8 @@ struct Spy {
     at_spawn: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// `hang_up_all` panics.
     panic_hang_up: AtomicBool,
-    /// The next kills the runtime cannot do now: refused as an owned child whose identity
-    /// cannot be shown would be.
-    kills_not_now: std::sync::atomic::AtomicU32,
+    /// Y4 refuses the first kill and holds the retry until the refusal has been read.
+    kill_retry: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The authentication of the next frame on this connection panics; another connection's
     /// frames (the lead's own sidecar's among them) are judged as ever.
     panic_frame: Mutex<Option<Conn>>,
@@ -1193,8 +1200,8 @@ struct Spy {
     expiry: Mutex<Option<(PathBuf, u32, Duration)>>,
     /// V8: hold the first ask after the claim but before the machine sees it.
     ask_late: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// V8: while set, every read of a launch's deadline fails (recorded as failed).
-    deadline_fails: AtomicBool,
+    /// V8 fails one deadline read. The next sees the real answer, even before the test reads it.
+    fail_next_read: Mutex<Option<(AgentId, u32)>>,
     /// Each spawn's result.
     spawned: Mutex<Vec<(AgentId, u32, Result<(), String>)>>,
 }
@@ -1334,27 +1341,34 @@ impl Local for Spied {
 
     fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
         guard(&self.spy.kills).push((agent.clone(), generation));
-        if self.spy.kills_not_now.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
-            return Killed::NotNow("the test's runtime cannot show the child's identity now".into());
-        }
+        let retry = {
+            let mut gate = guard(&self.spy.kill_retry);
+            if gate.is_some() && self.spy.kills_of(agent) == 1 {
+                return Killed::NotNow("the test's runtime cannot show the child's identity now".into());
+            }
+            gate.take()
+        };
+        if let Some(wait) = retry { wait(); }
         self.inner.kill(agent, generation)
     }
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
+        let at = Instant::now();
         let o = self.inner.observe(agent, generation);
         if o == Observed::Dead
             && let Some((ag, _, _)) = guard(&self.spy.previous).take_if(|(_, id, g)| id == agent && *g == generation)
         {
             ag.previous_start_dead(agent, generation).unwrap();
         }
-        guard(&self.spy.observed).push((agent.clone(), generation, o));
+        guard(&self.spy.observed).push((agent.clone(), generation, o, at));
         o
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
         // Bracket the read on the launch clock so descheduling cannot change the verdict.
         let before = sidecars::clock().unwrap();
-        let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
+        let fail = guard(&self.spy.fail_next_read).take_if(|(a, g)| a == agent && *g == generation);
+        let r = if fail.is_some() { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
         let read = DeadlineRead { agent: agent.clone(), generation, left: r.clone(), read_at: Instant::now(), before, after: sidecars::clock().unwrap() };
         guard(&self.spy.deadlines).push(read);
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
@@ -1735,8 +1749,9 @@ fn x1_delegated() {
     c.until("W12's notice was its first turn", || c.given_delegated());
     assert_eq!((c.spy.spawns_of(&lead), c.team().state), (1, workriver::work::TeamState::Working));
     let g = c.agent(&lead).generation;
+    let by = close_deadline();
     c.ok("POST", &format!("/api/agents/{lead}/close"), &user, Some(json!({"generation": g})));
-    c.until("the teamlead closed", || c.state(&lead) == AgentState::Closed);
+    c.until_by("the teamlead closed", by, || c.state(&lead) == AgentState::Closed);
     let again = c.ok("POST", &format!("/api/intents/{id}/start-again"), &user, None);
     assert_eq!(again["start_try"], json!(1), "{again}");
     c.up(&lead, g + 1);
@@ -1750,8 +1765,9 @@ fn x1_delegated() {
 fn x2_abandoned() {
     let c = Case::new();
     let (lead, x, id) = (c.names.lead.clone(), c.x(), c.names.intent.clone());
+    let by = close_deadline();
     c.ok("POST", &format!("/api/intents/{id}/abandon"), &c.user_token(), None);
-    c.until("the teamlead and the worker closed", || c.state(&lead) == AgentState::Closed && c.state(&x) == AgentState::Closed);
+    c.until_by("the teamlead and the worker closed", by, || c.state(&lead) == AgentState::Closed && c.state(&x) == AgentState::Closed);
     c.settle();
     assert_eq!(c.team().state, workriver::work::TeamState::Stopped);
     assert_eq!((c.closes_by_workriver(&lead), c.closes_by_workriver(&x)), (1, 1));
@@ -1778,8 +1794,9 @@ fn x17_x3_gate_and_finish() {
     assert!(needs.to_string().contains(&gate), "the gate is under needs you: {needs}");
     assert_eq!(c.count(&format!("SELECT count(*) FROM message WHERE record_kind = 'gate' AND record_id = '{gate}'")), 1);
     c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "pass"})));
+    let by = close_deadline();
     c.ok("POST", &format!("/api/intents/{id}/finish"), &tl, Some(json!({"handoff": "what the team did"})));
-    c.until("the teamlead closed", || c.state(&lead) == AgentState::Closed);
+    c.until_by("the teamlead closed", by, || c.state(&lead) == AgentState::Closed);
     c.settle();
     assert_eq!(c.team().state, workriver::work::TeamState::Finished);
     assert_eq!((c.closes_by_workriver(&lead), c.told("The team is closed: the intent can be done.")), (1, 1));
@@ -1940,8 +1957,8 @@ fn e4() {
     c.closed(&x, g, by);
     assert_eq!(c.dstate(&first), (State::Unknown, None), "begun, its harness ended with no evidence of it");
     assert_eq!(c.dstate(&second), (State::Waiting, None), "a to-do message stays to do");
-    c.until("the sidecar and the harness gone", || !alive(sidecar.0, sidecar.1) && !alive(harness.0, harness.1));
-    c.until("the instance lock free", || workriver_sidecar::host::lock::try_once(&dir).is_ok());
+    c.until_by("the sidecar and the harness gone", by, || !alive(sidecar.0, sidecar.1) && !alive(harness.0, harness.1));
+    c.until_by("the instance lock free", by, || workriver_sidecar::host::lock::try_once(&dir).is_ok());
     assert_eq!(upgrade_status(c.port_of(), Some(&token)), 401);
 }
 
@@ -2113,8 +2130,9 @@ fn c2() {
     let x = c.x();
     let g = c.agent(&x).generation;
     let p = sidecar_of(&c.dir(&x)).unwrap();
+    let by = Instant::now() + c.local().bounds().silence + READ_BACK;
     freeze(&c.dir(&x), g);
-    c.until("the row lost", || c.state(&x) == AgentState::Lost);
+    c.until_by("the row lost", by, || c.state(&x) == AgentState::Lost);
     thaw(&c.dir(&x), g);
     c.until("bound again", || c.state(&x) == AgentState::Idle);
     assert_eq!(c.agent(&x).generation, g);
@@ -2195,7 +2213,7 @@ fn k1x() {
     freeze(&dir, g);
     c.until_by("the row lost", by, || c.state(&lead) == AgentState::Lost);
     c.until_by("its connection ended by the silence bound", by, || c.local().connections() == 1);
-    c.until("looked at: not known, the runtime holds the child", || c.spy.not_known_of(&lead) > 0);
+    c.until_by("looked at: not known, the runtime holds the child", by, || c.spy.not_known_of(&lead) > 0);
     // A sidecar that hangs has not exited: the runtime still holds it, and its exit is the
     // event.
     assert_eq!(c.local().child_pid(&lead, g), Some(sidecar.0), "a sidecar that hangs is still the runtime's child");
@@ -2252,9 +2270,10 @@ fn k3() {
     let c = Case::again(&data, port, Some(owner), &Opts { again: remaining(), ..Opts::test_silence() }, false);
     c.until("both bound again", || c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Idle);
     let (p, gx) = (sidecar_of(&c.dir(&x)).unwrap(), c.agent(&x).generation);
+    let by = Instant::now() + c.local().bounds().silence + READ_BACK;
     freeze(&c.dir(&x), gx);
-    c.until("the row lost", || c.state(&x) == AgentState::Lost);
-    c.until("looked at: the lock held, not known", || c.spy.not_known_of(&x) > 0);
+    c.until_by("the row lost", by, || c.state(&x) == AgentState::Lost);
+    c.until_by("looked at: the lock held, not known", by, || c.spy.not_known_of(&x) > 0);
     assert!(alive(p.0, p.1), "the same sidecar, holding its lock");
     crash(&c.dir(&x), gx);
     // The consumer's fallback timer is beyond the whole case. Only the lock can wake it.
@@ -2292,7 +2311,7 @@ fn k4() {
     // Nothing is read of the dead start's file (delivery.md row 17): its `stopped` is not
     // read, so the launch is one observed dead and is claimed again (runtime.md 12.4). The
     // next start's harness goes down too, and its live `stopped` fails its launch.
-    c.until("the second launch failed", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Stopped);
+    c.until_by("the second launch failed", c.launch_deadline(&x, 2), || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Stopped);
     assert!(c.agent(&x).start_error.is_some(), "the launch failed with a reason");
     c.holds("no third launch", || c.agent(&x).generation == 2 && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
 }
@@ -2378,7 +2397,12 @@ fn s1() {
         go = held.recv_timeout(remaining()).unwrap();
         assert_eq!(queue.passes(), pass, "one pass ordered all eight");
     }
-    c.until("two workers' hellos in the queue before that pass ends", || {
+    // The consumer is held within one pass. Use the earliest recorded start in it.
+    let by = until("a launch time in the held pass", || {
+        let now = Instant::now();
+        ids.iter().filter_map(|a| c.local().deadline(a, 1).unwrap()).min().map(|left| now + left + READ_BACK)
+    });
+    c.until_by("two workers' hellos in the queue before that pass ends", by, || {
         let queued = queue.waiting_hellos(&ids, 1);
         queued.iter().any(|(a, c)| queued.iter().any(|(b, d)| a != b && c != d))
     });
@@ -2425,14 +2449,16 @@ fn l2() {
     let x = c.start_x_held();
     let dir = c.dir(&x);
     std::fs::write(dir.join("mute"), "").unwrap();
+    let by = c.launch_deadline(&x, 1);
     std::fs::remove_file(&hold).unwrap();
     let p = sidecar_of(&dir).unwrap();
-    c.until("its sidecar bound", || c.local().connections() == 2 && c.spy.bound(&x).is_some());
-    let harness = until("its harness started", || harness_of(&dir));
+    c.until_by("its sidecar bound", by, || c.local().connections() == 2 && c.spy.bound(&x).is_some());
+    c.until_by("its harness started", by, || harness_of(&dir).is_some());
+    let harness = harness_of(&dir).unwrap();
     assert_eq!(c.state(&x), AgentState::Starting);
     c.expired(&x, 1);
     assert_eq!(c.spy.kills_of(&x), 1, "the runtime killed its child at the deadline");
-    c.until("the sidecar and the harness gone", || !alive(p.0, p.1) && !alive(harness.0, harness.1));
+    c.until_by("the sidecar and the harness gone", by, || !alive(p.0, p.1) && !alive(harness.0, harness.1));
     c.holds("nothing of it runs", || c.agent(&x).generation == 1 && c.spy.spawns_of(&x) == 1);
 }
 
@@ -2500,22 +2526,24 @@ fn a2() {
     let first = c.local().bounds().first;
     // A first frame that is not `hello`.
     let mut w = Ws::connect(c.port, &token);
+    let by = Instant::now() + sidecars::WRITE_OUT + READ_BACK;
     assert!(w.send(frame()));
-    assert!(w.closed_within(remaining()), "a first frame not hello: closed");
-    c.until("nothing bound", || c.local().connections() == 1);
+    assert!(w.closed_within(by.saturating_duration_since(Instant::now())), "a first frame not hello: closed");
+    c.until_by("nothing bound", by, || c.local().connections() == 1);
     // None within the bound.
     let t = Instant::now();
     let mut w = Ws::connect(c.port, &token);
     assert!(w.closed_within((first + READ_BACK).checked_sub(t.elapsed()).expect("upgrade in time")), "no first frame: closed");
     assert!(t.elapsed() >= first.mul_f64(0.9), "closed at the bound, not before: {:?}", t.elapsed());
-    c.until("nothing bound", || c.local().connections() == 1);
+    c.until_by("nothing bound", t + first + READ_BACK, || c.local().connections() == 1);
     // A first frame over the size bound.
     let mut w = Ws::connect(c.port, &token);
     let mut big: serde_json::Value = serde_json::from_str(&hello(&x, g)).unwrap();
     big["params"]["pad"] = json!("x".repeat(100 * 1024));
+    let by = Instant::now() + sidecars::WRITE_OUT + READ_BACK;
     w.send(big.to_string());
-    assert!(w.closed_within(remaining()), "a frame over the bound: closed");
-    c.until("nothing bound", || c.local().connections() == 1);
+    assert!(w.closed_within(by.saturating_duration_since(Instant::now())), "a frame over the bound: closed");
+    c.until_by("nothing bound", by, || c.local().connections() == 1);
     assert_eq!(c.state(&x), AgentState::Starting, "nothing bound for x");
     // A `hello` that names another agent: the binding is the token's agent. A message waits
     // for `x`; the connection that took it is `x`'s.
@@ -2762,7 +2790,7 @@ fn n1() {
         let sidecar = until("the sidecar before its loop", || sidecar_of(&xdir));
         assert!(held(&xdir), "(b) before the sidecar's first instruction");
         let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-        c.until("(a) the new daemon looked", || c.spy.not_known_of(&x) > 0);
+        c.until_by("(a) the new daemon looked", c.launch_deadline(&x, 1), || c.spy.not_known_of(&x) > 0);
         assert!(matches!(sidecars::holding(&xdir), Holding::Nothing(_)), "(a) held, by nothing identified");
         c.holds("(a) nothing claimed", || c.agent(&x).generation == 1 && c.spy.spawns_of(&x) == 0 && held(&xdir));
         assert_eq!(std::fs::read(xdir.join("launch.json")).unwrap(), launch, "(a) no launch.json replaced");
@@ -3208,10 +3236,12 @@ fn check_hang_up(reading: bool) {
 fn deadline_kill_not_now() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
-    let mut c = Case::lead(Opts { hold: Some(hold.clone()), again: Duration::from_secs(1), ..Opts::default() });
+    let again = Duration::from_secs(1);
+    let mut c = Case::lead(Opts { hold: Some(hold.clone()), again, ..Opts::default() });
     c.expire_worker(1, Duration::from_secs(2));
     std::fs::write(&hold, "").unwrap();
-    c.spy.kills_not_now.store(1, Ordering::SeqCst);
+    let (go, wait) = hold_until_released();
+    *guard(&c.spy.kill_retry) = Some(Box::new(wait));
     let work = c.data.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let new = NewWorker { name: "x".into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
@@ -3220,10 +3250,12 @@ fn deadline_kill_not_now() {
     c.starting(&x, 1, |_| sidecar_of(&c.dir(&x)).is_some());
     let p = sidecar_of(&c.dir(&x)).unwrap();
     // Until the deadline comes again, the page's row 3: its machine cannot end the sidecar.
-    c.until("noted: its machine cannot end it now", || c.parts().agents.looks.of(&x, 1).cannot_end);
+    let by = c.launch_deadline(&x, 1);
+    c.until_by("noted: its machine cannot end it now", by, || c.parts().agents.looks.of(&x, 1).cannot_end);
+    drop(go);
     c.expired(&x, 1);
     assert_eq!(c.spy.kills_of(&x), 2, "the first kill could not be done; the deadline came again");
-    c.until("the sidecar gone", || !alive(p.0, p.1));
+    c.until_by("the sidecar gone", by + again, || !alive(p.0, p.1));
     std::fs::remove_file(&hold).unwrap();
 }
 
@@ -3311,14 +3343,15 @@ fn t7() {
     let c = Case::new();
     let x = c.x();
     let dir = c.dir(&x);
-    c.until("its harness is recorded", || harness_of(&dir).is_some());
+    c.until_by("its harness is recorded", c.launch_deadline(&x, 1), || harness_of(&dir).is_some());
     let (hp, hs) = harness_of(&dir).unwrap();
     let (sp, ss) = sidecar_of(&dir).unwrap();
     assert!(alive(hp, hs) && alive(sp, ss));
+    let by = close_deadline();
     assert!(workriver_sidecar::testing::signal_checked(sp, ss, libc::SIGTERM), "the sidecar went before the signal");
-    c.until("the row is closed", || c.state(&x) == AgentState::Closed);
-    c.until("its harness is gone", || !alive(hp, hs));
-    c.until("its sidecar is gone", || !alive(sp, ss));
+    c.until_by("the row is closed", by, || c.state(&x) == AgentState::Closed);
+    c.until_by("its harness is gone", by, || !alive(hp, hs));
+    c.until_by("its sidecar is gone", by, || !alive(sp, ss));
     let r = c.agent(&x);
     assert_eq!(r.closed_generation, Some(r.generation), "{r:?}");
     let outcome: serde_json::Value = serde_json::from_str(r.close_outcome.as_deref().unwrap()).unwrap();
@@ -3930,7 +3963,7 @@ fn w5() {
     held.unlistable.store(true, Ordering::SeqCst);
     assert_eq!(c.resume(&x), 2);
     let action = ActionId::launch(&x, 2);
-    c.until("this launch's sweep failed", || !taps.swept_of(action.as_str()).is_empty());
+    c.until_by("this launch's sweep failed", c.launch_deadline(&x, 2), || !taps.swept_of(action.as_str()).is_empty());
     c.expired(&x, 2);
     let failed = taps.swept_of(action.as_str());
     assert!(failed.len() >= 2 && failed.iter().all(|f| *f), "the failed sweep was asked again: {failed:?}");
@@ -4083,10 +4116,11 @@ fn v7() {
             c.stop_dead(&x, 1);
             assert_eq!(c.resume(&x), 2);
             let launch = format!("launch:{}/2", x.as_str());
+            let by = c.launch_deadline(&x, 2);
             match case {
-                "after_failed" => c.until("the failed Swept", || taps.swept_of(&launch) == vec![true]),
-                "look" => c.until("the Swept made", || taps.swept_of(&launch) == vec![false]),
-                _ => c.until("the sweep held", || taps.at_of("lock", &launch) >= 1),
+                "after_failed" => c.until_by("the failed Swept", by, || taps.swept_of(&launch) == vec![true]),
+                "look" => c.until_by("the Swept made", by, || taps.swept_of(&launch) == vec![false]),
+                _ => c.until_by("the sweep held", by, || taps.at_of("lock", &launch) >= 1),
             }
             let h = c.node.as_ref().unwrap().handle().clone();
             let looked = c.spy.observed_of(&x, Observed::NotStarted);
@@ -4165,7 +4199,8 @@ fn v10() {
             assert!(alive(sidecar.0, sidecar.1), "the sidecar has not exited");
             assert_eq!(c.resume(&x), 2);
             let launch = format!("launch:{}/2", x.as_str());
-            c.until("put aside for the lock", || taps.at_of("aside", &launch) >= 1);
+            let by = c.launch_deadline(&x, 2);
+            c.until_by("put aside for the lock", by, || taps.at_of("aside", &launch) >= 1);
             let asked = Instant::now();
             assert_eq!(c.spy.spawns_of(&x), 1);
             assert!(machine(&c.data).iter().any(|a| a.id == launch && a.state != "done"));
@@ -4196,8 +4231,8 @@ fn v10() {
                     assert_eq!(taps.swept_of("order:v10"), [false]);
                     assert_eq!(held.sends_of(&taps, "order:v10", sidecar.0), [libc::SIGTERM, libc::SIGKILL]);
                     std::fs::remove_file(dir.join("hold-exit")).ok();
-                    c.until("the one put aside ended", || !taps.swept_of(&launch).is_empty());
-                    c.until("the close accounted", || {
+                    c.until_by("the one put aside ended", by, || !taps.swept_of(&launch).is_empty());
+                    c.until_by("the close accounted", by, || {
                         assert!(c.agent(&x).start_error.is_none(), "the start failed");
                         c.state(&x) == AgentState::Closed && c.dstate(&close).0 == State::Effect
                     });
@@ -4858,7 +4893,7 @@ fn v9() {
             let go = hold_launch(&c, &held, &taps, recovery.clone());
             guard(&held.refuse).insert(s.pid("far"));
             c.crash_gone(&m, g);
-            c.until("the recovery's launch held", || taps.at_of("lock", &recovery) >= 1);
+            c.until_by("the recovery's launch held", c.launch_deadline(&m, g + 1), || taps.at_of("lock", &recovery) >= 1);
             c.close_manager();
             c.until("the row closed", || c.state(&m) == AgentState::Closed);
             drop(go);
@@ -4936,10 +4971,10 @@ fn v5() {
                 });
             }
             c.crash_gone(&m, g);
-            c.until("the old launch held", || taps.at_of("lock", &old) >= 1);
+            let by = c.launch_deadline(&m, g + 1) - advance;
+            c.until_by("the old launch held", by, || taps.at_of("lock", &old) >= 1);
             let asked = guard(&c.spy.asked_at).iter().find(|a| a.0 == old).map(|a| a.1).unwrap();
-            let left = c.local().deadline(&m, g + 1).unwrap().unwrap().saturating_sub(advance);
-            c.until_for("the blocked launch failed", left + READ_BACK, || {
+            c.until_by("the blocked launch failed", by, || {
                 let row = c.agent(&m);
                 assert_eq!(row.generation, g + 1);
                 assert!(matches!(row.state, AgentState::Starting | AgentState::Stopped));
@@ -5055,7 +5090,12 @@ fn u4() {
             gate_sweeps(up.rt.as_ref().unwrap(), &held, &taps, |_, _| {});
             let mut c = Case::from_up(up, &data, port);
             c._owner = Some(owner);
-            c.until("6.5's TERM refused", || guard(&held.refused).contains(&(harness.0, libc::SIGTERM)));
+            let seen = until("the first look at the surviving harness", || {
+                guard(&c.spy.observed).iter().find(|o| o.0 == x && o.2 == Observed::NotKnown(Unknown::Runs)).map(|o| o.3)
+            });
+            let bounds = c.local().bounds();
+            let by = seen + bounds.harness_term + bounds.look_most + READ_BACK;
+            c.until_by("6.5's TERM refused", by, || guard(&held.refused).contains(&(harness.0, libc::SIGTERM)));
             // Nothing more is tried (6.5): the refusal kept through several of the looks that
             // follow, and nothing else asked of the table.
             let until = Instant::now() + 3 * Bounds::default().look_first * 8;
@@ -5141,7 +5181,7 @@ fn u4() {
 ///   read only reads, and makes no record): no launch timer in the queue, the launch is not
 ///   failed past `T_launch`, the sidecar's late `up` completes it; the sweep before the next
 ///   generation checks the exact marker without inventing a record for the first.
-/// - `read_failed`: the first reads of the deadline fail while the launch's record cannot be
+/// - `read_failed`: the first read of the deadline fails while the launch's record cannot be
 ///   written; then the reads come back (no time yet), then the record is written and its sweep
 ///   held at the lock: the launch is met once a time is read, and fails at that deadline.
 fn v8() {
@@ -5292,7 +5332,8 @@ fn v8() {
     }
     // read_failed.
     {
-        let c = Case::with(Opts { again: Duration::from_secs(1), ..Opts::default() });
+        let again = Duration::from_secs(1);
+        let c = Case::with(Opts { again, ..Opts::default() });
         c.expire_worker(2, Duration::from_secs(4));
         let x = c.x();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
@@ -5302,12 +5343,14 @@ fn v8() {
         c.stop_dead(&x, 1);
         let db = workriver::store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
         db.execute_batch(&format!("CREATE TRIGGER v8_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
-        c.spy.deadline_fails.store(true, Ordering::SeqCst);
+        *guard(&c.spy.fail_next_read) = Some((x.clone(), 2));
         assert_eq!(c.resume(&x), 2);
-        let reads = |c: &Case| guard(&c.spy.deadlines).iter().filter(|d| d.agent == x && d.generation == 2).map(|d| d.left.clone()).collect::<Vec<_>>();
-        c.until("a read of its deadline failed", || reads(&c).iter().any(Result::is_err));
-        c.spy.deadline_fails.store(false, Ordering::SeqCst);
-        c.until("a read that found no time", || reads(&c).contains(&Ok(None)));
+        let failed = until("a read of its deadline failed", || {
+            guard(&c.spy.deadlines).iter().find(|d| d.agent == x && d.generation == 2 && d.left.is_err()).map(|d| d.read_at)
+        });
+        c.until_by("a read that found no time", failed + again + READ_BACK, || {
+            guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 2 && d.left == Ok(None))
+        });
         db.execute_batch("DROP TRIGGER v8_refuse").unwrap();
         c.until("its record written", || machine(&c.data).iter().any(|a| a.id == launch));
         c.expired(&x, 2);
@@ -5377,6 +5420,7 @@ fn h1() {
         assert!(alive(harness.0, harness.1), "the harness is the same process after its sidecar is gone");
         let most = Bounds::default().look_most;
         c.until_for("the harness ended", TERM_AFTER + KILL_AFTER + 2 * most + READ_BACK, || !alive(harness.0, harness.1));
+        let by = Instant::now() + most + READ_BACK;
         let sends = guard(&held.sent_at).clone();
         assert_eq!(sends.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), vec![(harness.0, libc::SIGTERM), (harness.0, libc::SIGKILL)], "TERM, then KILL, to it alone");
         let (term, kill) = (sends[0].2 - told, sends[1].2 - sends[0].2);
@@ -5386,7 +5430,7 @@ fn h1() {
         // The test's own child, through its handle.
         other.kill().unwrap();
         other.wait().unwrap();
-        c.until("then Dead", || c.spy.observed_of(&x, Observed::Dead) > 0);
+        c.until_by("then Dead", by, || c.spy.observed_of(&x, Observed::Dead) > 0);
     }
     none_left();
 }
@@ -5460,7 +5504,7 @@ fn h3() {
         std::fs::write(dir.join("linger"), "").unwrap();
         let spawns = c.spy.spawns_of(&x);
         assert_eq!(c.resume(&x), 2);
-        c.until("the sidecar killed before the record named it", || {
+        c.until_by("the sidecar killed before the record named it", c.launch_deadline(&x, 2), || {
             workriver_sidecar::host::lock::try_once(&dir).is_ok() && workriver_sidecar::launch::HarnessFile::read(&dir).is_some_and(|h| h.generation == 2 && h.before_start())
         });
         // With its sidecar gone, what shows the marker is its harness.
@@ -5485,7 +5529,7 @@ fn h3() {
         });
         std::fs::remove_file(dir.join("linger")).unwrap();
         c.until("the harness ended by the test", || !alive(harness.0, harness.1));
-        c.until("then Dead", || dead_2() > 0);
+        c.until_by("then Dead", Instant::now() + c.local().bounds().look_most + READ_BACK, || dead_2() > 0);
         // The record its start never wrote, naming the harness the test saw end, so that the
         // cleanup checks it as any other.
         let boot = workriver_sidecar::process::boot().unwrap();

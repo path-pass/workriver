@@ -3900,17 +3900,45 @@ The user's requirement in the test plan started on 2026-12-14 was
 “正确性测试不是不该因机器快慢而过或不过，而是无论机器快慢都应该过”
 (correctness tests must pass on both fast and slow machines).
 The checks for one operation share its deadline from the act that starts it, plus
-3 s to read back the result. A close the sidecar handles uses 6.1 from the request.
-A close during launch uses the time left on that launch, including the cost of
-the sweep before spawn. For a marker sweep the TERM and KILL waits of 6.4 count
-from the close of an already dead agent (W2, W4), the test lifting a fault (W5)
-or releasing a hold (W6), completion of the user's separate sweep (U1, U2) or
-the harness's exit (U4).
+3 s to read back the result. A close the sidecar handles uses 6.1 from the request
+or signal, through exit. A close during launch uses the time left on that launch,
+including the sweep before spawn. A failed deadline read or a kill the machine
+cannot make now gets the consumer's pause before the next try.
 
-Only the guard for the whole case applies while waiting for the test daemon to
-be ready, for a claim or for the launch time to be recorded before start. It
-also applies when W6 asks again after losing the result and when W7 recovers
-an interrupted close. Both read a recorded outcome without running another sweep.
+The user's sweep counts from the order. For an identified sidecar holding the
+lock, 6.4 gives it `young` plus 1 s to let go, then up to 3 s after KILL (V10).
+When other entries follow, add the set's TERM and KILL waits (2 s and 3 s).
+For the set alone and for a marker sweep only those last two waits apply.
+The close's own sweep can start at the close of a dead agent, the release of
+a held sweep (W5, W6), completion of the user's sweep (U1, U2) or the harness's
+exit (U4). W5 and V7 count the pause before a second ask from the first failed
+`Swept`. In S2, V7 and W6 the first pass after a panic shares the restart's
+deadline from the panic, including W6's second ask.
+
+Silence counts from the last frame before the freeze. The first frame and
+write-out have their own bounds (3.1). The first look that finds a surviving
+harness starts the grace of 6.5. After its exit allow one look interval (2.6).
+An open socket and even an authenticated `hello` can precede the binding. To
+check a binding the test waits for the first `give` on that agent's latest
+authenticated connection. The consumer sends it after accepting the `hello`.
+
+Only the whole case's guard applies to steps without a product deadline:
+
+- The test daemon becoming ready, a claim and the first read or recording of
+  the launch time. Before the machine accepts the launch it has no clock.
+  V8 holds the ask itself. V7 can refuse the record before the first failure.
+- A work pass, gate, notice, delivery, turn, stop or replay of the file. Each
+  waits for input or a report with no limit on the work it takes.
+- A reconnect and its binding. Tries can repeat. A first look on restart or
+  after a crash, a child's exit or a lock's release wakes the consumer by
+  an event. A full buffer drops its line directly, without a timer.
+- Test actions such as a harness script, a crash or stop file, filling a
+  queue, holding a list read, provoking a panic or setting the manager's row.
+  The test controls when they happen.
+- A sweep returning a recorded outcome (W4, W6 after the second ask, W7,
+  U4's interrupted order), or a worker released after cancellation, expiry
+  or supersession (V5, V5b, V8, V9). No new timed operation starts.
+
 A hold lasts until release while the case lives. For each local case a separate
 owner keeps the temporary directory. Before doing any work, each fixture with
 the register in its environment creates a file named by its pid and start time.
@@ -4103,7 +4131,7 @@ never only a list.
 | V5 | Machine service | **A worker held, then released after a later start of the same agent.** The sweep before start 2 is held before it takes the lock. The launch deadline passes. The user starts the agent again. Start 3 comes up and starts a `far` and a `second`. The old worker is released while start 3 lives. Once more with a close accepted in place of the new start, in both orders of the close and the release | The launch of start 2 fails once, on time, while its worker is still held. Told off by O2 at the deadline and released while start 3 lives, start 2's execution ends `superseded` at once, without waiting for the lock. Nothing is sent, its `Swept` changes no row and starts nothing, start 3's process lives and the spawn count stays the same. V5b checks the fence under the lock when no O2 told the launch off. With the close: the row is `closed` |
 | V6 | Machine service | 14.1.1's K2, with a `far` | The teamlead's resume waits for the same sweep; `far` is gone at the spawn |
 | V7 | Machine service | **The claim keeps its owner**: a look while the machine holds the result of `Before` before the spawn; a look after a `Swept` that failed, before its retry; the consumer started again while the sweep runs; the sweep before a spawn whose record could not be written | In each the answer is `NotStarted`, no start is claimed and the start is spawned once |
-| V8 | Machine service | **The deadline is a time kept with the launch**: `Before` held until after the deadline and before the timer, then in another run the spawn held at its last step until after the deadline; the machine service restarted with a recorded deadline, its KILL of the sidecars of before refused by the table, with the sidecar alive and not up | No spawn in the first two; the launch fails. In the third the deadline is the recorded one, not a new one: it has passed when the record says so, the page's line follows, and nothing is killed that the machine service does not hold. And: the first ask held long after the claim's commit (the deadline counts from the ask); the timer fired while the recorded clock says not yet (it is armed again, nothing fails); the restart with the sidecar alive and silent and `machine.sqlite` removed (no record is made, no time kept and no launch timer armed, the launch is not failed, its late "up" completes it, and the sweep before the next start looks for it by its marker); the first reads of the deadline failed while the record could not be written, then the record written (the launch is met once a time is read and fails at that deadline) |
+| V8 | Machine service | **The deadline is a time kept with the launch**: `Before` held until after the deadline and before the timer, then in another run the spawn held at its last step until after the deadline; the machine service restarted with a recorded deadline, its KILL of the sidecars of before refused by the table, with the sidecar alive and not up | No spawn in the first two; the launch fails. In the third the deadline is the recorded one, not a new one: it has passed when the record says so, the page's line follows, and nothing is killed that the machine service does not hold. And: the first ask held long after the claim's commit (the deadline counts from the ask); the timer fired while the recorded clock says not yet (it is armed again, nothing fails); the restart with the sidecar alive and silent and `machine.sqlite` removed (no record is made, no time kept and no launch timer armed, the launch is not failed, its late "up" completes it, and the sweep before the next start looks for it by its marker); the first read of the deadline failed while the record could not be written, then the record written (the launch is met once a time is read and fails at that deadline) |
 | V9 | Machine service | **A start after a recorded close** (decision 144): a worker closed with `far` left `alive` (the table refusing its send); then the agent started again, once with the refusal lifted and once with it kept | Lifted: the sweep before the new start names the closed one and `far` is gone at the spawn. Kept: the spawn is made, `far` is a leftover |
 | V10 | Machine service | **A sidecar that said `stopped` and has not exited** (held by the test before its exit), a `far` of its start alive; the recovery is asked | The sweep is put aside while the lock is held and nothing is spawned; at the sidecar's exit it runs, `far` is gone, then the spawn. Its record is not `done` before the exit. Under 2.7 and X25, while it is put aside, the close is accepted at once and the user's force-end of the old sidecar is not blocked. When the lock is freed before the deadline, Before ends `far` and records it in the outcome of start 2. The machine spawns the second sidecar once. Its first `give` carries the close. It starts no harness and writes no prompt. The close is accounted for once, the row ends `closed` and there is no third spawn. In a separate run the look answers `NotStarted` while the lock is held and the deadline fails the launch on time, without a spawn. |
 | U1 | Machine service | A manager's sidecar stopped (SIGSTOP) past the silence bound, **the machine service restarted with its KILL of the sidecars of before refused by the table (no child handle; 2.1)**, the harness and a `far` showing the same marker as the sidecar; a close accepted; the list read; the user's sweep of it. Controls, each made **after the list was read**: the sidecar's entry left out of the order; the lock's file rewritten to name a process that is gone; rewritten to name the `far`, whole and alive. And one made before the list is read: the lock's file names the `far` | Before the sweep nothing is sent. The sweep: TERM to the entry marked as the sidecar, then KILL to it; only with the lock the other entries are checked and ended. After: `Dead`, the close carried out once, the row `closed`; a whole pass of recovery claims no start. Each control: "sidecar not identified", **no send to anything** (the `far` named by the file is not the marked entry and holds no descriptor of the lock's file), every entry `unverifiable` and still listed. In the last the list marks no entry as the sidecar |
