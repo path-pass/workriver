@@ -2,8 +2,13 @@
 # Run from the workspace after building the page and the development binary.
 # The release file stays in its own target. Nothing here installs it.
 set -euo pipefail
-target=$(mktemp -d "$PWD/target/product.XXXXXXXX")
-dev=$PWD/target/debug/workriver-next
+for tool in nm strings; do
+    command -v "$tool" >/dev/null || { echo "product.sh requires $tool to inspect the release binary" >&2; exit 1; }
+done
+base=$(cd "${CARGO_TARGET_DIR:-$PWD/target}" && pwd)
+dev=$base/debug/workriver-next
+target=$(mktemp -d "$base/product.XXXXXXXX")
+trap 'rm -rf -- "$target"' EXIT
 
 nm -C "$dev" > "$target/dev.symbols"
 for symbol in workriver_sidecar::testing:: workriver::dev::fake_harness workriver::agents::sidecars::held_at; do
