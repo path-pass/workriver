@@ -24,11 +24,13 @@ struct World {
 }
 
 impl World {
-    fn new() -> World {
+    fn new() -> World { Self::seed("empty") }
+
+    fn seed(profile: &str) -> World {
         let dir = tempfile::tempdir().unwrap();
         let bin = real_core_dir(dir.path());
         let shell = login_shell(dir.path(), &[&bin]);
-        let data = data_dir(dir.path());
+        let data = seeded_dir(dir.path(), profile);
         World { _stops: Stops(data.clone()), dir, data, shell }
     }
 
@@ -343,26 +345,32 @@ fn without_webkits_facts_the_page_loads_and_causes_nothing() {
     assert!(c.quit().success());
 }
 
-/// A world whose data directory has agents: the demo profile, whose manager and team leads the
-/// daemon starts again (on the fake harness).
-fn seeded() -> World {
-    let w = World::new();
-    std::fs::remove_dir(&w.data).unwrap();
-    let seeded = Command::new(real_core()).args(["seed", "--profile", "demo", "--data"]).arg(&w.data).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", w.home()).stdout(Stdio::null()).status().unwrap();
-    assert!(seeded.success());
-    w
+/// The two tests that need agents own the machine separately. Quitting
+/// the client must leave both services and their agents alive.
+struct Machine(Child);
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// The client under test starts the daemon itself (its `service` view's button), and the
 /// daemon starts its agents; what runs on the directory then.
-fn started_by_the_client(w: &World, c: &mut Client) -> Vec<u32> {
+fn started_by_the_client(w: &World, c: &mut Client) -> (Machine, Vec<u32>) {
     c.wait(|v| why(v, "not_running"), LONG);
     std::thread::sleep(Duration::from_millis(800));
     c.eval("service", "document.querySelector('button').click(), 1");
     page(c);
-    assert!(until(LONG, || processes_of(&w.data).len() >= 3), "the daemon and its agents run: {:?}", processes_of(&w.data));
-    std::thread::sleep(Duration::from_secs(2));
-    processes_of(&w.data)
+    let mut machine = Machine(Command::new(real_core()).args(["machine", "--port", "0", "--data"]).arg(&w.data)
+        .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", w.home()).env("SHELL", &w.shell)
+        .env("WORKRIVER_USER", "1").spawn().unwrap());
+    assert!(until(LONG, || {
+        assert!(machine.0.try_wait().unwrap().is_none());
+        processes_of(&w.data).len() >= 4
+    }), "both services and their agents run: {:?}", processes_of(&w.data));
+    (machine, processes_of(&w.data))
 }
 
 /// Client.md 2: quitting the client that started the daemon stops neither it nor its agents:
@@ -370,9 +378,9 @@ fn started_by_the_client(w: &World, c: &mut Client) -> Vec<u32> {
 #[test]
 fn quitting_the_client_that_started_the_daemon_leaves_it_and_its_agents() {
     let _one = one_at_a_time();
-    let w = seeded();
+    let w = World::seed("demo");
     let mut c = w.client(&[]);
-    let before = started_by_the_client(&w, &mut c);
+    let (_machine, before) = started_by_the_client(&w, &mut c);
     assert!(c.quit().success());
     std::thread::sleep(Duration::from_secs(1));
     for p in &before {
@@ -386,9 +394,9 @@ fn quitting_the_client_that_started_the_daemon_leaves_it_and_its_agents() {
 #[test]
 fn killing_the_client_that_started_the_daemon_leaves_it_and_its_agents() {
     let _one = one_at_a_time();
-    let w = seeded();
+    let w = World::seed("demo");
     let mut c = w.client(&[]);
-    let before = started_by_the_client(&w, &mut c);
+    let (_machine, before) = started_by_the_client(&w, &mut c);
     // SAFETY: the client this test started.
     assert_eq!(unsafe { libc::kill(c.child.id() as i32, libc::SIGKILL) }, 0);
     let _ = c.child.wait();
