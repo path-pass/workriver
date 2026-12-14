@@ -41,13 +41,13 @@ impl Client {
 
     pub(super) async fn opening(&self, remaining: &[(AgentId, u32)]) -> anyhow::Result<Opening> {
         let record = self.record.clone();
-        let (ledger, acted) = tokio::task::spawn_blocking(move || {
+        let (command_table, acted) = tokio::task::spawn_blocking(move || {
             Ok::<_, String>((record.identity()?, record.acted()?))
         }).await?.map_err(anyhow::Error::msg)?;
         let opening = Opening {
             machine: self.machine.to_string(),
             start: self.start.clone(),
-            ledger,
+            command_table,
             remaining: remaining.iter().map(|(agent, n)| (agent.to_string(), *n)).collect(),
             acted,
         };

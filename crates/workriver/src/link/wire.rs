@@ -19,7 +19,7 @@ pub(super) const MACHINE: &str = "x-workriver-machine";
 pub struct Opening {
     pub machine: String,
     pub start: String,
-    pub ledger: String,
+    pub command_table: String,
     pub remaining: Vec<(String, u32)>,
     pub acted: Vec<(String, u32)>,
 }
@@ -29,7 +29,7 @@ impl Opening {
         use crate::ids::{AgentId, canonical_id};
         anyhow::ensure!(self.machine == machine.as_str(), "machine differs from the request");
         canonical_id("machine service start", &self.start)?;
-        canonical_id("ledger", &self.ledger)?;
+        canonical_id("command table", &self.command_table)?;
         let mut seen = std::collections::HashSet::new();
         for (agent, generation) in &self.acted {
             anyhow::ensure!(seen.insert(agent), "duplicate highest start");

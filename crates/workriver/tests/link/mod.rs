@@ -630,7 +630,7 @@ fn run(point: &str, cut: Option<&str>) {
         let stops: i64 = ro(&data).query_row("SELECT COUNT(*) FROM stopped WHERE agent=?1", [x.as_str()], |r| r.get(0)).unwrap();
         assert_eq!(stops, 0, "a live turn never stopped");
     }
-    // A single row in the ledger alone cannot prove how many times the
+    // A single row in the command table alone cannot prove how many times the
     // machine actually started a sidecar for that start.
     if point != "A2" || !machine_kill {
         let starts = fs::read_to_string(dir.join("starts")).unwrap();

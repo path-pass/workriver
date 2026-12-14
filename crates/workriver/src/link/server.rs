@@ -171,7 +171,7 @@ impl Server {
             let check = || -> anyhow::Result<Opening> {
                 let opening = opening?;
                 opening.check(&machine)?;
-                projects::open_machine(db.as_ref(), &machine, &opening.ledger)?;
+                projects::open_machine(db.as_ref(), &machine, &opening.command_table)?;
                 Ok(opening)
             };
             match check() {
@@ -300,7 +300,7 @@ fn caller(parts: Parts, opening: &Opening, token: &Secret) -> Result<Caller<'sta
         let row = parts.facts.agent(view, id)?.ok_or_else(wrong)?;
         let machine = row.agent.machine.filter(|m| m.as_str() == opening.machine).ok_or_else(wrong)?;
         let m = projects::machine(parts.b, view, &machine)?.ok_or_else(wrong)?;
-        if m.state != projects::MachineState::Active || m.command_table.as_ref() != Some(&opening.ledger) {
+        if m.state != projects::MachineState::Active || m.command_table.as_ref() != Some(&opening.command_table) {
             return Err(wrong());
         }
         Ok(())

@@ -91,27 +91,27 @@ fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
 }
 
 #[test]
-fn a_machine_keeps_its_ledger_even_after_removal_and_restart() {
+fn a_machine_keeps_its_command_table_even_after_removal_and_restart() {
     let d = tempfile::tempdir().unwrap();
     let used = "refused: this data directory was another machine's: join with an empty one";
-    let (a, b, ledger) = (machine(), machine(), new_id());
+    let (a, b, command_table) = (machine(), machine(), new_id());
     {
         let db = Sqlite::open_main(d.path()).unwrap();
         let facts = AccessFacts { b: &db };
         let who = user(&facts);
-        assert!(projects::open_machine(&db, &a, &ledger).is_err());
+        assert!(projects::open_machine(&db, &a, &command_table).is_err());
         projects::add_machine(&db, &who, &a, "a").unwrap();
         projects::add_machine(&db, &who, &b, "b").unwrap();
-        projects::open_machine(&db, &a, &ledger).unwrap();
-        projects::open_machine(&db, &a, &ledger).unwrap();
-        assert_eq!(projects::open_machine(&db, &b, &ledger).unwrap_err().to_string(), used);
+        projects::open_machine(&db, &a, &command_table).unwrap();
+        projects::open_machine(&db, &a, &command_table).unwrap();
+        assert_eq!(projects::open_machine(&db, &b, &command_table).unwrap_err().to_string(), used);
     }
     let db = Sqlite::open_main(d.path()).unwrap();
     assert!(projects::open_machine(&db, &a, &new_id()).is_err());
     let facts = AccessFacts { b: &db };
     projects::remove_machine(&db, &user(&facts), &b, &a).unwrap();
-    assert!(projects::open_machine(&db, &a, &ledger).is_err());
-    assert_eq!(projects::open_machine(&db, &b, &ledger).unwrap_err().to_string(), used);
+    assert!(projects::open_machine(&db, &a, &command_table).is_err());
+    assert_eq!(projects::open_machine(&db, &b, &command_table).unwrap_err().to_string(), used);
     projects::open_machine(&db, &b, &new_id()).unwrap();
 }
 
@@ -256,7 +256,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     }).await.unwrap();
     answers(&mut first).await;
     let bound = server.bound(&id).unwrap();
-    assert_eq!(bound.ledger, record.identity().unwrap());
+    assert_eq!(serde_json::to_value(bound.as_ref()).unwrap()["command_table"], record.identity().unwrap());
     assert_eq!(bound.remaining, [(a.to_string(), 4)]);
     assert!(bound.acted.is_empty());
 
@@ -265,7 +265,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
     let mut other = client::connect(&path, &id).await.unwrap();
     let mut wrong = (*bound).clone();
-    wrong.ledger = new_id();
+    wrong.command_table = new_id();
     let mut text = serde_json::to_string(&wrong).unwrap();
     let tail = text.split_off(text.len() - 1);
     other.send(Message::Frame(Fragment::message(text, OpCode::Data(Data::Text), false))).await.unwrap();
@@ -282,7 +282,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     for (field, bad) in [
         ("machine", serde_json::json!(new_id())),
         ("start", serde_json::json!("invalid")),
-        ("ledger", serde_json::json!("invalid")),
+        ("command_table", serde_json::json!("invalid")),
         ("remaining", serde_json::json!([[a.as_str(), 0]])),
         ("acted", serde_json::json!([["invalid", 1]])),
         ("acted", serde_json::json!([[a.as_str(), 1], [a.as_str(), 2]])),

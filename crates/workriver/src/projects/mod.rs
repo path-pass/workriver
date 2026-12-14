@@ -358,22 +358,22 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
     })
 }
 
-/// M1 (machines.md 3.3). A first opening claims its ledger for good,
+/// M1 (machines.md 3.3). A first opening claims its command table for good,
 /// including after removal. A reconnect writes nothing.
-pub(crate) fn open_machine<B: ProjectsStore>(b: &B, id: &MachineId, ledger: &str) -> Result<(), Error> {
+pub(crate) fn open_machine<B: ProjectsStore>(b: &B, id: &MachineId, command_table: &str) -> Result<(), Error> {
     b.write(|unit| {
         let mut m = registered(b, B::view(unit), id)?;
         if let Some(known) = m.command_table {
-            return if known == ledger {
+            return if known == command_table {
                 Ok(())
             } else {
                 Err(Error::Invalid(Why::new("projects.other_table", "this id belongs to another data directory")))
             };
         }
-        if b.machines(O, B::view(unit))?.iter().any(|other| other.command_table.as_deref() == Some(ledger)) {
+        if b.machines(O, B::view(unit))?.iter().any(|other| other.command_table.as_deref() == Some(command_table)) {
             return Err(Error::Invalid(Why::new("projects.table_used", "this data directory was another machine's: join with an empty one")));
         }
-        m.command_table = Some(ledger.to_owned());
+        m.command_table = Some(command_table.to_owned());
         Ok(b.update_machine(O, unit, &m)?)
     })
 }

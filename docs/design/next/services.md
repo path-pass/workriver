@@ -172,7 +172,7 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   observation of a start** (section 5.2). Its heartbeat is the protocol's own ping and
   pong. At `/api/v1/machine` the request names the machine in `x-workriver-machine`.
   Its first text frame (M1) carries the same id, the identity of this start of the machine
-  service, its ledger's identity, the starts of before whose sidecar it could not end
+  service, its command table's identity, the starts of before whose sidecar it could not end
   (section 5.3) and each agent's highest start acted on. Accepting a launch alone is no
   act. Only a whole opening that passes the checks replaces a bound connection.
   At most four upgrades at a time may be waiting for that check. M1 must arrive
