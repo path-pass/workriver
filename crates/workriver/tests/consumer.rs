@@ -3161,3 +3161,14 @@ fn pause_does_not_use_up_a_bound_launch_deadline() {
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
     t.no_failures();
 }
+
+#[test]
+fn world_directory_goes_with_the_consumer() {
+    let path = {
+        let t = T::new();
+        let path = t.k.w.n.data.clone();
+        assert!(path.join("workriver.sqlite").is_file());
+        path
+    };
+    assert!(!path.exists(), "the consumer left its world behind");
+}
