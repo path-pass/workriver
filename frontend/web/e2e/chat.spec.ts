@@ -427,7 +427,7 @@ test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d 
   expect(reads, 'a hidden tab reads nothing').toEqual([])
   await visibility(page, 'visible')
   // Shown again: the newest drawn at the bottom, in view.
-  await expect(list(page)).toHaveAttribute('data-last', cards[cards.length - 1]!, { timeout: 30_000 })
+  await expect(list(page)).toHaveAttribute('data-last', cards[cards.length - 1]!)
   await expect(page.locator(`[data-message="${cards[cards.length - 1]}"]`)).toBeInViewport()
   await settled(page)
   // Page after page from where it stood, each once: three of 50, then the rest.
@@ -739,7 +739,7 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
         told = await page.evaluate(() => (window as unknown as { late?: number }).late ?? 0)
         return told > 0 && told === was
       },
-      { intervals: [1000], timeout: 30_000 },
+      { intervals: [1000] },
     )
     .toBe(true)
   const gaps = await page.evaluate(() => (window as unknown as { gaps: [number, boolean][] }).gaps)
@@ -1034,7 +1034,7 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   const written = ((await (await posted).json()) as { message: { id: string } }).message.id
   // Once written, the message's row is the same element: the reader's row held across the
   // change is not lost with it.
-  await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:'), { timeout: 15_000 }).toBe(false)
+  await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:')).toBe(false)
   expect(await drawn!.evaluate(r => r.isConnected)).toBe(true)
   expect(await drawn!.getAttribute('data-row')).toBe(written)
 })
@@ -1148,7 +1148,7 @@ test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_sta
     const posted = await d.api.post(`/api/chat/post`, { place, text: `Line ${k}` })
     expect(posted.status).toBe(200)
   }
-  await expect.poll(answers, { timeout: 60_000 }).toBeGreaterThanOrEqual(had + 160)
+  await expect.poll(answers).toBeGreaterThanOrEqual(had + 160)
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')

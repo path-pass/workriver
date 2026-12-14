@@ -38,7 +38,7 @@ test.describe('closed', () => {
     expect((await answered).status()).toBe(200)
     const state = async () =>
       (await d.api.get<{ items: { role: string; intent: string | null; state: string }[] }>(`/api/agents?project=${harbor.id}&state=live`)).items.find(a => a.role === 'manager' && a.intent === null)?.state
-    await expect.poll(state, { timeout: 60_000 }).toBe('idle')
+    await expect.poll(state).toBe('idle')
     await expect(view.locator('[data-act="startAgain"]')).toHaveCount(0)
   })
 })

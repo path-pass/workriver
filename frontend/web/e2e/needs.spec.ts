@@ -195,7 +195,7 @@ test("a request that comes while the page is open sounds and notifies once; it w
       const a = freeLead(agents.items)
       lead = a && { id: a.id, intent: a.intent! }
       return lead !== undefined
-    }, { timeout: 30_000 })
+    })
     .toBe(true)
   await open(page, d)
   await expect(page.locator('[data-group]').first()).toBeVisible()
@@ -213,7 +213,7 @@ test("a request that comes while the page is open sounds and notifies once; it w
     .poll(async () => {
       id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
       return id
-    }, { timeout: 0 })
+    })
     .not.toBe('')
   const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
   // The list is open: the row waits behind "N new" and comes in by the reader's click.
@@ -270,7 +270,7 @@ test("a command with no space in a long run, and where it runs, break inside the
       const a = freeLead(agents.items)
       lead = a && { intent: a.intent! }
       return lead !== undefined
-    }, { timeout: 30_000 })
+    })
     .toBe(true)
   const before = (await needs(d)).approvals.map(a => a.approval.id)
   // The command's card as the service has it, with a command and a folder no space breaks.
@@ -291,7 +291,7 @@ test("a command with no space in a long run, and where it runs, break inside the
     .poll(async () => {
       id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
       return id
-    }, { timeout: 0 })
+    })
     .not.toBe('')
   await open(page, d)
   const row = page.locator(`[data-row="approval"][data-id="${id}"]`)
@@ -324,7 +324,7 @@ test('a request and an output row of a kind the page has no drawing of are drawn
       const a = freeLead(agents.items)
       lead = a && { id: a.id, intent: a.intent! }
       return lead !== undefined
-    }, { timeout: 30_000 })
+    })
     .toBe(true)
   const before = (await needs(d)).approvals.map(a => a.approval.id)
   const sent = await d.api.post('/api/chat/post', { place: `intent:${lead!.intent}`, to: 'teamlead', text: 'please ask_unknown' })
@@ -334,7 +334,7 @@ test('a request and an output row of a kind the page has no drawing of are drawn
     .poll(async () => {
       id = (await needs(d)).approvals.map(a => a.approval.id).find(x => !before.includes(x)) ?? ''
       return id
-    }, { timeout: 0 })
+    })
     .not.toBe('')
   await signIn(page, d)
   // The page's errors from before the page this case opens starts.

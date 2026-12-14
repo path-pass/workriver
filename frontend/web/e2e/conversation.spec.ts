@@ -37,7 +37,7 @@ async function busy(d: Daemon) {
       const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
       lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
       return lead !== undefined
-    }, { timeout: 30_000 })
+    })
     .toBe(true)
   return { project: harbor.id, intent: lead!.intent!, lead: lead!.id }
 }
@@ -84,7 +84,7 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   // The box is free at once, and the message is drawn from the draft before the service answers.
   await expect(box(page)).toHaveValue('')
   const held = row(page, 'keep this turn open')
-  await expect(held.locator('[data-state="in_progress"]')).toBeVisible({ timeout: 15_000 })
+  await expect(held.locator('[data-state="in_progress"]')).toBeVisible()
   await box(page).fill('first of two')
   await box(page).press('Enter')
   await box(page).fill('second of two')
@@ -104,7 +104,7 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   ])
   // Take back: on the user's own waiting message; then "take-back asked" until it ends.
   await second.locator('[data-take-back="offered"]').click()
-  await expect(second.locator('[data-state="taken_back"]')).toBeVisible({ timeout: 15_000 })
+  await expect(second.locator('[data-state="taken_back"]')).toBeVisible()
   await expect(second.locator('[data-state]')).toHaveClass(/line-through/)
   await expect(first.locator('[data-take-back="offered"]')).toBeVisible()
 })
@@ -232,7 +232,7 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
       if (b && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height) return true
       await page.mouse.wheel(0, -300)
       return false
-    }, { intervals: [100], timeout: 30_000 })
+    }, { intervals: [100] })
     .toBe(true)
   // Every unread one has now been on screen: the place is read up to the newest of them (or
   // past it, when a newer one came to the user meanwhile and was on screen too).
@@ -279,7 +279,7 @@ test.describe('a row taller than the list', () => {
         if (b && b.t.y >= b.l.y && b.t.y < b.l.y + b.l.height) return true
         await page.mouse.wheel(0, -300)
         return false
-      }, { intervals: [100], timeout: 30_000 })
+      }, { intervals: [100] })
       .toBe(true)
     const b = await boxes(list, tall!.id)
     expect(b!.t.height).toBeGreaterThan(4 * b!.l.height)

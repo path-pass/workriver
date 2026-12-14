@@ -46,7 +46,7 @@ export async function settled(page: Page) {
   let last = Date.now()
   const on = () => (last = Date.now())
   page.on('request', on)
-  await expect.poll(() => Date.now() - last, { timeout: 30_000 }).toBeGreaterThan(1500)
+  await expect.poll(() => Date.now() - last).toBeGreaterThan(1500)
   page.off('request', on)
 }
 

@@ -26,7 +26,7 @@ test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page
   await expect(page.locator('[data-level="two"]')).not.toContainText('Made while away')
   net.restore()
   // The stream's first event: every open view reads again.
-  await expect(page.locator('[data-level="two"]')).toContainText('Made while away', { timeout: 15_000 })
+  await expect(page.locator('[data-level="two"]')).toContainText('Made while away')
   await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
 })
 
@@ -43,7 +43,7 @@ test('a_lost_connection_keeps_what_is_shown_and_reads_again_when_back', async ({
   await expect(page.locator('[data-failed]')).toHaveCount(0)
   const before = reads
   net.restore()
-  await expect(page.locator('[data-connection="lost"]')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
   await expect.poll(() => reads).toBeGreaterThan(before)
   await expect(row(page, 'i13')).toBeVisible()
 })
