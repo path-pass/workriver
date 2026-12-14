@@ -3899,8 +3899,18 @@ real runtime; the services are `node` in the test's process, except where one is
 The user's requirement in the test plan started on 2026-12-14 was
 “正确性测试不是不该因机器快慢而过或不过，而是无论机器快慢都应该过”
 (correctness tests must pass on both fast and slow machines).
-The plan gives each operation the product's own deadline and a small margin to read
-back its result. Without a deadline the guard for the whole case applies.
+The checks for one operation share its deadline from the act that starts it, plus
+3 s to read back the result. A close the sidecar handles uses 6.1 from the request.
+A close during launch uses the time left on that launch, including the cost of
+the sweep before spawn. For a marker sweep the TERM and KILL waits of 6.4 count
+from the close of an already dead agent (W2, W4), the test lifting a fault (W5)
+or releasing a hold (W6), completion of the user's separate sweep (U1, U2) or
+the harness's exit (U4).
+
+Only the guard for the whole case applies while waiting for the test daemon to
+be ready, for a claim or for the launch time to be recorded before start. It
+also applies when W6 asks again after losing the result and when W7 recovers
+an interrupted close. Both read a recorded outcome without running another sweep.
 A hold lasts until release. For the local cases the runner owns the temporary directory
 outside the case process. Even if that process is killed, it cancels holds before exec,
 ends fixtures through their stop files and checks their pid and start time. A daemon

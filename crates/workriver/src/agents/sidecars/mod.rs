@@ -53,6 +53,8 @@ mod sweep;
 
 #[cfg(feature = "stand-in")]
 pub use connection::WRITE_OUT;
+#[cfg(feature = "stand-in")]
+pub use sweep::{AFTER_KILL, AFTER_TERM};
 pub use files::{read_tag, tag};
 #[cfg(feature = "dev")]
 pub(crate) use files::project_places;

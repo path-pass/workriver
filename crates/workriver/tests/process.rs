@@ -52,6 +52,14 @@ const BOUND: Duration = Duration::from_secs(10);
 const READ_BACK: Duration = Duration::from_secs(3);
 static CASE_END: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(|| Instant::now() + 4 * Bounds::default().launch);
 
+fn close_deadline() -> Instant {
+    Instant::now() + workriver_sidecar::host::ending::CLOSE_ALL + READ_BACK
+}
+
+fn marker_deadline(from: Instant) -> Instant {
+    from + sidecars::AFTER_TERM + sidecars::AFTER_KILL + READ_BACK
+}
+
 fn remaining() -> Duration {
     CASE_END.checked_duration_since(Instant::now()).expect("the case hung")
 }
@@ -832,10 +840,14 @@ impl Case {
         state == want
     }
 
+    fn launch_deadline(&self, a: &AgentId, g: u32) -> Instant {
+        Instant::now() + self.local().deadline(a, g).unwrap().expect("recorded launch") + READ_BACK
+    }
+
     /// This close is complete only with its own effect and the same start accounted for.
-    fn closed(&self, a: &AgentId, g: u32) {
+    fn closed(&self, a: &AgentId, g: u32, by: Instant) {
         let close = self.thing_of("close", a);
-        self.until("the close accounted for", || {
+        self.until_by("the close accounted for", by, || {
             let effect = self.reached(&close, State::Effect);
             let row = self.agent(a);
             assert_eq!(row.generation, g, "another start during the close");
@@ -859,6 +871,11 @@ impl Case {
 
     fn until(&self, what: &str, f: impl FnMut() -> bool) {
         self.until_for(what, remaining(), f)
+    }
+
+    // A preceding step may already have used the whole allowance.
+    fn until_by(&self, what: &str, by: Instant, mut f: impl FnMut() -> bool) {
+        self.until_for(what, by.saturating_duration_since(Instant::now()), || f() && Instant::now() <= by);
     }
 
     fn until_for(&self, what: &str, bound: Duration, mut f: impl FnMut() -> bool) {
@@ -1850,8 +1867,9 @@ fn e3b() {
     let _ = c.parts().agents.stop_turn(&c.tl(), &x, a.generation, a.turn).unwrap();
     let s = c.thing_of("stop", &x);
     c.holds("the stop waits and nothing is written", || c.dstate(&s).0 == State::Waiting && c.read_of(&x, "stop") == 0);
-    let _ = c.parts().agents.close(&c.tl(), &x, a.generation).unwrap();
-    c.closed(&x, 1);
+    let by = close_deadline();
+    c.close(&x, a.generation);
+    c.closed(&x, 1, by);
     assert_eq!(c.dstate(&s), (State::NotDone, Some(reason::TURN_ENDED.to_string())), "a stop of a start that is over");
     assert_eq!(c.dstate(&m).0, State::Unknown);
     assert_eq!(c.read_of(&x, "stop"), 0, "{:?}", c.received(&x));
@@ -1871,8 +1889,9 @@ fn e4() {
     let token = c.sidecar_token(&x);
     assert_eq!(upgrade_status(c.port_of(), Some(&token)), 101, "the token's own generation is let in before the close");
     let g = c.agent(&x).generation;
-    let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
-    c.closed(&x, g);
+    let by = close_deadline();
+    c.close(&x, g);
+    c.closed(&x, g, by);
     assert_eq!(c.dstate(&first), (State::Unknown, None), "begun, its harness ended with no evidence of it");
     assert_eq!(c.dstate(&second), (State::Waiting, None), "a to-do message stays to do");
     c.until("the sidecar and the harness gone", || !alive(sidecar.0, sidecar.1) && !alive(harness.0, harness.1));
@@ -1893,10 +1912,11 @@ fn e5() {
     c.names.x = Some(x.clone());
     c.starting(&x, 1, |_| sidecar_of(&c.dir(&x)).is_some());
     assert_eq!(c.state(&x), AgentState::Starting);
+    let by = c.launch_deadline(&x, 1);
     let accepted = c.parts().agents.close(&c.tl(), &x, c.agent(&x).generation).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
     std::fs::remove_file(&hold).unwrap();
-    c.closed(&x, 1);
+    c.closed(&x, 1, by);
     assert!(harness_of(&c.dir(&x)).is_none(), "no harness was started");
     assert!(c.received(&x).is_empty(), "{:?}", c.received(&x));
 }
@@ -2125,9 +2145,10 @@ fn k1x() {
     let g = c.agent(&lead).generation;
     let dir = c.dir(&lead);
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    let by = Instant::now() + c.local().bounds().silence + READ_BACK;
     freeze(&dir, g);
-    c.until("the row lost", || c.state(&lead) == AgentState::Lost);
-    c.until("its connection ended by the silence bound", || c.local().connections() == 1);
+    c.until_by("the row lost", by, || c.state(&lead) == AgentState::Lost);
+    c.until_by("its connection ended by the silence bound", by, || c.local().connections() == 1);
     c.until("looked at: not known, the runtime holds the child", || c.spy.not_known_of(&lead) > 0);
     // A sidecar that hangs has not exited: the runtime still holds it, and its exit is the
     // event.
@@ -2386,7 +2407,8 @@ fn l3() {
     let recorded = recorded_time(&data, &x, 1);
     freeze(&xdir, 1);
     let c = Case::after_restart(&data, port, owner, &x, 1);
-    c.until("its deadline came", || c.spy.kills_of(&x) > 0);
+    let left = Duration::from_nanos(recorded.1.saturating_sub(boot_time()));
+    c.until_for("its deadline came", left + READ_BACK, || c.spy.kills_of(&x) > 0);
     assert_eq!(recorded_time(&data, &x, 1), recorded);
     c.spy.check_restart(&x, 1, &recorded);
     assert!(alive(sidecar.0, sidecar.1));
@@ -2410,10 +2432,11 @@ fn l4() {
     c.expire_worker(1, Duration::from_secs(2));
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
+    let by = c.launch_deadline(&x, 1);
     let accepted = c.parts().agents.close(&c.tl(), &x, 1).unwrap();
     assert_eq!(accepted, agents::CloseAccepted::Waits);
     let close = c.thing_of("close", &x);
-    c.closed(&x, 1);
+    c.closed(&x, 1, by);
     c.settle();
     assert_eq!(guard(&c.spy.sweeps).len(), 1, "one sweep");
     assert_eq!(c.spy.kills_of(&x), 1, "its child killed at the deadline");
@@ -2443,7 +2466,7 @@ fn a2() {
     // None within the bound.
     let t = Instant::now();
     let mut w = Ws::connect(c.port, &token);
-    assert!(w.closed_within(remaining()), "no first frame: closed");
+    assert!(w.closed_within((first + READ_BACK).checked_sub(t.elapsed()).expect("upgrade in time")), "no first frame: closed");
     assert!(t.elapsed() >= first.mul_f64(0.9), "closed at the bound, not before: {:?}", t.elapsed());
     c.until("nothing bound", || c.local().connections() == 1);
     // A first frame over the size bound.
@@ -2469,12 +2492,13 @@ fn a2() {
     // accounted for: a frame read after that is one after the token ended, whatever the case
     // meant it to be (each frame is judged when it is read, not after the one before it is
     // applied).
-    let _ = c.parts().agents.close(&c.tl(), &x, g).unwrap();
+    let by = close_deadline();
+    c.close(&x, g);
     assert!(w.send(frame()));
-    assert!(w.text_with("\"close\"", remaining()).is_some(), "the close handed on that connection");
+    assert!(w.text_with("\"close\"", by.saturating_duration_since(Instant::now())).is_some(), "the close handed on that connection");
     let closed = json!({"jsonrpc": "2.0", "method": "closed", "params": {"seq": 2, "outcome": {"ended": [], "alive": [], "unverifiable": []}}});
     assert!(w.send(closed.to_string()));
-    c.closed(&x, g);
+    c.closed(&x, g, by);
     assert!(!w.closed_within(LOOK), "the connection is not ended for its `closed` alone");
     assert!(w.send(frame()));
     assert!(w.closed_within(remaining()), "a frame after its token ended: the connection ended");
@@ -2982,6 +3006,12 @@ fn lock_hardlink() {
     assert_ne!(why, "it opened");
 }
 
+fn connection_ended(c: &Case, x: &AgentId, w: &mut Ws, by: Instant) {
+    assert!(w.closed_within(by.saturating_duration_since(Instant::now())), "the socket closes");
+    c.until_by("its line gone", by, || c.local().connections() == 1);
+    c.until_by("its end told: the row lost", by, || c.state(x) == AgentState::Lost);
+}
+
 /// Y3: a connection whose frame's handling panics still ends: its line goes, its writer ends
 /// (the socket closes) and its end is told.
 fn frame_panic_ends_the_connection() {
@@ -2995,10 +3025,10 @@ fn frame_panic_ends_the_connection() {
     c.up(&x, 1);
     let conn = guard(&c.spy.hellos).iter().rev().find(|(a, _)| *a == x).map(|(_, k)| *k).expect("x's connection");
     *guard(&c.spy.panic_frame) = Some(conn);
+    // Unwinding aborts the writer immediately. Only read-back takes time.
+    let by = Instant::now() + READ_BACK;
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
-    assert!(w.closed_within(remaining()), "the socket closes");
-    c.until("its line gone", || c.local().connections() == 1);
-    c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
+    connection_ended(&c, &x, &mut w, by);
     std::fs::remove_file(&hold).unwrap();
 }
 
@@ -3018,10 +3048,10 @@ fn a_frame_that_does_not_decode_ends_the_connection() {
     c.up(&x, 1);
     let line = "a sidecar's frame does not decode: its connection is closed";
     let logged = connection_log().matches(line).count();
+    let by = Instant::now() + sidecars::WRITE_OUT + READ_BACK;
     assert!(w.send(fixture));
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "stopped", "params": {"seq": 82, "reason": "after it"}}).to_string()));
-    assert!(w.closed_within(remaining()), "the socket closes");
-    c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
+    connection_ended(&c, &x, &mut w, by);
     c.holds("the frame after it not read", || c.state(&x) == AgentState::Lost);
     assert_eq!(c.count(&format!("SELECT count(*) FROM agent_position WHERE agent_id = '{x}' AND seq > 1")), 0, "no position moved past the bound one");
     assert_eq!(connection_log().matches(line).count(), logged + 1, "one line: {}", connection_log());
@@ -3722,8 +3752,9 @@ fn w2_world() -> (Case, Shapes, Arc<Held>, Arc<Taps>) {
     c.sweeps(&held, &taps, |_, _| {});
     let s = c.spawn_shapes(&x, 1, &["far", "second", "command", "both:agent", "both:tag"]);
     c.stop_dead(&x, 1);
+    let by = marker_deadline(Instant::now());
     c.close(&x, 1);
-    c.closed(&x, 1);
+    c.closed(&x, 1, by);
     (c, s, held, taps)
 }
 
@@ -3834,12 +3865,13 @@ fn w5() {
         c.until("asked once more", || c.asked_of("close:") >= 2);
         let again = guard(&c.spy.asked_at).iter().filter(|a| a.0.starts_with("close:")).nth(1).map(|a| a.1).unwrap();
         assert!(again.duration_since(failed) >= agents::PASS_AGAIN, "{failure}: after the pause: {:?}", again.duration_since(failed));
-        // Lifted: it ends.
+        // The panic happens only once, so the second ask already runs freely.
+        let by = marker_deadline(if failure == "panic" { again } else { Instant::now() });
         held.unlistable.store(false, Ordering::SeqCst);
         let mut g = c.local().gates();
         g.no_thread = false;
         c.local().gate(g);
-        c.closed(&x, 1);
+        c.closed(&x, 1, by);
         assert!(most.load(Ordering::SeqCst) <= 1, "{failure}: never two workers");
         assert_eq!(c.dstate(&close).0, State::Effect, "{failure}");
     }
@@ -4291,12 +4323,16 @@ fn w6() {
                 h.begun() > begun
             });
             c.until("the action asked again", || c.asked_of("close:") >= 2);
-            if !lost {
+            let by = if lost {
+                *CASE_END // The second ask reads the recorded outcome.
+            } else {
                 c.settle();
                 assert_eq!(c.dstate(&close).0, State::Waiting, "nothing applied while it runs");
+                let by = marker_deadline(Instant::now());
                 drop(go);
-            }
-            c.closed(&x, 1);
+                by
+            };
+            c.closed(&x, 1, by);
             c.settle();
             assert_eq!(taps.at_of("lock", "close:"), 1, "lost {lost}: never a second worker");
             // Lost: the first end went no further than the test's panic; the one applied is the
@@ -4407,6 +4443,7 @@ fn u1() {
             let action = ActionId(format!("order:u1-{case}"));
             c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
             c.until("the sweep's Swept", || !taps.swept_of(&action.0).is_empty());
+            let by = marker_deadline(Instant::now());
             let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
             if case == "sweep" {
@@ -4424,7 +4461,7 @@ fn u1() {
                 for p in [harness, s.of("far")] {
                     assert!(!alive(p.0, p.1));
                 }
-                c.closed(&x, 1);
+                c.closed(&x, 1, by);
                 let marked = late["late-marked"];
                 c.until("the late one with the marker ended", || !alive(marked.0, marked.1));
                 let close = c.agent(&x).close_outcome.unwrap();
@@ -4472,13 +4509,14 @@ fn u2() {
         let action = ActionId("order:u2".into());
         c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
         c.until("the sweep's Swept", || !taps.swept_of(&action.0).is_empty());
+        let by = marker_deadline(Instant::now());
         assert_eq!(*guard(&held.sends), vec![(sidecar.0, libc::SIGTERM)], "one TERM, to the sidecar");
         assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
         assert!(file_rows(&xdir).iter().any(|r| r.kind == "closed"), "the sidecar's closed row");
         let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
         let outcome = rec.outcome.unwrap();
         assert!(pids(&outcome, "unverifiable").is_empty() && pids(&outcome, "alive").is_empty(), "every entry gone: {outcome}");
-        c.closed(&x, 1);
+        c.closed(&x, 1, by);
         let late = until("what the spawner started at its TERM", || late_of(&xdir, 1));
         let marked = late["late-marked"];
         assert!(!alive(marked.0, marked.1), "ended by the sidecar");
@@ -4564,7 +4602,7 @@ fn w7() {
             c._owner = Some(owner);
             let spawner = s.pid("spawner");
             if script == "w7" {
-                c.closed(&x, 1);
+                c.closed(&x, 1, *CASE_END); // Recovery reads the interrupted outcome.
                 assert!(guard(&held.sends).is_empty(), "nothing sent after the restart: {:?}", guard(&held.sends));
                 assert!(s.alive("spawner"), "the survivor stays until the user ends it");
                 let l = c.list();
@@ -4673,14 +4711,15 @@ fn u3() {
                     let mine: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x).map(|e| e.entry.clone()).collect();
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::Generation, Some(1)), "{l:?}");
+                    let by = close_deadline();
                     c.close(&x, 1);
                     c.local().sweep(&order, &SweepTarget::Processes(mine));
+                    c.closed(&x, 1, by);
                     c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
                     c.until("ended", || !s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                     let outcome = rec.outcome.unwrap();
                     assert!(outcome["superseded"] == false && !outcome["unverifiable"].to_string().contains("superseded"), "{outcome}");
-                    c.closed(&x, 1);
                 }
                 "g" => {
                     let s = c.spawn_shapes(&x, 1, &["far"]);
@@ -5006,9 +5045,10 @@ fn u4() {
             }
             c.local().sweep(&order, &SweepTarget::Processes(vec![read_back]));
             c.until("the sweep's Swept", || !taps.swept_of(&order.0).is_empty());
+            let swept = Instant::now();
             let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
-            if case == "no_descriptor" {
+            let by = if case == "no_descriptor" {
                 assert!(guard(&held.sends).is_empty(), "nothing sent: {:?}", guard(&held.sends));
                 let unverifiable = outcome["unverifiable"].as_array().unwrap();
                 assert!(unverifiable.iter().any(|u| u.to_string().contains(&harness.0.to_string())), "the pid to end by hand: {outcome}");
@@ -5016,14 +5056,16 @@ fn u4() {
                 // Ended by hand, through its own stop channel.
                 std::fs::write(xdir.join("harness-stop"), "").unwrap();
                 c.until("ended by hand", || !alive(harness.0, harness.1));
+                marker_deadline(Instant::now())
             } else {
                 assert_eq!(held.sends_to(harness.0), vec![libc::SIGTERM, libc::SIGKILL], "{case}: TERM, then KILL");
                 assert!(!alive(harness.0, harness.1), "{case}: ended");
                 let ended = outcome["ended"].as_array().unwrap();
                 assert!(ended.iter().any(|p| p["pid"] == harness.0), "{case}: {outcome}");
-            }
-            c.until("the next look: Dead", || c.local().observe(&x, 1) == Observed::Dead);
-            c.closed(&x, 1);
+                marker_deadline(swept)
+            };
+            c.until_by("the next look: Dead", by, || c.local().observe(&x, 1) == Observed::Dead);
+            c.closed(&x, 1, by);
         }
         none_left();
     }

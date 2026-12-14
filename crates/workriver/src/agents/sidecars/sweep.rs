@@ -29,9 +29,9 @@ use crate::agents::runtime::{ActionId, Entry, Event, Found, Launch, Local, Repor
 use crate::ids::AgentId;
 
 /// TERM, then this long for the set to go, then KILL (6.4).
-const AFTER_TERM: Duration = Duration::from_secs(2);
+pub const AFTER_TERM: Duration = Duration::from_secs(2);
 /// After KILL, this long before what is left is `alive`.
-pub(super) const AFTER_KILL: Duration = Duration::from_secs(3);
+pub const AFTER_KILL: Duration = Duration::from_secs(3);
 /// How often the set is read while it is waited for.
 const POLL: Duration = Duration::from_millis(50);
 
