@@ -366,6 +366,17 @@ impl Handle {
         q.launches.contains_key(&(agent.clone(), generation)) || q.events.iter().any(|e| matches!(&e.event, Event::LaunchDue { agent: a, generation: g } if a == agent && *g == generation))
     }
 
+    /// Move an existing timer and its machine clock together. Never supply a missing timer.
+    #[cfg(feature = "stand-in")]
+    pub fn advance_launch(&self, agent: &AgentId, generation: u32, advance: impl FnOnce() -> Duration) -> Option<()> {
+        let mut q = self.shared.lock();
+        let at = q.launches.get_mut(&(agent.clone(), generation))?;
+        *at -= advance();
+        drop(q);
+        self.shared.ready.notify_one();
+        Some(())
+    }
+
     /// The batch's hellos in one snapshot, before the consumer takes them.
     #[cfg(feature = "stand-in")]
     pub fn waiting_hellos(&self, batch: &[AgentId], generation: u32) -> Vec<(AgentId, Conn)> {

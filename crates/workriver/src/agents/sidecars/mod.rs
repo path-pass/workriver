@@ -266,6 +266,15 @@ pub struct Gates {
     pub sweep_at: Option<Arc<dyn Fn(&str, &ActionId) + Send + Sync>>,
     /// A sweep's worker cannot be started.
     pub no_thread: bool,
+    /// Advance only this launch's boot clock, leaving its record intact.
+    pub advance: Option<(AgentId, u32, Duration)>,
+}
+
+#[cfg(feature = "stand-in")]
+impl Gates {
+    pub fn offset(&self, agent: &AgentId, generation: u32) -> Duration {
+        self.advance.as_ref().filter(|(a, g, _)| a == agent && *g == generation).map_or(Duration::ZERO, |t| t.2)
+    }
 }
 
 /// Whether the lock's file names a live sidecar of the generation `launch.json` names (2.6;

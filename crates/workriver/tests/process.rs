@@ -755,9 +755,32 @@ impl Case {
         Some(row)
     }
 
+    /// Leave a real tail on the machine's recorded deadline. The queue must
+    /// already have its own timer and must fire it without an event from us.
+    fn advance_launch(&self, a: &AgentId, g: u32, tail: Duration) -> Instant {
+        let recorded = recorded_time(&self.data, a, g);
+        let by = launch_end(&recorded);
+        let queue = self.spy.queue.get().unwrap();
+        self.until("the launch timer armed", End::By(by), || {
+            self.start_row(a, g)?;
+            queue.advance_launch(a, g, || {
+                let now = sidecars::clock().unwrap();
+                assert!(now < recorded.1, "{a} start {g}: expired before the timer was armed");
+                let left = Duration::from_nanos(recorded.1 - now);
+                let offset = left.saturating_sub(tail);
+                self.local().gate(sidecars::Gates { advance: Some((a.clone(), g, offset)), ..self.local().gates() });
+                offset
+            })
+        });
+        by - self.local().gates().offset(a, g)
+    }
+
     /// The launch must fail at the deadline, with this generation still current.
     fn expired(&self, a: &AgentId, g: u32) {
-        let by = launch_end(&recorded_time(&self.data, a, g));
+        self.expired_by(a, g, launch_end(&recorded_time(&self.data, a, g)));
+    }
+
+    fn expired_by(&self, a: &AgentId, g: u32, by: Instant) {
         self.until("the launch failed at its deadline", End::By(by), || {
             let row = self.agent(a);
             assert_eq!(row.generation, g);
@@ -890,7 +913,7 @@ impl Case {
                 self.start_row(a, g)?;
                 return None;
             }
-            Some(launch_end(&recorded_time(&self.data, a, g)))
+            Some(launch_end(&recorded_time(&self.data, a, g)) - self.local().gates().offset(a, g))
         })
     }
 
@@ -1217,7 +1240,7 @@ struct Spy {
     spawns: Mutex<Vec<AgentId>>,
     /// Each observation, what it answered and when it started.
     observed: Mutex<Vec<(AgentId, u32, Observed, Instant)>>,
-    kills: Mutex<Vec<(AgentId, u32)>>,
+    kills: Mutex<Vec<(AgentId, u32, Instant)>>,
     sweeps: Mutex<Vec<Instant>>,
     /// Every sweep asked of the runtime, in order.
     /// When each was asked.
@@ -1390,7 +1413,7 @@ impl Local for Spied {
     }
 
     fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
-        guard(&self.spy.kills).push((agent.clone(), generation));
+        guard(&self.spy.kills).push((agent.clone(), generation, Instant::now()));
         let retry = {
             let mut gate = guard(&self.spy.kill_retry);
             if gate.is_some() && self.spy.kills_of(agent) == 1 {
@@ -2119,16 +2142,27 @@ fn l1() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
-    c.expire_worker(1, Duration::from_secs(2));
+    let accepted = Arc::new(std::sync::OnceLock::new());
+    let lock = accepted.clone();
+    c.local().gate(sidecars::Gates {
+        sweep_at: Some(Arc::new(move |point, _| {
+            if point == "lock" { lock.get_or_init(|| sidecars::clock().unwrap()); }
+        })),
+        ..Default::default()
+    });
     std::fs::write(&hold, "").unwrap();
-    let work = c.data.join("work");
-    std::fs::create_dir_all(&work).unwrap();
-    let new = NewWorker { name: "x".into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
-    let x = c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new).unwrap();
-    c.names.x = Some(x.clone());
-    c.starting(&x, 1, |_| sidecar_of(&c.dir(&x)).is_some());
+    let before = sidecars::clock().unwrap();
+    let x = c.start_x_held();
     let p = sidecar_of(&c.dir(&x)).unwrap();
-    c.expired(&x, 1);
+    assert!(alive(p.0, p.1) && c.spy.hellos_of(&x).is_empty());
+    let recorded = recorded_time(&c.data, &x, 1);
+    let from = recorded.1 - c.local().bounds().launch.as_nanos() as u64;
+    assert!((before..=*accepted.get().unwrap()).contains(&from), "launch not timed from acceptance");
+    let by = c.advance_launch(&x, 1, Duration::from_secs(2));
+    c.expired_by(&x, 1, by);
+    assert_eq!(recorded_time(&c.data, &x, 1), recorded);
+    let kill = guard(&c.spy.kills).iter().find(|k| k.0 == x && k.1 == 1).unwrap().2;
+    assert!(kill >= by - READ_BACK, "early kill");
     assert!(!alive(p.0, p.1), "the runtime killed it");
     assert_eq!(c.agent(&x).generation, 1, "nothing claimed again");
     std::fs::remove_file(&hold).unwrap();

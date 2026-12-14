@@ -783,7 +783,11 @@ impl Exec {
     /// What is left of the launch's deadline of `agent`'s `generation` (2.7), read from its
     /// record; none when no time is kept (no launch record: only the launch's ask makes one).
     pub fn launch_left(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
-        self.record()?.deadline(agent, generation)?.map(|d| left(&d)).transpose()
+        self.record()?.deadline(agent, generation)?.map(|d| {
+            #[cfg(feature = "stand-in")]
+            let d = Deadline { at: d.at - guard(&self.gates).offset(agent, generation).as_nanos() as u64, ..d };
+            left(&d)
+        }).transpose()
     }
 
     /// The launch of `agent`'s `generation` may have run (2.2).
