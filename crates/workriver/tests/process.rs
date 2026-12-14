@@ -56,8 +56,19 @@ fn close_deadline() -> Instant {
     Instant::now() + workriver_sidecar::host::ending::CLOSE_ALL + READ_BACK
 }
 
+// sweep.rs:255–270, end: the set gets one TERM wait and one KILL wait.
 fn marker_deadline(from: Instant) -> Instant {
     from + sidecars::AFTER_TERM + sidecars::AFTER_KILL + READ_BACK
+}
+
+// sweep.rs:720–726, of_agent: first free the identified sidecar's lock.
+fn sidecar_deadline(from: Instant, bounds: Bounds) -> Instant {
+    from + bounds.young + sidecars::LOCK_GRACE + sidecars::AFTER_KILL + READ_BACK
+}
+
+// sweep.rs:742–749, carry: end the other entries after the lock, with one read-back in all.
+fn carry_deadline(from: Instant, bounds: Bounds) -> Instant {
+    sidecar_deadline(from, bounds) + sidecars::AFTER_TERM + sidecars::AFTER_KILL
 }
 
 fn remaining() -> Duration {
@@ -682,6 +693,18 @@ impl Case {
         workriver::inputs::sweep(self.n.b, &self.n.user_of(), &me, vec![listed]).unwrap();
     }
 
+    // The first pass belongs to the restart. Its pause starts at the panic, not at the
+    // request for a sweep that will provoke it.
+    fn restart_consumer(&self) -> Instant {
+        let h = self.node.as_ref().unwrap().handle();
+        let begun = h.begun();
+        self.panic_next_pass();
+        self.until("the machine order panicked", || self.spy.panicked_at.get().is_some());
+        let by = *self.spy.panicked_at.get().unwrap() + Timings::default().begin_again + READ_BACK;
+        self.until_by("the consumer begun again", by, || h.begun() > begun);
+        by
+    }
+
     fn b(&self) -> &'static Sqlite {
         self.n.b
     }
@@ -1155,6 +1178,7 @@ struct Spy {
     panic_frame: Mutex<Option<Conn>>,
     /// The next ask of a user's sweep panics on the machine.
     panic_sweep: AtomicBool,
+    panicked_at: std::sync::OnceLock<Instant>,
     /// Hold one authentication of this connection until the case releases the read.
     hold_frame: Mutex<Option<(Conn, Box<dyn FnOnce() + Send>)>>,
     /// Each `hello` the entry authenticated: its agent and connection.
@@ -1341,6 +1365,7 @@ impl Local for Spied {
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
         if action.as_str().starts_with("order:") && self.spy.panic_sweep.swap(false, Ordering::SeqCst) {
+            self.spy.panicked_at.set(Instant::now()).unwrap();
             panic!("the test's runtime panics at a user's sweep");
         }
         // L4 counts the asks of `Marker` alone (14.1.2, commit 7).
@@ -2381,14 +2406,8 @@ fn s2() {
     let dir = c.dir(&x);
     let p = sidecar_of(&dir).unwrap();
     assert!(!dir.join("output.sqlite").exists(), "the role has not begun its loop: no lock, no file");
-    let h = c.node.as_ref().unwrap().handle().clone();
-    let begun = h.begun();
-    c.panic_next_pass();
-    c.until("the consumer begun again", || {
-        h.changed();
-        h.begun() > begun
-    });
-    c.until("looked at: not known", || c.spy.not_known_of(&x) > 0);
+    let by = c.restart_consumer();
+    c.until_by("looked at: not known", by, || c.spy.not_known_of(&x) > 0);
     c.holds("no launch fails, nothing claimed", || c.state(&x) == AgentState::Starting && c.agent(&x).start_error.is_none() && c.spy.spawns_of(&x) == 1 && alive(p.0, p.1));
     std::fs::remove_file(&hold).unwrap();
     c.up(&x, 1);
@@ -3656,7 +3675,7 @@ fn gate_sweeps(rt: &Sidecars, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(
         table: Some(table),
         sweep_at: Some(Arc::new(move |point: &str, action: &ActionId| {
             match point.strip_prefix("swept:") {
-                Some(failed) => guard(&t.swept).push((action.0.clone(), failed == "failed")),
+                Some(failed) => guard(&t.swept).push((action.0.clone(), failed == "failed", Instant::now())),
                 None => guard(&t.at).push((point.to_string(), action.0.clone())),
             }
             // A sweep's worker comes to `lock` before its first send; the point is never
@@ -3718,7 +3737,7 @@ fn pids(outcome: &serde_json::Value, key: &str) -> Vec<u32> {
 /// What the sweeps told the queue, as the test's tap saw them: the action and `failed`.
 #[derive(Default)]
 struct Taps {
-    swept: Mutex<Vec<(String, bool)>>,
+    swept: Mutex<Vec<(String, bool, Instant)>>,
     at: Mutex<Vec<(String, String)>>,
     /// Each sweep's worker thread, and its action.
     threads: Mutex<std::collections::HashMap<std::thread::ThreadId, String>>,
@@ -3728,6 +3747,11 @@ impl Taps {
     fn swept_of(&self, prefix: &str) -> Vec<bool> {
         guard(&self.swept).iter().filter(|s| s.0.starts_with(prefix)).map(|s| s.1).collect()
     }
+
+    fn failed_at(&self, prefix: &str) -> Option<Instant> {
+        guard(&self.swept).iter().find(|s| s.0.starts_with(prefix) && s.1).map(|s| s.2)
+    }
+
     /// The action of the sweep whose worker `thread` is.
     fn thread(&self, thread: std::thread::ThreadId) -> Option<String> {
         guard(&self.threads).get(&thread).cloned()
@@ -3839,15 +3863,17 @@ fn w5() {
         let c = Case::new();
         let x = c.x();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
+        let (go, wait) = hold_until_released();
         let panicked = Arc::new(AtomicBool::new(false));
         let inside = Arc::new(std::sync::atomic::AtomicI32::new(0));
         let most = Arc::new(std::sync::atomic::AtomicI32::new(0));
-        let failed_at = Arc::new(Mutex::new(None));
         {
-            let (p, i, m, f, fa) = (Arc::clone(&panicked), Arc::clone(&inside), Arc::clone(&most), failure, Arc::clone(&failed_at));
+            let (p, i, m, f) = (Arc::clone(&panicked), Arc::clone(&inside), Arc::clone(&most), failure);
+            let seen = Arc::clone(&taps);
             c.sweeps(&held, &taps, move |point, action| {
-                if point == "swept:failed" && action.0.starts_with("close:") {
-                    guard(&fa).get_or_insert(Instant::now());
+                // Leave the first failure visible even if the retry has already arrived.
+                if point == "guarded" && action.0.starts_with("close:") && seen.at_of(point, "close:") == 2 {
+                    wait();
                 }
                 if point == "lock" {
                     let now = i.fetch_add(1, Ordering::SeqCst) + 1;
@@ -3869,26 +3895,27 @@ fn w5() {
             held.unlistable.store(true, Ordering::SeqCst);
         }
         c.stop_dead(&x, 1);
+        let by = marker_deadline(Instant::now());
         c.close(&x, 1);
         let close = c.thing_of("close", &x);
-        c.until("one Swept, failed", || taps.swept_of("close:").len() == 1);
+        c.until_by("one Swept, failed", by, || taps.swept_of("close:").len() == 1);
         assert_eq!(taps.swept_of("close:"), vec![true], "{failure}");
-        let at = Instant::now();
         assert_eq!(c.state(&x), AgentState::Stopped, "{failure}: no row changes");
         assert_eq!(c.dstate(&close).0, State::Waiting, "{failure}");
         assert!(machine(&c.data).iter().filter(|a| a.kind == "marker").all(|a| a.state != "done"), "{failure}: {:?}", machine(&c.data));
-        let _ = at;
-        let failed = guard(&failed_at).expect("the failed Swept's time");
-        c.until("asked once more", || c.asked_of("close:") >= 2);
-        let again = guard(&c.spy.asked_at).iter().filter(|a| a.0.starts_with("close:")).nth(1).map(|a| a.1).unwrap();
+        let failed = taps.failed_at("close:").unwrap();
+        let second = || guard(&c.spy.asked_at).iter().filter(|a| a.0.starts_with("close:")).nth(1).map(|a| a.1);
+        c.until_by("asked once more", failed + agents::PASS_AGAIN + READ_BACK, || second().is_some());
+        let again = second().unwrap();
         assert!(again.duration_since(failed) >= agents::PASS_AGAIN, "{failure}: after the pause: {:?}", again.duration_since(failed));
-        // The panic happens only once, so the second ask already runs freely.
-        let by = marker_deadline(if failure == "panic" { again } else { Instant::now() });
         held.unlistable.store(false, Ordering::SeqCst);
         let mut g = c.local().gates();
         g.no_thread = false;
         c.local().gate(g);
+        let by = marker_deadline(Instant::now());
+        drop(go);
         c.closed(&x, 1, by);
+        assert_eq!(taps.swept_of("close:"), [true, false], "one retry");
         assert!(most.load(Ordering::SeqCst) <= 1, "{failure}: never two workers");
         assert_eq!(c.dstate(&close).0, State::Effect, "{failure}");
     }
@@ -4044,10 +4071,11 @@ fn v7() {
                 let first = Arc::clone(&first);
                 let at = if case == "look" { "swept:done" } else { "lock" };
                 c.sweeps(&held, &taps, move |point, action| {
-                    if point == at && action.0.starts_with("launch:") && first.swap(false, Ordering::SeqCst) {
-                        if case == "after_failed" {
+                    if point == at && action.0.starts_with("launch:") {
+                        if case == "after_failed" && first.swap(false, Ordering::SeqCst) {
                             panic!("the test's panic: this sweep fails once");
                         }
+                        // In after_failed, keep the retry from finishing before the look.
                         wait();
                     }
                 });
@@ -4063,14 +4091,8 @@ fn v7() {
             let h = c.node.as_ref().unwrap().handle().clone();
             let looked = c.spy.observed_of(&x, Observed::NotStarted);
             if case == "consumer_again" {
-                let begun = h.begun();
-                c.panic_next_pass();
-                c.until("the consumer begun again", || {
-                    h.changed();
-                    h.begun() > begun
-                });
-                // Begun again, it finds the claim `starting` and asks the runtime.
-                c.until("looked at: not started", || c.spy.observed_of(&x, Observed::NotStarted) > looked);
+                let by = c.restart_consumer();
+                c.until_by("looked at: not started", by, || c.spy.observed_of(&x, Observed::NotStarted) > looked);
             }
             // What a look finds now; then a look handled (a look asks the sweep again: one
             // done is answered from its record, B4).
@@ -4096,7 +4118,10 @@ fn v7() {
         let db = workriver::store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
         db.execute_batch(&format!("CREATE TRIGGER v7_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
         assert_eq!(c.resume(&x), 2);
-        c.until("asked again after a failed Swept, failed again", || taps.swept_of(&launch).iter().filter(|f| **f).count() >= 2);
+        // No launch time exists while the trigger refuses the record.
+        c.until("the first failed Swept", || taps.failed_at(&launch).is_some());
+        let failed = taps.failed_at(&launch).unwrap();
+        c.until_by("asked again after a failed Swept, failed again", failed + agents::PASS_AGAIN + READ_BACK, || taps.swept_of(&launch).iter().filter(|f| **f).count() >= 2);
         assert_eq!(c.local().observe(&x, 2), Observed::NotStarted, "unwritten: the runtime's answer");
         c.settle();
         assert!(c.spy.observed.lock().unwrap().iter().all(|o| o.0 != x || o.1 != 2 || o.2 == Observed::NotStarted), "unwritten: never another answer");
@@ -4164,9 +4189,12 @@ fn v10() {
                     let side: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x && e.entry.sidecar).map(|e| e.entry.clone()).collect();
                     assert_eq!(side.len(), 1, "{l:?}");
                     let action = ActionId("order:v10".into());
+                    let sweep_by = sidecar_deadline(Instant::now(), c.local().bounds());
                     c.local().sweep(&action, &SweepTarget::Processes(side));
                     // Its whole part: TERM, `young` and a second, KILL, up to 3 s (6.4).
-                    c.until("the force-end carried out", || !taps.swept_of("order:v10").is_empty());
+                    c.until_by("the force-end carried out", sweep_by, || !taps.swept_of("order:v10").is_empty());
+                    assert_eq!(taps.swept_of("order:v10"), [false]);
+                    assert_eq!(held.sends_of(&taps, "order:v10", sidecar.0), [libc::SIGTERM, libc::SIGKILL]);
                     std::fs::remove_file(dir.join("hold-exit")).ok();
                     c.until("the one put aside ended", || !taps.swept_of(&launch).is_empty());
                     c.until("the close accounted", || {
@@ -4276,16 +4304,18 @@ fn v4() {
                 // No entry of that generation treated as an old one's: the user's sweep of it
                 // needs the fence, and sends nothing.
                 let order = ActionId("order:control".into());
+                let sweep_by = marker_deadline(Instant::now());
                 c.local().sweep(&order, &SweepTarget::Processes(plain(&far)));
-                c.until("the order's Swept", || !taps.swept_of(&order.0).is_empty());
+                c.until_by("the order's Swept", sweep_by, || !taps.swept_of(&order.0).is_empty());
                 let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                 let outcome = rec.outcome.unwrap();
                 assert!(pids(&outcome, "unverifiable").contains(&s.pid("far")) && outcome.to_string().contains("fence cannot be read"), "{outcome}");
                 assert!(guard(&held.sends).is_empty(), "nothing sent");
                 assert!(s.alive("far"));
             }
+            let sweep_by = marker_deadline(Instant::now());
             c.local().sweep(&action, &SweepTarget::Marker { agent: x.clone(), generation: 1 });
-            c.until("its Swept", || !taps.swept_of(&action.0).is_empty());
+            c.until_by("its Swept", sweep_by, || !taps.swept_of(&action.0).is_empty());
             assert_eq!(taps.swept_of(&action.0), vec![false], "the marker sweep needs no fence");
             assert!(!s.alive("far"), "ended by its exact marker");
             if !marked {
@@ -4326,20 +4356,12 @@ fn w6() {
                     }
                 });
             }
+            let by = marker_deadline(Instant::now());
             c.close(&x, 1);
             let close = c.thing_of("close", &x);
-            c.until("the worker held", || at.exists());
-            let h = c.node.as_ref().unwrap().handle().clone();
-            let begun = h.begun();
-            // The consumer's next unit panics: its queue and memory dropped. Lost: the consumer
-            // waits for the end it asked for, which never comes; only its memory dropped asks
-            // again.
-            c.panic_next_pass();
-            c.until("the consumer begun again", || {
-                h.changed();
-                h.begun() > begun
-            });
-            c.until("the action asked again", || c.asked_of("close:") >= 2);
+            c.until_by("the worker held", by, || at.exists());
+            let by = c.restart_consumer();
+            c.until_by("the action asked again", by, || c.asked_of("close:") >= 2);
             let by = if lost {
                 *CASE_END // The second ask reads the recorded outcome.
             } else {
@@ -4458,8 +4480,10 @@ fn u1() {
             }
             assert!(guard(&held.sends).is_empty(), "{case}: nothing sent before the sweep");
             let action = ActionId(format!("order:u1-{case}"));
+            let asked = Instant::now();
+            let sweep_by = if case == "sweep" { carry_deadline(asked, c.local().bounds()) } else { marker_deadline(asked) };
             c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
-            c.until("the sweep's Swept", || !taps.swept_of(&action.0).is_empty());
+            c.until_by("the sweep's Swept", sweep_by, || !taps.swept_of(&action.0).is_empty());
             let by = marker_deadline(Instant::now());
             let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
@@ -4480,7 +4504,7 @@ fn u1() {
                 }
                 c.closed(&x, 1, by);
                 let marked = late["late-marked"];
-                c.until("the late one with the marker ended", || !alive(marked.0, marked.1));
+                c.until_by("the late one with the marker ended", by, || !alive(marked.0, marked.1));
                 let close = c.agent(&x).close_outcome.unwrap();
                 assert!(close.contains(&format!("\"pid\":{}", marked.0)), "the close's own sweep ended it: {close}");
                 c.settle();
@@ -4524,8 +4548,9 @@ fn u2() {
         let l = c.list();
         let mine: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x).map(|e| e.entry.clone()).collect();
         let action = ActionId("order:u2".into());
+        let sweep_by = carry_deadline(Instant::now(), c.local().bounds());
         c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
-        c.until("the sweep's Swept", || !taps.swept_of(&action.0).is_empty());
+        c.until_by("the sweep's Swept", sweep_by, || !taps.swept_of(&action.0).is_empty());
         let by = marker_deadline(Instant::now());
         assert_eq!(*guard(&held.sends), vec![(sidecar.0, libc::SIGTERM)], "one TERM, to the sidecar");
         assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
@@ -4690,8 +4715,9 @@ fn v3() {
         let far = entries_of(&l, old.of("far"));
         assert_eq!((far.len(), far[0].listed), (1, ListedAs::Leftover), "{l:?}");
         let order = ActionId("order:v3".into());
+        let sweep_by = marker_deadline(Instant::now());
         c.local().sweep(&order, &SweepTarget::Processes(plain(&far)));
-        c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
+        c.until_by("its Swept", sweep_by, || !taps.swept_of(&order.0).is_empty());
         assert!(!old.alive("far"), "the leftover ended");
         assert!(guard(&held.sends).iter().all(|s| s.0 == old.pid("far")), "to nothing else: {:?}", guard(&held.sends));
         assert!(new.alive("second") && new.alive("far"), "the live generation's live");
@@ -4730,10 +4756,11 @@ fn u3() {
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::Generation, Some(1)), "{l:?}");
                     let by = close_deadline();
                     c.close(&x, 1);
+                    let sweep_by = carry_deadline(Instant::now(), c.local().bounds());
                     c.local().sweep(&order, &SweepTarget::Processes(mine));
                     c.closed(&x, 1, by);
-                    c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
-                    c.until("ended", || !s.alive("far"));
+                    c.until_by("its Swept", sweep_by, || !taps.swept_of(&order.0).is_empty());
+                    c.until_by("ended", sweep_by, || !s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                     let outcome = rec.outcome.unwrap();
                     assert!(outcome["superseded"] == false && !outcome["unverifiable"].to_string().contains("superseded"), "{outcome}");
@@ -4744,8 +4771,9 @@ fn u3() {
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence, e[0].entry.sidecar), (1, ListedAs::Generation, Some(1), false), "{l:?}");
                     let sends = guard(&held.sends).len();
+                    let sweep_by = marker_deadline(Instant::now());
                     c.local().sweep(&order, &SweepTarget::Processes(plain(&e)));
-                    c.until("its Swept, at once, generation 1 up", || !taps.swept_of(&order.0).is_empty());
+                    c.until_by("its Swept, at once, generation 1 up", sweep_by, || !taps.swept_of(&order.0).is_empty());
                     assert_eq!(guard(&held.sends).len(), sends, "nothing sent: {:?}", guard(&held.sends));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                     let outcome = rec.outcome.unwrap();
@@ -4766,9 +4794,10 @@ fn u3() {
                         c.stop_dead(&x, 2);
                     }
                     guard(&held.refuse).clear();
+                    let sweep_by = marker_deadline(Instant::now());
                     c.local().sweep(&order, &SweepTarget::Processes(plain(&e)));
-                    c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
-                    c.until("far ended", || !s.alive("far"));
+                    c.until_by("its Swept", sweep_by, || !taps.swept_of(&order.0).is_empty());
+                    c.until_by("far ended", sweep_by, || !s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                     assert!(pids(rec.outcome.as_ref().unwrap(), "ended").contains(&s.pid("far")), "{case}: {rec:?}");
                 }
@@ -4785,8 +4814,9 @@ fn u3() {
                     assert_eq!(c.resume(&x), 3);
                     c.up(&x, 3);
                     guard(&held.refuse).clear();
+                    let sweep_by = marker_deadline(Instant::now());
                     c.local().sweep(&order, &SweepTarget::Processes(plain(&e)));
-                    c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
+                    c.until_by("its Swept", sweep_by, || !taps.swept_of(&order.0).is_empty());
                     assert!(!s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                     assert!(pids(rec.outcome.as_ref().unwrap(), "ended").contains(&s.pid("far")), "{rec:?}");
@@ -5060,8 +5090,9 @@ fn u4() {
             if case == "no_descriptor" {
                 guard(&held.no_descriptor).insert(harness.0);
             }
+            let sweep_by = marker_deadline(Instant::now());
             c.local().sweep(&order, &SweepTarget::Processes(vec![read_back]));
-            c.until("the sweep's Swept", || !taps.swept_of(&order.0).is_empty());
+            c.until_by("the sweep's Swept", sweep_by, || !taps.swept_of(&order.0).is_empty());
             let swept = Instant::now();
             let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
@@ -5515,7 +5546,7 @@ fn close_unconfirmed() {
         not_failed("before the harness's end");
         !alive(harness.0, harness.1)
     });
-    c.until("the close's effect", || {
+    c.until_by("the close's effect", marker_deadline(Instant::now()), || {
         not_failed("before its effect");
         c.dstate(&close).0 == State::Effect
     });

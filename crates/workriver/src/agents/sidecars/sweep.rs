@@ -32,6 +32,8 @@ use crate::ids::AgentId;
 pub const AFTER_TERM: Duration = Duration::from_secs(2);
 /// After KILL, this long before what is left is `alive`.
 pub const AFTER_KILL: Duration = Duration::from_secs(3);
+/// Extra time after the young harness period for the sidecar to free its lock.
+pub const LOCK_GRACE: Duration = Duration::from_secs(1);
 /// How often the set is read while it is waited for.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -716,7 +718,7 @@ impl Exec {
                     m.later.extend(bound.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)));
                     self.issue(m, now)?;
                     set.signal(table, libc::SIGTERM);
-                    if !self.free_within(&mut turn, &dir, self.s.bounds.young + Duration::from_secs(1)) {
+                    if !self.free_within(&mut turn, &dir, self.s.bounds.young + LOCK_GRACE) {
                         if agrees(marked).is_ok() {
                             set.signal(table, libc::SIGKILL);
                         }
