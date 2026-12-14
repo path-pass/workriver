@@ -85,7 +85,7 @@ fn machine() -> MachineId {
     MachineId::parse(&new_id()).unwrap()
 }
 
-fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
+pub(super) fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
     let secret = access::standing(facts.b, Standing::User).unwrap();
     Caller::new(access::authenticate(facts.b, secret.expose()).unwrap(), Connection::default(), facts)
 }

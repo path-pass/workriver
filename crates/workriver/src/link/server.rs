@@ -675,3 +675,45 @@ fn with_reader(server: &Server, headers: &HeaderMap, f: impl FnOnce(&mut Bound))
     f(b);
     "ok".into_response()
 }
+
+// A newer request before M5 drops the old sender. Exercise the other order
+// too: M5 already reached the caller, but the writer has yet to check it.
+#[test]
+fn x13_rechecks_the_request_and_registration_even_after_m5() {
+    use workriver_unit::new_id;
+    let root = tempfile::tempdir().unwrap();
+    let server = Server::new(Arc::new(Sqlite::open_main(root.path()).unwrap()));
+    let facts = crate::agents::AccessFacts { b: server.db.as_ref() };
+    let who = super::tests::user(&facts);
+    let id = MachineId::parse(&new_id()).unwrap();
+    projects::add_machine(facts.b, &who, &id, "desk").unwrap();
+    let opening = Arc::new(Opening { machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
+    let (down, mut rx) = mpsc::channel(1);
+    server.bound.lock().unwrap().insert(id.clone(), Bound {
+        check: None, opening, sidecars: HashMap::new(), reads: HashMap::new(), down, _end: oneshot::channel().0,
+    });
+    for remove in [false, true] {
+        let path = Some("/bin/claude".to_owned());
+        let programs = vec![Candidate { harness: "claude".into(), path: path.clone(), version: Some("2.1.340".into()), reason: None }];
+        let request = new_id();
+        server.bound.lock().unwrap().get_mut(&id).unwrap().check = Some(Check {
+            request: request.clone(), programs: vec![Program { harness: "claude".into(), path }], answer: None, shown: Some(programs.clone()),
+        });
+        std::thread::scope(|scope| {
+            let confirm = scope.spawn(|| server.harnesses(&who, &id, HarnessRequest::Confirm(request)));
+            while rx.is_empty() {
+                assert!(!confirm.is_finished(), "confirmation returned before O5");
+                std::thread::yield_now();
+            }
+            let (Down::Harnesses { request, .. }, _) = rx.try_recv().unwrap() else { panic!("expected O5") };
+            if remove { projects::remove_machine(facts.b, &who, &MachineId::parse(&new_id()).unwrap(), &id).unwrap() }
+            let mut all = server.bound.lock().unwrap();
+            let check = all.get_mut(&id).unwrap().check.as_mut().unwrap();
+            assert!(check.answer.take().unwrap().send(Inspection { machine: id.to_string(), request, programs }).is_ok());
+            if !remove { check.request = new_id() }
+            drop(all);
+            let e = confirm.join().unwrap().err().expect("a stale result was written");
+            assert_eq!(e.code(), if remove { "projects.machine_not_registered" } else { "projects.check_again" });
+        });
+    }
+}

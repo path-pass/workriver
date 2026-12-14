@@ -50,6 +50,55 @@ fn w33_forked_child_holding_stdout_does_not_delay_the_version() { forked(false) 
 fn w33_forked_child_and_program_end_at_the_bound() { forked(true) }
 
 #[test]
+fn w33_an_unknown_machine_is_refused_before_lookup() {
+    let tmp = TempDir::new().unwrap();
+    let s = start(tmp.path());
+    let a = post(s.port, &format!("/api/machines/{B}/harnesses"), &s.standing(), &json!({"programs":[{"harness":"claude"}]}));
+    assert_eq!(a.status, 422);
+    assert_eq!(a.code(), "projects.machine_not_registered");
+}
+
+fn during_confirmation(sign_out: bool) {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let mut release = fifo(&root.join("release"));
+    let s = start(root);
+    let page = session(&s);
+    let claude = root.join("claude");
+    program(&claude, "echo 2.1.340");
+    let first = ok(post(s.port, &route(), &page, &json!({"programs":[{"harness":"claude"}]})));
+    assert_eq!(first["programs"][0]["version"], "2.1.340");
+    program(&claude, r#"
+> "$PATH/entered"
+read line < "$PATH/release" || exit 1
+echo 2.1.340
+"#);
+    let port = s.port;
+    let user = s.standing();
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| post(port, &route(), &page, &json!({"confirm":first["request"]})));
+        let entered = root.join("entered");
+        while !entered.exists() {
+            assert!(!second.is_finished(), "confirmation returned before the second run");
+            std::thread::yield_now();
+        }
+        if sign_out {
+            ok(post(port, "/api/sign-out", &page, &json!({})));
+        } else {
+            ok(post(port, &route(), &user, &json!({"programs":[{"harness":"codex"}]})));
+        }
+        writeln!(release, "go").unwrap();
+        let a = second.join().unwrap();
+        assert_eq!(a.status, if sign_out { 401 } else { 422 }, "{}", a.body);
+        if !sign_out { assert_eq!(a.code(), "projects.check_again") }
+    });
+    assert_eq!(ok(get(port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
+}
+
+#[test]
+fn w33_signing_out_during_confirmation_prevents_the_write() { during_confirmation(true) }
+
+#[test]
 fn w33_looks_only_on_request_and_rechecks_before_one_write() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
