@@ -210,7 +210,7 @@ impl Gen {
         let mx = &self.machines[x];
         let given = mx.b.read(|v| mx.deliveries.given_one(v, thing)).map_err(|e| anyhow!("{e}"))?.ok_or_else(|| anyhow!("delivery {thing} is not waiting"))?;
         let st = Statement { id: given.id, state, reason: reason.map(str::to_string), generation: Some(w.generation), turn: None };
-        mx.b.write(|u| mx.deliveries.stated(u, &w.id, &st)).map_err(|e| anyhow!("{e}"))
+        mx.b.write(|u| mx.deliveries.stated(u, &w.id, &st).map(drop)).map_err(|e| anyhow!("{e}"))
     }
 
     /// The user's answers to gates (W26): pass and fail, each on a gate made to wait and then

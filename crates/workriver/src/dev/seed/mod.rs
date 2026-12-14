@@ -483,7 +483,7 @@ impl Gen {
         mc.b.write(|u| -> anyhow::Result<()> {
             mc.deliveries.write(u, &close).map_err(|e| anyhow!("{e}"))?;
             let ended = Statement { id: id_text.clone(), state: DState::Effect, reason: None, generation: None, turn: None };
-            mc.deliveries.stated(u, &a.id, &ended).map_err(|e| anyhow!("{e}"))
+            mc.deliveries.stated(u, &a.id, &ended).map(drop).map_err(|e| anyhow!("{e}"))
         })?;
         if let Some(turns) = turns {
             self.lived(mi, id, turns, output::Last::Closed, Some(id_text))?;
@@ -557,7 +557,7 @@ impl Gen {
             .collect();
         // In units of a few hundred, as the consumer applies a connection's frames one by one.
         for batch in stated.chunks(BATCH) {
-            mc.b.write(|u| batch.iter().try_for_each(|st| mc.deliveries.stated(u, id, st)).map_err(|e| anyhow!("{e}")))?;
+            mc.b.write(|u| batch.iter().try_for_each(|st| mc.deliveries.stated(u, id, st).map(drop)).map_err(|e| anyhow!("{e}")))?;
         }
         Ok(())
     }

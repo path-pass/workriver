@@ -45,9 +45,9 @@ fn order(k: &Keeper, n: &New) -> Delivery {
 }
 
 /// `agent`'s sidecar states `state` of `id`.
-fn state(k: &Keeper, agent: &AgentId, id: &str, state: State, reason: Option<&str>, turn: Option<u32>) {
+fn state(k: &Keeper, agent: &AgentId, id: &str, state: State, reason: Option<&str>, turn: Option<u32>) -> Option<ThingId> {
     let s = Statement { id: id.to_string(), state, reason: reason.map(str::to_string), generation: Some(1), turn };
-    k.on(|d, u| d.stated(u, agent, &s));
+    k.on(|d, u| d.stated(u, agent, &s))
 }
 
 fn failed_notices(k: &Keeper) -> Vec<node::stand::Msg> {
@@ -215,7 +215,7 @@ fn an_ended_row_takes_nothing() {
     let id = msg_id(&m, &x);
     state(&k, &c.x.id, &id, State::Effect, None, Some(2));
     for (s, r) in [(State::NotDone, Some(reason::NO_OUTPUT)), (State::Unknown, None), (State::Begun, None), (State::Waiting, None), (State::TakenBack, None)] {
-        state(&k, &c.x.id, &id, s, r, Some(5));
+        assert_eq!(state(&k, &c.x.id, &id, s, r, Some(5)), None);
     }
     let row = k.row(&thing(&m));
     assert_eq!((row.state, row.turn, row.reason), (State::Effect, Some(2), None));
@@ -229,8 +229,9 @@ fn a_statement_of_an_id_the_agent_has_no_row_for_changes_nothing() {
     let x = Recipient::Agent(c.x.id.clone());
     let m = k.post(&c, Who::Human, x.clone(), "x's");
     // Another agent's sidecar states x's id; a thing with no row.
-    state(&k, &c.y.id, &msg_id(&m, &x), State::Unknown, None, None);
-    state(&k, &c.x.id, &prompt_id(&ThingId::new(), &x.code()), State::Unknown, None, None);
+    assert_eq!(state(&k, &c.y.id, &msg_id(&m, &x), State::Unknown, None, None), None);
+    let missing = ThingId::new();
+    assert_eq!(state(&k, &c.x.id, &prompt_id(&missing, &x.code()), State::Unknown, None, None), Some(missing));
     assert_eq!(k.row(&thing(&m)).state, State::Waiting);
     assert!(failed_notices(&k).is_empty());
 }
