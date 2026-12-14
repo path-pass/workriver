@@ -3946,8 +3946,21 @@ With the daemon running, check from the crash, allowing the grace
 of 6.5 and one look interval. The table must show
 that the daemon sent the harness no signal.
 
-The manager required each shared wait to name its end. It returns the
-value it saw by that end. Only the whole case's guard applies to these steps:
+For the link tests the manager required one allowance for the surviving
+roles to reconnect. Count from restoring the link or reopening the data
+service, allowing the link client's longest retry pause (30 s) and 3 s
+for read-back. Check the first `give` on each new connection before waiting
+for a turn or a close. A new generation on a restarted machine has its
+own launch. A replacement binding after a hang-up has the same allowance
+from the hang-up.
+
+The manager required one wait for a fact in the process and link tests.
+Each call names its end. Even a successful read fails if it returns late.
+The manager chose the absolute launch deadline on the machine's boot
+clock, plus read-back. A late first read gets no fresh allowance. S1 uses
+the earliest deadline recorded for the eight starts in its pass. In V8
+the machine that lost its record has no deadline after release.
+Only the whole case's guard applies to these steps:
 
 - The test daemon becoming ready, a claim and the first read or recording of
   the launch time. Before the machine accepts the launch it has no clock.

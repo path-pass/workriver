@@ -459,14 +459,9 @@ impl DaemonProcess {
     /// The daemon can publish its world before the machine accepts the launch.
     /// Once accepted, even a restart spends what remains of that generation's time.
     fn launch_deadline(&mut self, data: &Path, a: &AgentId, g: u32) -> Instant {
-        let id = ActionId::launch(a, g);
         self.wait(data, "the daemon's launch record", End::BeforeLaunch, || {
-            let row = machine(data).into_iter().find(|r| r.id == id.0 && r.generation == g);
-            if let Some(row) = row {
-                assert_eq!(row.boot.unwrap(), workriver_sidecar::process::boot().unwrap());
-                let now = Instant::now();
-                let left = row.deadline.unwrap().saturating_sub(sidecars::clock().unwrap());
-                return Some(now + Duration::from_nanos(left) + READ_BACK);
+            if let Some(time) = launch_time(data, a, g) {
+                return Some(launch_end(&time));
             }
             let current = ro_agent(data, a);
             assert!(!matches!(&current, Some((generation, state)) if *generation >= g && matches!(state.as_str(), "stopped" | "closed")), "{a} start {g}: {current:?}");
@@ -745,29 +740,25 @@ impl Case {
     /// claimed, only this start can satisfy the wait. The machine already
     /// charged the sweep and any restart to the time it returns.
     fn starting(&self, a: &AgentId, g: u32, ready: impl Fn(&agents::Agent) -> bool) {
-        let mut by = None;
-        self.until(&format!("{a} start {g}"), End::BeforeLaunch, || {
-            let row = self.agent(a);
-            if row.generation < g { return None }
-            assert_eq!(row.generation, g, "{a} started again");
-            if let Some(why) = &row.start_error { panic!("{a} start {g}: {why}") }
-            assert!(!matches!(row.state, AgentState::Closed | AgentState::Stopped), "{a} start {g}: {:?}", row.state);
-            if ready(&row) { return Some(()) }
-            if row.state == AgentState::Starting {
-                let now = Instant::now();
-                if by.is_none() && let Some(left) = self.local().deadline(a, g).unwrap() {
-                    by = Some(now + left + READ_BACK);
-                }
-                assert!(by.is_none_or(|end| now < end), "{a} start {g} still starting past its deadline\n{}", self.dump());
-            }
-            None
+        let by = self.launch_deadline(a, g);
+        self.until(&format!("{a} start {g}"), End::By(by), || {
+            ready(&self.start_row(a, g)?).then_some(())
         });
+    }
+
+    fn start_row(&self, a: &AgentId, g: u32) -> Option<agents::Agent> {
+        let row = self.agent(a);
+        if row.generation < g { return None }
+        assert_eq!(row.generation, g, "{a} started again");
+        if let Some(why) = &row.start_error { panic!("{a} start {g}: {why}") }
+        assert!(!matches!(row.state, AgentState::Closed | AgentState::Stopped), "{a} start {g}: {:?}", row.state);
+        Some(row)
     }
 
     /// The launch must fail at the deadline, with this generation still current.
     fn expired(&self, a: &AgentId, g: u32) {
-        let left = self.local().deadline(a, g).unwrap().expect("recorded launch");
-        self.until("the launch failed at its deadline", End::By(Instant::now() + left + READ_BACK), || {
+        let by = launch_end(&recorded_time(&self.data, a, g));
+        self.until("the launch failed at its deadline", End::By(by), || {
             let row = self.agent(a);
             assert_eq!(row.generation, g);
             if row.state == AgentState::Starting { return None }
@@ -894,13 +885,12 @@ impl Case {
 
     fn launch_deadline(&self, a: &AgentId, g: u32) -> Instant {
         self.until("the time of the launch recorded", End::BeforeLaunch, || {
-            let now = Instant::now();
-            let left = self.local().deadline(a, g).unwrap();
-            if left.is_none() {
-                let row = self.agent(a);
-                assert!(row.generation < g || row.start_error.is_none(), "{a} start {g}: {:?}", row.start_error);
+            // The first launch may still be creating the machine's database.
+            if self.local().deadline(a, g).unwrap().is_none() {
+                self.start_row(a, g)?;
+                return None;
             }
-            left.map(|left| now + left + READ_BACK)
+            Some(launch_end(&recorded_time(&self.data, a, g)))
         })
     }
 
@@ -2452,11 +2442,13 @@ fn s1() {
         assert_eq!(queue.passes(), pass, "one pass ordered all eight");
     }
     // The consumer is held within one pass. Use the earliest recorded start in it.
+    let launches: Vec<_> = ids.iter().map(|a| ActionId::launch(a, 1).0).collect();
     let by = c.until("a launch time in the held pass", End::BeforeLaunch, || {
-        let now = Instant::now();
-        ids.iter().filter_map(|a| c.local().deadline(a, 1).unwrap()).min().map(|left| now + left + READ_BACK)
+        machine(&c.data).into_iter().filter(|r| launches.contains(&r.id))
+            .min_by_key(|r| r.deadline.unwrap())
+            .map(|r| End::By(launch_end(&(r.boot.unwrap(), r.deadline.unwrap()))))
     });
-    c.until("two workers' hellos in the queue before that pass ends", End::By(by), || {
+    c.until("two workers' hellos in the queue before that pass ends", by, || {
         let queued = queue.waiting_hellos(&ids, 1);
         (queued.iter().any(|(a, c)| queued.iter().any(|(b, d)| a != b && c != d))).then_some(())
     });
@@ -2526,8 +2518,7 @@ fn l3() {
     let recorded = recorded_time(&data, &x, 1);
     freeze(&xdir, 1);
     let c = Case::after_restart(&data, port, owner, &x, 1);
-    let left = Duration::from_nanos(recorded.1.saturating_sub(sidecars::clock().unwrap()));
-    c.until("its deadline came", End::By(Instant::now() + left + READ_BACK), || (c.spy.kills_of(&x) > 0).then_some(()));
+    c.until("its deadline came", End::By(launch_end(&recorded)), || (c.spy.kills_of(&x) > 0).then_some(()));
     assert_eq!(recorded_time(&data, &x, 1), recorded);
     c.spy.check_restart(&x, 1, &recorded);
     assert!(alive(sidecar.0, sidecar.1));
@@ -3775,9 +3766,20 @@ fn gate_sweeps(rt: &Sidecars, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(
 }
 
 fn recorded_time(data: &Path, agent: &AgentId, g: u32) -> (String, u64) {
+    launch_time(data, agent, g).expect("recorded launch")
+}
+
+fn launch_time(data: &Path, agent: &AgentId, g: u32) -> Option<(String, u64)> {
     let id = ActionId::launch(agent, g);
-    let row = machine(data).into_iter().find(|r| r.id == id.0 && r.generation == g).unwrap();
-    (row.boot.unwrap(), row.deadline.unwrap())
+    let row = machine(data).into_iter().find(|r| r.id == id.0 && r.generation == g)?;
+    Some((row.boot.unwrap(), row.deadline.unwrap()))
+}
+
+// Translate the recorded boot time even when it is in the past. A late
+// first read must not start a fresh read-back allowance.
+fn launch_end((boot, at): &(String, u64)) -> Instant {
+    assert_eq!(boot, &workriver_sidecar::process::boot().unwrap());
+    Instant::now() + Duration::from_nanos(*at) + READ_BACK - Duration::from_nanos(sidecars::clock().unwrap())
 }
 
 /// One row of `machine.sqlite`: the action, its generation, kind, state and outcome.
@@ -5314,11 +5316,13 @@ fn v8() {
                     again && c.launch_pending(&x, 2)
                 }),
                 _ => {
-                    let left = || c.local().deadline(&x, 2).unwrap().unwrap();
+                    let recorded = recorded_time(&c.data, &x, 2);
                     if case == "spawn_held" {
-                        assert!(at_gate < recorded_time(&c.data, &x, 2).1, "the spawn must reach the hold before expiry");
+                        assert!(at_gate < recorded.1, "the spawn must reach the hold before expiry");
                     }
-                    c.until("the recorded launch expired", End::after(left() + READ_BACK), || left().is_zero().then_some(()));
+                    c.until("the recorded launch expired", End::By(launch_end(&recorded)), || {
+                        c.local().deadline(&x, 2).unwrap().unwrap().is_zero().then_some(())
+                    });
                 }
             }
             let released = sidecars::clock().unwrap();
@@ -5367,20 +5371,23 @@ fn v8() {
                 }
             }
             let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-            let left = || Duration::from_nanos(recorded.1.saturating_sub(sidecars::clock().unwrap()));
-            c.until("the deadline met", End::after(left() + READ_BACK), || (guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 1)).then_some(()));
+            let by = End::By(launch_end(&recorded));
+            c.until("the deadline met", by, || (guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 1)).then_some(()));
             if lost {
                 loop {
                     assert!(c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1, "lost: the launch is not failed\n{}", c.dump());
                     assert!(!c.launch_pending(&x, 1), "lost: no launch timer");
-                    if left().is_zero() { break }
+                    if sidecars::clock().unwrap() >= recorded.1 { break }
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 assert!(guard(&c.spy.deadlines).iter().filter(|d| d.agent == x).all(|d| d.left == Ok(None)), "lost: no time kept: {:?}", guard(&c.spy.deadlines));
                 let launch1 = format!("launch:{}/1", x.as_str());
                 assert!(machine(&data).iter().all(|a| a.id != launch1), "lost: no record made by the read");
                 std::fs::remove_file(data.with_extension("hold")).unwrap();
-                c.up(&x, 1);
+                // The machine lost this launch's record. Only release of the hold lets it finish.
+                c.until("the released worker idle", End::Released, || {
+                    (c.start_row(&x, 1)?.state == AgentState::Idle).then_some(())
+                });
                 c.stop_dead(&x, 1);
                 assert_eq!(c.resume(&x), 2);
                 c.up(&x, 2);
@@ -5392,7 +5399,7 @@ fn v8() {
                 assert!(incomplete_of(rec.outcome.as_ref().unwrap()).is_empty(), "lost: nothing said of generation 1: {rec:?}");
             } else {
                 assert_eq!(recorded_time(&data, &x, 1), recorded, "the original deadline survived restart");
-                let zero = c.until("the deadline passed", End::after(left() + READ_BACK), || {
+                let zero = c.until("the deadline passed", by, || {
                     guard(&c.spy.deadlines).iter().find(|d| d.agent == x && d.generation == 1 && d.left == Ok(Some(Duration::ZERO))).map(|d| d.read_at)
                 });
                 c.spy.check_restart(&x, 1, &recorded);
