@@ -141,7 +141,14 @@ pub trait Attach: Runtime {
 struct Held {
     pid: i32,
     child: ChildId,
-    exited: Mutex<bool>,
+    state: Mutex<ChildState>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChildState {
+    Running,
+    Signalled,
+    Exited,
 }
 
 /// A generation's repeated look: what it saw, and the pause the next one asks for.
@@ -306,14 +313,14 @@ fn helper(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> 
 /// not by a successful exit. The wait is the sidecar crate's one wait for a held child, under
 /// that lock where it may reap (a stop's report on macOS).
 fn watch(mut child: std::process::Child, held: &Held) -> Option<String> {
-    let reaped = match process::wait_exit(held.pid as u32, || lock(&held.exited)) {
-        Ok(process::Waited::Reaped(how, mut exited)) => {
-            *exited = true;
+    let reaped = match process::wait_exit(held.pid as u32, || lock(&held.state)) {
+        Ok(process::Waited::Reaped(how, mut state)) => {
+            *state = ChildState::Exited;
             Some(how)
         }
         Ok(process::Waited::Held(_)) | Err(_) => None,
     };
-    *lock(&held.exited) = true;
+    *lock(&held.state) = ChildState::Exited;
     match reaped {
         Some(how) if how == "exited with status 0" => None,
         Some(how) => Some(format!("the sidecar {how}")),
@@ -438,7 +445,7 @@ impl Sidecars {
     /// The pid of the sidecar child it holds for that generation, while it has not exited.
     pub fn child_pid(&self, agent: &AgentId, generation: u32) -> Option<u32> {
         let h = lock(&self.children).get(&(agent.clone(), generation)).cloned()?;
-        (!*lock(&h.exited)).then_some(h.pid as u32)
+        (*lock(&h.state) != ChildState::Exited).then_some(h.pid as u32)
     }
 
     /// The sidecar children it holds an entry for (an exited one's entry goes once its exit
@@ -642,6 +649,9 @@ impl Sidecars {
         }
         // Read where the effect is made, at the last step before the child (2.7): nothing that
         // delayed the consumer or this spawn starts it late.
+        // A deadline cannot find no child between the last clock read
+        // and the registration of the child that passed it.
+        let mut children = lock(&self.children);
         match self.exec.launch_left(&l.agent, l.generation) {
             Ok(Some(left)) if left.is_zero() => return Err(Fail::Failed("the launch is past its deadline".into())),
             Ok(Some(_)) => {}
@@ -653,8 +663,9 @@ impl Sidecars {
         drop(held);
         let child = spawned.map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
         let id = ChildId(self.next_child.fetch_add(1, Ordering::SeqCst));
-        let held = Arc::new(Held { pid: child.id() as i32, child: id, exited: Mutex::new(false) });
-        lock(&self.children).insert((l.agent.clone(), l.generation), Arc::clone(&held));
+        let held = Arc::new(Held { pid: child.id() as i32, child: id, state: Mutex::new(ChildState::Running) });
+        children.insert((l.agent.clone(), l.generation), Arc::clone(&held));
+        drop(children);
         lock(&self.pauses).remove(&(l.agent.clone(), l.generation));
         // The watcher waits on its channel: it is there to take the child.
         if watcher.send((child, held)).is_err() {
@@ -664,7 +675,21 @@ impl Sidecars {
     }
 }
 
+impl Sidecars {
+    /// Keep the launch on the machine throughout Before. Tests can watch
+    /// the spawn through the runtime they placed in front of this one.
+    pub fn start_with(&self, launch: Launch, runtime: &'static dyn Runtime) {
+        let action = ActionId::launch(&launch.agent, launch.generation);
+        let target = SweepTarget::Before { agent: launch.agent.clone(), generation: launch.generation };
+        self.exec.run_order(&action, &target, Some((launch, runtime)));
+    }
+}
+
 impl Runtime for Sidecars {
+    fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
+        self.start_with(launch, self);
+    }
+
     /// 2.2, in order, without waiting for the child. The lock is the one kept since the sweep
     /// before this spawn (6.0, B3), held from before `launch.json` is written (B1): the child
     /// is born holding it. A spawn the runtime keeps no lock for is refused, and so is one past
@@ -683,12 +708,14 @@ impl Runtime for Sidecars {
         // and a sweep before it still to come ends with nothing sent.
         self.exec.hands.told_off(agent, generation);
         let Some(h) = lock(&self.children).get(&(agent.clone(), generation)).cloned() else { return Killed::NoChild };
-        let exited = lock(&h.exited);
-        if *exited {
-            return Killed::NoChild;
+        let mut state = lock(&h.state);
+        match *state {
+            ChildState::Exited => return Killed::NoChild,
+            ChildState::Signalled => return Killed::Signalled,
+            ChildState::Running => {}
         }
         // Its identity, shown just before the signal: still this process's child (not reaped
-        // while `exited` is false and this lock is held, and no system reaping, checked at its
+        // while this lock is held, and no system reaping, checked at its
         // spawn). Nothing is sent when that cannot be shown, and the kill is owed again.
         let parent = parent_of(h.pid as u32);
         if parent != Some(std::process::id()) {
@@ -700,6 +727,7 @@ impl Runtime for Sidecars {
         if unsafe { libc::kill(h.pid, libc::SIGKILL) } != 0 {
             return Killed::NotNow(format!("the signal failed: {}", std::io::Error::last_os_error()));
         }
+        *state = ChildState::Signalled;
         Killed::Signalled
     }
 
@@ -765,7 +793,7 @@ impl Runtime for Sidecars {
                 drop(turn);
                 // A child of this daemon that has not exited: its exit is the event (2.2).
                 // Anything else: the lock's one waiter.
-                if !lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) && !self.exec.hands.wait(agent, dir) {
+                if !lock(&self.children).get(&key).is_some_and(|h| *lock(&h.state) != ChildState::Exited) && !self.exec.hands.wait(agent, dir) {
                     // No waiter could start: the repeated look takes its place.
                     self.look_again(agent, generation, Look::Uncertain);
                 }
@@ -911,12 +939,53 @@ mod tests {
         assert_eq!(rt.kill(&agent, 1), Killed::Signalled);
     }
 
+    #[test]
+    fn a_repeated_start_after_the_child_exits_does_not_spawn_again() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
+        let rt = Box::leak(Box::new(rt));
+        let agent = AgentId::new();
+        let action = ActionId::launch(&agent, 1);
+        rt.start(launch(&agent), &mut Vec::new());
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while h.spawn_result(&agent).is_none() || rt.held() != 0 {
+            assert!(std::time::Instant::now() < until, "the first child did not exit");
+            std::thread::yield_now();
+        }
+        h.spawn_result(&agent).unwrap().unwrap();
+        rt.start(launch(&agent), &mut Vec::new());
+        while !h.swept_waiting(&action) {
+            assert!(std::time::Instant::now() < until, "the repeated order did not finish");
+            std::thread::yield_now();
+        }
+        assert!(h.swept(&action)[0].superseded);
+        assert_eq!(rt.next_child.load(Ordering::SeqCst), 2, "one child");
+    }
+
+    #[test]
+    fn a_repeated_end_before_the_exit_returns_the_first_result() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _) = runtime(data.path(), vec![]);
+        let agent = AgentId::new();
+        // Keep our unreaped child in the table until both orders have come.
+        let mut child = std::process::Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let held = Arc::new(Held { pid: child.id() as i32, child: ChildId(1), state: Mutex::new(ChildState::Running) });
+        lock(&rt.children).insert((agent.clone(), 1), held);
+        let first = rt.kill(&agent, 1);
+        NO_PARENT.with(|n| n.set(true));
+        let second = rt.kill(&agent, 1);
+        NO_PARENT.with(|n| n.set(false));
+        child.wait().unwrap();
+        assert_eq!(first, Killed::Signalled);
+        assert_eq!(second, first);
+    }
+
     /// A generation's pause of repeated looks goes when a look answers anything but "the
     /// recorded harness runs": its next repeat starts again at the first pause (2.6).
     #[test]
     fn a_pause_goes_when_the_harness_is_not_seen_running() {
         let data = tempfile::tempdir().unwrap();
-        let (rt, _h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let (rt, _h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
         let agent = AgentId::new();
         for _ in 0..3 {
             rt.look_again(&agent, 1, Look::Running);
@@ -940,7 +1009,7 @@ mod tests {
         // The pauses alone: a look through `observe` takes the instance lock, which a fork in
         // another test of this binary may hold until its exec (macOS), and answers otherwise.
         let data = tempfile::tempdir().unwrap();
-        let (rt, _h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let (rt, _h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
         let agent = AgentId::new();
         let next = || lock(&rt.pauses).get(&(agent.clone(), 1)).map(|p| p.next);
         let first = rt.s.bounds.look_first;
@@ -959,7 +1028,7 @@ mod tests {
     #[test]
     fn a_lock_wait_that_cannot_start_still_arranges_the_next_look() {
         let data = tempfile::tempdir().unwrap();
-        let (rt, h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let (rt, h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
         let agent = AgentId::new();
         let dir = rt.dir(&agent);
         std::fs::create_dir_all(&dir).unwrap();

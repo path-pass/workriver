@@ -496,7 +496,7 @@ fn run(point: &str, cut: Option<&str>) {
     }
     // A single row in the ledger alone cannot prove how many times the
     // machine actually started a sidecar for that start.
-    if point != "A2" {
+    if point != "A2" || !machine_kill {
         let starts = fs::read_to_string(dir.join("starts")).unwrap();
         assert_eq!(starts.lines().filter(|n| *n == g.to_string()).count(), 1, "{starts}");
         if g > 1 {

@@ -564,6 +564,11 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
     Ok(secret)
 }
 
+/// A repeated O1 carries exactly the pair the start's X25 committed.
+pub(crate) fn launch_tokens<B: AccessStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Secret, Secret)>, Error> {
+    Ok(b.launch_tokens(O, view, agent, generation)?.map(|(a, s)| (Secret(a), Secret(s))))
+}
+
 /// The standing token of `kind`, made at the daemon's first start and the same after: the
 /// user's command line reads it from the data directory. Writing it there is
 /// the daemon's.
@@ -619,9 +624,6 @@ pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
 pub enum End {
     /// The agent started generation `.0`: every token of an earlier one ends.
     NewGeneration(u32),
-    /// A new pair is issued for generation `.0` (a spawn known not to have been written):
-    /// the earlier pair of that generation ends, with every older one.
-    Reissued(u32),
     /// The agent was closed: every token of it ends.
     Closed,
 }
@@ -631,7 +633,6 @@ pub enum End {
 pub fn end<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, why: End) -> Result<usize, Error> {
     let (before, reason) = match why {
         End::NewGeneration(g) => (Some(g), format!("the agent started generation {g}")),
-        End::Reissued(g) => (Some(g.saturating_add(1)), format!("a new pair was issued for generation {g}")),
         End::Closed => (None, "the agent was closed".to_string()),
     };
     Ok(b.end_tokens(O, unit, agent, before, &reason)?)

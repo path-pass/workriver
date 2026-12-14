@@ -51,6 +51,7 @@ pub struct Machine {
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
     pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
+    pub last_launch: Mutex<Option<Launch>>,
     pub spawn_error: Mutex<Option<Fail>>,
     pub left: Mutex<Option<Duration>>,
     pub cannot_kill: AtomicBool,
@@ -83,6 +84,7 @@ impl Machine {
 
 impl Runtime for Machine {
     fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
+        *self.last_launch.lock().unwrap() = Some(launch.clone());
         if let Some(error) = self.spawn_error.lock().unwrap().take() {
             return Err(error);
         }
@@ -207,8 +209,6 @@ pub struct T {
     pub marked: RefCell<HashSet<String>>,
     /// Every sweep the consumer started: under which action id, of what.
     pub sweeps: RefCell<Vec<(ActionId, SweepTarget)>>,
-    /// The sweeps before a spawn asked, in order.
-    pub befores: RefCell<Vec<ActionId>>,
     /// How many handlings panicked (each caught as the daemon's loop catches it).
     pub panics: Cell<usize>,
     /// The version each agent's harness reports when it comes up (none: no version); not
@@ -262,7 +262,6 @@ impl T {
             auto_end: Cell::new(true),
             marked: RefCell::default(),
             sweeps: RefCell::default(),
-            befores: RefCell::default(),
             panics: Cell::new(0),
             versions: RefCell::default(),
             sessions: RefCell::default(),
@@ -319,16 +318,6 @@ impl T {
                 self.restart_quiet();
             }
         }
-    }
-
-    /// The `Swept` of the sweep before `a`'s generation `g`, waiting in the queue, handled; what
-    /// it asked carried out.
-    pub fn before_answered(&self, a: &AgentId, g: u32) {
-        let action = ActionId::launch(a, g);
-        let at = self.queue.borrow().iter().position(|e| matches!(e, Event::Swept(s) if s.action == action)).expect("the sweep before the spawn answered");
-        let e = self.queue.borrow_mut().remove(at).unwrap();
-        self.handle(e);
-        self.carry_out();
     }
 
     pub fn tell(&self, e: Event) {
@@ -443,17 +432,11 @@ impl T {
                     self.tell(Event::Disconnected { conn });
                 }
                 Out::Sweep(action, target) => {
-                    // The sweep before a spawn is answered at once, as for a first generation
-                    // (it names nothing); the others are what the tests look at.
                     let of = match &target {
                         SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } => Some((agent.clone(), *generation)),
                         SweepTarget::Processes(_) => None,
                     };
-                    if matches!(target, SweepTarget::Before { .. }) {
-                        self.befores.borrow_mut().push(action.clone());
-                    } else {
-                        self.sweeps.borrow_mut().push((action.clone(), target.clone()));
-                    }
+                    self.sweeps.borrow_mut().push((action.clone(), target));
                     self.m.running.lock().unwrap().remove(&action.0);
                     self.tell(Event::Swept(Swept { of, action, outcome: Vec::new(), incomplete: Vec::new(), superseded: false, failed: None }));
                 }

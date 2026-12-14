@@ -1,6 +1,6 @@
 //! The daemon's one consumer (runtime.md 12.1 item 4): it takes the events of the daemon's
 //! one queue one at a time. It is the only writer of what a sidecar says is so, the only one
-//! that binds a connection, publishes and spawns.
+//! that binds a connection, publishes and orders starts.
 //!
 //! What a bound sidecar says goes two ways: what it says of the agent (runtime.md 12.3's
 //! table, `Agents::rule_in`) and what it states of a delivery, an `entry`, which the
@@ -55,6 +55,8 @@ struct Entry {
     child: Option<Child>,
     /// The generation it spawned in its life, whether or not its child still runs.
     spawned: Option<u32>,
+    /// O2 is outstanding, or the machine signalled and we await the exit.
+    ending: Option<u32>,
     /// How this generation's launch failed, known to the consumer and not yet written.
     failed_launch: Option<FailedLaunch>,
 }
@@ -189,7 +191,7 @@ impl Consumer {
 
     fn order<B: ChatStore>(&self, ag: &Agents<'_, B>, order: MachineOrder, out: &mut Handled) {
         if let Some(machine) = &self.machine {
-            machine.send(order).expect("the machine receives until the consumer ends");
+            ag.runtime.send(machine, order);
         } else {
             ag.runtime.order(order, &mut out.reports);
         }
@@ -294,15 +296,14 @@ impl Consumer {
             Event::LaunchDue { agent, generation } => {
                 let r = self.read(ag, &agent).map(|row| {
                     if row.is_some_and(|a| a.generation == generation && a.state == AgentState::Starting) {
-                        let unbound = self.bound(&agent).is_none();
-                        self.order(ag, MachineOrder::Deadline { agent: agent.clone(), generation, due: true, unbound }, &mut out);
+                        self.order(ag, MachineOrder::Deadline { agent: agent.clone(), generation }, &mut out);
                     }
                 });
                 if r.is_err() { out.launches_again.push((agent.clone(), generation)); }
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Report { agent, generation, report } => {
-                let timer = matches!(report, Report::Deadline { .. } | Report::Killed(_) | Report::Observed { left: Some(_), .. });
+                let timer = matches!(report, Report::Deadline { .. } | Report::Killed(..) | Report::Observed { left: Some(_), .. });
                 let r = self.report(ag, &agent, generation, report, now, &mut out);
                 if timer && r.is_err() { out.launches_again.push((agent.clone(), generation)); }
                 self.failed(ag, &agent, r, &mut out);
@@ -325,15 +326,18 @@ impl Consumer {
                     // it; the sweep before a spawn, the look again after the pause.
                     tracing::warn!(action = %s.action, why, "a sweep failed; the pass asks for it again after a pause");
                     out.pass_again = true;
-                    if let Some((agent, _)) = s.action.launch_of() {
+                    if let Some((agent, g)) = s.action.launch_of() {
+                        let entry = self.entry(&agent);
+                        if entry.child.is_some_and(|c| c.generation == g && c.id.is_none()) {
+                            entry.child = None;
+                            entry.spawned = None;
+                        }
                         out.deadlines.push(agent);
                     }
                     return out;
                 }
-                if let Some((agent, generation)) = s.action.launch_of() {
-                    let r = self.launch_swept(ag, &agent, generation, &s, &mut out);
-                    self.failed(ag, &agent, r, &mut out);
-                    self.retire(ag, &agent);
+                if s.action.launch_of().is_some() {
+                    // Superseded on the machine. The current order owns its own result.
                     return out;
                 }
                 let Some((agent, generation)) = s.of.clone() else {
@@ -485,7 +489,11 @@ impl Consumer {
             self.conns.remove(&old.conn);
             ag.runtime.hang_up(old.conn);
         }
-        let given = ag.b.read(|view| Ok::<_, Error>((ag.delivery.given(view, id)?, at(ag, view, &a.id, generation, &hello.file)?)));
+        let given = ag.b.write(|unit| {
+            ag.close_if_stopped(unit, id)?;
+            let view = B::view(unit);
+            Ok::<_, Error>((ag.delivery.given(view, id)?, at(ag, view, &a.id, generation, &hello.file)?))
+        });
         let (given, after) = match given {
             Ok(x) => x,
             Err(e) => {
@@ -579,24 +587,14 @@ impl Consumer {
             return;
         }
         self.asked.insert(action.0.clone());
-        ag.runtime.order(MachineOrder::Sweep(action, target), &mut out.reports);
-    }
-
-    /// Asks for the sweep before the spawn of `id`'s generation `g` (section 9; sidecar.md
-    /// 6.4): every generation it may spawn, or that the runtime says was not started, has it,
-    /// and its spawn comes at the `Swept` whose action names it.
-    fn before<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, out: &mut Handled)
-    where
-        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        self.ask(ag, ActionId::launch(id, g), SweepTarget::Before { agent: id.clone(), generation: g }, out);
+        self.order(ag, MachineOrder::Sweep(action, target), out);
     }
 
     /// "Rows changed" (runtime.md 12.1 item 4), and once at the daemon's start: every reaction
     /// of permissions.md 7.3 that is the pass's, in inventory order (X1, X2, X3, X10, X12,
     /// X17, X14), for this machine (`ag.me()`, the one holder of it), each target in a unit
     /// of its own (a claim among them checks its conditions in its own unit, `may_claim`);
-    /// then each agent's step, which spawns what they claimed. The match over the reactions
+    /// then each agent's step, which orders the starts they claimed. The match over the reactions
     /// has no wildcard: a reaction added to the table does not compile until it is placed, in
     /// the pass or among those that run elsewhere.
     fn pass<B>(&mut self, ag: &Agents<'_, B>, out: &mut Handled)
@@ -657,10 +655,9 @@ impl Consumer {
         self.unsure.retain(|(a, _)| ids.contains(a));
     }
 
-    /// What the pass owes one agent: the spawn of a claim; for a start known dead with no
+    /// What the pass owes one agent: the order for a claim; for a start known dead with no
     /// sidecar bound, each close of the agent not ended asked of the machine service as a
-    /// sweep under the close's id (delivery.md R8). A claim whose close arrived before it was
-    /// spawned never ran: it is known dead at once (12.2).
+    /// sweep under the close's id (delivery.md R8). Only a claim closed before X25 never ran.
     fn step<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
@@ -671,22 +668,18 @@ impl Consumer {
         }
         let g = a.generation;
         if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
-            if ag.closes_now(&a)?.closed() {
-                ag.never_ran(id, g)?;
-                ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
+            let action = ActionId::launch(id, g);
+            if self.failed_sweeps.contains_key(&action.0) {
+                self.held_back = true;
                 return Ok(());
             }
-            self.before(ag, id, g, out);
+            self.start(ag, &a, out)?;
         }
         if matches!(a.state, AgentState::Stopped | AgentState::Closed) {
             for c in ag.b.read(|view| Ok::<_, Error>(delivery::closes_open(ag.b, view, id)?))? {
                 let generation = c.generation.ok_or_else(|| Error::Fault(Fault::new(FaultKind::Broken, format!("the close {} names no start", c.thing))))?;
                 self.ask(ag, ActionId(delivery::close_id(&c.thing)), SweepTarget::Marker { agent: id.clone(), generation }, out);
             }
-        }
-        // Read after the ask, which makes the launch's record and its time (2.7).
-        if a.state == AgentState::Starting && !self.unsure.contains(&(id.clone(), g)) {
-            self.meet(ag, &a, out);
         }
         Ok(())
     }
@@ -717,7 +710,7 @@ impl Consumer {
             return Ok(());
         }
         if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
-            // Claimed during this consumer's life: the pass spawns it.
+            // Claimed during this consumer's life: the pass orders its start.
             return self.step(ag, id, out);
         }
         if matches!(a.state, AgentState::Stopped | AgentState::Closed) {
@@ -736,10 +729,10 @@ impl Consumer {
         match shows {
             Observed::NotStarted => {
                 // Nothing of it runs and it is not dead (sidecar.md 2.6): the row is left as it
-                // is, nothing is claimed over it, and its sweep before the spawn is asked for.
+                // is, nothing is claimed over it, and the same start is ordered.
                 if a.state == AgentState::Starting && !a.accounted() {
-                    self.before(ag, id, g, out);
-                    self.meet(ag, &a, out);
+                    self.unsure.remove(&(id.clone(), g));
+                    self.step(ag, id, out)?;
                 }
                 Ok(())
             }
@@ -803,40 +796,9 @@ impl Consumer {
         })
     }
 
-    /// The sweep before the spawn of `id`'s `g` came back (section 9): its spawn, in the unit
-    /// that checks the row, a close and the team. One that was superseded kept nothing and
-    /// starts nothing; for a row that has left `g`, a launch that failed or a close, the
-    /// runtime is told (`kill`), and lets go the lock it keeps.
-    fn launch_swept<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, g: u32, s: &Swept, out: &mut Handled) -> Result<(), Error>
-    where
-        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
-    {
-        if s.superseded {
-            return Ok(());
-        }
-        let a = self.read(ag, id)?;
-        let failed = self.agents.get(id).and_then(|e| e.failed_launch.as_ref()).is_some_and(|f| f.generation == g);
-        let Some(a) = a.filter(|a| a.state == AgentState::Starting && a.generation == g && !a.accounted() && a.machine.as_ref() == Some(ag.me()) && !failed) else {
-            ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
-            return Ok(());
-        };
-        // The runtime said nothing of it was started: it is this consumer's to spawn.
-        self.unsure.remove(&(id.clone(), g));
-        if !self.may_spawn(id, g) {
-            return Ok(());
-        }
-        if ag.closes_now(&a)?.closed() {
-            ag.never_ran(id, g)?;
-            ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
-            return Ok(());
-        }
-        self.spawn(ag, &a, &s.as_close(), out)
-    }
-
-    /// X25: the spawn of a claimed launch, from the unit that issues the generation's tokens,
-    /// the last before it (12.1 item 5); then the child, outside the unit. What the sweep
-    /// before it found is the row's last outcome (sidecar.md 6.3, section 9).
-    fn spawn<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, before: &CloseOutcome, out: &mut Handled) -> Result<(), Error>
+    /// X25. Once the pair exists this is the same O1, even if a close
+    /// arrived while the machine was doing Before. It goes in the first give.
+    fn start<B>(&mut self, ag: &Agents<'_, B>, a: &Agent, out: &mut Handled) -> Result<(), Error>
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
@@ -844,19 +806,30 @@ impl Consumer {
         let launch = ag.b.write(|unit| {
             let view = B::view(unit);
             let now = ag.row(view, id)?;
-            if now.state != AgentState::Starting || now.generation != g || closes(ag.b, view, &now)?.closed() || ag.team_stopped(view, &now)? {
+            if now.state != AgentState::Starting || now.generation != g || now.machine.as_ref() != Some(ag.me()) {
                 return Ok(None);
+            }
+            let pair = access::launch_tokens(ag.b, view, id, g)?;
+            if pair.is_none() {
+                if closes(ag.b, view, &now)?.closed() {
+                    let mut closed = now;
+                    stopped(&mut closed);
+                    ag.b.update_agent(O, unit, &closed)?;
+                    return Ok(None);
+                }
+                if ag.team_stopped(view, &now)? {
+                    return Ok(None);
+                }
             }
             let start = now.start.clone().expect("a starting row was claimed: only a row at generation 0 has no start (checked at its read)");
             let harness_path = ag.b.harnesses(O, view, ag.me())?.into_iter().find(|h| h.harness == start.harness).and_then(|h| h.path);
-            if !before.is_empty() {
-                let mut found = now.clone();
-                found.close_outcome = Some(before.json());
-                ag.b.update_agent(O, unit, &found)?;
-            }
-            access::end(ag.b, unit, id, End::Reissued(g))?;
-            let agent_token = access::issue(ag.b, unit, &access::Bound::Agent { agent: id.clone(), generation: g })?;
-            let sidecar_token = access::issue(ag.b, unit, &access::Bound::Sidecar { agent: id.clone(), generation: g })?;
+            let (agent_token, sidecar_token) = match pair {
+                Some(pair) => pair,
+                None => (
+                    access::issue(ag.b, unit, &access::Bound::Agent { agent: id.clone(), generation: g })?,
+                    access::issue(ag.b, unit, &access::Bound::Sidecar { agent: id.clone(), generation: g })?,
+                ),
+            };
             Ok::<_, Error>(Some(Launch {
                 agent: id.clone(),
                 generation: g,
@@ -873,23 +846,13 @@ impl Consumer {
                 sidecar_token: sidecar_token.expose().to_string(),
             }))
         })?;
-        let Some(launch) = launch else {
-            ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
-            return Ok(());
-        };
+        let Some(launch) = launch else { return Ok(()) };
         let entry = self.entry(id);
         entry.spawned = Some(g);
         entry.child = Some(Child { generation: g, id: None });
-        ag.runtime.order(MachineOrder::Spawn(launch), &mut out.reports);
+        self.met.insert((id.clone(), g));
+        self.order(ag, MachineOrder::Start(launch), out);
         Ok(())
-    }
-
-    /// Read after the ask that makes the launch's record. A timer only
-    /// prompts another read of the machine's time (sidecar.md 2.7).
-    fn meet<B: ChatStore>(&mut self, ag: &Agents<'_, B>, a: &Agent, out: &mut Handled) {
-        if self.met.insert((a.id.clone(), a.generation)) {
-            self.order(ag, MachineOrder::Deadline { agent: a.id.clone(), generation: a.generation, due: false, unbound: false }, out);
-        }
     }
 
     /// An order and the handling of its report are distinct turns of the
@@ -898,9 +861,19 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if let Report::Spawned(result) = report {
+        if let Report::Spawned(result, before) = report {
             let Some(entry) = self.agents.get_mut(id) else { return Ok(()) };
             let Some(child) = entry.child.as_mut().filter(|c| c.generation == g && c.id.is_none()) else { return Ok(()) };
+            if !before.is_empty() {
+                ag.b.write(|unit| {
+                    let mut row = ag.row(B::view(unit), id)?;
+                    if row.generation == g && !row.accounted() {
+                        row.close_outcome = Some(before.json());
+                        ag.b.update_agent(O, unit, &row)?;
+                    }
+                    Ok::<_, Error>(())
+                })?;
+            }
             match result {
                 Ok(id) => child.id = Some(id),
                 Err(f) => {
@@ -913,12 +886,21 @@ impl Consumer {
             }
             return Ok(());
         }
-        if matches!(report, Report::Killed(Killed::NoChild | Killed::Signalled)) {
+        if matches!(report, Report::Killed(Killed::NotNow(_), _) | Report::Deadline { due: false, .. })
+            && let Some(e) = self.agents.get_mut(id)
+            && e.ending == Some(g)
+        {
+            e.ending = None;
+        }
+        if matches!(report, Report::Killed(Killed::NoChild, false) | Report::Killed(Killed::Signalled, _)) {
             return Ok(()); // Only an exit or a look can show death.
         }
         let Some(a) = self.read(ag, id)? else { return Ok(()) };
         if a.generation != g || a.machine.as_ref() != Some(ag.me()) || a.accounted() {
             return Ok(());
+        }
+        if matches!(report, Report::Observed { left: Some(Ok(None)), .. }) {
+            self.met.remove(&(id.clone(), g));
         }
         if let Report::Observed { shows, .. } = &report {
             if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
@@ -928,28 +910,33 @@ impl Consumer {
         match report {
             _ if a.state != AgentState::Starting => {}
             Report::Observed { left: None, .. } => {}
-            Report::Observed { left: Some(Ok(None)), .. } | Report::Deadline { left: Ok(None), .. } => {
+            Report::Observed { left: Some(Ok(None)), .. } => {}
+            Report::Deadline { left: Ok(None), .. } => {
                 self.met.remove(&(id.clone(), g));
             }
             Report::Observed { left: Some(Ok(Some(left))), .. } => out.launches.push((id.clone(), g, left)),
             Report::Observed { left: Some(Err(ref why)), .. } |
-            Report::Deadline { left: Err(ref why), .. } | Report::Killed(Killed::NotNow(ref why)) => {
-                if matches!(report, Report::Killed(_)) { out.agents |= ag.looks.cannot_end(id, g); }
+            Report::Deadline { left: Err(ref why), .. } | Report::Killed(Killed::NotNow(ref why), _) => {
+                if matches!(report, Report::Killed(..)) { out.agents |= ag.looks.cannot_end(id, g); }
                 tracing::warn!(agent = %id, generation = g, why, "the deadline is asked again after the pause");
                 out.launches_again.push((id.clone(), g));
             }
-            Report::Deadline { left: Ok(Some(left)), due, not_started } => {
+            Report::Deadline { left: Ok(Some(left)), due } => {
                 if due && left.is_zero() {
-                    ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
-                    if not_started && self.bound(id).is_none() {
-                        self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
-                        self.fail_launch(ag, id)?;
+                    if self.entry(id).ending.replace(g) != Some(g) {
+                        self.order(ag, MachineOrder::Kill(id.clone(), g), out);
                     }
                 } else {
                     out.launches.push((id.clone(), g, left));
                 }
             }
-            Report::Spawned(_) | Report::Killed(_) => unreachable!(),
+            Report::Killed(Killed::NoChild, true) => {
+                self.entry(id).child = None;
+                self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
+                self.fail_launch(ag, id)?;
+                self.observe(ag, id, now, out)?;
+            }
+            Report::Spawned(..) | Report::Killed(..) => unreachable!(),
         }
         Ok(())
     }
@@ -1272,20 +1259,6 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             return Ok(());
         }
         self.post(unit, &place, to, &format!("Agent {} stopped: {why}.", a.id), a)
-    }
-
-    /// A claim whose close arrived before it was spawned: nothing of it ran, so it is known
-    /// dead at once (12.2) and its row becomes `stopped`; the close says what it found.
-    fn never_ran(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
-        self.b.write(|unit| {
-            let mut a = self.row(B::view(unit), id)?;
-            if a.generation != generation || a.state != AgentState::Starting || !closes(self.b, B::view(unit), &a)?.closed() {
-                return Ok(());
-            }
-            stopped(&mut a);
-            self.b.update_agent(O, unit, &a)?;
-            Ok::<_, Error>(())
-        })
     }
 
     /// Observed "not known" (12.2): a running row of that generation becomes `lost`.

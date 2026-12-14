@@ -203,6 +203,9 @@ impl World {
 struct Quiet;
 
 impl Runtime for Quiet {
+    fn start(&'static self, _: Launch, _: &mut Vec<Event>) {}
+
+
     fn spawn(&self, _: &Launch) -> Result<ChildId, Fail> {
         panic!("a pass spawns only once the sweep before the spawn is answered, which this runtime never does")
     }

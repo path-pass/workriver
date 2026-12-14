@@ -68,6 +68,31 @@ impl Port for Sqlite {
         Ok(Some(Token { bound, ended }))
     }
 
+    fn launch_tokens(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(String, String)>, Fault> {
+        let mut query = view.conn().prepare_cached(
+            "SELECT kind, secret, ended_at FROM token WHERE agent_id=?1 AND generation=?2"
+        ).map_err(fault)?;
+        let mut rows = query.query(params![agent.as_str(), generation]).map_err(fault)?;
+        let broken = || Fault::new(FaultKind::Broken, format!("no unique live token pair for {agent} start {generation}"));
+        let (mut agent_token, mut sidecar_token) = (None, None);
+        while let Some(row) = rows.next().map_err(fault)? {
+            if row.get::<_, Option<String>>(2).map_err(fault)?.is_some() {
+                return Err(broken());
+            }
+            let token = match row.get::<_, String>(0).map_err(fault)?.as_str() {
+                "agent" if agent_token.is_none() => &mut agent_token,
+                "sidecar" if sidecar_token.is_none() => &mut sidecar_token,
+                _ => return Err(broken()),
+            };
+            *token = Some(row.get(1).map_err(fault)?);
+        }
+        match (agent_token, sidecar_token) {
+            (None, None) => Ok(None),
+            (Some(a), Some(s)) => Ok(Some((a, s))),
+            _ => Err(broken()),
+        }
+    }
+
     fn standing(&self, _: Own, view: &View<'_>, kind: Standing) -> Result<Option<String>, Fault> {
         let kind = match kind {
             Standing::User => "user",

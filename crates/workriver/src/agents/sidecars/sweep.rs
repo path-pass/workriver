@@ -25,7 +25,7 @@ use super::hand::{Hands, Tried, Turn};
 use crate::store::machine::{Deadline, Rec, Record, Stage};
 use super::{Settings, lock as guard};
 use crate::agents::daemon::Handle;
-use crate::agents::runtime::{ActionId, Entry, Event, Found, SweepTarget, Swept};
+use crate::agents::runtime::{ActionId, Entry, Event, Found, Launch, Report, Runtime, SweepTarget, Swept};
 use crate::ids::AgentId;
 
 /// TERM, then this long for the set to go, then KILL (6.4).
@@ -48,6 +48,7 @@ pub(super) struct Guard {
     of: Option<(AgentId, u32)>,
     action: ActionId,
     ended: bool,
+    start: Option<(Launch, &'static dyn Runtime)>,
     /// A test's tap, told `swept:done` or `swept:failed` as the `Swept` goes.
     #[cfg(feature = "stand-in")]
     tap: Option<Arc<dyn Fn(&str, &ActionId) + Send + Sync>>,
@@ -72,12 +73,21 @@ impl Guard {
     /// Its one `Swept`, the action no longer running.
     fn send(&mut self, s: Swept) {
         self.ended = true;
-        guard(&self.running).remove(&self.action.0);
         #[cfg(feature = "stand-in")]
         if let Some(tap) = &self.tap {
             tap(if s.failed.is_some() { "swept:failed" } else { "swept:done" }, &self.action);
         }
-        self.queue.put(Event::Swept(s));
+        // Before and spawn are one machine operation. Keep the action
+        // registered until the spawn has taken the lock from Before.
+        let event = match self.start.take() {
+            Some((launch, runtime)) if s.failed.is_none() && !s.superseded => {
+                let report = Report::Spawned(runtime.spawn(&launch), s.as_close());
+                Event::Report { agent: launch.agent, generation: launch.generation, report }
+            }
+            _ => Event::Swept(s),
+        };
+        guard(&self.running).remove(&self.action.0);
+        self.queue.put(event);
     }
 
     /// Its one end.
@@ -357,6 +367,10 @@ impl Exec {
     /// is answered from the record. The `Swept`'s agent and generation and, for `Before`, the
     /// generation not started from here (2.2) are the record's.
     pub fn ask(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget) {
+        self.run_order(action, asked, None)
+    }
+
+    pub(super) fn run_order(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget, start: Option<(Launch, &'static dyn Runtime)>) {
         // The launch's state is the ask's, before anything of the ask can return (2.2): it only
         // moves forward, so every ask of the id may make it.
         if let Some((agent, generation)) = action.launch_of() {
@@ -367,6 +381,7 @@ impl Exec {
         }
         self.at("guarded", action);
         let mut g = Guard {
+            start,
             queue: self.queue.clone(),
             running: Arc::clone(&self.running),
             of: None,

@@ -1064,19 +1064,19 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// `stopped` team gets workriver's own close. Run again, it closes none twice.
     #[deny(dead_code)]
     pub(crate) fn close_for_stopped(&self, ids: &[AgentId]) -> Result<Each<AgentId>, Error> {
-        let one = |id: &AgentId| {
-            self.b.write(|unit| {
-                let view = B::view(unit);
-                let a = self.row(view, id)?;
-                if a.state == AgentState::Closed || a.machine.as_ref() != Some(self.me()) || closes(self.b, view, &a)?.closed() || !self.team_stopped(view, &a)? {
-                    return Ok(());
-                }
-                let g = a.generation;
-                self.write_local(unit, &a, g, Order::Close, Sender::System)?;
-                Ok::<_, Error>(())
-            })
-        };
+        let one = |id: &AgentId| self.b.write(|unit| self.close_if_stopped(unit, id));
         Ok(ids.iter().map(|id| (id.clone(), one(id))).collect())
+    }
+
+    /// X2 also runs in the unit that reads the first give. A team stop
+    /// can have committed even when its closes have not.
+    fn close_if_stopped(&self, unit: &mut B::Unit<'_>, id: &AgentId) -> Result<(), Error> {
+        let view = B::view(unit);
+        let a = self.row(view, id)?;
+        if a.state != AgentState::Closed && a.machine.as_ref() == Some(self.me()) && self.team_stopped(view, &a)? && !closes(self.b, view, &a)?.closed() {
+            self.write_local(unit, &a, a.generation, Order::Close, Sender::System)?;
+        }
+        Ok(())
     }
 
     /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by

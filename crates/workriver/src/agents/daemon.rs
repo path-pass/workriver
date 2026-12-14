@@ -353,6 +353,12 @@ impl Handle {
         q.launches.contains_key(&(agent.clone(), generation)) || q.events.iter().any(|e| matches!(&e.event, Event::LaunchDue { agent: a, generation: g } if a == agent && *g == generation))
     }
 
+    /// Has the reader already queued this agent's hello?
+    #[cfg(feature = "stand-in")]
+    pub fn hello_waiting(&self, id: &AgentId) -> bool {
+        self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Connected { agent, .. } if agent == id))
+    }
+
     /// How many times "connection `conn` ended" waits in the queue now (one at most, when the
     /// connection ended and the consumer has not taken it yet).
     pub fn ends_waiting(&self, conn: Conn) -> usize {
@@ -369,6 +375,14 @@ impl Handle {
     #[cfg(feature = "stand-in")]
     pub fn next_report(&self) -> Event {
         self.shared.next().expect("the test machine does not stop its queue")
+    }
+
+    #[cfg(test)]
+    pub fn spawn_result(&self, agent: &AgentId) -> Option<Result<super::ChildId, super::Fail>> {
+        self.shared.lock().events.iter().find_map(|q| match &q.event {
+            Event::Report { agent: a, report: super::Report::Spawned(result, _), .. } if a == agent => Some(result.clone()),
+            _ => None,
+        })
     }
 
     /// Every `Swept` of `action` that waits in the queue (a runtime's test).
@@ -566,13 +580,13 @@ fn run<B>(shared: &Arc<Shared>, agents: Agents<'static, B>, t: Timings)
 where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
-    // One ordered stream of machine reads. An observation and the time
+    // One ordered stream of machine orders. An observation and the time
     // left at opening travel together. Neither read occupies the consumer.
-    let (machine, reads) = std::sync::mpsc::channel();
+    let (machine, orders) = std::sync::mpsc::channel();
     let queue = Handle { shared: Arc::clone(shared) };
     let runtime = agents.runtime;
-    let worker = std::thread::Builder::new().name("machine-reads".into()).spawn(move || {
-        for order in reads {
+    let worker = std::thread::Builder::new().name("machine-orders".into()).spawn(move || {
+        for order in orders {
             let mut events = Vec::new();
             runtime.order(order, &mut events);
             for event in events { queue.put(event); }

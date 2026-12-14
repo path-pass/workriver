@@ -1018,8 +1018,10 @@ fn free_port() -> u16 {
 #[derive(Default)]
 struct Spy {
     remote: std::sync::OnceLock<link::Remote>,
-    /// Each spawn: the agent's name, its id, the generation, and how many passes had ended.
-    spawns: Mutex<Vec<(String, AgentId, u32, u64)>>,
+    first_give: Mutex<std::collections::HashMap<Conn, Vec<String>>>,
+    /// The pass that ordered each start, and the spawns the machine made.
+    ordered: Mutex<Vec<(String, AgentId, u64)>>,
+    spawns: Mutex<Vec<AgentId>>,
     /// Each observation and what it answered.
     observed: Mutex<Vec<(AgentId, u32, Observed)>>,
     kills: Mutex<Vec<(AgentId, u32)>>,
@@ -1031,13 +1033,12 @@ struct Spy {
 
     /// Called just before each spawn is made.
     at_spawn: Mutex<Option<Box<dyn Fn() + Send>>>,
-    /// The spawn of the agent of this name waits until `go`; `holding` once it does.
+    /// The order for the agent of this name waits until `go`; `holding` once it does.
     hold: Mutex<Option<String>>,
     holding: AtomicBool,
     go: AtomicBool,
-    /// The last spawn of these names waits until the runtime holds this many connections;
-    /// `late_met` once it saw them.
-    late: Mutex<Option<(Vec<String>, usize)>>,
+    /// The last order waits for the first workers to say hello.
+    late: Mutex<Option<Vec<String>>>,
     late_met: AtomicBool,
     /// `hang_up_all` panics.
     panic_hang_up: AtomicBool,
@@ -1080,7 +1081,7 @@ impl Spy {
     }
 
     fn spawns_of(&self, a: &AgentId) -> usize {
-        guard(&self.spawns).iter().filter(|s| &s.1 == a).count()
+        guard(&self.spawns).iter().filter(|s| *s == a).count()
     }
 
     fn observed_of(&self, a: &AgentId, o: Observed) -> usize {
@@ -1123,26 +1124,50 @@ fn waits(mut f: impl FnMut() -> bool) -> bool {
 }
 
 impl Runtime for Spied {
-    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
-        if guard(&self.spy.hold).as_deref() == Some(launch.name.as_str()) {
-            self.spy.holding.store(true, Ordering::SeqCst);
-            waits(|| self.spy.go.load(Ordering::SeqCst));
-        }
-        let late = guard(&self.spy.late).clone();
-        if let Some((names, n)) = late
-            && names.contains(&launch.name)
-            && guard(&self.spy.spawns).iter().filter(|s| names.contains(&s.0)).count() + 1 == names.len()
-            && waits(|| self.inner.connections() >= n)
+    fn send(&self, machine: &std::sync::mpsc::Sender<agents::MachineOrder>, order: agents::MachineOrder) {
+        if matches!(&order, agents::MachineOrder::Sweep(action, _) if action.as_str().starts_with("order:"))
+            && self.spy.panic_sweep.swap(false, Ordering::SeqCst)
         {
-            // Their `hello` read and put in the queue, as a reader does at once.
-            std::thread::sleep(Duration::from_millis(200));
-            self.spy.late_met.store(true, Ordering::SeqCst);
+            panic!("the test's runtime panics at a user's sweep");
         }
-        guard(&self.spy.spawns).push((launch.name.clone(), launch.agent.clone(), launch.generation, self.handle.passes()));
+        if let agents::MachineOrder::Start(launch) = &order {
+            if guard(&self.spy.hold).as_deref() == Some(launch.name.as_str()) {
+                self.spy.holding.store(true, Ordering::SeqCst);
+                assert!(waits(|| self.spy.go.load(Ordering::SeqCst)));
+            }
+            let mut ordered = guard(&self.spy.ordered);
+            ordered.push((launch.name.clone(), launch.agent.clone(), self.handle.passes()));
+            if let Some(names) = guard(&self.spy.late).as_ref() {
+                let workers: Vec<_> = ordered.iter().filter(|s| names.contains(&s.0)).collect();
+                if workers.len() == names.len() {
+                    let met = waits(|| workers.iter().take(2).all(|s| self.handle.hello_waiting(&s.1)));
+                    self.spy.late_met.store(met, Ordering::SeqCst);
+                }
+            }
+        }
+        machine.send(order).unwrap();
+    }
+
+    fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
+        if let Some(m) = self.spy.remote.get() {
+            return m.start(&launch);
+        }
+        let action = ActionId::launch(&launch.agent, launch.generation);
+        let target = SweepTarget::Before { agent: launch.agent.clone(), generation: launch.generation };
+        if let Some(late) = guard(&self.spy.ask_late).take() {
+            std::thread::sleep(late);
+        }
+        guard(&self.spy.asked).push((action.clone(), target));
+        guard(&self.spy.asked_at).push((action.0, Instant::now()));
+        self.inner.start_with(launch, self);
+    }
+
+    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
+        guard(&self.spy.spawns).push(launch.agent.clone());
         if let Some(f) = guard(&self.spy.at_spawn).as_ref() {
             f();
         }
-        let r = match self.spy.remote.get() { Some(m) => m.spawn(launch), None => self.inner.spawn(launch) };
+        let r = self.inner.spawn(launch);
         guard(&self.spy.spawned).push((launch.agent.clone(), launch.generation, r.as_ref().map(|_| ()).map_err(|e| format!("{e:?}"))));
         r
     }
@@ -1156,6 +1181,9 @@ impl Runtime for Spied {
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        if let FromDaemon::Give { deliveries } = &frame {
+            guard(&self.spy.first_give).entry(to).or_insert_with(|| deliveries.iter().map(|d| d.id.clone()).collect());
+        }
         if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); }
         self.inner.publish(to, frame)
     }
@@ -1192,14 +1220,6 @@ impl Runtime for Spied {
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
-        if action.as_str().starts_with("order:") && self.spy.panic_sweep.swap(false, Ordering::SeqCst) {
-            panic!("the test's runtime panics at a user's sweep");
-        }
-        if action.launch_of().is_some()
-            && let Some(late) = guard(&self.spy.ask_late).take()
-        {
-            std::thread::sleep(late);
-        }
         // L4 counts the asks of `Marker` alone (14.1.2, commit 7).
         // An action asked again is the same sweep (runtime.md 12.8): counted once.
         let again = guard(&self.spy.asked).iter().any(|(a, _)| a == action);
@@ -2168,28 +2188,28 @@ fn b2() {
     both(false)
 }
 
-/// S1: a pass that spawns eight agents, the first ones' `hello` already in the queue when it
+/// S1: a pass that orders eight starts, the first ones' `hello` already in the queue when it
 /// ends.
 fn s1() {
     let c = Case::lead(Opts::default());
     let work = c.data.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let new = |name: &str| NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
-    // A pass held in the spawn of `y` while the eight are made: the next pass meets them all.
+    // A pass held in the order for `y` while the eight are made: the next pass meets them all.
     *guard(&c.spy.hold) = Some("y".into());
     c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new("y")).unwrap();
-    c.until("a pass held in a spawn", || c.spy.holding.load(Ordering::SeqCst));
+    c.until("a pass held in a start order", || c.spy.holding.load(Ordering::SeqCst));
     let names: Vec<String> = (0..8).map(|i| format!("w{i}")).collect();
-    // The last of the eight spawns once the first ones are connected (the lead, `y` and two).
-    *guard(&c.spy.late) = Some((names.clone(), 4));
+    // The last order waits for the first two workers to say hello.
+    *guard(&c.spy.late) = Some(names.clone());
     let ids: Vec<AgentId> = names.iter().map(|n| c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new(n)).unwrap()).collect();
     c.spy.go.store(true, Ordering::SeqCst);
     for a in &ids {
         c.until(&format!("{a} up"), || c.state(a) == AgentState::Idle);
     }
-    let spawns: Vec<_> = guard(&c.spy.spawns).iter().filter(|s| names.contains(&s.0)).cloned().collect();
-    assert_eq!(spawns.len(), 8, "{spawns:?}");
-    assert!(spawns.iter().all(|s| s.3 == spawns[0].3), "one pass spawned the eight: {spawns:?}");
+    let orders: Vec<_> = guard(&c.spy.ordered).iter().filter(|s| names.contains(&s.0)).cloned().collect();
+    assert_eq!(orders.len(), 8, "{orders:?}");
+    assert!(orders.iter().all(|s| s.2 == orders[0].2), "one pass ordered the eight: {orders:?}");
     assert!(c.spy.late_met.load(Ordering::SeqCst), "the first ones' `hello` came before that pass ended");
     c.holds("no launch fails, no second generation", || {
         ids.iter().all(|a| {
@@ -2733,7 +2753,7 @@ fn ends_under_backpressure() {
     w.bind(&x, c.agent(&x).generation);
     c.until("x bound", || c.state(&x) == AgentState::Idle);
     let conn = *c.spy.hellos_of(&x).last().unwrap();
-    // The consumer held in a spawn.
+    // The consumer held in a start order.
     *guard(&c.spy.hold) = Some("y".into());
     let new = NewWorker { name: "y".into(), harness: "codex".into(), model: None, dir: Some(c.data.join("work").display().to_string()) };
     std::fs::create_dir_all(c.data.join("work")).unwrap();
@@ -3843,13 +3863,13 @@ fn v7() {
 /// is held and nothing is spawned; at the sidecar's exit it runs, `far` is gone, then the
 /// spawn; its record is not `done` before the exit. Put aside, then: a close of that agent
 /// accepted and the user's force-end of the old sidecar carried out (not blocked), after
-/// which the one put aside finds its launch told off and ends with nothing sent; in another
-/// run, the look for the new generation answers `NotStarted` the whole time and its deadline
+/// which Before ends far and the second sidecar receives the close in its first give.
+/// It starts no harness. In another run the look answers `NotStarted` and the deadline
 /// fails it on time.
 fn v10() {
     for case in ["exit", "close", "deadline"] {
         {
-            let c = Case::with(Opts { launch: Duration::from_secs(4), ..Opts::default() });
+            let c = if case == "close" { Case::new() } else { Case::with(Opts { launch: Duration::from_secs(4), ..Opts::default() }) };
             let x = c.x();
             let dir = c.dir(&x);
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
@@ -3866,7 +3886,8 @@ fn v10() {
             let launch = format!("launch:{}/2", x.as_str());
             c.until("put aside for the lock", || taps.at_of("aside", &launch) >= 1);
             let asked = Instant::now();
-            c.holds("nothing spawned, the record not done", || c.spy.spawns_of(&x) == 1 && machine(&c.data).iter().all(|a| a.id != launch || a.state != "done"));
+            assert_eq!(c.spy.spawns_of(&x), 1);
+            assert!(machine(&c.data).iter().any(|a| a.id == launch && a.state != "done"));
             match case {
                 "exit" => {
                     std::fs::remove_file(dir.join("hold-exit")).unwrap();
@@ -3876,7 +3897,12 @@ fn v10() {
                     assert!(pids(rec.outcome.as_ref().unwrap(), "ended").contains(&s.pid("far")), "{rec:?}");
                 }
                 "close" => {
+                    let log = std::fs::read(dir.join("harness.log")).unwrap();
                     c.close(&x, 2);
+                    let close: String = c.n.raw().query_row("SELECT thing_id FROM delivery WHERE kind='close' AND agent_id=?1 AND generation=2", [x.as_str()], |r| r.get(0)).unwrap();
+                    let close = ThingId::parse(&close).unwrap();
+                    assert_eq!(c.dstate(&close).0, State::Waiting);
+                    assert!(alive(sidecar.0, sidecar.1));
                     // The user's force-end of the old sidecar: its entry from the list.
                     let l = c.list();
                     let side: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x && e.entry.sidecar).map(|e| e.entry.clone()).collect();
@@ -3887,9 +3913,19 @@ fn v10() {
                     c.until_for("the force-end carried out", Duration::from_secs(20), || !taps.swept_of("order:v10").is_empty());
                     std::fs::remove_file(dir.join("hold-exit")).ok();
                     c.until("the one put aside ended", || !taps.swept_of(&launch).is_empty());
-                    assert!(held.sends_to(s.pid("far")).is_empty(), "nothing sent by the one told off");
-                    c.until("the row closed", || c.state(&x) == AgentState::Closed);
-                    assert_eq!(c.spy.spawns_of(&x), 1);
+                    c.until("the close accounted", || {
+                        assert!(c.agent(&x).start_error.is_none(), "the start failed");
+                        c.state(&x) == AgentState::Closed && c.dstate(&close).0 == State::Effect
+                    });
+                    let rec = machine(&c.data).into_iter().find(|a| a.id == launch).unwrap();
+                    assert!(pids(rec.outcome.as_ref().unwrap(), "ended").contains(&s.pid("far")), "Before ended far");
+                    assert!(!s.alive("far"));
+                    assert_eq!((c.agent(&x).generation, c.spy.spawns_of(&x)), (2, 2));
+                    let conn = *c.spy.hellos_of(&x).last().unwrap();
+                    assert_eq!(guard(&c.spy.first_give)[&conn].first(), Some(&c.delivery(&close).action()));
+                    assert_eq!(std::fs::read(dir.join("harness.log")).unwrap(), log, "no new harness or prompt");
+                    assert_eq!(c.moves(&close).iter().filter(|s| *s == "effect").count(), 1);
+                    assert!(c.agent(&x).accounted());
                 }
                 _ => {
                     c.until("the launch failed", || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2);
@@ -5213,7 +5249,10 @@ fn close_unconfirmed() {
     std::fs::remove_file(dir.join("linger")).unwrap();
 }
 
-const CASES: &[(&str, fn())] = &[("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish), ("close_unconfirmed", close_unconfirmed)];
+const CASES: &[(&str, fn())] = &[
+    ("D-A1", || assert_eq!(link::cases(&["D-A1".into()]), 0)),
+    ("D-A2", || assert_eq!(link::cases(&["D-A2".into()]), 0)),
+    ("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish), ("close_unconfirmed", close_unconfirmed)];
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

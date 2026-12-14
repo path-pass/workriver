@@ -43,6 +43,10 @@ impl Remote {
             for s in reports.incoming() {
                 let v = read(&s.unwrap());
                 queue.put(match v[0].as_str().unwrap() {
+                    "spawned" => Event::Report {
+                        agent: name(&v[1]), generation: take(&v[2]),
+                        report: agents::Report::Spawned(take::<Result<u64, Fail>>(&v[3]).map(ChildId), take(&v[4])),
+                    },
                     "exit" => {
                         Event::ChildExited { agent: name(&v[1]), generation: take(&v[2]), child: ChildId(take(&v[3])), error: take(&v[4]) }
                     }
@@ -69,12 +73,12 @@ impl Remote {
         take(&read(&s))
     }
 
-    pub fn spawn(&self, l: &Launch) -> Result<ChildId, Fail> {
+    pub fn start(&self, l: &Launch) {
         if l.role == Role::Worker {
             hold(&self.root, "A1");
         }
-        self.call::<Result<u64, Fail>>(json!([
-            "spawn",
+        self.call::<()>(json!([
+            "start",
             l.agent.as_str(),
             l.generation,
             l.role.as_str(),
@@ -88,8 +92,7 @@ impl Remote {
             l.resume,
             l.agent_token,
             l.sidecar_token
-        ]))
-        .map(ChildId)
+        ]));
     }
 
     pub fn kill(&self, a: &AgentId, g: u32) -> Killed {
@@ -160,7 +163,7 @@ pub fn machine_end(args: &[String]) -> i32 {
         command: vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()],
         bounds: Bounds::default(),
     };
-    let rt = Sidecars::new(settings, queue.clone());
+    let rt: &'static Sidecars = Box::leak(Box::new(Sidecars::new(settings, queue.clone())));
     let path = root.clone();
     rt.gate(sidecars::Gates {
         sweep_at: Some(Arc::new(move |p, a| match p {
@@ -172,9 +175,16 @@ pub fn machine_end(args: &[String]) -> i32 {
         ..Default::default()
     });
     let reports = root.join("reports");
+    let path = root.clone();
     std::thread::spawn(move || {
         loop {
             let v = match queue.next_report() {
+                Event::Report { agent, generation, report: agents::Report::Spawned(result, before) } => {
+                    if fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str()) {
+                        hold(&path, "A3");
+                    }
+                    json!(["spawned", agent.as_str(), generation, result.map(|c| c.0), before])
+                }
                 Event::ChildExited { agent, generation, child, error } => json!(["exit", agent.as_str(), generation, child.0, error]),
                 Event::Look { agent } => json!(["look", agent.as_str()]),
                 Event::Swept(s) => {
@@ -196,7 +206,7 @@ pub fn machine_end(args: &[String]) -> i32 {
         let v = read(&s);
         let (agent, generation) = (name(&v[1]), take(&v[2]));
         let answer = match v[0].as_str().unwrap() {
-            "spawn" => {
+            "start" => {
                 let role = match v[3].as_str().unwrap() {
                     "manager" => Role::Manager,
                     "teamlead" => Role::Teamlead,
@@ -214,7 +224,7 @@ pub fn machine_end(args: &[String]) -> i32 {
                         }
                     }
                 }
-                let result = rt.spawn(&Launch {
+                rt.start(Launch {
                     agent,
                     generation,
                     role,
@@ -228,11 +238,8 @@ pub fn machine_end(args: &[String]) -> i32 {
                     resume: take(&v[11]),
                     agent_token: take(&v[12]),
                     sidecar_token: take(&v[13]),
-                });
-                if role == Role::Worker {
-                    hold(&root, "A3");
-                }
-                json!(result.map(|c| c.0))
+                }, &mut Vec::new());
+                Value::Null
             }
             "kill" => {
                 let result = rt.kill(&agent, generation);
