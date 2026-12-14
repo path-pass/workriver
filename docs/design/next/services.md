@@ -551,7 +551,8 @@ output of every agent of every machine.
 - **The two entries** **(designer: the names)**: `workriver serve` is the data and page
   service and `workriver machine` is the machine service.
 - **On one computer** (the L1 plan confirmed by the user, 2026-12-14). Each takes
-  `--data <directory>` and reads `workriver.json` there. The person or program
+  `--data <directory>` and reads `workriver.json` there. It follows a link and
+  requires a regular file of at most 64 KiB. The person or program
   preparing the directory supplies all four fields before either starts. Neither
   service writes the file or makes up a missing value. A refusal names the file
   and the field. In the development build, `seed` prepares the file if absent.

@@ -46,18 +46,13 @@ pub fn tag(data: &Path) -> Result<String, String> {
 /// The tag `data` keeps (6.2), read without its lock; none when it keeps none. One that is
 /// not a regular file or not 12 hexadecimal digits is an error, never a tag.
 pub fn read_tag(data: &Path) -> Result<Option<String>, String> {
-    use std::io::Read as _;
     let path = data.join(TAG);
-    let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{} cannot be opened: {e}", path.display())),
+    let bytes = match crate::settings::read_regular(&path, 64, libc::O_NOFOLLOW) {
+        Ok(bytes) => bytes,
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => return Ok(None),
+        Err(e) => return Err(format!("{e:#}")),
     };
-    if !file.metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
-    }
-    let mut text = String::new();
-    file.take(64).read_to_string(&mut text).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    let text = std::str::from_utf8(&bytes).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
     let t = text.trim();
     if t.len() != 12 || !t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return Err(format!("{} holds no tag", path.display()));

@@ -172,6 +172,22 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
         reject(role, "cannot be read");
         assert!(!path.exists());
     }
+    assert!(Command::new("mkfifo").arg(&path).status().unwrap().success());
+    for role in ["serve", "machine"] { reject(role, "is not a regular file"); }
+    std::fs::remove_file(&path).unwrap();
+    // The path may be a link. At the limit the reader reaches the
+    // missing field, even with a final byte of whitespace.
+    let target = tmp.path().join("settings");
+    let mut text = "{}".to_owned();
+    text.push_str(&" ".repeat(65536 - text.len()));
+    std::fs::write(&target, &text).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    for role in ["serve", "machine"] { reject(role, "machine_id"); }
+    text.push(' ');
+    std::fs::write(&target, &text).unwrap();
+    for role in ["serve", "machine"] { reject(role, "is larger than 65536 bytes"); }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    std::fs::remove_file(&path).unwrap();
     for (key, wrong) in [("machine_id", json!("bad")), ("machine_name", json!("  ")), ("socket", json!("relative/api.sock")),
         ("socket", json!(data.join("x".repeat(120)))), ("page_port", json!(65536)), ("page_port", json!("0"))] {
         let mut file = settings(&data, 0);
