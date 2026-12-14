@@ -3,8 +3,9 @@
 //! sidecar's loop with the fake harness. This binary has its own `main` and plays every role:
 //! started as `--host [--hold <file>] <dir>` it is a sidecar (the fake adapter), as
 //! `--fake-harness` the fake harness, as `--daemon <data> <port> [--world <text>]` a daemon
-//! that runs until it is killed. With no role it runs each case in a fresh process (`--case NAME`);
-//! arguments that are not flags choose cases by a part of their name.
+//! that runs until it is killed. With no role it runs each case in a process of its own
+//! (`--case NAME`), free to change its signal actions and descriptor limit. Arguments that
+//! are not flags choose cases by a part of their name.
 //!
 //! Every wait has a bound (10 s, with what was waited for in the failure); every process a
 //! case started (sidecars, harnesses, daemons) is ended by its guard, by pid and start time,
@@ -94,8 +95,6 @@ fn main() {
         Some("--daemon") => daemon(&args[2..]),
         Some("--named") => named(&args[2..]),
         Some("--linger") => linger(Path::new(&args[2])),
-        Some("--auto-reap") => auto_reap(&args[2..]),
-        Some("--alone") => alone(),
         Some("--case") => {
             let (_, run) = CASES.iter().find(|(name, _)| *name == args[2]).expect("a named case");
             run();
@@ -170,46 +169,6 @@ fn host(args: &[String]) -> i32 {
         }
     }
     program::host(&dir, program::lock_fd(args))
-}
-
-/// The runtime in a process that reaps its children by itself (`SA_NOCLDWAIT`): its spawn
-/// must refuse, since a child it cannot keep waitable cannot be held (0), not start one (1).
-fn auto_reap(args: &[String]) -> i32 {
-    // SAFETY: one thread runs in this process yet; the action is read, changed and set.
-    unsafe {
-        let mut a: libc::sigaction = std::mem::zeroed();
-        libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut a);
-        a.sa_flags |= libc::SA_NOCLDWAIT;
-        libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut());
-    }
-    let data = PathBuf::from(&args[0]);
-    let s = sidecars::Settings { data, port: 0, path: String::new(), tag: "test".into(), command: vec!["/usr/bin/true".into()], bounds: Bounds::default() };
-    let rt = Sidecars::new(s, Handle::new());
-    let l = Launch {
-        agent: AgentId::parse("01a23b33-16aa-7179-b98a-4ee841991f68").unwrap(),
-        generation: 1,
-        role: Role::Worker,
-        project: workriver::ids::ProjectId::parse("01a23b33-16aa-7179-b98a-4ee841991f69").unwrap(),
-        intent: None,
-        name: "w".into(),
-        harness: "codex".into(),
-        harness_path: Some("/bin/echo".into()),
-        model: None,
-        dir: "/".into(),
-        resume: None,
-        agent_token: "a".into(),
-        sidecar_token: "s".into(),
-    };
-    match rt.spawn(&l) {
-        Err(Fail::Failed(why)) => {
-            eprintln!("refused: {why}");
-            0
-        }
-        other => {
-            eprintln!("not refused: {other:?}");
-            1
-        }
-    }
 }
 
 /// A daemon until it is killed. With `--world <texts>`: it makes the world first, then
@@ -2649,9 +2608,35 @@ fn daemon_hands_no_marker_on() {
 /// X1: a process that reaps its children by itself cannot hold a child: its spawn refuses.
 fn auto_reaping() {
     let dir = tempfile::tempdir().unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap()).arg("--auto-reap").arg(dir.path()).stdin(Stdio::null()).spawn().unwrap();
-    let status = until("the role's exit", || child.try_wait().unwrap());
-    assert_eq!(status.code(), Some(0), "the spawn was not refused");
+    // SAFETY: one thread runs in this process yet; the action is read, changed and set.
+    unsafe {
+        let mut a: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut a);
+        a.sa_flags |= libc::SA_NOCLDWAIT;
+        libc::sigaction(libc::SIGCHLD, &a, std::ptr::null_mut());
+    }
+    let data = dir.path().to_path_buf();
+    let s = sidecars::Settings { data, port: 0, path: String::new(), tag: "test".into(), command: vec!["/usr/bin/true".into()], bounds: Bounds::default() };
+    let rt = Sidecars::new(s, Handle::new());
+    let l = Launch {
+        agent: AgentId::parse("01a23b33-16aa-7179-b98a-4ee841991f68").unwrap(),
+        generation: 1,
+        role: Role::Worker,
+        project: workriver::ids::ProjectId::parse("01a23b33-16aa-7179-b98a-4ee841991f69").unwrap(),
+        intent: None,
+        name: "w".into(),
+        harness: "codex".into(),
+        harness_path: Some("/bin/echo".into()),
+        model: None,
+        dir: "/".into(),
+        resume: None,
+        agent_token: "a".into(),
+        sidecar_token: "s".into(),
+    };
+    match rt.spawn(&l) {
+        Err(Fail::Failed(why)) => eprintln!("refused: {why}"),
+        other => panic!("the spawn was not refused: {other:?}"),
+    }
 }
 
 /// Whether process `pid` holds a descriptor of the file at `path`: the product's read
@@ -3023,30 +3008,8 @@ fn cleanup_without_identities() {
 }
 
 /// Z4: a descriptor held above the limit the daemon has when a worker starts (a supervisor
-/// that lowered its limit after it opened one) is not inherited. In a process of its own, so
-/// that the limit it lowers is no other case's.
+/// that lowered its limit after it opened one) is not inherited.
 fn sentinel_above_the_limit() {
-    let mut child = Command::new(std::env::current_exe().unwrap()).arg("--alone").stdin(Stdio::null()).spawn().unwrap();
-    let until = Instant::now() + Duration::from_secs(60);
-    let status = loop {
-        if let Some(s) = child.try_wait().unwrap() {
-            break s;
-        }
-        if Instant::now() >= until {
-            // This case's own child, not reaped: its handle ends it.
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("the case's process did not end within 60 s");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    assert!(status.success(), "the case in its own process: {status}");
-}
-
-/// The process of `sentinel_above_the_limit`: a free descriptor taken above 1500 (the soft
-/// limit raised to reach it, within the hard one), then the soft limit lowered to 1024, below
-/// it, and a worker started.
-fn alone() -> i32 {
     let dir = tempfile::tempdir().unwrap();
     let path = std::fs::canonicalize(dir.path()).unwrap().join("high");
     let file = std::fs::File::create(&path).unwrap();
@@ -3073,7 +3036,6 @@ fn alone() -> i32 {
         assert!(!holds_file(p.0, &path), "a descriptor above the limit was inherited by {}", p.0);
     }
     drop(c);
-    0
 }
 
 /// The cases, by name.
