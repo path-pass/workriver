@@ -1118,6 +1118,8 @@ pub fn older() {
     let away = connect();
     let why = access::older(c.b()).unwrap();
     assert!(why.contains("b started an agent"));
+    let projects = || c.http("GET", "/api/projects", &user, None).1;
+    assert_eq!(projects()["older"], json!({"code":"older.start","params":{"machine":"b"}}));
     assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
     let (_, refused) = c.http("POST", "/api/machines", &user, Some(json!({"id":node::C,"name":"third"})));
     let during = report(1, &table);
@@ -1144,6 +1146,7 @@ pub fn older() {
     assert_eq!(access::older(c.b()).as_ref(), Some(&why));
     assert_eq!(status(node::B), 200);
     assert!(access::older(c.b()).is_none());
+    assert!(projects()["older"].is_null());
     until("second start handled even while cut off", || (recorded() == second).then_some(()));
     let _here = bind(node::A, &table, &second, json!([[manager, 1]]));
     let ahead = report(2, &table);

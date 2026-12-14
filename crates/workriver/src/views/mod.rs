@@ -184,6 +184,7 @@ pub fn intent(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, id: &IntentId
 pub struct AgentParts {
     pub agent: Agent,
     pub situation: agent::Situation,
+    pub file_refusal: Option<agent::FileRefusal>,
     pub close_outcome: Option<Option<CloseOutcome>>,
     pub leftovers: Option<usize>,
     /// R24's part: the user's stops and closes not ended, and the last that ended.
@@ -199,12 +200,14 @@ fn agent_parts(b: &Sqlite, view: &View<'_>, c: &Caller<'_, Sqlite>, looks: &Look
         .transpose()?;
     let read = close_outcome.as_ref().and_then(Option::as_ref);
     // Rows 5's count is R19's: a caller it refuses sees row 6 for a closed agent.
-    let situation = agent::situation(&agent, &agents::closes(b, view, &agent)?, read, &looks.of(&agent.id, agent.generation), now);
+    let look = looks.of(&agent.id, agent.generation);
+    let situation = agent::situation(&agent, &agents::closes(b, view, &agent)?, read, &look, now);
+    let file_refusal = look.file_older.then_some(agent::FileRefusal::Older);
     let leftovers = close_outcome.as_ref().map(|o| agent::leftovers(&agent, o.as_ref()));
     let receipts = part(authorize(&p, Action::ReadReceipt, &Target::none()).map(|_| ()))?;
     let orders = receipts.map(|()| delivery::user_orders(b, view, &agent.id)).transpose()?;
     let waits = receipts.map(|()| delivery::waiting(b, view, &agent.id).map(|rows| delivery::Hold::of(&rows))).transpose()?;
-    Ok(AgentParts { agent, situation, close_outcome, leftovers, orders, waits })
+    Ok(AgentParts { agent, situation, file_refusal, close_outcome, leftovers, orders, waits })
 }
 
 /// `looks`: what this machine last showed of its agents' starts; `now`: the time it is read at.

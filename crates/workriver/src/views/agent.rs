@@ -16,6 +16,14 @@ use crate::delivery::{self, Kind, Sender, Timed};
 use crate::ids::{AgentId, MessageId};
 use crate::inputs;
 
+/// Why this start's file was refused at hello, beside its state (machines.md 7.3).
+#[derive(Clone, Copy, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum FileRefusal {
+    Older,
+}
+
 /// One row of an agent's waiting list (page.md 5.3): the delivery not ended, who sent it, and
 /// the message it refers to in the conversation (a message itself; an answer's request card),
 /// with that message's first line. A stop and a close refer to no message: they name their

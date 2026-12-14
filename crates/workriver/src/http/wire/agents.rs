@@ -12,7 +12,7 @@ use super::ms;
 use crate::access;
 use crate::agents::{self, AgentState, By, CloseOutcome, Listed, ListedForm};
 use crate::delivery::{self, Kind as DeliveryKind, State as DeliveryState};
-use crate::views::agent::{Situation, WaitingRow};
+use crate::views::agent::{FileRefusal, Situation, WaitingRow};
 use crate::views::said::{self, TakeBack, Word};
 use crate::views::{AgentParts, machine};
 use workriver_sidecar::file::Item;
@@ -140,6 +140,9 @@ pub struct Agent {
     pub situation: Situation,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub file_refusal: Option<FileRefusal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub close_outcome: Option<Option<CloseOutcome>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -157,6 +160,7 @@ impl From<&AgentParts> for Agent {
         Agent {
             row: (&a.agent).into(),
             situation: a.situation.clone(),
+            file_refusal: a.file_refusal,
             close_outcome: a.close_outcome.clone(),
             leftovers: a.leftovers,
             waits: a.waits.as_ref().map(|w| Waits { held: w.held.as_ref().map(|t| Held { message: t.row.thing.to_string(), since: t.begun_at.clone() }), waiting: w.waiting }),

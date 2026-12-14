@@ -90,7 +90,11 @@ async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer<ProjectList
             .iter()
             .map(|r| ProjectLine { project: (&r.project).into(), manager_agent: (&r.manager).into(), under_way: r.under_way, ended: r.ended, needs: r.needs })
             .collect();
-        Ok(axum::Json(ProjectList { items, signed_out_machines: all.signed_out_machines }))
+        let older = crate::access::older(b).map(|why| Older {
+            code: why.code(),
+            params: why.params().iter().cloned().collect(),
+        });
+        Ok(axum::Json(ProjectList { items, signed_out_machines: all.signed_out_machines, older }))
     })
     .await
 }
@@ -108,12 +112,21 @@ pub(super) struct ProjectLine {
     needs: u32,
 }
 
-/// R1: the open projects, and how many machines have a harness whose sign-in expired.
+/// The proof of an older database (machines.md 7.3), in the page's one shared read.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Older {
+    code: &'static str,
+    params: std::collections::BTreeMap<&'static str, String>,
+}
+
+/// R1: the open projects, machines with an expired sign-in, and any pause.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ProjectList {
     items: Vec<ProjectLine>,
     signed_out_machines: u32,
+    older: Option<Older>,
 }
 
 /// R2: a project, its manager's line, and (R2a, rule 1) its repositories.

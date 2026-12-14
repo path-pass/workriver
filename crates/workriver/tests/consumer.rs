@@ -1205,9 +1205,17 @@ fn a_hello_of_the_same_file_writes_no_position() {
     assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, conn);
     assert_eq!(t.consumer.borrow().bound(&other), Some(kept));
     assert!(t.looks.of(&x, t.agent(&x).generation).file_older);
+    let refusal = |id| {
+        let w = &t.k.w;
+        let parts = w.n.b.read(|v| workriver::views::agent(w.n.b, v, &w.user, &t.looks, t.clock.get(), id)).unwrap();
+        serde_json::to_value(workriver::http::wire::agents::Agent::from(&parts)).unwrap()["file_refusal"].clone()
+    };
+    assert_eq!(refusal(&x), "older");
+    assert!(refusal(&other).is_null());
     hello_again(&t, &x, agents::Conn(8011), 100, None);
     assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(8011));
     assert!(!t.looks.of(&x, t.agent(&x).generation).file_older);
+    assert!(refusal(&x).is_null());
     hello_again(&t, &x, agents::Conn(8012), 0, Some("replacement"));
     assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(8012));
 }

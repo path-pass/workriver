@@ -11,7 +11,7 @@ export type AddedBy = { "kind": "user" } | { "kind": "agent", agent: string, };
  * R19's part, what its last close found (null when no close was accounted for), present only
  * when R19 allows the caller; the user's receipts (its orders, what waits for it).
  */
-export type Agent = { situation: Situation, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
+export type Agent = { situation: Situation, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
 /**
  * As its harness said it: shown as itself (wire.md 3).
  */
@@ -237,6 +237,11 @@ export type FilePatch = { path: string,
  * git's letter for the change.
  */
 status: string, add: number, del: number, omitted: boolean, patch?: string, };
+
+/**
+ * Why this start's file was refused at hello, beside its state (machines.md 7.3).
+ */
+export type FileRefusal = "older";
 
 /**
  * `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
@@ -572,6 +577,11 @@ export type NoteId = string;
 export type Notice = { kinds: Array<string>, };
 
 /**
+ * The proof of an older database (machines.md 7.3), in the page's one shared read.
+ */
+export type Older = { code: string, params: { [key in string]: string }, };
+
+/**
  * The first event of a stream (`stream`): its name, and the page build this service holds
  * (wire.md 3: a page of another build stops).
  */
@@ -660,9 +670,9 @@ export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
 export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
 
 /**
- * R1: the open projects, and how many machines have a harness whose sign-in expired.
+ * R1: the open projects, machines with an expired sign-in, and any pause.
  */
-export type ProjectList = { items: Array<ProjectLine>, signed_out_machines: number, };
+export type ProjectList = { items: Array<ProjectLine>, signed_out_machines: number, older: Older | null, };
 
 /**
  * A merge request as R9 lists it: with its intent's number and title and its repository's
