@@ -156,14 +156,6 @@ pub fn machine_service(args: &[String]) -> i32 {
         let order: MachineOrder = read(&s);
         if let MachineOrder::Start(l) = &order && l.role == Role::Worker {
             fs::write(root.join("worker"), l.agent.as_str()).unwrap();
-            if args[2].starts_with('T') {
-                let mute = rt.dir(&l.agent).join("mute");
-                if l.generation == 1 {
-                    fs::write(mute, "").unwrap();
-                } else if mute.exists() {
-                    fs::remove_file(mute).unwrap();
-                }
-            }
         }
         let mut pending = Vec::new();
         rt.order(order, &mut pending);

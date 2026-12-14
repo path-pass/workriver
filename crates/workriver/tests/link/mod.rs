@@ -132,6 +132,13 @@ pub fn host(dir: &Path) {
     let root = dir.parent().unwrap().parent().unwrap().parent().unwrap();
     let generation = launch_of(dir)["generation"].as_u64().unwrap();
     writeln!(fs::OpenOptions::new().append(true).create(true).open(dir.join("starts")).unwrap(), "{generation}").unwrap();
+    // O1 creates the instance directory. Only now can the first worker's
+    // harness be told to stay silent until the launch deadline.
+    if ["T1", "T2", "T3"].iter().any(|p| root.join(p).exists()) {
+        fs::write(dir.join("mute"), "").unwrap();
+    } else if dir.join("mute").exists() {
+        fs::remove_file(dir.join("mute")).unwrap();
+    }
     hold(root, "A6");
     if root.join("C1").exists() {
         fs::write(root.join("machine/pause-close"), "").unwrap();
