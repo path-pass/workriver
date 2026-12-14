@@ -1322,9 +1322,10 @@ impl Local for Spied {
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
-        let before = boot_time();
+        // Bracket the read on the launch clock so descheduling cannot change the verdict.
+        let before = sidecars::clock().unwrap();
         let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
-        let read = DeadlineRead { agent: agent.clone(), generation, left: r.clone(), read_at: Instant::now(), before, after: boot_time() };
+        let read = DeadlineRead { agent: agent.clone(), generation, left: r.clone(), read_at: Instant::now(), before, after: sidecars::clock().unwrap() };
         guard(&self.spy.deadlines).push(read);
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
             (Ok(Some(left)), Some(said)) => Ok(Some(said(&ActionId::launch(agent, generation), *left))),
@@ -2421,7 +2422,7 @@ fn l3() {
     let recorded = recorded_time(&data, &x, 1);
     freeze(&xdir, 1);
     let c = Case::after_restart(&data, port, owner, &x, 1);
-    let left = Duration::from_nanos(recorded.1.saturating_sub(boot_time()));
+    let left = Duration::from_nanos(recorded.1.saturating_sub(sidecars::clock().unwrap()));
     c.until_for("its deadline came", left + READ_BACK, || c.spy.kills_of(&x) > 0);
     assert_eq!(recorded_time(&data, &x, 1), recorded);
     c.spy.check_restart(&x, 1, &recorded);
@@ -3662,19 +3663,6 @@ fn gate_sweeps(rt: &Sidecars, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(
         })),
         ..sidecars::Gates::default()
     });
-}
-
-/// The same boot clock as the machine's launch record (2.7). Bracket the
-/// read so descheduling either side of it cannot change the verdict.
-fn boot_time() -> u64 {
-    #[cfg(target_os = "linux")]
-    let id = libc::CLOCK_BOOTTIME;
-    #[cfg(not(target_os = "linux"))]
-    let id = libc::CLOCK_MONOTONIC;
-    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: a supported clock and a writable timespec.
-    assert_eq!(unsafe { libc::clock_gettime(id, &mut t) }, 0);
-    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
 }
 
 fn recorded_time(data: &Path, agent: &AgentId, g: u32) -> (String, u64) {
@@ -5134,7 +5122,7 @@ fn v8() {
             let (go, wait) = hold_until_released();
             let (reached, held) = std::sync::mpsc::channel();
             let pause = move || {
-                reached.send(boot_time()).unwrap();
+                reached.send(sidecars::clock().unwrap()).unwrap();
                 wait();
             };
             if case == "ask_late" {
@@ -5226,7 +5214,7 @@ fn v8() {
                 }
             }
             let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-            let left = || Duration::from_nanos(recorded.1.saturating_sub(boot_time()));
+            let left = || Duration::from_nanos(recorded.1.saturating_sub(sidecars::clock().unwrap()));
             c.until_for("the deadline met", left() + READ_BACK, || guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 1));
             if lost {
                 loop {

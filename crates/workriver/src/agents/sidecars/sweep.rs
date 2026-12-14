@@ -147,7 +147,7 @@ pub(super) struct Exec {
 /// The boot's own clock now, in nanoseconds (2.7: Linux `CLOCK_BOOTTIME`, macOS
 /// `CLOCK_MONOTONIC`: it goes on while the machine sleeps, and no setting of the calendar
 /// moves it).
-pub(super) fn clock() -> Result<u64, String> {
+pub fn clock() -> Result<u64, String> {
     #[cfg(target_os = "linux")]
     let id = libc::CLOCK_BOOTTIME;
     #[cfg(not(target_os = "linux"))]
