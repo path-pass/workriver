@@ -1454,7 +1454,7 @@ fn each_part_by_its_row_for_four_callers() {
                 expected.insert("sign_in".to_string());
             }
             assert_eq!(keys(&this), expected, "{who}");
-            // What the daemon found at its start (X13), as the store holds it.
+            // The harnesses recorded by X13, as the store holds them.
             let found: BTreeSet<String> = this["harnesses"].as_array().unwrap().iter().map(|x| x["harness"].as_str().unwrap().to_string()).collect();
             let held: BTreeSet<String> = store(&fx).prepare("SELECT harness FROM machine_harness WHERE machine_id = ?1").unwrap().query_map([fx.w.n.me.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
             assert!(!held.is_empty() && found == held, "{who}: {this}");

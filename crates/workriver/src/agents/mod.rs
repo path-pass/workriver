@@ -727,7 +727,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
 
 // --- harnesses (X13; R3's harness rows) ---
 
-/// A harness the daemon found on this machine at its start (real detection is N2's).
+/// A harness the user chose on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detected {
     pub harness: String,
@@ -737,9 +737,7 @@ pub struct Detected {
     pub models: Option<String>,
 }
 
-/// X13, as workriver itself: writes this machine's harness rows from what was detected. A
-/// harness known before and not found now is written as not installed. When quota was last
-/// seen used up and the behaviour test's columns stay, as read in this unit.
+/// X13 writes only the harnesses the user confirmed. Keep quota and behaviour results.
 pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
     let now = crate::ids::now();
     b.write(|unit| {
@@ -763,9 +761,6 @@ pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detec
                 },
             };
             b.put_harness(O, unit, &h)?;
-        }
-        for h in known.into_iter().filter(|h| h.installed() && !detected.iter().any(|d| d.harness == h.harness)) {
-            b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: now, ..h })?;
         }
         Ok(())
     })
@@ -1410,4 +1405,3 @@ fn reminder_text(kind: ReminderKind, a: &Agent) -> String {
         ReminderKind::Free => format!("Worker {} has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.id),
     }
 }
-
