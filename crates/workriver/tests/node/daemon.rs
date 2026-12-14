@@ -53,7 +53,7 @@ pub struct Machine {
     pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
     pub last_launch: Mutex<Option<Launch>>,
     pub spawn_error: Mutex<Option<Fail>>,
-    pub left: Mutex<Option<Duration>>,
+    pub left: Mutex<Option<Result<Duration, String>>>,
     pub cannot_kill: AtomicBool,
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
@@ -141,7 +141,7 @@ impl Local for Machine {
 
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
         self.reading("deadline");
-        Ok(Some(self.left.lock().unwrap().unwrap_or(Duration::from_secs(120))))
+        self.left.lock().unwrap().clone().unwrap_or(Ok(Duration::from_secs(120))).map(Some)
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {

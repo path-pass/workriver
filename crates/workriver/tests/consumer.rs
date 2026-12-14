@@ -1386,17 +1386,28 @@ fn a_dead_generation_with_no_file_does_not_hold_the_next() {
 /// that generation, and a later read settles it (review of the real runtime, P2-6).
 #[test]
 fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
-    let t = T::new();
-    let x = t.x();
-    let g = t.agent(&x).generation;
+    let (t, x, g) = resuming();
     let raw = t.k.w.n.raw();
     raw.execute_batch("ALTER TABLE agent RENAME TO agent_away").unwrap();
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g }, t.clock.get());
     raw.execute_batch("ALTER TABLE agent_away RENAME TO agent").unwrap();
     assert!(!h.failures.is_empty(), "the read failed");
     assert_eq!(h.launches_again, vec![(x.clone(), g)], "the deadline is asked for again");
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g }, t.clock.get());
-    assert!(h.failures.is_empty() && h.launches_again.is_empty(), "a read that settles it asks for nothing more");
+    let answered = || {
+        t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
+        let report = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { due: true, .. } } if *agent == x && *generation == g));
+        t.consumer.borrow_mut().handle(&t.ag(), report, t.clock.get())
+    };
+    *t.m.left.lock().unwrap() = Some(Err("the clock cannot be read".into()));
+    let h = answered();
+    assert_eq!(h.launches_again, vec![(x.clone(), g)]);
+    assert!(h.failures.is_empty() && h.launches.is_empty());
+    let left = std::time::Duration::from_secs(7);
+    *t.m.left.lock().unwrap() = Some(Ok(left));
+    let h = answered();
+    assert_eq!(h.launches, vec![(x, g, left)]);
+    assert!(h.failures.is_empty() && h.launches_again.is_empty());
+    t.no_failures();
 }
 
 
@@ -2503,7 +2514,7 @@ fn a_close_can_arrive_before_a_spawn_failure_is_reported() {
 #[test]
 fn the_deadline_and_the_kill_each_wait_for_their_report() {
     let (t, x, g) = resuming();
-    *t.m.left.lock().unwrap() = Some(std::time::Duration::ZERO);
+    *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
     t.m.cannot_kill.store(true, std::sync::atomic::Ordering::SeqCst);
     t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
     let killed = || t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Kill(a, n) if *a == x && *n == g));
@@ -2686,7 +2697,7 @@ fn x25_reopening_a_claim_approves_once_and_never_replaces_an_ended_pair() {
 #[test]
 fn a_repeated_deadline_report_asks_for_one_end_until_the_machine_answers() {
     let (t, x, g) = resuming();
-    *t.m.left.lock().unwrap() = Some(std::time::Duration::ZERO);
+    *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
     let due = Event::Report { agent: x.clone(), generation: g, report: agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)), due: true } };
     t.handle(due.clone());
     t.handle(due);
