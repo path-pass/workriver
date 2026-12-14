@@ -2609,6 +2609,8 @@ fn l4() {
     let close = c.thing_of("close", &x);
     let by = c.advance_launch(&x, 1, Duration::from_secs(2));
     c.closed(&x, 1, End::By(by));
+    let kill = guard(&c.spy.kills).iter().find(|k| k.0 == x && k.1 == 1).unwrap().2;
+    assert!(kill >= by - READ_BACK, "early kill");
     c.settle();
     assert_eq!(guard(&c.spy.sweeps).len(), 1, "one sweep");
     assert_eq!(c.spy.kills_of(&x), 1, "its child killed at the deadline");

@@ -785,7 +785,7 @@ impl Exec {
     pub fn launch_left(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
         self.record()?.deadline(agent, generation)?.map(|d| {
             #[cfg(feature = "stand-in")]
-            let d = Deadline { at: d.at - guard(&self.gates).offset(agent, generation).as_nanos() as u64, ..d };
+            let d = Deadline { at: d.at.saturating_sub(guard(&self.gates).offset(agent, generation).as_nanos() as u64), ..d };
             left(&d)
         }).transpose()
     }
