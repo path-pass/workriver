@@ -142,7 +142,7 @@ fn only_the_highest_launch_acted_on_is_reported_for_each_agent() {
 
 async fn pair() -> (wire::Socket, wire::Socket) {
     let (a, b) = UnixStream::pair().unwrap();
-    let socket = |s, role| WebSocketStream::from_raw_socket(s, role, Some(wire::config()));
+    let socket = |s, role| WebSocketStream::from_raw_socket(wire::Measured::new(s), role, Some(wire::config()));
     (socket(a, Role::Server).await, socket(b, Role::Client).await)
 }
 
@@ -181,7 +181,7 @@ async fn a_pong_renews_the_thirty_seconds_at_either_end() {
 #[tokio::test(start_paused = true)]
 async fn the_sender_refuses_one_byte_over_and_can_still_send_the_limit() {
     let (a, b) = pair().await;
-    let (mut receiver, mut sender) = (Link::new(a), Link::new(b));
+    let (mut receiver, sender) = (Link::new(a), Link::new(b));
     let mut data = "x".repeat(64 * 1024 * 1024 - 1);
     assert!(Frame::encode(&data).unwrap_err().to_string().contains("64 MiB"));
     data.pop();
@@ -246,8 +246,18 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let client = Client::new(id.clone(), record.clone());
     let a = AgentId::parse(&new_id()).unwrap();
     let old = [(a.clone(), 4)];
-    let mut first = client.open(&path, &old).await.unwrap();
-    answers(&mut first.socket).await;
+    let open = async |client: &Client, old: &[(AgentId, u32)]| {
+        let opening = client.opening(old).await.unwrap();
+        let mut peer = client::connect(&path, &id).await.unwrap();
+        peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+        peer
+    };
+    let mut first = open(&client, &old).await;
+    // The reader can answer a ping while the opening is still being checked.
+    tokio::time::timeout(wire::SILENCE, async {
+        while server.bound(&id).is_none() { tokio::time::sleep(Duration::from_millis(20)).await }
+    }).await.unwrap();
+    answers(&mut first).await;
     let bound = server.bound(&id).unwrap();
     assert_eq!(bound.ledger, record.identity().unwrap());
     assert_eq!(bound.remaining, [(a.to_string(), 4)]);
@@ -263,14 +273,14 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let tail = text.split_off(text.len() - 1);
     other.send(Message::Frame(Fragment::message(text, OpCode::Data(Data::Text), false))).await.unwrap();
     answers(&mut other).await;
-    answers(&mut first.socket).await;
+    answers(&mut first).await;
     let before = SystemTime::now();
     other.send(Message::Frame(Fragment::message(tail, OpCode::Data(Data::Continue), true))).await.unwrap();
     closed_with(&mut other, CloseCode::Policy).await;
     let refused = server.refused(&id).unwrap();
     assert!(refused.at >= before && refused.at <= SystemTime::now());
     assert!(refused.reason.contains("another data directory"));
-    answers(&mut first.socket).await;
+    answers(&mut first).await;
 
     for (field, bad) in [
         ("machine", serde_json::json!(new_id())),
@@ -285,7 +295,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
         let mut attempt = client::connect(&path, &id).await.unwrap();
         attempt.send(Message::text(invalid.to_string())).await.unwrap();
         closed_with(&mut attempt, CloseCode::Policy).await;
-        answers(&mut first.socket).await;
+        answers(&mut first).await;
     }
     // One extra byte on an otherwise valid M1, including its envelope.
     let mut big = serde_json::to_string(bound.as_ref()).unwrap();
@@ -294,29 +304,29 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     attempt.send(Message::text(big)).await.unwrap();
     closed_with(&mut attempt, CloseCode::Size).await;
     assert!(Arc::ptr_eq(&server.bound(&id).unwrap(), &bound));
-    answers(&mut first.socket).await;
+    answers(&mut first).await;
     let last = server.refused(&id).unwrap();
     assert!(last.reason.contains("64 MiB"));
 
     let launch = ActionId::launch(&a, 5).0;
     record.accept(&launch, "launch", 5, a.as_str(), Some(&a), None).unwrap();
     record.mark(&a, 5).unwrap();
-    let mut next = client.open(&path, &old).await.unwrap();
-    answers(&mut next.socket).await;
-    closed_with(&mut first.socket, CloseCode::Normal).await;
+    let mut next = open(&client, &old).await;
+    answers(&mut next).await;
+    closed_with(&mut first, CloseCode::Normal).await;
     drop(first);
     let current = server.bound(&id).unwrap();
     assert_eq!(current.start, bound.start);
     assert_eq!(current.acted, [(a.to_string(), 5)]);
     assert_eq!(server.refused(&id).unwrap().at, last.at);
-    answers(&mut next.socket).await;
+    answers(&mut next).await;
 
     let restarted = Client::new(id.clone(), record);
-    let mut third = restarted.open(&path, &[]).await.unwrap();
-    answers(&mut third.socket).await;
-    closed_with(&mut next.socket, CloseCode::Normal).await;
+    let mut third = open(&restarted, &[]).await;
+    answers(&mut third).await;
+    closed_with(&mut next, CloseCode::Normal).await;
     assert_ne!(server.bound(&id).unwrap().start, current.start);
-    answers(&mut third.socket).await;
+    answers(&mut third).await;
     service.abort();
     assert!(service.await.unwrap_err().is_cancelled());
 }
@@ -534,4 +544,36 @@ fn socket_survives_a_failed_accept() {
             opened = client::connect(&path, &id) => { opened.unwrap(); }
         }
     });
+}
+
+#[tokio::test(start_paused = true)]
+async fn simultaneous_writes_at_the_limit_cross() {
+    let (a, b) = pair().await;
+    let (mut a, mut b) = (Link::new(a), Link::new(b));
+    let data = "x".repeat(64 * 1024 * 1024 - 2);
+    let one = async { a.send(Frame::encode(&data)?).await?; a.read().await };
+    let two = async { b.send(Frame::encode(&data)?).await?; b.read().await };
+    let (x, y) = tokio::join!(one, two);
+    for frame in [x, y] { assert!(frame.unwrap().decode::<String>().unwrap() == data) }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_frame_keeps_arriving_past_thirty_seconds() {
+    use tokio::io::AsyncWriteExt;
+    let (a, mut raw) = UnixStream::pair().unwrap();
+    let mut link = Link::new(WebSocketStream::from_raw_socket(wire::Measured::new(a), Role::Client, Some(wire::config())).await);
+    let slow = async {
+        raw.write_all(&[0x81, 126, 160, 0]).await.unwrap();
+        for _ in 0..40 {
+            raw.write_all(&[b'x'; 1024]).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        std::future::pending::<()>().await
+    };
+    let began = Instant::now();
+    tokio::select! {
+        result = link.read() => { result.unwrap(); }
+        _ = slow => unreachable!()
+    }
+    assert!(began.elapsed() > wire::SILENCE);
 }

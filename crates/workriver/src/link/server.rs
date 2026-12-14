@@ -56,8 +56,6 @@ impl Listener {
     }
 }
 
-type Stream = TokioIo<hyper::upgrade::Upgraded>;
-
 async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Extension<Accepted>, mut req: Request) -> Response {
     let mut ids = req.headers().get_all(wire::MACHINE).iter();
     let Some(id) = ids.next().and_then(|id| MachineId::parse(id.to_str().ok()?).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
@@ -67,7 +65,7 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     let Ok(response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
     tokio::spawn(async move {
         let serve = async {
-            let socket = WebSocketStream::from_raw_socket(TokioIo::new(on.await?), Role::Server, Some(wire::config())).await;
+            let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(on.await?)), Role::Server, Some(wire::config())).await;
             server.connection(id, Link::new(socket), accepted.at + wire::SILENCE, place).await
         };
         tokio::select! {
@@ -114,7 +112,7 @@ impl Server {
         self.refused.lock().unwrap().get(id).cloned()
     }
 
-    async fn connection(&self, id: MachineId, mut link: Link<Stream>, until: tokio::time::Instant, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
+    async fn connection(&self, id: MachineId, mut link: Link, until: tokio::time::Instant, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
         use workriver_unit::Backend;
         // Only a complete M1 (or a frame rejected for size) is an
         // opening. EOF, silence and a failed upgrade are transport ends.

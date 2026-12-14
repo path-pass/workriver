@@ -6,7 +6,7 @@ use anyhow::{Context, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::net::UnixStream;
-use tokio::time::{self, Instant, Interval, MissedTickBehavior};
+use tokio::time::{self, Instant, MissedTickBehavior};
 use tokio_tungstenite::{WebSocketStream, tungstenite::{Error, Message, Utf8Bytes, protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCode}}};
 use workriver_sidecar::host::FRAME;
 
@@ -45,7 +45,7 @@ impl Opening {
 }
 
 pub(super) const SILENCE: Duration = Duration::from_secs(30);
-pub(super) type Socket = WebSocketStream<UnixStream>;
+pub(super) type Socket = WebSocketStream<Measured<UnixStream>>;
 
 pub(super) fn config() -> WebSocketConfig {
     // Read the first excess byte before refusing so even a peer writing
@@ -77,32 +77,129 @@ impl Frame {
     }
 }
 
-/// M0 is the same in both directions, including while waiting for M1.
-pub(super) struct Link<S = UnixStream> {
-    pub(super) socket: WebSocketStream<S>,
-    ping: Interval,
-    heard: Instant,
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context as Task, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{mpsc, oneshot};
+
+/// Tungstenite returns only whole messages. Measure progress below it,
+/// separately for the bytes arriving and the bytes of an outstanding send.
+pub(super) struct Measured<S> {
+    io: S,
+    read: Arc<Mutex<Instant>>,
+    written: Arc<Mutex<Instant>>,
 }
 
-impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Link<S> {
-    pub fn new(socket: WebSocketStream<S>) -> Self {
-        let heard = Instant::now();
-        let every = Duration::from_secs(10);
-        let mut ping = time::interval_at(heard + every, every);
-        ping.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        Self { socket, ping, heard }
+impl<S> Measured<S> {
+    pub fn new(io: S) -> Self {
+        Self { io, read: Arc::new(Mutex::new(Instant::now())), written: Arc::new(Mutex::new(Instant::now())) }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Measured<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Task<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let result = Pin::new(&mut self.io).poll_read(cx, buf);
+        if buf.filled().len() > before { *self.read.lock().unwrap() = Instant::now() }
+        result
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Measured<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Task<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+        let result = Pin::new(&mut self.io).poll_write(cx, bytes);
+        if matches!(result, Poll::Ready(Ok(n)) if n > 0) { *self.written.lock().unwrap() = Instant::now() }
+        result
     }
 
-    async fn write(&mut self, message: Message) -> anyhow::Result<()> {
-        time::timeout_at(self.heard + SILENCE, self.socket.send(message)).await.context("machine link silent")??;
-        Ok(())
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Task<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
     }
 
-    pub async fn send(&mut self, frame: Frame) -> anyhow::Result<()> {
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Task<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+async fn silent(last: &Mutex<Instant>) {
+    loop {
+        let until = *last.lock().unwrap() + SILENCE;
+        if until <= Instant::now() { return }
+        time::sleep_until(until).await;
+    }
+}
+
+type Write = (Message, oneshot::Sender<()>);
+
+/// One reader keeps draining the socket even while a send is waiting for
+/// room. The writer also owns the ping timer. Dropping the link ends both.
+pub(super) struct Link {
+    outgoing: mpsc::Sender<Write>,
+    incoming: mpsc::Receiver<anyhow::Result<Frame>>,
+    _tasks: tokio::task::JoinSet<()>,
+}
+
+impl Link {
+    pub fn new<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(socket: WebSocketStream<Measured<S>>) -> Self {
+        let heard = socket.get_ref().read.clone();
+        let written = socket.get_ref().written.clone();
+        let (mut sink, mut stream) = socket.split();
+        let (outgoing, mut writes) = mpsc::channel::<Write>(1);
+        let (tx, incoming) = mpsc::channel(1);
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
+            loop {
+                let result = tokio::select! {
+                    biased;
+                    _ = silent(&heard) => Err(anyhow::anyhow!("machine link silent")),
+                    m = stream.next() => match m {
+                        Some(Ok(Message::Text(text))) => Ok(Frame(text)),
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                        None | Some(Ok(Message::Close(_))) => Err(anyhow::anyhow!("machine link closed")),
+                        Some(Err(e @ Error::Capacity(_))) => Err(anyhow::Error::new(e).context("a machine frame exceeds 64 MiB")),
+                        Some(Err(e)) => Err(e.into()),
+                        _ => Err(anyhow::anyhow!("expected a text frame")),
+                    },
+                };
+                let ended = result.is_err();
+                if tx.send(result).await.is_err() || ended { break }
+            }
+        });
+        tasks.spawn(async move {
+            let every = Duration::from_secs(10);
+            let mut ping = time::interval_at(Instant::now() + every, every);
+            ping.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                let (message, done) = tokio::select! {
+                    w = writes.recv() => match w {
+                        Some((message, done)) => (message, Some(done)),
+                        None => break,
+                    },
+                    _ = ping.tick() => (Message::Ping(Default::default()), None),
+                };
+                *written.lock().unwrap() = Instant::now();
+                tokio::select! {
+                    _ = silent(&written) => break,
+                    r = sink.send(message) => if r.is_err() { break },
+                }
+                if let Some(done) = done { let _ = done.send(()); }
+            }
+        });
+        Self { incoming, outgoing, _tasks: tasks }
+    }
+
+    async fn write(&self, message: Message) -> anyhow::Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.outgoing.send((message, tx)).await.map_err(|_| anyhow::anyhow!("machine writer ended"))?;
+        rx.await.context("machine write failed or stalled")
+    }
+
+    pub async fn send(&self, frame: Frame) -> anyhow::Result<()> {
         self.write(Message::Text(frame.0)).await
     }
 
-    pub async fn close(&mut self, code: CloseCode, reason: &'static str) {
+    pub async fn close(&self, code: CloseCode, reason: &'static str) {
         let _ = self.write(Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await;
     }
 
@@ -115,28 +212,10 @@ impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Link<S> {
     }
 
     pub async fn receive(&mut self) -> anyhow::Result<Frame> {
-        loop {
-            let message = tokio::select! {
-                biased;
-                _ = time::sleep_until(self.heard + SILENCE) => bail!("machine link silent"),
-                _ = self.ping.tick() => {
-                    self.write(Message::Ping(Default::default())).await?;
-                    continue;
-                }
-                m = self.socket.next() => m.context("machine link ended")?,
-            };
-            self.heard = Instant::now();
-            match message {
-                Ok(Message::Text(text)) => return Ok(Frame(text)),
-                // tungstenite answers the ping on the next read.
-                Ok(Message::Ping(_) | Message::Pong(_)) => {}
-                Ok(Message::Close(_)) => bail!("machine link closed"),
-                Err(e @ Error::Capacity(_)) => {
-                    return Err(anyhow::Error::new(e).context("a machine frame exceeds 64 MiB"));
-                }
-                Err(e) => return Err(e.into()),
-                _ => bail!("expected a text frame"),
-            }
+        tokio::select! {
+            biased;
+            frame = self.incoming.recv() => frame.context("machine reader ended")?,
+            _ = self.outgoing.closed() => bail!("machine writer ended"),
         }
     }
 }

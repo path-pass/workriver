@@ -16,7 +16,7 @@ pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socke
     let mut request = format!("ws://localhost{}", wire::ENDPOINT).into_client_request()?;
     request.headers_mut().insert(wire::MACHINE, id.as_str().parse()?);
     let stream = UnixStream::connect(path).await?;
-    Ok(client_async_with_config(request, stream, Some(wire::config())).await?.0)
+    Ok(client_async_with_config(request, wire::Measured::new(stream), Some(wire::config())).await?.0)
 }
 
 pub struct Client {
@@ -30,7 +30,7 @@ impl Client {
         Self { machine, start: workriver_unit::new_id(), record }
     }
 
-    pub(super) async fn open(&self, path: &Path, remaining: &[(AgentId, u32)]) -> anyhow::Result<Link> {
+    pub(super) async fn opening(&self, remaining: &[(AgentId, u32)]) -> anyhow::Result<Opening> {
         let record = self.record.clone();
         let (ledger, acted) = tokio::task::spawn_blocking(move || {
             Ok::<_, String>((record.identity()?, record.acted()?))
@@ -42,8 +42,12 @@ impl Client {
             remaining: remaining.iter().map(|(agent, n)| (agent.to_string(), *n)).collect(),
             acted,
         };
-        let frame = Frame::encode(&opening)?;
-        let mut link = Link::new(time::timeout(SILENCE, connect(path, &self.machine)).await??);
+        Ok(opening)
+    }
+
+    async fn open(&self, path: &Path, remaining: &[(AgentId, u32)]) -> anyhow::Result<Link> {
+        let frame = Frame::encode(&self.opening(remaining).await?)?;
+        let link = Link::new(time::timeout(SILENCE, connect(path, &self.machine)).await??);
         link.send(frame).await?;
         Ok(link)
     }
