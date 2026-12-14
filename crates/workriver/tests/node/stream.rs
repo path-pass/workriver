@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A change stream read as the page reads it: its events as they come.
 pub struct Stream {
@@ -31,6 +31,18 @@ impl Stream {
             return Err(raw);
         }
         Ok(Stream { reader })
+    }
+
+    /// Other writes, including startup deliveries, can reach the stream first.
+    pub fn change(&mut self, kind: &str) -> Value {
+        let by = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = by.checked_duration_since(Instant::now()).unwrap_or_else(|| panic!("no {kind} notice"));
+            self.reader.get_ref().set_read_timeout(Some(left)).unwrap();
+            let (event, notice) = self.next();
+            assert_eq!(event, "change");
+            if notice["kinds"].as_array().unwrap().iter().any(|k| k == kind) { return notice }
+        }
     }
 
     /// The next event that is not a keep-alive: its name and data. The body is chunked: the

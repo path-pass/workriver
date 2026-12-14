@@ -1148,21 +1148,11 @@ pub fn older() {
         assert_eq!(stream.next().0, "stream");
         stream
     };
-    let projects_notice = |mut stream: node::stream::Stream| {
-        let by = Instant::now() + BOUND;
-        loop {
-            let left = by.checked_duration_since(Instant::now()).expect("no projects notice");
-            stream.reader.get_ref().set_read_timeout(Some(left)).unwrap();
-            let (event, notice) = stream.next();
-            assert_eq!(event, "change");
-            if notice["kinds"].as_array().unwrap().contains(&json!("projects")) { break }
-        }
-    };
-    let raised = subscribe();
+    let mut raised = subscribe();
     let away = connect();
     let why = access::older(c.b()).unwrap();
     assert!(why.contains("b started an agent"));
-    projects_notice(raised);
+    raised.change("projects");
     let projects = || c.http("GET", "/api/projects", &user, None).1;
     assert_eq!(projects()["older"], json!({"code":"older.start","params":{"machine":"b"}}));
     assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
@@ -1191,10 +1181,10 @@ pub fn older() {
     drop(away);
     until("machine cut off", || server.bound(&node::mid(node::B)).is_none().then_some(()));
     assert_eq!(access::older(c.b()).as_ref(), Some(&why));
-    let removed = subscribe();
+    let mut removed = subscribe();
     assert_eq!(status(node::B), 200);
     assert!(access::older(c.b()).is_none());
-    projects_notice(removed);
+    removed.change("projects");
     assert!(projects()["older"].is_null());
     until("second start handled even while cut off", || (recorded() == second).then_some(()));
     let _here = bind(node::A, &table, &second, json!([[manager, 1]]));

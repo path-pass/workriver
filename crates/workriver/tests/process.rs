@@ -453,6 +453,13 @@ struct Up {
     spy: Arc<Spy>,
 }
 
+impl Up {
+    /// Supply M1's proof when the old launch is actually seen dead.
+    fn previous(&self, id: &AgentId, generation: u32) {
+        *guard(&self.spy.previous) = Some((self.opened.parts().agents, id.clone(), generation));
+    }
+}
+
 /// `node`'s assembly over `data`, with the real runtime starting this executable as the
 /// sidecar.
 fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
@@ -682,10 +689,9 @@ impl Case {
         c
     }
 
-    /// Supply M1's proof when the old launch is actually seen dead.
     fn after_restart(data: &Path, port: u16, owner: Owner, id: &AgentId, g: u32) -> Case {
         let up = open(data, port, &Opts::default()).unwrap();
-        *guard(&up.spy.previous) = Some((up.opened.parts().agents, id.clone(), g));
+        up.previous(id, g);
         let mut c = Case::from_up(up, data, port);
         c._owner = Some(owner);
         c
@@ -4395,6 +4401,7 @@ fn w7() {
             let up = open(&data, port, &Opts::default()).unwrap_or_else(|e| panic!("{e:#}"));
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
             gate_sweeps(&up.rt, &held, &taps, |_, _| {});
+            if script == "w7-before" { up.previous(&x, 2); }
             let mut c = Case::from_up(up, &data, port);
             c._owner = Some(owner);
             let spawner = s.pid("spawner");

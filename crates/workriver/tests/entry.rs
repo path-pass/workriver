@@ -345,9 +345,8 @@ fn served_up() -> (Fx, Serve, String) {
     serve_fx(fx)
 }
 
-/// Workers are observed stopped, a closed lead stays closed, and
-/// the other leads and manager restart. A quiet interval cannot
-/// tell the old token from the one after recovery.
+/// Workers stop, a closed lead stays closed, and X10 leaves a failed
+/// launch stopped. Only the other leads and manager restart.
 fn settled(s: &Serve, user: &str, id: &AgentId) -> String {
     let until = Instant::now() + Duration::from_secs(60);
     loop {
@@ -355,7 +354,10 @@ fn settled(s: &Serve, user: &str, id: &AgentId) -> String {
         let row = &a["agent"];
         let g = row["generation"].as_u64().unwrap();
         let state = row["state"].as_str().unwrap();
-        if state == "closed" || (row["role"] == "worker" && state == "stopped") || (g == 2 && state != "starting") {
+        // A seeded failure keeps the original token. A failed recovery ends its pair.
+        if g == 2 { assert!(row["start_error"].is_null(), "agent {id} failed to restart: {}", row["start_error"]); }
+        let stopped = state == "stopped" && (row["role"] == "worker" || row["start_error"].is_string());
+        if state == "closed" || stopped || (g == 2 && state != "starting") {
             let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             return c.query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
                 .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
@@ -885,9 +887,7 @@ fn the_subscription_is_registered_before_the_first_event() {
     assert_eq!(first.as_object().unwrap().len(), 2, "the first event names the stream and the build alone: {first}");
     // A commit right after the first event is noticed.
     ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "renamed"})));
-    let (name, notice) = stream.next();
-    assert_eq!(name, "change");
-    assert!(notice["kinds"].as_array().unwrap().contains(&json!("projects")), "{notice}");
+    let notice = stream.change("projects");
     assert_eq!(keys(&notice), BTreeSet::from(["kinds".to_string()]), "a notice carries the kinds alone");
 }
 
@@ -4525,18 +4525,20 @@ fn an_agent_held_at_an_unconfirmed_message_says_since_when_and_how_many_wait_beh
     let (fx, s, user) = served_up();
     let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
     let to_lead = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
+    let until = Instant::now() + Duration::from_secs(60);
+    let wait_for = |ready: fn(&Value) -> bool| loop {
+        let a = agent_row(&s, &user, lead);
+        assert!(a["start_error"].is_null() && a["state"] != "stopped" && a["state"] != "closed", "{a}");
+        if ready(&a) { break a["waits"].clone() }
+        assert!(Instant::now() < until, "unexpected queue: {a}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // Let the teamlead finish the setup messages before adding our pair.
+    wait_for(|a| a["state"] == "idle" && a["waits"] == json!({"held": null, "waiting": 0}));
     // `silent`: the harness reads the prompt and says nothing of it, so no evidence comes.
     let held = to_lead("say nothing silent");
     let behind = to_lead("then this reply");
-    let until = Instant::now() + Duration::from_secs(60);
-    let waits = loop {
-        let a = ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"].clone();
-        if !a["waits"]["held"].is_null() {
-            break a["waits"].clone();
-        }
-        assert!(Instant::now() < until, "never held: {a}");
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let waits = wait_for(|a| !a["waits"]["held"].is_null());
     assert_eq!((waits["held"]["message"].clone(), waits["waiting"].clone()), (json!(held), json!(1)), "{waits}");
     assert!(waits["held"]["since"].is_string(), "{waits}");
     let list = ok(get(s.port, &format!("/api/agents/{lead}/waiting"), &user))["items"].clone();
