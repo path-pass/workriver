@@ -48,7 +48,7 @@ impl Pair {
                 } else if line.starts_with("refused ") {
                     return Err(line);
                 } else if let Some(id) = line.strip_prefix("bound ") {
-                    assert_eq!(id, workriver::dev::machine_of(data).unwrap().unwrap().as_str());
+                    assert_eq!(id, workriver::settings::read(data).unwrap().machine_id.as_str());
                     s.bound = true;
                 }
             }

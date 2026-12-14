@@ -191,7 +191,7 @@ export async function served(binary: string, data: string, port: number, env: No
     })())
   try {
     const word = `serving ${data} on 127.0.0.1:${port}`
-    const binding = 'bound ' + readFileSync(join(data, 'machine'), 'utf8').trim()
+    const binding = 'bound ' + JSON.parse(readFileSync(join(data, 'workriver.json'), 'utf8')).machine_id
     child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
     const page = child
     await new Promise<void>((ok, fail) => {
@@ -260,8 +260,10 @@ function copy(from: string, data: string) {
   execFileSync('cp', ['-Rp', from, data])
   const q = (s: string) => `'${s.replace(/'/g, "''")}'`
   execFileSync('sqlite3', [join(data, 'workriver.sqlite'), `update agent set dir = replace(dir, ${q(from)}, ${q(data)});`], { stdio: 'ignore' })
-  const seeded = join(data, 'seeded')
-  writeFileSync(seeded, readFileSync(seeded, 'utf8').split(from).join(data))
+  for (const file of ['seeded', 'workriver.json']) {
+    const path = join(data, file)
+    writeFileSync(path, readFileSync(path, 'utf8').split(from).join(data))
+  }
 }
 
 export function lostWorker(data: string): string {

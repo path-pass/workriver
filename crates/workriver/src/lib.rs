@@ -28,6 +28,7 @@ pub mod merges;
 pub mod metrics;
 pub mod node;
 pub mod projects;
+pub mod settings;
 pub mod store;
 pub mod views;
 pub mod work;

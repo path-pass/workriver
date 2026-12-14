@@ -38,7 +38,7 @@ mod attachments;
 mod inputs;
 mod output;
 pub mod profile;
-mod words;
+pub(super) mod words;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

@@ -32,17 +32,15 @@ enum Cmd {
     Machine {
         #[arg(long)]
         data: PathBuf,
-        #[arg(long)]
+        #[arg(long, default_value_t = 0)]
         port: u16,
-        #[arg(long)]
-        socket: Option<PathBuf>,
     },
     /// Run the data service on a prepared directory.
     Serve {
         #[arg(long)]
         data: PathBuf,
         #[arg(long)]
-        port: u16,
+        port: Option<u16>,
         /// Seed the in-memory facts of machines.md 7.3 for the page's tests.
         #[arg(long, hide = true)]
         seed_older: Option<String>,
@@ -108,17 +106,16 @@ fn main() {
         std::process::exit(dev::fake_harness());
     }
     let code = match Cli::parse().cmd {
-        Cmd::Machine { data, port, socket } => {
+        Cmd::Machine { data, port } => {
             // SAFETY: as for serve, before any thread starts.
             let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
                 let lock = workriver::node::take_lock(&data)?;
-                let me = dev::machine_of(&data)?.ok_or_else(|| anyhow::anyhow!("seed the directory before starting its machine"))?;
-                let socket = socket.unwrap_or_else(|| data.join("api.sock"));
+                let file = workriver::settings::read(&data)?;
                 let tag = workriver::agents::sidecars::tag(&data).map_err(anyhow::Error::msg)?;
                 let settings = dev::sidecar_settings(&data, port, &std::env::current_exe()?, tag, workriver::node::login_path());
-                let machine = workriver::machine::Machine::new(me, socket, settings, lock)?;
+                let machine = workriver::machine::Machine::new(file.machine_id, file.socket, settings, lock)?;
                 // Local development tests the data service's agent API.
                 // Forwarding a command through the machine is M6 in L3.
                 machine.sidecars.agent_port.set(|data| match dev::user::daemon(data).map_err(|e| e.to_string())? {

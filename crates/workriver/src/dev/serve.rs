@@ -46,11 +46,13 @@ pub struct Served {
 /// The daemon put together on `data`, not started: [`start`] is this and its start. A seeded
 /// directory that is not where it was made is refused first. The directory stays marked held
 /// (for `status`) while the second value lives.
-pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
+pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<(Opened, super::Held)> {
     let data = &std::path::absolute(data)?;
     super::where_seeded(data)?;
     let lock = crate::node::serve_lock(data)?;
-    let me = super::machine_of(data)?.context("seed the directory before serving it")?;
+    let file = crate::settings::for_serve(data)?;
+    let port = port.unwrap_or(file.page_port);
+    let me = file.machine_id;
     super::user::forget_earlier_start(data)?;
     let held = super::held(data)?;
     let before = super::user::before_listening(data.clone());
@@ -84,7 +86,7 @@ pub fn open(data: &Path, port: u16) -> anyhow::Result<(Opened, super::Held)> {
 /// listened; client.md 3: until then `status` says it is starting), with a tag
 /// of this start beside it: 16 random bytes, public, which prove nothing and tell one start
 /// from another on the same port (client.md 3: the sign-in path's limit is per start).
-pub fn start(data: &Path, port: u16, seed_older: Option<&str>) -> anyhow::Result<Served> {
+pub fn start(data: &Path, port: Option<u16>, seed_older: Option<&str>) -> anyhow::Result<Served> {
     let (opened, held) = open(data, port)?;
     listen(opened, held, seed_older)
 }

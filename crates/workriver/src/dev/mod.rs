@@ -19,10 +19,6 @@ use crate::agents::sidecars::{self, Bounds};
 use crate::ids::MachineId;
 use crate::node;
 
-/// The file in a data directory that names its machine: the store keeps the machine it was
-/// made for and opens for no other.
-const MACHINE: &str = "machine";
-
 /// The file in a seeded data directory that names the directory it was made at: its records
 /// name places under it.
 const SEEDED: &str = "seeded";
@@ -78,13 +74,17 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
     let lock = node::take_lock(data)?;
     let _serve = node::serve_lock(data)?;
     let held = held(data)?;
-    let me = match machine_of(data)? {
-        Some(me) => me,
-        None => {
-            let me = MachineId::parse(&workriver_unit::new_id()).expect("a new UUIDv7 is a machine id");
-            publish(&data.join(MACHINE), me.as_str().as_bytes())?;
-            me
-        }
+    let file = data.join(crate::settings::FILE);
+    let me = if file.try_exists()? {
+        crate::settings::for_serve(data)?.machine_id
+    } else {
+        let id = MachineId::parse(&workriver_unit::new_id())?;
+        let settings = serde_json::json!({
+            "machine_id": id.as_str(), "machine_name": seed::words::MACHINES[0],
+            "socket": std::path::absolute(data)?.join("api.sock"), "page_port": 0,
+        });
+        publish(&file, &serde_json::to_vec_pretty(&settings)?)?;
+        id
     };
     let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
     Ok(Claim { me, tag, held, lock, _serve })
@@ -104,18 +104,6 @@ pub fn where_seeded(data: &Path) -> anyhow::Result<()> {
         anyhow::bail!("{} was seeded at {}, and a seeded directory is used where it was made: seed it again here, or move it back", data.display(), made.display());
     }
     Ok(())
-}
-
-/// The machine the data directory `data` names, read without its lock (a stopped
-/// directory's, for a reader); `None` when it names none.
-pub fn machine_of(data: &Path) -> anyhow::Result<Option<MachineId>> {
-    let file = data.join(MACHINE);
-    match std::fs::read_to_string(&file) {
-        Ok(text) if text.trim().is_empty() => Ok(None),
-        Ok(text) => MachineId::parse(text.trim()).map(Some).map_err(|e| anyhow::anyhow!("{} does not name a machine: {e}", file.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("{} cannot be read", file.display())),
-    }
 }
 
 /// Each directory from `under` down to `path` made, or found, a directory of this account
