@@ -82,7 +82,8 @@ impl Drop for Group {
     }
 }
 
-/// Only stdout, up to 4 KiB. Never pass the login shell a path to interpret.
+/// Pass the path and one argument without constructing a command line.
+/// The system may itself run executable text without a #! line via /bin/sh.
 async fn version(harness: &str, path: &Path, search: &str) -> Result<String, VersionError> {
     let mut child = tokio::process::Command::new(path).arg("--version")
         .current_dir("/").env_clear().env("PATH", search)

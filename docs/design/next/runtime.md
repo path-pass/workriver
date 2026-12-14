@@ -478,8 +478,11 @@ user confirms. When one is not found or is not the one wanted, the path is edita
 same dialog: workriver checks the file exists and reports a version, then the user confirms
 (the user's own design, 2026-12-13: «手动选择有哪些harness，比如选择claude code和codex，然后自动找这两个harness的安装路径，然后点一下确认就加进去», then «a吧»). The user alone can request this (W33). The machine runs the file with
 `--version` as its own account. An edited path can run any executable that
-account can run. The path is absolute, given directly as the program, with
-no shell command. With no path given the machine searches the absolute
+account can run. Workriver builds no command line. It passes the absolute
+path as the program and `--version` as its only argument. As in a terminal,
+the system can run an executable text file without an interpreter line
+through `/bin/sh`. The machine does not inspect the file's first bytes
+(the manager, 2026-12-14). With no path given it searches the absolute
 directories of its login PATH for the chosen name. The working directory
 is `/`, the only environment variable supplied is that PATH, and stdin and
 stderr are closed to the caller. The machine reads at most 4 KiB of stdout

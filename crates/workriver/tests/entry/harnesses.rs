@@ -117,7 +117,7 @@ fn w33_an_edited_path_is_one_program_and_a_failure_never_writes() {
     let s = start(root);
     let user = s.standing();
     let ask = |body: Value| post(s.port, &route(), &user, &body);
-    let file = root.join("codex ; echo wrong");
+    let file = root.join("codex ' ; $(echo wrong)");
     let body = json!({"programs":[{"harness":"codex","path":file}]});
     for bad in [json!([]), json!([{"harness":"other"}]), json!([{"harness":"claude","path":"relative"}]),
         json!([{"harness":"codex"},{"harness":"codex"}])] {
@@ -134,7 +134,7 @@ fn w33_an_edited_path_is_one_program_and_a_failure_never_writes() {
         let result = ok(ask(body.clone()));
         assert_eq!(result["programs"][0]["reason"], reason, "{result}");
     }
-    program(&file, "echo 'codex-cli 0.174.0'");
+    program(&file, r#"[ "$0" = "$PATH/codex ' ; \$(echo wrong)" ] && echo 'codex-cli 0.174.0'"#);
     let good = ok(ask(body));
     assert_eq!(good["programs"][0]["version"], "0.174.0");
     assert_eq!(ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
