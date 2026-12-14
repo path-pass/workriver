@@ -50,6 +50,7 @@ fn w33_forked_child_holding_stdout_does_not_delay_the_version() { forked(false) 
 fn w33_forked_child_and_program_end_at_the_bound() { forked(true) }
 
 fn changes_group(root: &Path) -> fs::File {
+    assert!(Path::new("/usr/bin/perl").is_file(), "these tests need /usr/bin/perl");
     let file = root.join("claude");
     fs::write(&file, r#"#!/usr/bin/perl
 setpgrp(0, getpgrp(getppid())) or die;
@@ -80,7 +81,7 @@ fn w33_a_program_that_changes_groups_times_out_without_losing_the_next_version()
 }
 
 #[test]
-fn w33_a_program_that_changes_groups_ends_when_the_link_is_cut() {
+fn w33_a_program_that_changes_groups_ends_within_the_bound_even_offline() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     let _release = changes_group(root);
@@ -96,10 +97,10 @@ fn w33_a_program_that_changes_groups_ends_when_the_link_is_cut() {
     let start = System.row(pid).unwrap().unwrap().start;
     s.pair.child.kill().unwrap();
     s.pair.child.wait().unwrap();
-    // The program's five seconds plus a margin for observing the exit.
+    // Either cancellation or the program's own timeout can end it.
     let by = Instant::now() + Duration::from_secs(5) + Duration::from_secs(2);
     while runs(&System, pid, start).unwrap() {
-        assert!(Instant::now() < by, "program {pid} survived the cut");
+        assert!(Instant::now() < by, "program {pid} still running past the bound");
         std::thread::yield_now();
     }
     assert!(s.pair.machine.as_mut().unwrap().try_wait().unwrap().is_none());
