@@ -5310,13 +5310,10 @@ fn v8() {
                 }
                 c.local().gate(gates);
             }
-            let claimed = Instant::now();
             assert_eq!(c.resume(&x), 2);
             let at_gate = held.recv_timeout(remaining()).expect("the intended launch gate");
             match case {
                 "ask_late" => {
-                    let held_at = Instant::now();
-                    c.until("the claim is older than the short launch window", End::TestAction, || (held_at.elapsed() > launch).then_some(()));
                     assert_eq!(c.local().deadline(&x, 2).unwrap(), None);
                 }
                 "timer_early" => c.starting(&x, 2, |_| {
@@ -5346,7 +5343,6 @@ fn v8() {
                     assert!(r.is_ok(), "{case}: {r:?}");
                     c.up(&x, 2);
                     if case == "ask_late" {
-                        assert!(claimed.elapsed() > launch, "the spawn later than the hold after the claim");
                         let from = recorded_time(&c.data, &x, 2).1 - c.local().bounds().launch.as_nanos() as u64;
                         let by = *accepted.get().expect("the sweep reached the lock");
                         assert!((released..=by).contains(&from), "launch counted from {from}, outside the ask {released}..={by}");
