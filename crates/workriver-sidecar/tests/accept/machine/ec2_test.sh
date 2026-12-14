@@ -83,6 +83,9 @@ assert len(s["instances"]) == 1 and a["instance-type"] == "c7g.xlarge" and a["us
 assert json.loads(a["block-device-mappings"])[0]["Ebs"] == dict(VolumeSize=64, VolumeType="gp3", Encrypted=True, DeleteOnTermination=True)
 assert "key-name" not in a and len(a["tag-specifications"]) == 3
 assert "nodejs.org" not in s["scripts"][0] and "pnpm" not in s["scripts"][0]
+assert " -p ProtectHome=read-only " in s["scripts"][0], "build unit missing -p ProtectHome=read-only"
+assert 'tempfile.TemporaryFile(dir="/home/wrbuild")' in s["scripts"][0], "setup must probe the build home itself"
+assert 'sys.exit("home writable")' in s["scripts"][0]
 p = {r["Sid"]: r for r in s["policy"]["Statement"]}
 assert set(p) == {"TheAgent", "TheBundle", "TheEvidence"}
 assert p["TheBundle"]["Resource"] == "arn:aws:s3:::" + next(iter(s["buckets"])) + "/source.tar.gz"

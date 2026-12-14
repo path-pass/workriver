@@ -802,7 +802,7 @@ Not learnt this way (the method's limits): the real service's payloads and words
 limit's semantics and reset, a browser sign-in's side effects, macOS's keychain, and whether a
 real refresh token expires as the made-up one is refused.
 
-## 10. Build a local commit on Linux (manager only, dry-tested)
+## 10. Build a local commit on Linux (manager only)
 
 From the checkout, in Bash, one command at a time. Only public source, commands and results.
 No login, key or model. Use a fresh folder and keep it through verification.
@@ -814,7 +814,7 @@ rig() { bash "$E" "$W" "$@"; }
 rig create build
 rig put HEAD                   # or any local branch or commit, even if never pushed
 ACCEPT_SECONDS=2400 rig run -- cargo test --locked -p workriver-sidecar
-rig run -- bash -ec 'for i in {1..20}; do yes >/dev/null & done; cargo test --locked -p workriver-sidecar'
+rig run -- bash -ec 'for i in {1..20}; do yes >/dev/null & done; cargo test --locked --no-fail-fast -p workriver-sidecar'
 rig run -- bash -ec 'for i in {1..20}; do cargo test --locked -p workriver-sidecar --lib process::tests::the_real_table_reads_this_process -- --exact; done'
 rig run -- bash -ec 'mkdir results; rustc -V >results/compiler'
 rig fetch results              # or rig fetch results/compiler
@@ -834,7 +834,8 @@ and Vantage (links below). Add IPv4, disk and S3 as in section 2.3.
 | [c7g.2xlarge](https://instances.vantage.sh/aws/ec2/c7g.2xlarge) | 8 | 16 | 0.290 | 1.16 |
 
 The default gives section 7's four build jobs a core each and leaves room for tests.
-Build time and disk use on EC2 are unmeasured. `ACCEPT_MAX_MIN` (30–1440, default 240)
+For measured times see 10.1. Disk use is still unmeasured.
+`ACCEPT_MAX_MIN` (30–1440, default 240)
 sets the boot script's `shutdown -h +MINUTES`. Before setup, create checks EC2's terminate
 attribute and the machine's scheduled poweroff and deadline. Losing the manager does not
 cancel it. This needs a working guest and leaves the bucket and IAM resources. Even on
@@ -861,14 +862,16 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   reach the registry host and get the proxy's own 403 for an unlisted host.
   Inside the same systemd settings as a run, only `lo` may exist. Writes must succeed
   in the checkout and temporary directory and fail with a read-only filesystem in
-  `~/.cargo/bin`. Failure stops creation with `destroy now`.
+  the build user's home directory (`/home/wrbuild`). Failure stops creation with `destroy now`.
 - `run --` takes literal arguments. Use Bash explicitly for a script. SSM retains the
   arguments. The build user runs offline with a private loopback and a fresh environment.
   `ACCEPT_SECONDS` defaults to 1800. GNU timeout sends TERM, then KILL after 5 s.
   A transient systemd service bounds the whole group and removes stragglers on exit.
-  The manager wants several commits per machine. Run and fetch mount the filesystem
-  read-only with a writable checkout and private temporary space. This keeps the home,
-  toolchain and Cargo cache used by the next online put read-only during commands.
+  The manager wants several commits per machine. In the run and fetch unit on Ubuntu
+  24.04 with systemd 255.4, `ProtectSystem=strict` made system files read-only but left
+  `/home` writable, `ProtectHome=read-only` made the home, toolchain and Cargo cache
+  read-only, and `ReadWritePaths` and `PrivateTmp=yes` kept the checkout and private
+  temporary directories writable.
   The pnpm store lives inside the checkout so even hard-linked files go with it.
   Run returns a SHA-256 checked combined log in `$W/out` even on command failure.
   Run and fetch print `remote exit: N` and return N for a collected result. A script
@@ -880,12 +883,24 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
 - `EC2_TEST_RECORD=/absolute/path bash "${E%.sh}_test.sh"` records the stand-in's build
   calls. The stand-in cannot run the guest checks. They sample setup and the run unit
   at creation only. They do not test each put, later changes to the rules, cron or at,
-  or distinguish a missing IPv6 route from a blocked connection. Installation, a second
-  put after a build, process cleanup and timing still need a real run.
+  or distinguish a missing IPv6 route from a blocked connection. A second put after
+  a build and process cleanup still need checking on the guest.
 
-### 10.1 First run (sidecar.md 6.1.1)
+### 10.1 First build run and Linux listing (sidecar.md 6.1.1)
 
-Use the commands above through both suites. Keep both logs. Build this example on the guest.
+On 2026-12-14 the manager's first `create` on a c7g.xlarge stopped at the setup
+probe with `cargo bin writable`. With only `ProtectHome=read-only` added, the probe
+passed. The times for `create`, `put`, the build and the quiet suite come from
+one run each on the same instance type. `create` took 2 min 13 s and `put` took 24 s.
+Cargo built the listing example in release mode in 1 min 18 s. All four measurements
+below completed. The quiet sidecar suite passed in 7 min 5 s.
+
+With 20 busy loops the rig's own `broker_test.py` failed with `BrokenPipeError`.
+Cargo stopped at the first failing test binary (`accept_machine`), so the remaining
+binaries did not run. Fetch succeeded and, after destroy, verify found nothing left.
+The manager will rerun the loaded suite with `--no-fail-fast` as shown above.
+
+Keep both suite logs. To repeat the measurement, build this example on the guest after `put`.
 ```bash
 rig run -- bash -ec 'mkdir -p crates/workriver-sidecar/examples; echo "$1" >crates/workriver-sidecar/examples/listing.rs; cargo build --locked --release -p workriver-sidecar --example listing' _ '
 use workriver_sidecar::process::{System, Table, Listed};
