@@ -118,7 +118,7 @@ connection; no flag of a connection stands for it.
 fails (X11), when its close is accounted for, when a later start is claimed or when
 the machine service starts again and names this start as one it could not end (M1).
 
-**A kept command's apply is a binding of its own** ([services.md](services.md) section 7).
+**A kept command's apply is a binding of its own (L3)** ([services.md](services.md) section 7).
 A command that is a row of its machine's command table is authorized as the agent that row
 names, as that agent is at the apply (its role, its scope, the states of the row it
 calls), whatever became of the token it was given with and whichever start of that agent is
@@ -138,7 +138,7 @@ Agents here are managers.
 |---|---|---|---|---|---|
 | W1 | `project add` | project.make · the new project | user | — | —. The same unit makes its manager's agent row, `closed` with start number 0 ([data.md](data.md) 6.1) |
 | W2 | `project edit` (title, models) | project.edit · the project | user | — | not archived |
-| W2a | `manager machine` (where a project's manager runs). **Not built yet: no route and no action of its own in the table; it comes with the second machine (N5)** | agent.machine · the project's manager | user | — | the project not archived; **the manager closed or stopped**; the new machine registered and `active`, as W12 asks ([services.md](services.md) 6.5). The unit sets the manager's `machine_id` and empties its `session` ([data.md](data.md) section 2; decision 185). From then the machine the row names claims its starts (X10, X12), in that machine's folder for it, and the machine it left starts it no more |
+| W2a | `manager machine` (where a project's manager runs). **Not built yet: no route and no action of its own in the table; it comes with the second machine (L4)** | agent.machine · the project's manager | user | — | the project not archived; **the manager closed or stopped**; the new machine registered and `active`, as W12 asks ([services.md](services.md) 6.5). The unit sets the manager's `machine_id` and empties its `session` ([data.md](data.md) section 2; decision 185). From then the machine the row names claims its starts (X10, X12), in that machine's folder for it, and the machine it left starts it no more |
 | W3 | `project repo add`, `project repo edit`, `project repo remove` | project.repository · the repository (its project) | user | — | add: the name is free in that project, **is not `.local` and does not end in `.worktrees`**; a remote URL, or a local path with its machine. **The name is not changed afterwards** (the places follow from it). edit of the source, and remove: no line in that repository is open |
 | W5 | `project archive` | project.archive · the project | user | — | open |
 | W6 | `project start-again` | project.start_manager · the project | user | — | its manager is closed or stopped. **Refused when the manager's machine is `removed`**, with the reason, the way out (W2a: another machine for the manager) and that work not pushed stays on the removed machine ([services.md](services.md) 6.5) |
@@ -238,7 +238,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R22 | Change notices | The kind of what changed, for the page ([services.md](services.md) 4.3) | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
 | R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), in the page's words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it; for an agent the user may read (R12): every delivery of it that has not ended, whoever sent it, with its kind, its sender, its first line, how long it has waited and its state (no place: page.md 5.3); and the user's last stop and last close of it that ended | user | — |
-| R25 | `workriver kept`. **Not built yet: no route; it comes with an agent's commands through its machine's service (N5)** | The caller's own kept commands: the rows of its machine's command table of the agent whose token it is asked with, each with its outcome; answered by that machine service ([services.md](services.md) section 7) | manager; teamlead; worker; blind worker | itself |
+| R25 | `workriver kept`. **Not built yet: no route; it comes with an agent's commands through its machine's service (L3)** | The caller's own kept commands: the rows of its machine's command table of the agent whose token it is asked with, each with its outcome; answered by that machine service ([services.md](services.md) section 7) | manager; teamlead; worker; blind worker | itself |
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.
 
@@ -308,7 +308,7 @@ What a machine sends:
 | M3 | That a sidecar's connection to the machine service ended | the machine | — | X18, by [runtime.md](runtime.md) 12.3: the binding is gone. The row is found by agent and start; one for a start the row has left changes nothing |
 | M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine | — | X18 and X11, by runtime.md 12.3. The row is found by agent and start; one for a start the row has left changes nothing |
 | M5 | The harnesses found | the machine | The machine, command table and request on this connection | Show a path and version or a reason per selection. A repeated answer has no second effect |
-| M6 | An agent's command | the machine | — | The row of sections 3 to 6 that it is, as that agent. Kept (with the command table's identity and its `seq`): applied once, in `seq` order, in a unit that also moves the position and writes the outcome beside it; asked again for the command at the position, that outcome. A kept command refused: its agent is told by one notice ([services.md](services.md) section 7) |
+| M6 | An agent's command (L3) | the machine | — | The row of sections 3 to 6 that it is, as that agent. Kept (with the command table's identity and its `seq`): applied once, in `seq` order, in a unit that also moves the position and writes the outcome beside it; asked again for the command at the position, that outcome. A kept command refused: its agent is told by one notice ([services.md](services.md) section 7) |
 | M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
 | M8 | What came of an order | the machine | — | By the order's row below, found by the order's id. Check a reported start as at M1. A proof pauses work and M8 itself is refused during the pause (machines.md 7.3) |
 | M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id |
@@ -389,7 +389,7 @@ Each calls its own module's write, reads the present state, and is safe to run a
   teamlead's stop with the data service killed after its unit (given at the next `hello`,
   one interrupt); the machine service killed with an entry begun (every sidecar of before
   ended by KILL; the entry `unknown` when the next start opens the file, its sender told
-  then; each agent that may be started is started once; kept commands applied).
+  then; each agent that may be started is started once; kept commands applied from L3).
 - **The command line is never the user**: a command with no agent's token, or with one
   refused, acts as nobody.
 - **To-dos and branches**: `todo start` twice on one to-do (one intent; the second

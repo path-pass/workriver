@@ -72,8 +72,9 @@ impl Program {
     }
 }
 
-// On every exit, including a cut link, the group ends what the program
-// started and the pid ends the program itself even if it changed groups.
+// On every exit from the check, including a cut link, end the group and
+// the program by pid even if it changed groups. If a signal ends the machine
+// service during the check, the program runs until it exits on its own.
 struct Group(libc::pid_t);
 
 impl Drop for Group {

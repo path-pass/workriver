@@ -61,7 +61,7 @@ Not repeated here. Each row is settled where it points.
 | Events, snapshots, observations; positions; one bound connection; a machine service started again | services.md 5 |
 | Orders and reports, acted on once per id; the machine's record of its acts | services.md 6.2; sidecar.md 4.1, 6.0 |
 | A machine cut off: three facts kept apart; a machine removed | services.md 6.3, 6.5 |
-| An agent's commands: a row first, kept, applied once in order, one outcome | services.md 7 |
+| An agent's commands: a row first, kept, applied once in order, one outcome | services.md 7 (L3) |
 | The output: its path, its pages, its tables | services.md 8; data.md 6.2 |
 | What is sent to an agent across a cut, and every failure of it | delivery.md, whole; its section 8 |
 | The tables: `machine`, `agent_position`, `output_file`, `output`, `command`, `action` | data.md 6 |
@@ -751,7 +751,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 
 | What happens | What follows | By |
 |---|---|---|
-| The link is cut in the middle of a turn | The turn goes on; its events are in the agent's file; nothing new reaches the agent. Back: a look, what is owed, kept commands in order, the `give` with everything not ended, output behind all else | services.md 5.3, 6.3; delivery.md section 8 |
+| The link is cut in the middle of a turn | The turn goes on; its events are in the agent's file; nothing new reaches the agent. Back: a look, what is owed, kept commands in order (L3), the `give` with everything not ended, output behind all else (L2) | services.md 5.3, 6.3; delivery.md section 8 |
 | Cut while a page of output, a command or a report is on its way | The request fails or its answer is lost. It is sent again and answered as the first was: the output by its position, the command by its `seq` and the one outcome, the report by the order's id | services.md 5, 7 |
 | Cut in the middle of a push | A push has its own connection (5.4). If that was cut too: git moves a ref only after every object is there, and discards what came of a push that did not end, so the mirror's refs are as before; the next look pushes again, from nothing. If it was not, the push goes on and ends | 5.3, 5.4 |
 | A push whose connection died without closing | Ended after 30 s by its ssh's own probe. The look it held is then free | 5.4 |
@@ -1006,12 +1006,12 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L1** Two processes without ssh | The product entries, local settings and row, project directories, M0 to M5, M8, process lists (O6/M9), O1 to O5 except behaviour tests | The cuts and separate checks below. Both launch orders and a single shared directory too. W33 checks selected programs and confirms again. The product build excludes test code. See [product-path.md](product-path.md) 7 for progress |
 | **C3** Password sign-in | Form, stored sessions and password command over the socket file | While paused, sign in and out and change the password. Z0 checks the first screen |
 | **L2** The output at the data service (step 6) | The sender; the two tables; the page's read from them | A backlog built while the machine service is stopped, then sent; killed in the middle of a page; a file made again; a row larger than a page; nothing stored twice, nothing missing, in order. Check an output file alone going back, refusal of pages during a pause and the output file measurements of section 11 item 12 |
-| **L3** An agent's commands (step 7) | The user's act of Q9. The command table; kept; the one outcome; the `seq` rule at M6 (3.3); `workriver kept`; the notice of a refusal | A first opening with commands refused. A highest `seq` below the position refused before any command can get another command's answer. Test Q9 and a kept command applied once across R1m. Commands given with the data service stopped, then applied in order; the data service killed between the apply and the answer; a command of an agent closed meanwhile; a `seq` below the position, and of another table: refused, nothing applied. **The data service put back (7.3)**: its directory is copied, commands are applied, it is stopped, the copy is put back, it is started. At the machine's opening it stops: a write of the page is refused with the line, **a sign-in is taken and the machine shows connected**, an agent's command is kept and not applied, every read answers, the line names the machine and the two numbers. Started again: stopped again. The machine removed: writes are taken. The same with a `seq` beyond the position given at M6 while bound. **At C2's merge**: the sandbox sentence (3.5) is in the guide each adapter gives, at a start and after a changed guide (a test of the lines). With a real Codex and a model, in the acceptance: an agent's real workriver command, asked to leave the sandbox, approved, applied |
+| **L3** An agent's commands (step 7) | The user's act of Q9. The command table; kept; the one outcome; the `seq` rule at M6 (3.3); `workriver kept`; the notice of a refusal | A first opening with commands refused. A highest `seq` below the position refused before any command can get another command's answer. Test Q9, a kept command applied once across R1m and the cuts of 12.1 not cut in L1. Commands given with the data service stopped, then applied in order; the data service killed between the apply and the answer; a command of an agent closed meanwhile; a `seq` below the position, and of another table: refused, nothing applied. **The data service put back (7.3)**: its directory is copied, commands are applied, it is stopped, the copy is put back, it is started. At the machine's opening it stops: a write of the page is refused with the line, **a sign-in is taken and the machine shows connected**, an agent's command is kept and not applied, every read answers, the line names the machine and the two numbers. Started again: stopped again. The machine removed: writes are taken. The same with a `seq` beyond the position given at M6 while bound. **At C2's merge**: the sandbox sentence (3.5) is in the guide each adapter gives, at a start and after a changed guide (a test of the lines). With a real Codex and a model, in the acceptance: an agent's real workriver command, asked to leave the sandbox, approved, applied |
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check the two-minute reminder even for work assigned before the first connection. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
-| **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room |
+| **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
 | **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over `ssh://`; L1's settings extended with the join's three values and the two places; the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over `ssh://` with `git-receive-pack` on the login's `PATH`, a push ended with the link, and, with the `sshd` process stopped by STOP, a network that answers nothing |
-| **L8** The acceptance | Nothing | Section 12.2 |
+| **L8** The acceptance | Nothing | Section 12.2 and the cuts of 12.1 not cut in L1 |
 
 **L1 process tests.** `tests/process.rs` with `--link all` runs one unbroken
 control at each point in `tests/link/mod.rs` before cutting there. D kills
@@ -1041,8 +1041,9 @@ up. Restart the killed service on its own files. There are 16 controls and
 **Other checks, outside the 30 cuts.** `link_disconnect` drops the link alone
 (sidecar.md 14.1.1, C1). `link_late_holder`, `old_*` and `link_restart_rows`
 check old processes, exceptions and which agents can resume. The consumer,
-sidecar and store tests cover local transaction and file boundaries. Repeated
-orders, late reports and lost confirmations are also tested separately.
+sidecar and store tests cover local transaction and file boundaries.
+Separate checks cover repeated orders, late reports and a lost HTTP
+confirmation for an `End` result.
 A local check does not imply a kill of each service at that point.
 
 - `link/tests.rs` checks table ownership after removal, replacement of a binding
@@ -1054,6 +1055,29 @@ A local check does not imply a kill of each service at that point.
   covers the other proof and the result that ended offline. Neither proof
   permits local removal. The pause tests hold background work and resume it.
   The page tests use the development sign-in.
+
+**Not cut in L1.**
+
+- Interrupt the first entry before commit, then give the delivery again.
+  No further cut is planned. This is one SQLite unit, so the file has no entry.
+  `a_delivery_whose_entry_never_reached_the_file_is_given_to_the_next_start` checks that
+  case from outside the transaction. `a_delivery_given_twice_is_one_entry_stated_twice`
+  checks a replay after commit.
+- In L6 reconnect the same sidecar with the entry still to do, then take it back.
+  `an_entry_to_do_goes_on_at_the_next_start` covers a new start and
+  `a_take_back_of_a_message_to_do_ends_it_taken_back` covers taking back queued work.
+- In L6 cut after committing `begun` and before the first byte. Check recovery
+  with the original sidecar and with its replacement. `begun_is_committed_before_the_first_byte`
+  checks the order and `a_new_start_ends_what_the_last_began_unknown` checks replacement.
+- In L8 replace the sidecar while its first close entry is still uncommitted.
+  `a_close_waits_while_the_sidecar_is_neither_bound_nor_known_dead` checks the wait.
+  `a_close_with_the_sidecar_dead_is_effect_by_the_sweep_and_every_other_row_stays`
+  checks the sweep after death.
+- In L3 lose the confirmation after commit for each kind of order
+  (`Start`, `End`, `Sweep`). `a_lost_confirmation_repeats_the_same_outcome_after_the_pause`
+  uses `End`. D-C5 covers a late sweep report after settlement. In L8 kill the machine service after
+  the end signal and before its result is recorded. D-T3 kills the data service there.
+  M-T2 kills the machine service after the result is recorded. L1 has no M-T3.
 
 **The order, what each needs before it starts, and its size.** The sizes are estimates
 of changed lines, product and tests together, from what each slice lists in section 10
