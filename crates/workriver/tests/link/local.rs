@@ -6,21 +6,21 @@ use workriver_sidecar::protocol::{EntryState, ToDaemon};
 pub struct Remote {
     root: PathBuf,
     worker: Mutex<Option<Conn>>,
-    pub server: Arc<workriver::link::server::Server>,
     restarted: bool,
 }
 
 impl Remote {
-    pub fn new(root: &Path, spy: &Arc<Spy>, opened: &mut Opened) -> Remote {
-        let mut server = opened.machine_server();
-        let tap = Arc::downgrade(spy);
-        server.notice = Some(Arc::new(move |event| {
-            if let Some(spy) = tap.upgrade() { spy.remote.get().unwrap().notice(event) }
-        }));
-        Remote { root: root.to_owned(), worker: Mutex::default(), server: Arc::new(server), restarted: root.join("prepared").exists() }
+    pub fn observe(root: &Path, opened: &Opened) {
+        let gates = &opened.link().gates;
+        let remote = Arc::new(Remote { root: root.to_owned(), worker: Mutex::default(), restarted: root.join("prepared").exists() });
+        let orders = remote.clone();
+        let frames = remote.clone();
+        assert!(gates.before_order.set(Box::new(move |order| orders.before_order(order))).is_ok());
+        assert!(gates.before_frame.set(Box::new(move |conn, frame| frames.frame(conn, frame))).is_ok());
+        assert!(gates.notice.set(Arc::new(move |event| remote.notice(event))).is_ok());
     }
 
-    pub fn before_order(&self, order: &MachineOrder) {
+    fn before_order(&self, order: &MachineOrder) {
         match order {
             MachineOrder::Start(l) if l.role == Role::Worker => {
                 fs::write(self.root.join("worker"), l.agent.as_str()).unwrap();
@@ -32,7 +32,7 @@ impl Remote {
         }
     }
 
-    pub fn frame(&self, conn: Conn, frame: &FromDaemon) {
+    fn frame(&self, conn: Conn, frame: &FromDaemon) {
         if *guard(&self.worker) == Some(conn)
             && let FromDaemon::Give { deliveries } = frame
         {
@@ -43,7 +43,7 @@ impl Remote {
         }
     }
 
-    pub fn notice(&self, e: &Event) {
+    fn notice(&self, e: &Event) {
         let reopened = self.restarted || self.root.join("restore").exists();
         match e {
             Event::Connected { agent, conn, .. } => {

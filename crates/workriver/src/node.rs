@@ -33,6 +33,7 @@ use workriver_chat::{Chat, TeamOf};
 use crate::store::Sqlite;
 use crate::link::server::{Listener, Server};
 
+#[cfg(feature = "stand-in")]
 use crate::agents::sidecars::Attach;
 use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Runtime, Timings, WorkFacts};
 use crate::delivery::{self, Deliveries};
@@ -93,14 +94,18 @@ pub struct Parts {
     pub merges: &'static Merges<'static, Sqlite>,
 }
 
+enum Service {
+    Data(Arc<Server>),
+    #[cfg(feature = "stand-in")]
+    Local(Arc<dyn Attach>),
+}
+
 /// A daemon put together and not started: its store is open and its change notice goes into
 /// the queue, and nothing reads the queue yet.
 pub struct Opened {
-    shared: Arc<Sqlite>,
     parts: Parts,
     handle: Handle,
-    local: Option<Arc<dyn Attach>>,
-    link: Option<Arc<Server>>,
+    service: Service,
     /// Bound at the open, served at the start.
     listener: std::net::TcpListener,
     instance: Instance,
@@ -146,7 +151,7 @@ pub fn take_lock(data: &Path) -> anyhow::Result<File> {
 }
 
 /// The data service and the machine service can share a directory.
-pub(crate) fn serve_lock(data: &Path) -> anyhow::Result<File> {
+pub fn serve_lock(data: &Path) -> anyhow::Result<File> {
     named_lock(data, "serve.lock")
 }
 
@@ -167,6 +172,7 @@ fn leak<T>(t: T) -> &'static T {
 
 impl Node {
     /// Puts the daemon together and starts it: [`Node::open`], then [`Opened::start`].
+    #[cfg(feature = "stand-in")]
     pub fn start(s: Settings, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Node> {
         Node::open(s, runtime)?.start()
     }
@@ -174,6 +180,7 @@ impl Node {
     /// Puts the daemon together, up to the store's change notice: the data directory's lock,
     /// the store, the queue's handle, the runtime made by `runtime` from it and the port the
     /// listener was bound to, the modules.
+    #[cfg(feature = "stand-in")]
     pub fn open(s: Settings, runtime: impl FnOnce(&Handle, u16) -> Arc<dyn Attach>) -> anyhow::Result<Opened> {
         // The directory keeps others out of everything in it, whatever each file's own mode:
         // no process-wide mask is set, which the harness would inherit in the user's project.
@@ -185,16 +192,16 @@ impl Node {
         workriver_sidecar::host::lock::Holder::me(None)
             .and_then(|h| h.write(&lock, &lock_path))
             .context("the daemon's identity cannot be written into its lock")?;
-        Self::assemble(s, lock, |h, port| Some(runtime(h, port)))
+        Self::assemble(s, lock, |h, port, _| Service::Local(runtime(h, port)))
     }
 
     /// The data service. The caller has taken serve.lock before reading
     /// anything of the directory or publishing its status.
-    pub(crate) fn data(s: Settings, lock: File) -> anyhow::Result<Opened> {
-        Self::assemble(s, lock, |_, _| None)
+    pub fn data(s: Settings, lock: File) -> anyhow::Result<Opened> {
+        Self::assemble(s, lock, |_, _, db| Service::Data(Arc::new(Server::new(db))))
     }
 
-    fn assemble(s: Settings, lock: File, make: impl FnOnce(&Handle, u16) -> Option<Arc<dyn Attach>>) -> anyhow::Result<Opened> {
+    fn assemble(s: Settings, lock: File, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
         let shared = Arc::new(Sqlite::open_main(&s.data).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
@@ -210,11 +217,11 @@ impl Node {
         let port = listener.local_addr().context("the listener's address cannot be read")?.port();
         let team_of: TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|t| t.map(|(project, _)| project));
         let handle = Handle::new();
-        let local = make(&handle, port);
-        let link = local.is_none().then(|| Arc::new(Server::new(shared.clone())));
-        let runtime: &'static dyn Runtime = match &local {
-            Some(rt) => &**leak(rt.clone()),
-            None => &**leak(link.as_ref().unwrap().clone()),
+        let service = make(&handle, port, shared.clone());
+        let runtime: &'static dyn Runtime = match &service {
+            Service::Data(server) => &**leak(server.clone()),
+            #[cfg(feature = "stand-in")]
+            Service::Local(rt) => &**leak(rt.clone()),
         };
         let me: &'static MachineId = leak(s.me.clone());
         let data: &'static Path = leak(s.data.clone());
@@ -234,24 +241,38 @@ impl Node {
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
         let parts = Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges };
-        if let Some(server) = &link { server.connect(parts, handle.clone()); }
-        Ok(Opened { shared, parts, handle, local, link, listener, instance, timings: s.timings, lock })
+        match &service {
+            Service::Data(server) => server.connect(parts, handle.clone()),
+            #[cfg(feature = "stand-in")]
+            Service::Local(_) => {}
+        }
+        Ok(Opened { parts, handle, service, listener, instance, timings: s.timings, lock })
     }
 
 }
 
 impl Opened {
-    /// Assemble the data service's end of the link before starting the consumer.
-    pub fn machine_server(&mut self) -> crate::link::server::Server {
-        self.local = None;
-        let server = Server::new(self.shared.clone());
-        server.connect(self.parts, self.handle.clone());
+    #[cfg(feature = "stand-in")]
+    pub fn link(&self) -> &Arc<Server> {
+        let Service::Data(server) = &self.service else { panic!("the local control has no link") };
         server
+    }
+
+    /// Start only the machine listener when the test needs to inspect
+    /// the opening's commit and queue before any consumer pass.
+    pub fn listen(&self, rt: &tokio::runtime::Runtime) -> anyhow::Result<tokio::task::JoinHandle<anyhow::Result<()>>> {
+        let server = match &self.service {
+            Service::Data(server) => server.clone(),
+            #[cfg(feature = "stand-in")]
+            Service::Local(_) => anyhow::bail!("the local control has no link"),
+        };
+        let socket = rt.block_on(Listener::under(self.parts.data, self.lock.try_clone()?))?;
+        Ok(rt.spawn(socket.serve(server)))
     }
 
     #[cfg(feature = "dev")]
     pub(crate) fn on_opening(&self, report: fn(&MachineId, Result<(), &str>)) {
-        self.link.as_ref().unwrap().opening_result.set(report).unwrap();
+        self.link().opening_result.set(report).unwrap();
     }
 
     /// What was put together: a caller may read and record through it before the start.
@@ -266,28 +287,27 @@ impl Opened {
     /// The listener's runtime, the consumer's thread, this machine's sampling, then `http` on
     /// the bound listener.
     pub fn start(self) -> anyhow::Result<Node> {
-        let Opened { shared: _, parts, handle, local, link, listener, instance, timings, lock } = self;
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
+        if matches!(&self.service, Service::Data(_)) { self.listen(&server)?; }
+        let Opened { parts, handle, service, listener, instance, timings, lock } = self;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?
         };
         let addr = listener.local_addr()?;
-        if let Some(link) = link {
-            let socket = server.block_on(Listener::under(parts.data, lock.try_clone()?))?;
-            server.spawn(socket.serve(link));
-        }
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
         let load = Arc::new(crate::metrics::Load::default());
         server.spawn(crate::metrics::sample(Arc::clone(&load)));
         let entry = Arc::new(crate::http::Entry::new(parts, instance.0, addr.port(), load));
         entry.changes.on_consumer(&handle);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        if let Some(rt) = local {
-            server.spawn(crate::http::serve(listener, entry, rt, rx));
-        } else {
-            let app = crate::http::data_router(entry);
-            server.spawn(crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS));
+        match service {
+            #[cfg(feature = "stand-in")]
+            Service::Local(rt) => { server.spawn(crate::http::serve(listener, entry, rt, rx)); }
+            Service::Data(_) => {
+                let app = crate::http::data_router(entry);
+                server.spawn(crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS));
+            }
         }
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
     }

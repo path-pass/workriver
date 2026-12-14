@@ -222,7 +222,7 @@ fn daemon(args: &[String]) -> i32 {
                 });
                 let gate = sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() };
                 if first {
-                    c.rt.gate(gate);
+                    c.local().gate(gate);
                     vec![c.start_x_unwaited().as_str().to_owned()]
                 } else {
                     c.start_x();
@@ -231,7 +231,7 @@ fn daemon(args: &[String]) -> i32 {
                     // The test's guard reads the same list and ends it.
                     std::mem::forget(s);
                     c.stop_dead(&x, 1);
-                    c.rt.gate(gate);
+                    c.local().gate(gate);
                     assert_eq!(c.resume(&x), 2);
                     vec![x.as_str().to_owned()]
                 }
@@ -262,7 +262,7 @@ fn daemon(args: &[String]) -> i32 {
                                 }
                             }
                         });
-                        c.rt.gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
+                        c.local().gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
                         c.close(&x, 1);
                         vec![x.as_str().to_owned()]
                     }
@@ -282,7 +282,7 @@ fn daemon(args: &[String]) -> i32 {
                                 }
                             }
                         });
-                        c.rt.gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
+                        c.local().gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
                         assert_eq!(c.resume(&x), 2);
                         vec![x.as_str().to_owned()]
                     }
@@ -338,7 +338,7 @@ fn daemon(args: &[String]) -> i32 {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                 });
-                c.rt.gate(sidecars::Gates { written: Some(at_written), forked: Some((data.with_extension("forked"), data.with_extension("go2"))), listing: None, ..sidecars::Gates::default() });
+                c.local().gate(sidecars::Gates { written: Some(at_written), forked: Some((data.with_extension("forked"), data.with_extension("go2"))), listing: None, ..sidecars::Gates::default() });
                 vec![c.start_x_unwaited().as_str().to_owned()]
             } else if let Some(shapes) = args.iter().position(|a| a == "--shapes").map(|i| args[i + 1].clone()) {
                 // The worker up with these shapes of its harness; the test's guard reads the
@@ -378,7 +378,7 @@ fn daemon(args: &[String]) -> i32 {
             let held = Arc::new(Held::default());
             guard(&held.refuse).insert(harness_of(&data.join("agents").join(x.as_str())).unwrap().0);
             let table: Arc<dyn workriver_sidecar::process::Table + Send + Sync> = held;
-            up.rt.gate(sidecars::Gates { table: Some(Arc::clone(&table)), ..sidecars::Gates::default() });
+            up.rt.as_ref().unwrap().gate(sidecars::Gates { table: Some(Arc::clone(&table)), ..sidecars::Gates::default() });
             let c = Case::from_up(up, &data, port);
             c.close(&x, 1);
             let e = entries_of(&c.list(), harness_of(&c.dir(&x)).unwrap()).remove(0).entry;
@@ -393,8 +393,8 @@ fn daemon(args: &[String]) -> i32 {
                     }
                 }
             });
-            c.rt.gate(sidecars::Gates { sweep_at: Some(hold), table: Some(table), ..sidecars::Gates::default() });
-            c.rt.sweep(&ActionId(action.into()), &SweepTarget::Processes(vec![entry_from(&line)]));
+            c.local().gate(sidecars::Gates { sweep_at: Some(hold), table: Some(table), ..sidecars::Gates::default() });
+            c.local().sweep(&ActionId(action.into()), &SweepTarget::Processes(vec![entry_from(&line)]));
             std::mem::forget(c);
         }
         None => {
@@ -449,7 +449,7 @@ impl Default for Opts {
 
 struct Up {
     opened: Opened,
-    rt: Arc<Sidecars>,
+    rt: Option<Arc<Sidecars>>,
     spy: Arc<Spy>,
 }
 
@@ -482,7 +482,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
             Arc::new(Spied { inner: r, spy: Arc::clone(&spy) })
         },
     )?;
-    Ok(Up { opened, rt: rt.unwrap(), spy })
+    Ok(Up { opened, rt, spy })
 }
 
 /// The ids a case needs, kept in the data directory for a daemon started on it again.
@@ -514,7 +514,7 @@ impl Names {
 struct Case {
     data: PathBuf,
     port: u16,
-    rt: Arc<Sidecars>,
+    rt: Option<Arc<Sidecars>>,
     spy: Arc<Spy>,
     node: Option<daemon_node::Node>,
     n: node::Node,
@@ -547,6 +547,10 @@ impl Drop for Case {
 }
 
 impl Case {
+    fn local(&self) -> &Sidecars {
+        self.rt.as_deref().expect("single-process case")
+    }
+
     /// A daemon in this process over a new data directory, its team's lead up and its worker
     /// `x` started by the lead and idle.
     fn new() -> Case {
@@ -611,7 +615,7 @@ impl Case {
         let users = Some(Users { user, project, manager: manager.clone() });
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
-        if delegated && c.spy.remote.get().is_some() {
+        if delegated && c.rt.is_none() {
             link::up(&c, &lead, 1);
         } else if delegated {
             c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
@@ -805,7 +809,9 @@ impl Case {
             .map(Result::unwrap)
             .collect();
         out.push_str(&format!("\ndeliveries:\n{}", ds.join("\n")));
-        out.push_str(&format!("\nconnections held: {}; hellos: {:?}", self.rt.connections(), guard(&self.spy.hellos)));
+        if let Some(rt) = &self.rt {
+            out.push_str(&format!("\nconnections held: {}; hellos: {:?}", rt.connections(), guard(&self.spy.hellos)));
+        }
         if let Ok(dirs) = std::fs::read_dir(self.data.join("agents")) {
             for d in dirs.flatten() {
                 let harness = std::fs::read_to_string(d.path().join("harness.log")).unwrap_or_default();
@@ -1012,7 +1018,6 @@ fn free_port() -> u16 {
 #[derive(Default)]
 struct Spy {
     previous: Mutex<Option<(agents::Agents<'static, Sqlite>, AgentId, u32)>>,
-    remote: std::sync::OnceLock<link::Remote>,
     first_give: Mutex<std::collections::HashMap<Conn, Vec<String>>>,
     /// The spawns the machine made.
     spawns: Mutex<Vec<AgentId>>,
@@ -1097,47 +1102,31 @@ struct Spied {
     spy: Arc<Spy>,
 }
 
-impl Spied {
-    fn runtime(&self) -> &dyn Runtime {
-        match self.spy.remote.get() {
-            Some(m) => m.server.as_ref(),
-            None => self.inner.as_ref(),
-        }
-    }
-}
-
 impl Runtime for Spied {
     fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
-        match self.spy.remote.get() {
-            Some(m) => {
-                m.before_order(&order);
-                self.runtime().order(order, pending);
-            }
-            None => self.run_order(order, pending),
-        }
+        self.run_order(order, pending)
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
         if let FromDaemon::Give { deliveries } = &frame {
             guard(&self.spy.first_give).entry(to).or_insert_with(|| deliveries.iter().map(|d| d.id.clone()).collect());
         }
-        if let Some(m) = self.spy.remote.get() { m.frame(to, &frame); }
-        self.runtime().publish(to, frame)
+        self.inner.publish(to, frame)
     }
 
     fn hang_up(&self, conn: Conn) {
-        self.runtime().hang_up(conn)
+        self.inner.hang_up(conn)
     }
 
     fn hang_up_all(&self) {
         if self.spy.panic_hang_up.load(Ordering::SeqCst) {
             panic!("the test's runtime panics in hang_up_all");
         }
-        self.runtime().hang_up_all()
+        self.inner.hang_up_all()
     }
 
     fn processes(&self) -> Result<agents::Seen, String> {
-        self.runtime().processes()
+        self.inner.processes()
     }
 }
 
@@ -1813,7 +1802,7 @@ fn r1() {
     d.kill();
     // A daemon on that directory and port.
     let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-    c.until("both sidecars bound again", || c.rt.connections() == 2 && c.state(&x) == AgentState::Working);
+    c.until("both sidecars bound again", || c.local().connections() == 2 && c.state(&x) == AgentState::Working);
     let until_t = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until_t {
         let a = c.agent(&x);
@@ -1861,11 +1850,11 @@ fn c1() {
     let (gx, gl) = (c.agent(&x).generation, c.agent(&lead).generation);
     let p = sidecar_of(&c.dir(&x)).unwrap();
     let before = [c.spy.hellos_of(&x), c.spy.hellos_of(&lead)];
-    c.rt.hang_up_all();
+    c.local().hang_up_all();
     // Each says `hello` again, on a connection of its own that is new.
     c.until("both bound again, each on a new connection", || {
         [&x, &lead].iter().zip(&before).all(|(a, b)| c.spy.hellos_of(a).iter().any(|k| !b.contains(k) && k.0 > b.iter().map(|k| k.0).max().unwrap_or(0)))
-            && c.rt.connections() == 2
+            && c.local().connections() == 2
     });
     c.settle();
     for (a, g) in [(&x, gx), (&lead, gl)] {
@@ -1995,7 +1984,7 @@ fn r2() {
     d2.kill();
     // A second start with nothing new: nothing applied.
     let c = Case::again(&data, port, Some(owner), &Opts::default(), true);
-    c.until("both sidecars bound", || c.rt.connections() == 2);
+    c.until("both sidecars bound", || c.local().connections() == 2);
     c.settle();
     c.holds("nothing applied again", || {
         c.moves(&m).is_empty() && c.count("SELECT COUNT(*) FROM message") == after && c.position(&x) == Some((1, head)) && c.state(&x) == AgentState::Idle && c.agent(&x).turn == 1
@@ -2014,11 +2003,11 @@ fn k1x() {
     let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
     freeze(&dir, g);
     c.until("the row lost", || c.state(&lead) == AgentState::Lost);
-    c.until("its connection ended by the silence bound", || c.rt.connections() == 1);
+    c.until("its connection ended by the silence bound", || c.local().connections() == 1);
     c.until("looked at: not known, the runtime holds the child", || c.spy.not_known_of(&lead) > 0);
     // A sidecar that hangs has not exited: the runtime still holds it, and its exit is the
     // event.
-    assert_eq!(c.rt.child_pid(&lead, g), Some(sidecar.0), "a sidecar that hangs is still the runtime's child");
+    assert_eq!(c.local().child_pid(&lead, g), Some(sidecar.0), "a sidecar that hangs is still the runtime's child");
     crash(&dir, g);
     c.until("the harness gone with its sidecar", || !alive(harness.0, harness.1));
     c.until("the next generation up", || c.agent(&lead).generation == g + 1 && c.state(&lead) == AgentState::Idle);
@@ -2069,7 +2058,7 @@ fn k3() {
     let x = Names::read(&data).x.unwrap();
     d.kill();
     let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-    c.until("both bound again", || c.rt.connections() == 2 && c.state(&x) == AgentState::Idle);
+    c.until("both bound again", || c.local().connections() == 2 && c.state(&x) == AgentState::Idle);
     let (p, gx) = (sidecar_of(&c.dir(&x)).unwrap(), c.agent(&x).generation);
     freeze(&c.dir(&x), gx);
     c.until("the row lost", || c.state(&x) == AgentState::Lost);
@@ -2248,7 +2237,7 @@ fn l2() {
     std::fs::write(dir.join("mute"), "").unwrap();
     std::fs::remove_file(&hold).unwrap();
     let p = sidecar_of(&dir).unwrap();
-    c.until("its sidecar bound", || c.rt.connections() == 2);
+    c.until("its sidecar bound", || c.local().connections() == 2);
     let harness = until("its harness started", || harness_of(&dir));
     assert_eq!(c.state(&x), AgentState::Starting);
     c.until("the launch failed", || c.state(&x) == AgentState::Stopped);
@@ -2313,25 +2302,25 @@ fn a2() {
     let lead = c.names.lead.clone();
     let g = c.agent(&x).generation;
     let token = c.sidecar_token(&x);
-    let first = c.rt.bounds().first;
+    let first = c.local().bounds().first;
     // A first frame that is not `hello`.
     let mut w = Ws::connect(c.port, &token);
     assert!(w.send(frame()));
     assert!(w.closed_within(BOUND), "a first frame not hello: closed");
-    c.until("nothing bound", || c.rt.connections() == 1);
+    c.until("nothing bound", || c.local().connections() == 1);
     // None within the bound.
     let t = Instant::now();
     let mut w = Ws::connect(c.port, &token);
     assert!(w.closed_within(BOUND), "no first frame: closed");
     assert!(t.elapsed() >= first.mul_f64(0.9), "closed at the bound, not before: {:?}", t.elapsed());
-    c.until("nothing bound", || c.rt.connections() == 1);
+    c.until("nothing bound", || c.local().connections() == 1);
     // A first frame over the size bound.
     let mut w = Ws::connect(c.port, &token);
     let mut big: serde_json::Value = serde_json::from_str(&hello(&x, g)).unwrap();
     big["params"]["pad"] = json!("x".repeat(100 * 1024));
     w.send(big.to_string());
     assert!(w.closed_within(BOUND), "a frame over the bound: closed");
-    c.until("nothing bound", || c.rt.connections() == 1);
+    c.until("nothing bound", || c.local().connections() == 1);
     assert_eq!(c.state(&x), AgentState::Starting, "nothing bound for x");
     // A `hello` that names another agent: the binding is the token's agent. A message waits
     // for `x`; the connection that took it is `x`'s.
@@ -2371,19 +2360,19 @@ fn a3() {
     w.bind(&x, c.agent(&x).generation);
     c.until("x bound", || c.state(&x) == AgentState::Idle);
     // Its connection is the last one the runtime numbered: the highest that takes a frame.
-    let conn = (1..64).rev().map(Conn).find(|k| c.rt.publish(*k, FromDaemon::Give { deliveries: Vec::new() })).expect("a connection");
+    let conn = (1..64).rev().map(Conn).find(|k| c.local().publish(*k, FromDaemon::Give { deliveries: Vec::new() })).expect("a connection");
     // From here the test reads nothing on it. The frame that found it is the first one it
     // holds: the count starts at one.
     let end = Instant::now() + BOUND;
     let mut sent = 1u64;
-    while c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
+    while c.local().publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
         sent += 1;
         assert!(Instant::now() < end, "the buffer never filled after {sent} frames");
     }
-    assert!(sent >= c.rt.bounds().buffer as u64, "{sent}");
-    assert_eq!(c.rt.connections(), 1, "the connection it ended is gone at once");
-    assert!(!c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "that connection is ended");
-    c.until("that connection gone", || c.rt.connections() == 1);
+    assert!(sent >= c.local().bounds().buffer as u64, "{sent}");
+    assert_eq!(c.local().connections(), 1, "the connection it ended is gone at once");
+    assert!(!c.local().publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "that connection is ended");
+    c.until("that connection gone", || c.local().connections() == 1);
     // Another agent's frames go on.
     let lead = c.names.lead.clone();
     let m = thing(&c.post_as(Who::Agent { id: x.clone(), role: Role::Worker }, Recipient::Agent(lead.clone()), "reply"));
@@ -2594,9 +2583,9 @@ fn n1() {
                 until("the other child after its fork", || at.exists().then_some(()));
             })
         };
-        c.rt.gate(sidecars::Gates { written: Some(made), forked: None, listing: None, ..sidecars::Gates::default() });
+        c.local().gate(sidecars::Gates { written: Some(made), forked: None, listing: None, ..sidecars::Gates::default() });
         c.start_x();
-        c.rt.gate(sidecars::Gates::default());
+        c.local().gate(sidecars::Gates::default());
         let x = c.x();
         let xdir = c.dir(&x);
         let sidecar = sidecar_of(&xdir).unwrap();
@@ -2783,14 +2772,14 @@ fn ends_under_backpressure() {
     }
     std::thread::sleep(LOOK);
     let end = Instant::now() + BOUND;
-    while c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
+    while c.local().publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
         assert!(Instant::now() < end, "the buffer never filled");
     }
     // The daemon's own end first, while the consumer is still held: the connection takes no
     // more, and its end is in the queue, once.
     let queue = c.spy.queue.get().unwrap();
     until("its end in the queue", || (queue.ends_waiting(conn) > 0).then_some(()));
-    assert!(!c.rt.publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "the connection is cut");
+    assert!(!c.local().publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "the connection is cut");
     c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
     // Then the peer, which sees the end once it uses the connection, as a sidecar does.
     assert!(w.closed_when_used(BOUND), "the connection ends while its reader waits for room");
@@ -2878,7 +2867,7 @@ fn frame_panic_ends_the_connection() {
     *guard(&c.spy.panic_frame) = Some(conn);
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     assert!(w.closed_within(BOUND), "the socket closes");
-    c.until("its line gone", || c.rt.connections() == 1);
+    c.until("its line gone", || c.local().connections() == 1);
     c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
     std::fs::remove_file(&hold).unwrap();
 }
@@ -2957,11 +2946,11 @@ fn hang_up_writes_out_within_its_bound() {
     // More than the system's buffers hold, to a peer that reads nothing: the writer waits.
     let big = "r".repeat(1 << 20);
     for _ in 0..48 {
-        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone() }));
+        assert!(c.local().publish(conn, FromDaemon::Refused { reason: big.clone() }));
     }
     std::thread::sleep(LOOK);
     let t = Instant::now();
-    c.rt.hang_up(conn);
+    c.local().hang_up(conn);
     c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
     let took = t.elapsed();
     assert!(took < Duration::from_millis(3000), "cut 2 s after the hang-up: {took:?}");
@@ -2983,14 +2972,14 @@ fn hang_up_bound_while_a_frame_is_read() {
     // A writer that cannot write out (the peer reads nothing) ...
     let big = "r".repeat(1 << 20);
     for _ in 0..48 {
-        assert!(c.rt.publish(conn, FromDaemon::Refused { reason: big.clone() }));
+        assert!(c.local().publish(conn, FromDaemon::Refused { reason: big.clone() }));
     }
     // ... and a frame whose authentication is still reading when the hang-up comes.
     c.spy.slow_frame.store(4000, Ordering::SeqCst);
     assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
     c.until("the slow authentication runs", || c.spy.in_slow_frame.load(Ordering::SeqCst));
     let t = Instant::now();
-    c.rt.hang_up(conn);
+    c.local().hang_up(conn);
     c.until("its end told: the row lost", || c.state(&x) == AgentState::Lost);
     let took = t.elapsed();
     assert!(took < Duration::from_millis(2600), "cut 2 s after the hang-up, not after the read: {took:?}");
@@ -3318,7 +3307,7 @@ fn g2() {
         let table = Arc::new(Held::default());
         guard(&table.refuse).insert(s.pid("far"));
         let table: Arc<dyn workriver_sidecar::process::Table + Send + Sync> = table;
-        c.rt.gate(sidecars::Gates { written: None, forked: None, listing: Some(held), table: Some(table), ..sidecars::Gates::default() });
+        c.local().gate(sidecars::Gates { written: None, forked: None, listing: Some(held), table: Some(table), ..sidecars::Gates::default() });
         let agents = c.parts().agents;
         let listed = std::thread::scope(|scope| {
             let h = scope.spawn(|| agents.processes().unwrap());
@@ -3541,7 +3530,7 @@ impl Case {
     /// The sweeps' table and points held by the test: `held`'s table, every point and `Swept`
     /// kept in `taps`, and `hold` called at each point (it may wait or panic).
     fn sweeps(&self, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(&str, &ActionId) + Send + Sync + 'static) {
-        gate_sweeps(&self.rt, held, taps, hold);
+        gate_sweeps(self.local(), held, taps, hold);
     }
 
     fn asked_of(&self, prefix: &str) -> usize {
@@ -3615,7 +3604,7 @@ fn w4() {
         let start = workriver_sidecar::process::start(child.id()).unwrap();
         n.procs.insert("child".into(), (child.id(), start));
         let before = taps.swept_of(&action.id).len();
-        c.rt.sweep(&ActionId(action.id.clone()), &SweepTarget::Marker { agent: x.clone(), generation: 1 });
+        c.local().sweep(&ActionId(action.id.clone()), &SweepTarget::Marker { agent: x.clone(), generation: 1 });
         c.until("its Swept", || taps.swept_of(&action.id).len() > before);
         assert_eq!(taps.swept_of(&action.id).last(), Some(&false));
         assert_eq!(guard(&held.sends).len(), sends, "no send");
@@ -3659,9 +3648,9 @@ fn w5() {
             });
         }
         if failure == "no_thread" {
-            let mut g = c.rt.gates();
+            let mut g = c.local().gates();
             g.no_thread = true;
-            c.rt.gate(g);
+            c.local().gate(g);
         }
         if failure == "unlistable" {
             held.unlistable.store(true, Ordering::SeqCst);
@@ -3682,9 +3671,9 @@ fn w5() {
         assert!(again.duration_since(failed) >= agents::PASS_AGAIN, "{failure}: after the pause: {:?}", again.duration_since(failed));
         // Lifted: it ends.
         held.unlistable.store(false, Ordering::SeqCst);
-        let mut g = c.rt.gates();
+        let mut g = c.local().gates();
         g.no_thread = false;
-        c.rt.gate(g);
+        c.local().gate(g);
         c.until("the row closed", || c.state(&x) == AgentState::Closed);
         assert!(most.load(Ordering::SeqCst) <= 1, "{failure}: never two workers");
         assert_eq!(c.dstate(&close).0, State::Effect, "{failure}");
@@ -3871,7 +3860,7 @@ fn v7() {
             }
             // What a look finds now; then a look handled (a look asks the sweep again: one
             // done is answered from its record, B4).
-            assert_eq!(c.rt.observe(&x, 2), Observed::NotStarted, "{case}: the runtime's answer");
+            assert_eq!(c.local().observe(&x, 2), Observed::NotStarted, "{case}: the runtime's answer");
             h.put(Event::Look { agent: x.clone() });
             c.settle();
             assert!(c.spy.observed.lock().unwrap().iter().all(|o| o.0 != x || o.1 != 2 || o.2 == Observed::NotStarted), "{case}: never another answer");
@@ -3894,7 +3883,7 @@ fn v7() {
         db.execute_batch(&format!("CREATE TRIGGER v7_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
         assert_eq!(c.resume(&x), 2);
         c.until("asked again after a failed Swept, failed again", || taps.swept_of(&launch).iter().filter(|f| **f).count() >= 2);
-        assert_eq!(c.rt.observe(&x, 2), Observed::NotStarted, "unwritten: the runtime's answer");
+        assert_eq!(c.local().observe(&x, 2), Observed::NotStarted, "unwritten: the runtime's answer");
         c.settle();
         assert!(c.spy.observed.lock().unwrap().iter().all(|o| o.0 != x || o.1 != 2 || o.2 == Observed::NotStarted), "unwritten: never another answer");
         assert_eq!((c.agent(&x).generation, c.state(&x)), (2, AgentState::Starting), "unwritten: nothing claimed, the launch not failed");
@@ -3957,7 +3946,7 @@ fn v10() {
                     let side: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x && e.entry.sidecar).map(|e| e.entry.clone()).collect();
                     assert_eq!(side.len(), 1, "{l:?}");
                     let action = ActionId("order:v10".into());
-                    c.rt.sweep(&action, &SweepTarget::Processes(side));
+                    c.local().sweep(&action, &SweepTarget::Processes(side));
                     // Its whole part: TERM, `young` and a second, KILL, up to 3 s (6.4).
                     c.until_for("the force-end carried out", Duration::from_secs(20), || !taps.swept_of("order:v10").is_empty());
                     std::fs::remove_file(dir.join("hold-exit")).ok();
@@ -4067,7 +4056,7 @@ fn v4() {
                 // No entry of that generation treated as an old one's: the user's sweep of it
                 // needs the fence, and sends nothing.
                 let order = ActionId("order:control".into());
-                c.rt.sweep(&order, &SweepTarget::Processes(plain(&far)));
+                c.local().sweep(&order, &SweepTarget::Processes(plain(&far)));
                 c.until("the order's Swept", || !taps.swept_of(&order.0).is_empty());
                 let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
                 let outcome = rec.outcome.unwrap();
@@ -4075,7 +4064,7 @@ fn v4() {
                 assert!(guard(&held.sends).is_empty(), "nothing sent");
                 assert!(s.alive("far"));
             }
-            c.rt.sweep(&action, &SweepTarget::Marker { agent: x.clone(), generation: 1 });
+            c.local().sweep(&action, &SweepTarget::Marker { agent: x.clone(), generation: 1 });
             c.until("its Swept", || !taps.swept_of(&action.0).is_empty());
             assert_eq!(taps.swept_of(&action.0), vec![false], "the marker sweep needs no fence");
             assert!(!s.alive("far"), "ended by its exact marker");
@@ -4247,7 +4236,7 @@ fn u1() {
             }
             assert!(guard(&held.sends).is_empty(), "{case}: nothing sent before the sweep");
             let action = ActionId(format!("order:u1-{case}"));
-            c.rt.sweep(&action, &SweepTarget::Processes(mine.clone()));
+            c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
             c.until("the sweep's Swept", || !taps.swept_of(&action.0).is_empty());
             let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
@@ -4312,7 +4301,7 @@ fn u2() {
         let l = c.list();
         let mine: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x).map(|e| e.entry.clone()).collect();
         let action = ActionId("order:u2".into());
-        c.rt.sweep(&action, &SweepTarget::Processes(mine.clone()));
+        c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
         c.until("the sweep's Swept", || !taps.swept_of(&action.0).is_empty());
         assert_eq!(*guard(&held.sends), vec![(sidecar.0, libc::SIGTERM)], "one TERM, to the sidecar");
         assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
@@ -4400,7 +4389,7 @@ fn w7() {
             // missed.
             let up = open(&data, port, &Opts::default()).unwrap_or_else(|e| panic!("{e:#}"));
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-            gate_sweeps(&up.rt, &held, &taps, |_, _| {});
+            gate_sweeps(up.rt.as_ref().unwrap(), &held, &taps, |_, _| {});
             if script == "w7-before" { up.previous(&x, 2); }
             let mut c = Case::from_up(up, &data, port);
             c._owner = Some(owner);
@@ -4471,13 +4460,13 @@ fn v3() {
         let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
-        c.until("the lead bound again", || c.rt.connections() >= 1 && c.state(&lead).running());
+        c.until("the lead bound again", || c.local().connections() >= 1 && c.state(&lead).running());
         c.holds("no sweep asked for the agent", || guard(&c.spy.asked).iter().all(|(_, t)| !names(t, &lead)));
         let l = c.list();
         let far = entries_of(&l, old.of("far"));
         assert_eq!((far.len(), far[0].listed), (1, ListedAs::Leftover), "{l:?}");
         let order = ActionId("order:v3".into());
-        c.rt.sweep(&order, &SweepTarget::Processes(plain(&far)));
+        c.local().sweep(&order, &SweepTarget::Processes(plain(&far)));
         c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
         assert!(!old.alive("far"), "the leftover ended");
         assert!(guard(&held.sends).iter().all(|s| s.0 == old.pid("far")), "to nothing else: {:?}", guard(&held.sends));
@@ -4516,7 +4505,7 @@ fn u3() {
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence), (1, ListedAs::Generation, Some(1)), "{l:?}");
                     c.close(&x, 1);
-                    c.rt.sweep(&order, &SweepTarget::Processes(mine));
+                    c.local().sweep(&order, &SweepTarget::Processes(mine));
                     c.until_for("its Swept", Duration::from_secs(20), || !taps.swept_of(&order.0).is_empty());
                     c.until("ended", || !s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
@@ -4530,7 +4519,7 @@ fn u3() {
                     let e = entries_of(&l, s.of("far"));
                     assert_eq!((e.len(), e[0].listed, e[0].entry.fence, e[0].entry.sidecar), (1, ListedAs::Generation, Some(1), false), "{l:?}");
                     let sends = guard(&held.sends).len();
-                    c.rt.sweep(&order, &SweepTarget::Processes(plain(&e)));
+                    c.local().sweep(&order, &SweepTarget::Processes(plain(&e)));
                     c.until("its Swept, at once, generation 1 up", || !taps.swept_of(&order.0).is_empty());
                     assert_eq!(guard(&held.sends).len(), sends, "nothing sent: {:?}", guard(&held.sends));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
@@ -4552,7 +4541,7 @@ fn u3() {
                         c.stop_dead(&x, 2);
                     }
                     guard(&held.refuse).clear();
-                    c.rt.sweep(&order, &SweepTarget::Processes(plain(&e)));
+                    c.local().sweep(&order, &SweepTarget::Processes(plain(&e)));
                     c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
                     c.until("far ended", || !s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
@@ -4571,7 +4560,7 @@ fn u3() {
                     assert_eq!(c.resume(&x), 3);
                     c.until("generation 3 up", || c.agent(&x).generation == 3 && c.state(&x) == AgentState::Idle);
                     guard(&held.refuse).clear();
-                    c.rt.sweep(&order, &SweepTarget::Processes(plain(&e)));
+                    c.local().sweep(&order, &SweepTarget::Processes(plain(&e)));
                     c.until("its Swept", || !taps.swept_of(&order.0).is_empty());
                     assert!(!s.alive("far"));
                     let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
@@ -4676,7 +4665,7 @@ fn v5() {
             // Only the blocked recovery expires early. Shift its recorded time by the
             // same amount on both the initial timer read and the check when it fires.
             let blocked = old.clone();
-            let advance = c.rt.bounds().launch - launch;
+            let advance = c.local().bounds().launch - launch;
             guard(&c.spy.deadline_said).replace(Box::new(move |action, left| {
                 if action.0 == blocked { left.saturating_sub(advance) } else { left }
             }));
@@ -4805,7 +4794,7 @@ fn u4() {
             let up = open(&data, port, &Opts::default()).unwrap_or_else(|e| panic!("{e:#}"));
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
             guard(&held.refuse).insert(harness.0);
-            gate_sweeps(&up.rt, &held, &taps, |_, _| {});
+            gate_sweeps(up.rt.as_ref().unwrap(), &held, &taps, |_, _| {});
             let mut c = Case::from_up(up, &data, port);
             c._owner = Some(owner);
             c.until("6.5's TERM refused", || guard(&held.refused).contains(&(harness.0, libc::SIGTERM)));
@@ -4828,7 +4817,7 @@ fn u4() {
             assert_eq!(read_back, e[0].entry, "{case}: written and read back");
             if let Some(first) = replayed {
                 // Asked again under its id: nothing is sent, the outcome is the mark's.
-                c.rt.sweep(&order, &SweepTarget::Processes(vec![first]));
+                c.local().sweep(&order, &SweepTarget::Processes(vec![first]));
                 c.until("the interrupted order's Swept", || !taps.swept_of(&order.0).is_empty());
                 assert!(guard(&held.sends).is_empty(), "nothing sent under that id: {:?}", guard(&held.sends));
                 let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
@@ -4843,7 +4832,7 @@ fn u4() {
             if case == "no_descriptor" {
                 guard(&held.no_descriptor).insert(harness.0);
             }
-            c.rt.sweep(&order, &SweepTarget::Processes(vec![read_back]));
+            c.local().sweep(&order, &SweepTarget::Processes(vec![read_back]));
             c.until("the sweep's Swept", || !taps.swept_of(&order.0).is_empty());
             let rec = machine(&c.data).into_iter().find(|a| a.id == order.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
@@ -4861,7 +4850,7 @@ fn u4() {
                 let ended = outcome["ended"].as_array().unwrap();
                 assert!(ended.iter().any(|p| p["pid"] == harness.0), "{case}: {outcome}");
             }
-            c.until("the next look: Dead", || c.rt.observe(&x, 1) == Observed::Dead);
+            c.until("the next look: Dead", || c.local().observe(&x, 1) == Observed::Dead);
             c.until("the row closed", || c.state(&x) == AgentState::Closed);
         }
         none_left();
@@ -4895,7 +4884,7 @@ fn v8_gates(c: &Case, launch: &str, at: &Arc<Mutex<Option<Instant>>>, swept_hold
         });
         f
     });
-    c.rt.gate(sidecars::Gates { sweep_at: Some(sweep_at), written, ..sidecars::Gates::default() });
+    c.local().gate(sidecars::Gates { sweep_at: Some(sweep_at), written, ..sidecars::Gates::default() });
 }
 
 /// V8: the deadline is a time kept with the launch (2.7, B8), on a worker's resume (its
@@ -5073,7 +5062,7 @@ fn v5b() {
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
         let action = ActionId("order:v5b".into());
-        c.rt.sweep(&action, &SweepTarget::Before { agent: x.clone(), generation: 1 });
+        c.local().sweep(&action, &SweepTarget::Before { agent: x.clone(), generation: 1 });
         c.holds("put aside while generation 2 holds the lock", || taps.swept_of(&action.0).is_empty());
         c.stop_dead(&x, 2);
         c.until("its Swept", || !taps.swept_of(&action.0).is_empty());
@@ -5169,7 +5158,7 @@ fn h2() {
             let until = Instant::now() + TERM_AFTER + Duration::from_millis(500);
             let mut seen = Vec::new();
             while Instant::now() < until {
-                seen.push(c.rt.observe(&x, g));
+                seen.push(c.local().observe(&x, g));
                 std::thread::sleep(Duration::from_millis(100));
             }
             assert!(seen.iter().all(|o| *o == answer), "{what}: {seen:?}, not {answer:?}");
@@ -5217,7 +5206,7 @@ fn h3() {
         let past = written + Bounds::default().young + Duration::from_millis(500);
         std::thread::sleep(past.duration_since(std::time::SystemTime::now()).unwrap_or_default());
         c.holds("NotKnown while it shows its marker, no generation claimed", || {
-            let now = (alive(harness.0, harness.1), c.rt.observe(&x, 2), dead_2(), c.agent(&x).generation, c.spy.spawns_of(&x));
+            let now = (alive(harness.0, harness.1), c.local().observe(&x, 2), dead_2(), c.agent(&x).generation, c.spy.spawns_of(&x));
             let want = (true, Observed::NotKnown(Unknown::Runs), 0, 2, spawns + 1);
             if now != want {
                 eprintln!("H3: {now:?}, not {want:?}");

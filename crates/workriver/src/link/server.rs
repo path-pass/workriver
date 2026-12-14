@@ -6,7 +6,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use anyhow::{Context, bail};
@@ -83,14 +83,21 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
         Ok(Ok(None)) => return StatusCode::UNAUTHORIZED.into_response(),
         _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
+    #[cfg(feature = "stand-in")]
+    let mut cut = server.gates.cut.subscribe();
+    #[cfg(feature = "stand-in")]
+    if *cut.borrow() { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     let place = server.place().await;
     tokio::spawn(async move {
         let serve = async {
             let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(on.await?)), Role::Server, Some(wire::config())).await;
             server.connection(id, Link::new(socket), accepted.at + wire::SILENCE, place).await
         };
+        let closed = accepted.closed.changed();
+        #[cfg(feature = "stand-in")]
+        let closed = async { tokio::select! { _ = closed => {}, _ = cut.changed() => {} } };
         tokio::select! {
-            _ = accepted.closed.changed() => {}
+            _ = closed => {}
             result = serve => if let Err(e) = result {
                 tracing::debug!(error = %e, "machine connection ended");
             }
@@ -136,6 +143,18 @@ struct Bound {
     _end: oneshot::Sender<()>,
 }
 
+/// The two-process tests observe the real server and can cut its
+/// WebSocket without stopping the data service or simulating a lost event.
+#[cfg(feature = "stand-in")]
+#[derive(Default)]
+pub struct Gates {
+    pub checked: OnceLock<Arc<dyn Fn(Conn) + Send + Sync>>,
+    pub notice: OnceLock<Arc<dyn Fn(&Event) + Send + Sync>>,
+    pub before_order: OnceLock<Box<dyn Fn(&MachineOrder) + Send + Sync>>,
+    pub before_frame: OnceLock<Box<dyn Fn(Conn, &FromDaemon) + Send + Sync>>,
+    pub cut: watch::Sender<bool>,
+}
+
 pub struct Server {
     db: Arc<Sqlite>,
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
@@ -143,14 +162,12 @@ pub struct Server {
     opening: tokio::sync::Mutex<VecDeque<watch::Sender<()>>>,
     // The consumer uses this server as its runtime. Its parts can be
     // installed only once that runtime exists, before listening.
-    data: std::sync::OnceLock<(Parts, Handle)>,
+    data: OnceLock<(Parts, Handle)>,
     #[cfg(feature = "dev")]
-    pub(crate) opening_result: std::sync::OnceLock<fn(&MachineId, Result<(), &str>)>,
+    pub(crate) opening_result: OnceLock<fn(&MachineId, Result<(), &str>)>,
     next: AtomicU64,
     #[cfg(feature = "stand-in")]
-    pub checked: Option<Arc<dyn Fn(Conn) + Send + Sync>>,
-    #[cfg(feature = "stand-in")]
-    pub notice: Option<Arc<dyn Fn(&Event) + Send + Sync>>,
+    pub gates: Gates,
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
 }
@@ -162,9 +179,7 @@ impl Server {
             opening_result: Default::default(),
             next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
-            checked: None,
-            #[cfg(feature = "stand-in")]
-            notice: None,
+            gates: Gates::default(),
             bound: Mutex::default(), refused: Mutex::default() }
     }
 
@@ -306,7 +321,7 @@ impl Server {
         let parts = *parts;
         let conn = Conn(self.next.fetch_add(1, Ordering::Relaxed));
         #[cfg(feature = "stand-in")]
-        let checked = self.checked.clone();
+        let checked = self.gates.checked.get().cloned();
         let check = tokio::task::spawn_blocking(move || {
             let c = caller(parts, &opening, &token)?;
             #[cfg(feature = "stand-in")]
@@ -380,6 +395,8 @@ impl Server {
 
 impl Runtime for Server {
     fn order(&'static self, order: MachineOrder, _: &mut Vec<Event>) {
+        #[cfg(feature = "stand-in")]
+        if let Some(tap) = self.gates.before_order.get() { tap(&order) }
         self.order(order);
     }
 
@@ -400,6 +417,8 @@ impl Runtime for Server {
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        #[cfg(feature = "stand-in")]
+        if let Some(tap) = self.gates.before_frame.get() { tap(to, &frame) }
         self.send(to, Some(frame))
     }
 
@@ -492,7 +511,7 @@ impl Binding<'_> {
             }
         };
         #[cfg(feature = "stand-in")]
-        if let Some(tap) = &self.server.notice { tap(&event) }
+        if let Some(tap) = self.server.gates.notice.get() { tap(&event) }
         if let Some(admit) = self.current(|_| queue.admit(event)) {
             let queued = admit.await;
             self.current(|_| queue.enqueue(queued));

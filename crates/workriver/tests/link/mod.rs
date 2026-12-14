@@ -8,7 +8,25 @@ use std::os::unix::process::ExitStatusExt;
 use workriver_sidecar::process::start;
 
 mod local;
-pub use local::{Remote, machine_service};
+pub use local::machine_service;
+
+fn data_node(data: &Path, port: u16) -> Opened {
+    let settings = Settings {
+        data: data.to_owned(), port, me: node::mid(node::A),
+        timings: Timings::default(), before_listening: None,
+    };
+    let opened = daemon_node::Node::data(settings, daemon_node::serve_lock(data).unwrap()).unwrap();
+    assert!(daemon_node::take_lock(data).is_ok(), "the data service took the machine lock");
+    assert!(daemon_node::serve_lock(data).is_err(), "the data service did not keep serve.lock");
+    opened
+}
+
+fn data_up(data: &Path, port: u16) -> Up {
+    let opened = data_node(data, port);
+    let spy = Arc::new(Spy::default());
+    let _ = spy.queue.set(opened.handle().clone());
+    Up { opened, rt: None, spy }
+}
 
 struct Row {
     point: &'static str,
@@ -141,22 +159,20 @@ pub fn host(dir: &Path) {
 /// A real machine and a data service with its consumer stopped so the
 /// test can inspect exactly what the entry queued.
 fn with_link(
-    prepare: impl FnOnce(&mut workriver::link::server::Server),
+    prepare: impl FnOnce(&workriver::link::server::Server),
     check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
 ) {
     let owner = Owner::new();
     let root = owner.data.parent().unwrap();
-    let mut opened = open(&owner.data, 0, &Opts::default()).unwrap().opened;
+    let opened = data_node(&owner.data, 0);
     let n = node::Node::over(tempfile::tempdir().unwrap(), node::mid(node::A), opened.parts());
     let w = World::on(n);
     let bound = Bound::Sidecar { agent: w.manager.id.clone(), generation: w.manager.generation };
     let token = w.n.b.write(|u| access::issue(w.n.b, u, &bound)).unwrap();
-    let mut server = opened.machine_server();
-    prepare(&mut server);
-    let server = Arc::new(server);
+    let server = opened.link();
+    prepare(server);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let listener = rt.block_on(workriver::link::server::Listener::bind(&owner.data)).unwrap();
-    let service = rt.spawn(listener.serve(server.clone()));
+    let service = opened.listen(&rt).unwrap();
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
@@ -166,7 +182,7 @@ fn with_link(
         data: None,
     };
     run.until("machine bound", || server.bound(&w.n.me).is_some());
-    check(&server, &w, port, token.expose(), opened.handle(), root, &mut run);
+    check(server, &w, port, token.expose(), opened.handle(), root, &mut run);
     run.machine.kill();
     service.abort();
 }
@@ -205,9 +221,9 @@ pub fn hello_uses_the_token() {
     use tokio_tungstenite::tungstenite::Message;
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     with_link(|server| {
-        server.notice = Some(Arc::new(move |e| {
+        assert!(server.gates.notice.set(Arc::new(move |e| {
             if let Event::Connected { agent, generation, .. } = e { tx.try_send((agent.clone(), *generation)).unwrap(); }
-        }));
+        })).is_ok());
     }, |_, w, port, token, _, _, run| {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
@@ -230,7 +246,7 @@ pub fn hello_uses_the_token() {
 pub fn replaced_during_check() {
     let (checked, when_checked) = std::sync::mpsc::channel();
     with_link(|server| {
-        server.checked = Some(Arc::new(move |conn| { checked.send(conn).unwrap(); }));
+        assert!(server.gates.checked.set(Arc::new(move |conn| { checked.send(conn).unwrap(); })).is_ok());
     }, |server, w, port, token, queue, root, run| {
         // Hold the machine after it took the link, outside the HTTP deadline.
         let gate = UnixListener::bind(root.join("gate")).unwrap();
@@ -260,24 +276,19 @@ pub fn data_service(args: &[String]) -> i32 {
     let data = root.join("data");
     let port = args[1].parse().unwrap();
     let point = args[2].as_str();
-    let mut opened = open(&data, 0, &Opts::default()).unwrap();
-    let remote = Remote::new(root, &opened.spy, &mut opened.opened);
-    let server = remote.server.clone();
-    let bound = server.clone();
-    assert!(opened.spy.remote.set(remote).is_ok());
-    let path = data.clone();
-    let gates = root.to_owned();
-    std::thread::spawn(move || {
-        use workriver::link::server::Listener;
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let listener = runtime.block_on(Listener::bind(&path)).unwrap();
-        let service = runtime.spawn(listener.serve(server.clone()));
-        wait(|| gates.join("cut").exists());
-        service.abort();
-        assert!(runtime.block_on(service).unwrap_err().is_cancelled());
-        wait(|| gates.join("restore").exists());
-        runtime.block_on(async { Listener::bind(&path).await.unwrap().serve(server).await.unwrap() });
-    });
+    let opened = data_up(&data, 0);
+    local::Remote::observe(root, &opened.opened);
+    let bound = opened.opened.link().clone();
+    if point == "A5" {
+        let cut = bound.gates.cut.clone();
+        let gates = root.to_owned();
+        std::thread::spawn(move || {
+            wait(|| gates.join("cut").exists());
+            cut.send_replace(true);
+            wait(|| gates.join("restore").exists());
+            cut.send_replace(false);
+        });
+    }
     if data.join("names.json").exists() {
         let _case = Case::from_up(opened, &data, port);
         fs::write(root.join("reopened"), "").unwrap();
@@ -927,7 +938,7 @@ pub fn restart_rows() {
     use workriver_unit::new_id;
     use AgentState::*;
     let owner = Owner::new();
-    let mut opened = open(&owner.data, 0, &Opts::default()).unwrap().opened;
+    let opened = data_node(&owner.data, 0);
     let w = World::on(node::Node::over(tempfile::tempdir().unwrap(), node::mid(node::A), opened.parts()));
     let team = w.team("working");
     let model = node::world::model("codex", None);
@@ -956,10 +967,9 @@ pub fn restart_rows() {
         w.n.sidecar_caller(&w.n.stand_agent(id));
     }
     let row = |id: &AgentId| { let r = w.n.row_of(id); (r.generation, r.state) };
-    let server = Arc::new(opened.machine_server());
+    let server = opened.link();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let listener = rt.block_on(workriver::link::server::Listener::bind(&owner.data)).unwrap();
-    let _serve = rt.spawn(listener.serve(server.clone()));
+    let _serve = opened.listen(&rt).unwrap();
     let table = new_id();
     let opening = |data: &Path, start: &str, remaining: &serde_json::Value, acted: &serde_json::Value| {
         let stream = std::os::unix::net::UnixStream::connect(data.join("api.sock")).unwrap();
@@ -991,11 +1001,10 @@ pub fn restart_rows() {
     sql.execute("VACUUM INTO ?1", [copy.path().join("workriver.sqlite").to_str().unwrap()]).unwrap();
     let acted = json!([[worker(), 1]]);
     {
-        let mut old = open(copy.path(), 0, &Opts::default()).unwrap().opened;
+        let old = data_node(copy.path(), 0);
         let db = old.parts().b;
-        let old_server = Arc::new(old.machine_server());
-        let socket = rt.block_on(workriver::link::server::Listener::bind(copy.path())).unwrap();
-        let serving = rt.spawn(socket.serve(old_server.clone()));
+        let old_server = old.link();
+        let serving = old.listen(&rt).unwrap();
         let _ws = opening(copy.path(), &second, &left, &acted);
         let m = until("the changed start bound", || {
             assert!(old_server.refused(&w.n.me).is_none(), "opening refused");
@@ -1058,21 +1067,16 @@ pub fn restart_rows() {
 }
 
 /// The real data service. The test drives the machine end of api.sock.
-fn api() -> (Case, Arc<workriver::link::server::Server>, tokio::runtime::Runtime) {
+fn api() -> (Case, Arc<workriver::link::server::Server>) {
     let owner = Owner::new();
     let data = owner.data.clone();
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
-    let mut up = open(&data, port, &Opts::default()).unwrap();
-    let remote = Remote::new(&data, &up.spy, &mut up.opened);
-    let server = remote.server.clone();
-    assert!(up.spy.remote.set(remote).is_ok());
-    let c = Case::build(up, data.clone(), port, Some(owner), false, false);
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let listener = rt.block_on(workriver::link::server::Listener::bind(&data)).unwrap();
-    rt.spawn(listener.serve(server.clone()));
-    (c, server, rt)
+    let up = data_up(&data, port);
+    let server = up.opened.link().clone();
+    let c = Case::build(up, data, port, Some(owner), false, false);
+    (c, server)
 }
 
 type MachineSocket = tokio_tungstenite::tungstenite::WebSocket<std::os::unix::net::UnixStream>;
@@ -1116,7 +1120,7 @@ fn post(c: &Case, method: &str, machine: &str, table: &str, value: serde_json::V
 
 pub fn older() {
     use workriver_unit::new_id;
-    let (c, server, _rt) = api();
+    let (c, server) = api();
     let bind = |machine: &str, table: &str, start: &str, acted| bind(&c, &server, machine, table, start, acted);
     let table = new_id();
     let manager = &c.users.as_ref().unwrap().manager;
@@ -1219,7 +1223,7 @@ pub fn outcome_failed_commit() {
 fn sweep_report(first: Refusal) {
     use workriver::inputs::{self, InputView};
     use workriver_unit::new_id;
-    let (c, server, _rt) = api();
+    let (c, server) = api();
     let table = new_id();
     let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
     let user = &c.users.as_ref().unwrap().user;
@@ -1255,7 +1259,7 @@ fn sweep_report(first: Refusal) {
 
 pub fn processes_other_table() {
     use workriver_unit::new_id;
-    let (c, server, _rt) = api();
+    let (c, server) = api();
     let table = new_id();
     let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
     std::thread::scope(|scope| {
@@ -1273,7 +1277,7 @@ pub fn processes_other_table() {
 
 /// Either the first post fails, or it succeeds but its confirmation is lost.
 pub fn processes_retry(lost: bool) {
-    let (c, server, _rt) = api();
+    let (c, server) = api();
     use std::io::{BufRead, BufReader};
     use tokio_tungstenite::tungstenite::{accept, Message};
     let owner = Owner::new();
