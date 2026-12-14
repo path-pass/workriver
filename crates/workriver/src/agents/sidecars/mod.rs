@@ -856,10 +856,6 @@ impl Local for Sidecars {
         self.exec.ask(action, target);
     }
 
-    fn launched_here(&self, agent: &AgentId, generation: u32) -> bool {
-        self.exec.hands.launched_here(agent, generation)
-    }
-
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
         self.exec.launch_left(agent, generation)
     }

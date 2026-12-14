@@ -387,7 +387,7 @@ pub enum MachineOrder {
 pub enum Report {
     Spawned(Result<ChildId, Fail>, CloseOutcome),
     Killed(Killed, bool),
-    Observed { shows: Observed, launched_here: bool, left: Option<Result<Option<std::time::Duration>, String>> },
+    Observed { shows: Observed, left: Option<Result<Option<std::time::Duration>, String>> },
     Accepted { left: Result<Option<std::time::Duration>, String> },
     KillDeferred { left: Result<Option<std::time::Duration>, String> },
     Deadline { left: Result<Option<std::time::Duration>, String> },
@@ -477,8 +477,7 @@ pub trait Local: Send + Sync {
                 if shows == Observed::Dead && matches!(left, Some(Ok(None))) {
                     shows = Observed::NotStarted;
                 }
-                let launched_here = shows == Observed::Dead && self.launched_here(&agent, generation);
-                (agent, generation, Report::Observed { shows, launched_here, left })
+                (agent, generation, Report::Observed { shows, left })
             }
             MachineOrder::Deadline { agent, generation } => {
                 let left = self.deadline(&agent, generation);
@@ -506,9 +505,6 @@ pub trait Local: Send + Sync {
     /// wait. With `NotKnown` it has arranged the event that brings the next look (sidecar.md
     /// 2.6): the child's exit, the lock's thread, or its own timer, as [`Event::Look`].
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
-    /// A dead child of this machine service fails an unfinished launch.
-    /// A previous process's launch is handled by the restart rules.
-    fn launched_here(&self, agent: &AgentId, generation: u32) -> bool;
     /// What is left of the launch deadline of `agent`'s `generation`, by the time kept with
     /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed; none when no time is kept
     /// (only the launch's ask makes its record: read it after the ask). Only reads. `Err`: it

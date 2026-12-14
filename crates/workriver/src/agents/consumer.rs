@@ -847,18 +847,17 @@ impl Consumer {
                 if a.state != AgentState::Starting || ag.closes_now(&a)?.closed() {
                     return Ok(());
                 }
+                // A different machine start has already settled its
+                // predecessor's launches at M1. This one died on this start.
+                if self.unsure.contains(&(id.clone(), g)) {
+                    self.entry(id).failed_launch.get_or_insert(FailedLaunch {
+                        generation: g, why: "the sidecar exited before its harness came up".into(), missing: false,
+                    });
+                }
                 if self.entry(id).failed_launch.as_ref().is_some_and(|f| f.generation == g) {
                     // The child it spawned exited before its harness came up, or its spawn
                     // failed, and the generation is now known dead: the launch fails (X11).
                     return self.fail_launch(ag, id);
-                }
-                if self.unsure.contains(&(id.clone(), g)) {
-                    // Found `starting` when it began, and known dead: a new generation, then
-                    // its spawn, as for any claim (12.4).
-                    if ag.reclaim(id, g)? {
-                        return self.step(ag, id, out);
-                    }
-                    return Ok(());
                 }
                 // A spawn of its own known dead with no exit kept: the exit is on its way.
                 out.deadlines.push(id.clone());
@@ -1015,17 +1014,10 @@ impl Consumer {
                     return self.observe(ag, id, now, out);
                 }
             }
-            Report::Observed { shows, launched_here, left } => {
+            Report::Observed { shows, left } => {
                 let again = self.entry(id).looking.take_if(|(n, _)| *n == g).is_some_and(|(_, again)| again);
                 let Some(a) = current(self)? else { return Ok(()) };
                 if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
-                    // A deadline is no evidence of who launched a dead
-                    // sidecar. Only this machine process can say so.
-                    if shows == Observed::Dead && launched_here && a.state == AgentState::Starting && self.unsure.contains(&(id.clone(), g)) {
-                        self.entry(id).failed_launch.get_or_insert(FailedLaunch {
-                            generation: g, why: "the sidecar exited before its harness came up".into(), missing: false,
-                        });
-                    }
                     self.observed(ag, &a, shows, now, out)?;
                     // A lock's one wake may have preceded this answer.
                     if again && matches!(shows, Observed::NotKnown(_)) {
@@ -1330,25 +1322,21 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         })
     }
 
-    /// A `starting` generation observed dead with no close owed: a new generation is claimed,
-    /// in a unit that finds the row still that claim (12.4). Whether it was claimed.
-    fn reclaim(&self, id: &AgentId, generation: u32) -> Result<bool, Error> {
+    /// A same-process control has no M1. Apply the same proof of death
+    /// as a change of machine start, in the same unit as the new claim.
+    #[cfg(feature = "stand-in")]
+    pub fn previous_start_dead(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(|unit| {
-            let mut now = self.row(B::view(unit), id)?;
-            if now.state != AgentState::Starting || now.generation != generation || closes(self.b, B::view(unit), &now)?.closed() {
-                return Ok(false);
-            }
-            now.state = AgentState::Stopped;
-            new_generation(self.b, unit, now)?;
-            Ok::<_, Error>(true)
+            let a = self.row(B::view(unit), id)?;
+            assert_eq!(a.generation, generation);
+            self.dead_in(unit, a, true)
         })
     }
 
     /// Observed dead (12.2), recorded from any state: a running or lost row
     /// of that generation becomes `stopped`, and so does one `starting` whose close arrived
-    /// (nothing of it will run); a launch with no close keeps `starting`, X11's to fail or
-    /// 12.4's to claim again. It is told of unless a close is owed (the
-    /// close says what it found).
+    /// (nothing of it will run). A launch with no close keeps `starting`, X11's to fail.
+    /// It is told of unless a close is owed (the close says what it found).
     fn dead(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(|unit| {
             let a = self.row(B::view(unit), id)?;

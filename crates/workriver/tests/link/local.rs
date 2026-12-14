@@ -114,6 +114,10 @@ pub fn machine_service(args: &[String]) -> i32 {
             // dies the report goes with it and the data service sees EOF.
             "exited" if path.join("wait-exit").exists() => wait(|| !path.join("wait-exit").exists()),
             "end:done" => {
+                if path.join("T2").exists() {
+                    let worker = AgentId::parse(&fs::read_to_string(path.join("worker")).unwrap()).unwrap();
+                    assert_eq!(rt.deadline(&worker, 1), Ok(Some(Duration::ZERO)));
+                }
                 hold(&path, "T2");
                 if path.join("wait-exit").exists() { fs::remove_file(path.join("wait-exit")).unwrap(); }
             }

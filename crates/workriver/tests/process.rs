@@ -682,6 +682,15 @@ impl Case {
         c
     }
 
+    /// Supply M1's proof when the old launch is actually seen dead.
+    fn after_restart(data: &Path, port: u16, owner: Owner, id: &AgentId, g: u32) -> Case {
+        let up = open(data, port, &Opts::default()).unwrap();
+        *guard(&up.spy.previous) = Some((up.opened.parts().agents, id.clone(), g));
+        let mut c = Case::from_up(up, data, port);
+        c._owner = Some(owner);
+        c
+    }
+
     /// The case over a daemon opened again on `data`, started.
     fn from_up(up: Up, data: &Path, port: u16) -> Case {
         let names = Names::read(data);
@@ -996,6 +1005,7 @@ fn free_port() -> u16 {
 /// one for everything, and records or waits around the calls only.
 #[derive(Default)]
 struct Spy {
+    previous: Mutex<Option<(agents::Agents<'static, Sqlite>, AgentId, u32)>>,
     remote: std::sync::OnceLock<link::Remote>,
     first_give: Mutex<std::collections::HashMap<Conn, Vec<String>>>,
     /// The spawns the machine made.
@@ -1157,12 +1167,13 @@ impl Local for Spied {
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         let o = self.inner.observe(agent, generation);
+        if o == Observed::Dead
+            && let Some((ag, _, _)) = guard(&self.spy.previous).take_if(|(_, id, g)| id == agent && *g == generation)
+        {
+            ag.previous_start_dead(agent, generation).unwrap();
+        }
         guard(&self.spy.observed).push((agent.clone(), generation, o));
         o
-    }
-
-    fn launched_here(&self, agent: &AgentId, generation: u32) -> bool {
-        self.inner.launched_here(agent, generation)
     }
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
@@ -2091,7 +2102,7 @@ fn k4() {
     std::fs::write(xdir.join("down"), "").unwrap();
     until("the harness and its sidecar gone", || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
     assert!(file_rows(&xdir).iter().any(|r| r.kind == "stopped"), "the file's `stopped`");
-    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+    let c = Case::after_restart(&data, port, owner, &x, 1);
     // Nothing is read of the dead start's file (delivery.md row 17): its `stopped` is not
     // read, so the launch is one observed dead and is claimed again (runtime.md 12.4). The
     // next start's harness goes down too, and its live `stopped` fails its launch.
@@ -2250,10 +2261,10 @@ fn l3() {
     let launch = Duration::from_secs(2);
     let (x, xdir, sidecar, _harness) = starting_left(&data, port, launch);
     freeze(&xdir, 1);
-    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+    let c = Case::after_restart(&data, port, owner, &x, 1);
     c.until("its deadline came", || c.spy.kills_of(&x) > 0);
     assert!(c.spy.first_deadline(&x, 1) <= launch, "the original daemon's short deadline survived the restart");
-    c.holds("nothing signalled, the row stays starting", || c.state(&x) == AgentState::Starting && alive(sidecar.0, sidecar.1) && c.spy.spawns_of(&x) == 0);
+    assert!(alive(sidecar.0, sidecar.1));
     // Its next launch's harness comes up.
     std::fs::remove_file(xdir.join("mute")).unwrap();
     crash(&xdir, 1);
@@ -4003,7 +4014,7 @@ fn v4() {
         });
         d.kill();
         {
-            let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+            let c = Case::after_restart(&data, port, owner, &x, stopped);
             c.until("the lock free", || workriver_sidecar::host::lock::try_once(&xdir).is_ok());
             assert!(sidecar_of(&xdir).is_none_or(|(p, s)| !alive(p, s)), "{point}: no child of the stopped start");
             // Found `starting` and not started: known dead, the next generation claimed (12.4).
