@@ -6,6 +6,8 @@ const en = {
   unknown: 'something went wrong',
   broken: 'the service answered without {{field}}',
   codes: {
+    older_start: 'this data is older than what machines have applied: {{machine}} started an agent this data does not have. Work assignments are paused, but you can still read everything.',
+    older_delivery: 'this data is older than what machines have applied: an agent on {{machine}} holds a message this data does not have. Work assignments are paused, but you can still read everything.',
     work_intent_not_draft: 'This intent is no longer a draft.',
     work_intent_not_delegated: 'This intent is not delegated.',
     work_intent_not_open: 'This intent has ended.',

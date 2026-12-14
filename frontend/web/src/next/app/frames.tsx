@@ -5,8 +5,7 @@ import { CopyButton } from '@/ui/CopyButton'
 import { Button } from '@/ui/primitives/button'
 import { cn } from '@/lib/utils'
 import { Broken, Refused, SessionMoved, SignedOut, Unreachable } from '../api/client'
-import { apiText, useApiText } from '../api/text'
-import { hasText } from '@/i18n/next'
+import { reasonText, useApiText } from '../api/text'
 import { useAppText } from './text'
 
 /** Loading a view: a quiet placeholder where the list will be; never a spinner over the page. */
@@ -33,10 +32,7 @@ export function useRefusalWords() {
     if (e instanceof Broken) return t('broken', { field: e.field })
     if (e instanceof SignedOut) return t('signedOut')
     if (e instanceof SessionMoved) return t('sessionMoved')
-    if (e instanceof Refused) {
-      const key = `codes.${e.refusal.code.replace(/\./g, '_')}`
-      return hasText('api', key) ? apiText(key as never, e.refusal.params as Record<string, string>) : e.refusal.message
-    }
+    if (e instanceof Refused) return reasonText(e.refusal)
     return t('unknown')
   }
   return (e: unknown): string => visible(words(e))

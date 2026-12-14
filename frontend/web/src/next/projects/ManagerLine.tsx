@@ -47,6 +47,7 @@ export function ManagerLine({ project, manager }: { project: string; manager: Ag
           </button>
         )}
       </div>
+      {manager.file_refusal && <span className={cn('text-xs', RAIL_TONE.hold)}>{say(`beside.${manager.file_refusal}`)}</span>}
       {w.error !== null && <RefusalLine error={w.error} dark />}
     </div>
   )

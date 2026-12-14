@@ -145,7 +145,7 @@ export function App() {
   )
   return (
     <div className="next-page flex h-dvh flex-col bg-canvas text-ink">
-      <ConnectionBar />
+      <ConnectionBar older={projects.data?.older} />
       <SharedProjects.Provider value={projects}>
         <SharedNeeds.Provider value={needs}>
           <SharedAgents.Provider value={conversation && { ...conversation, agents }}>

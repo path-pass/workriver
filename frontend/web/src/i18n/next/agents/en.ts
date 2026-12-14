@@ -36,6 +36,7 @@ const en = {
     leadCanResume: 'its teamlead can resume or replace it',
   },
   beside: {
+    older: "this agent's file is older than what was stored from it",
     quota: 'waiting for quota, since {{since}}',
     signIn: 'its sign-in expired, since {{since}}',
     other: 'cannot be used ({{reason}}), since {{since}}',

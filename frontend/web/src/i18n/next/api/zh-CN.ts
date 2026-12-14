@@ -8,6 +8,8 @@ const zhCN: OneForm<typeof en> = {
   unknown: '出了点问题',
   broken: '服务的答复缺少 {{field}}',
   codes: {
+    older_start: '这份数据比各台机器已经做过的要旧：{{machine}} 启动过一个这份数据里没有的 agent。已暂停派活，仍可查看。',
+    older_delivery: '这份数据比各台机器已经做过的要旧：{{machine}} 上的一个 agent 持有一条这份数据里没有的消息。已暂停派活，仍可查看。',
     work_intent_not_draft: '这个 intent 已经不是草稿。',
     work_intent_not_delegated: '这个 intent 没有委派。',
     work_intent_not_open: '这个 intent 已经结束。',
