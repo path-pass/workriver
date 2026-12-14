@@ -124,7 +124,13 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
 test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it gets its word', async ({ page, d }) => {
   const m = await machines(d)
   type Listed = { pid: number; start: number; listed: string }
-  const answered = page.waitForResponse(r => new URL(r.url()).pathname === `/api/machines/${m.this}/processes`)
+  // M1 is earlier than the two processes the two sweeps below need.
+  const path = `/api/machines/${m.this}/processes`
+  await expect.poll(async () => {
+    const { items } = await d.api.get<{ items: Listed[] }>(path)
+    return items.filter(p => p.listed === 'generation').length
+  }, { timeout: 0 }).toBeGreaterThanOrEqual(2)
+  const answered = page.waitForResponse(r => new URL(r.url()).pathname === path)
   await open(page, d)
   const items = ((await (await answered).json()) as { items: Listed[] }).items
   const one = items.find(p => p.listed === 'generation')!

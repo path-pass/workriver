@@ -214,8 +214,8 @@ test("W29: a teamlead's close asks in its own words, and cancelling sends nothin
 
 test("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d }) => {
   const i = await intentOf(d, 13)
-  const lead = (await i.live()).find(a => a.role === 'teamlead')!
-  // The development daemon starts teamleads again itself: the page is told this one stopped, and the service refuses.
+  // The seeded row may precede recovery. Only a live successor can refuse this request.
+  const lead = await until(i, 'teamlead', running, 0)
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
       for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
@@ -434,15 +434,17 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
+function running(a: Agent) {
+  if (a.start_error !== null) throw new Error(a.start_error)
+  return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
+}
+
 const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
   started: [
     async ({ d }, use) => {
       const i = await intentOf(d, 14)
       // Generation one can already say idle in the seed, before the daemon recovers it.
-      await until(i, 'teamlead', a => {
-        if (a.start_error !== null) throw new Error(a.start_error)
-        return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
-      }, 0)
+      await until(i, 'teamlead', running, 0)
       await use(i)
     },
     { timeout: 120_000 + 5_000 }, // The launch deadline plus time to see its result.

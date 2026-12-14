@@ -196,7 +196,8 @@ test('sign out ends the session at the daemon and in this browser, then shows th
   await page.evaluate(() => ((window as unknown as { kept: string | null }).kept = localStorage.getItem('workriver.session')))
   const kept = await page.evaluate(() => (window as unknown as { kept: string | null }).kept)
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click()
-  await page.waitForURL(u => u.pathname === '/sign-in')
+  // A concurrent read can also send the browser to sign-in. Check where it arrived.
+  await expect(page).toHaveURL(`${d.origin}/sign-in`)
   await expect(page.getByText('workriver open')).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('workriver.session'))).toBeNull()
   const status = (await fetch(`${d.origin}/api/projects`, { headers: { authorization: `Bearer ${kept}` } })).status
