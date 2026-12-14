@@ -3892,11 +3892,12 @@ the present system's.
 **Acceptance.** `crates/workriver/tests/process.rs`, unless a line says otherwise. Each
 test has its own data directory and port; the sidecars are real processes started by the
 real runtime; the services are `node` in the test's process, except where one is killed.
-**Every wait has a bound** (10 s, with what was waited for in the failure's text; the
-launch deadline, the first-frame bound and the silence bound are shortened through the
-settings), and **every child a test starts is ended by the test**, also when it fails: a
-guard ends, by pid and start time, each sidecar (its role writes its pid in its
-directory), each harness (`harness.json`) and each service's process.
+The user chose to wait for the result of each operation within its own deadline, with
+time to read back the result. Without a deadline the guard for the whole case applies.
+A hold lasts until release. For the local cases the runner owns the temporary directory
+outside the case process. Even if that process is killed, it cancels holds before exec,
+ends fixtures through their stop files and checks their pid and start time. A daemon
+without a stop file is ended only after its recorded start is checked again.
 
 On a quiet machine run `cargo test --locked -p workriver --test process -- --ignored`
 for the elapsed-time checks. Y3 and Z3 require the cut within 3 s and 2.6 s respectively.

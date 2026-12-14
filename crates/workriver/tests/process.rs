@@ -15,6 +15,8 @@ mod node;
 mod link;
 #[path = "process/old.rs"]
 mod old;
+#[path = "process/owner.rs"]
+mod owner;
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd;
@@ -93,6 +95,7 @@ fn main() {
             .try_init();
     }
     let args: Vec<String> = std::env::args().collect();
+    owner::register(&args);
     let code = match args.get(1).map(String::as_str) {
         Some("--fake-harness") => {
             // A harness that makes a file and a directory in its working directory, as a
@@ -112,6 +115,7 @@ fn main() {
         Some("--daemon") => daemon(&args[2..]),
         Some("--named") => named(&args[2..]),
         Some("--linger") => linger(Path::new(&args[2])),
+        Some("--own") => i32::from(!owner::own(&args[2], args[3].parse().unwrap())),
         Some("--case") => {
             let (_, run) = CASES.iter().find(|(name, _)| *name == args[2]).expect("a named case");
             run();
@@ -1480,8 +1484,13 @@ fn end_all(data: &Path) {
     }
     let until = *CASE_END;
     loop {
-        let left: Vec<String> = dirs.iter().flat_map(|d| unended(d)).collect();
+        let mut unknown = Vec::new();
+        let left: Vec<String> = dirs.iter().flat_map(|d| unended(d, &mut unknown)).collect();
         if left.is_empty() {
+            // A missing identity cannot be supplied once the sidecar is gone.
+            if !unknown.is_empty() {
+                return report(format!("cleanup cannot be verified: {unknown:?}"));
+            }
             let _ = std::fs::remove_file(&end_file);
             return;
         }
@@ -3077,7 +3086,9 @@ fn harness_keeps_the_callers_mask() {
 /// of their identities gone, the sidecars and harnesses still end, and the harnesses it can
 /// no longer check are reported.
 fn cleanup_without_identities() {
-    let c = Case::new();
+    let mut c = Case::new();
+    // Keep the stop files in place until we check the identities withheld from cleanup.
+    let _dir = c._owner.as_mut().unwrap().dir.take();
     let x = c.x();
     let dirs = [c.dir(&c.names.lead), c.dir(&x)];
     let named: Vec<(u32, u64)> = dirs.iter().flat_map(|d| [sidecar_of(d).unwrap(), harness_of(d).unwrap()]).collect();
@@ -5364,6 +5375,7 @@ const CASES: &[(&str, fn())] = &[
     ("old_held", old::held),
     ("old_surviving", old::surviving),
     ("exited_before_reaping", exited_before_reaping),
+    ("killed_while_held", owner::killed_while_held),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("D-A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("M-A6"),
     link_case!("M-A1"), link_case!("M-A2"), link_case!("M-A3"), link_case!("M-A4"), link_case!("M-A5"),
     link_case!("M-P1"), link_case!("M-P2"),
@@ -5385,12 +5397,11 @@ fn cases(args: &[String]) -> i32 {
     let exe = std::env::current_exe().unwrap();
     for (name, _) in chosen {
         let t = Instant::now();
-        let mut cmd = Command::new(&exe);
-        cmd.args(["--case", name]).stdin(Stdio::null());
-        if ignored {
-            cmd.arg("--ignored");
-        }
-        let ok = cmd.status().unwrap().success();
+        let ok = if name.starts_with("link_") || name.starts_with("M-") || name.starts_with("D-") {
+            Command::new(&exe).args(["--case", name]).stdin(Stdio::null()).status().unwrap().success()
+        } else {
+            owner::run(name, ignored)
+        };
         println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, t.elapsed().as_secs_f64());
         if !ok {
             failed.push(*name);
