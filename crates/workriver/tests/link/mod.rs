@@ -232,7 +232,7 @@ pub fn hello_uses_the_token() {
         rt.block_on(ws.send(Message::text(hello(&AgentId::parse(&workriver_unit::new_id()).unwrap(), 9)))).unwrap();
         let connected = run.until("hello queued", End::Input, || rt.block_on(async {
             tokio::select! {
-                message = rx.recv() => Some(message.unwrap()),
+                message = rx.recv() => Some(message.expect("channel disconnected before hello queued")),
                 frame = tokio::time::timeout(Duration::from_millis(20), ws.next()) => match frame {
                     Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => { ws.flush().await.unwrap(); None }
                     Ok(_) => panic!("hello refused or connection ended"),
@@ -303,7 +303,7 @@ pub fn data_service(args: &[String]) -> i32 {
     if point == "A5" {
         let u = c.users.as_ref().unwrap();
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
-        up(&c, &u.manager, 2, End::after(Bounds::default().launch + Duration::from_secs(3)));
+        up(&c, &u.manager, 2, End::after(Bounds::default().launch + READ_BACK));
         let processes = |who| workriver::views::machine::of_agent(&c.parts().agents, who, &u.manager);
         let other = c.n.caller_of(&c.n.stand_agent(&c.names.lead));
         assert!(processes(&other).is_err());
@@ -356,7 +356,7 @@ pub fn data_service(args: &[String]) -> i32 {
         wait_for_agent(&c, &x, 1, "launch held", End::TestAction, |_| root.join("held").exists());
         c.close(&x, 1);
     } else if !matches!(point, "A1" | "A3" | "A4" | "A6" | "T1" | "T2" | "T3") {
-        up(&c, &x, 1, End::after(Bounds::default().launch + Duration::from_secs(3)));
+        up(&c, &x, 1, End::after(Bounds::default().launch + READ_BACK));
         if point.starts_with('C') {
             if matches!(point, "C3" | "C4" | "C5") {
                 if point == "C4" {
@@ -582,7 +582,7 @@ fn run(point: &str, cut: Option<&str>) {
         });
     } else {
         gate.set_nonblocking(true).unwrap();
-        let by = if point.starts_with('T') { End::after(Bounds::default().launch + Duration::from_secs(3)) } else { End::TestAction };
+        let by = if point.starts_with('T') { End::after(Bounds::default().launch + READ_BACK) } else { End::TestAction };
         held = Some(run.until(point, by, || {
             if point.starts_with('T') {
                 assert_eq!(current().1, "starting", "the launch settled before {point}");
@@ -977,7 +977,7 @@ pub fn restart_rows() {
     let table = new_id();
     let opening = |data: &Path, start: &str, remaining: &serde_json::Value, acted: &serde_json::Value| {
         let stream = std::os::unix::net::UnixStream::connect(data.join("api.sock")).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(33))).unwrap();
+        stream.set_read_timeout(Some(SILENCE + READ_BACK)).unwrap();
         let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
         req.headers_mut().insert("x-workriver-machine", w.n.me.as_str().parse().unwrap());
         let (mut ws, _) = tungstenite::client(req, stream).unwrap();
@@ -1106,7 +1106,7 @@ fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table
     let (mut ws, _) = tungstenite::client(req, socket).unwrap();
     ws.send(Message::text(json!({"machine":machine,"start":start,"command_table":table,"remaining":[],"acted":acted}).to_string())).unwrap();
     let id = node::mid(machine);
-    c.until("binding by the opening deadline", End::after(Duration::from_secs(33)), || {
+    c.until("binding by the opening deadline", End::after(SILENCE + READ_BACK), || {
         assert!(server.refused(&id).is_none(), "opening refused");
         server.bound(&id).filter(|m| m.start == start)
     });
@@ -1160,8 +1160,7 @@ pub fn older() {
     let away = connect();
     let why = access::older(c.b()).unwrap();
     assert!(why.contains("b started an agent"));
-    let by = Instant::now() + BOUND;
-    c.until("projects changed", End::By(by), || raised.next_change("projects", by));
+    c.until("projects changed", End::Input, || raised.next_change("projects", *CASE_END));
     let projects = || c.http("GET", "/api/projects", &user, None).1;
     assert_eq!(projects()["older"], json!({"code":"older.start","params":{"machine":"b"}}));
     assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
@@ -1178,6 +1177,7 @@ pub fn older() {
         let frame = down(&mut here);
         assert!(frame["Processes"]["request"].is_string(), "{frame}");
         drop(here);
+        c.until("the read returned after disconnect", End::Event, || read.is_finished().then_some(()));
         assert!(read.join().unwrap().is_err());
     });
     Fixture.until("first connection ended", End::Event, || server.bound(&c.n.me).is_none().then_some(()));
@@ -1193,8 +1193,7 @@ pub fn older() {
     let mut removed = subscribe();
     assert_eq!(status(node::B), 200);
     assert!(access::older(c.b()).is_none());
-    let by = Instant::now() + BOUND;
-    c.until("projects changed", End::By(by), || removed.next_change("projects", by));
+    c.until("projects changed", End::Input, || removed.next_change("projects", *CASE_END));
     assert!(projects()["older"].is_null());
     Fixture.until("second start handled even while cut off", End::Input, || (recorded() == second).then_some(()));
     let _here = bind(node::A, &table, &second, json!([[manager, 1]]));
@@ -1277,6 +1276,7 @@ pub fn processes_other_table() {
         assert!(answer(&new_id()).starts_with("HTTP/1.1 401"));
         assert!(answer(&table).starts_with("HTTP/1.1 200"));
         drop(ws);
+        c.until("the process list returned", End::Input, || read.is_finished().then_some(()));
         assert_eq!(read.join().unwrap(), Ok(seen));
     });
 }
@@ -1344,6 +1344,7 @@ pub fn processes_retry(lost: bool) {
         assert_eq!(repeated, body);
         again.write_all(accept().as_bytes()).unwrap();
         drop(again);
+        c.until("the process list returned", End::Input, || read.is_finished().then_some(()));
         assert_eq!(json!(read.join().unwrap()), body["result"]);
         Fixture.until("the machine finished posting the answer", End::Input, || {
             machine.check();

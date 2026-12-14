@@ -113,7 +113,7 @@ pub fn three() {
     let first = Instant::now();
     assert_eq!(r.rt.observe(worker, r.generation(worker)), Observed::NotKnown(Unknown::Runs));
     let bounds = Bounds::default();
-    let end = first + bounds.harness_term + bounds.harness_kill + 3 * bounds.look_most + Duration::from_secs(3);
+    let end = first + bounds.harness_term + bounds.harness_kill + 3 * bounds.look_most + READ_BACK;
     Fixture.until("the harness dead at a look", End::By(end), || {
         assert!(r.queue.look_pending(worker), "a look is owed until the harness exits");
         let Event::Look { agent } = r.queue.try_report()? else { panic!("expected a look") };
@@ -127,8 +127,8 @@ pub fn three() {
     assert!(!process::runs(&process::System, hp, hs).unwrap());
     let sends = guard(&r.table.sent_at);
     assert_eq!(sends[3..].iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), [(hp, libc::SIGTERM), (hp, libc::SIGKILL)]);
-    assert!(sends[3].2 - first >= Duration::from_secs(1));
-    assert!(sends[4].2 - sends[3].2 >= Duration::from_secs(5));
+    assert!(sends[3].2 - first >= bounds.harness_term);
+    assert!(sends[4].2 - sends[3].2 >= bounds.harness_kill);
     assert!(alive(marked.0, marked.1) && alive(same.0, same.1));
 }
 

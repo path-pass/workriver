@@ -3925,8 +3925,10 @@ record. The same deadline covers the holds before spawn and survives
 the daemon's death. In K4 the harness goes down first. Allow one close
 from the test's request for it to go down.
 
-In U1 the carry sends only TERM to the process that exits on TERM. In
-U1 and U2 the spawner's file must already be there when the sweep ends.
+In U1 the signal list for `far` checks order only. It exits on TERM even if
+the sweep skips the wait before KILL. The spawner needs time after TERM
+to write its two children. Reading its file at once after `Swept` checks
+that wait. U2 also requires the file when the sweep ends.
 W7 holds the sweep just after TERM. Count to the hold from the close or
 the recorded launch, then allow the TERM interval from the hold for the
 file. The test kills the daemon before the sweep can finish.
@@ -4000,7 +4002,7 @@ On a quiet machine run `cargo test --locked -p workriver --test process -- --ign
 for the elapsed-time checks. These include the upper limits on reporting a launch
 deadline in V5, V8 and V10. Y3 and Z3 require the cut within 3 s and 2.6 s respectively.
 On every run Y3 and Z3 wait up to 5 s from `hang_up` for the row to become `lost`.
-That allows the 2 s specified in 3.2 plus 3 s to read back the result. Both cases
+That allows the 2 s specified in 3.1 plus 3 s to read back the result. Both cases
 check that the writer's timeout is set to 2 s, that the writer reported the timeout
 for that connection and that the cut was not early. In Z3 the read is still held
 at that point.

@@ -674,7 +674,7 @@ impl Case {
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
         if delegated && c.rt.is_none() {
-            link::up(&c, &lead, 1, End::after(Bounds::default().launch + Duration::from_secs(3)));
+            link::up(&c, &lead, 1, End::after(Bounds::default().launch + READ_BACK));
         } else if delegated {
             c.up(&lead, 1);
         }
@@ -2381,7 +2381,7 @@ fn both(daemon_first: bool) {
         d.pause();
     }
     crash(&ldir, g);
-    Fixture.until("the harness gone with its sidecar", End::TestAction, || (!alive(harness.0, harness.1)).then_some(()));
+    Fixture.until("the harness gone with its sidecar", End::Event, || (!alive(harness.0, harness.1)).then_some(()));
     d.kill();
     // A stopped daemon cannot reap its child: the sidecar is gone once it is.
     Fixture.until("the sidecar gone", End::TestAction, || (!alive(sidecar.0, sidecar.1)).then_some(()));
@@ -2882,7 +2882,8 @@ fn n1() {
         let mut child = child.unwrap();
         assert!(matches!(child.try_wait(), Ok(None)), "{what} the other child lives on");
         std::fs::write(&stop, "").unwrap();
-        assert!(child.wait().unwrap().success());
+        let status = c.until("the other child stopped", End::TestAction, || child.try_wait().unwrap());
+        assert!(status.success());
     }
 }
 
@@ -3251,17 +3252,14 @@ fn check_hang_up(reading: bool) {
         assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
         c.receive("this connection entered authentication", End::TestAction, &rx);
     }
-    // Use 3.2's bound even if the writer's timeout changes.
-    let write_out = Duration::from_secs(2);
+    assert_eq!(sidecars::WRITE_OUT, Duration::from_secs(2), "the write-out bound in 3.1");
     let t = Instant::now();
     c.local().hang_up(conn);
-    c.until("this connection ended while the peer was not reading", End::By(t + write_out + READ_BACK), || (c.state(&x) == AgentState::Lost).then_some(()));
+    c.until("this connection ended while the peer was not reading", End::By(t + sidecars::WRITE_OUT + READ_BACK), || (c.state(&x) == AgentState::Lost).then_some(()));
     let took = t.elapsed();
-    assert_eq!(sidecars::WRITE_OUT, write_out);
     let log = connection_log();
     assert!(log.lines().any(|l| l.contains(&format!("conn={conn:?}")) && l.contains("could not be written out within its bound: cut")), "wrong end for {conn:?}: {log}");
-    // Even a slow observation cannot precede the two seconds of 3.2.
-    assert!(took >= write_out, "writer cut too early: {took:?}");
+    assert!(took >= sidecars::WRITE_OUT, "writer cut too early: {took:?}");
     if timing() {
         let target = Duration::from_millis(if reading { 2600 } else { 3000 });
         assert!(took < target, "cut after the hang-up: {took:?}");
@@ -3612,6 +3610,7 @@ fn g2() {
             assert_eq!(c.resume(&x), 2);
             c.up(&x, 2);
             drop(go);
+            c.until("the released list read returned", End::Released, || h.is_finished().then_some(()));
             h.join().unwrap()
         });
         assert!(calls.load(Ordering::SeqCst) >= 2, "the read was made again");
@@ -4581,6 +4580,8 @@ fn u1() {
             let outcome = rec.outcome.clone().unwrap();
             if case == "sweep" {
                 assert_eq!(held.sends_of(&taps, &action.0, sidecar.0), vec![libc::SIGTERM, libc::SIGKILL], "TERM, then KILL, to the sidecar, by this sweep");
+                // This checks signal order. The spawner needs time after TERM, so reading
+                // its file without waiting after Swept is what checks the TERM interval.
                 assert_eq!(held.sends_of(&taps, &action.0, s.pid("far")), [libc::SIGTERM], "far exits on TERM before the carry sends KILL");
                 let late = late_of(&xdir, 1).expect("the spawner wrote both children before the sweep ended");
                 // The close's own sweep (below) may already have ended `late-marked`, on a
@@ -5472,17 +5473,14 @@ fn v5b() {
     none_left();
 }
 
-/// 6.5's two times: TERM at the first look this long after the harness was first seen with
-/// its sidecar gone, KILL at the first look this long after the TERM.
-const TERM_AFTER: Duration = Duration::from_secs(1);
-const KILL_AFTER: Duration = Duration::from_secs(5);
-
 /// H1 (6.5): the script `chatty` (it ignores its closed input and TERM), its sidecar killed, a
 /// process of the test's own beside it. The harness is the same process after its sidecar is
 /// gone; the table's sends are TERM and then KILL, to it alone, the TERM at least 6.5's grace
 /// after the sidecar was told to die (no sighting is earlier) and within the looks that
 /// follow, the KILL likewise after the TERM; the other process lives; then `Dead`.
 fn h1() {
+    let b = Bounds::default();
+    assert_eq!((b.harness_term, b.harness_kill), (Duration::from_secs(1), Duration::from_secs(5)), "the two intervals in 6.5");
     {
         let c = Case::new();
         let x = c.x();
@@ -5502,14 +5500,13 @@ fn h1() {
         c.until("the sidecar gone, the lock free", End::TestAction, || (!alive(sidecar.0, sidecar.1) && workriver_sidecar::host::lock::try_once(&dir).is_ok()).then_some(()));
         assert_eq!(harness_of(&dir), Some(harness), "the same record");
         assert!(alive(harness.0, harness.1), "the harness is the same process after its sidecar is gone");
-        let most = Bounds::default().look_most;
-        c.until("the harness ended", End::By(Instant::now() + TERM_AFTER + KILL_AFTER + 2 * most + READ_BACK), || (!alive(harness.0, harness.1)).then_some(()));
-        let by = Instant::now() + most + READ_BACK;
+        c.until("the harness ended", End::after(b.harness_term + b.harness_kill + 2 * b.look_most + READ_BACK), || (!alive(harness.0, harness.1)).then_some(()));
+        let by = Instant::now() + b.look_most + READ_BACK;
         let sends = guard(&held.sent_at).clone();
         assert_eq!(sends.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), vec![(harness.0, libc::SIGTERM), (harness.0, libc::SIGKILL)], "TERM, then KILL, to it alone");
         let (term, kill) = (sends[0].2 - told, sends[1].2 - sends[0].2);
-        assert!(term >= TERM_AFTER && term < TERM_AFTER + most + Duration::from_secs(2), "the TERM {term:?} after the sidecar's end");
-        assert!(kill >= KILL_AFTER && kill < KILL_AFTER + most + Duration::from_secs(2), "the KILL {kill:?} after the TERM");
+        assert!(term >= b.harness_term && term < b.harness_term + b.look_most + Duration::from_secs(2), "the TERM {term:?} after the sidecar's end");
+        assert!(kill >= b.harness_kill && kill < b.harness_kill + b.look_most + Duration::from_secs(2), "the KILL {kill:?} after the TERM");
         assert!(alive(theirs.0, theirs.1), "the other process lives");
         // The test's own child, through its handle.
         other.kill().unwrap();
@@ -5553,7 +5550,7 @@ fn h2() {
             held.boot_fails.store(boot_fails, Ordering::SeqCst);
             std::fs::write(dir.join(HARNESS_FILE), serde_json::to_vec(&h).unwrap()).unwrap();
             // Looked at past 6.5's grace, as the daemon's repeated looks would.
-            let until = Instant::now() + TERM_AFTER + Duration::from_millis(500);
+            let until = Instant::now() + c.local().bounds().harness_term + Duration::from_millis(500);
             let mut seen = Vec::new();
             while Instant::now() < until {
                 seen.push(c.local().observe(&x, g));
@@ -5634,7 +5631,6 @@ fn h3() {
 /// one sweep of the close is made. Each wait is bounded by the step's own deadline and a
 /// margin, and ends at once on a failed end of the close.
 fn close_unconfirmed() {
-    let margin = Duration::from_secs(3);
     let b = Bounds::default();
     let c = Case::new();
     let x = c.x();
@@ -5659,7 +5655,7 @@ fn close_unconfirmed() {
         let (state, reason) = c.dstate(&close);
         assert!(matches!(state, State::Waiting | State::Begun | State::Effect), "{what}: the close ended {state:?} ({reason:?})");
     };
-    c.until("the sidecar gone, by its forced end", End::By(Instant::now() + workriver_sidecar::host::ending::CLOSE_ALL + margin), || {
+    c.until("the sidecar gone, by its forced end", End::By(close_deadline()), || {
         not_failed("before the sidecar's end");
         (!alive(sidecar.0, sidecar.1)).then_some(())
     });
@@ -5670,7 +5666,7 @@ fn close_unconfirmed() {
     assert!(said, "the sidecar did not say the exit was not confirmed: {kinds:?}");
     // 6.5: TERM at the first look `harness_term` after the harness was first seen, KILL at
     // the first look `harness_kill` after it, looks at most `look_most` apart.
-    c.until("the harness ended by the daemon", End::By(Instant::now() + b.harness_term + b.harness_kill + 2 * b.look_most + margin), || {
+    c.until("the harness ended by the daemon", End::after(b.harness_term + b.harness_kill + 2 * b.look_most + READ_BACK), || {
         not_failed("before the harness's end");
         (!alive(harness.0, harness.1)).then_some(())
     });
