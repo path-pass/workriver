@@ -5,6 +5,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import type { HarnessAnswer } from '../src/next/api/wire'
 import { expect, test } from './fixtures'
 import { signIn, type Daemon } from './daemon'
 
@@ -170,31 +171,45 @@ test.describe('W33', () => {
     const dialog = page.getByRole('dialog')
     const confirm = dialog.locator('[data-confirm]')
     const tick = (name: string) => dialog.getByRole('checkbox', { name })
+    // Each look, including a confirmation, has 30 s on the link (wire::SILENCE).
+    // Read its own answer before checking the dialog: a previous version can
+    // still be visible, and a refusal or unexpected reason is already final.
+    const within = { timeout: 35_000 }
+    const check = async (act: () => Promise<void>, ...expected: string[]) => {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/harnesses'), within),
+        act(),
+      ])
+      expect(response.status()).toBe(200)
+      const answer: HarnessAnswer = await response.json()
+      expect(answer === 'added' ? ['added'] : answer.programs.map(p => p.reason ?? p.version)).toEqual(expected)
+    }
+    const claude = () => check(() => tick('Claude Code').check(), '2.1.340')
     await add.click()
-    await tick('Claude Code').check()
-    await expect(dialog).toContainText('2.1.340')
+    await claude()
+    await expect(dialog).toContainText('2.1.340', within)
     await expect(tick('Codex')).not.toBeChecked()
     await expect(confirm).toBeEnabled()
     await dialog.locator('[data-cancel]').click()
     await expect(dialog).toHaveCount(0)
     expect((await machines(d)).items[0].harnesses).toEqual([])
     await add.click()
-    await tick('Claude Code').check()
-    await expect(dialog).toContainText('2.1.340')
-    await tick('Codex').check()
-    await expect(dialog.locator('[data-reason="not_found"]')).toBeVisible()
+    await claude()
+    await expect(dialog).toContainText('2.1.340', within)
+    await check(() => tick('Codex').check(), '2.1.340', 'not_found')
+    await expect(dialog.locator('[data-reason="not_found"]')).toBeVisible(within)
     await expect(confirm).toBeDisabled()
     const other = join(bin, 'other codex')
     program('other codex', 'codex-cli 0.174.0')
     await dialog.locator('[data-path="codex"]').fill(other)
-    await dialog.locator('[data-check]').click()
-    await expect(dialog).toContainText('0.174.0')
+    await check(() => dialog.locator('[data-check]').click(), '2.1.340', '0.174.0')
+    await expect(dialog).toContainText('0.174.0', within)
     program('claude', '2.1.341 (Claude Code)')
-    await confirm.click()
-    await expect(dialog).toContainText('2.1.341')
+    await check(() => confirm.click(), '2.1.341', '0.174.0')
+    await expect(dialog).toContainText('2.1.341', within)
     expect((await machines(d)).items[0].harnesses).toEqual([])
-    await confirm.click()
-    await expect(dialog).toHaveCount(0)
+    await check(() => confirm.click(), 'added')
+    await expect(dialog).toHaveCount(0, within)
     await expect(card.locator('[data-harness="claude"]')).toContainText('2.1.341')
     await expect(card.locator('[data-harness="codex"] [title]')).toHaveAttribute('title', other)
   })
