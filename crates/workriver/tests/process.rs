@@ -3341,6 +3341,8 @@ fn g2() {
 /// the list made unreadable; every send it carried kept.
 #[derive(Default)]
 struct Held {
+    /// A live process omitted from the listing but readable by pid.
+    omitted: Mutex<Option<u32>>,
     /// The listing shows this process under the machine service.
     descendant: Mutex<Option<u32>>,
     /// A signal accepted while the process stays alive.
@@ -3399,6 +3401,9 @@ impl workriver_sidecar::process::Table for Held {
             return Err(std::io::Error::other("the test's table cannot be listed"));
         }
         let mut rows = workriver_sidecar::process::System.list(by)?;
+        if let Some(pid) = *guard(&self.omitted) {
+            rows.retain(|r| r.pid != pid);
+        }
         if let Some(pid) = *guard(&self.descendant) {
             rows.iter_mut().find(|r| r.pid == pid).unwrap().parent = std::process::id();
         }
@@ -5297,6 +5302,11 @@ macro_rules! link_case {
 
 const CASES: &[(&str, fn())] = &[
     ("old_three", old::three),
+    ("old_bad_mode", || old::damaged(old::Damage::BadMode)),
+    ("old_no_holder", || old::damaged(old::Damage::NoHolder)),
+    ("old_cut_short", || old::damaged(old::Damage::CutShort)),
+    ("old_omitted", old::omitted),
+    ("old_other_machine", old::other_machine),
     ("old_unproved", old::unproved),
     ("old_unlisted", old::unlisted),
     ("old_scope", old::scope),

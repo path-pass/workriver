@@ -7,12 +7,12 @@ struct Restart {
     queue: Handle,
     table: Arc<Held>,
     agents: Vec<AgentId>,
-    _lock: std::fs::File,
+    lock: std::fs::File,
     owner: Owner,
 }
 
 impl Restart {
-    fn new(args: &[&str]) -> Self {
+    fn new(args: &[&str], bounds: Bounds) -> Self {
         let owner = Owner::new();
         let data = &owner.data;
         let port = free_port();
@@ -23,24 +23,28 @@ impl Restart {
         lock::Holder::me(None).unwrap().write(&file, &data.join("lock")).unwrap();
         let queue = Handle::new();
         let settings = sidecars::Settings {
-            data: data.clone(), port, path: String::new(), tag: "test".into(), command: vec![], bounds: Bounds::default(),
+            data: data.clone(), port, path: String::new(), tag: "test".into(), command: vec![], bounds,
         };
         let rt = Sidecars::new(settings, queue.clone());
         let table = Arc::new(Held::default());
         rt.gate(sidecars::Gates { table: Some(table.clone()), ..Default::default() });
-        Self { rt, queue, table, agents, _lock: file, owner }
+        Self { rt, queue, table, agents, lock: file, owner }
     }
 
     fn three() -> Self {
-        Self::new(&["--world", "", "--script", "old"])
+        Self::new(&["--world", "", "--script", "old"], Bounds::default())
     }
 
     fn sidecar(&self, a: &AgentId) -> (u32, u64) {
         sidecar_of(&self.rt.dir(a)).unwrap()
     }
 
-    fn start(&self, a: &AgentId) -> (AgentId, u32) {
-        (a.clone(), launch::Launch::read(&self.rt.dir(a)).unwrap().generation)
+    fn generation(&self, a: &AgentId) -> u32 {
+        launch::Launch::read(&self.rt.dir(a)).unwrap().generation
+    }
+
+    fn start(&self, a: &AgentId) -> (AgentId, Option<u32>) {
+        (a.clone(), Some(self.generation(a)))
     }
 }
 
@@ -48,9 +52,9 @@ pub fn three() {
     let r = Restart::three();
     let worker = &r.agents[2];
     let dir = r.rt.dir(worker);
-    let worker_start = r.start(worker);
     let (hp, hs) = harness_of(&dir).unwrap();
     let marker = launch::Launch::read(&dir).unwrap().marker;
+    // Regression controls only: neither process is named by the lock's file.
     let (_marked, marked) = marked_process(&dir, "marked", (launch::MARKER, &marker));
     let (_same, same) = marked_process(&dir, "same", ("OTHER", &marker));
     let mut expected = Vec::new();
@@ -67,24 +71,26 @@ pub fn three() {
     assert_eq!(sent, expected);
     for a in &r.agents {
         let (pid, start) = r.sidecar(a);
-        assert!(!process::runs(&process::System, pid, start).unwrap());
+        exited(pid, start);
         assert!(lock::try_once(&r.rt.dir(a)).is_ok());
     }
-    assert!(left.contains(&worker_start));
+    assert!(!r.queue.look_pending(worker), "restart arranged a look at a leftover harness");
+    assert!(left.is_empty(), "{left:?}");
     assert!(alive(hp, hs));
-    let first = guard(&r.table.sent_at).iter().find(|s| s.0 == r.sidecar(worker).0).unwrap().2;
+    // Only an ordinary look asked for this agent starts the harness's grace.
+    let first = Instant::now();
+    assert_eq!(r.rt.observe(worker, r.generation(worker)), Observed::NotKnown(Unknown::Runs));
     let bounds = Bounds::default();
     let end = first + bounds.harness_term + bounds.harness_kill + 3 * bounds.look_most + Duration::from_secs(3);
     loop {
         assert!(Instant::now() < end && r.queue.look_pending(worker), "a look is owed until the harness exits");
         let Event::Look { agent } = r.queue.next_report() else { panic!("expected a look") };
-        let answer = r.rt.observe(&agent, r.start(&agent).1);
-        if agent == *worker {
-            if answer == Observed::Dead {
-                break;
-            }
-            assert_eq!(answer, Observed::NotKnown(Unknown::Runs));
+        assert_eq!(&agent, worker);
+        let answer = r.rt.observe(worker, r.generation(worker));
+        if answer == Observed::Dead {
+            break;
         }
+        assert_eq!(answer, Observed::NotKnown(Unknown::Runs));
     }
     assert!(!process::runs(&process::System, hp, hs).unwrap());
     let sends = guard(&r.table.sent_at);
@@ -92,6 +98,60 @@ pub fn three() {
     assert!(sends[3].2 - first >= Duration::from_secs(1));
     assert!(sends[4].2 - sends[3].2 >= Duration::from_secs(5));
     assert!(alive(marked.0, marked.1) && alive(same.0, same.1));
+}
+
+// The lock can come free before the process table shows the exit.
+fn exited(pid: u32, start: u64) {
+    until("the previous sidecar's exit", || (!process::runs(&process::System, pid, start).unwrap()).then_some(()));
+}
+
+pub enum Damage { BadMode, NoHolder, CutShort }
+
+pub fn damaged(damage: Damage) {
+    let r = Restart::three();
+    let agent = AgentId::parse("0193a000-0000-7000-8000-000000000001").unwrap();
+    let dir = r.rt.dir(&agent);
+    std::fs::create_dir(&dir).unwrap();
+    let mode = if matches!(damage, Damage::BadMode) { 0o755 } else { 0o700 };
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    let _lock = matches!(damage, Damage::NoHolder).then(|| lock::try_once(&dir).unwrap());
+    if matches!(damage, Damage::CutShort) {
+        std::fs::write(dir.join(launch::LAUNCH_FILE), "{").unwrap();
+    }
+    let result = r.rt.end_old_sidecars();
+    // The fixture's cleanup must be able to try this lock too.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let left = result.unwrap();
+    if matches!(damage, Damage::CutShort) {
+        assert!(left.is_empty(), "{left:?}");
+    } else {
+        assert_eq!(left, [(agent, None)]);
+    }
+    for a in &r.agents {
+        let (pid, start) = r.sidecar(a);
+        assert_eq!(r.table.sends_to(pid), [libc::SIGKILL]);
+        exited(pid, start);
+    }
+}
+
+pub fn omitted() {
+    let r = Restart::three();
+    let a = &r.agents[0];
+    let (pid, start) = r.sidecar(a);
+    *guard(&r.table.omitted) = Some(pid);
+    let left = r.rt.end_old_sidecars().unwrap();
+    assert!(r.table.sends_to(pid).is_empty());
+    assert_eq!(left, [r.start(a)]);
+    assert!(alive(pid, start));
+}
+
+pub fn other_machine() {
+    let r = Restart::three();
+    let (pid, start) = r.sidecar(&r.agents[0]);
+    let other = lock::Holder { pid, start, boot: process::boot().unwrap(), generation: None };
+    other.write(&r.lock, &r.owner.data.join("lock")).unwrap();
+    assert!(r.rt.end_old_sidecars().unwrap_err().contains("another process"));
+    assert!(guard(&r.table.sends).is_empty());
 }
 
 pub fn unproved() {
@@ -103,7 +163,7 @@ pub fn unproved() {
     let dir = r.rt.dir(&r.agents[1]);
     // A live process with the exact marker, named by the file, but no descriptor of it.
     name_in_lock(&dir, harness_of(&dir).unwrap());
-    *guard(&r.table.change) = Some((r.sidecar(&r.agents[2]).0, false));
+    *guard(&r.table.change) = Some((r.sidecar(&r.agents[2]).0, true));
     let mut expected: Vec<_> = r.agents.iter().map(|a| r.start(a)).collect();
     expected.sort();
     let mut left = r.rt.end_old_sidecars().unwrap();
@@ -124,7 +184,9 @@ pub fn unlisted() {
 }
 
 pub fn held() {
-    let r = Restart::new(&["--world", "", "--starting"]);
+    // The hook waits for the Holder within BOUND. Give that wait its full budget.
+    let bounds = Bounds { look_most: 2 * BOUND, ..Bounds::default() };
+    let r = Restart::new(&["--world", "", "--starting"], bounds);
     let worker = &r.agents[0];
     let dir = r.rt.dir(worker);
     let (pid, start) = r.sidecar(worker);
@@ -139,7 +201,7 @@ pub fn held() {
     }));
     let left = r.rt.end_old_sidecars().unwrap();
     assert_eq!(r.table.sends_to(pid), [libc::SIGKILL]);
-    assert!(!process::runs(&process::System, pid, start).unwrap());
+    exited(pid, start);
     assert!(lock::try_once(&r.rt.dir(worker)).is_ok());
     assert!(!left.contains(&r.start(worker)));
 }
@@ -163,14 +225,16 @@ pub fn surviving() {
         let (pid, start) = r.sidecar(a);
         assert!(alive(pid, start));
     }
-    // A sidecar that leaves later must still wake the machine's look.
+    // An ordinary look starts the waiter for a sidecar that leaves later.
     let lead = &r.agents[1];
-    crash(&r.rt.dir(lead), r.start(lead).1);
+    assert_eq!(r.rt.observe(lead, r.generation(lead)), Observed::NotKnown(Unknown::Held));
+    crash(&r.rt.dir(lead), r.generation(lead));
     r.queue.look_after(&r.agents[0], BOUND);
     assert!(matches!(r.queue.next_report(), Event::Look { agent } if agent == *lead), "no look when the lock came free");
 }
 
 pub fn scope() {
+    // Regression control only: no lock in the directory being read names this sidecar.
     let other = Owner::new();
     let tag = {
         let _lock = daemon_node::take_lock(&other.data).unwrap();
