@@ -8,11 +8,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
-use tokio::task::JoinSet;
-use tokio_tungstenite::{accept_hdr_async_with_config, tungstenite::{handshake::server::{ErrorResponse, Request}, protocol::frame::coding::CloseCode}};
+use axum::{Extension, Router, extract::{Request, State}, http::StatusCode, response::{IntoResponse, Response}, routing::get};
+use hyper_util::rt::TokioIo;
+use crate::http::Accepted;
+use tokio_tungstenite::{WebSocketStream, tungstenite::{handshake::server::create_response, protocol::{Role, frame::coding::CloseCode}}};
 
 use super::wire::{self, Link, Opening};
 use crate::ids::MachineId;
@@ -47,26 +49,35 @@ impl Listener {
     }
 
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
-        let mut connections = JoinSet::new();
-        loop {
-            tokio::select! {
-                Some(result) = connections.join_next(), if !connections.is_empty() => {
-                    if let Err(e) = result {
-                        tracing::error!(error = %e, "serving the machine connection failed");
-                    }
-                }
-                accepted = self.socket.accept(), if connections.len() < crate::http::MOST_CONNECTIONS => {
-                    let (stream, _) = accepted?;
-                    let server = server.clone();
-                    connections.spawn(async move {
-                        if let Err(e) = server.connection(stream).await {
-                            tracing::debug!(error = %e, "machine connection ended");
-                        }
-                    });
-                }
+        let app = Router::new().route(wire::ENDPOINT, get(upgrade)).with_state(server);
+        let (_stop, stop) = oneshot::channel();
+        crate::http::serve_within(self.socket, app, stop, crate::http::MOST_CONNECTIONS).await;
+        Ok(())
+    }
+}
+
+type Stream = TokioIo<hyper::upgrade::Upgraded>;
+
+async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Extension<Accepted>, mut req: Request) -> Response {
+    let mut ids = req.headers().get_all(wire::MACHINE).iter();
+    let Some(id) = ids.next().and_then(|id| MachineId::parse(id.to_str().ok()?).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
+    if ids.next().is_some() { return StatusCode::BAD_REQUEST.into_response() }
+    let Ok(place) = server.opening.clone().try_acquire_owned() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let on = hyper::upgrade::on(&mut req);
+    let Ok(response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
+    tokio::spawn(async move {
+        let serve = async {
+            let socket = WebSocketStream::from_raw_socket(TokioIo::new(on.await?), Role::Server, Some(wire::config())).await;
+            server.connection(id, Link::new(socket), accepted.at + wire::SILENCE, place).await
+        };
+        tokio::select! {
+            _ = accepted.closed.changed() => {}
+            result = serve => if let Err(e) = result {
+                tracing::debug!(error = %e, "machine connection ended");
             }
         }
-    }
+    });
+    response.map(|_| axum::body::Body::empty())
 }
 
 #[derive(Clone)]
@@ -83,13 +94,16 @@ struct Bound {
 
 pub struct Server {
     db: Arc<Sqlite>,
+    // Four unfinished inventories can hold at most four 64 MiB frames.
+    // They never take the places reserved for HTTP or established links.
+    opening: Arc<tokio::sync::Semaphore>,
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
 }
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, bound: Mutex::default(), refused: Mutex::default() }
+        Self { db, opening: Arc::new(tokio::sync::Semaphore::new(4)), bound: Mutex::default(), refused: Mutex::default() }
     }
 
     pub fn bound(&self, id: &MachineId) -> Option<Arc<Opening>> {
@@ -100,41 +114,53 @@ impl Server {
         self.refused.lock().unwrap().get(id).cloned()
     }
 
-    async fn opening(&self, id: &MachineId, link: &mut Link) -> anyhow::Result<Opening> {
-        let opening: Opening = link.read().await?.decode()?;
-        opening.check(id)?;
+    async fn connection(&self, id: MachineId, mut link: Link<Stream>, until: tokio::time::Instant, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
+        use workriver_unit::Backend;
+        // Only a complete M1 (or a frame rejected for size) is an
+        // opening. EOF, silence and a failed upgrade are transport ends.
+        let frame = tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(until) => bail!("no complete opening within 30 seconds"),
+            frame = link.receive() => frame,
+        };
+        let opening = match frame {
+            Ok(frame) => frame.decode::<Opening>(),
+            Err(e) if wire::oversized(&e) => Err(e),
+            Err(e) => return Err(e),
+        };
         let db = self.db.clone();
         let machine = id.clone();
-        tokio::task::spawn_blocking(move || {
-            projects::open_machine(db.as_ref(), &machine, &opening.ledger)?;
-            Ok(opening)
-        }).await?
-    }
-
-    async fn connection(&self, stream: UnixStream) -> anyhow::Result<()> {
-        let mut machine = None;
-        let check = |request: &Request, response| {
-            let mut ids = request.headers().get_all(wire::MACHINE).iter();
-            machine = ids.next().and_then(|id| MachineId::parse(id.to_str().ok()?).ok());
-            if request.uri().path() != wire::ENDPOINT || machine.is_none() || ids.next().is_some() {
-                let mut error = ErrorResponse::new(Some("expected a machine request".into()));
-                *error.status_mut() = axum::http::StatusCode::BAD_REQUEST;
-                return Err(error);
+        let checked = tokio::task::spawn_blocking(move || {
+            let check = || -> anyhow::Result<Opening> {
+                let opening = opening?;
+                opening.check(&machine)?;
+                projects::open_machine(db.as_ref(), &machine, &opening.ledger)?;
+                Ok(opening)
+            };
+            match check() {
+                Ok(m) => Ok(m),
+                Err(e) => {
+                    let known = db.read(|v| projects::machine(db.as_ref(), v, &machine)).is_ok_and(|m| m.is_some());
+                    Err((e, known))
+                }
             }
-            Ok(response)
-        };
-        let handshake = accept_hdr_async_with_config(stream, check, Some(wire::config()));
-        let mut link = Link::new(tokio::time::timeout(crate::http::HEAD_WITHIN, handshake).await??);
-        let id = machine.context("missing machine id")?;
-        let opening = match self.opening(&id, &mut link).await {
+        }).await?;
+        let opening = match checked {
             Ok(m) => Arc::new(m),
-            Err(e) => {
+            Err((e, known)) => {
                 tracing::warn!(machine = %id, error = %e, "machine opening refused");
-                self.refused.lock().unwrap().insert(id, Refusal { at: SystemTime::now(), reason: e.to_string() });
-                link.close(CloseCode::Policy, "machine opening refused").await;
+                if known && !matches!(e.downcast_ref::<crate::access::Error>(), Some(crate::access::Error::Fault(_))) {
+                    self.refused.lock().unwrap().insert(id, Refusal { at: SystemTime::now(), reason: e.to_string() });
+                }
+                if wire::oversized(&e) {
+                    link.close(CloseCode::Size, "a machine frame exceeds 64 MiB").await;
+                } else {
+                    link.close(CloseCode::Policy, "machine opening refused").await;
+                }
                 return Err(e);
             }
         };
+        drop(place);
         let (end, replaced) = oneshot::channel();
         self.bound.lock().unwrap().insert(id.clone(), Bound { opening: opening.clone(), _end: end });
         let _binding = Binding { server: self, id, opening };

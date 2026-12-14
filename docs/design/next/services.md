@@ -175,6 +175,9 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   service, its ledger's identity, the starts of before whose sidecar it could not end
   (section 5.3) and each agent's highest start acted on. Accepting a launch alone is no
   act. Only a whole opening that passes the checks replaces a bound connection.
+  At most four upgrades at a time may be waiting for that check. M1 must arrive
+  whole within 30 seconds of accept, even if pongs keep coming. Only a rejected
+  opening for a machine in the records leaves a refusal on that machine.
 - **Everything the machine service sends up the WebSocket leaves it through one queue,
   in the order it happened there**: a sidecar's frame passed on, a connection's end, an
   observation made. The data service handles them one at a time in that order. This is

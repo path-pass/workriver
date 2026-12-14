@@ -78,14 +78,14 @@ impl Frame {
 }
 
 /// M0 is the same in both directions, including while waiting for M1.
-pub(super) struct Link {
-    pub(super) socket: Socket,
+pub(super) struct Link<S = UnixStream> {
+    pub(super) socket: WebSocketStream<S>,
     ping: Interval,
     heard: Instant,
 }
 
-impl Link {
-    pub fn new(socket: Socket) -> Self {
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Link<S> {
+    pub fn new(socket: WebSocketStream<S>) -> Self {
         let heard = Instant::now();
         let every = Duration::from_secs(10);
         let mut ping = time::interval_at(heard + every, every);
@@ -107,6 +107,14 @@ impl Link {
     }
 
     pub async fn read(&mut self) -> anyhow::Result<Frame> {
+        let result = self.receive().await;
+        if let Err(e) = &result && oversized(e) {
+            self.close(CloseCode::Size, "a machine frame exceeds 64 MiB").await;
+        }
+        result
+    }
+
+    pub async fn receive(&mut self) -> anyhow::Result<Frame> {
         loop {
             let message = tokio::select! {
                 biased;
@@ -123,15 +131,18 @@ impl Link {
                 // tungstenite answers the ping on the next read.
                 Ok(Message::Ping(_) | Message::Pong(_)) => {}
                 Ok(Message::Close(_)) => bail!("machine link closed"),
-                Err(Error::Capacity(_)) => {
-                    self.close(CloseCode::Size, "a machine frame exceeds 64 MiB").await;
-                    bail!("a machine frame exceeds 64 MiB");
+                Err(e @ Error::Capacity(_)) => {
+                    return Err(anyhow::Error::new(e).context("a machine frame exceeds 64 MiB"));
                 }
                 Err(e) => return Err(e.into()),
                 _ => bail!("expected a text frame"),
             }
         }
     }
+}
+
+pub(super) fn oversized(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<Error>(), Some(Error::Capacity(_)))
 }
 
 // Only a launch on the test link carries these fields. Secret itself

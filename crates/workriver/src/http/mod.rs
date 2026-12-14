@@ -79,8 +79,31 @@ pub async fn serve(listener: tokio::net::TcpListener, entry: Arc<Entry>, stop: o
     serve_within(listener, router(entry), stop, MOST_CONNECTIONS).await
 }
 
+/// The listener's stop covers upgraded machine sockets too. Their initial
+/// deadline runs from accept, including the time spent on HTTP.
+#[derive(Clone)]
+pub(crate) struct Accepted {
+    pub at: tokio::time::Instant,
+    pub closed: watch::Receiver<()>,
+}
+
+pub(crate) trait Listener {
+    type Stream: AsyncRead + AsyncWrite + Send + Unpin + 'static;
+    fn accept(&self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
+}
+
+impl Listener for tokio::net::TcpListener {
+    type Stream = tokio::net::TcpStream;
+    async fn accept(&self) -> std::io::Result<Self::Stream> { self.accept().await.map(|(io, _)| io) }
+}
+
+impl Listener for tokio::net::UnixListener {
+    type Stream = tokio::net::UnixStream;
+    async fn accept(&self) -> std::io::Result<Self::Stream> { self.accept().await.map(|(io, _)| io) }
+}
+
 /// [`serve`] of `app` with at most `most` connections at once.
-async fn serve_within(listener: tokio::net::TcpListener, app: Router, stop: oneshot::Receiver<()>, most: usize) {
+pub(crate) async fn serve_within(listener: impl Listener, app: Router, stop: oneshot::Receiver<()>, most: usize) {
     let admit = Arc::new(Semaphore::new(most));
     let (closing, closed) = watch::channel(());
     tokio::pin!(stop);
@@ -91,7 +114,7 @@ async fn serve_within(listener: tokio::net::TcpListener, app: Router, stop: ones
         };
         let io = tokio::select! {
             a = listener.accept() => match a {
-                Ok((io, _)) => io,
+                Ok(io) => io,
                 Err(e) => {
                     tracing::warn!(error = %e, "a connection could not be accepted");
                     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -100,7 +123,13 @@ async fn serve_within(listener: tokio::net::TcpListener, app: Router, stop: ones
             },
             _ = &mut stop => break,
         };
-        let service = TowerToHyperService::new(app.clone());
+        let accepted = Accepted { at: tokio::time::Instant::now(), closed: closed.clone() };
+        let router = TowerToHyperService::new(app.clone());
+        let service = hyper::service::service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
+            use hyper::service::Service;
+            request.extensions_mut().insert(accepted.clone());
+            router.call(request)
+        });
         let mut closed = closed.clone();
         tokio::spawn(async move {
             let mut b = hyper::server::conn::http1::Builder::new();
@@ -122,18 +151,18 @@ async fn serve_within(listener: tokio::net::TcpListener, app: Router, stop: ones
 /// A connection's socket with its place in the budget: the place goes with the socket, so a
 /// connection upgraded to a WebSocket (a sidecar's), which hyper hands on with its socket and
 /// stops serving, holds it until the socket closes, as every other connection does.
-struct Admitted {
-    io: tokio::net::TcpStream,
+struct Admitted<S> {
+    io: S,
     _permit: OwnedSemaphorePermit,
 }
 
-impl AsyncRead for Admitted {
+impl<S: AsyncRead + Unpin> AsyncRead for Admitted<S> {
     fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.get_mut().io).poll_read(cx, buf)
     }
 }
 
-impl AsyncWrite for Admitted {
+impl<S: AsyncWrite + Unpin> AsyncWrite for Admitted<S> {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.get_mut().io).poll_write(cx, buf)
     }

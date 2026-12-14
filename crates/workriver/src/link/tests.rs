@@ -371,8 +371,167 @@ async fn the_upgrade_requires_the_versioned_path_and_one_machine_id() {
             request.headers_mut().append("x-workriver-machine", id.parse().unwrap());
         }
         let stream = UnixStream::connect(data.join("api.sock")).await.unwrap();
-        assert!(matches!(tokio_tungstenite::client_async(request, stream).await, Err(Error::Http(r)) if r.status() == 400));
+        assert!(matches!(tokio_tungstenite::client_async(request, stream).await, Err(Error::Http(r)) if r.status() == if path == wire::ENDPOINT { 400 } else { 404 }));
     }
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
+}
+
+struct Rig {
+    _root: tempfile::TempDir,
+    path: std::path::PathBuf,
+    server: Arc<Server>,
+    id: MachineId,
+    service: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) { self.service.abort() }
+}
+
+async fn rig() -> Rig {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let path = data.join("api.sock");
+    let listener = Listener::bind(&data).await.unwrap();
+    let db = Arc::new(Sqlite::open_main(&data).unwrap());
+    let id = machine();
+    projects::add_machine(db.as_ref(), &user(&AccessFacts { b: db.as_ref() }), &id, "here").unwrap();
+    let server = Arc::new(Server::new(db));
+    let service = tokio::spawn(listener.serve(server.clone()));
+    Rig { _root: root, path, id, server, service }
+}
+
+async fn post(path: &std::path::Path) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = UnixStream::connect(path).await.unwrap();
+    s.write_all(b"POST /api/v1/report HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 404 "), "{answer:?}");
+}
+
+#[tokio::test]
+async fn socket_http_answers_outside_the_upgrade() {
+    let r = rig().await;
+    post(&r.path).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn socket_unopened_links_have_their_own_budget() {
+    let r = rig().await;
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        held.push(client::connect(&r.path, &machine()).await.unwrap());
+    }
+    assert!(client::connect(&r.path, &r.id).await.is_err());
+    post(&r.path).await;
+    drop(held);
+    client::connect(&r.path, &r.id).await.unwrap();
+}
+
+async fn until_opening_ends(mut peer: wire::Socket, began: Instant) {
+    loop {
+        match peer.next().await {
+            Some(Ok(Message::Ping(_))) => {
+                assert!(began.elapsed() <= wire::SILENCE, "pong renewed the opening");
+                if began.elapsed() < wire::SILENCE { peer.flush().await.unwrap() }
+            }
+            Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+            _ => panic!("unexpected data before opening"),
+        }
+    }
+    assert_eq!(began.elapsed(), wire::SILENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn socket_pongs_cannot_extend_the_opening() {
+    let r = rig().await;
+    let began = Instant::now();
+    let peer = client::connect(&r.path, &r.id).await.unwrap();
+    until_opening_ends(peer, began).await;
+    assert!(r.server.refused(&r.id).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn socket_partial_opening_releases_its_place_at_the_deadline() {
+    use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
+    let r = rig().await;
+    let began = Instant::now();
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    peer.send(Message::Frame(Fragment::message("{", OpCode::Data(Data::Text), false))).await.unwrap();
+    until_opening_ends(peer, began).await;
+    client::connect(&r.path, &r.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn socket_records_only_a_known_machines_rejected_opening() {
+    let r = rig().await;
+    let unknown = machine();
+    let mut peer = client::connect(&r.path, &unknown).await.unwrap();
+    peer.send(Message::text("{}")).await.unwrap();
+    closed_with(&mut peer, CloseCode::Policy).await;
+    assert!(r.server.refused(&unknown).is_none());
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    peer.send(Message::text("{}")).await.unwrap();
+    closed_with(&mut peer, CloseCode::Policy).await;
+    let last = r.server.refused(&r.id).unwrap();
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    peer.close(None).await.unwrap();
+    while peer.next().await.is_some() {}
+    assert_eq!(r.server.refused(&r.id).unwrap().at, last.at);
+}
+
+#[test]
+fn socket_survives_a_failed_accept() {
+    // The soft limit belongs to the process, so run the case alone.
+    if std::env::var_os("TEST_ONE_ACCEPT").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "link::tests::socket_survives_a_failed_accept"]).env("TEST_ONE_ACCEPT", "1").status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let listener = Listener::bind(&data).await.unwrap();
+        let path = data.join("api.sock");
+        let server = Arc::new(Server::new(Arc::new(Sqlite::open_main(&data).unwrap())));
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: valid local storage. Only the isolated child's soft limit changes.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        limit.rlim_cur = limit.rlim_cur.min(96);
+        // SAFETY: the hard limit is unchanged and the soft limit only lowered.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        let mut service = Box::pin(listener.serve(server));
+        use std::task::Poll;
+        // Poll to register the listener, then make it readable. The next
+        // poll of the service is the accept itself.
+        let mut peer = None;
+        std::future::poll_fn(|cx| {
+            if peer.is_some() { return Poll::Ready(()) }
+            assert!(service.as_mut().poll(cx).is_pending());
+            peer = Some(std::os::unix::net::UnixStream::connect(&path).unwrap());
+            Poll::Pending
+        }).await;
+        let mut held = Vec::new();
+        loop {
+            match fs::File::open("/dev/null") {
+                Ok(f) => held.push(f),
+                Err(e) => { assert_eq!(e.raw_os_error(), Some(libc::EMFILE)); break }
+            }
+        }
+        // Drive the pending accept with the table full, before releasing it.
+        std::future::poll_fn(|cx| {
+            assert!(service.as_mut().poll(cx).is_pending(), "accept ended the listener");
+            Poll::Ready(())
+        }).await;
+        drop(held);
+        drop(peer);
+        let id = machine();
+        tokio::select! {
+            _ = service => panic!("listener ended"),
+            opened = client::connect(&path, &id) => { opened.unwrap(); }
+        }
+    });
 }
