@@ -3933,8 +3933,12 @@ W7 holds the sweep just after TERM. Count to the hold from the close or
 the recorded launch, then allow the TERM interval from the hold for the
 file. The test kills the daemon before the sweep can finish.
 
-Silence counts from the last frame before the freeze. The first frame and
-write-out have their own bounds (3.1). The first look that finds a surviving
+The manager kept the real connection timers. A2 allows 10 s for the first
+frame after upgrade. In C2, K1x and K3 the lower limit is 45 s from the
+last authenticated frame the test can see on that connection. A ping or
+pong can only move the cut later. Allow 45 s plus read-back from the
+freeze or a later frame already in flight. Write-out has its own bound
+(3.1). The first look that finds a surviving
 harness starts the grace of 6.5. After its exit allow one look interval (2.6).
 An open socket and even an authenticated `hello` can precede the binding. To
 check a binding the test waits for the first `give` on that agent's latest
@@ -3961,7 +3965,11 @@ Each call names its end. Even a successful read fails if it returns late.
 The manager chose the absolute launch deadline on the machine's boot
 clock, plus read-back. A late first read gets no fresh allowance. S1 uses
 the earliest deadline recorded for the eight starts in its pass. In V8
-the machine that lost its record has no deadline after release.
+the test reads the missing record again after the former deadline. With
+the record kept, it checks the zero read and the attempt to kill by the
+recorded deadline plus read-back, and that the attempt was not early.
+In both cases the child is still held. The manager counts its coming up
+from release, after the record was lost or the kill refused.
 Only the whole case's guard applies to these steps:
 
 - The test daemon becoming ready, a claim and the first read or recording of
@@ -4034,7 +4042,7 @@ on either side of the read. A first read after expiry must already return zero.
 | R1m | **The machine service's process killed (SIGKILL) while a turn runs**, with a command of its agent kept, a machine service started on that directory and port | Every sidecar of before is ended by KILL at the start, before the WebSocket opens, and its harness goes with it; the data service records each death once, by the new start's identity ([services.md](services.md) 5.3); what was begun is stated `unknown` by the new start ([delivery.md](delivery.md) R7); each agent that may be started is started once, as a new start that resumes its session, after the sweep before its spawn; the kept command is applied once |
 | R3 | A second machine service on the directory of a running one | It says so and exits; the first is untouched |
 | C1 | **Every connection cut, no process killed** (`hang_up_all`) | Each sidecar says `hello` again; no row becomes `stopped`; no start is claimed; nothing is written to a harness twice |
-| C2 | A sidecar stopped (SIGSTOP) past the silence bound, then continued | The machine service ends the connection; the row is `lost`, never `stopped`; after the continue it binds again and the row takes its `hello`'s state |
+| C2 | The sidecar's loop frozen past the silence bound, then released | The machine service ends the connection. The row is `lost`, never `stopped`. After release the sidecar binds again and the row takes its `hello`'s state |
 | K1 | **A sidecar killed (SIGKILL) while a turn runs**, of an agent workriver recovers | The harness goes with it; the child's exit brings the observation; the row is `stopped`; start 2 is spawned once and resumes the session; it states what start 1 had begun as `unknown` and writes it no second time, and a message that was to do is written ([delivery.md](delivery.md) R5, R7) |
 | K2 | A worker's sidecar killed; its teamlead's resume | The same order; no start is claimed before the resume |
 | K3 | The data service restarted while a sidecar lives; that sidecar killed later | The machine service still holds the child: its exit brings the look; `lost` becomes `stopped` by itself, with no timer |

@@ -493,13 +493,6 @@ impl Default for Opts {
     }
 }
 
-impl Opts {
-    fn test_silence() -> Self {
-        let bounds = Bounds { ping: Duration::from_millis(500), silence: Duration::from_secs(3), ..Bounds::default() };
-        Self { bounds, ..Self::default() }
-    }
-}
-
 struct Up {
     opened: Opened,
     rt: Option<Arc<Sidecars>>,
@@ -720,6 +713,25 @@ impl Case {
     fn start_x(&mut self) {
         let x = self.start_x_unwaited();
         self.up(&x, 1);
+    }
+
+    /// Only the latest connection's first give proves the binding. The
+    /// reader can still authenticate an in-flight frame after the freeze.
+    fn freeze_until_lost(&self, a: &AgentId, g: u32) -> (Conn, Instant) {
+        let (conn, frames) = self.spy.binding(a).expect("bound before the freeze");
+        let silence = self.local().bounds().silence;
+        freeze(&self.dir(a), g);
+        let frozen = Instant::now();
+        let by = End::Silence { frozen, frames: &frames, silence };
+        let last = self.until("the frozen connection ended and the row is lost", by, || {
+            let row = self.agent(a);
+            assert_eq!(row.generation, g);
+            let frame = guard(&frames);
+            let end = frame.ended?;
+            assert!(end >= frame.last + silence, "early disconnect after {:?}", end.duration_since(frame.last));
+            (row.state == AgentState::Lost).then_some(frame.last)
+        });
+        (conn, frozen.max(last) + silence + READ_BACK)
     }
 
     /// The previous generation may still be present before the claim. Once
@@ -1148,8 +1160,10 @@ fn thing(m: &MessageId) -> ThingId {
 
 /// A product deadline or why only the case guard applies (sidecar.md 14.1.1).
 #[derive(Clone, Copy, Debug)]
-enum End {
+enum End<'a> {
     By(Instant),
+    /// A frame already in flight at the freeze can restart the silence timer.
+    Silence { frozen: Instant, frames: &'a Mutex<Frames>, silence: Duration },
     /// Waiting for a claim or the first record of the launch clock.
     BeforeLaunch,
     /// A work pass, input or a report with no completion deadline.
@@ -1163,7 +1177,7 @@ enum End {
     Released,
 }
 
-impl End {
+impl End<'_> {
     fn after(left: Duration) -> Self {
         Self::By(Instant::now() + left)
     }
@@ -1194,17 +1208,19 @@ trait Wait {
     fn check(&self) {}
 
     fn until<T>(&self, what: &str, by: End, mut read: impl FnMut() -> Option<T>) -> T {
-        let guard = self.guard_end();
-        let end = match by {
-            End::By(at) => at.min(guard),
-            _ => guard,
-        };
-        let bound = end.saturating_duration_since(Instant::now());
+        let limit = self.guard_end();
+        let started = Instant::now();
         loop {
             self.check();
             let result = read();
+            let end = match by {
+                End::By(at) => at.min(limit),
+                End::Silence { frozen, frames, silence } => (frozen.max(guard(frames).last) + silence + READ_BACK).min(limit),
+                _ => limit,
+            };
             // A preceding step or the read itself may have used the whole allowance.
             if Instant::now() > end {
+                let bound = end.saturating_duration_since(started);
                 panic!("waited {bound:?} for: {what} ({by:?})\n{}", self.dump());
             }
             if let Some(value) = result {
@@ -1227,6 +1243,13 @@ fn free_port() -> u16 {
 }
 
 // ---- the runtime as a case sees it ------------------------------------------------------
+
+/// The last authenticated frame and the end of this attachment.
+#[derive(Debug)]
+struct Frames {
+    last: Instant,
+    ended: Option<Instant>,
+}
 
 /// What a case sees of the real runtime, and the few holds it puts on it: it calls the real
 /// one for everything, and records or waits around the calls only.
@@ -1262,7 +1285,7 @@ struct Spy {
     /// Hold one authentication of this connection until the case releases the read.
     hold_frame: Mutex<Option<(Conn, Box<dyn FnOnce() + Send>)>>,
     /// Each `hello` the entry authenticated: its agent and connection.
-    hellos: Mutex<Vec<(AgentId, Conn)>>,
+    hellos: Mutex<Vec<(AgentId, Conn, Arc<Mutex<Frames>>)>>,
     /// The daemon's queue.
     queue: std::sync::OnceLock<Handle>,
     /// V8: what the consumer is told of a launch's deadline, from the true answer (the timer
@@ -1293,9 +1316,14 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Spy {
     // Authentication precedes queueing the hello. Only a bound connection gets its first give.
+    fn binding(&self, a: &AgentId) -> Option<(Conn, Arc<Mutex<Frames>>)> {
+        let hellos = guard(&self.hellos);
+        let (_, conn, frames) = hellos.iter().rev().find(|h| &h.0 == a)?;
+        guard(&self.first_give).contains_key(conn).then(|| (*conn, frames.clone()))
+    }
+
     fn bound(&self, a: &AgentId) -> Option<Conn> {
-        let conn = *self.hellos_of(a).last()?;
-        guard(&self.first_give).contains_key(&conn).then_some(conn)
+        self.binding(a).map(|(conn, _)| conn)
     }
 
     fn hellos_of(&self, a: &AgentId) -> Vec<Conn> {
@@ -1459,7 +1487,10 @@ impl Local for Spied {
 impl Attach for Spied {
     fn attach(&self, socket: axum::extract::ws::WebSocket, authenticate: Authenticate) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         let spy = Arc::clone(&self.spy);
+        let frames = Arc::new(Mutex::new(Frames { last: Instant::now(), ended: None }));
+        let seen = frames.clone();
         let counted: Authenticate = Box::new(move |conn, frame| {
+            let at = Instant::now();
             if guard(&spy.panic_frame).take_if(|c| *c == conn).is_some() {
                 panic!("the test's authentication panics");
             }
@@ -1468,12 +1499,19 @@ impl Attach for Spied {
                 wait();
             }
             let r = authenticate(conn, frame);
+            if r.is_ok() {
+                guard(&seen).last = at;
+            }
             if let Ok(Event::Connected { agent, .. }) = &r {
-                guard(&spy.hellos).push((agent.clone(), conn));
+                guard(&spy.hellos).push((agent.clone(), conn, seen.clone()));
             }
             r
         });
-        self.inner.attach(socket, counted)
+        let attached = self.inner.attach(socket, counted);
+        Box::pin(async move {
+            attached.await;
+            guard(&frames).ended = Some(Instant::now());
+        })
     }
 
     fn bounds(&self) -> Bounds {
@@ -2186,18 +2224,16 @@ fn k1() {
 
 /// C2: a sidecar stopped past the silence bound, then continued.
 fn c2() {
-    let c = Case::with(Opts::test_silence());
+    let c = Case::new();
     let x = c.x();
     let g = c.agent(&x).generation;
     let p = sidecar_of(&c.dir(&x)).unwrap();
-    let by = Instant::now() + c.local().bounds().silence + READ_BACK;
-    freeze(&c.dir(&x), g);
-    c.until("the row lost", End::By(by), || (c.state(&x) == AgentState::Lost).then_some(()));
-    let old = c.spy.bound(&x);
+    c.starting(&x, g, |_| c.spy.bound(&x).is_some());
+    let (old, _) = c.freeze_until_lost(&x, g);
     let by = reconnect_deadline();
     thaw(&c.dir(&x), g);
     c.until("bound again", End::By(by), || {
-        c.spy.bound(&x).filter(|conn| Some(*conn) != old && c.state(&x) == AgentState::Idle)
+        c.spy.bound(&x).filter(|conn| *conn != old && c.state(&x) == AgentState::Idle)
     });
     assert_eq!(c.agent(&x).generation, g);
     assert!(alive(p.0, p.1));
@@ -2269,16 +2305,17 @@ fn r2() {
 /// was stopped past the silence bound: `lost`, looked at, not known) when it is killed; only
 /// its exit can bring the next look.
 fn k1x() {
-    let c = Case::with(Opts::test_silence());
+    let mut c = Case::lead(Opts::default());
     let lead = c.names.lead.clone();
     let g = c.agent(&lead).generation;
     let dir = c.dir(&lead);
     let sidecar = sidecar_of(&dir).unwrap();
-    let by = Instant::now() + c.local().bounds().silence + READ_BACK;
-    freeze(&dir, g);
-    c.until("the row lost", End::By(by), || (c.state(&lead) == AgentState::Lost).then_some(()));
+    c.starting(&lead, g, |_| c.spy.bound(&lead).is_some() && harness_of(&dir).is_some());
+    c.start_x();
+    let looks = c.spy.not_known_of(&lead);
+    let (_, by) = c.freeze_until_lost(&lead, g);
     c.until("its connection ended by the silence bound", End::By(by), || (c.local().connections() == 1).then_some(()));
-    c.until("looked at: not known, the runtime holds the child", End::By(by), || (c.spy.not_known_of(&lead) > 0).then_some(()));
+    c.until("looked at: not known, the runtime holds the child", End::By(by), || (c.spy.not_known_of(&lead) > looks).then_some(()));
     // A sidecar that hangs has not exited: the runtime still holds it, and its exit is the
     // event.
     assert_eq!(c.local().child_pid(&lead, g), Some(sidecar.0), "a sidecar that hangs is still the runtime's child");
@@ -2329,14 +2366,13 @@ fn k3() {
     d.ready(&data);
     let x = Names::read(&data).x.unwrap();
     d.kill();
-    let c = Case::again(&data, port, Some(owner), &Opts { again: remaining(), ..Opts::test_silence() }, false);
+    let c = Case::again(&data, port, Some(owner), &Opts { again: remaining(), ..Opts::default() }, false);
     let by = reconnect_deadline();
     c.until("both bound again", End::By(by), || (c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Idle).then_some(()));
     let (p, gx) = (sidecar_of(&c.dir(&x)).unwrap(), c.agent(&x).generation);
-    let by = Instant::now() + c.local().bounds().silence + READ_BACK;
-    freeze(&c.dir(&x), gx);
-    c.until("the row lost", End::By(by), || (c.state(&x) == AgentState::Lost).then_some(()));
-    c.until("looked at: the lock held, not known", End::By(by), || (c.spy.not_known_of(&x) > 0).then_some(()));
+    let looks = c.spy.not_known_of(&x);
+    let (_, by) = c.freeze_until_lost(&x, gx);
+    c.until("looked at: the lock held, not known", End::By(by), || (c.spy.not_known_of(&x) > looks).then_some(()));
     assert!(alive(p.0, p.1), "the same sidecar, holding its lock");
     crash(&c.dir(&x), gx);
     // The consumer's fallback timer is beyond the whole case. Only the lock can wake it.
@@ -2583,7 +2619,7 @@ fn l4() {
 fn a2() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
-    let bounds = Bounds { first: Duration::from_secs(2), frame: 64 * 1024, ..Bounds::default() };
+    let bounds = Bounds { frame: 64 * 1024, ..Bounds::default() };
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), bounds, ..Opts::default() });
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
@@ -2600,9 +2636,10 @@ fn a2() {
     // None within the bound.
     let t = Instant::now();
     let mut w = Ws::connect(c.port, &token);
-    c.until("no first frame: closed", End::By(t + first + READ_BACK), || w.closed());
-    assert!(t.elapsed() >= first.mul_f64(0.9), "closed at the bound, not before: {:?}", t.elapsed());
-    c.until("nothing bound", End::By(t + first + READ_BACK), || (c.local().connections() == 1).then_some(()));
+    let by = End::after(first + READ_BACK);
+    c.until("no first frame: closed", by, || w.closed());
+    assert!(t.elapsed() >= first, "early close after {:?}", t.elapsed());
+    c.until("nothing bound", by, || (c.local().connections() == 1).then_some(()));
     // A first frame over the size bound.
     let mut w = Ws::connect(c.port, &token);
     let mut big: serde_json::Value = serde_json::from_str(&hello(&x, g)).unwrap();
@@ -3166,7 +3203,7 @@ fn frame_panic_ends_the_connection() {
     let mut w = Ws::connect(c.port, &c.sidecar_token(&x));
     w.bind(&x, c.agent(&x).generation);
     c.up(&x, 1);
-    let conn = guard(&c.spy.hellos).iter().rev().find(|(a, _)| *a == x).map(|(_, k)| *k).expect("x's connection");
+    let conn = c.spy.bound(&x).expect("x's connection");
     *guard(&c.spy.panic_frame) = Some(conn);
     // Unwinding aborts the writer immediately. Only read-back takes time.
     let by = Instant::now() + READ_BACK;
@@ -5390,6 +5427,7 @@ fn v8() {
                 c.local().gate(sidecars::Gates { advance: Some((x.clone(), 1, offset)), ..c.local().gates() });
                 c.settle();
                 assert!(sidecars::clock().unwrap() + c.local().gates().offset(&x, 1).as_nanos() as u64 >= recorded.1);
+                assert_eq!(c.local().deadline(&x, 1), Ok(None));
                 assert!(c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1, "lost: the launch is not failed");
                 assert!(!c.launch_pending(&x, 1), "lost: no launch timer");
                 for d in guard(&c.spy.deadlines).iter().filter(|d| d.agent == x) {
@@ -5397,20 +5435,6 @@ fn v8() {
                 }
                 let launch1 = format!("launch:{}/1", x.as_str());
                 assert!(machine(&data).iter().all(|a| a.id != launch1), "lost: no record made by the read");
-                std::fs::remove_file(data.with_extension("hold")).unwrap();
-                // The machine lost this launch's record. Only release of the hold lets it finish.
-                c.until("the released worker idle", End::Released, || {
-                    (c.start_row(&x, 1)?.state == AgentState::Idle).then_some(())
-                });
-                c.stop_dead(&x, 1);
-                assert_eq!(c.resume(&x), 2);
-                c.up(&x, 2);
-                let launch2 = format!("launch:{}/2", x.as_str());
-                let rec = machine(&data).into_iter().find(|a| a.id == launch2).unwrap();
-                // Generation 1 is looked for by its exact marker; nothing is judged of its record
-                // (the W9 judgement is gone): the sweep is complete.
-                assert_eq!(rec.state, "done", "lost: {rec:?}");
-                assert!(incomplete_of(rec.outcome.as_ref().unwrap()).is_empty(), "lost: nothing said of generation 1: {rec:?}");
             } else {
                 let tail = (!timing()).then_some(Duration::from_secs(6));
                 let by = c.restart_deadline(&x, &recorded, tail);
@@ -5422,9 +5446,28 @@ fn v8() {
                 if timing() {
                     assert!(zero >= before + launch && zero <= readied + launch + Duration::from_secs(2), "when the record says: {:?}", zero.duration_since(before));
                 }
+                let killed = c.until("the expired launch's kill attempted", End::By(by), || {
+                    guard(&c.spy.kills).iter().find(|k| k.0 == x && k.1 == 1).map(|k| k.2)
+                });
+                assert!(killed >= by - READ_BACK, "early kill");
                 c.holds("nothing ends it: starting, no new start claimed", || c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1);
-                std::fs::remove_file(data.with_extension("hold")).unwrap();
-                c.up(&x, 1);
+                assert!(alive(sidecar.0, sidecar.1));
+            }
+            std::fs::remove_file(data.with_extension("hold")).unwrap();
+            // The record is lost or the kill was refused after expiry. Only release lets it finish.
+            c.until("the released worker idle", End::Released, || {
+                (c.start_row(&x, 1)?.state == AgentState::Idle).then_some(())
+            });
+            if lost {
+                c.stop_dead(&x, 1);
+                assert_eq!(c.resume(&x), 2);
+                c.up(&x, 2);
+                let launch2 = format!("launch:{}/2", x.as_str());
+                let rec = machine(&data).into_iter().find(|a| a.id == launch2).unwrap();
+                // Generation 1 is looked for by its exact marker; nothing is judged of its record
+                // (the W9 judgement is gone): the sweep is complete.
+                assert_eq!(rec.state, "done", "lost: {rec:?}");
+                assert!(incomplete_of(rec.outcome.as_ref().unwrap()).is_empty(), "lost: nothing said of generation 1: {rec:?}");
             }
         }
         none_left();
