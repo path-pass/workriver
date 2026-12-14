@@ -121,6 +121,8 @@ export type Beside = { "kind": "agent", state: AgentState, started: boolean, } |
  */
 export type By = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "workriver" };
 
+export type Candidate = { harness: string, path: string | null, version: string | null, reason: VersionError | null, };
+
 /**
  * A channel: a project's or an intent's.
  */
@@ -325,6 +327,10 @@ export type Harness = { harness: string, installed: boolean, path: string | null
  */
 models: string | null, seen_at_ms: number, passed_version: string | null, check_result: string | null, check_summary: string | null, checked_at_ms: number | null, quota_seen_at_ms: number | null, };
 
+export type HarnessAnswer = Inspection | { added: boolean, };
+
+export type HarnessRequest = { "programs": Array<Program> } | { "confirm": string };
+
 /**
  * The message an agent's harness holds now, and since when.
  */
@@ -345,6 +351,8 @@ export type InputId = string;
  * An input (R24).
  */
 export type InputOne = { input: Input, };
+
+export type Inspection = { machine: string, request: string, programs: Array<Candidate>, };
 
 export type Intent = { id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
 
@@ -656,6 +664,8 @@ export type Process = { pid: number, start: string, marker: string, why?: string
  * whole, and (the user's) what it could not read.
  */
 export type Processes = { items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
+
+export type Program = { harness: string, path?: string | null, };
 
 export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
 
@@ -1025,6 +1035,8 @@ export type Todos = { items: Array<Todo>, archived?: number, };
  * A new session's token.
  */
 export type Token = { token: string, };
+
+export type VersionError = "not_found" | "not_executable" | "failed" | "timeout" | "too_long" | "no_version";
 
 /**
  * A message, an answer, a stop or a close that waits for an agent (R24's list).

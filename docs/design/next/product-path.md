@@ -144,8 +144,9 @@ the design only in Chinese, or not at all, is marked [O8].
    machine finds and shows each ticked harness's path and version: `T/bin/claude`,
    `2.1.340`. The user confirms. Only then is the harness recorded and listed in the
    card's table (page.md 6.2) · 10 s · L1 (X13; the machine's own row, O13) · *today*: the
-   table is built (`machines/Card.tsx:41`); harnesses are recorded only by the dev daemon
-   (`dev/serve.rs:109`), with no version; no machine row is made at a first start.
+   data service makes its own machine's row at first start. The card's dialog
+   (`machines/AddHarness.tsx`) checks and adds through W33. The browser test uses
+   scripted programs. It does not establish this case with the real Claude Code.
 6. **User** · "＋" of the project list ("添加项目" [O8]): title `Case notes`, manager's
    harness `claude`, teamlead's harness `claude`, no models (data.md 6.1; the form [O8]) ·
    level one: one row `Case notes`; clicked, level two and "no intents started yet"

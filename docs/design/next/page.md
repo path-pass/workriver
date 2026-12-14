@@ -870,7 +870,7 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
   own row is made by the data service at its first start.
 - **One card per machine**: name, version, connection ("connected", or "cut off since
   14:02" in orange: the time it was last heard, [services.md](services.md) 6.3); "add
-  harness" (W33: the user's design of 2026-12-13, replacing "detect again"; not built yet), "remove" (W7, asked once; not offered on the always-on machine's own
+  harness" (W33: the user's design of 2026-12-13, replacing "detect again"), "remove" (W7, asked once; not offered on the always-on machine's own
   card, which the service refuses too). Machine cards already have "copy id". The remaining
   "copy id" buttons are due after the cutover (section 8). One card is open; others are
   folded. In N4 the card shows no version and no connection, and no word "connected":
@@ -885,6 +885,12 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
     harness, as 14.1 groups it (since the earliest, how many agents), one read over every
     machine, not the card reading "needs you" (the manager's answer for P7); quota as "quota ran out, last seen 14:02",
     nothing when it was never seen (proposed, the manager's answer for P7); "run the behaviour test" (W34, asked once: it uses real quota; not in N4: the button comes with N3, which carries the test out);
+    **Add harness** opens a dialog with Claude Code and Codex unticked. It says that
+    ticking a program runs it with `--version` on this machine. Each ticked program
+    shows its editable path and the version or why it could not be read. After an edit
+    the user checks the paths again. Confirm is available only with a version for each.
+    A changed result is shown for confirmation again. Cancel records nothing. Adding
+    leaves every other harness as it was (the manager, 2026-12-14).
   - **load** (R20): read when the card opens and every 15 s while it is open and visible
     ([two-way]); CPU and memory over the hour the service keeps as two lines, swap and
     each filesystem's free space as text, no threshold and no colour of level (the manager's
@@ -1443,7 +1449,7 @@ seven, a receipt's three), or the answer comes back at once and a refusal shows 
 | W30 | End processes | A machine's leftovers (middle, machines); an agent's listed processes: rows 1 to 3, row 5, a previous run's leftovers (5.3: a process it can name has an end button) | once, with the list | **Section 9's words** (a receipt), per process |
 | W32 | Attach | The input box | — | With its message |
 | — | Add to message (page only, no write) | Code view: floating beside picked lines, with "copy"; a file row's menu. **Not on a task's node or a thread's head** (the user, 2026-12-02); a task is named by "#" or by typing `i14#9` | — | Into the input box as text |
-| W33 | Add harness: the user ticks the harnesses, the machine finds path and version (path editable), nothing recorded until the user confirms (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9; replaces "detect again"; not built yet, its detail not designed yet) | A machine's card | — | In place |
+| W33 | Add harness (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9) | A machine's card, 6.2 | Once for the paths and versions shown, again if they changed | In place |
 | W34 | Behaviour test (not in N4: N3) | A harness on a machine's card | once | In place, then its result |
 
 **Start again on a removed machine** ([services.md](services.md) 6.5). A project whose
@@ -2185,7 +2191,7 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 |---|---|---|
 | **Exercised for real, end to end** | Every state of a delivery for a message, a stop and a close (the page's words, the place in the line, taken back, the notice of what did not get through); a hold at an unconfirmed message (the script `silent`) and a stop that waits for the harness (`late`, decision 137); the agent's line in `starting`, `working`, `idle`, `stopped`, `lost`, `closed` and a close that waits; the output's `prompt`, `message`, `delta`, `turn`, `tool` (with its process), `notice`, `state` rows and the output's notice; a request the script raises with options, its answer, one answer in progress, a request gone with its start; gates; to-dos; merges as records; everything of chat | — |
 | **Shown from generated rows; the round trip is N2.5's** | The option sets a real harness offers; a `question`'s form; a `denied` card and its minute (the time limit on a request that holds nothing is N2.4's core change), and that its end releases `team finish` and `intent done`; usage and the turn's diff; a file change's diff in a `tool` row; a real harness's `compacted` and raw frames (the fake states both, in its own shapes); `runs_model` and `runs_version` | The generator writes them in the shapes sidecar.md fixes; the cards and rows are drawn and tested from them. N2.5 (21.3) owns the proof |
-| **Not in N4** | W33 "detect again" (since 2026-12-13 the user's "add harness", [runtime.md](runtime.md) section 9; not built yet) and W34 the behaviour test: neither the button nor an order is built in N4 (the user, 2026-12-10); they come with N2.6 (detection) and N3 (the behaviour test), each with what carries it out | — |
+| **Not in N4** | W33 "add harness" (the user, 2026-12-13, [runtime.md](runtime.md) section 9) came with L1, exercised through the machine service with scripted programs. W34 the behaviour test comes with N3 | — |
 | **Shown; carried out by a later slice** | That an agent's harness cannot be used (the quota's line, an expired sign-in's fact and its row in "needs you"), the restart message, the reminders: N2.6; recognizing an expired sign-in is the Codex adapter's (N2.4). Processes, leftovers and "end processes": real once N2.3 is merged, and A4 and P5 merge after it | Each of those slices has the page's check in its own acceptance |
 | **Not on one computer** | A second machine: "cut off since", a machine cut off under "needs you", "not delivered: desk-mini cut off", "not arrived yet", kept commands, a machine's card for another machine | The generator writes a second machine's rows; drawn from them. Behaviour is [services.md](services.md) 11.3's steps 5 to 8 |
 
