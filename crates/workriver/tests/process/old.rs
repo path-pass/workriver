@@ -48,6 +48,35 @@ impl Restart {
     }
 }
 
+pub fn command_table() {
+    let r = Restart::three();
+    let data = &r.owner.data;
+    let old: Vec<_> = r.agents.iter().map(|a| r.sidecar(a)).collect();
+    let file = data.join("agents/machine.sqlite");
+    std::fs::rename(&file, data.join("saved")).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let settings = sidecars::Settings {
+        data: data.clone(), command: vec![], port: 0, path: String::new(),
+        tag: "test".into(), bounds: Bounds::default(),
+    };
+    let result = workriver::machine::Machine::new(node::mid(node::A), data.join("api.sock"), settings, r.lock.try_clone().unwrap());
+    let why = result.err().expect("listening without opening the command table").to_string();
+    assert!(why.contains(&file.display().to_string()), "{why}");
+    let sends = || connection_log().matches("ending a previous sidecar").count();
+    assert_eq!(sends(), 0);
+    for (a, &(pid, start)) in r.agents.iter().zip(&old) {
+        assert!(alive(pid, start));
+        assert!(matches!(lock::try_once(&r.rt.dir(a)), Err(lock::Refused::Held)));
+    }
+    // The same children are provable even with the table broken.
+    assert!(r.rt.end_old_sidecars().unwrap().is_empty());
+    assert_eq!(sends(), old.len());
+    for (pid, start) in old {
+        assert_eq!(r.table.sends_to(pid), [libc::SIGKILL]);
+        exited(pid, start);
+    }
+}
+
 pub fn three() {
     let r = Restart::three();
     let worker = &r.agents[2];

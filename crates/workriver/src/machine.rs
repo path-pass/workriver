@@ -213,21 +213,6 @@ mod tests {
     use crate::ids::Fresh;
 
     #[test]
-    fn machine_start_reads_the_command_table_before_listening() {
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("machine");
-        let lock = crate::node::take_lock(&data).unwrap();
-        std::fs::create_dir_all(data.join("agents/machine.sqlite")).unwrap();
-        let settings = sidecars::Settings {
-            data: data.clone(), command: vec![], port: 0, path: String::new(),
-            tag: "test".into(), bounds: sidecars::Bounds::default(),
-        };
-        let result = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock);
-        let why = result.err().expect("listening without opening the command table").to_string();
-        assert!(why.contains(&data.display().to_string()) && why.contains("machine.sqlite"), "{why}");
-    }
-
-    #[test]
     fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
         let root = tempfile::tempdir().unwrap();
         let settings = sidecars::Settings {

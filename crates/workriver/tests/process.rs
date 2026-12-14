@@ -46,8 +46,7 @@ use workriver_unit::Backend;
 const LOOK: Duration = Duration::from_secs(1);
 const BOUND: Duration = Duration::from_secs(10);
 
-/// What this process's daemon logged of its sidecars' connections, at info and above: a case
-/// reads the line a path of the entry is to write.
+/// This process's connection reports and the machine's sends to previous sidecars.
 static CONNECTION_LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 /// The writer of [`CONNECTION_LOG`].
@@ -76,7 +75,9 @@ fn main() {
         use tracing_subscriber::Layer as _;
         use tracing_subscriber::layer::SubscriberExt as _;
         use tracing_subscriber::util::SubscriberInitExt as _;
-        let connections = tracing_subscriber::filter::Targets::new().with_target("workriver::agents::sidecars::connection", tracing_subscriber::filter::LevelFilter::INFO);
+        let connections = tracing_subscriber::filter::Targets::new()
+            .with_target("workriver::agents::sidecars::connection", tracing_subscriber::filter::LevelFilter::INFO)
+            .with_target("workriver::agents::sidecars::processes", tracing_subscriber::filter::LevelFilter::WARN);
         let _ = tracing_subscriber::registry()
             .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(tracing_subscriber::EnvFilter::from_default_env()))
             .with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(|| ConnectionLog).with_filter(connections))
@@ -5306,6 +5307,7 @@ const CASES: &[(&str, fn())] = &[
     ("link_hello_uses_the_token", link::hello_uses_the_token),
     ("link_disconnect", link::disconnect),
     ("link_wait_fails_on_a_failed_start", link::wait_failure),
+    ("machine_start_reads_the_command_table_before_listening", old::command_table),
     ("old_three", old::three),
     ("old_bad_mode", || old::damaged(old::Damage::BadMode)),
     ("old_no_holder", || old::damaged(old::Damage::NoHolder)),
