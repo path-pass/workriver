@@ -1201,6 +1201,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             Err(why) => {
                 stopped(&mut a);
                 a.start_error = Some(why.clone());
+                access::end(self.b, unit, &a.id, End::LaunchFailed(a.generation))?;
                 self.b.update_agent(O, unit, &a)?;
                 self.tell(unit, &a, &format!("Agent {} could not start.", a.id))?;
             }

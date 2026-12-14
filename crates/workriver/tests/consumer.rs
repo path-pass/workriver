@@ -2497,6 +2497,41 @@ fn resuming() -> (T, AgentId, u32) {
 }
 
 #[test]
+fn a_failed_launch_ends_both_tokens_in_the_same_unit() {
+    let (t, x, g) = resuming();
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.handle(Event::Changed);
+    let launch = t.m.last_launch.lock().unwrap().take().unwrap();
+    let db = t.k.w.n.raw();
+    let count = || db.query_row(
+        "SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2 AND ended_at IS NOT NULL AND end_reason='the launch failed'",
+        (x.as_str(), g), |r| r.get::<_, i64>(0)
+    ).unwrap();
+    let check = |live| {
+        for token in [&launch.agent_token, &launch.sidecar_token] {
+            assert_eq!(workriver::access::authenticate(t.k.w.n.b, token).is_ok(), live);
+        }
+    };
+    check(true);
+    db.execute_batch("CREATE TRIGGER refuse_end BEFORE UPDATE OF ended_at ON token
+                      BEGIN SELECT RAISE(ABORT,'cannot end a token'); END").unwrap();
+    let failed = t.run_to(|e| matches!(e, Event::Report { report: agents::Report::Spawned(Err(_), _), .. }));
+    t.handle(failed);
+    assert_eq!(t.agent(&x).state, AgentState::Starting, "a failed write rolls back the row too");
+    assert!(!t.failures.take().is_empty());
+    check(true);
+    db.execute_batch("DROP TRIGGER refuse_end").unwrap();
+    assert!(t.deadlines.borrow().contains(&x));
+    t.m.dead.lock().unwrap().insert((x.clone(), g));
+    t.deadline(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert!(t.agent(&x).start_error.is_some());
+    assert_eq!(count(), 2);
+    check(false);
+    t.no_failures();
+}
+
+#[test]
 fn a_close_can_arrive_before_a_spawn_failure_is_reported() {
     let (t, x, g) = resuming();
     *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));

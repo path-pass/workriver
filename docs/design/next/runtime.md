@@ -163,8 +163,9 @@ operation's own transaction, not at the entry.
 - A new start ends the earlier start's tokens for new requests. A command already a row of
   its machine's command table is applied as its agent's, whatever became of the token
   ([services.md](services.md) section 7). A close ends both tokens of its start when its
-  outcome is recorded. An ended token is refused with the reason and never taken for
-  anyone else.
+  outcome is recorded. If a launch fails, both tokens of that start end in the same
+  unit as the failure (X11), with the reason "the launch failed". An ended token is
+  refused with the reason and never taken for anyone else.
 - A start has at most one live token of each kind, issued in the unit the order to start
   it is owed from ([services.md](services.md) 6.2).
 - The command line carries the token it was given and stops if that is refused. It

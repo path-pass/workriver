@@ -839,20 +839,29 @@ fn kill_and_the_ask_in_either_order_end_off() {
         let agent = AgentId::new();
         launched(&rt, &agent, 1);
         let held = stranger(&rt, &agent);
-        let (action, before) = (ActionId::launch(&agent, 2), SweepTarget::Before { agent: agent.clone(), generation: 2 });
+        let rt = Box::leak(Box::new(rt));
+        let action = ActionId::launch(&agent, 2);
+        let mut launch = super::tests::launch(&agent);
+        launch.generation = 2;
+        let (aside, waiting) = std::sync::mpsc::channel();
+        lock(&rt.exec.gates).sweep_at = Some(Arc::new(move |point, _| {
+            if point == "aside" { aside.send(()).unwrap(); }
+        }));
         if kill_first {
             rt.kill(&agent, 2);
-            rt.sweep(&action, &before);
-        } else {
-            rt.sweep(&action, &before);
+        }
+        rt.start(launch, &mut Vec::new());
+        if !kill_first {
+            waiting.recv().unwrap();
             rt.kill(&agent, 2);
         }
-        assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted, "kill first: {kill_first}");
+        // The old lock can outlive the deadline indefinitely. O2 alone
+        // must end the execution, including the launch it owns.
+        let crate::agents::Event::Swept(s) = h.next_report() else { panic!("expected the superseded sweep") };
+        assert_eq!(s.action, action);
+        assert_eq!(stage(data.path(), &action), Stage::Done);
+        assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted);
         drop(held);
-        until("its Swept", || !h.swept(&action).is_empty());
-        let s = h.swept(&action);
-        assert_eq!(s.len(), 1, "kill first: {kill_first}: one Swept: {s:?}");
-        let s = &s[0];
         assert_eq!((&s.of, s.superseded, &s.failed, s.outcome.is_empty(), s.incomplete.is_empty()), (&Some((agent.clone(), 2)), true, &None, true, true), "kill first: {kill_first}: it starts nothing: {s:?}");
         assert!(!rt.exec.hands.keeps(&agent, 2), "kill first: {kill_first}: no lock kept");
         assert!(table.sends().is_empty());

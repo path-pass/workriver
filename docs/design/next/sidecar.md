@@ -2394,7 +2394,8 @@ descriptor does.
    exited delays its start's sweep and does not cancel it. **One put aside holds
    nothing: not the lock, and not the agent's turn** (item 4 is for executions that
    act), so the force-end that would free the lock, a close, or a later claim is carried
-   out while it waits. **The waiter's kernel wait obtains the lock only to let it go at
+   out while it waits. O2 at the deadline ends the launch put aside and releases its
+   two tokens without waiting for the lock (2.7). **The waiter's kernel wait obtains the lock only to let it go at
    once**: it never uses it and never hands it on; it wakes every one put aside, and each
    that is still wanted (its launch not failed or told off) asks for the agent's turn and
    tries the lock in it, then reads its right again (the fence); one no longer wanted ends

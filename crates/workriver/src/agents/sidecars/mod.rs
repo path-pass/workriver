@@ -898,7 +898,7 @@ mod tests {
         assert_eq!(says(&HarnessFile { generation: 1, ..HarnessFile::default() }, Ok(1), boot(), runs), Says::Unrecorded, "made before the harness's start");
     }
 
-    fn launch(agent: &AgentId) -> Launch {
+    pub(super) fn launch(agent: &AgentId) -> Launch {
         Launch {
             agent: agent.clone(),
             generation: 1,

@@ -103,15 +103,21 @@ impl Port for Sqlite {
             .map_err(fault)
     }
 
-    fn end_tokens(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, before: Option<u32>, reason: &str) -> Result<usize, Fault> {
+    fn end_tokens(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, why: crate::access::End) -> Result<usize, Fault> {
+        use crate::access::End;
+        let (before, only) = match why {
+            End::NewGeneration(g) => (Some(g), None),
+            End::LaunchFailed(g) => (None, Some(g)),
+            End::Closed => (None, None),
+        };
         unit.conn()
             .execute(
                 &format!(
                     "UPDATE token SET ended_at = {NOW}, end_reason = ?2
                      WHERE agent_id = ?1 AND kind IN ('agent', 'sidecar') AND ended_at IS NULL
-                       AND (?3 IS NULL OR generation < ?3)"
+                       AND (?3 IS NULL OR generation < ?3) AND (?4 IS NULL OR generation = ?4)"
                 ),
-                params![agent.as_str(), reason, before],
+                params![agent.as_str(), why.reason(), before, only],
             )
             .map_err(fault)
     }

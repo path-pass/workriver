@@ -624,18 +624,25 @@ pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
 pub enum End {
     /// The agent started generation `.0`: every token of an earlier one ends.
     NewGeneration(u32),
+    /// X11 failed this launch. Only this generation's pair ends.
+    LaunchFailed(u32),
     /// The agent was closed: every token of it ends.
     Closed,
 }
 
-/// Ends an agent's tokens and its sidecar's, in the caller's unit (this machine's side):
-/// a new generation or a close (runtime.md 4.1). Returns how many ended.
+impl End {
+    pub(crate) fn reason(self) -> String {
+        match self {
+            End::NewGeneration(g) => format!("the agent started generation {g}"),
+            End::LaunchFailed(_) => "the launch failed".into(),
+            End::Closed => "the agent was closed".into(),
+        }
+    }
+}
+
+/// Ends the tokens of an agent and its sidecar in the caller's unit (runtime.md 4.1).
 pub fn end<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, why: End) -> Result<usize, Error> {
-    let (before, reason) = match why {
-        End::NewGeneration(g) => (Some(g), format!("the agent started generation {g}")),
-        End::Closed => (None, "the agent was closed".to_string()),
-    };
-    Ok(b.end_tokens(O, unit, agent, before, &reason)?)
+    Ok(b.end_tokens(O, unit, agent, why)?)
 }
 
 /// How much of a thing a principal sees once its read is authorized.

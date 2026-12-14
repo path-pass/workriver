@@ -59,10 +59,8 @@ pub trait Port: Backend {
     /// Needs: when read in a unit, no other unit adds one of that kind before it commits.
     fn standing(&self, own: Own, view: &Self::View<'_>, kind: Standing) -> Result<Option<String>, Fault>;
 
-    /// Ends the live tokens of `agent`, its own and its sidecar's, with `reason`: every one
-    /// when `before` is none (a close), else those of a generation below `before` (a new
-    /// generation). Returns how many it ended.
-    fn end_tokens(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, before: Option<u32>, reason: &str) -> Result<usize, Fault>;
+    /// Ends the live tokens selected by the reason and returns how many ended.
+    fn end_tokens(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, why: super::End) -> Result<usize, Fault>;
 
     /// Ends the live session token with this secret, with `reason`: whether there was one.
     fn end_session(&self, own: Own, unit: &mut Self::Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault>;

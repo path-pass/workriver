@@ -210,8 +210,8 @@ impl Exec {
 
     /// The turn of `agent` holding its lock, the instance directory made first (2.2 step 1):
     /// put aside while another holds it, holding nothing (B6); woken when the waiter saw it
-    /// free, it asks `wanted` again (no longer wanted: none), then its turn, and tries again.
-    fn hand(&self, agent: &AgentId, action: &ActionId, wanted: &dyn Fn() -> bool) -> Result<Option<Turn>, String> {
+    /// free or O2 told the launch off. Only a still wanted execution takes another turn.
+    fn hand(&self, agent: &AgentId, action: &ActionId, launch: Option<u32>) -> Result<Option<Turn>, String> {
         let dir = self.s.data.join("agents").join(agent.as_str());
         let repair = |p: &std::path::Path| workriver_sidecar::dir::private(p, workriver_sidecar::dir::Policy::Repair).map_err(|r| r.to_string()).map(drop);
         repair(&self.s.data.join("agents")).and_then(|()| repair(&dir)).map_err(|e| format!("the instance directory: {e}"))?;
@@ -223,13 +223,13 @@ impl Exec {
                 Tried::Failed(e) => return Err(format!("the instance lock: {e}")),
                 Tried::Held { .. } => {
                     tracing::info!(agent = %agent, action = %action, "the instance lock is held: the execution is put aside for it");
-                    let woken = self.hands.aside(turn, dir.clone());
+                    let Some(woken) = self.hands.aside(turn, dir.clone(), launch) else { return Ok(None) };
                     self.at("aside", action);
                     if woken.recv().is_err() {
                         return Err("the wait for the instance lock ended without it".into());
                     }
                     self.at("woken", action);
-                    if !wanted() {
+                    if launch.is_some_and(|g| self.hands.is_told_off(agent, g)) {
                         return Ok(None);
                     }
                 }
@@ -455,12 +455,11 @@ impl Exec {
     /// lock, a fence at or above `g` is a start since: nothing is sent, superseded. Each end is
     /// recorded, so the id asked again is answered.
     fn before(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
-        let wanted = || !self.hands.is_told_off(agent, g);
         let superseded = || self.done(&action.0, &CloseOutcome::default(), true).map(|()| (CloseOutcome::default(), true));
-        let Some(turn) = self.hand(agent, action, &wanted)? else {
+        let Some(turn) = self.hand(agent, action, Some(g))? else {
             return superseded();
         };
-        if !wanted() {
+        if self.hands.is_told_off(agent, g) {
             return superseded();
         }
         let fence = self.fence(agent)?;
@@ -482,7 +481,7 @@ impl Exec {
     /// The marker sweep of a dead generation `g`'s close (6.4): its exact marker, under the
     /// agent's lock.
     fn marker(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
-        let Some(_turn) = self.hand(agent, action, &|| true)? else {
+        let Some(_turn) = self.hand(agent, action, None)? else {
             return Ok((CloseOutcome::default(), true));
         };
         let mut markers = Vec::new();
