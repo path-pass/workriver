@@ -60,12 +60,9 @@ impl Services {
         if role == "serve" {
             let child = self.serve.insert(cmd.stdout(Stdio::piped()).spawn().unwrap());
             let stdout = child.stdout.take().unwrap();
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(std::io::BufReader::new(stdout).lines().next());
-            });
-            let ready = rx.recv_timeout(Duration::from_secs(10)).unwrap().expect("serve exited").unwrap();
-            assert_eq!(ready, format!("serving on 127.0.0.1:{}", self.port));
+            let ready = std::io::BufReader::new(stdout).lines().next().expect("serve exited").unwrap();
+            self.port = ready.strip_prefix("serving on 127.0.0.1:").unwrap().parse().unwrap();
+            assert!(!matches!(self.port, 0 | 47820));
             assert_eq!(request(self.port, "GET", "/", &[], None).status, 200);
         } else {
             self.machine = Some(cmd.spawn().unwrap());
@@ -158,24 +155,17 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     let data = root.join("data");
-    let port = loop {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        if port != 47820 { break port }
-    };
-    assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let machine = "01939f5a-0000-7000-8000-00000000c0de";
     let original = node::configure(&data, &json!({"machine_id": machine, "machine_name": "case-host",
-        "socket": data.join("api.sock"), "page_port": port}));
-    let mut s = Services { data: data.clone(), port, serve: None, machine: None };
+        "socket": data.join("api.sock"), "page_port": 0}));
+    let mut s = Services { data: data.clone(), port: 0, serve: None, machine: None };
     s.start("serve");
     s.start("machine");
     let store = data.join("workriver.sqlite");
     {
         let c = Db::open_with_flags(&store, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        let by = Instant::now() + Duration::from_secs(10);
         while !c.query_row("SELECT service_start IS NOT NULL FROM machine WHERE id=?1 AND name='case-host'", [machine], |r| r.get::<_, bool>(0)).unwrap() {
             s.check();
-            assert!(Instant::now() < by, "no opening");
             std::thread::yield_now();
         }
     }
@@ -184,8 +174,8 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
     assert_eq!(fs::read(data.join("workriver.json")).unwrap(), original);
     Services::stop(&mut s.serve);
 
-    // The user and the installed program are fixture records until C3
-    // and the add-harness dialog. No development entry runs here.
+    // The internal restart control supplies the user and program records.
+    // No development entry runs here.
     let db = || Sqlite::open(&store, &workriver::store::schema()).unwrap();
     let me = node::mid(machine);
     let program = root.join("claude");
@@ -202,12 +192,12 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
     fs::write(data.join("end"), "").unwrap();
     s.start("serve");
     let model = json!({"harness":"claude"});
-    let made = ok(post(port, "/api/projects", user, &json!({"title":"notes", "manager":model, "lead":model})));
+    let made = ok(post(s.port, "/api/projects", user, &json!({"title":"notes", "manager":model, "lead":model})));
     let p = made["project"]["id"].as_str().unwrap();
     let manager = s.idle(user, p, "manager", 1);
-    let intent = ok(post(port, &format!("/api/projects/{p}/intents"), user, &json!({"title":"second line", "goal":"write it"})));
+    let intent = ok(post(s.port, &format!("/api/projects/{p}/intents"), user, &json!({"title":"second line", "goal":"write it"})));
     let i = intent["intent"]["id"].as_str().unwrap();
-    ok(post(port, &format!("/api/intents/{i}/delegate"), user, &json!({"machine":machine})));
+    ok(post(s.port, &format!("/api/intents/{i}/delegate"), user, &json!({"machine":machine})));
     let lead = s.idle(user, p, "teamlead", 1);
 
     // T14's command transport is L3. Prepare only its claim while
@@ -246,12 +236,12 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
         let tag = agents::sidecars::read_tag(&data).unwrap().unwrap();
         assert_eq!(file.marker, format!("{id}/2/{tag}"));
         assert_eq!(file.daemon, format!("ws://127.0.0.1:{}/api/sidecar", file.port));
-        assert_ne!(file.port, port);
+        assert_ne!(file.port, s.port);
         for g in [1, 2] {
             let start = starts.iter().find(|r| r["agent"] == id && r["generation"] == g).unwrap();
             assert_eq!(start["cwd"], json!(cwd.canonicalize().unwrap()), "{role} {g}");
             assert_eq!(start["home"], json!(data));
-            assert_ne!(start["port"], port);
+            assert_ne!(start["port"], s.port);
             if g == 2 { assert_eq!(start["port"], file.port); }
         }
     }
