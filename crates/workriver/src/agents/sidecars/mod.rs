@@ -353,7 +353,11 @@ fn held_at(at: &std::ffi::CString, go: &std::ffi::CString) {
             libc::close(f);
         }
         let pause = libc::timespec { tv_sec: 0, tv_nsec: 10_000_000 };
-        for _ in 0..6000 {
+        loop {
+            // The case removed its marker without releasing this child.
+            if libc::access(at.as_ptr(), libc::F_OK) != 0 {
+                libc::_exit(1);
+            }
             if libc::access(go.as_ptr(), libc::F_OK) == 0 {
                 break;
             }

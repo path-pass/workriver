@@ -52,7 +52,7 @@ pub const EXIT_SECOND: i32 = 76;
 /// older count, as a writer whose queue emptied a moment earlier would) and sends that frame
 /// 1.6 s later; or `start:output`, `start:errors`, `start:exit`: that helper thread of the
 /// harness's start fails (harness::start); or `files`: while a file `freeze-<generation>` is
-/// in the instance directory the loop holds (at most 60 s each time), so the sidecar reads,
+/// in the instance directory the loop holds, so the sidecar reads,
 /// writes and answers nothing and keeps its lock: one that hangs, without a signal; and while
 /// a file `unrecorded-<generation>` is there, the sidecar is killed between its harness's start
 /// and the record that names it (harness::start).
@@ -228,8 +228,7 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
     // A test's hold before the exit, the lock still held (sidecar.md 14.1.2, V10): a sidecar
     // that said `stopped` and has not exited. Only where the test's fail points are on.
     if fail_point().is_some() {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while dir.join("hold-exit").exists() && std::time::Instant::now() < until {
+        while dir.join("hold-exit").try_exists().unwrap() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
@@ -330,11 +329,10 @@ impl Host {
     }
 
     /// The fail point `files`: the loop, and with it the connection's tasks on this thread,
-    /// holds while `freeze-<generation>` is in the instance directory (at most 60 s).
+    /// holds while `freeze-<generation>` is in the instance directory.
     fn frozen(&self) {
         let file = self.dir.join(format!("freeze-{}", self.launch.generation));
-        let until = std::time::Instant::now() + Duration::from_secs(60);
-        while file.exists() && std::time::Instant::now() < until {
+        while file.try_exists().unwrap() {
             std::thread::sleep(Duration::from_millis(10));
         }
     }

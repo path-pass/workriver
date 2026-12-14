@@ -125,8 +125,7 @@ fn main() {
 // ---- the roles ---------------------------------------------------------------------------
 
 /// A sidecar: its pid and start time in its directory first (for the guard), the fake
-/// harness's log and release file in its directory, then, while the hold file exists (at
-/// most 60 s), nothing: a sidecar that has not yet connected.
+/// harness's log and release file in its directory, then, while the hold file exists, nothing: a sidecar that has not yet connected.
 fn host(args: &[String]) -> i32 {
     let dir = PathBuf::from(args.last().expect("the instance directory"));
     let me = std::process::id();
@@ -181,8 +180,7 @@ fn host(args: &[String]) -> i32 {
     });
     if let Some(i) = args.iter().position(|a| a == "--hold") {
         let hold = PathBuf::from(&args[i + 1]);
-        let until = Instant::now() + Duration::from_secs(60);
-        while hold.exists() && Instant::now() < until {
+        while hold.try_exists().unwrap() {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -342,8 +340,7 @@ fn daemon(args: &[String]) -> i32 {
                 let (written, go1) = (data.with_extension("written"), data.with_extension("go1"));
                 let at_written: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
                     std::fs::write(&written, "").unwrap();
-                    let until = Instant::now() + Duration::from_secs(60);
-                    while !go1.exists() && Instant::now() < until {
+                    while !go1.try_exists().unwrap() {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                 });
@@ -2226,15 +2223,15 @@ fn s1() {
     let new = |name: &str| NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
     let held = approvals(&c);
     c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new("y")).unwrap();
-    let go = held.recv().unwrap();
+    let go = held.recv_timeout(remaining()).unwrap();
     let ids: Vec<_> = (0..8).map(|i| c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new(&format!("w{i}"))).unwrap()).collect();
     go.send(()).unwrap();
     let queue = c.spy.queue.get().unwrap();
-    let mut go = held.recv().unwrap();
+    let mut go = held.recv_timeout(remaining()).unwrap();
     let pass = queue.passes();
     for _ in 1..ids.len() {
         go.send(()).unwrap();
-        go = held.recv().unwrap();
+        go = held.recv_timeout(remaining()).unwrap();
         assert_eq!(queue.passes(), pass, "one pass ordered all eight");
     }
     c.until("two workers' hellos in the queue before that pass ends", || ids.iter().filter(|a| queue.hello_waiting(a)).count() >= 2);
@@ -2516,17 +2513,15 @@ fn named(args: &[String]) -> i32 {
     let path = daemon_node::login_path();
     std::fs::write(data.with_extension("path"), path).unwrap();
     let stop = data.with_extension("stop");
-    let until = Instant::now() + Duration::from_secs(30);
-    while !stop.exists() && Instant::now() < until {
+    while !stop.try_exists().unwrap() && stop.parent().unwrap().try_exists().unwrap() {
         std::thread::sleep(Duration::from_millis(10));
     }
     0
 }
 
-/// A process that only waits, until the file `stop` exists (at most 60 s).
+/// A process that only waits, until the file `stop` exists or the case removes its directory.
 fn linger(stop: &Path) -> i32 {
-    let until = Instant::now() + Duration::from_secs(60);
-    while !stop.exists() && Instant::now() < until {
+    while !stop.try_exists().unwrap() && stop.parent().unwrap().try_exists().unwrap() {
         std::thread::sleep(Duration::from_millis(10));
     }
     0
@@ -2553,7 +2548,10 @@ fn other_child(at: &Path, go: &Path, stop: &Path) -> std::sync::mpsc::Receiver<C
                     libc::close(f);
                 }
                 let pause = libc::timespec { tv_sec: 0, tv_nsec: 10_000_000 };
-                for _ in 0..6000 {
+                loop {
+                    if libc::access(a.as_ptr(), libc::F_OK) != 0 {
+                        libc::_exit(1);
+                    }
                     if libc::access(g.as_ptr(), libc::F_OK) == 0 || libc::access(s.as_ptr(), libc::F_OK) == 0 {
                         break;
                     }
@@ -2810,7 +2808,7 @@ fn ends_under_backpressure() {
     let new = NewWorker { name: "y".into(), harness: "codex".into(), model: None, dir: Some(c.data.join("work").display().to_string()) };
     std::fs::create_dir_all(c.data.join("work")).unwrap();
     c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new).unwrap();
-    let go = held.recv().unwrap();
+    let go = held.recv_timeout(remaining()).unwrap();
     drop(held);
     // More than the connection's share: its reader waits for room.
     for n in 0..(agents::SHARE + 8) {
@@ -3327,6 +3325,13 @@ fn harness_left() {
     assert_eq!((&e[0].entry.agent, &e[0].entry.found, e[0].listed, e[0].entry.fence, e[0].entry.sidecar), (&x, &Found::Record, ListedAs::HarnessLeft, Some(1), false));
 }
 
+/// Dropping the sender releases the hold, including on a panic. No clock can release it.
+fn hold_until_released() -> (std::sync::mpsc::Sender<()>, impl Fn() + Send + Sync) {
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(wait);
+    (release, move || { let _ = guard(&wait).recv(); })
+}
+
 /// G2: an entry is one fact. A stopped worker with a `far`; the list's read held between its
 /// first fences and the table while the worker is resumed; released: the read is made again
 /// and gives the entry as a leftover, with the new fence.
@@ -3336,16 +3341,12 @@ fn g2() {
     {
         let s = c.spawn_shapes(&x, 1, &["far"]);
         c.stop_dead(&x, 1);
-        let (reached, go) = (c.data.join("list-reached"), c.data.join("list-go"));
+        let (go, wait) = hold_until_released();
         let calls = Arc::new(AtomicU64::new(0));
-        let (r, g, n) = (reached.clone(), go.clone(), Arc::clone(&calls));
+        let n = Arc::clone(&calls);
         let held: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             if n.fetch_add(1, Ordering::SeqCst) == 0 {
-                std::fs::write(&r, "").unwrap();
-                let until = Instant::now() + BOUND;
-                while !g.exists() && Instant::now() < until {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
+                wait();
             }
         });
         // `far` outlives the resume's own sweep (the table refuses it there).
@@ -3356,10 +3357,10 @@ fn g2() {
         let agents = c.parts().agents;
         let listed = std::thread::scope(|scope| {
             let h = scope.spawn(|| agents.processes().unwrap());
-            c.until("the list's read is held", || reached.exists());
+            c.until("the list's read is held", || calls.load(Ordering::SeqCst) > 0);
             assert_eq!(c.resume(&x), 2);
             c.up(&x, 2);
-            std::fs::write(&go, "").unwrap();
+            drop(go);
             h.join().unwrap()
         });
         assert!(calls.load(Ordering::SeqCst) >= 2, "the read was made again");
@@ -3866,20 +3867,17 @@ fn v7() {
             let c = Case::new();
             let x = c.x();
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-            let go = c.data.join("v7-go");
+            let (go, wait) = hold_until_released();
             let first = Arc::new(AtomicBool::new(true));
             {
-                let (go, first) = (go.clone(), Arc::clone(&first));
+                let first = Arc::clone(&first);
                 let at = if case == "look" { "swept:done" } else { "lock" };
                 c.sweeps(&held, &taps, move |point, action| {
                     if point == at && action.0.starts_with("launch:") && first.swap(false, Ordering::SeqCst) {
                         if case == "after_failed" {
                             panic!("the test's panic: this sweep fails once");
                         }
-                        let until = Instant::now() + BOUND;
-                        while !go.exists() && Instant::now() < until {
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
+                        wait();
                     }
                 });
             }
@@ -3910,7 +3908,7 @@ fn v7() {
             c.settle();
             assert!(c.spy.observed.lock().unwrap().iter().all(|o| o.0 != x || o.1 != 2 || o.2 == Observed::NotStarted), "{case}: never another answer");
             assert_eq!(c.agent(&x).generation, 2, "{case}: no generation claimed");
-            std::fs::write(&go, "").unwrap();
+            drop(go);
             c.up(&x, 2);
             c.settle();
             assert_eq!((c.agent(&x).generation, c.spy.spawns_of(&x)), (2, 2), "{case}: generation 2 spawned once");
@@ -4136,9 +4134,10 @@ fn w6() {
             let s = c.spawn_shapes(&x, 1, &["far"]);
             c.stop_dead(&x, 1);
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-            let (go, at) = (c.data.join("w6-go"), c.data.join("w6-at"));
+            let (go, wait) = hold_until_released();
+            let at = c.data.join("w6-at");
             {
-                let (go, at) = (go.clone(), at.clone());
+                let at = at.clone();
                 let point = if lost { "swept:done" } else { "issued" };
                 c.sweeps(&held, &taps, move |p, a| {
                     if p == point && a.0.starts_with("close:") && !at.exists() {
@@ -4146,10 +4145,7 @@ fn w6() {
                         if lost {
                             panic!("the test's panic: the first end of the close is lost");
                         }
-                        let until = Instant::now() + BOUND;
-                        while !go.exists() && Instant::now() < until {
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
+                        wait();
                     }
                 });
             }
@@ -4170,7 +4166,7 @@ fn w6() {
             if !lost {
                 c.settle();
                 assert_eq!(c.dstate(&close).0, State::Waiting, "nothing applied while it runs");
-                std::fs::write(&go, "").unwrap();
+                drop(go);
             }
             c.closed(&x, 1);
             c.settle();
@@ -4617,16 +4613,15 @@ fn u3() {
     }
 }
 
-/// A hold of the launch `launch` at its sweep's `lock` point until the file `go` exists.
-fn hold_launch(c: &Case, held: &Arc<Held>, taps: &Arc<Taps>, launch: String, go: PathBuf) {
+/// Hold this launch at its sweep's lock until the case drops the sender.
+fn hold_launch(c: &Case, held: &Arc<Held>, taps: &Arc<Taps>, launch: String) -> std::sync::mpsc::Sender<()> {
+    let (go, wait) = hold_until_released();
     c.sweeps(held, taps, move |point, action| {
         if point == "lock" && action.0 == launch {
-            let until = Instant::now() + 4 * BOUND;
-            while !go.exists() && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            wait();
         }
     });
+    go
 }
 
 /// V9: a start after a recorded close (decision 144), on the manager (a worker's start is the
@@ -4644,15 +4639,15 @@ fn v9() {
             let m = c.manager();
             let (g, s) = c.start_manager(&["far"]);
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-            let go = c.data.join("v9-go");
+
             let recovery = format!("launch:{}/{}", m.as_str(), g + 1);
-            hold_launch(&c, &held, &taps, recovery.clone(), go.clone());
+            let go = hold_launch(&c, &held, &taps, recovery.clone());
             guard(&held.refuse).insert(s.pid("far"));
             c.crash_gone(&m, g);
             c.until("the recovery's launch held", || taps.at_of("lock", &recovery) >= 1);
             c.close_manager();
             c.until("the row closed", || c.state(&m) == AgentState::Closed);
-            std::fs::write(&go, "").unwrap();
+            drop(go);
             c.until("the held launch ended", || !taps.swept_of(&recovery).is_empty());
             assert!(s.alive("far"), "left alive by the close");
             if !kept {
@@ -4705,7 +4700,8 @@ fn v5() {
             assert!(c.spy.first_deadline(&m, g) > BOUND, "the initial manager start must have its full test window");
             let session = c.agent(&m).session.clone().expect("its session");
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
-            let (go, go_next) = (c.data.join("v5-go"), c.data.join("v5-go-next"));
+            let (go, wait) = hold_until_released();
+            let (go_next, wait_next) = hold_until_released();
             let old = ActionId::launch(&m, g + 1).0;
             // Only the blocked recovery expires early. Shift its recorded time by the
             // same amount on both the initial timer read and the check when it fires.
@@ -4715,19 +4711,13 @@ fn v5() {
                 if action.0 == blocked { left.saturating_sub(advance) } else { left }
             }));
             {
-                let (old, go, go_next) = (old.clone(), go.clone(), go_next.clone());
+                let old = old.clone();
                 let first_of_m = format!("launch:{}/", m.as_str());
                 c.sweeps(&held, &taps, move |point, action| {
-                    // The old launch until `go`; a recovery after the user's start until
-                    // `go_next`.
-                    let wait = if action.0 == old { Some(&go) } else if action.0.starts_with(&first_of_m) && point == "lock" && !action.0.ends_with(&format!("/{}", g + 2)) { Some(&go_next) } else { None };
-                    if point == "lock"
-                        && let Some(file) = wait
-                    {
-                        let until = Instant::now() + 4 * BOUND;
-                        while !file.exists() && Instant::now() < until {
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
+                    if point == "lock" && action.0 == old {
+                        wait();
+                    } else if point == "lock" && action.0.starts_with(&first_of_m) && !action.0.ends_with(&format!("/{}", g + 2)) {
+                        wait_next();
                     }
                 });
             }
@@ -4753,7 +4743,7 @@ fn v5() {
                     let row = c.agent(&m);
                     let spawns = c.spy.spawns_of(&m);
                     let (pid, born) = sidecar_of(&c.dir(&m)).unwrap();
-                    std::fs::write(&go, "").unwrap();
+                    drop(go);
                     let action = ActionId(old.clone());
                     c.until("the superseded sweep taken while start 3 lives", || {
                         assert_eq!(taps.at_of("aside", &old), 0, "O2 already ended the wait");
@@ -4769,16 +4759,16 @@ fn v5() {
                     assert_eq!(c.spy.spawns_of(&m), spawns);
                     assert!(alive(pid, born) && s3.alive("far") && s3.alive("second"));
                     c.crash_gone(&m, g3);
-                    std::fs::write(&go_next, "").unwrap();
+                    drop(go_next);
                     c.up(&m, g3 + 1);
                 }
                 _ => {
                     if case == "close_first" {
                         c.close_manager();
                         c.until("the row closed", || c.state(&m) == AgentState::Closed);
-                        std::fs::write(&go, "").unwrap();
+                        drop(go);
                     } else {
-                        std::fs::write(&go, "").unwrap();
+                        drop(go);
                         c.until("the old worker's end", || !taps.swept_of(&old).is_empty());
                         c.close_manager();
                     }
@@ -5072,8 +5062,8 @@ fn v8() {
         let x = c.x();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         let launch = format!("launch:{}/2", x.as_str());
-        let go = c.data.join("v8-go");
-        hold_launch(&c, &held, &taps, launch.clone(), go.clone());
+
+        let go = hold_launch(&c, &held, &taps, launch.clone());
         c.stop_dead(&x, 1);
         let db = workriver::store::rusqlite::Connection::open(c.data.join("agents").join("machine.sqlite")).unwrap();
         db.execute_batch(&format!("CREATE TRIGGER v8_refuse BEFORE INSERT ON action WHEN NEW.id = '{launch}' BEGIN SELECT RAISE(ABORT, 'the test refuses this record'); END;")).unwrap();
@@ -5087,7 +5077,7 @@ fn v8() {
         c.until("its record written", || machine(&c.data).iter().any(|a| a.id == launch));
         c.until_for("the launch failed at its recorded deadline", Duration::from_secs(20), || c.state(&x) == AgentState::Stopped && c.agent(&x).generation == 2 && c.agent(&x).start_error.is_some());
         assert_eq!(c.spy.spawns_of(&x), 1, "nothing spawned for generation 2");
-        std::fs::write(&go, "").unwrap();
+        drop(go);
         c.until("its sweep ended", || taps.swept_of(&launch).contains(&false));
     }
     none_left();
