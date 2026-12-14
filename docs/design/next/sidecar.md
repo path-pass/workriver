@@ -349,9 +349,10 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   unknown; or `refused`, 3.2):
   - A sidecar that has started no harness exits at once. It holds nothing.
   - One whose token is ended and whose harness runs is a process of a start the row has
-    left (runtime.md 12.4): one its machine service could not end at its start (2.1). It
-    stays, tries again every 60 s, is in the process list under its marker, and is ended
-    by the user's sweep (6.4). No reaction signals it.
+    left (runtime.md 12.4), or of a start its machine service could not end at its start
+    (2.1, 2.7: the row stays lost at it). It stays, tries again every 60 s, is in the
+    process list under its marker, and is ended by the user's sweep (6.4). No reaction
+    signals it.
   - One sent `refused` (3.2) carries out section 6.1 at once and exits.
 - **A signal to the sidecar** (TERM, INT, HUP: a sweep, or a hand) is a close by hand: it
   carries out section 6.1 and reports `closed`. With no close arrived S7 records it as
