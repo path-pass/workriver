@@ -1,6 +1,7 @@
 //! The runtime's record of its executions (sidecar.md 6.0, B4, B5, B8; 6.4):
-//! `<data>/agents/machine.sqlite`. Its `action` table (`ACTION_TABLE`); beside each row: the agent, the launch's deadline (for the sweep before a spawn,
-//! written when it is first asked), the launch's mark `may_have_run` (written after
+//! `<data>/agents/machine.sqlite`. Each `action` has a row in `beside` holding the agent,
+//! the launch's deadline (for the sweep before a spawn, written when it is first asked),
+//! the launch's mark `may_have_run` (written after
 //! `launch.json` and before the child), and the whole launch's outcome, separate from the
 //! sweep's. **The mark `possibly_issued` is written once, before
 //! the first signal, with the outcome the execution has if its worker is never heard of
@@ -35,8 +36,7 @@ const BESIDE: &str = "
 CREATE UNIQUE INDEX IF NOT EXISTS action_id ON action(id);
 CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL PRIMARY KEY,
     agent TEXT, boot TEXT, deadline INTEGER,
-    may_have_run INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS launch_outcome(id TEXT NOT NULL PRIMARY KEY, outcome TEXT NOT NULL);
+    may_have_run INTEGER NOT NULL DEFAULT 0, launch_outcome TEXT);
 ";
 
 /// Where an execution's record stands.
@@ -119,18 +119,12 @@ impl Record {
 
     /// The whole start's answer. The action's own outcome ends only the sweep before it.
     pub fn launch_outcome(&self, id: &str) -> Result<Option<String>, String> {
-        self.with(|c| c.query_row("SELECT outcome FROM launch_outcome WHERE id = ?1", [id], |r| r.get(0)).optional())
+        self.with(|c| c.query_row("SELECT launch_outcome FROM beside WHERE id = ?1 AND launch_outcome IS NOT NULL", [id], |r| r.get(0)).optional())
     }
 
     /// Keep the first answer beside the launch, including when the answer is a failure.
     pub fn finish_launch(&self, id: &str, outcome: &str) -> Result<String, String> {
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO launch_outcome(id, outcome) SELECT id, ?2 FROM action WHERE id = ?1 AND kind = 'launch'
-                 ON CONFLICT(id) DO NOTHING",
-                [id, outcome],
-            )
-        })?;
+        self.with(|c| c.execute("UPDATE beside SET launch_outcome = ?2 WHERE id = ?1 AND launch_outcome IS NULL", [id, outcome]))?;
         self.launch_outcome(id)?.ok_or_else(|| format!("no launch record of {id}"))
     }
 
@@ -274,6 +268,8 @@ mod tests {
         r.done(&id, "swept").unwrap();
         assert_eq!(r.launch_outcome(&id).unwrap(), None);
         assert_eq!(r.finish_launch(&id, "started").unwrap(), "started");
+        let kept: String = r.with(|c| c.query_row("SELECT launch_outcome FROM beside WHERE id = ?1", [&id], |row| row.get(0))).unwrap();
+        assert_eq!(kept, "started");
         drop(r);
         let r = Record::open(dir.path()).unwrap();
         let changes = || r.with(|c| Ok(c.total_changes())).unwrap();

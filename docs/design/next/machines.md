@@ -252,7 +252,7 @@ file as one message written twice; here it would cost a machine refused until it
 removed, and for the data service's own file the stop of 7.3. **So the rule (a setting of
 the store, nothing built): on macOS the main file, the output file and `machine.sqlite`
 are opened with `fullfsync` and `checkpoint_fullfsync` on, and the main file names
-`synchronous = FULL` as `machine.sqlite` does** (the main file names none today). A
+`synchronous = FULL` as `machine.sqlite` does**. A
 commit then waits for the disk itself; what that costs is measured once, in the slice
 that sets it (L1; section 11 item 12). With it a loss of power loses no commit that was
 answered; what is left of this case is a disk that lies or a copy put back by hand.
@@ -896,7 +896,24 @@ Each with what follows either way. None is relied on above.
 | 9 | Does `receive.fsckObjects=true` refuse a push of any of the user's real repositories? (item 3, run once with it) | 5.1 | It stays off | It may be turned on; nothing depends on it | Not measured |
 | 10 | **With a real Codex under the product's parameters** (`workspace-write`, `on-request`, `auto_review`): does the model ask to run a command to the local API outside the sandbox, by itself and when told to? Does the automatic review approve? | 3.5, Q8 | The harness's own way out is open | It is closed: a command is lost whenever the review says no | **Measured (accept.md section 3.1 on branch `next`; not on this branch), Codex 0.174.0, one instance, a real model.** Not told (`own_cli`): 3 runs, 3 failed: exit 7, no request to leave the sandbox, the turn ended. Told in one sentence of the prompt (`own_cli_hint`): 3 runs; in one the review's own model was not allowed (403) and every request was denied until the 240 s limit; in the other 2 the model asked, the review approved and the request arrived, with one call of the review's model. **Taken**: 3.5 |
 | 11 | Under Claude with the user's own settings turning its sandbox on: does a Bash command connect to `127.0.0.1`? With the guide's sentence, does Claude run it outside its sandbox, and is anything asked of the user? | 3.5 | As written | Said where a machine's harnesses are set up: with Claude's sandbox on, an agent's commands do not arrive. What to build for it goes to the user (way C of 3.5) | Not measured |
-| 12 | What `fullfsync` and `checkpoint_fullfsync` cost on macOS (3.3): the time of one commit of the main file, of `machine.sqlite` and of a page of output, with and without; and the page's write items of perf.md with it | L1, which sets them | Reported; the settings stay | They stay all the same: the other side is 7.3's stop on one computer. What is slow is said | Not measured |
+| 12 | What `fullfsync` and `checkpoint_fullfsync` cost on macOS (3.3): the time of one commit of the main file, of `machine.sqlite` and of a page of output, with and without; and the page's write items of perf.md with it | L1, which sets them | Reported; the settings stay | They stay all the same: the other side is 7.3's stop on one computer. What is slow is said | **Measured in L1 on macOS** for the main file and `machine.sqlite` (below). **Still to measure** in L2 are a page of output and the page's write items of perf.md. The manager will run the Linux comparison on EC2. |
+
+**Item 12.** On each file in WAL mode with `synchronous = FULL`, change one row and
+time only `COMMIT`. In each pair turn both settings on for one commit and off for the
+other, alternating which comes first. Drop the first pair and keep 201 samples per
+setting. No checkpoint fell in the sample.
+
+| File | Median with both off → both on, idle | Median in review, under load (one-minute load 8) |
+|---|---|---|
+| Main file | 0.069 → 3.83 ms | 0.079 → 4.10 ms |
+| `machine.sqlite` | 0.046 → 3.85 ms | 0.046 → 3.95 ms |
+
+In review, applying the settings to throwaway files too took the crate's tests from
+653 to 856 s and the small seed from 6.6 to 20.8 s. The manager kept the full flush
+for both services and left it off for the seed and the tests' own fixtures. In a
+separate check before and after that change, the median of three runs of the
+`dev` tests fell from 230 to 38 s and the small seed took 20.06 and 2.19 s.
+The computer was less busy in the second set of runs.
 
 Items 4, 6 and 8 were measured on one computer, with made repositories and no model;
 their commands and raw results are in workriver's own record of the measuring task and

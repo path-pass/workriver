@@ -37,7 +37,7 @@ impl Store {
     /// Opens (creating it if new) the database at `path`, migrates it to the newest version
     /// of `schema`, and refuses it when its real tables are not the registered ones: before a
     /// migration, after each step, and at the newest version.
-    pub(crate) fn open(path: &Path, schema: &Schema) -> Result<Store> {
+    pub(crate) fn open(path: &Path, schema: &Schema, durable: bool) -> Result<Store> {
         let path = std::path::absolute(path)?;
         let writer = claim(&path)?;
         let mut conn = Connection::open(&path)?;
@@ -47,7 +47,9 @@ impl Store {
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(Error::NotWal(mode));
         }
-        flush_settings(&conn)?;
+        if durable {
+            flush_settings(&conn)?;
+        }
         let guard = Guard::install(&mut conn)?;
         let tx = local::begin(&conn)?;
         conn.execute_batch(local::TABLES)?;
@@ -129,9 +131,17 @@ pub(super) fn assert_flush_settings(c: &Connection, fullfsync: bool) {
 
 #[test]
 fn main_flush_settings() {
+    use workriver_unit::{Backend, Fault};
+
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("main.sqlite"), &super::schema()).unwrap();
-    assert_flush_settings(&store.conn, cfg!(target_os = "macos"));
+    let check = |db: super::Sqlite, fullfsync| {
+        db.write(|u| {
+            assert_flush_settings(u.conn(), fullfsync);
+            Ok::<_, Fault>(())
+        }).unwrap();
+    };
+    check(super::Sqlite::open_main(dir.path()).unwrap(), cfg!(target_os = "macos"));
+    check(super::Sqlite::open(&dir.path().join("workriver.sqlite"), &super::schema()).unwrap(), false);
 }
 
 /// machines.md 11 item 12. Change one row in each transaction, time only COMMIT.
@@ -139,7 +149,7 @@ fn main_flush_settings() {
 #[cfg(test)]
 pub(super) fn measure_commits(machine: &Connection) {
     let dir = tempfile::tempdir().unwrap();
-    let main = Store::open(&dir.path().join("main.sqlite"), &super::schema()).unwrap();
+    let main = Store::open(&dir.path().join("main.sqlite"), &super::schema(), true).unwrap();
     for (name, c) in [("main", &main.conn), ("machine.sqlite", machine)] {
         c.execute_batch("CREATE TABLE sample(n INTEGER); INSERT INTO sample VALUES (0);").unwrap();
         let mut times = [Vec::new(), Vec::new()];
