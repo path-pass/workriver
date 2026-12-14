@@ -72,21 +72,26 @@ impl Guard {
 
     /// Its one `Swept`, the action no longer running.
     fn send(&mut self, s: Swept) {
-        self.ended = true;
-        #[cfg(feature = "stand-in")]
-        if let Some(tap) = &self.tap {
-            tap(if s.failed.is_some() { "swept:failed" } else { "swept:done" }, &self.action);
-        }
-        // Before and spawn are one machine operation. Keep the action
-        // registered until the spawn has taken the lock from Before.
+        // Keep Before registered through spawn. The test sees the end
+        // of Before here, while the machine still owns the launch.
         let event = match self.start.take() {
             Some((launch, runtime)) if s.failed.is_none() && !s.superseded => {
+                #[cfg(feature = "stand-in")]
+                if let Some(tap) = &self.tap {
+                    tap("swept:done", &self.action);
+                }
                 let report = Report::Spawned(runtime.spawn(&launch), s.as_close());
                 Event::Report { agent: launch.agent, generation: launch.generation, report }
             }
             _ => Event::Swept(s),
         };
+        self.ended = true;
         guard(&self.running).remove(&self.action.0);
+        // A lost report cannot leave the action running.
+        #[cfg(feature = "stand-in")]
+        if let Event::Swept(s) = &event && let Some(tap) = &self.tap {
+            tap(if s.failed.is_some() { "swept:failed" } else { "swept:done" }, &self.action);
+        }
         self.queue.put(event);
     }
 

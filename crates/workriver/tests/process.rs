@@ -3678,6 +3678,26 @@ fn w5() {
     assert_eq!(c.spy.spawns_of(&x), 1, "no spawn of generation 2");
 }
 
+/// At spawn the sweep has seen the exit. The parent may still be reaping.
+fn running_at_spawn(pid: u32, start: u64) -> bool {
+    workriver_sidecar::process::runs(&workriver_sidecar::process::System, pid, start).unwrap()
+}
+
+fn exited_before_reaping() {
+    use workriver_sidecar::process;
+    let mut child = Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let pid = child.id();
+    let start = process::start(pid).unwrap();
+    let running = running_at_spawn(pid, start);
+    drop(child.stdin.take());
+    let exit = process::wait_exit(pid, || ()).unwrap();
+    let after = running_at_spawn(pid, start);
+    child.wait().unwrap();
+    assert!(matches!(exit, process::Waited::Held(_)));
+    assert!(running);
+    assert!(!after, "the child has exited even while its parent has yet to reap it");
+}
+
 /// V1: the lead with `far`, `second`, `command` and `both` in its two forms; its sidecar
 /// killed. The sweep is asked before generation 2's spawn; `far` is gone when the spawn is
 /// made; `second` and `command` (no marker of ours to find them by) and both `both` live and
@@ -3697,7 +3717,7 @@ fn v1() {
         {
             let (gone, procs) = (Arc::clone(&gone), s.procs.clone());
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                let alive = |r: &str| procs.get(r).is_some_and(|(p, st)| alive(*p, *st));
+                let alive = |r: &str| procs.get(r).is_some_and(|(p, st)| running_at_spawn(*p, *st));
                 *guard(&gone) = Some(["far", "second", "command"].map(|r| (r, alive(r))));
             }));
         }
@@ -3753,7 +3773,7 @@ fn v6() {
         {
             let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                guard(&a).get_or_insert(alive(far.0, far.1));
+                guard(&a).get_or_insert(running_at_spawn(far.0, far.1));
             }));
         }
         c.stop_dead(&x, 1);
@@ -3763,7 +3783,10 @@ fn v6() {
         let launch = format!("launch:{}/", x.as_str());
         let befores: Vec<String> = guard(&c.spy.asked)[before..].iter().filter(|a| a.0.0.starts_with(&launch)).map(|a| a.0.0.clone()).collect();
         assert!(!befores.is_empty() && befores.iter().all(|a| *a == format!("{launch}2")), "the same sweep: {befores:?}");
-        assert_eq!(machine(&c.data).iter().filter(|a| a.id == format!("{launch}2")).count(), 1, "one execution's record");
+        let records: Vec<_> = machine(&c.data).into_iter().filter(|a| a.id == format!("{launch}2")).collect();
+        assert_eq!(records.len(), 1, "one execution's record");
+        assert_eq!(records[0].state, "done");
+        assert!(pids(records[0].outcome.as_ref().unwrap(), "ended").contains(&s.pid("far")), "{records:?}");
         assert_eq!(*guard(&at_spawn), Some(false), "far gone at the spawn");
         assert_eq!(c.spy.spawns_of(&x), 2);
     }
@@ -4578,7 +4601,7 @@ fn v9() {
             {
                 let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
                 guard(&c.spy.at_spawn).replace(Box::new(move || {
-                    guard(&a).get_or_insert(alive(far.0, far.1));
+                    guard(&a).get_or_insert(running_at_spawn(far.0, far.1));
                 }));
             }
             let (g2, _s2) = c.start_manager(&[]);
@@ -5250,6 +5273,7 @@ fn close_unconfirmed() {
 }
 
 const CASES: &[(&str, fn())] = &[
+    ("exited_before_reaping", exited_before_reaping),
     ("D-A1", || assert_eq!(link::cases(&["D-A1".into()]), 0)),
     ("D-A2", || assert_eq!(link::cases(&["D-A2".into()]), 0)),
     ("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish), ("close_unconfirmed", close_unconfirmed)];
