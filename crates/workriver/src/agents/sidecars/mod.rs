@@ -925,6 +925,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_launch_writer_observes_the_readers_limit() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _) = runtime(data.path(), vec![]);
+        let dir = std::fs::File::open(data.path()).unwrap();
+        let mut l = launch(&AgentId::new());
+        let write = |l: &Launch| rt.launch_file(l, "/bin/echo".into(), &dir);
+        write(&l).unwrap();
+        let len = || std::fs::metadata(data.path().join(wl::LAUNCH_FILE)).unwrap().len() as usize;
+        l.name.push_str(&"a".repeat(1024 * 1024 - len()));
+        write(&l).unwrap();
+        assert_eq!(len(), 1024 * 1024);
+        l.name.push('a');
+        assert!(write(&l).unwrap_err().contains("1048577"));
+        assert_eq!(len(), 1024 * 1024);
+    }
+
     /// No child is given out unless the thread that sees its exit exists (P2-7).
     #[test]
     fn a_spawn_without_its_exit_watcher_starts_no_child() {

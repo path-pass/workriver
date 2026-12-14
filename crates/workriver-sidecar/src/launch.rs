@@ -64,7 +64,7 @@ pub const LOCK_FILE: &str = "lock";
 pub const OUTPUT_FILE: &str = "output.sqlite";
 
 /// One MiB for the whole launch, including the start guide's text and the login PATH.
-const LAUNCH_MOST: u64 = 1024 * 1024;
+pub const LAUNCH_MOST: u64 = 1024 * 1024;
 
 /// Read an instance file without waiting or following a link. Check the opened file,
 /// then read at most one byte past the bound in case it grew. Only a missing name is

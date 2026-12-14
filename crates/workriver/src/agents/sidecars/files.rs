@@ -141,6 +141,9 @@ impl Sidecars {
             guide: None,
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > wl::LAUNCH_MOST {
+            return Err(format!("{} is {} bytes, over the limit of {}", wl::LAUNCH_FILE, bytes.len(), wl::LAUNCH_MOST));
+        }
         // A temporary file of its own, made new (whatever was left under that name, a link
         // among them, is removed, not followed), then renamed over the file.
         let tmp = format!("{}.tmp", wl::LAUNCH_FILE);
