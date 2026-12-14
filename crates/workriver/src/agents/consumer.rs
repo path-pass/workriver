@@ -1415,7 +1415,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             return Ok(());
         }
         stopped(&mut a);
-        if restarted && !closed.closed() && a.start_error.is_none()
+        if restarted && !closed.closed()
             && projects::project(self.b, view, &a.project)?.is_some_and(|p| p.state == ProjectState::Open)
         {
             // X10 never picks up a stopped worker. A team's first launch
