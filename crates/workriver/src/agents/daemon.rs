@@ -105,6 +105,7 @@ pub struct Queue {
     /// while passes keep failing, back to it after a pass that does not.
     again: Option<Duration>,
     stop: bool,
+    machine_panicked: bool,
 }
 
 impl Queue {
@@ -235,6 +236,7 @@ impl Queue {
 
     /// A consumer that panicked, or a daemon that ended: the queue and its timers go whole.
     pub fn drop_all(&mut self) {
+        self.machine_panicked = false;
         self.events.clear();
         self.wake = Wake::None;
         self.deadlines.clear();
@@ -269,11 +271,11 @@ impl Shared {
         Arc::clone(self.lock().shares.entry(conn).or_insert_with(|| Arc::new(Semaphore::new(SHARE))))
     }
 
-    /// The next event, in the queue's order, the due timers' first; `None` once stopping.
+    /// The next event, or none when stopping or restarting after a machine panic.
     fn next(&self) -> Option<Event> {
         let mut s = self.lock();
         loop {
-            if s.stop {
+            if s.stop || s.machine_panicked {
                 return None;
             }
             let now = Instant::now();
@@ -588,7 +590,11 @@ where
     let worker = std::thread::Builder::new().name("machine-orders".into()).spawn(move || {
         for order in orders {
             let mut events = Vec::new();
-            runtime.order(order, &mut events);
+            if catch_unwind(AssertUnwindSafe(|| runtime.order(order, &mut events))).is_err() {
+                queue.shared.lock().machine_panicked = true;
+                queue.shared.ready.notify_one();
+                continue;
+            }
             for event in events { queue.put(event); }
         }
     }).expect("the machine's thread starts");
@@ -629,22 +635,24 @@ where
                 }
             }
         }
-        let Some(event) = shared.next() else { return };
-        let pass = matches!(event, Event::Changed);
-        let c = consumer.as_mut().expect("a consumer has begun");
-        match catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event, Instant::now()))) {
-            Ok(h) => {
+        if let Some(event) = shared.next() {
+            let pass = matches!(event, Event::Changed);
+            let c = consumer.as_mut().expect("a consumer has begun");
+            if let Ok(h) = catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event, Instant::now()))) {
                 if pass {
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                 }
                 shared.after(h, &t, pass);
+                continue;
             }
-            Err(_) => {
-                tracing::error!("the agents' consumer panicked; its queue and memory are dropped and it begins again");
-                consumer = None;
-                restart(shared, &agents, pause.after(began.elapsed()));
-            }
+            tracing::error!("the agents' consumer panicked");
+        } else if shared.lock().stop {
+            return;
+        } else {
+            tracing::error!("a machine order panicked");
         }
+        consumer = None;
+        restart(shared, &agents, pause.after(began.elapsed()));
     }
 }
 

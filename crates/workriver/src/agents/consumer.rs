@@ -195,7 +195,7 @@ impl Consumer {
 
     fn order<B: ChatStore>(&self, ag: &Agents<'_, B>, order: MachineOrder, out: &mut Handled) {
         if let Some(machine) = &self.machine {
-            ag.runtime.send(machine, order);
+            machine.send(order).expect("the machine receives until the consumer ends");
         } else {
             ag.runtime.order(order, &mut out.reports);
         }

@@ -2555,6 +2555,23 @@ fn the_child_can_exit_before_the_spawn_report_is_taken() {
 }
 
 #[test]
+fn a_machine_order_panic_begins_the_consumer_again() {
+    let t = T::new();
+    let x = t.x();
+    t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    *t.m.reads.lock().unwrap() = Some(tx);
+    *t.m.panic_observe.lock().unwrap() = Some(x);
+    let mut d = agents::Daemon::start(t.ag());
+    // Only the restarted consumer can get the deadline of the launch
+    // whose observation panicked. No further wake is supplied by the test.
+    while rx.recv().unwrap().0 != "deadline" {}
+    d.stop().unwrap();
+    assert_eq!(d.begun(), 2);
+    assert!(t.m.marks.lock().unwrap().contains(&Mark::AllHungUp));
+}
+
+#[test]
 fn the_machine_reads_a_start_once_at_opening_outside_the_consumer() {
     let t = T::new();
     let x = t.x();

@@ -439,11 +439,6 @@ pub enum Event {
 /// The agent runtime (runtime.md 12.8). The daemon's consumer calls it after its unit
 /// returned, never inside it; no method waits for another process.
 pub trait Runtime: Send + Sync {
-    /// Hand the order to the local machine without awaiting its report.
-    fn send(&self, machine: &std::sync::mpsc::Sender<MachineOrder>, order: MachineOrder) {
-        machine.send(order).expect("the machine receives until the consumer ends");
-    }
-
     /// Reports go back through the queue, even when already known.
     fn order(&'static self, order: MachineOrder, pending: &mut Vec<Event>);
     /// Writes one frame to a connection and returns. `false`: that connection is gone.

@@ -50,6 +50,7 @@ pub struct Machine {
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
+    pub panic_observe: Mutex<Option<AgentId>>,
     pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
     pub last_launch: Mutex<Option<Launch>>,
     pub spawn_error: Mutex<Option<Fail>>,
@@ -132,6 +133,9 @@ impl Local for Machine {
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
         self.reading("observe");
+        if self.panic_observe.lock().unwrap().take_if(|a| a == agent).is_some() {
+            panic!("one machine order panics");
+        }
         let key = (agent.clone(), generation);
         if self.dead.lock().unwrap().contains(&key) {
             return Observed::Dead;

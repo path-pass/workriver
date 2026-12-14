@@ -495,7 +495,7 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
             let r = Arc::new(Sidecars::new(settings, h.clone()));
             rt = Some(Arc::clone(&r));
             let _ = spy.queue.set(h.clone());
-            Arc::new(Spied { inner: r, spy: Arc::clone(&spy), handle: h.clone() })
+            Arc::new(Spied { inner: r, spy: Arc::clone(&spy) })
         },
     )?;
     Ok(Up { opened, rt: rt.unwrap(), spy })
@@ -644,7 +644,7 @@ impl Case {
         self.node.as_ref().unwrap().parts()
     }
 
-    /// The consumer's next pass panics: the spy's runtime panics at the next ask of a user's
+    /// The machine panics at the next ask of a user's
     /// sweep, and one is written (W30) of a process that is not there, which the pass asks for.
     /// Begun again, the consumer asks it once more and the runtime ends it as it is.
     fn panic_next_pass(&self) {
@@ -1021,8 +1021,7 @@ fn free_port() -> u16 {
 struct Spy {
     remote: std::sync::OnceLock<link::Remote>,
     first_give: Mutex<std::collections::HashMap<Conn, Vec<String>>>,
-    /// The pass that ordered each start, and the spawns the machine made.
-    ordered: Mutex<Vec<(String, AgentId, u64)>>,
+    /// The spawns the machine made.
     spawns: Mutex<Vec<AgentId>>,
     /// Each observation and what it answered.
     observed: Mutex<Vec<(AgentId, u32, Observed)>>,
@@ -1035,13 +1034,6 @@ struct Spy {
 
     /// Called just before each spawn is made.
     at_spawn: Mutex<Option<Box<dyn Fn() + Send>>>,
-    /// The order for the agent of this name waits until `go`; `holding` once it does.
-    hold: Mutex<Option<String>>,
-    holding: AtomicBool,
-    go: AtomicBool,
-    /// The last order waits for the first workers to say hello.
-    late: Mutex<Option<Vec<String>>>,
-    late_met: AtomicBool,
     /// `hang_up_all` panics.
     panic_hang_up: AtomicBool,
     /// The next kills the runtime cannot do now: refused as an owned child whose identity
@@ -1050,7 +1042,7 @@ struct Spy {
     /// The authentication of the next frame on this connection panics; another connection's
     /// frames (the lead's own sidecar's among them) are judged as ever.
     panic_frame: Mutex<Option<Conn>>,
-    /// The next ask of a user's sweep panics: in the consumer, which asks it in a pass.
+    /// The next ask of a user's sweep panics on the machine.
     panic_sweep: AtomicBool,
     /// The next frame's authentication takes this long (ms), as a slow store read would.
     slow_frame: AtomicU64,
@@ -1110,46 +1102,9 @@ impl Spy {
 struct Spied {
     inner: Arc<Sidecars>,
     spy: Arc<Spy>,
-    handle: Handle,
-}
-
-/// Waits for `f` at most `BOUND`; whether it came.
-fn waits(mut f: impl FnMut() -> bool) -> bool {
-    let end = Instant::now() + BOUND;
-    while !f() {
-        if Instant::now() > end {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    true
 }
 
 impl Runtime for Spied {
-    fn send(&self, machine: &std::sync::mpsc::Sender<agents::MachineOrder>, order: agents::MachineOrder) {
-        if matches!(&order, agents::MachineOrder::Sweep(action, _) if action.as_str().starts_with("order:"))
-            && self.spy.panic_sweep.swap(false, Ordering::SeqCst)
-        {
-            panic!("the test's runtime panics at a user's sweep");
-        }
-        if let agents::MachineOrder::Start(launch) = &order {
-            if guard(&self.spy.hold).as_deref() == Some(launch.name.as_str()) {
-                self.spy.holding.store(true, Ordering::SeqCst);
-                assert!(waits(|| self.spy.go.load(Ordering::SeqCst)));
-            }
-            let mut ordered = guard(&self.spy.ordered);
-            ordered.push((launch.name.clone(), launch.agent.clone(), self.handle.passes()));
-            if let Some(names) = guard(&self.spy.late).as_ref() {
-                let workers: Vec<_> = ordered.iter().filter(|s| names.contains(&s.0)).collect();
-                if workers.len() == names.len() {
-                    let met = waits(|| workers.iter().take(2).all(|s| self.handle.hello_waiting(&s.1)));
-                    self.spy.late_met.store(met, Ordering::SeqCst);
-                }
-            }
-        }
-        machine.send(order).unwrap();
-    }
-
     fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
         match self.spy.remote.get() {
             Some(m) => m.order(order, pending),
@@ -1227,6 +1182,9 @@ impl Local for Spied {
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
+        if action.as_str().starts_with("order:") && self.spy.panic_sweep.swap(false, Ordering::SeqCst) {
+            panic!("the test's runtime panics at a user's sweep");
+        }
         // L4 counts the asks of `Marker` alone (14.1.2, commit 7).
         // An action asked again is the same sweep (runtime.md 12.8): counted once.
         let again = guard(&self.spy.asked).iter().any(|(a, _)| a == action);
@@ -2195,6 +2153,21 @@ fn b2() {
     both(false)
 }
 
+// Hold the consumer just after X25 commits. Blocking Local::start
+// would hold the machine and leave the consumer free to drain its queue.
+fn approvals(c: &Case) -> std::sync::mpsc::Receiver<std::sync::mpsc::Sender<()>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    access::watch(c.b(), Box::new(move |_| {
+        if std::thread::current().name() == Some("agents-consumer") {
+            let (go, wait) = std::sync::mpsc::channel();
+            if tx.send(go).is_ok() {
+                let _ = wait.recv();
+            }
+        }
+    }));
+    rx
+}
+
 /// S1: a pass that orders eight starts, the first ones' `hello` already in the queue when it
 /// ends.
 fn s1() {
@@ -2202,22 +2175,25 @@ fn s1() {
     let work = c.data.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let new = |name: &str| NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: Some(work.display().to_string()) };
-    // A pass held in the order for `y` while the eight are made: the next pass meets them all.
-    *guard(&c.spy.hold) = Some("y".into());
+    let held = approvals(&c);
     c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new("y")).unwrap();
-    c.until("a pass held in a start order", || c.spy.holding.load(Ordering::SeqCst));
-    let names: Vec<String> = (0..8).map(|i| format!("w{i}")).collect();
-    // The last order waits for the first two workers to say hello.
-    *guard(&c.spy.late) = Some(names.clone());
-    let ids: Vec<AgentId> = names.iter().map(|n| c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new(n)).unwrap()).collect();
-    c.spy.go.store(true, Ordering::SeqCst);
+    let go = held.recv().unwrap();
+    let ids: Vec<_> = (0..8).map(|i| c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new(&format!("w{i}"))).unwrap()).collect();
+    go.send(()).unwrap();
+    let queue = c.spy.queue.get().unwrap();
+    let mut go = held.recv().unwrap();
+    let pass = queue.passes();
+    for _ in 1..ids.len() {
+        go.send(()).unwrap();
+        go = held.recv().unwrap();
+        assert_eq!(queue.passes(), pass, "one pass ordered all eight");
+    }
+    c.until("two workers' hellos in the queue before that pass ends", || ids.iter().filter(|a| queue.hello_waiting(a)).count() >= 2);
+    drop(held);
+    go.send(()).unwrap();
     for a in &ids {
         c.until(&format!("{a} up"), || c.state(a) == AgentState::Idle);
     }
-    let orders: Vec<_> = guard(&c.spy.ordered).iter().filter(|s| names.contains(&s.0)).cloned().collect();
-    assert_eq!(orders.len(), 8, "{orders:?}");
-    assert!(orders.iter().all(|s| s.2 == orders[0].2), "one pass ordered the eight: {orders:?}");
-    assert!(c.spy.late_met.load(Ordering::SeqCst), "the first ones' `hello` came before that pass ended");
     c.holds("no launch fails, no second generation", || {
         ids.iter().all(|a| {
             let r = c.agent(a);
@@ -2760,12 +2736,12 @@ fn ends_under_backpressure() {
     w.bind(&x, c.agent(&x).generation);
     c.until("x bound", || c.state(&x) == AgentState::Idle);
     let conn = *c.spy.hellos_of(&x).last().unwrap();
-    // The consumer held in a start order.
-    *guard(&c.spy.hold) = Some("y".into());
+    let held = approvals(&c);
     let new = NewWorker { name: "y".into(), harness: "codex".into(), model: None, dir: Some(c.data.join("work").display().to_string()) };
     std::fs::create_dir_all(c.data.join("work")).unwrap();
     c.parts().agents.start_worker(&c.tl(), &c.names.intent, &new).unwrap();
-    c.until("the consumer held", || c.spy.holding.load(Ordering::SeqCst));
+    let go = held.recv().unwrap();
+    drop(held);
     // More than the connection's share: its reader waits for room.
     for n in 0..(agents::SHARE + 8) {
         assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2 + n}}).to_string()));
@@ -2783,7 +2759,7 @@ fn ends_under_backpressure() {
     c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
     // Then the peer, which sees the end once it uses the connection, as a sidecar does.
     assert!(w.closed_when_used(BOUND), "the connection ends while its reader waits for room");
-    c.spy.go.store(true, Ordering::SeqCst);
+    go.send(()).unwrap();
     std::fs::remove_file(&hold).unwrap();
 }
 
