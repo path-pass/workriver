@@ -143,6 +143,10 @@ impl Local for Machine {
         Observed::NotKnown(self.shows.lock().unwrap().get(&key).copied().unwrap_or(workriver::agents::Unknown::Unsure))
     }
 
+    fn launched_here(&self, agent: &AgentId, generation: u32) -> bool {
+        self.out.lock().unwrap().iter().any(|o| matches!(o, Out::Spawn(a, g, _) if a == agent && *g == generation))
+    }
+
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
         self.reading("deadline");
         self.left.lock().unwrap().clone().unwrap_or(Ok(Duration::from_secs(120))).map(Some)

@@ -2722,7 +2722,7 @@ fn x25_a_close_before_approval_never_asks_the_machine_to_start_or_end() {
 #[test]
 fn x25_reopening_a_claim_approves_once_and_never_replaces_an_ended_pair() {
     let (t, x, g) = resuming();
-    let not_started = Event::Report { agent: x.clone(), generation: g, report: agents::Report::Observed { shows: agents::Observed::NotStarted, left: Some(Ok(None)) } };
+    let not_started = Event::Report { agent: x.clone(), generation: g, report: agents::Report::Observed { shows: agents::Observed::NotStarted, launched_here: false, left: Some(Ok(None)) } };
     t.restart_quiet();
     t.handle(not_started.clone());
     t.handle(not_started.clone());
@@ -2855,7 +2855,7 @@ fn a_lost_start_order_is_looked_at_and_given_with_the_same_pair() {
         agent, generation, report: agents::Report::Observed { left: Some(_), .. }
     } if *agent == x && *generation == g)));
     t.handle(Event::Report { agent: x, generation: g, report: agents::Report::Observed {
-        shows: agents::Observed::NotStarted, left: Some(Ok(None)),
+        shows: agents::Observed::NotStarted, launched_here: false, left: Some(Ok(None)),
     }});
     let repeated = t.m.last_launch.lock().unwrap().take().unwrap();
     assert_eq!(first.generation, repeated.generation);
@@ -2869,7 +2869,7 @@ fn a_dead_start_found_after_its_deadline_is_not_started_again() {
     let (t, x, g) = resuming();
     t.restart_quiet();
     t.handle(Event::Report { agent: x.clone(), generation: g, report: agents::Report::Observed {
-        shows: agents::Observed::Dead, left: Some(Ok(Some(std::time::Duration::ZERO))),
+        shows: agents::Observed::Dead, launched_here: true, left: Some(Ok(Some(std::time::Duration::ZERO))),
     }});
     assert_eq!(t.agent(&x).generation, g);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
@@ -2900,8 +2900,20 @@ fn after_reopening_the_deadline_and_the_proof_of_death_can_arrive_separately() {
     let report = |report| t.handle(Event::Report { agent: x.clone(), generation: g, report });
     report(agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)) });
     assert_eq!(t.agent(&x).state, AgentState::Starting);
-    report(agents::Report::Observed { shows: agents::Observed::Dead, left: None });
+    report(agents::Report::Observed { shows: agents::Observed::Dead, launched_here: true, left: None });
     assert_eq!(t.agent(&x).generation, g);
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn a_dead_launch_of_an_earlier_machine_process_can_be_claimed_even_after_the_deadline() {
+    let (t, x, g) = resuming();
+    t.restart_quiet();
+    let report = |report| t.handle(Event::Report { agent: x.clone(), generation: g, report });
+    report(agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)) });
+    report(agents::Report::Killed(agents::Killed::NoChild, false));
+    report(agents::Report::Observed { shows: agents::Observed::Dead, launched_here: false, left: None });
+    assert_eq!(t.agent(&x).generation, g + 1);
     t.no_failures();
 }

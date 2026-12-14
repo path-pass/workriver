@@ -279,6 +279,11 @@ impl Hands {
         self.launch(agent, generation) == Some(Launch::Pending)
     }
 
+    /// Only this machine process remembers making the spawn.
+    pub fn launched_here(&self, agent: &AgentId, generation: u32) -> bool {
+        self.launch(agent, generation) == Some(Launch::Spawned)
+    }
+
     pub fn is_told_off(&self, agent: &AgentId, generation: u32) -> bool {
         self.launch(agent, generation) == Some(Launch::Off)
     }

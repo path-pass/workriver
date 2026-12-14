@@ -943,17 +943,15 @@ impl Consumer {
                     return self.observe(ag, id, now, out);
                 }
             }
-            Report::Observed { shows, left } => {
+            Report::Observed { shows, launched_here, left } => {
                 let again = self.entry(id).looking.take_if(|(n, _)| *n == g).is_some_and(|(_, again)| again);
                 let Some(a) = current(self)? else { return Ok(()) };
                 if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
-                    // Death may be reported with the time at opening, or
-                    // separately after the machine confirmed the deadline.
-                    if shows == Observed::Dead && a.state == AgentState::Starting
-                        && (self.entry(id).ending == Some(g) || matches!(left, Some(Ok(Some(remaining))) if remaining.is_zero()))
-                    {
+                    // A deadline is no evidence of who launched a dead
+                    // sidecar. Only this machine process can say so.
+                    if shows == Observed::Dead && launched_here && a.state == AgentState::Starting && self.unsure.contains(&(id.clone(), g)) {
                         self.entry(id).failed_launch.get_or_insert(FailedLaunch {
-                            generation: g, why: "the sidecar was gone at the launch deadline".into(), missing: false,
+                            generation: g, why: "the sidecar exited before its harness came up".into(), missing: false,
                         });
                     }
                     self.observed(ag, &a, shows, now, out)?;

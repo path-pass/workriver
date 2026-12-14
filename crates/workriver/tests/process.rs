@@ -1175,6 +1175,10 @@ impl Local for Spied {
         o
     }
 
+    fn launched_here(&self, agent: &AgentId, generation: u32) -> bool {
+        self.inner.launched_here(agent, generation)
+    }
+
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
         let r = if self.spy.deadline_fails.load(Ordering::SeqCst) { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
         guard(&self.spy.deadlines).push((agent.clone(), generation, r.clone(), Instant::now()));
