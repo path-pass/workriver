@@ -162,6 +162,13 @@ impl Answer {
 /// One request on its own connection: `head` lines beside the defaults (a `Host` given there
 /// replaces `127.0.0.1:<port>`).
 fn request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Option<&str>) -> Answer {
+    let mut s = send_request(port, method, path, head, body);
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    parse(&raw)
+}
+
+fn send_request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Option<&str>) -> TcpStream {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     let mut text = format!("{method} {path} HTTP/1.1\r\n");
@@ -178,9 +185,7 @@ fn request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Opt
     text.push_str("Connection: close\r\n\r\n");
     text.push_str(body);
     s.write_all(text.as_bytes()).unwrap();
-    let mut raw = Vec::new();
-    s.read_to_end(&mut raw).unwrap();
-    parse(&raw)
+    s
 }
 
 fn parse(raw: &[u8]) -> Answer {

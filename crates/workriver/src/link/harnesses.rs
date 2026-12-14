@@ -72,7 +72,8 @@ impl Program {
     }
 }
 
-// A cut link can drop the inspection while the program is running.
+// On every exit, including a cut link, the group ends what the program
+// started and the pid ends the program itself even if it changed groups.
 struct Group(libc::pid_t);
 
 impl Drop for Group {
@@ -88,7 +89,7 @@ async fn version(harness: &str, path: &Path, search: &str) -> Result<String, Ver
     let mut child = tokio::process::Command::new(path).arg("--version")
         .current_dir("/").env_clear().env("PATH", search)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .process_group(0).spawn().map_err(|_| Failed)?;
+        .process_group(0).kill_on_drop(true).spawn().map_err(|_| Failed)?;
     let group = Group(child.id().unwrap() as libc::pid_t);
     let stdout = child.stdout.take().unwrap();
     let exit = async {
@@ -106,7 +107,10 @@ async fn version(harness: &str, path: &Path, search: &str) -> Result<String, Ver
     };
     let run = async { tokio::try_join!(exit, read) };
     let result = tokio::time::timeout(Duration::from_secs(5), run).await.unwrap_or(Err(Timeout));
-    if result.is_err() { let _ = child.wait().await; }
+    if result.is_err() {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+    }
     let (status, bytes) = result?;
     if !status.success() { return Err(Failed) }
     workriver_sidecar::adapter::version(harness, &bytes).ok_or(NoVersion)

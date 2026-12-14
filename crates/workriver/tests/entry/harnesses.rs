@@ -49,6 +49,62 @@ fn w33_forked_child_holding_stdout_does_not_delay_the_version() { forked(false) 
 #[test]
 fn w33_forked_child_and_program_end_at_the_bound() { forked(true) }
 
+fn changes_group(root: &Path) -> fs::File {
+    let file = root.join("claude");
+    fs::write(&file, r#"#!/usr/bin/perl
+setpgrp(0, getpgrp(getppid())) or die;
+open(my $pid, '>', "$ENV{PATH}/writing") or die;
+print $pid "$$";
+close $pid;
+rename("$ENV{PATH}/writing", "$ENV{PATH}/pid") or die;
+open(my $hold, '<', "$ENV{PATH}/hold") or die;
+<$hold>;
+"#).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+    fifo(&root.join("hold"))
+}
+
+#[test]
+fn w33_a_program_that_changes_groups_times_out_without_losing_the_next_version() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let _release = changes_group(root);
+    program(&root.join("codex"), "echo 'codex-cli 0.174.0'");
+    let s = start(root);
+    let a = post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"},{"harness":"codex"}]}));
+    let pid = fs::read_to_string(root.join("pid")).unwrap().parse().unwrap();
+    assert!(System.row(pid).unwrap().is_none_or(|r| r.exited), "{pid} still running at {} {}", a.status, a.body);
+    let result = ok(a);
+    assert_eq!(result["programs"][0]["reason"], "timeout");
+    assert_eq!(result["programs"][1]["version"], "0.174.0");
+}
+
+#[test]
+fn w33_a_program_that_changes_groups_ends_when_the_link_is_cut() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let _release = changes_group(root);
+    let mut s = start(root);
+    let stream = send_request(s.port, "POST", &route(), &[("Authorization", &format!("Bearer {}", s.standing()))],
+        Some(r#"{"programs":[{"harness":"claude"}]}"#));
+    stream.set_nonblocking(true).unwrap();
+    while !root.join("pid").exists() {
+        assert_eq!(stream.peek(&mut [0]).expect_err("answered before the move").kind(), std::io::ErrorKind::WouldBlock);
+        std::thread::yield_now();
+    }
+    let pid = fs::read_to_string(root.join("pid")).unwrap().parse().unwrap();
+    let start = System.row(pid).unwrap().unwrap().start;
+    s.pair.child.kill().unwrap();
+    s.pair.child.wait().unwrap();
+    // The program's five seconds plus a margin for observing the exit.
+    let by = Instant::now() + Duration::from_secs(5) + Duration::from_secs(2);
+    while runs(&System, pid, start).unwrap() {
+        assert!(Instant::now() < by, "program {pid} survived the cut");
+        std::thread::yield_now();
+    }
+    assert!(s.pair.machine.as_mut().unwrap().try_wait().unwrap().is_none());
+}
+
 #[test]
 fn w33_an_unknown_machine_is_refused_before_lookup() {
     let tmp = TempDir::new().unwrap();
