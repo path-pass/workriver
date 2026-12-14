@@ -99,6 +99,9 @@ echo 2.1.340
 fn w33_signing_out_during_confirmation_prevents_the_write() { during_confirmation(true) }
 
 #[test]
+fn w33_a_newer_look_during_confirmation_requires_another_check() { during_confirmation(false) }
+
+#[test]
 fn w33_looks_only_on_request_and_rechecks_before_one_write() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();

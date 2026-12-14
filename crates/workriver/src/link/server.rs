@@ -146,7 +146,9 @@ struct Sidecar {
 struct Check {
     request: String,
     programs: Vec<Program>,
-    answer: Option<std::sync::mpsc::Sender<Inspection>>,
+    // None as an answer means overtaken on this binding. Losing the
+    // sender without an answer means the binding itself was lost.
+    answer: Option<std::sync::mpsc::Sender<Option<Inspection>>>,
     shown: Option<Vec<Candidate>>,
 }
 
@@ -350,10 +352,11 @@ impl Server {
                 }
             };
             b.down.try_send((Down::Harnesses { request: request.clone(), programs: programs.clone() }, None)).map_err(|_| offline())?;
+            if let Some(old) = b.check.take().and_then(|c| c.answer) { drop(old.send(None)); }
             b.check = Some(Check { request: request.clone(), programs, answer: Some(tx), shown: None });
             previous
         };
-        let result = rx.recv_timeout(wire::SILENCE).map_err(|_| offline())?;
+        let result = rx.recv_timeout(wire::SILENCE).map_err(|_| offline())?.ok_or_else(stale)?;
         if previous.as_ref() != Some(&result.programs) {
             let mut all = self.bound.lock().unwrap();
             let c = all.get_mut(id).ok_or_else(offline)?.check.as_mut().filter(|c| c.request == request).ok_or_else(stale)?;
@@ -652,7 +655,7 @@ async fn harnesses(State(server): State<Arc<Server>>, headers: HeaderMap, axum::
     if header(&headers, wire::MACHINE) != Some(&answer.machine) { return StatusCode::UNAUTHORIZED.into_response() }
     with_reader(&server, &headers, |b| {
         if let Some(tx) = b.check.as_mut().filter(|c| c.request == answer.request).and_then(|c| c.answer.take()) {
-            drop(tx.send(answer));
+            drop(tx.send(Some(answer)));
         }
     })
 }
@@ -674,7 +677,7 @@ fn with_reader(server: &Server, headers: &HeaderMap, f: impl FnOnce(&mut Bound))
     "ok".into_response()
 }
 
-// A newer request before M5 drops the old sender. Exercise the other order
+// A newer request before M5 answers the old caller at once. Exercise the other order
 // too: M5 already reached the caller, but the writer has yet to check it.
 #[test]
 fn x13_rechecks_the_request_and_registration_even_after_m5() {
@@ -707,7 +710,7 @@ fn x13_rechecks_the_request_and_registration_even_after_m5() {
             if remove { projects::remove_machine(facts.b, &who, &MachineId::parse(&new_id()).unwrap(), &id).unwrap() }
             let mut all = server.bound.lock().unwrap();
             let check = all.get_mut(&id).unwrap().check.as_mut().unwrap();
-            assert!(check.answer.take().unwrap().send(Inspection { machine: id.to_string(), request, programs }).is_ok());
+            assert!(check.answer.take().unwrap().send(Some(Inspection { machine: id.to_string(), request, programs })).is_ok());
             if !remove { check.request = new_id() }
             drop(all);
             let e = confirm.join().unwrap().err().expect("a stale result was written");
