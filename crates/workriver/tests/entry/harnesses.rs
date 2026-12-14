@@ -16,6 +16,39 @@ fn start(root: &Path) -> Serve {
 
 fn route() -> String { format!("/api/machines/{A}/harnesses") }
 
+fn fifo(path: &Path) -> fs::File {
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
+}
+
+fn forked(wait: bool) {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    // Even a failing test releases the child by closing the writer.
+    let _release = fifo(&root.join("hold"));
+    program(&root.join("claude"), &format!(r#"
+(read line < "$PATH/hold") &
+echo "$$ $!" > "$PATH/pids"
+echo '2.1.340 (Claude Code)'
+{}
+"#, if wait { "wait" } else { "" }));
+    let s = start(root);
+    let result = ok(post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"}]})));
+    let pids = fs::read_to_string(root.join("pids")).unwrap();
+    let [parent, child]: [u32; 2] = pids.split_whitespace().map(|p| p.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap();
+    for pid in [parent, child] {
+        assert!(System.row(pid).unwrap().is_none_or(|r| r.exited), "{pid} still running at {result}");
+    }
+    if wait { assert_eq!(result["programs"][0]["reason"], "timeout") }
+    else { assert_eq!(result["programs"][0]["version"], "2.1.340") }
+}
+
+#[test]
+fn w33_forked_child_holding_stdout_does_not_delay_the_version() { forked(false) }
+
+#[test]
+fn w33_forked_child_and_program_end_at_the_bound() { forked(true) }
+
 #[test]
 fn w33_looks_only_on_request_and_rechecks_before_one_write() {
     let tmp = TempDir::new().unwrap();

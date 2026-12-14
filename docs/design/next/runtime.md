@@ -484,7 +484,11 @@ directories of its login PATH for the chosen name. The working directory
 is `/`, the only environment variable supplied is that PATH, and stdin and
 stderr are closed to the caller. The machine reads at most 4 KiB of stdout
 and one byte to detect overflow. It allows five seconds per program. The
-adapter reads the version, and the page receives that text or a reason.
+program starts in its own process group. The machine ends the group when the
+program exits, even if a child still holds stdout, and also on timeout,
+failure or cancellation. A child that leaves the group (for example with
+`setsid`) escapes this. The adapter reads the version, and the page receives
+that text or a reason.
 
 The confirmation asks that same machine to check the original choices
 again. A change of path or version needs a new confirmation. X13 writes

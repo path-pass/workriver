@@ -72,20 +72,41 @@ impl Program {
     }
 }
 
+// A cut link can drop the inspection while the program is running.
+struct Group(libc::pid_t);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // The program was started as the leader of its own process group.
+        unsafe { libc::killpg(self.0, libc::SIGKILL); }
+    }
+}
+
 /// Only stdout, up to 4 KiB. Never pass the login shell a path to interpret.
 async fn version(harness: &str, path: &Path, search: &str) -> Result<String, VersionError> {
     let mut child = tokio::process::Command::new(path).arg("--version")
         .current_dir("/").env_clear().env("PATH", search)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .kill_on_drop(true).spawn().map_err(|_| Failed)?;
+        .process_group(0).spawn().map_err(|_| Failed)?;
+    let group = Group(child.id().unwrap() as libc::pid_t);
+    let stdout = child.stdout.take().unwrap();
+    let exit = async {
+        let status = child.wait().await;
+        drop(group);
+        status.map_err(|_| Failed)
+    };
+    // Drain while waiting so even a writer that fills the pipe trips the
+    // output bound. A child holding the pipe cannot delay the group kill.
     let read = async {
         let mut bytes = Vec::new();
-        child.stdout.take().unwrap().take(4097).read_to_end(&mut bytes).await.map_err(|_| Failed)?;
+        stdout.take(4097).read_to_end(&mut bytes).await.map_err(|_| Failed)?;
         if bytes.len() > 4096 { return Err(TooLong) }
-        if !child.wait().await.map_err(|_| Failed)?.success() { return Err(Failed) }
-        workriver_sidecar::adapter::version(harness, &bytes).ok_or(NoVersion)
+        Ok(bytes)
     };
-    let result = tokio::time::timeout(Duration::from_secs(5), read).await.unwrap_or(Err(Timeout));
-    if matches!(result, Err(Timeout | TooLong | Failed)) { let _ = child.kill().await; }
-    result
+    let run = async { tokio::try_join!(exit, read) };
+    let result = tokio::time::timeout(Duration::from_secs(5), run).await.unwrap_or(Err(Timeout));
+    if result.is_err() { let _ = child.wait().await; }
+    let (status, bytes) = result?;
+    if !status.success() { return Err(Failed) }
+    workriver_sidecar::adapter::version(harness, &bytes).ok_or(NoVersion)
 }
