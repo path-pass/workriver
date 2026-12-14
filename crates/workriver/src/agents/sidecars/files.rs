@@ -47,10 +47,8 @@ pub fn tag(data: &Path) -> Result<String, String> {
 /// not a regular file or not 12 hexadecimal digits is an error, never a tag.
 pub fn read_tag(data: &Path) -> Result<Option<String>, String> {
     let path = data.join(TAG);
-    let bytes = match crate::settings::read_regular(&path, 64, libc::O_NOFOLLOW) {
-        Ok(bytes) => bytes,
-        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => return Ok(None),
-        Err(e) => return Err(format!("{e:#}")),
+    let Some(bytes) = wl::read_file(&path, 64, false, || Ok(())).map_err(|e| format!("{} {e}", path.display()))? else {
+        return Ok(None)
     };
     let text = std::str::from_utf8(&bytes).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
     let t = text.trim();
