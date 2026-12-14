@@ -3102,14 +3102,18 @@ fn check_hang_up(reading: bool) {
         assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2}}).to_string()));
         rx.recv_timeout(remaining()).expect("this connection entered authentication");
     }
+    // Use 3.2's bound even if the writer's timeout changes.
+    let write_out = Duration::from_secs(2);
     let t = Instant::now();
     c.local().hang_up(conn);
-    c.until("this connection ended while the peer was not reading", || c.state(&x) == AgentState::Lost);
+    let left = (write_out + READ_BACK).saturating_sub(t.elapsed());
+    c.until_for("this connection ended while the peer was not reading", left, || c.state(&x) == AgentState::Lost);
     let took = t.elapsed();
+    assert_eq!(sidecars::WRITE_OUT, write_out);
     let log = connection_log();
     assert!(log.lines().any(|l| l.contains(&format!("conn={conn:?}")) && l.contains("could not be written out within its bound: cut")), "wrong end for {conn:?}: {log}");
     // Even a slow observation cannot precede the two seconds of 3.2.
-    assert!(took >= Duration::from_secs(2), "writer cut too early: {took:?}");
+    assert!(took >= write_out, "writer cut too early: {took:?}");
     if timing() {
         let target = Duration::from_millis(if reading { 2600 } else { 3000 });
         assert!(took < target, "cut after the hang-up: {took:?}");

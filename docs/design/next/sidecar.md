@@ -3909,8 +3909,11 @@ without a stop file is ended only after its recorded start is checked again.
 On a quiet machine run `cargo test --locked -p workriver --test process -- --ignored`
 for the elapsed-time checks. These include the upper limits on reporting a launch
 deadline in V5, V8 and V10. Y3 and Z3 require the cut within 3 s and 2.6 s respectively.
-Every run checks that the writer reported its own timeout for that connection, that the
-cut was not early and the row became lost. In Z3 the read is still held at that point.
+On every run Y3 and Z3 wait up to 5 s from `hang_up` for the row to become `lost`.
+That allows the 2 s specified in 3.2 plus 3 s to read back the result. Both cases
+check that the writer's timeout is set to 2 s, that the writer reported the timeout
+for that connection and that the cut was not early. In Z3 the read is still held
+at that point.
 Only a launch whose deadline is under test gets a short deadline. For a worker the test
 advances that action's deadline as the fixture records it, so the final check before
 spawn sees the same time as the consumer. On restart L3 and V8 compare the original
