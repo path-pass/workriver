@@ -309,6 +309,11 @@ def send(st, a):
         bucket = st["buckets"]["wr-accept-" + run]
         if step == "build-setup":
             assert "--default-toolchain 1.100.0" in text
+            make = next(shlex.split(line) for line in text.splitlines() if line.startswith("make -C git-"))
+            if "NO_CURL=1" not in make or "NO_EXPAT=1" not in make:
+                err("git must be built without HTTP helpers")
+            if "libcurl4-openssl-dev" in text or "libexpat1-dev" in text:
+                err("unused git HTTP build dependencies")
             if os.getenv("FAKE_SETUP_FAIL"):
                 status, code = "Failed", 1
         elif step == "put":

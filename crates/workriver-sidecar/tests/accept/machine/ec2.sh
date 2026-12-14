@@ -474,7 +474,7 @@ test "$(pnpm -v)" = 12.18.0'
   fi
   send build-setup 1200 'set -e; export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev libcurl4-openssl-dev libexpat1-dev zlib1g-dev >/dev/null
+apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev zlib1g-dev >/dev/null
 # Ubuntu 24.04 ships Git 2.43. The code reader needs --no-lazy-fetch (2.45).
 curl -fsS https://www.kernel.org/pub/software/scm/git/git-2.55.1.tar.xz -o /opt/git.tar.xz
 echo "7bc345dba23c9089fa71bcf4e793d13d204fdc99b96abc118b3a29c18159eb16  /opt/git.tar.xz" | sha256sum -c -
@@ -498,7 +498,7 @@ runuser -u wrbuild -- '"$BUILD_ENV"' \
   https_proxy=http://127.0.0.1:8899 HTTPS_PROXY=http://127.0.0.1:8899 bash -eu -o pipefail <<'"'"'TOOLS'"'"'
 cd "$HOME"
 tar -xJf /opt/git.tar.xz
-make -C git-2.55.1 -j4 prefix="$HOME/git" NO_RUST=1 NO_GETTEXT=1 NO_TCLTK=1 install >/dev/null
+make -C git-2.55.1 -j4 prefix="$HOME/git" NO_RUST=1 NO_GETTEXT=1 NO_TCLTK=1 NO_CURL=1 NO_EXPAT=1 install >/dev/null
 base=https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu
 curl -fsS "$base/rustup-init" -o rustup-init
 hash=$(curl -fsS "$base/rustup-init.sha256" | cut -d" " -f1)

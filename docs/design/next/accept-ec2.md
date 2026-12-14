@@ -852,6 +852,8 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   For build mode, root downloads Git 2.55.1 from kernel.org and checks its
   [SHA-256](https://www.kernel.org/pub/software/scm/git/sha256sums.asc) against the
   value in the script. The build user compiles it once and installs it under `$HOME/git`.
+  The manager chose to omit Git's HTTP helpers (`NO_CURL=1 NO_EXPAT=1`) and their
+  development packages. The run unit has no network and reads only local repositories.
   Setup tries `git --no-lazy-fetch version` in the run unit with the run environment.
   During setup and put, the build user reaches only section 2.4's proxy on
   loopback, with DNS and direct connections blocked. CONNECT to port 443 is allowed for
