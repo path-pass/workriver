@@ -50,6 +50,7 @@ pub struct Machine {
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
+    pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
     pub spawn_error: Mutex<Option<Fail>>,
     pub left: Mutex<Option<Duration>>,
     pub cannot_kill: AtomicBool,
@@ -70,6 +71,14 @@ pub struct Machine {
 pub enum Mark {
     Bound(Conn),
     AllHungUp,
+}
+
+impl Machine {
+    fn reading(&self, what: &'static str) {
+        if let Some(send) = self.reads.lock().unwrap().as_ref() {
+            send.send((what, std::thread::current().id())).unwrap();
+        }
+    }
 }
 
 impl Runtime for Machine {
@@ -96,6 +105,7 @@ impl Runtime for Machine {
     }
 
     fn hang_up(&self, conn: Conn) {
+        self.reading("hang_up");
         if *self.poison.lock().unwrap() == Some(conn) {
             panic!("the test's machine was told to panic as connection {conn:?} is hung up");
         }
@@ -108,6 +118,7 @@ impl Runtime for Machine {
     }
 
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
+        self.reading("observe");
         let key = (agent.clone(), generation);
         if self.dead.lock().unwrap().contains(&key) {
             return Observed::Dead;
@@ -116,10 +127,12 @@ impl Runtime for Machine {
     }
 
     fn processes(&self) -> Result<workriver::agents::Seen, String> {
+        self.reading("processes");
         Err("the test's machine lists no processes".into())
     }
 
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
+        self.reading("deadline");
         Ok(Some(self.left.lock().unwrap().unwrap_or(Duration::from_secs(120))))
     }
 

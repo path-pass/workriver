@@ -121,6 +121,9 @@ pub struct Handled {
 /// The daemon's one consumer.
 #[derive(Debug, Default)]
 pub struct Consumer {
+    /// The daemon sends reads to the machine. In a hand-driven test the
+    /// local runtime puts the same reports on the test's queue.
+    machine: Option<std::sync::mpsc::Sender<MachineOrder>>,
     agents: HashMap<AgentId, Entry>,
     /// Which agent each bound connection is: only the consumer writes it.
     conns: HashMap<Conn, AgentId>,
@@ -150,8 +153,15 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
+        Self::begin_on(ag, now, None)
+    }
+
+    pub(super) fn begin_on<B>(ag: &Agents<'_, B>, now: Instant, machine: Option<std::sync::mpsc::Sender<MachineOrder>>) -> Result<(Consumer, Handled), Error>
+    where
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
         let ids = ag.b.read(|view| Ok::<_, Error>(ag.b.open(O, view, ag.me())?))?;
-        let mut c = Consumer::default();
+        let mut c = Consumer { machine, ..Self::default() };
         let mut out = Handled::default();
         let mut read = Vec::new();
         for id in ids {
@@ -159,7 +169,6 @@ impl Consumer {
                 Ok(Some(a)) => {
                     if a.state == AgentState::Starting {
                         c.unsure.insert((a.id.clone(), a.generation));
-                        c.meet(ag, &a, &mut out);
                     }
                     read.push(id);
                 }
@@ -176,6 +185,14 @@ impl Consumer {
         }
         c.pass(ag, &mut out);
         Ok((c, out))
+    }
+
+    fn order<B: ChatStore>(&self, ag: &Agents<'_, B>, order: MachineOrder, out: &mut Handled) {
+        if let Some(machine) = &self.machine {
+            machine.send(order).expect("the machine receives until the consumer ends");
+        } else {
+            ag.runtime.order(order, &mut out.reports);
+        }
     }
 
     /// The connection bound now for `agent`, and its generation.
@@ -278,14 +295,14 @@ impl Consumer {
                 let r = self.read(ag, &agent).map(|row| {
                     if row.is_some_and(|a| a.generation == generation && a.state == AgentState::Starting) {
                         let unbound = self.bound(&agent).is_none();
-                        ag.runtime.order(MachineOrder::Deadline { agent: &agent, generation, due: true, unbound }, &mut out.reports);
+                        self.order(ag, MachineOrder::Deadline { agent: agent.clone(), generation, due: true, unbound }, &mut out);
                     }
                 });
                 if r.is_err() { out.launches_again.push((agent.clone(), generation)); }
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Report { agent, generation, report } => {
-                let timer = matches!(report, Report::Deadline { .. } | Report::Killed(_));
+                let timer = matches!(report, Report::Deadline { .. } | Report::Killed(_) | Report::Observed { left: Some(_), .. });
                 let r = self.report(ag, &agent, generation, report, now, &mut out);
                 if timer && r.is_err() { out.launches_again.push((agent.clone(), generation)); }
                 self.failed(ag, &agent, r, &mut out);
@@ -562,7 +579,7 @@ impl Consumer {
             return;
         }
         self.asked.insert(action.0.clone());
-        ag.runtime.order(MachineOrder::Sweep(&action, &target), &mut out.reports);
+        ag.runtime.order(MachineOrder::Sweep(action, target), &mut out.reports);
     }
 
     /// Asks for the sweep before the spawn of `id`'s generation `g` (section 9; sidecar.md
@@ -656,7 +673,7 @@ impl Consumer {
         if a.state == AgentState::Starting && !a.accounted() && self.may_spawn(id, g) {
             if ag.closes_now(&a)?.closed() {
                 ag.never_ran(id, g)?;
-                ag.runtime.order(MachineOrder::Kill(id, g), &mut out.reports);
+                ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
                 return Ok(());
             }
             self.before(ag, id, g, out);
@@ -668,7 +685,7 @@ impl Consumer {
             }
         }
         // Read after the ask, which makes the launch's record and its time (2.7).
-        if a.state == AgentState::Starting {
+        if a.state == AgentState::Starting && !self.unsure.contains(&(id.clone(), g)) {
             self.meet(ag, &a, out);
         }
         Ok(())
@@ -706,7 +723,8 @@ impl Consumer {
         if matches!(a.state, AgentState::Stopped | AgentState::Closed) {
             return self.observed(ag, &a, Observed::Dead, now, out);
         }
-        ag.runtime.order(MachineOrder::Observe(id, g), &mut out.reports);
+        let starting = a.state == AgentState::Starting && self.met.insert((id.clone(), g));
+        self.order(ag, MachineOrder::Observe { agent: id.clone(), generation: g, starting }, out);
         Ok(())
     }
 
@@ -799,7 +817,7 @@ impl Consumer {
         let a = self.read(ag, id)?;
         let failed = self.agents.get(id).and_then(|e| e.failed_launch.as_ref()).is_some_and(|f| f.generation == g);
         let Some(a) = a.filter(|a| a.state == AgentState::Starting && a.generation == g && !a.accounted() && a.machine.as_ref() == Some(ag.me()) && !failed) else {
-            ag.runtime.order(MachineOrder::Kill(id, g), &mut out.reports);
+            ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
             return Ok(());
         };
         // The runtime said nothing of it was started: it is this consumer's to spawn.
@@ -809,7 +827,7 @@ impl Consumer {
         }
         if ag.closes_now(&a)?.closed() {
             ag.never_ran(id, g)?;
-            ag.runtime.order(MachineOrder::Kill(id, g), &mut out.reports);
+            ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
             return Ok(());
         }
         self.spawn(ag, &a, &s.as_close(), out)
@@ -856,21 +874,21 @@ impl Consumer {
             }))
         })?;
         let Some(launch) = launch else {
-            ag.runtime.order(MachineOrder::Kill(id, g), &mut out.reports);
+            ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
             return Ok(());
         };
         let entry = self.entry(id);
         entry.spawned = Some(g);
         entry.child = Some(Child { generation: g, id: None });
-        ag.runtime.order(MachineOrder::Spawn(&launch), &mut out.reports);
+        ag.runtime.order(MachineOrder::Spawn(launch), &mut out.reports);
         Ok(())
     }
 
     /// Read after the ask that makes the launch's record. A timer only
     /// prompts another read of the machine's time (sidecar.md 2.7).
     fn meet<B: ChatStore>(&mut self, ag: &Agents<'_, B>, a: &Agent, out: &mut Handled) {
-        if !self.met.contains(&(a.id.clone(), a.generation)) {
-            ag.runtime.order(MachineOrder::Deadline { agent: &a.id, generation: a.generation, due: false, unbound: false }, &mut out.reports);
+        if self.met.insert((a.id.clone(), a.generation)) {
+            self.order(ag, MachineOrder::Deadline { agent: a.id.clone(), generation: a.generation, due: false, unbound: false }, out);
         }
     }
 
@@ -902,14 +920,19 @@ impl Consumer {
         if a.generation != g || a.machine.as_ref() != Some(ag.me()) || a.accounted() {
             return Ok(());
         }
-        match report {
-            Report::Observed(shows) => {
-                if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
-                    self.observed(ag, &a, shows, now, out)?;
-                }
+        if let Report::Observed { shows, .. } = &report {
+            if self.bound(id).is_none() && !matches!(a.state, AgentState::Stopped | AgentState::Closed) {
+                self.observed(ag, &a, *shows, now, out)?;
             }
+        }
+        match report {
             _ if a.state != AgentState::Starting => {}
-            Report::Deadline { left: Ok(None), .. } => {}
+            Report::Observed { left: None, .. } => {}
+            Report::Observed { left: Some(Ok(None)), .. } | Report::Deadline { left: Ok(None), .. } => {
+                self.met.remove(&(id.clone(), g));
+            }
+            Report::Observed { left: Some(Ok(Some(left))), .. } => out.launches.push((id.clone(), g, left)),
+            Report::Observed { left: Some(Err(ref why)), .. } |
             Report::Deadline { left: Err(ref why), .. } | Report::Killed(Killed::NotNow(ref why)) => {
                 if matches!(report, Report::Killed(_)) { out.agents |= ag.looks.cannot_end(id, g); }
                 tracing::warn!(agent = %id, generation = g, why, "the deadline is asked again after the pause");
@@ -917,12 +940,12 @@ impl Consumer {
             }
             Report::Deadline { left: Ok(Some(left)), due, not_started } => {
                 if due && left.is_zero() {
-                    ag.runtime.order(MachineOrder::Kill(id, g), &mut out.reports);
+                    ag.runtime.order(MachineOrder::Kill(id.clone(), g), &mut out.reports);
                     if not_started && self.bound(id).is_none() {
                         self.entry(id).failed_launch = Some(FailedLaunch { generation: g, why: "the launch deadline passed before its sidecar was started".into(), missing: false });
                         self.fail_launch(ag, id)?;
                     }
-                } else if self.met.insert((id.clone(), g)) || due {
+                } else {
                     out.launches.push((id.clone(), g, left));
                 }
             }

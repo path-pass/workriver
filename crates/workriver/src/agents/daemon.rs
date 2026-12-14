@@ -562,7 +562,27 @@ fn conn_of(e: &Event) -> Option<Conn> {
 
 /// The consumer's thread: begin, then take one event at a time and handle it; a panic, as it
 /// begins or as it handles, is caught here and the consumer begun again the one way.
-fn run<B>(shared: &Shared, agents: Agents<'static, B>, t: Timings)
+fn run<B>(shared: &Arc<Shared>, agents: Agents<'static, B>, t: Timings)
+where
+    B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
+{
+    // One ordered stream of machine reads. An observation and the time
+    // left at opening travel together. Neither read occupies the consumer.
+    let (machine, reads) = std::sync::mpsc::channel();
+    let queue = Handle { shared: Arc::clone(shared) };
+    let runtime = agents.runtime;
+    let worker = std::thread::Builder::new().name("machine-reads".into()).spawn(move || {
+        for order in reads {
+            let mut events = Vec::new();
+            runtime.order(order, &mut events);
+            for event in events { queue.put(event); }
+        }
+    }).expect("the machine's thread starts");
+    consume(shared, agents, t, machine);
+    worker.join().expect("the machine's thread ended");
+}
+
+fn consume<B>(shared: &Shared, agents: Agents<'static, B>, t: Timings, machine: std::sync::mpsc::Sender<MachineOrder>)
 where
     B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore + 'static,
 {
@@ -575,7 +595,7 @@ where
             if shared.lock().stop {
                 return;
             }
-            match catch_unwind(AssertUnwindSafe(|| Consumer::begin(&agents, Instant::now()))) {
+            match catch_unwind(AssertUnwindSafe(|| Consumer::begin_on(&agents, Instant::now(), Some(machine.clone())))) {
                 Ok(Ok((c, h))) => {
                     consumer = Some(c);
                     began = Instant::now();

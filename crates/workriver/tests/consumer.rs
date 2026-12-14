@@ -2542,3 +2542,42 @@ fn the_child_can_exit_before_the_spawn_report_is_taken() {
     assert_eq!(t.agent(&x).state, AgentState::Stopped, "the late report did not replace the new child");
     t.no_failures();
 }
+
+#[test]
+fn the_machine_reads_a_start_once_at_opening_outside_the_consumer() {
+    let t = T::new();
+    let x = t.x();
+    t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    *t.m.reads.lock().unwrap() = Some(tx);
+    let mut d = agents::Daemon::start(t.ag());
+    // An unbound frame makes the consumer end that connection.
+    d.put(Event::Frame { conn: agents::Conn(777), frame: ToDaemon::Head { head: 1 } });
+    let mut consumer = None;
+    let mut observation = None;
+    let mut deadline = None;
+    while consumer.is_none() || observation.is_none() || deadline.is_none() {
+        let (what, thread) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        match what {
+            "hang_up" => consumer = Some(thread),
+            "observe" => observation = Some(thread),
+            "deadline" => deadline = Some(thread),
+            _ => unreachable!(),
+        }
+    }
+    d.stop().unwrap();
+    assert_ne!(observation, consumer);
+    assert_ne!(deadline, consumer);
+    assert!(rx.try_iter().all(|(what, _)| what != "deadline"), "one deadline at opening");
+}
+
+#[test]
+fn the_machine_answers_a_process_read_outside_the_reader() {
+    let t = T::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    *t.m.reads.lock().unwrap() = Some(tx);
+    assert!(t.ag().processes().is_err(), "a failed report is not an empty list");
+    let (what, thread) = rx.recv().unwrap();
+    assert_eq!(what, "processes");
+    assert_ne!(thread, std::thread::current().id());
+}

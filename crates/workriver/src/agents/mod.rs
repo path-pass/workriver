@@ -257,7 +257,7 @@ pub struct Agents<'a, B: ChatStore> {
     pub here: &'a Here,
     /// workriver's data directory: where agents work (runtime.md 7).
     pub data: &'a Path,
-    pub runtime: &'a dyn Runtime,
+    pub runtime: &'static dyn Runtime,
     pub chat: &'a Chat<B>,
     /// The delivery module, over [`AgentThings`] of this machine.
     pub delivery: &'a Deliveries<'a, B>,
@@ -1301,7 +1301,10 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         for _ in 0..TRIES {
             let before = rows()?;
             let (reply, reports) = std::sync::mpsc::channel();
-            self.runtime.order(MachineOrder::Processes(reply), &mut Vec::new());
+            let runtime = self.runtime;
+            std::thread::Builder::new().name("machine-processes".into())
+                .spawn(move || runtime.order(MachineOrder::Processes(reply), &mut Vec::new()))
+                .map_err(|e| Error::Fault(Fault::new(FaultKind::Unavailable, e.to_string())))?;
             let seen = reports.recv().map_err(|e| Error::Fault(Fault::new(FaultKind::Unavailable, e.to_string())))?.map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {

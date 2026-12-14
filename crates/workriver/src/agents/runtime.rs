@@ -374,12 +374,12 @@ impl Swept {
 /// moves ahead of it. A deadline read at the timer asks whether a launch
 /// with no binding has even started (sidecar.md 2.7).
 #[derive(Debug)]
-pub enum MachineOrder<'a> {
-    Spawn(&'a Launch),
-    Kill(&'a AgentId, u32),
-    Observe(&'a AgentId, u32),
-    Deadline { agent: &'a AgentId, generation: u32, due: bool, unbound: bool },
-    Sweep(&'a ActionId, &'a SweepTarget),
+pub enum MachineOrder {
+    Spawn(Launch),
+    Kill(AgentId, u32),
+    Observe { agent: AgentId, generation: u32, starting: bool },
+    Deadline { agent: AgentId, generation: u32, due: bool, unbound: bool },
+    Sweep(ActionId, SweepTarget),
     /// A read answers its own caller outside the consumer's loop.
     Processes(std::sync::mpsc::Sender<Result<Seen, String>>),
 }
@@ -390,7 +390,7 @@ pub enum MachineOrder<'a> {
 pub enum Report {
     Spawned(Result<ChildId, Fail>),
     Killed(Killed),
-    Observed(Observed),
+    Observed { shows: Observed, left: Option<Result<Option<std::time::Duration>, String>> },
     Deadline { left: Result<Option<std::time::Duration>, String>, due: bool, not_started: bool },
 }
 
@@ -429,23 +429,27 @@ pub trait Runtime: Send + Sync {
     /// Local adapter (runtime.md 12.8). Only enqueue reports, even when
     /// the machine knows the answer before the order returns. A sweep
     /// already queues its own Swept on completion.
-    fn order(&self, order: MachineOrder<'_>, pending: &mut Vec<Event>) {
+    fn order(&self, order: MachineOrder, pending: &mut Vec<Event>) {
         let (agent, generation, report) = match order {
-            MachineOrder::Spawn(l) => (&l.agent, l.generation, Report::Spawned(self.spawn(l))),
-            MachineOrder::Kill(a, g) => (a, g, Report::Killed(self.kill(a, g))),
-            MachineOrder::Observe(a, g) => (a, g, Report::Observed(self.observe(a, g))),
+            MachineOrder::Spawn(l) => (l.agent.clone(), l.generation, Report::Spawned(self.spawn(&l))),
+            MachineOrder::Kill(a, g) => (a.clone(), g, Report::Killed(self.kill(&a, g))),
+            MachineOrder::Observe { agent, generation, starting } => {
+                let shows = self.observe(&agent, generation);
+                let left = starting.then(|| self.deadline(&agent, generation));
+                (agent, generation, Report::Observed { shows, left })
+            }
             MachineOrder::Deadline { agent, generation, due, unbound } => {
-                let left = self.deadline(agent, generation);
-                let not_started = due && unbound && matches!(left, Ok(Some(d)) if d.is_zero()) && self.observe(agent, generation) == Observed::NotStarted;
+                let left = self.deadline(&agent, generation);
+                let not_started = due && unbound && matches!(left, Ok(Some(d)) if d.is_zero()) && self.observe(&agent, generation) == Observed::NotStarted;
                 (agent, generation, Report::Deadline { left, due, not_started })
             }
-            MachineOrder::Sweep(action, target) => return self.sweep(action, target),
+            MachineOrder::Sweep(action, target) => return self.sweep(&action, &target),
             MachineOrder::Processes(reply) => {
                 let _ = reply.send(self.processes());
                 return;
             }
         };
-        pending.push(Event::Report { agent: agent.clone(), generation, report });
+        pending.push(Event::Report { agent, generation, report });
     }
 
     /// Starts the sidecar child of a claimed launch. Returns when the child is started or
