@@ -961,18 +961,18 @@ pub fn restart_rows() {
     let listener = rt.block_on(workriver::link::server::Listener::bind(&owner.data)).unwrap();
     let _serve = rt.spawn(listener.serve(server.clone()));
     let table = new_id();
-    let open = |start: &str, remaining: &serde_json::Value| {
-        let stream = std::os::unix::net::UnixStream::connect(owner.data.join("api.sock")).unwrap();
+    let opening = |data: &Path, start: &str, remaining: &serde_json::Value, acted: &serde_json::Value| {
+        let stream = std::os::unix::net::UnixStream::connect(data.join("api.sock")).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(33))).unwrap();
         let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
         req.headers_mut().insert("x-workriver-machine", w.n.me.as_str().parse().unwrap());
         let (mut ws, _) = tungstenite::client(req, stream).unwrap();
         ws.send(Message::text(json!({"machine": w.n.me.as_str(), "command_table": table, "start": start,
-            "remaining": remaining, "acted": []}).to_string())).unwrap();
+            "remaining": remaining, "acted": acted}).to_string())).unwrap();
         ws
     };
-    let bind = |start: &str, remaining| {
-        let ws = open(start, &remaining);
+    let bind = |start: &str, remaining, acted: &serde_json::Value| {
+        let ws = opening(&owner.data, start, &remaining, acted);
         let m = until("the opening committed", || server.bound(&w.n.me));
         assert_eq!(m.start, start);
         assert_eq!(json!(m.remaining), remaining);
@@ -980,24 +980,52 @@ pub fn restart_rows() {
         until("the connection ended", || server.bound(&w.n.me).is_none().then_some(()));
     };
     let first = new_id();
-    bind(&first, json!([]));
+    bind(&first, json!([]), &json!([]));
     assert_eq!(row(&a), (1, Starting));
     assert_eq!(row(&b), (1, Lost));
     let second = new_id();
     let left = json!([[c.as_str(), null], [d.as_str(), 1], [a.as_str(), 2], [new_id(), 1]]);
+    // 7.3(a): the machine has restarted since the copy, and its very
+    // first opening proves the copy predates another worker's launch.
+    let copy = tempfile::Builder::new().permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700)).tempdir().unwrap();
+    sql.execute("VACUUM INTO ?1", [copy.path().join("workriver.sqlite").to_str().unwrap()]).unwrap();
+    let acted = json!([[worker(), 1]]);
+    {
+        let mut old = open(copy.path(), 0, &Opts::default()).unwrap().opened;
+        let db = old.parts().b;
+        let old_server = Arc::new(old.machine_server());
+        let socket = rt.block_on(workriver::link::server::Listener::bind(copy.path())).unwrap();
+        let serving = rt.spawn(socket.serve(old_server.clone()));
+        let _ws = opening(copy.path(), &second, &left, &acted);
+        let m = until("the changed start bound", || {
+            assert!(old_server.refused(&w.n.me).is_none(), "opening refused");
+            old_server.bound(&w.n.me)
+        });
+        assert_eq!(m.start, second);
+        assert_eq!(access::older(db).unwrap().code(), "older.start");
+        let machine = db.read(|v| workriver::projects::machine(db, v, &w.n.me)).unwrap().unwrap();
+        assert_eq!(machine.service_start.as_ref(), Some(&first));
+        for id in [&a, &b, &team.lead.id, &w.manager.id] {
+            let held = db.read(|v| agents::agent(db, v, id)).unwrap().unwrap();
+            assert_eq!((held.generation, held.state), row(id));
+        }
+        serving.abort();
+    }
+    // Back on the newer files, the same opening can act exactly once.
     // Failing the second claim must leave both the earlier claim and
     // the machine start untouched. The same opening can then succeed.
     sql.execute_batch("CREATE TRIGGER fail_second BEFORE UPDATE OF generation ON agent
         WHEN NEW.role='worker' AND NEW.generation=2 AND EXISTS(SELECT 1 FROM agent WHERE role='worker' AND generation=2)
         BEGIN SELECT RAISE(ABORT,'second claim failed'); END;").unwrap();
-    let mut failed = open(&second, &left);
+    let mut failed = opening(&owner.data, &second, &left, &acted);
     assert!(matches!(failed.read().unwrap(), Message::Close(_)));
     assert_eq!(row(&a), (1, Starting));
     assert_eq!(row(&b), (1, Lost));
     let recorded = || sql.query_row("SELECT service_start FROM machine WHERE id=?1", [w.n.me.as_str()], |r| r.get::<_, String>(0)).unwrap();
     assert_eq!(recorded(), first);
     sql.execute_batch("DROP TRIGGER fail_second;").unwrap();
-    bind(&second, left.clone());
+    bind(&second, left.clone(), &acted);
+    assert!(access::older(w.n.b).is_none());
     assert_eq!(recorded(), second);
     assert_eq!(row(&a), (2, Starting));
     assert_eq!(row(&b), (2, Starting));
@@ -1014,14 +1042,14 @@ pub fn restart_rows() {
     for id in [&f, &done, &stopped, &w.manager.id, &team.lead.id] {
         assert_eq!(row(id), (1, Stopped), "{id}");
     }
-    bind(&second, left);
+    bind(&second, left, &acted);
     assert_eq!(row(&a), (2, Starting));
     assert_eq!(row(&b), (2, Starting));
     w.pass();
     assert_eq!(row(&w.manager.id), (2, Starting));
     assert_eq!(row(&team.lead.id), (2, Starting));
     sql.execute("UPDATE project SET state='archived'", []).unwrap();
-    bind(&new_id(), json!([]));
+    bind(&new_id(), json!([]), &acted);
     assert_eq!(row(&a), (2, Stopped));
     assert_eq!(row(&w.manager.id), (2, Stopped));
     w.pass();
