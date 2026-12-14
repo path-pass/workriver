@@ -94,7 +94,13 @@ async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Res
     };
     let reserved = m.sidecars.reserve();
     let conn = reserved.conn;
+    #[cfg(feature = "stand-in")]
+    if let Some(tap) = m.checking.get().cloned() {
+        tokio::task::spawn_blocking(move || tap(None)).await.unwrap();
+    }
     let status = crate::link::client::check(&m.socket, &m.id, conn.0, &token).await;
+    #[cfg(feature = "stand-in")]
+    if let Some(tap) = m.checking.get() { tap(Some(status.as_u16())); }
     if link.has_changed().unwrap_or(true) { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     if status != StatusCode::OK { return status.into_response() }
     let bound = m.sidecars.bounds().frame;

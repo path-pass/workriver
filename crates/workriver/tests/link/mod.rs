@@ -142,7 +142,7 @@ pub fn host(dir: &Path) {
 /// test can inspect exactly what the entry queued.
 fn with_link(
     prepare: impl FnOnce(&mut workriver::link::server::Server),
-    check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle),
+    check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
 ) {
     let owner = Owner::new();
     let root = owner.data.parent().unwrap();
@@ -160,18 +160,19 @@ fn with_link(
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
-    let mut machine = Service::start(root, "--link-machine-service", port, "check");
-    until("machine bound", || {
-        machine.check();
-        server.bound(&w.n.me)
-    });
-    check(&server, &w, port, token.expose(), opened.handle());
-    machine.kill();
+    let mut run = Run {
+        by: Instant::now() + 4 * Bounds::default().launch,
+        machine: Service::start(root, "--link-machine-service", port, "check"),
+        data: None,
+    };
+    run.until("machine bound", || server.bound(&w.n.me).is_some());
+    check(&server, &w, port, token.expose(), opened.handle(), root, &mut run);
+    run.machine.kill();
     service.abort();
 }
 
 pub fn removed_machine() {
-    with_link(|_| {}, |_, w, port, token, _| {
+    with_link(|_| {}, |_, w, port, token, _, _, _| {
         assert_eq!(upgrade_status(port, Some(token)), 101);
         w.n.raw().execute("UPDATE machine SET state='removed' WHERE id=?1", [w.n.me.as_str()]).unwrap();
         assert_eq!(upgrade_status(port, Some(token)), 401, "a machine removed after opening");
@@ -179,28 +180,48 @@ pub fn removed_machine() {
 }
 
 pub fn different_command_table() {
-    with_link(|_| {}, |_, w, port, token, _| {
+    with_link(|_| {}, |_, w, port, token, _, _, _| {
         assert_eq!(upgrade_status(port, Some(token)), 101);
         w.n.raw().execute("UPDATE machine SET command_table=?2 WHERE id=?1", [w.n.me.as_str(), &workriver_unit::new_id()]).unwrap();
         assert_eq!(upgrade_status(port, Some(token)), 401, "another command table after opening");
     });
 }
 
+fn upgrade(port: u16, token: &str) -> impl std::future::Future<Output = Result<Stream, u16>> + use<> {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
+    let mut req = format!("ws://127.0.0.1:{port}/api/sidecar").into_client_request().unwrap();
+    req.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+    async move {
+        match tokio_tungstenite::connect_async(req).await {
+            Ok((socket, _)) => Ok(socket),
+            Err(Error::Http(r)) => Err(r.status().as_u16()),
+            Err(_) => panic!("upgrade failed without an HTTP status"),
+        }
+    }
+}
+
 pub fn hello_uses_the_token() {
-    use futures_util::StreamExt;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     with_link(|server| {
         server.notice = Some(Arc::new(move |e| {
             if let Event::Connected { agent, generation, .. } = e { tx.try_send((agent.clone(), *generation)).unwrap(); }
         }));
-    }, |_, w, port, token, _| {
-        let mut ws = Ws::connect(port, token);
-        assert!(ws.send(hello(&AgentId::parse(&workriver_unit::new_id()).unwrap(), 9)));
-        ws.rt.block_on(async {
-            tokio::select! {
-                message = rx.recv() => assert_eq!(message.unwrap(), (w.manager.id.clone(), w.manager.generation)),
-                _ = ws.s.next() => panic!("hello refused or connection ended"),
-                _ = tokio::time::sleep(BOUND) => panic!("hello did not reach the queue"),
+    }, |_, w, port, token, _, _, run| {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let mut ws = upgrade(port, token).await.unwrap();
+            ws.send(Message::text(hello(&AgentId::parse(&workriver_unit::new_id()).unwrap(), 9))).await.unwrap();
+            loop {
+                tokio::select! {
+                    message = rx.recv() => break assert_eq!(message.unwrap(), (w.manager.id.clone(), w.manager.generation)),
+                    frame = ws.next() => match frame {
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => ws.flush().await.unwrap(),
+                        _ => panic!("hello refused or connection ended"),
+                    },
+                    _ = tokio::time::sleep_until(run.by.into()) => panic!("run hung waiting for hello"),
+                }
             }
         });
     });
@@ -208,25 +229,29 @@ pub fn hello_uses_the_token() {
 
 pub fn replaced_during_check() {
     let (checked, when_checked) = std::sync::mpsc::channel();
-    let (release, wait) = std::sync::mpsc::channel();
-    let wait = Mutex::new(wait);
     with_link(|server| {
-        server.checked = Some(Arc::new(move |conn| {
-            checked.send(conn).unwrap();
-            guard(&wait).recv_timeout(BOUND).unwrap();
-        }));
-    }, |server, w, port, token, queue| {
-        std::thread::scope(|scope| {
-            let attempt = scope.spawn(|| upgrade_status(port, Some(token)));
-            let conn = when_checked.recv_timeout(BOUND).unwrap();
-            let old = server.bound(&w.n.me).unwrap();
-            server.hang_up_all();
-            until("replacement bound", || server.bound(&w.n.me).filter(|m| !Arc::ptr_eq(&old, m)));
-            release.send(()).unwrap();
-            assert_eq!(attempt.join().unwrap(), 503, "the earlier check admitted a sidecar");
-            // Only removal of this registration by End queues Disconnected.
-            until("the new link discarded the reservation", || (queue.ends_waiting(conn) == 1).then_some(()));
+        server.checked = Some(Arc::new(move |conn| { checked.send(conn).unwrap(); }));
+    }, |server, w, port, token, queue, root, run| {
+        // Hold the machine after it took the link, outside the HTTP deadline.
+        let gate = UnixListener::bind(root.join("gate")).unwrap();
+        fs::write(root.join("checking"), "").unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let attempt = rt.spawn(upgrade(port, token));
+        run.until("machine took the link", || {
+            assert!(!attempt.is_finished(), "upgrade ended before the check");
+            root.join("held").exists()
         });
+        let mut held = gate.accept().unwrap().0;
+        let old = server.bound(&w.n.me).unwrap();
+        server.hang_up_all();
+        run.until("replacement bound", || server.bound(&w.n.me).is_some_and(|m| !Arc::ptr_eq(&old, &m)));
+        held.write_all(&[1]).unwrap();
+        run.until("upgrade answered", || attempt.is_finished());
+        assert_eq!(fs::read_to_string(root.join("checked")).unwrap(), "200");
+        assert_eq!(rt.block_on(attempt).unwrap().err(), Some(503));
+        let conn = when_checked.try_recv().unwrap();
+        // Only removal of this registration by End queues Disconnected.
+        run.until("the new link discarded the reservation", || queue.ends_waiting(conn) == 1);
     });
 }
 

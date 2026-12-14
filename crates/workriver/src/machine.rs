@@ -18,6 +18,8 @@ pub struct Machine {
     pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
     pub(crate) queue: Handle,
     pub sidecars: &'static Sidecars,
+    #[cfg(feature = "stand-in")]
+    pub checking: std::sync::OnceLock<Arc<dyn Fn(Option<u16>) + Send + Sync>>,
     orders: std::sync::OnceLock<mpsc::Sender<MachineOrder>>,
     looks: Mutex<HashMap<AgentId, (u32, bool)>>,
     listener: std::net::TcpListener,
@@ -41,6 +43,8 @@ impl Machine {
         let sidecars = Box::leak(Box::new(sidecars));
         Ok(Arc::new(Self {
             id, socket, link: watch::channel(None).0, queue, sidecars,
+            #[cfg(feature = "stand-in")]
+            checking: Default::default(),
             orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
         }))
     }

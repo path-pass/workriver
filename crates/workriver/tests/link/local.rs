@@ -85,6 +85,13 @@ pub fn machine_service(args: &[String]) -> i32 {
         bounds: Bounds::default(),
     };
     let machine = workriver::machine::Machine::new(node::mid(node::A), root.join("data/api.sock"), settings, lock).unwrap();
+    if args[2] == "check" {
+        let dir = root.clone();
+        assert!(machine.checking.set(Arc::new(move |status| match status {
+            None => hold(&dir, "checking"),
+            Some(code) => fs::write(dir.join("checked"), code.to_string()).unwrap(),
+        })).is_ok());
+    }
     let rt = machine.sidecars;
     let path = root.clone();
     let read = root.clone();
