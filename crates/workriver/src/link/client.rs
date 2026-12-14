@@ -152,7 +152,7 @@ pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode
         if let Some((status, body)) = reader.push(&buf[..n])? {
             anyhow::ensure!(stream.read(&mut buf).await? == 0, "unexpected bytes after the answer");
             return Ok(match (status, body.as_slice()) {
-                (200, b"ok") => StatusCode::OK,
+                (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
                 (401, b"") => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::SERVICE_UNAVAILABLE,
             });

@@ -14,6 +14,12 @@ use workriver_sidecar::host::FRAME;
 
 pub(super) const ENDPOINT: &str = "/api/v1/machine";
 pub(super) const MACHINE: &str = "x-workriver-machine";
+pub(super) const CONFIRMED: &str = "ok";
+
+pub(super) fn confirmed() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    CONFIRMED.into_response()
+}
 
 /// M1, always the first text frame. The two lists name agents and their
 /// start numbers. A machine service has one start across all reconnects.

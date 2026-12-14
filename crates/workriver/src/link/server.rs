@@ -129,7 +129,7 @@ pub(crate) fn ahead(db: &Sqlite, unit: &mut crate::store::Unit<'_>, machine: &Ma
 async fn sidecar(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response {
     let Some(id) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
     match server.check(id, &headers).await {
-        StatusCode::OK => "ok".into_response(),
+        StatusCode::OK => wire::confirmed(),
         status => status.into_response(),
     }
 }
@@ -648,7 +648,7 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
             Event::Report { agent, generation, report: Report::Killed(result, not_started) },
         Outcome::Sweep(s) => Event::Swept(s),
     };
-    if queue.settle(event).await { "ok".into_response() } else { S::SERVICE_UNAVAILABLE.into_response() }
+    if queue.settle(event).await { wire::confirmed() } else { S::SERVICE_UNAVAILABLE.into_response() }
 }
 
 async fn harnesses(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<Inspection>) -> Response {
@@ -674,7 +674,7 @@ fn with_reader(server: &Server, headers: &HeaderMap, f: impl FnOnce(&mut Bound))
     let Some(b) = all.get_mut(&id).filter(|b| b.opening.command_table == table) else { return StatusCode::UNAUTHORIZED.into_response() };
     // A confirmation can be lost after the reader got its answer.
     f(b);
-    "ok".into_response()
+    wire::confirmed()
 }
 
 // A newer request before M5 answers the old caller at once. Exercise the other order
