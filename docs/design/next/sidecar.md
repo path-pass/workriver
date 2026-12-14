@@ -2736,7 +2736,8 @@ the close has its receipt.
 > leader is ended), for a faster one the same.
 >
 > **Measured by the manager on Linux, 2026-12-14** (accept-ec2.md 10.1).
-> On a c7g.xlarge (4 cores), each sample timed one row-by-row listing.
+> All samples came from one run on one c7g.xlarge (4 cores). Each sample
+> timed one row-by-row listing. The manager calculated p95 by nearest rank.
 > Each row below gives 30 samples. Own rows are processes of the build account.
 >
 > | Processes | Own rows | Busy loops | Median (ms) | p95 (ms) | Max (ms) |
@@ -2747,8 +2748,8 @@ the close has its receipt.
 > | 5000 | 4825 | 20 | 321.0 | 338.1 | 349.7 |
 >
 > None of the 120 listings reached the first look's 500 ms bound. The whole
-> look, tables of more than 5000 processes and machines with fewer cores
-> were not measured.
+> look, tables of more than 5000 processes, machines with fewer cores,
+> other machine types (including x86) and repeated runs were not measured.
 >
 > **Built.** The listing is indexed by pid and by parent and walked down from
 > the held leader in memory, so a child in the last row comes before the first

@@ -862,7 +862,7 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   reach the registry host and get the proxy's own 403 for an unlisted host.
   Inside the same systemd settings as a run, only `lo` may exist. Writes must succeed
   in the checkout and temporary directory and fail with a read-only filesystem in
-  `~/.cargo/bin`. Failure stops creation with `destroy now`.
+  the build user's home directory (`/home/wrbuild`). Failure stops creation with `destroy now`.
 - `run --` takes literal arguments. Use Bash explicitly for a script. SSM retains the
   arguments. The build user runs offline with a private loopback and a fresh environment.
   `ACCEPT_SECONDS` defaults to 1800. GNU timeout sends TERM, then KILL after 5 s.
@@ -890,7 +890,8 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
 
 On 2026-12-14 the manager's first `create` on a c7g.xlarge stopped at the setup
 probe with `cargo bin writable`. With only `ProtectHome=read-only` added, the probe
-passed. On the same instance type, `create` took 2 min 13 s and `put` took 24 s.
+passed. The times for `create`, `put`, the build and the quiet suite come from
+one run each on the same instance type. `create` took 2 min 13 s and `put` took 24 s.
 Cargo built the listing example in release mode in 1 min 18 s. All four measurements
 below completed. The quiet sidecar suite passed in 7 min 5 s.
 

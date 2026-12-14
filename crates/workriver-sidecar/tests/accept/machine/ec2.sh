@@ -524,8 +524,8 @@ if [name for _, name in socket.if_nameindex()] != ["lo"]:
 with tempfile.TemporaryFile(dir="."), tempfile.TemporaryFile(dir="/tmp"):
     pass
 try:
-    with tempfile.TemporaryFile(dir="/home/wrbuild/.cargo/bin"):
-        sys.exit("cargo bin writable")
+    with tempfile.TemporaryFile(dir="/home/wrbuild"):
+        sys.exit("home writable")
 except OSError as e:
     if e.errno != errno.EROFS:
         raise
