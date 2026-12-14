@@ -436,12 +436,12 @@ applied is a fault of ours: logged, its binding ended, the position left where i
 | `seen_at` | When it was last detected |
 | `passed_version?`, `check_result?`, `check_summary?`, `checked_at?` | The behaviour test: the last version that passed; the latest run's outcome and, for a failure, its summary |
 | `quota_seen_at?` | When an agent of that machine and harness last reported `unusable` with reason `quota`, written in the unit that applies it. That the harness is out of quota now is not stored: it is read, as "an agent there, not closed, carries `unusable_reason` `quota`" |
-| `questions?` | Codex only: `on` / `off`, whether its question feature is set in the user's Codex configuration, read there read-only at the machine service's start and when the user adds the harness ("add harness", not built yet); empty when it cannot tell. The one value of that file that is kept ([sidecar.md](sidecar.md) 14.1.3) |
+| `questions?` | Codex only: `on` / `off`, whether its question feature is set in the user's Codex configuration, read there read-only at the machine service's start and when the user adds the harness ("add harness", this setting is still to come); empty when it cannot tell. The one value of that file that is kept ([sidecar.md](sidecar.md) 14.1.3) |
 
 A row is made only when the user confirms "add harness" on the machine's page, never at
 a service's start (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9;
-not built yet, its detail not designed yet); it is updated when a start fails because the
-harness is missing. No polling.
+X13 updates only the confirmed programs). Adding one leaves the others alone.
+The row is updated when a start fails because the harness is missing. No polling.
 
 **`reminder`** — key: `subject_id`, `kind`, `stage`, `idle_since`. The subject is
 the task for a reminder about a task its agent has (`todo` and assigned, or `doing`), the

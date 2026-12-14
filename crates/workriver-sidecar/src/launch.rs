@@ -66,14 +66,15 @@ pub const OUTPUT_FILE: &str = "output.sqlite";
 /// One MiB for the whole launch, including the start guide's text and the login PATH.
 pub const LAUNCH_MOST: u64 = 1024 * 1024;
 
-/// Read an instance file without waiting or following a link. Check the opened file,
+/// Read without waiting. Only the settings follow links. Check the opened file,
 /// then read at most one byte past the bound in case it grew. Only a missing name is
 /// None. The lock's reader checks its deadline before each operation.
-pub(crate) fn read_file(path: &Path, most: u64, check: impl Fn() -> Result<(), String>) -> Result<Option<Vec<u8>>, String> {
+pub fn read_file(path: &Path, most: u64, follow: bool, check: impl Fn() -> Result<(), String>) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     check()?;
-    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path) {
+    let flags = libc::O_NONBLOCK | if follow { 0 } else { libc::O_NOFOLLOW };
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot be opened: {e}")),
@@ -97,7 +98,7 @@ pub(crate) fn read_file(path: &Path, most: u64, check: impl Fn() -> Result<(), S
 
 impl Launch {
     pub fn read(dir: &Path) -> Result<Launch, String> {
-        let bytes = read_file(&dir.join(LAUNCH_FILE), LAUNCH_MOST, || Ok(())).map_err(|e| format!("{LAUNCH_FILE} {e}"))?.ok_or_else(|| format!("{LAUNCH_FILE} is missing"))?;
+        let bytes = read_file(&dir.join(LAUNCH_FILE), LAUNCH_MOST, false, || Ok(())).map_err(|e| format!("{LAUNCH_FILE} {e}"))?.ok_or_else(|| format!("{LAUNCH_FILE} is missing"))?;
         serde_json::from_slice(&bytes).map_err(|e| format!("cannot read {LAUNCH_FILE}: {e}"))
     }
 }
@@ -136,7 +137,7 @@ impl HarnessFile {
     /// opened without blocking and without following a link, and read only when what was
     /// opened is a regular file of at most [`HARNESS_MOST`] bytes.
     pub fn read_checked(dir: &Path) -> Result<Option<HarnessFile>, String> {
-        let Some(bytes) = read_file(&dir.join(HARNESS_FILE), HARNESS_MOST, || Ok(())).map_err(|e| format!("{HARNESS_FILE} {e}"))? else {
+        let Some(bytes) = read_file(&dir.join(HARNESS_FILE), HARNESS_MOST, false, || Ok(())).map_err(|e| format!("{HARNESS_FILE} {e}"))? else {
             return Ok(None);
         };
         serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{HARNESS_FILE} makes no sense: {e}"))

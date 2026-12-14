@@ -341,6 +341,12 @@ pub fn manager_dir(data: &Path, project: &ProjectId) -> PathBuf {
 
 // --- machines (W7) ---
 
+/// W33, before the request to the machine and again in X13's write.
+pub(crate) fn check_harnesses<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &MachineId) -> Result<(), Error> {
+    authorize(&caller.principal(view)?, Action::HarnessDetect, &Target::none())?;
+    registered(b, view, id).map(drop)
+}
+
 /// W7 `machine add`: the user registers a machine by a new id; an id registered once, removed
 /// or not, is refused.
 pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &MachineId, name: &str) -> Result<(), Error> {

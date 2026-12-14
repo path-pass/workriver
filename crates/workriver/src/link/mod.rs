@@ -1,5 +1,6 @@
 //! The machine service's connection to the data service (services.md 4.1).
 pub mod client;
+pub(crate) mod harnesses;
 pub mod server;
 pub mod wire;
 

@@ -3,7 +3,7 @@
 import { Broken, http, notRead, type Receipt } from './client'
 import { withQuery } from './pages'
 import type {
-  Agent, AgentNow, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
+  Agent, AgentNow, HarnessAnswer, HarnessRequest, Machine, SignIn, AgentOne, AnswerIn, ApprovalAnswered, ChatPage, CloseIn, DelegateIn, GateAnswered, GateIn, InputOne, Intent, IntentEditIn, IntentIn, IntentNoteIn, IntentNow, IntentOne,
   IntentRankIn, Items, LineDiff, Listed, Load, MachineIn, MachineNow, MachineProcesses, Machines, Message, MessageItems, MessageOne, MessagePage, ModelIn, Needs, OutputPage, OutputRow,
   Processes, ProjectEditIn, ProjectIn, ProjectList, ProjectMerge, ProjectNow, ProjectOne, RepositoryEditIn, RepositoryIn, RepositoryNow, RequestWhole, Resolution, Session, Sidebar, StopIn,
   Sweep, SweepIn, SweepNow, TaskOne, TaskRow, TodoEditIn, TodoIn, TodoNow, TodoRankIn, Todos, WaitingItem, WholeFile,
@@ -165,6 +165,10 @@ export const split = (id: string, i: IntentIn): Promise<IntentReceipt> => http()
 export const done = (id: string, n: IntentNoteIn): Promise<IntentReceipt> => http().post(`/api/intents/${enc(id)}/done`, n)
 
 // --- writes: W7 (a machine), W18 and W18a (a to-do) ---
+
+/** W33. Only the service can confirm an inspection number. */
+export const harnesses = (machine: string, body: HarnessRequest) =>
+  http().post<HarnessAnswer>(`/api/machines/${enc(machine)}/harnesses`, body) as Promise<HarnessAnswer>
 
 type MachineReceipt = Receipt<MachineNow>
 /** W7: a machine registered under the id the page made. */

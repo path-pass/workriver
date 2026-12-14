@@ -46,7 +46,7 @@ impl Machine {
     }
 
     /// The caller holds the lock and has already recorded its identity.
-    pub fn new(id: MachineId, socket: PathBuf, settings: sidecars::Settings, lock: std::fs::File) -> anyhow::Result<Arc<Self>> {
+    fn new(id: MachineId, socket: PathBuf, settings: sidecars::Settings, lock: std::fs::File) -> anyhow::Result<Arc<Self>> {
         crate::link::check_path(&socket)?;
         let queue = Handle::new();
         let port = settings.port;

@@ -150,7 +150,7 @@ impl World {
         (a, c)
     }
 
-    /// The harnesses installed on this machine, as X13 records them: exactly `names`.
+    /// Add these harnesses on this machine through X13.
     pub fn installed(&self, names: &[&str]) {
         let found: Vec<Detected> = names.iter().map(|h| Detected { harness: h.to_string(), path: "/bin/echo".into(), version: Some("1.0".into()), models: None }).collect();
         workriver::agents::record_harnesses(self.n.b, &self.n.me, &found).unwrap();
@@ -160,10 +160,8 @@ impl World {
     /// installed here, its launch complete (running, as [`World::team`] leaves a teamlead).
     pub fn blind_worker(&self, t: &Team, task: &TaskId, m: &Model) -> (AgentRef, Calling) {
         let installed = self.n.b.read(|v| workriver::agents::harnesses(self.n.b, v, &self.user, &self.n.me)).unwrap();
-        let mut names: Vec<&str> = installed.iter().filter(|h| h.installed()).map(|h| h.harness.as_str()).collect();
-        if !names.contains(&m.harness.as_str()) {
-            names.push(&m.harness);
-            self.installed(&names);
+        if !installed.iter().any(|h| h.installed() && h.harness == m.harness) {
+            self.installed(&[&m.harness]);
         }
         // Its working directory made here, so that a daemon that starts it finds it.
         let place = self.n.dir.path().join("place");

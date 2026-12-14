@@ -93,6 +93,8 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     p::RepositoryIn::export_all(cfg)?;
     p::RepositoryEditIn::export_all(cfg)?;
     p::MachineIn::export_all(cfg)?;
+    crate::link::harnesses::HarnessRequest::export_all(cfg)?;
+    p::HarnessAnswer::export_all(cfg)?;
     session::Exchange::export_all(cfg)?;
     team::HandoffIn::export_all(cfg)?;
     team::LineIn::export_all(cfg)?;

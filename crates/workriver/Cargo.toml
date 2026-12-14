@@ -30,7 +30,7 @@ serde_json.workspace = true
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive", "env"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time", "process", "io-util"] }
 # `ws`: the sidecar's WebSocket (`GET /api/sidecar`, sidecar.md 3.1). It builds on
 # tokio-tungstenite 0.29, the one the sidecar's client already brings, and sha1 (in the lock
 # file already); it adds one crate, base64 0.22.1 (MIT OR Apache-2.0), beside the 0.23 that

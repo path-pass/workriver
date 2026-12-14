@@ -18,6 +18,7 @@ use tokio_tungstenite::{WebSocketStream, tungstenite::{handshake::server::create
 use workriver_sidecar::protocol::FromDaemon;
 use workriver_unit::Backend;
 
+use super::harnesses::{HarnessRequest, Candidate, Inspection, Program};
 use super::wire::{self, Down, Frame, Link, Opening, Outcome, Up};
 use crate::access::{self, Caller, Connection, Facts, Secret};
 use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Runtime, Seen};
@@ -62,6 +63,7 @@ impl Listener {
             .route("/api/v1/sidecar", post(sidecar))
             .route("/api/v1/outcome", post(outcome))
             .route("/api/v1/processes", post(processes))
+            .route("/api/v1/harnesses", post(harnesses))
             .layer(axum::extract::DefaultBodyLimit::max(workriver_sidecar::host::FRAME))
             .with_state(server);
         let (_stop, stop) = oneshot::channel();
@@ -127,7 +129,7 @@ pub(crate) fn ahead(db: &Sqlite, unit: &mut crate::store::Unit<'_>, machine: &Ma
 async fn sidecar(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response {
     let Some(id) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
     match server.check(id, &headers).await {
-        StatusCode::OK => "ok".into_response(),
+        StatusCode::OK => wire::confirmed(),
         status => status.into_response(),
     }
 }
@@ -139,7 +141,19 @@ struct Sidecar {
     closing: bool,
 }
 
+/// Only the latest request on this binding can be confirmed. The page
+/// sends back its number, never a claim about what the machine measured.
+struct Check {
+    request: String,
+    programs: Vec<Program>,
+    // None as an answer means overtaken on this binding. Losing the
+    // sender without an answer means the binding itself was lost.
+    answer: Option<std::sync::mpsc::Sender<Option<Inspection>>>,
+    shown: Option<Vec<Candidate>>,
+}
+
 struct Bound {
+    check: Option<Check>,
     opening: Arc<Opening>,
     sidecars: HashMap<u64, Sidecar>,
     reads: HashMap<String, std::sync::mpsc::Sender<Result<Seen, String>>>,
@@ -287,7 +301,7 @@ impl Server {
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
         let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
-        let new = Bound { opening: opening.clone(), sidecars: HashMap::new(), reads: HashMap::new(), down, _end: end };
+        let new = Bound { check: None, opening: opening.clone(), sidecars: HashMap::new(), reads: HashMap::new(), down, _end: end };
         {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
@@ -309,6 +323,64 @@ impl Server {
             r = link.exchange(frames, |(frame, _permit)| Frame::encode(frame),
                 |message| async move { guard.receive(message.decode()?).await }) => r,
         }
+    }
+
+    /// W33. A confirmation repeats the original search, including PATH
+    /// lookup for unedited names. Only a matching M5 reaches the writer.
+    pub(crate) fn harnesses(&self, caller: &Caller<'_, Sqlite>, id: &MachineId, ask: HarnessRequest) -> Result<Option<Inspection>, access::Error> {
+        use access::{Error, Why};
+        let db = self.db.as_ref();
+        db.read(|v| projects::check_harnesses(db, v, caller, id))?;
+        let stale = || Error::Invalid(Why::new("projects.check_again", "Check the programs again."));
+        let offline = || Error::Fault(workriver_unit::Fault::unavailable(Why::new("projects.no_answer", "The machine did not answer.")));
+        let request = workriver_unit::new_id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let previous = {
+            let mut all = self.bound.lock().unwrap();
+            let b = all.get_mut(id).ok_or_else(offline)?;
+            let (programs, previous) = match ask {
+                HarnessRequest::Programs(items) => {
+                    if items.is_empty() || items.iter().enumerate().any(|(i, p)|
+                        !p.valid() || items[..i].iter().any(|earlier| earlier.harness == p.harness)) {
+                        return Err(Error::Invalid(Why::new("projects.bad_program", "Choose a program once and give an absolute path.")))
+                    }
+                    (items, None)
+                }
+                HarnessRequest::Confirm(number) => {
+                    let c = b.check.as_ref().filter(|c| c.request == number).ok_or_else(stale)?;
+                    (c.programs.clone(), Some(c.shown.clone().ok_or_else(stale)?))
+                }
+            };
+            b.down.try_send((Down::Harnesses { request: request.clone(), programs: programs.clone() }, None)).map_err(|_| offline())?;
+            if let Some(old) = b.check.take().and_then(|c| c.answer) { drop(old.send(None)); }
+            b.check = Some(Check { request: request.clone(), programs, answer: Some(tx), shown: None });
+            previous
+        };
+        let result = rx.recv_timeout(wire::SILENCE).map_err(|_| offline())?.ok_or_else(stale)?;
+        if previous.as_ref() != Some(&result.programs) {
+            let mut all = self.bound.lock().unwrap();
+            let c = all.get_mut(id).ok_or_else(offline)?.check.as_mut().filter(|c| c.request == request).ok_or_else(stale)?;
+            if result.programs.len() != c.programs.len() || result.programs.iter().zip(&c.programs).any(|(v, p)|
+                v.harness != p.harness || p.path.is_some() && p.path != v.path ||
+                v.path.as_ref().is_some_and(|path| !Path::new(path).is_absolute()) ||
+                v.version.is_some() == v.reason.is_some()) { return Err(stale()) }
+            if result.programs.iter().all(|v| v.version.is_some() && v.path.is_some()) {
+                c.shown = Some(result.programs.clone());
+            }
+            return Ok(Some(result))
+        }
+        db.write(|unit| {
+            projects::check_harnesses(db, Sqlite::view(unit), caller, id)?;
+            let all = self.bound.lock().unwrap();
+            let b = all.get(id).ok_or_else(offline)?;
+            b.check.as_ref().filter(|c| c.request == request).ok_or_else(stale)?;
+            drop(all);
+            let rows: Vec<_> = result.programs.iter().map(|p| crate::agents::Detected {
+                harness: p.harness.clone(), path: p.path.clone().unwrap(), version: p.version.clone(), models: None,
+            }).collect();
+            crate::agents::record_harnesses_in(db, unit, id, &rows)?;
+            Ok(None)
+        })
     }
 
     fn lost(&self, old: Bound) {
@@ -576,18 +648,73 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
             Event::Report { agent, generation, report: Report::Killed(result, not_started) },
         Outcome::Sweep(s) => Event::Swept(s),
     };
-    if queue.settle(event).await { "ok".into_response() } else { S::SERVICE_UNAVAILABLE.into_response() }
+    if queue.settle(event).await { wire::confirmed() } else { S::SERVICE_UNAVAILABLE.into_response() }
+}
+
+async fn harnesses(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<Inspection>) -> Response {
+    if header(&headers, wire::MACHINE) != Some(&answer.machine) { return StatusCode::UNAUTHORIZED.into_response() }
+    with_reader(&server, &headers, |b| {
+        if let Some(tx) = b.check.as_mut().filter(|c| c.request == answer.request).and_then(|c| c.answer.take()) {
+            drop(tx.send(Some(answer)));
+        }
+    })
 }
 
 /// A read belongs to one binding. Its request id is fresh even across restarts.
 async fn processes(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<wire::Processes>) -> Response {
-    let Some(id) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
-    let Some(table) = header(&headers, "x-workriver-command-table") else { return StatusCode::BAD_REQUEST.into_response() };
+    with_reader(&server, &headers, |b| {
+        if let Some(read) = b.reads.remove(&answer.request) { drop(read.send(answer.result)); }
+    })
+}
+
+fn with_reader(server: &Server, headers: &HeaderMap, f: impl FnOnce(&mut Bound)) -> Response {
+    let Some(id) = header(headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(table) = header(headers, "x-workriver-command-table") else { return StatusCode::BAD_REQUEST.into_response() };
     let mut all = server.bound.lock().unwrap();
-    let Some(bound) = all.get_mut(&id).filter(|b| b.opening.command_table == table) else { return StatusCode::UNAUTHORIZED.into_response() };
-    // The first confirmation can be lost after the reader got its answer.
-    if let Some(read) = bound.reads.remove(&answer.request) {
-        drop(read.send(answer.result));
+    let Some(b) = all.get_mut(&id).filter(|b| b.opening.command_table == table) else { return StatusCode::UNAUTHORIZED.into_response() };
+    // A confirmation can be lost after the reader got its answer.
+    f(b);
+    wire::confirmed()
+}
+
+// A newer request before M5 answers the old caller at once. Exercise the other order
+// too: M5 already reached the caller, but the writer has yet to check it.
+#[test]
+fn x13_rechecks_the_request_and_registration_even_after_m5() {
+    use workriver_unit::new_id;
+    let root = tempfile::tempdir().unwrap();
+    let server = Server::new(Arc::new(Sqlite::open_main(root.path()).unwrap()));
+    let facts = crate::agents::AccessFacts { b: server.db.as_ref() };
+    let who = super::tests::user(&facts);
+    let id = MachineId::parse(&new_id()).unwrap();
+    projects::add_machine(facts.b, &who, &id, "desk").unwrap();
+    let opening = Arc::new(Opening { machine: id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] });
+    let (down, mut rx) = mpsc::channel(1);
+    server.bound.lock().unwrap().insert(id.clone(), Bound {
+        check: None, opening, sidecars: HashMap::new(), reads: HashMap::new(), down, _end: oneshot::channel().0,
+    });
+    for remove in [false, true] {
+        let path = Some("/bin/claude".to_owned());
+        let programs = vec![Candidate { harness: "claude".into(), path: path.clone(), version: Some("2.1.340".into()), reason: None }];
+        let request = new_id();
+        server.bound.lock().unwrap().get_mut(&id).unwrap().check = Some(Check {
+            request: request.clone(), programs: vec![Program { harness: "claude".into(), path }], answer: None, shown: Some(programs.clone()),
+        });
+        std::thread::scope(|scope| {
+            let confirm = scope.spawn(|| server.harnesses(&who, &id, HarnessRequest::Confirm(request)));
+            while rx.is_empty() {
+                assert!(!confirm.is_finished(), "confirmation returned before O5");
+                std::thread::yield_now();
+            }
+            let (Down::Harnesses { request, .. }, _) = rx.try_recv().unwrap() else { panic!("expected O5") };
+            if remove { projects::remove_machine(facts.b, &who, &MachineId::parse(&new_id()).unwrap(), &id).unwrap() }
+            let mut all = server.bound.lock().unwrap();
+            let check = all.get_mut(&id).unwrap().check.as_mut().unwrap();
+            assert!(check.answer.take().unwrap().send(Some(Inspection { machine: id.to_string(), request, programs })).is_ok());
+            if !remove { check.request = new_id() }
+            drop(all);
+            let e = confirm.join().unwrap().err().expect("a stale result was written");
+            assert_eq!(e.code(), if remove { "projects.machine_not_registered" } else { "projects.check_again" });
+        });
     }
-    "ok".into_response()
 }

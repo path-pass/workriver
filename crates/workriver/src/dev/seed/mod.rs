@@ -273,7 +273,7 @@ pub fn harnesses(args: &[String], exe: &Path) -> anyhow::Result<Vec<Detected>> {
     let mut out: Vec<(String, std::path::PathBuf)> = Vec::new();
     for g in args {
         let Some((name, path)) = g.split_once('=') else { anyhow::bail!("--harness {g}: give it as NAME=PATH") };
-        if !["codex", "claude"].contains(&name) {
+        if !workriver_sidecar::adapter::PROGRAMS.contains(&name) {
             anyhow::bail!("--harness {g}: no adapter for the harness {name:?} (codex, claude)");
         }
         let path = std::path::PathBuf::from(path);
@@ -295,7 +295,7 @@ pub fn harnesses(args: &[String], exe: &Path) -> anyhow::Result<Vec<Detected>> {
     // The fake harness under both names the agents are started with, but a harness given by
     // path, whose version is not read (its handshake says it).
     let path = exe.display().to_string();
-    let detected: Vec<Detected> = ["codex", "claude"]
+    let detected: Vec<Detected> = workriver_sidecar::adapter::PROGRAMS
         .iter()
         .map(|h| match out.iter().find(|(n, _)| n == h) {
             Some((_, p)) => Detected { harness: (*h).into(), path: p.display().to_string(), version: None, models: None },

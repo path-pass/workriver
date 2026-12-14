@@ -187,8 +187,8 @@ pub fn router(entry: Arc<Entry>, runtime: Arc<dyn Attach>) -> Router {
     routes(sidecar::routes().layer(axum::Extension(runtime)), entry)
 }
 
-pub(crate) fn data_router(entry: Arc<Entry>) -> Router {
-    routes(Router::new(), entry)
+pub(crate) fn data_router(entry: Arc<Entry>, link: Arc<crate::link::server::Server>) -> Router {
+    routes(projects::harnesses(link), entry)
 }
 
 fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {

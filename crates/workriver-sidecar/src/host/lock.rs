@@ -214,7 +214,7 @@ impl Holder {
             if by.is_some_and(|b| std::time::Instant::now() >= b) { Err(crate::process::table::LATE.to_owned()) } else { Ok(()) }
         };
         let why = |e| format!("{} {e}", path.display());
-        let bytes = crate::launch::read_file(path, HOLDER_MOST, late).map_err(why)?.ok_or_else(|| format!("{} is missing", path.display()))?;
+        let bytes = crate::launch::read_file(path, HOLDER_MOST, false, late).map_err(why)?.ok_or_else(|| format!("{} is missing", path.display()))?;
         after();
         // The read may have taken what was left: what it gave past the deadline is no answer.
         late().map_err(why)?;

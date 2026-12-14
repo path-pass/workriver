@@ -235,6 +235,8 @@ export interface Options {
   edit?: string
   /** Seed the two in-memory reports of machines.md 7.3 on the small profile's lost worker. */
   older?: boolean
+  /** W33 searches only this run's private bin directory. */
+  programs?: boolean
 }
 
 /** One seeded directory per profile and seed, for this worker; each daemon serves a copy. */
@@ -284,7 +286,15 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
   let run: Served
   try {
     const older = o.older ? lostWorker(data) : undefined
-    run = await served(BINARY, data, port, env(home), openSync(join(dir, 'serve.log'), 'a'), 30_000, older)
+    const service = env(home)
+    if (o.programs) {
+      const bin = join(home, 'bin')
+      mkdirSync(bin, { mode: 0o700 })
+      service.PATH = bin
+      service.SHELL = join(home, 'login')
+      writeFileSync(service.SHELL, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 })
+    }
+    run = await served(BINARY, data, port, service, openSync(join(dir, 'serve.log'), 'a'), 30_000, older)
   } catch (e) {
     rmSync(dir, { recursive: true, force: true })
     throw e

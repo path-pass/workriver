@@ -15,6 +15,10 @@ impl Restart {
     fn new(args: &[&str], bounds: Bounds) -> Self {
         let owner = Owner::new();
         let data = &owner.data;
+        let tag = {
+            let _lock = daemon_node::take_lock(data).unwrap();
+            sidecars::tag(data).unwrap()
+        };
         let port = free_port();
         let mut d = DaemonProcess::spawn(data, port, args);
         let agents = d.ready(data).iter().map(|a| AgentId::parse(a).unwrap()).collect();
@@ -23,7 +27,7 @@ impl Restart {
         lock::Holder::me(None).unwrap().write(&file, &data.join("lock")).unwrap();
         let queue = Handle::new();
         let settings = sidecars::Settings {
-            data: data.clone(), port, path: String::new(), tag: "test".into(), command: vec![], bounds,
+            data: data.clone(), port, path: String::new(), tag, command: vec![], bounds,
         };
         let rt = Sidecars::new(settings, queue.clone());
         let table = Arc::new(Held::default());
@@ -55,11 +59,9 @@ pub fn command_table() {
     let file = data.join("agents/machine.sqlite");
     std::fs::rename(&file, data.join("saved")).unwrap();
     std::fs::create_dir(&file).unwrap();
-    let settings = sidecars::Settings {
-        data: data.clone(), command: vec![], port: 0, path: String::new(),
-        tag: "test".into(), bounds: Bounds::default(),
-    };
-    let result = workriver::machine::Machine::new(node::mid(node::A), data.join("api.sock"), settings, r.lock.try_clone().unwrap());
+    node::here(data, data, 0);
+    drop(r.lock);
+    let result = workriver::machine::Machine::open(data, 0);
     let why = result.err().expect("listening without opening the command table").to_string();
     assert!(why.contains(&file.display().to_string()), "{why}");
     let sends = || connection_log().matches("ending a previous sidecar").count();
@@ -68,6 +70,7 @@ pub fn command_table() {
         assert!(alive(pid, start));
         assert!(matches!(lock::try_once(&r.rt.dir(a)), Err(lock::Refused::Held)));
     }
+    let _lock = daemon_node::take_lock(data).unwrap();
     // The same children are provable even with the table broken.
     assert!(r.rt.end_old_sidecars().unwrap().is_empty());
     assert_eq!(sends(), old.len());
@@ -307,7 +310,8 @@ pub fn scope() {
     expected.sort();
     // The right lock and pid are not enough with a different agent or directory tag.
     let [a, b] = &r.agents[..2] else { unreachable!() };
-    guard(&r.table.markers).insert(r.sidecar(a).0, format!("{}/{}/test", r.agents[2], r.generation(a)));
+    let own = sidecars::read_tag(&r.owner.data).unwrap().unwrap();
+    guard(&r.table.markers).insert(r.sidecar(a).0, format!("{}/{}/{own}", r.agents[2], r.generation(a)));
     guard(&r.table.markers).insert(r.sidecar(b).0, format!("{b}/{}/{tag}", r.generation(b)));
     *guard(&r.table.descendant) = Some(r.sidecar(&r.agents[2]).0);
     let mut left = r.rt.end_old_sidecars().unwrap();

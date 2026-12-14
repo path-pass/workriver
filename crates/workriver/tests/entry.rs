@@ -9,6 +9,8 @@
 mod node;
 #[path = "entry/product.rs"]
 mod product;
+#[path = "entry/harnesses.rs"]
+mod harnesses;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Write};
@@ -160,6 +162,13 @@ impl Answer {
 /// One request on its own connection: `head` lines beside the defaults (a `Host` given there
 /// replaces `127.0.0.1:<port>`).
 fn request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Option<&str>) -> Answer {
+    let mut s = send_request(port, method, path, head, body);
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    parse(&raw)
+}
+
+fn send_request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Option<&str>) -> TcpStream {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     let mut text = format!("{method} {path} HTTP/1.1\r\n");
@@ -176,9 +185,7 @@ fn request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Opt
     text.push_str("Connection: close\r\n\r\n");
     text.push_str(body);
     s.write_all(text.as_bytes()).unwrap();
-    let mut raw = Vec::new();
-    s.read_to_end(&mut raw).unwrap();
-    parse(&raw)
+    s
 }
 
 fn parse(raw: &[u8]) -> Answer {
@@ -610,6 +617,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", "/api/machines".into()),
         ("POST", "/api/machines".into()),
         ("POST", format!("/api/machines/{m}/remove")),
+        ("POST", format!("/api/machines/{m}/harnesses")),
         ("GET", format!("/api/intents/{i}")),
         ("GET", format!("/api/intents/{i}/tasks")),
         ("GET", format!("/api/tasks/{t}")),
@@ -1454,7 +1462,7 @@ fn each_part_by_its_row_for_four_callers() {
                 expected.insert("sign_in".to_string());
             }
             assert_eq!(keys(&this), expected, "{who}");
-            // What the daemon found at its start (X13), as the store holds it.
+            // The harnesses recorded by X13, as the store holds them.
             let found: BTreeSet<String> = this["harnesses"].as_array().unwrap().iter().map(|x| x["harness"].as_str().unwrap().to_string()).collect();
             let held: BTreeSet<String> = store(&fx).prepare("SELECT harness FROM machine_harness WHERE machine_id = ?1").unwrap().query_map([fx.w.n.me.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
             assert!(!held.is_empty() && found == held, "{who}: {this}");

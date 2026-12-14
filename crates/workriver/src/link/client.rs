@@ -64,6 +64,27 @@ impl Client {
         link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
                 Down::Order(order) => machine.submit(order).await?,
+                Down::Harnesses { request, programs } => {
+                    let path = machine.socket.clone();
+                    let search = machine.sidecars.search_path();
+                    let id = machine.id.clone();
+                    let table = table.clone();
+                    let mut link = machine.link.subscribe();
+                    tokio::spawn(async move {
+                        let inspect = async {
+                            let mut found = Vec::new();
+                            for p in programs { found.push(p.inspect(search).await); }
+                            let answer = super::harnesses::Inspection { machine: id.to_string(), request, programs: found };
+                            let body = serde_json::to_vec(&answer).expect("a harness answer encodes");
+                            let head = json_post("harnesses", &id, &table, body.len());
+                            until_confirmed(&path, &head, &body).await;
+                        };
+                        tokio::select! {
+                            _ = link.changed() => {}
+                            _ = time::timeout(SILENCE, inspect) => {}
+                        }
+                    });
+                }
                 Down::Processes { request } => {
                     let sidecars = machine.sidecars;
                     let path = machine.socket.clone();
@@ -131,7 +152,7 @@ pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode
         if let Some((status, body)) = reader.push(&buf[..n])? {
             anyhow::ensure!(stream.read(&mut buf).await? == 0, "unexpected bytes after the answer");
             return Ok(match (status, body.as_slice()) {
-                (200, b"ok") => StatusCode::OK,
+                (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
                 (401, b"") => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::SERVICE_UNAVAILABLE,
             });

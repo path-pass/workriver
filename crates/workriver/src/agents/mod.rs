@@ -729,7 +729,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
 
 // --- harnesses (X13; R3's harness rows) ---
 
-/// A harness the daemon found on this machine at its start (real detection is N2's).
+/// A harness the user chose on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detected {
     pub harness: String,
@@ -739,38 +739,35 @@ pub struct Detected {
     pub models: Option<String>,
 }
 
-/// X13, as workriver itself: writes this machine's harness rows from what was detected. A
-/// harness known before and not found now is written as not installed. When quota was last
-/// seen used up and the behaviour test's columns stay, as read in this unit.
+/// X13 writes only the harnesses the user confirmed. Keep quota and behaviour results.
 pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
+    b.write(|unit| record_harnesses_in(b, unit, me, detected))
+}
+
+pub(crate) fn record_harnesses_in<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
     let now = crate::ids::now();
-    b.write(|unit| {
-        let known = b.harnesses(O, B::view(unit), me)?;
-        for d in detected {
-            nonempty("a harness's name", &d.harness)?;
-            let h = match known.iter().find(|h| h.harness == d.harness) {
-                Some(h) => Harness { path: Some(d.path.clone()), version: d.version.clone(), models: d.models.clone(), seen_at: now, ..h.clone() },
-                None => Harness {
-                    machine: me.clone(),
-                    harness: d.harness.clone(),
-                    path: Some(d.path.clone()),
-                    version: d.version.clone(),
-                    models: d.models.clone(),
-                    seen_at: now,
-                    passed_version: None,
-                    check_result: None,
-                    check_summary: None,
-                    checked_at: None,
-                    quota_seen_at: None,
-                },
-            };
-            b.put_harness(O, unit, &h)?;
-        }
-        for h in known.into_iter().filter(|h| h.installed() && !detected.iter().any(|d| d.harness == h.harness)) {
-            b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: now, ..h })?;
-        }
-        Ok(())
-    })
+    let known = b.harnesses(O, B::view(unit), me)?;
+    for d in detected {
+        nonempty("a harness's name", &d.harness)?;
+        let h = match known.iter().find(|h| h.harness == d.harness) {
+            Some(h) => Harness { path: Some(d.path.clone()), version: d.version.clone(), models: d.models.clone(), seen_at: now, ..h.clone() },
+            None => Harness {
+                machine: me.clone(),
+                harness: d.harness.clone(),
+                path: Some(d.path.clone()),
+                version: d.version.clone(),
+                models: d.models.clone(),
+                seen_at: now,
+                passed_version: None,
+                check_result: None,
+                check_summary: None,
+                checked_at: None,
+                quota_seen_at: None,
+            },
+        };
+        b.put_harness(O, unit, &h)?;
+    }
+    Ok(())
 }
 
 /// R3, the harness rows of `machine`: the user; a manager, teamlead or worker (a blind
@@ -1412,4 +1409,3 @@ fn reminder_text(kind: ReminderKind, a: &Agent) -> String {
         ReminderKind::Free => format!("Worker {} has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.id),
     }
 }
-

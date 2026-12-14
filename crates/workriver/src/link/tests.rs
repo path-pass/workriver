@@ -87,7 +87,7 @@ fn machine() -> MachineId {
     MachineId::parse(&new_id()).unwrap()
 }
 
-fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
+pub(super) fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
     let secret = access::standing(facts.b, Standing::User).unwrap();
     Caller::new(access::authenticate(facts.b, secret.expose()).unwrap(), Connection::default(), facts)
 }
@@ -804,4 +804,28 @@ fn each_proof_lasts_until_its_machine_is_removed_and_only_a_commit_counts() {
     projects::remove_machine(&db, &who, &here, &b).unwrap();
     assert!(access::older(&db).is_none());
     assert_eq!(access::lifts(&db), 1);
+}
+
+#[tokio::test]
+async fn a_repeated_m5_needs_the_machine_and_table_and_gets_a_complete_confirmation() {
+    use tokio::io::AsyncWriteExt;
+    use axum::http::StatusCode;
+    let r = rig().await;
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    let opening = Opening { machine: r.id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] };
+    peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+    tokio::time::timeout(wire::SILENCE, async {
+        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    let body = serde_json::json!({"machine":opening.machine,"request":new_id(),"programs":[]}).to_string();
+    for (id, table, expected) in [
+        (&r.other, &opening.command_table, StatusCode::UNAUTHORIZED),
+        (&r.id, &new_id(), StatusCode::UNAUTHORIZED),
+        (&r.id, &opening.command_table, StatusCode::OK),
+    ] {
+        let mut stream = UnixStream::connect(&r.path).await.unwrap();
+        let request = format!("POST /api/v1/harnesses HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {id}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len());
+        stream.write_all(request.as_bytes()).await.unwrap();
+        assert_eq!(client::answer(&mut stream).await.unwrap(), expected);
+    }
 }

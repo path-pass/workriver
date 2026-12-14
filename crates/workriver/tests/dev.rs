@@ -186,7 +186,7 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
     for role in ["serve", "machine"] { reject(role, "machine_id"); }
     text.push(' ');
     std::fs::write(&target, &text).unwrap();
-    for role in ["serve", "machine"] { reject(role, "is larger than 65536 bytes"); }
+    for role in ["serve", "machine"] { reject(role, "is 65537 bytes, more than the limit of 65536"); }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     std::fs::remove_file(&path).unwrap();
     for (key, wrong) in [("machine_id", json!("bad")), ("machine_name", json!("  ")), ("socket", json!("relative/api.sock")),
@@ -1735,6 +1735,10 @@ fn each_data_directory_has_a_tag_of_its_own_and_keeps_it() {
         let tag = workriver::agents::sidecars::read_tag(&d).unwrap().expect("a seeded directory has its tag");
         let claim = workriver::dev::claim(&d).unwrap();
         assert_eq!(claim.tag, tag, "the tag is kept in its directory");
+        let target = t.path().join(format!("tag-{dir}"));
+        std::fs::rename(d.join("tag"), &target).unwrap();
+        std::os::unix::fs::symlink(target, d.join("tag")).unwrap();
+        assert!(workriver::agents::sidecars::read_tag(&d).is_err());
         seen.push((id, generation, tag));
     }
     assert_eq!((&seen[0].0, seen[0].1), (&seen[1].0, seen[1].1), "the two seeds name one agent and generation");

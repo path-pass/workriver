@@ -143,7 +143,7 @@ flowchart TB
 |---|---|---|---|---|
 | Application → page service | The application | Requests; change notices | A session, got with the account's password (section 4.2). The client is given the URL in its settings (U20) | The user's computer reaches the page service through an ssh forward the user opens (U25). When the page service cannot be reached while the page is loaded, the client says so in its own bar and neither replaces nor reloads the page, which recovers by itself ([page.md](page.md) section 11). When the page did not load (at the start, or a load that failed), the client shows its settings with that sentence and loads the page when the page service answers. It holds nothing, so nothing is lost; its session is still good |
 | Page service → data service | — | Function calls in one process | The page service passes the caller's session or token; the data service's entry turns it into a principal | — |
-| Machine service → data service | The machine service (U17) | Section 4.1 | The machine's id, which the user gives it at the join (S8). It is not a secret: under U9 nothing here guards against a machine, and the listener is on `127.0.0.1` | Section 5.3 |
+| Machine service → data service | The machine service (U17) | Section 4.1 | The machine's id, which the user gives it at the join (S8). It is not a secret: under U9 nothing here guards against a machine, and the socket file is in the account's private directory | Section 5.3 |
 | Sidecar → machine service | The sidecar | The frames of sidecar.md section 3, as built (U15) | Its token, as built. The machine service passes it to the data service, which decides | The sidecar tries again, as built |
 | Agent's command line → machine service | The command | A request | The agent's token, passed on to the data service | Section 7 |
 
@@ -156,10 +156,9 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
 
 ### 4.1 The API between a machine service and the data service (U12, U13)
 
-- **The network is ssh.** The machine service keeps one ssh connection to the always-on
-  machine that forwards a local port to the data service's listener, which stays on
-  `127.0.0.1` there. On the always-on machine itself the machine service connects to that
-  listener directly. Either way it speaks the same HTTP.
+- **The data service listens on the socket file `<data>/api.sock`.** The machine
+  service on that computer connects directly. L7 forwards a private socket file
+  over ssh from each other machine (machines.md 3.1). Both use the same HTTP.
 - **What is asked and answered goes by HTTP; what has no answer, in either direction,
   and the heartbeat go by the one WebSocket.** Both are under `/api/v1/`.
 - **By HTTP**, from the machine: an agent's command, a page of output, the result of an
@@ -169,6 +168,11 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   request id unique across restarts. The data service checks the reader's right before it asks. The machine repeats
   a process answer with the same backoff as an order result until confirmation or
   a change of link. Losing the link fails its outstanding reads.
+  An answer about programs goes to `/api/v1/harnesses` with the same
+  machine and command table headers. The body names the machine, the
+  request and each selected program with its path and version or a reason.
+  Only the latest request on that binding can be confirmed. A repeated
+  report gives no second answer. The caller waits at most 30 seconds.
 - **By the WebSocket**, which the machine service opens. Down: orders, frames for a
   sidecar, requests for a read. Up, three kinds: a sidecar's frames (`hello`, `entry`, its
   notices), which are notifications on one ordered connection (sidecar.md 3.1); **that a
@@ -227,7 +231,7 @@ password and no other way.** The user has no token.
 | | Is |
 |---|---|
 | Where sign-in lives | The page service: the form, the check of the password, the session, through a ready-made library. Which library is open (section 12) |
-| The account | One row of the main file: its name and the password's hash, made by the library. It is made, and its password set, by `workriver account password` **(manager)**, run by the user logged in to the always-on machine. The command asks the data service to do it, through its listener on `127.0.0.1`; it opens no file itself (S1) |
+| The account | One row of the main file: its name and the password's hash, made by the library. It is made, and its password set, by `workriver account password` **(manager)**, run by the user logged in to the always-on machine. The command asks the data service to do it, through its socket file (C3); it opens no file itself (S1) |
 | A session | A row of the main file. It ends after 30 days without use, at a sign-out, and when the password changes. A restart ends none |
 | The client | A window that loads the URL in its settings and shows the page's sign-in form, like a browser |
 | The command line | Carries nothing of the user's, on any machine. Everything only the user may do is done on the page |
@@ -298,7 +302,7 @@ asks for a look only where it has seen nothing: at a connection's opening. There
 
 ### 5.3 One connection, by its identity (S8)
 
-- **At most one WebSocket of a machine is bound.** A new one from the same
+- **At most one WebSocket of a machine is bound on the link of section 4.1.** A new one from the same
   start ends the bound one, with everything an end does. Another start is
   refused while this one is bound. It tries again with the usual backoff.
 - **What an end does**: the sidecar bindings that connection carried are gone
@@ -308,8 +312,8 @@ asks for a look only where it has seen nothing: at a connection's opening. There
   sidecar's file records everything.
 - **When it is back**: the data service asks the machine to look at each agent it does
   not show closed, then sends what is owed (S4). Sidecars connect again and are given
-  `give` and `events {after}`. Kept commands are sent in their order, output
-  from its position.
+  `give` and `events {after}`. L2 adds output from its position and L3 sends
+  kept commands in order.
 - **During the pause of machines.md 7.3** the opening keeps the binding and
   identifies the exceptions. A changed start is held in memory with those exceptions
   even if the link is lost. The identity last handled stays in the database until
@@ -336,10 +340,8 @@ asks for a look only where it has seen nothing: at a connection's opening. There
   so nothing later could tell this death from one of its own. No column says why an
   agent died.
 - **How the sidecars of before are ended** (U15): by the machine service, at its start,
-  before it opens its WebSocket. A sidecar of before is a process that carries
-  workriver's marker for this data directory, is a sidecar, and is no child of this
-  process; each is checked to be that same process just before the signal, as every send
-  of a sweep is. **It is sent KILL and nothing else.** A TERM is a close by hand: the
+  after it opens its record and before it listens or connects. It checks the held
+  instance lock, the recorded process and its marker as in sidecar.md 2.1. **It is sent KILL and nothing else.** A TERM is a close by hand: the
   sidecar would close its agent and report `closed` (sidecar.md 2.5). A KILL is the
   sidecar's death (sidecar.md 2.6): nothing is reported and the lock is freed. The
   harness is on the sidecar's pipes and goes with it (sidecar.md section 1, item 1:
@@ -373,18 +375,19 @@ connection.
 
 | The order | Owed from | Its id | What comes back |
 |---|---|---|---|
-| Start a sidecar for an agent | The agent's row `starting` at a start number, with the tokens issued in that unit | The agent and the start number: started at most once | The sweep before the spawn, whether it spawned or why it failed, and the time left. Only the sidecar reports that the harness is up |
+| Start a sidecar for an agent | X25 committed both tokens for the claimed start | The agent and the start number: started at most once | The sweep before the spawn, whether it spawned or why it failed, and the time left. Only the sidecar reports that the harness is up |
 | End a sidecar | A launch past its deadline | The start's | No child, signal sent, or why it cannot be done now. A signal is no proof of death |
 | End what a dead start left: the sweep for a close of it | A close that is not ended, of a start whose sidecar is known dead ([delivery.md](delivery.md) R8) | The close's id | Per process: ended, alive, not verifiable; the close's outcome is written from it |
 | Look at a start | At a connection's opening: an agent not closed whose start has no binding | None | An observation, up the WebSocket (section 5.2). It is not this order's answer: the machine service sends the same by itself when something changes |
 | A sweep of leftover processes | The user's order, accepted | The order's | Per process: ended, alive, not verifiable |
-| Detect harnesses; the behaviour test | The user's request | None | What was found |
+| Find the selected harnesses (O5) | The user's request or confirmation (W33) | A request id on this connection | The programs found or a reason for each (M5). No order is kept or given again after a disconnect |
+| The behaviour test | The user's request | None | What was found |
 | A read of section 6.4 | The request | A request id | The answer, or that it failed |
 
 - **Every method of the runtime that returns a value today becomes an order and a
   report.** The seam is the one `agents` has ([runtime.md](runtime.md) 12.8); `sweep` and
   its `Swept` are the pattern. Measured: 23 call sites of the eight such methods.
-- **An order is given again at every connection and acted on once per id**, so the data
+- **A start, end or sweep still owed is given again at every connection and acted on once per id**, so the data
   service never needs to know whether an earlier sending arrived.
   At opening the data service first asks for a look at each unbound start.
   A start still owed goes with the same pair of tokens. A repeated order joins
@@ -411,14 +414,14 @@ Three facts, kept apart:
 | A delivery's state | Nothing. The sidecar goes on with what its file has (decision 174); nothing written meanwhile reaches it, a stop, a close and a take-back included. When the connection is back it is given everything not ended and states each entry ([delivery.md](delivery.md) section 8) |
 
 A start, a sweep or a close that is owed stays owed. No new start is made for a `lost`
-agent, so nothing is started twice. A read of section 6.4 fails with "the machine is cut
+agent, so nothing is started twice. A read that needs the machine fails with "the machine is cut
 off".
 
 ### 6.4 Reads the machine answers (S6)
 
 | The read | Answered by |
 |---|---|
-| A line's diff | The machine that holds the checkout |
+| A line's diff | The data service reads locally, from the mirror in L5 (machines.md 5). No machine order |
 | A row's `raw`, the harness's own frame | The agent's machine (U22: this version) |
 | A machine's processes and leftovers; its load | That machine |
 | An agent's output; an approval's whole request | **The data service** (U4): rows of its output file |
@@ -551,7 +554,9 @@ output of every agent of every machine.
 - **The two entries** **(designer: the names)**: `workriver serve` is the data and page
   service and `workriver machine` is the machine service.
 - **On one computer** (the L1 plan confirmed by the user, 2026-12-14). Each takes
-  `--data <directory>` and reads `workriver.json` there. It follows a link and
+  `--data <directory>` and reads `workriver.json` there. A missing directory is
+  refused before anything is made or locked. A second start names the service
+  already running there (the manager, 2026-12-15). The settings reader follows a link and
   requires a regular file of at most 64 KiB. The person or program
   preparing the directory supplies all four fields before either starts. Neither
   service writes the file or makes up a missing value. A refusal names the file
@@ -576,10 +581,9 @@ output of every agent of every machine.
   machine service's, as built: a second machine service on that directory says so and
   exits. The data service's "only one" is a lock of its own in the place where the
   database is.
-- **Directories.** One data directory is the default for everything. Two places can be
+- **Directories (L7).** One data directory is the default for everything. Two places can be
   set on their own: where the database is, and where repositories and their worktrees
-  are. They are set in a configuration file the unit points to; the environment
-  variables still work.
+  are. L1 accepts only the four fields above.
 - **Joining another computer** (machines.md 4). L7 extends the same reader.
   The machine service there needs its id from the page, the socket path and
   the always-on machine's ssh address. The name and port stay on the always-on
@@ -620,7 +624,7 @@ lines that name a thing is not a count of lines that will be deleted.
 
 | New | Rests on |
 |---|---|
-| The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | The socket file, M0 and M1 are exercised together in `link`. The two services do not run separately yet. One hop of a kept-open ssh connection was measured at p95 13.7 ms (recorded in the former sync.md) |
+| The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | The socket file, M0 and M1 are exercised together in `link`. They run separately in L1. The forward comes in L7. One hop of a kept-open ssh connection was measured at p95 13.7 ms (recorded in the former sync.md) |
 | The machine service as a process of its own | `agents/sidecars/` is the machine's half already: 3,002 lines and 1,011 of tests |
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
 | The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` | The position rule of sidecar.md 3.5 |

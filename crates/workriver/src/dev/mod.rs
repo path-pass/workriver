@@ -67,7 +67,7 @@ fn publish(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// machine: the one it names, or a new one, named under the lock. A directory whose lock
 /// another daemon or `seed` holds is refused with nothing written.
 pub fn claim(data: &Path) -> anyhow::Result<Claim> {
-    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check).map_err(|e| anyhow::anyhow!("the data directory: {e}"))?;
+    workriver_sidecar::dir::private(data, workriver_sidecar::dir::Policy::Check { create: true }).map_err(|e| anyhow::anyhow!("the data directory: {e}"))?;
     // Taken as `node` takes it, by the same function: a lock that is no regular file is
     // refused before anything of the directory is written.
     let lock = node::take_lock(data)?;
