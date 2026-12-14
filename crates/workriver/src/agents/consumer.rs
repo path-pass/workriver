@@ -419,7 +419,7 @@ impl Consumer {
         let Some((conn, _)) = self.bound(agent) else { return };
         match ag.b.read(|view| ag.delivery.given_one(view, thing)) {
             Ok(Some(g)) => {
-                if access::older(ag.b).is_none() { ag.runtime.publish(conn, seam::give(&[g])); }
+                ag.runtime.publish(conn, seam::give(&[g]));
             }
             Ok(None) => {}
             Err(e) => self.failed(ag, agent, Err(e.into()), out),
@@ -688,7 +688,6 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        if access::older(ag.b).is_some() { return }
         let failed_before = out.failures.len();
         let Some(ids) = pass_agents(ag, out) else { return };
         let me = ag.me();
