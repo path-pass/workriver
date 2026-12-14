@@ -129,6 +129,7 @@ struct Bound {
 pub struct Server {
     db: Arc<Sqlite>,
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
+    bind: tokio::sync::Mutex<()>,
     opening: tokio::sync::Mutex<VecDeque<(MachineId, watch::Sender<()>)>>,
     data: Option<(Parts, Handle)>,
     next: AtomicU64,
@@ -142,7 +143,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, opening: Default::default(), data: None, next: AtomicU64::new(1),
+        Self { db, bind: Default::default(), opening: Default::default(), data: None, next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             checked: None,
             #[cfg(feature = "stand-in")]
@@ -194,15 +195,23 @@ impl Server {
         };
         let db = self.db.clone();
         let machine = id.clone();
+        // Compare and bind in the same order as the commits, without
+        // holding the table of live connections while waiting for a write.
+        let turn = self.bind.lock().await;
+        let bound = self.bound(&id);
         let checked = tokio::task::spawn_blocking(move || -> anyhow::Result<Opening> {
             let opening = opening?;
             opening.check(&machine)?;
+            if bound.is_some_and(|b| b.start != opening.start) {
+                bail!("this machine is connected from another start");
+            }
             projects::open_machine(db.as_ref(), &machine, &opening.command_table)?;
             Ok(opening)
         }).await?;
         let opening = match checked {
             Ok(m) => Arc::new(m),
             Err(e) => {
+                drop(turn);
                 tracing::warn!(machine = %id, error = %e, "machine opening refused");
                 if !matches!(e.downcast_ref::<crate::access::Error>(), Some(crate::access::Error::Fault(_))) {
                     self.refused.lock().unwrap().insert(id, Refusal { at: SystemTime::now(), reason: e.to_string() });
@@ -229,6 +238,7 @@ impl Server {
         if let Some((_, queue)) = &self.data {
             queue.put(Event::LinkOpened { machine: guard.id.clone() });
         }
+        drop(turn);
         let guard = &guard;
         tokio::select! {
             biased;

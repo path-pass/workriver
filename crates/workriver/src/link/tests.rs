@@ -318,10 +318,15 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     assert_eq!(server.refused(&id).unwrap().at, last.at);
     answers(&mut next).await;
 
+    next.close(None).await.unwrap();
+    tokio::time::timeout(wire::SILENCE, async {
+        while server.bound(&id).is_some() { tokio::task::yield_now().await }
+    }).await.unwrap();
     let restarted = Client::new(id.clone(), record);
     let mut third = open(&restarted, &[]).await;
-    answers(&mut third).await;
-    closed_with(&mut next, CloseCode::Normal).await;
+    tokio::time::timeout(wire::SILENCE, async {
+        while server.bound(&id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
     assert_ne!(server.bound(&id).unwrap().start, current.start);
     answers(&mut third).await;
     service.abort();
@@ -706,4 +711,35 @@ async fn a_process_answer_requires_the_link_that_asked() {
     s.write_all(head.as_bytes()).await.unwrap();
     s.write_all(body).await.unwrap();
     assert_eq!(client::answer(&mut s).await.unwrap(), 401);
+}
+
+#[tokio::test]
+async fn a_copy_of_the_directory_cannot_replace_a_live_machine_start() {
+    let r = rig().await;
+    let source = r._root.path().join("source");
+    let copy = r._root.path().join("copy");
+    for dir in [&source, &copy] { fs::create_dir_all(dir.join("agents")).unwrap(); }
+    let table = Record::open(&source).unwrap().identity().unwrap();
+    fs::copy(source.join("agents/machine.sqlite"), copy.join("agents/machine.sqlite")).unwrap();
+    let open = async |dir: &std::path::Path| {
+        let c = Client::new(r.id.clone(), Arc::new(Record::open(dir).unwrap()));
+        let opening = c.opening(&[]).await.unwrap();
+        assert_eq!(opening.command_table, table);
+        let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+        peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+        (peer, opening.start)
+    };
+    let (mut first, start) = open(&source).await;
+    tokio::time::timeout(wire::SILENCE, async {
+        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    let (mut second, other) = open(&copy).await;
+    assert_ne!(start, other);
+    tokio::select! {
+        r = first.next() => panic!("the original connection was disturbed: {r:?}"),
+        () = closed_with(&mut second, CloseCode::Policy) => {}
+    }
+    assert_eq!(r.server.refused(&r.id).unwrap().reason, "this machine is connected from another start");
+    assert_eq!(r.server.bound(&r.id).unwrap().start, start);
+    answers(&mut first).await;
 }

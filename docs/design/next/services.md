@@ -294,8 +294,9 @@ asks for a look only where it has seen nothing: at a connection's opening. There
 
 ### 5.3 One connection, by its identity (S8)
 
-- **At most one WebSocket of a machine is bound.** A new one ends the bound one, in the
-  same unit and with everything an end does.
+- **At most one WebSocket of a machine is bound.** A new one from the same
+  start ends the bound one, with everything an end does. Another start is
+  refused while this one is bound. It tries again with the usual backoff.
 - **What an end does**: the sidecar bindings that connection carried are gone
   (section 6.3). On its side the machine service closes its sidecars' connections and
   answers a sidecar's connect with 503 until it is connected again, which a sidecar
