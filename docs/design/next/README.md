@@ -1091,8 +1091,8 @@ These follow from the decisions and cannot be designed away.
 
 1. The user's answer reaches a team's agents only while their machine is connected.
 2. A team cut off stops at its first approval or gate until it is connected again.
-3. Agents on a machine that is cut off do not reach each other, also on the same machine:
-   what they write is kept and applied when it is back ([services.md](services.md)
+3. Agents on a machine that is cut off do not reach each other, also on the same machine.
+   What they write is kept and applied when it is back (L3, [services.md](services.md)
    section 7). What their sidecars were given before the cut goes on (decision 174).
 4. A message prompts at most one agent. To tell two, the user writes two messages.
 5. Long-term rules live in the memriver of the machine the manager runs on.
