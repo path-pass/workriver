@@ -935,11 +935,17 @@ pub fn restart_rows() {
     let (a, b, c, d, e, f) = (worker(), worker(), worker(), worker(), worker(), worker());
     let finished = w.team("finished");
     let off = w.team("stopped");
+    let launching = w.team("starting");
+    let failed_team = w.team("failed");
     let done = w.worker(&finished, &model).0.id;
     let stopped = w.worker(&off, &model).0.id;
     let sql = w.n.raw();
     for (t, state) in [(&finished, "finished"), (&off, "stopped")] {
         sql.execute("UPDATE team SET state=?1 WHERE intent_id=?2", [state, t.intent.as_str()]).unwrap();
+    }
+    for (t, why) in [(&launching, None), (&failed_team, Some("launch failed"))] {
+        sql.execute("UPDATE team SET state='starting', fail_reason=?1 WHERE intent_id=?2", (why, t.intent.as_str())).unwrap();
+        w.n.set_life(&t.lead.id, "starting", false);
     }
     w.n.set_life(&a, "starting", false);
     w.n.set_life(&b, "lost", false);
@@ -992,6 +998,8 @@ pub fn restart_rows() {
     assert_eq!(recorded(), second);
     assert_eq!(row(&a), (2, Starting));
     assert_eq!(row(&b), (2, Starting));
+    assert_eq!(row(&launching.lead.id), (2, Starting));
+    assert_eq!(row(&failed_team.lead.id), (1, Stopped));
     assert_eq!(row(&c), (1, Lost));
     assert_eq!(row(&d), (1, Lost));
     assert_eq!(m.remaining.len(), 2);
