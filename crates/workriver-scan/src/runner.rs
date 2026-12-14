@@ -26,13 +26,27 @@ pub(crate) fn bound_git() -> String {
 /// What else of the place's config could start a program is not read by these reads: a
 /// patch is plumbing's (`diff-tree -p`, no external diff, no textconv, its commit's
 /// attributes), nothing reads the work tree.
-const GIT: &str = "git --no-optional-locks --no-replace-objects --no-lazy-fetch -c core.fsmonitor=false -c log.showSignature=false";
+const GIT: &str = "git --no-lazy-fetch --no-optional-locks --no-replace-objects -c core.fsmonitor=false -c log.showSignature=false";
 
 /// The process that runs git with `args` in `dir`, bound to it as a place ([`bound_git`]).
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("sh");
-    c.args(["-c", &format!("{}; exec $G \"$@\"", bound_git()), "sh"]).arg(dir).args(args);
+    c.env("LC_ALL", "C").args(["-c", &format!("{}; exec $G \"$@\"", bound_git()), "sh"]).arg(dir).args(args);
     c
+}
+
+/// Ask the version only when git rejects the first fixed option (in the C locale).
+/// This also lets a git with the option backported read without an extra call.
+fn failure(dir: &Path, args: &[&str], err: &str) -> Error {
+    if err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch"))
+        && let Ok(out) = Command::new("git").env("LC_ALL", "C").arg("--version").output()
+        && out.status.success()
+        && let Ok(version) = std::str::from_utf8(&out.stdout)
+        && let Some(found) = version.strip_prefix("git version ").and_then(|s| s.split_whitespace().next())
+    {
+        return Error::GitTooOld { found: found.into(), required: "2.45" };
+    }
+    Error::Git(format!("git {} in {}: {}", args.join(" "), dir.display(), err.trim()))
 }
 
 /// The same, with `input` on git's stdin.
@@ -56,7 +70,7 @@ pub(crate) fn run_with(dir: &Path, args: &[&str], ok: &[i32], input: Option<Vec<
     tracing::debug!(target: "perf", kind = "git", args = %said.join(" "), ms = started.elapsed().as_millis() as u64, code, bytes = out.stdout.len());
     if code != 0 && !ok.contains(&code) {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(Error::Git(format!("git {} in {}: {}", args.join(" "), dir.display(), err.trim())));
+        return Err(failure(dir, args, &err));
     }
     Ok(out.stdout)
 }
@@ -90,7 +104,7 @@ pub(crate) fn run_until(dir: &Path, args: &[&str], mut hit: impl FnMut(&str) -> 
     let status = child.wait()?;
     let err = errors.join().unwrap_or_default();
     if !status.success() {
-        return Err(Error::Git(format!("git {} in {}: {}", args.join(" "), dir.display(), err.trim())));
+        return Err(failure(dir, args, &err));
     }
     Ok(false)
 }

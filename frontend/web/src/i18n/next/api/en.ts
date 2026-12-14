@@ -28,6 +28,7 @@ const en = {
     diff_no_code: 'This line produces no code.',
     diff_not_in_line: 'That commit is not one of this line’s.',
     diff_no_base: 'This line’s branch never meets its base.',
+    diff_git_too_old: 'This machine has Git {{found}}. Reading code requires Git {{required}} or newer.',
     diff_unreadable: 'This line’s code cannot be read here: its repository, its branch or its base is not there.',
     diff_elsewhere: 'This line’s code is on another machine, and is not read from here.',
     diff_not_changed: 'That file is not one of this reading’s changed files.',

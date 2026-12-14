@@ -8,6 +8,8 @@ use runner::*;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("This machine has Git {found}. Reading code requires Git {required} or newer.")]
+    GitTooOld { found: String, required: &'static str },
     #[error("{0}")]
     Git(String),
     #[error("cannot run git: {0}")]
