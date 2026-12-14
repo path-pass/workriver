@@ -209,9 +209,10 @@ acknowledged to it.**
 A highest `seq` equal to the position with no outcome on the machine is the honest case
 of an answer that was lost: it is the same command, and M6 gives its outcome again.
 
-It is needed at the opening and not later: two computers with one id harm each other
-with no command at all, since a new connection ends the bound one and another start's
-identity is read as a machine service started again (services.md 5.3).
+The check belongs at the opening. While a machine is connected, another start under
+its id is refused. After a cut, the first opening that passes the checks binds. A copy
+of the same directory can then be taken for a restart before it sends any command
+(services.md 5.3, section 8 below).
 
 **At each command (M6), the number**, where it is given: services.md section 7 item 2
 gains what it lacks.
@@ -362,7 +363,7 @@ configuration file, and that is the join (permissions.md W7; services.md section
 | A join that fails (a wrong address, a host key ssh does not know) | The page shows the machine "not connected yet" (section 7.1). The reason is in that machine's own log and nowhere else: it never reached the data service |
 | The project's folders on a machine | `<data>/projects/<project id>/` and `<data>/repos/<project id>/` are made by the machine service when it first acts on an order to start an agent of that project. It is what can touch things there (S2); making a folder that exists changes nothing |
 | A teamlead's and a worker's machine | Written by the data service from the intent's (data.md section 2), where today the one process writes its own (services.md 11.3, the note under step 4) |
-| The same id on two computers (a configuration file copied) | The second to open is refused by section 3.3, and the first is not disturbed |
+| The same id on two computers (a configuration file copied) | While the first is connected, the second is refused and the first is not disturbed. After a cut, see section 8 |
 | Removing | services.md 6.5. Added: the mirror keeps that machine's lines as they last arrived; what it fetched (section 6) and its repositories stay on its disk. **Removing serves the machine nothing more; it does not take its ssh login away.** That is the user's, on the always-on machine |
 | A manager's machine changed (W2a) | data.md section 2. Built here, with the page's warning where the machine is chosen **(decided 2026-12-10; the words decided 2026-12-12, Q7)** |
 
@@ -771,7 +772,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | A machine made and never connected | "not connected yet", since its making. Why a join fails is in that machine's log only | 7.1; section 4 |
 | A machine's data directory went back in time, or lost its last command to a loss of power | Its next command is refused with the reason; the way out is to remove it, at 3.3's cost | 3.3; 7.3 |
 | **The data service's files went back in time** | On the first proof that a machine is ahead, the data service takes none of the writes 7.3 lists as stopped (sign-in, the bindings and `heard_at` go on) and the page says "this data is older than what machines have applied", with the machine and the number; reads stay. What left no number on a machine is lost without a word. Three ways out | 7.3 |
-| The same machine id on two computers | The second is refused at its opening and at each command; the first is not disturbed; the card says both | 3.3 |
+| The same machine id on two computers | While the first is connected, the second opening is refused and the first is not disturbed. The card shows both. After a cut the first to pass the opening checks wins. If a copy of the same data directory wins, the data service records the other's starts as ended and can start its workers on the copy while the original processes still run. L3 checks the command table's positions (3.3). If no command from the original was applied since the copy was made, the copy can still pass | 3.3 |
 | **Two data services on one database** | The second does not start: the lock in the place where the database is | services.md section 10 |
 | **Two data services, two databases** | A machine reaches the one its configuration names. At the other its id is unknown and it is refused, "not a machine here". The always-on machine's own id is the one id both can hold (services.md section 10): its machine service then meets a table that is not its own and is refused by 3.3 | permissions.md M1; 3.3 |
 | A machine and the data service of different versions | They work together through the API (U13). A sidecar's frame of another protocol number is refused at `hello` | services.md 4.1; sidecar.md 3.2 |
