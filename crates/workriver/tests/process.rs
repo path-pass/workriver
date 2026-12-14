@@ -12,6 +12,8 @@
 
 mod node;
 mod link;
+#[path = "process/old.rs"]
+mod old;
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd;
@@ -270,6 +272,14 @@ fn daemon(args: &[String]) -> i32 {
             } else if let Some(script) = args.iter().position(|a| a == "--script").map(|i| args[i + 1].clone()) {
                 // A case's world made by this daemon, then the daemon killed by the test.
                 match script.as_str() {
+                    "old" => {
+                        c.start_x();
+                        c.start_manager(&[]);
+                        let x = c.x();
+                        c.post(&x, "chatty");
+                        c.until("the worker ignores TERM and the end of its input", || c.state(&x) == AgentState::Working);
+                        vec![c.manager().to_string(), c.names.lead.to_string(), x.to_string()]
+                    }
                     // W7: a worker with `spawner`, its sidecar killed, a close; its sweep held
                     // after the first TERM (`<data>.at`).
                     "w7" => {
@@ -488,7 +498,8 @@ fn open(data: &Path, port: u16, o: &Opts) -> anyhow::Result<Up> {
         command.push("--hold".into());
         command.push(h.clone().into_os_string());
     }
-    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag: "test".into(), command, bounds: Bounds { launch: o.launch, ..o.bounds } };
+    let tag = sidecars::read_tag(data).map_err(anyhow::Error::msg)?.unwrap_or_else(|| "test".into());
+    let settings = sidecars::Settings { data: data.to_path_buf(), port, path: std::env::var("PATH").unwrap_or_default(), tag, command, bounds: Bounds { launch: o.launch, ..o.bounds } };
     let opened = daemon_node::Node::open(
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings { observe_again: o.again, ..Timings::default() }, before_listening: None },
         |h, _| {
@@ -3330,6 +3341,12 @@ fn g2() {
 /// the list made unreadable; every send it carried kept.
 #[derive(Default)]
 struct Held {
+    /// The listing shows this process under the machine service.
+    descendant: Mutex<Option<u32>>,
+    /// A signal accepted while the process stays alive.
+    survives: Mutex<Option<u32>>,
+    /// A marker that disappears between the listing and the send.
+    change: Mutex<Option<(u32, bool)>>,
     refuse: Mutex<std::collections::HashSet<u32>>,
     /// Sends to these pids refused once each.
     refuse_once: Mutex<std::collections::HashSet<u32>>,
@@ -3381,12 +3398,21 @@ impl workriver_sidecar::process::Table for Held {
         if self.unlistable.load(Ordering::SeqCst) {
             return Err(std::io::Error::other("the test's table cannot be listed"));
         }
-        workriver_sidecar::process::System.list(by)
+        let mut rows = workriver_sidecar::process::System.list(by)?;
+        if let Some(pid) = *guard(&self.descendant) {
+            rows.iter_mut().find(|r| r.pid == pid).unwrap().parent = std::process::id();
+        }
+        Ok(rows)
     }
     fn row(&self, pid: u32) -> std::io::Result<Option<workriver_sidecar::process::Row>> {
         workriver_sidecar::process::System.row(pid)
     }
     fn env(&self, pid: u32, names: &[&str]) -> workriver_sidecar::process::Env {
+        if let Some((who, read)) = guard(&self.change).as_mut()
+            && *who == pid && std::mem::replace(read, true)
+        {
+            return workriver_sidecar::process::Env::Values(vec![None]);
+        }
         workriver_sidecar::process::System.env(pid, names)
     }
     fn holds(&self, pid: u32, file: workriver_sidecar::process::FileId) -> std::io::Result<workriver_sidecar::process::Holds> {
@@ -3405,6 +3431,9 @@ impl workriver_sidecar::process::Table for Held {
         }
         self.sent(hold.pid, sig);
         guard(&self.sent_at).push((hold.pid, sig, Instant::now()));
+        if *guard(&self.survives) == Some(hold.pid) {
+            return Ok(true);
+        }
         workriver_sidecar::process::System.signal(hold, sig)
     }
     fn signal_child(&self, pid: u32, sig: i32) -> std::io::Result<bool> {
@@ -5267,6 +5296,12 @@ macro_rules! link_case {
 }
 
 const CASES: &[(&str, fn())] = &[
+    ("old_three", old::three),
+    ("old_unproved", old::unproved),
+    ("old_unlisted", old::unlisted),
+    ("old_scope", old::scope),
+    ("old_held", old::held),
+    ("old_surviving", old::surviving),
     ("exited_before_reaping", exited_before_reaping),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("A6"),
     link_case!("D-P1"), link_case!("D-P2"),

@@ -3,21 +3,22 @@
 //! shows: its fence, the sidecar its lock's file names, the harness a dead
 //! sidecar left. **These are one fact** (6.3): the fences are read before and after the rest,
 //! and the read is made again while they differ. The rows' half of that fact is
-//! `Agents::processes`'s, around this read. Nothing is signalled here; the lock is tried
-//! through the hand, a candidate is admitted by a scan's one check, and what cannot be read is
-//! said.
+//! `Agents::processes`'s, around this read. The list sends nothing. At the machine service's
+//! start only, `end_old_sidecars` sends KILL to the sidecars of before (2.1).
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
+use workriver_sidecar::host::lock::Holder;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
-use workriver_sidecar::process::set::{Against, Ancestry};
-use workriver_sidecar::process::{Env, Identity, Row, Table};
+use workriver_sidecar::process::set::{Against, Ancestry, Index, Kept, Set, Tie, index};
+use workriver_sidecar::process::{Env, Identity, Row, Table, runs};
 
 use super::hand::Tried;
 use super::{Holding, Sidecars, holding, sweep};
 #[cfg(feature = "stand-in")]
 use super::lock as guard;
-use crate::agents::runtime::{DirSeen, Seen, SeenBy};
+use crate::agents::runtime::{DirSeen, Local, Observed, Seen, SeenBy};
 use crate::ids::AgentId;
 
 /// A read whose fences moved under it is made again at most this many times; then the list
@@ -44,6 +45,107 @@ fn marker(value: &str) -> Option<(AgentId, u32, &str)> {
 }
 
 impl Sidecars {
+    /// Once, with the machine lock held, before this start listens or takes orders.
+    /// Name every start before the first send. The opening must carry each one we
+    /// cannot show dead, including a harness that outlived its sidecar (6.5).
+    pub fn end_old_sidecars(&self) -> Result<Vec<(AgentId, u32)>, String> {
+        let table = self.exec.table();
+        let me = Holder::me(None).map_err(|e| format!("the machine service cannot identify itself: {e}"))?;
+        if sweep::look(&self.s, vec![]).daemon.now()? != me.identity() {
+            return Err("the machine lock names another process".into());
+        }
+        let rows = index(Ok(table.list(None).map_err(|e| format!("the processes cannot be listed: {e}"))?));
+        let mut starts = Vec::new();
+        let mut pending = Vec::new();
+        for agent in self.instance_dirs()? {
+            let dir = self.dir(&agent);
+            let generation = match self.exec.fence(&agent) {
+                Ok(0) if matches!(self.exec.hands.turn(&agent).try_lock(&dir), Tried::Taken) => continue,
+                Ok(n) if n > 0 => n,
+                // Even a damaged launch may have a named holder. Never signal it.
+                _ => {
+                    let generation = Holder::read(&dir.join(wl::LOCK_FILE)).ok().and_then(|h| h.generation)
+                        .filter(|g| *g > 0).ok_or_else(|| format!("agent {agent}: its start cannot be identified"))?;
+                    starts.push((agent, generation));
+                    continue;
+                }
+            };
+            pending.push((agent.clone(), generation));
+            starts.push((agent, generation));
+        }
+
+        // A child inherits the lock at fork and writes its Holder after exec. Look
+        // again at those locks together. A proved sidecar gets only one send.
+        let mut sent = Vec::new();
+        let by = Instant::now() + self.s.bounds.look_most;
+        loop {
+            let mut ready = Vec::new();
+            pending.retain(|(agent, generation)| {
+                let dir = self.dir(agent);
+                let mut turn = self.exec.hands.turn(agent);
+                if !matches!(turn.try_lock(&dir), Tried::Held { .. }) {
+                    return false;
+                }
+                let Holding::Sidecar(id) = holding(&dir) else { return true };
+                ready.push((agent.clone(), *generation, id, turn));
+                false
+            });
+            for (agent, generation, id, _turn) in ready {
+                if self.kill_old(&*table, &rows, &agent, generation, &id) {
+                    sent.push((agent, id));
+                }
+            }
+            if pending.is_empty() || Instant::now() >= by {
+                break;
+            }
+            std::thread::sleep(self.s.bounds.look_first);
+        }
+
+        // As in a sweep, allow up to three seconds after KILL for the exit
+        // and the lock. A successful send proves neither.
+        let by = Instant::now() + Duration::from_secs(3);
+        loop {
+            sent.retain(|(agent, id)| {
+                runs(&*table, id.pid, id.start) != Ok(false)
+                    || !matches!(self.exec.hands.turn(agent).try_lock(&self.dir(agent)), Tried::Taken)
+            });
+            if sent.is_empty() || Instant::now() >= by {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        // A separate look takes the lock again and checks harness.json under
+        // it. The ordinary looks own the grace times, TERM and KILL.
+        starts.retain(|(a, g)| self.observe(a, *g) != Observed::Dead || sent.iter().any(|(agent, _)| agent == a));
+        Ok(starts)
+    }
+
+    /// Only the identified holder, with this directory's exact marker. No
+    /// ancestry stops here: even a holder can be under this machine service.
+    fn kill_old(&self, table: &dyn Table, rows: &Index, agent: &AgentId, generation: u32, id: &Identity) -> bool {
+        let Ok(l) = wl::Launch::read(&self.dir(agent)) else { return false };
+        let expected = format!("{agent}/{generation}/{}", self.s.tag);
+        if l.agent != agent.as_str() || l.generation != generation || l.marker != expected {
+            return false;
+        }
+        // recorded_on leaves an absent row to the send. Here we need its
+        // ancestry as well, so require the row in the listing.
+        let Some(row) = rows.as_ref().ok().and_then(|rows| rows.get(&id.pid)) else { return false };
+        if row.start != id.start || !row.mine || row.exited {
+            return false;
+        }
+        let Env::Values(values) = table.env(id.pid, &[wl::MARKER]) else { return false };
+        if values.first().and_then(Option::as_ref) != Some(&expected) {
+            return false;
+        }
+        let look = sweep::look(&self.s, vec![expected.clone()]);
+        let entry = Kept::open(id.clone(), Tie::Marker(expected), String::new());
+        let mut set = Set::recorded_on(table, look, vec![entry], rows);
+        set.signal(table, libc::SIGKILL);
+        set.entries()[0].sends() != 0
+    }
+
     /// The instance directories under `<data>/agents/`, by agent: none when there is no such
     /// directory yet; why, when it cannot be read. A name that is not an agent's id is not an
     /// instance directory.
