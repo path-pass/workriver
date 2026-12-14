@@ -346,7 +346,7 @@ fn served_up() -> (Fx, Serve, String) {
 /// A terminal row needs no work. A restarted agent must have taken
 /// everything the fixture left it before the test reads or writes.
 fn settled(s: &Serve, user: &str, id: &AgentId, recorded: u32) -> String {
-    let until = Instant::now() + Duration::from_secs(60);
+    let until = Instant::now() + workriver::agents::sidecars::Bounds::default().launch + Duration::from_secs(3);
     loop {
         let row = agent_row(s, user, id.as_str());
         let g = row["generation"].as_u64().unwrap();
