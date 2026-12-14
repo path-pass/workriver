@@ -4,6 +4,9 @@ pub(crate) mod harnesses;
 pub mod server;
 pub mod wire;
 
+#[cfg(feature = "stand-in")]
+pub const SILENCE: std::time::Duration = wire::SILENCE;
+
 /// On macOS and Linux sun_path occupies the rest of sockaddr_un.
 pub(crate) fn check_path(path: &std::path::Path) -> anyhow::Result<()> {
     let limit = size_of::<libc::sockaddr_un>() - std::mem::offset_of!(libc::sockaddr_un, sun_path);

@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::ExitStatusExt;
 use workriver_sidecar::process::start;
+use workriver::link::SILENCE;
 
 mod local;
 pub use local::machine_service;
@@ -260,8 +261,9 @@ pub fn replaced_during_check() {
         gate.set_nonblocking(true).unwrap();
         let mut held = run.until("the check held", End::TestAction, || incoming(&gate));
         let old = server.bound(&w.n.me).unwrap();
+        let by = End::after(SILENCE + READ_BACK);
         server.hang_up_all();
-        run.until("replacement bound", End::Input, || server.bound(&w.n.me).filter(|m| !Arc::ptr_eq(&old, m)));
+        run.until("replacement bound", by, || server.bound(&w.n.me).filter(|m| !Arc::ptr_eq(&old, m)));
         held.write_all(&[1]).unwrap();
         run.until("upgrade answered", End::Input, || attempt.is_finished().then_some(()));
         assert_eq!(fs::read_to_string(root.join("checked")).unwrap(), "200");
@@ -675,6 +677,7 @@ fn run(point: &str, cut: Option<&str>) {
     println!("{point} reached");
     let machine_kill = cut.is_some_and(|n| n.starts_with('M'));
     let late = cut == Some("M-late");
+    let mut reconnect = None;
     if cut == Some("link") {
         assert!(data.join("api.sock").exists(), "the data service must be listening on the socket file");
         let wrong = access::Secret::sample();
@@ -691,6 +694,7 @@ fn run(point: &str, cut: Option<&str>) {
         assert_eq!(upgrade_status(port, Some(wrong.expose())), 503);
         assert_eq!([sidecar_of(&dir), harness_of(&dir)], old);
         assert_eq!(count(), 1);
+        reconnect = Some(End::after(SILENCE + READ_BACK));
         fs::write(root.join("restore"), "").unwrap();
     } else if machine_kill {
         run.machine.kill();
@@ -740,23 +744,35 @@ fn run(point: &str, cut: Option<&str>) {
         run.data.as_mut().unwrap().kill();
         run.data = Some(Service::start(&root, "--link-data-service", port, point));
         run.until("data reopened", End::TestAction, || root.join("reopened").exists().then_some(()));
+        reconnect = Some(End::after(SILENCE + READ_BACK));
     }
-    // In D-C5 first let the new service apply the recorded result. The
-    // original report is still held on the machine and will arrive late.
+    let release = |mut s: std::os::unix::net::UnixStream| {
+        // A gate in the killed process has no reader.
+        if let Err(e) = s.write_all(&[1]) {
+            assert!(cut.is_some() && e.kind() == std::io::ErrorKind::BrokenPipe, "{e}");
+        }
+    };
+    // D-C5 holds only the old report, until the new service applies the record.
+    if cut != Some("D-C5") && let Some(s) = held.take() {
+        release(s);
+    }
+    if let Some(by) = reconnect {
+        // Only surviving sidecars reconnect. A4's harness starts after its first give.
+        let bound = |id: &AgentId| root.join(id.as_str()).exists().then_some(());
+        run.until("teamlead reconnected", by, || bound(&names.lead));
+        if point == "A5" {
+            run.until("manager reconnected", by, || bound(&manager));
+        }
+        if matches!(point, "A3" | "A4" | "A5" | "P1" | "P2") {
+            run.until("worker reconnected", by, || bound(&x));
+        }
+    }
     if cut == Some("D-C5") {
         let id = workriver::delivery::close_id(thing.as_ref().unwrap());
         run.until("the close applied from the record", End::Recorded, || (fs::read_to_string(root.join("first-close")).ok().as_ref() == Some(&id)).then_some(()));
         assert_eq!(state(), "effect");
         fs::write(root.join("late"), "").unwrap();
-    }
-    if let Some(mut s) = held {
-        // A gate in the killed process has no reader.
-        if let Err(e) = s.write_all(&[1]) {
-            assert!(cut.is_some() && e.kind() == std::io::ErrorKind::BrokenPipe, "{e}");
-        }
-    }
-    if cut == Some("D-C5") {
-        let id = workriver::delivery::close_id(thing.as_ref().unwrap());
+        release(held.take().unwrap());
         run.until("the late report handled", End::Released, || (fs::read_to_string(root.join("handled")).ok().as_ref() == Some(&id)).then_some(()));
     }
     if point == "C1" {
@@ -885,13 +901,6 @@ fn run(point: &str, cut: Option<&str>) {
     if !machine_kill && let Some(at) = at {
         assert_eq!(deadline(), at);
     }
-    // A row already idle before the restart cannot prove a new hello.
-    if cut.is_some() && !machine_kill {
-        run.until("teamlead hello", End::Input, || root.join(names.lead.as_str()).exists().then_some(()));
-        if point == "A5" {
-            run.until("manager hello", End::Input, || root.join(manager.as_str()).exists().then_some(()));
-        }
-    }
     if point == "A5" {
         assert_eq!(session(), previous_session);
         let (pid, born) = manager_pid.unwrap();
@@ -905,7 +914,7 @@ fn run(point: &str, cut: Option<&str>) {
         assert_eq!(ro_agent(&data, &manager), Some(manager_before));
         assert!(sidecar_of(&manager_dir).is_none());
     }
-    run.until("teamlead reconnected", End::Input, || {
+    run.until("teamlead idle", End::Input, || {
         let (generation, state) = ro_agent(&data, &names.lead).unwrap();
         let expected = lead_before + u32::from(machine_kill);
         if generation < expected { return None }
