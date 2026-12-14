@@ -335,15 +335,18 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
   await page.locator('[data-completion] [role="option"]', { hasText: name }).first().click()
   await expect(box(page)).toHaveValue(`look at ${name} `)
   await box(page).press('End')
-  await box(page).pressSequentially('and i99999')
-  await expect(page.locator('[data-unresolved="i99999"]')).toBeVisible()
+  // The chip can shift when the hint disappears or a silent turn adds a failure notice. "reply" makes the harness answer.
+  await box(page).pressSequentially('and i99999 reply')
+  const unresolved = page.locator('[data-unresolved="i99999"]')
+  await expect(unresolved).toBeVisible()
   await box(page).press('Enter')
   // Sent once its names are resolved (outbox.ts): read when it is written.
   let sent: Message | undefined
   await expect.poll(async () => (sent = (await newest(d, `intent:${b.intent}`)).find(m => m.text.startsWith('look at'))) !== undefined).toBe(true)
-  expect(sent!.text).toBe(`look at <#task:${task.id}> and i99999`)
+  expect(sent!.text).toBe(`look at <#task:${task.id}> and i99999 reply`)
   const r = page.locator(`[data-message="${sent!.id}"]`)
   await expect(r.locator('[data-chip="task"]')).toHaveText(`${name} ${task.title}`)
+  await expect(unresolved).toHaveCount(0)
   await r.locator('[data-chip="task"]').click()
   await expect(page).toHaveURL(new RegExp(`task=${task.id}`))
 })
