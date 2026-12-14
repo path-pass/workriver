@@ -3161,8 +3161,7 @@ fn check_hang_up(reading: bool) {
     let write_out = Duration::from_secs(2);
     let t = Instant::now();
     c.local().hang_up(conn);
-    let left = (write_out + READ_BACK).saturating_sub(t.elapsed());
-    c.until_for("this connection ended while the peer was not reading", left, || c.state(&x) == AgentState::Lost);
+    c.until_by("this connection ended while the peer was not reading", t + write_out + READ_BACK, || c.state(&x) == AgentState::Lost);
     let took = t.elapsed();
     assert_eq!(sidecars::WRITE_OUT, write_out);
     let log = connection_log();
