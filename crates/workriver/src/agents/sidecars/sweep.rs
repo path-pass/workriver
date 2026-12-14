@@ -31,7 +31,7 @@ use crate::ids::AgentId;
 /// TERM, then this long for the set to go, then KILL (6.4).
 const AFTER_TERM: Duration = Duration::from_secs(2);
 /// After KILL, this long before what is left is `alive`.
-const AFTER_KILL: Duration = Duration::from_secs(3);
+pub(super) const AFTER_KILL: Duration = Duration::from_secs(3);
 /// How often the set is read while it is waited for.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -763,7 +763,7 @@ impl Exec {
 
     /// The lock of the agent, taken by `turn` once it comes free within `d` (6.4's bounded
     /// steps); whether it was.
-    fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration) -> bool {
+    pub(super) fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration) -> bool {
         let by = Instant::now() + d;
         loop {
             if let Tried::Taken = turn.try_lock(dir) {

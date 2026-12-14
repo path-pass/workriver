@@ -121,10 +121,22 @@ flowchart LR
   anything of the directory is written.
 - Its listener is bound right after its record is opened, before anything that could act
   starts: a machine service that cannot have its port stops there (14.1.1's order).
-- **It ends the sidecars of before**, before it opens its WebSocket to the data service:
-  each is sent KILL and nothing else, and the ones it could not end are named on that
-  connection's opening ([services.md](services.md) 5.3; 2.6, case 1). A sidecar lives and
-  ends with its machine service, so no sidecar is ever served by another start of it.
+- **It ends the previous sidecars** before it opens its WebSocket to the data service.
+  It lists the processes and the instance directories under `agents/` before any send.
+  Failure to list either stops the start. A free instance lock proves the sidecar gone
+  (6.0, B1). For a held lock whose file does not yet identify a live sidecar of the
+  recorded start, it looks again every `look_first` (250 ms), for at most `look_most`
+  (5 s) across all such locks. The process named by the file must have a descriptor
+  of that file open. This does not prove which process holds the lock. The send checks
+  the exact marker in the process's own environment (6.2). It sends only KILL, once.
+  After the sends it allows 3 s in all for the locks to come free (6.4).
+  The lock's file, `harness.json` and `launch.json` are read without waiting or following
+  a link, only as regular files of at most 4 KiB, 64 KiB and 1 MiB respectively.
+  At either bound, or when a check or send fails, the opening names the agent and
+  its start number if known ([services.md](services.md) 5.3). One unreadable instance
+  does not stop the machine. The changed machine start tells the data service of the
+  other sidecars' deaths. An ordinary look at an agent the data service has not
+  shown closed handles a harness left behind (6.5).
 - It reads the user's login shell's PATH once: it runs the login shell (`$SHELL -l -c`)
   with a command that prints the PATH between two marker lines, and takes what is between
   them only when both markers came, within 64 KiB, and the shell exited with success, all
@@ -2865,8 +2877,8 @@ or the development build's `claim` and `seed`) and kept in `<data>/tag`, read fr
 at every later start. Never a constant, and never of anything two directories can share:
 not of `machine_id`, which two seeds of one seed give alike. So two data directories on
 one computer, the same agent and start number in both, never take each other's processes by
-the marker. **A stated limit**: a copy of a data directory carries its tag; two copies
-served at once are one directory to the marker.
+the marker. **A stated limit**: a copy of a data directory carries its tag.
+Any two directories made to carry the same tag in that file are one to the marker.
 
 | System | Environment | Start time |
 |---|---|---|
@@ -3076,6 +3088,7 @@ under the agent's lock with the start number and the boot. The hand is rule B's:
 look takes the agent's lock, without a wait, and holds it through any signal; a lock
 that is free proves the sidecar gone (6.0, B1); the fence is that `harness.json` names
 the start number `launch.json` names.
+Only `harness.json` names the harness left behind, with no independent check of who started it.
 
 1. When the lock is taken and `harness.json` names this start and a live process
    (pid, start time, boot), the runtime keeps the first observation time in memory per
