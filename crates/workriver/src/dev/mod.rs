@@ -33,7 +33,7 @@ pub struct Claim {
     pub me: MachineId,
     pub tag: String,
     pub held: Held,
-    _lock: File,
+    pub lock: File,
 }
 
 /// The data directory marked held, for as long as this lives: an exclusive lock on the
@@ -85,7 +85,7 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
         }
     };
     let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
-    Ok(Claim { me, tag, held, _lock: lock })
+    Ok(Claim { me, tag, held, lock })
 }
 
 /// Refuses a seeded data directory that is not where it was made: its records name places

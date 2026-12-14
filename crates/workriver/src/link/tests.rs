@@ -78,7 +78,7 @@ async fn socket_path_counts_bytes_and_the_terminator() {
     assert!(err.contains(path.to_str().unwrap()) && err.contains(&max.to_string()), "{err}");
     fs::create_dir_all(d(n + 1).join("agents")).unwrap();
     let r = Record::open(&d(n + 1)).unwrap();
-    assert!(Client::new(machine(), Arc::new(r)).run(&path, Vec::new, None).await.is_err());
+    assert!(Client::new(machine(), Arc::new(r)).run(&path, &[], None).await.is_err());
 }
 
 fn machine() -> MachineId {
@@ -242,8 +242,8 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let record = Arc::new(Record::open(&other).unwrap());
     let client = Client::new(id.clone(), record.clone());
     let a = AgentId::parse(&new_id()).unwrap();
-    let old = [(a.clone(), 4)];
-    let open = async |client: &Client, old: &[(AgentId, u32)]| {
+    let old = [(a.clone(), Some(4))];
+    let open = async |client: &Client, old: &[(AgentId, Option<u32>)]| {
         let opening = client.opening(old).await.unwrap();
         let mut peer = client::connect(&path, &id).await.unwrap();
         peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
@@ -257,7 +257,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     answers(&mut first).await;
     let bound = server.bound(&id).unwrap();
     assert_eq!(serde_json::to_value(bound.as_ref()).unwrap()["command_table"], record.identity().unwrap());
-    assert_eq!(bound.remaining, [(a.to_string(), 4)]);
+    assert_eq!(bound.remaining, [(a.to_string(), Some(4))]);
     assert!(bound.acted.is_empty());
 
     // A ping between fragments confirms that the server read the first
@@ -335,7 +335,10 @@ async fn the_machine_reopens_with_the_same_start_and_backs_off_until_a_long_conn
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     fs::create_dir(d.path().join("agents")).unwrap();
     let client = Client::new(machine(), Arc::new(Record::open(d.path()).unwrap()));
-    let running = tokio::spawn(async move { client.run(&path, Vec::new, None).await });
+    let a = AgentId::parse(&new_id()).unwrap();
+    let b = AgentId::parse(&new_id()).unwrap();
+    let remaining = [(a.clone(), Some(7)), (b.clone(), None)];
+    let running = tokio::spawn(async move { client.run(&path, &remaining, None).await });
     let mut start = None;
     for (delay, live) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (16, 0), (30, 30), (30, 31), (1, 0)] {
         let then = Instant::now();
@@ -344,6 +347,7 @@ async fn the_machine_reopens_with_the_same_start_and_backs_off_until_a_long_conn
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let opening: Opening = serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
         assert_eq!(start.get_or_insert(opening.start.clone()), &opening.start);
+        assert_eq!(serde_json::to_value(&opening.remaining).unwrap(), serde_json::json!([[a.as_str(), 7], [b.as_str(), null]]));
         if live > 0 {
             // Exactly the bound does not reset the wait. Longer does.
             let connected = Instant::now();

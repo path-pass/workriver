@@ -77,15 +77,16 @@ impl Remote {
 pub fn machine_service(args: &[String]) -> i32 {
     let root = PathBuf::from(&args[0]);
     let data = root.join("machine");
+    let lock = daemon_node::take_lock(&data).unwrap();
     let settings = sidecars::Settings {
         data: data.clone(),
         port: args[1].parse().unwrap(),
-        path: std::env::var("PATH").unwrap(),
-        tag: "test".into(),
+        path: daemon_node::login_path(),
+        tag: sidecars::tag(&data).unwrap(),
         command: vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()],
         bounds: Bounds::default(),
     };
-    let machine = workriver::machine::Machine::new(node::mid(node::A), root.join("data/api.sock"), settings).unwrap();
+    let machine = workriver::machine::Machine::new(node::mid(node::A), root.join("data/api.sock"), settings, lock).unwrap();
     let rt = machine.sidecars;
     let path = root.clone();
     let read = root.clone();

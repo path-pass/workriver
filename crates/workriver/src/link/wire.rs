@@ -22,7 +22,7 @@ pub struct Opening {
     pub machine: String,
     pub start: String,
     pub command_table: String,
-    pub remaining: Vec<(String, u32)>,
+    pub remaining: Vec<(String, Option<u32>)>,
     pub acted: Vec<(String, u32)>,
 }
 
@@ -39,7 +39,7 @@ impl Opening {
             AgentId::parse(agent)?;
         }
         for (agent, generation) in &self.remaining {
-            anyhow::ensure!(*generation != 0, "invalid old start");
+            anyhow::ensure!(*generation != Some(0), "invalid old start");
             AgentId::parse(agent)?;
         }
         Ok(())

@@ -112,9 +112,9 @@ fn main() {
             let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
-                let dev::Claim { me, tag, held: _held, .. } = dev::claim(&data)?;
+                let dev::Claim { me, tag, held: _held, lock } = dev::claim(&data)?;
                 let settings = dev::sidecar_settings(&data, port, &std::env::current_exe()?, tag, workriver::node::login_path());
-                let machine = workriver::machine::Machine::new(me, socket, settings)?;
+                let machine = workriver::machine::Machine::new(me, socket, settings, lock)?;
                 machine.run()
             });
             match start {

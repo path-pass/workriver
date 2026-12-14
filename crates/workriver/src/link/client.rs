@@ -33,7 +33,7 @@ impl Client {
         Self { machine, start: workriver_unit::new_id(), record }
     }
 
-    pub(super) async fn opening(&self, remaining: &[(AgentId, u32)]) -> anyhow::Result<Opening> {
+    pub(super) async fn opening(&self, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<Opening> {
         let record = self.record.clone();
         let (command_table, acted) = tokio::task::spawn_blocking(move || {
             Ok::<_, String>((record.identity()?, record.acted()?))
@@ -48,7 +48,7 @@ impl Client {
         Ok(opening)
     }
 
-    async fn open(&self, path: &Path, remaining: &[(AgentId, u32)]) -> anyhow::Result<(Link, Frame, String)> {
+    async fn open(&self, path: &Path, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<(Link, Frame, String)> {
         let opening = self.opening(remaining).await?;
         let frame = Frame::encode(&opening)?;
         let socket = time::timeout(SILENCE, connect(path, &self.machine)).await??;
@@ -97,11 +97,11 @@ impl Client {
         }
     }
 
-    pub async fn run(&self, path: &Path, remaining: impl Fn() -> Vec<(AgentId, u32)>, machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
+    pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
         let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
         loop {
-            let lived = match self.open(path, &remaining()).await {
+            let lived = match self.open(path, remaining).await {
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot open the machine link");
                     Duration::ZERO

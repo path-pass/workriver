@@ -437,6 +437,11 @@ pub fn holding(dir: &Path) -> Holding {
 
 impl Sidecars {
 
+    /// The port selected by the machine listener, before any launch.
+    pub(crate) fn set_port(&mut self, port: u16) {
+        self.s.port = port;
+    }
+
     pub(crate) fn record(&self) -> Result<Arc<crate::store::machine::Record>, String> {
         self.exec.record()
     }

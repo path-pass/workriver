@@ -311,7 +311,9 @@ asks for a look only where it has seen nothing: at a connection's opening. There
   nothing, so a connection that only drops and returns restarts nothing. Another: **one
   unit records the new identity and records the death of each start of that machine that
   had a sidecar** (its row bound, `lost` or `starting`), but those the opening request
-  names as not ended. The death is recorded by the one function that records every death
+  names as not ended. Only a start of an agent on this machine counts. An item
+  without a start number keeps any start of that agent lost until a look proves
+  it dead. The death is recorded by the one function that records every death
   (runtime.md 12.4): it writes nothing of a delivery, and a close of that start is
   carried out and not undone.
 - **Who is then started again is decided by the rules that start agents, unchanged**

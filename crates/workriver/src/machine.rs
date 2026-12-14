@@ -21,22 +21,27 @@ pub struct Machine {
     orders: std::sync::OnceLock<mpsc::Sender<MachineOrder>>,
     looks: Mutex<HashMap<AgentId, (u32, bool)>>,
     listener: std::net::TcpListener,
+    remaining: Vec<(AgentId, Option<u32>)>,
     _lock: std::fs::File,
 }
 
 impl Machine {
-    pub fn new(id: MachineId, socket: PathBuf, mut settings: sidecars::Settings) -> anyhow::Result<Arc<Self>> {
+    pub fn new(id: MachineId, socket: PathBuf, settings: sidecars::Settings, lock: std::fs::File) -> anyhow::Result<Arc<Self>> {
         crate::link::check_path(&socket)?;
-        let lock = crate::node::take_lock(&settings.data)?;
         workriver_sidecar::host::lock::Holder::me(None)?.write(&lock, &settings.data.join("lock"))?;
-        let listener = std::net::TcpListener::bind(("127.0.0.1", settings.port))?;
-        listener.set_nonblocking(true)?;
-        settings.port = listener.local_addr()?.port();
         let queue = Handle::new();
-        let sidecars = Box::leak(Box::new(Sidecars::new(settings, queue.clone())));
+        let port = settings.port;
+        let data = settings.data.clone();
+        let mut sidecars = Sidecars::new(settings, queue.clone());
+        sidecars.record().map_err(|e| anyhow::anyhow!("{}: {e}", data.display()))?;
+        let remaining = sidecars.end_old_sidecars().map_err(|e| anyhow::anyhow!("{}: {e}", data.display()))?;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port))?;
+        listener.set_nonblocking(true)?;
+        sidecars.set_port(listener.local_addr()?.port());
+        let sidecars = Box::leak(Box::new(sidecars));
         Ok(Arc::new(Self {
             id, socket, link: watch::channel(None).0, queue, sidecars,
-            orders: Default::default(), looks: Mutex::default(), listener, _lock: lock,
+            orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
         }))
     }
 
@@ -188,7 +193,7 @@ impl Machine {
             let (_stop, rx) = oneshot::channel();
             let app = crate::http::sidecar::machine(self.clone());
             tokio::select! {
-                result = client.run(&self.socket, Vec::new, Some(&self)) => result,
+                result = client.run(&self.socket, &self.remaining, Some(&self)) => result,
                 _ = crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS) => anyhow::bail!("machine listener ended"),
             }
         })
@@ -202,13 +207,29 @@ mod tests {
     use crate::ids::Fresh;
 
     #[test]
+    fn machine_start_reads_the_command_table_before_listening() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("machine");
+        let lock = crate::node::take_lock(&data).unwrap();
+        std::fs::create_dir_all(data.join("agents/machine.sqlite")).unwrap();
+        let settings = sidecars::Settings {
+            data: data.clone(), command: vec![], port: 0, path: String::new(),
+            tag: "test".into(), bounds: sidecars::Bounds::default(),
+        };
+        let result = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock);
+        let why = result.err().expect("listening without opening the command table").to_string();
+        assert!(why.contains(&data.display().to_string()) && why.contains("machine.sqlite"), "{why}");
+    }
+
+    #[test]
     fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
         let root = tempfile::tempdir().unwrap();
         let settings = sidecars::Settings {
             data: root.path().join("machine"), command: vec![], port: 0,
             path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
         };
-        let m = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings).unwrap();
+        let lock = crate::node::take_lock(&settings.data).unwrap();
+        let m = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap();
         let first = m.connected();
         let id = ActionId(format!("order:{}", workriver_unit::new_id()));
         m.sidecars.gate(sidecars::Gates {
