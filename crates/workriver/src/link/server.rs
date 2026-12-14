@@ -206,32 +206,28 @@ impl Server {
         let bound = self.bound(&id);
         let agents = self.data.as_ref().map(|(p, _)| p.agents);
         let checked = tokio::task::spawn_blocking(move || -> anyhow::Result<Opening> {
-            let mut opening = opening?;
+            let opening = opening?;
             opening.check(&machine)?;
             if bound.is_some_and(|b| b.start != opening.start) {
                 bail!("this machine is connected from another start");
             }
-            let count = opening.remaining.len();
-            opening.remaining = access::reaching(db.as_ref(), |unit| {
+            access::reaching(db.as_ref(), |unit| {
                 let mut defer = access::older(db.as_ref()).is_some();
                 for (id, g) in &opening.acted {
                     let id = crate::ids::AgentId::parse(id).expect("opening checked");
                     if ahead(&db, unit, &machine, &id, *g)?.is_some() { defer = true; break }
                 }
-                let restarted = projects::open_machine(db.as_ref(), unit, &machine, &opening.command_table, &opening.start, defer)?;
-                let remaining = if let Some(agents) = agents {
-                    agents.machine_opened(unit, &machine, restarted, &opening.remaining, defer)?
-                } else {
-                    opening.remaining.clone()
-                };
-                if restarted {
-                    access::restart(db.as_ref(), unit, &machine, defer.then(|| access::Restart {
-                        table: opening.command_table.clone(), start: opening.start.clone(), remaining: remaining.clone(),
-                    }));
+                if projects::open_machine(db.as_ref(), unit, &machine, &opening.command_table, &opening.start, defer)? {
+                    let mut pending = defer.then(|| access::Restart {
+                        table: opening.command_table.clone(), start: opening.start.clone(), remaining: Vec::new(),
+                    });
+                    if let Some(agents) = agents {
+                        agents.machine_opened(unit, &machine, &opening.remaining, pending.as_mut())?;
+                    }
+                    access::restart(db.as_ref(), unit, &machine, pending);
                 }
-                Ok::<_, access::Error>(remaining)
+                Ok::<_, access::Error>(())
             })?;
-            tracing::info!(%machine, count, ignored = count - opening.remaining.len(), "previous sidecars reported at opening");
             Ok(opening)
         }).await?;
         let opening = match checked {

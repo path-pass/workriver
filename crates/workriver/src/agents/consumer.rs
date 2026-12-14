@@ -1366,7 +1366,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         self.b.write(|unit| {
             for (id, r) in access::pending_restarts(self.b) {
                 if projects::open_machine(self.b, unit, &id, &r.table, &r.start, false)? {
-                    self.machine_opened(unit, &id, true, &r.remaining, false)?;
+                    self.machine_opened(unit, &id, &r.remaining, None)?;
                 }
                 access::restart(self.b, unit, &id, None);
             }
@@ -1374,12 +1374,11 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         })
     }
 
-    /// M1. Only the data service knows which starts belong to this machine.
-    /// The first opening has no previous service whose starts could have died.
-    pub(crate) fn machine_opened(&self, unit: &mut B::Unit<'_>, machine: &MachineId, restarted: bool,
-        remaining: &[(String, Option<u32>)], defer: bool) -> Result<Vec<(String, Option<u32>)>, Error> {
+    /// M1, only when the recorded machine start changed. During a pause
+    /// keep just the exceptions that belong to this machine's live rows.
+    pub(crate) fn machine_opened(&self, unit: &mut B::Unit<'_>, machine: &MachineId,
+        remaining: &[(String, Option<u32>)], pending: Option<&mut access::Restart>) -> Result<(), Error> {
         use AgentState::*;
-        if !restarted && remaining.is_empty() { return Ok(Vec::new()) }
         let rows = self.b.in_states(O, B::view(unit), machine, &[Starting, Idle, Working, Blocked, Lost])?;
         let mut kept = HashMap::new();
         if !remaining.is_empty() {
@@ -1390,21 +1389,22 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 }
             }
         }
-        if restarted {
-            for mut a in rows {
-                if kept.contains_key(a.id.as_str()) {
-                    access::end(self.b, unit, &a.id, End::MachineRestarted(a.generation))?;
-                    if a.state != Lost {
-                        a.state = Lost;
-                        a.state_since = crate::ids::now();
-                        self.b.update_agent(O, unit, &a)?;
-                    }
-                } else if !defer {
-                    self.dead_in(unit, a, true)?;
+        for mut a in rows {
+            if kept.contains_key(a.id.as_str()) {
+                access::end(self.b, unit, &a.id, End::MachineRestarted(a.generation))?;
+                if a.state != Lost {
+                    a.state = Lost;
+                    a.state_since = crate::ids::now();
+                    self.b.update_agent(O, unit, &a)?;
                 }
+            } else if pending.is_none() {
+                self.dead_in(unit, a, true)?;
             }
         }
-        Ok(kept.into_iter().collect())
+        let count = remaining.len();
+        tracing::info!(%machine, count, ignored = count - kept.len(), "previous sidecars reported at opening");
+        if let Some(r) = pending { r.remaining = kept.into_iter().collect(); }
+        Ok(())
     }
 
     fn dead_in(&self, unit: &mut B::Unit<'_>, mut a: Agent, restarted: bool) -> Result<(), Error> {

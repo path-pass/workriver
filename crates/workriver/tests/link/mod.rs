@@ -952,13 +952,16 @@ pub fn restart_rows() {
     w.n.set_life(&c, "starting", false);
     w.n.set_life(&e, "closed", true);
     w.n.set_life(&f, "stopped", false);
+    for id in [&c, &d] {
+        w.n.sidecar_caller(&w.n.stand_agent(id));
+    }
     let row = |id: &AgentId| { let r = w.n.row_of(id); (r.generation, r.state) };
     let server = Arc::new(opened.machine_server());
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let listener = rt.block_on(workriver::link::server::Listener::bind(&owner.data)).unwrap();
     let _serve = rt.spawn(listener.serve(server.clone()));
     let table = new_id();
-    let open = |start: &str, remaining: serde_json::Value| {
+    let open = |start: &str, remaining: &serde_json::Value| {
         let stream = std::os::unix::net::UnixStream::connect(owner.data.join("api.sock")).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(33))).unwrap();
         let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
@@ -969,12 +972,12 @@ pub fn restart_rows() {
         ws
     };
     let bind = |start: &str, remaining| {
-        let ws = open(start, remaining);
+        let ws = open(start, &remaining);
         let m = until("the opening committed", || server.bound(&w.n.me));
         assert_eq!(m.start, start);
+        assert_eq!(json!(m.remaining), remaining);
         drop(ws);
         until("the connection ended", || server.bound(&w.n.me).is_none().then_some(()));
-        m
     };
     let first = new_id();
     bind(&first, json!([]));
@@ -987,14 +990,14 @@ pub fn restart_rows() {
     sql.execute_batch("CREATE TRIGGER fail_second BEFORE UPDATE OF generation ON agent
         WHEN NEW.role='worker' AND NEW.generation=2 AND EXISTS(SELECT 1 FROM agent WHERE role='worker' AND generation=2)
         BEGIN SELECT RAISE(ABORT,'second claim failed'); END;").unwrap();
-    let mut failed = open(&second, left.clone());
+    let mut failed = open(&second, &left);
     assert!(matches!(failed.read().unwrap(), Message::Close(_)));
     assert_eq!(row(&a), (1, Starting));
     assert_eq!(row(&b), (1, Lost));
     let recorded = || sql.query_row("SELECT service_start FROM machine WHERE id=?1", [w.n.me.as_str()], |r| r.get::<_, String>(0)).unwrap();
     assert_eq!(recorded(), first);
     sql.execute_batch("DROP TRIGGER fail_second;").unwrap();
-    let m = bind(&second, left.clone());
+    bind(&second, left.clone());
     assert_eq!(recorded(), second);
     assert_eq!(row(&a), (2, Starting));
     assert_eq!(row(&b), (2, Starting));
@@ -1002,7 +1005,11 @@ pub fn restart_rows() {
     assert_eq!(row(&failed_team.lead.id), (1, Stopped));
     assert_eq!(row(&c), (1, Lost));
     assert_eq!(row(&d), (1, Lost));
-    assert_eq!(m.remaining.len(), 2);
+    for id in [&c, &d] {
+        let ended: u32 = sql.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND generation=1
+            AND ended_at IS NOT NULL AND end_reason='the machine service started again'", [id.as_str()], |r| r.get(0)).unwrap();
+        assert_eq!(ended, 2, "{id}");
+    }
     assert_eq!(row(&e), (1, Closed));
     for id in [&f, &done, &stopped, &w.manager.id, &team.lead.id] {
         assert_eq!(row(id), (1, Stopped), "{id}");
