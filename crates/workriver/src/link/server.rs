@@ -354,10 +354,9 @@ impl Server {
             previous
         };
         let result = rx.recv_timeout(wire::SILENCE).map_err(|_| offline())?;
-        let current = |b: &&mut Check| b.request == request;
         if previous.as_ref() != Some(&result.programs) {
             let mut all = self.bound.lock().unwrap();
-            let c = all.get_mut(id).ok_or_else(offline)?.check.as_mut().filter(current).ok_or_else(stale)?;
+            let c = all.get_mut(id).ok_or_else(offline)?.check.as_mut().filter(|c| c.request == request).ok_or_else(stale)?;
             if result.programs.len() != c.programs.len() || result.programs.iter().zip(&c.programs).any(|(v, p)|
                 v.harness != p.harness || p.path.is_some() && p.path != v.path ||
                 v.path.as_ref().is_some_and(|path| !Path::new(path).is_absolute()) ||
@@ -369,10 +368,9 @@ impl Server {
         }
         db.write(|unit| {
             projects::check_harnesses(db, Sqlite::view(unit), caller, id)?;
-            let mut all = self.bound.lock().unwrap();
-            let b = all.get_mut(id).ok_or_else(offline)?;
-            b.check.as_mut().filter(current).ok_or_else(stale)?;
-            b.check = None;
+            let all = self.bound.lock().unwrap();
+            let b = all.get(id).ok_or_else(offline)?;
+            b.check.as_ref().filter(|c| c.request == request).ok_or_else(stale)?;
             drop(all);
             let rows: Vec<_> = result.programs.iter().map(|p| crate::agents::Detected {
                 harness: p.harness.clone(), path: p.path.clone().unwrap(), version: p.version.clone(), models: None,
