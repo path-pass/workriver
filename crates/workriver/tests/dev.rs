@@ -53,6 +53,14 @@ struct Serve {
 }
 
 impl Serve {
+    fn command(data: &Path, port: u16) -> Command {
+        let mut cmd = Command::new(EXE);
+        cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]);
+        cmd.env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
+        cmd.env("SHELL", node::login_shell(data.parent().unwrap(), ""));
+        cmd
+    }
+
     /// `serve` on `data`, once it said it serves; or what it said when it ended first.
     fn start(data: &Path) -> Result<Serve, String> {
         Serve::on(data, free_port(), &[])
@@ -61,8 +69,8 @@ impl Serve {
     /// `serve` on `data` and `port` (0: the system's), with `env` beside `RUST_LOG`.
     fn on(data: &Path, port: u16, env: &[(&str, &str)]) -> Result<Serve, String> {
         let log = data.with_extension(format!("serve-{port}-{}.log", std::process::id()));
-        let mut cmd = Command::new(EXE);
-        cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied());
+        let mut cmd = Serve::command(data, port);
+        cmd.envs(env.iter().copied());
         Serve::spawn(cmd, data, port, &log, Duration::from_secs(60))
     }
 
@@ -243,14 +251,6 @@ fn status_tells_one_start_from_the_next() {
     assert!(a.len() == 32 && b.len() == 32 && a != b, "{a} {b}");
 }
 
-/// Do what the daemon asks of a login shell (`-l -c command`) without reading a profile.
-fn login_shell(tmp: &TempDir, before: &str) -> PathBuf {
-    let shell = tmp.path().join("login-shell");
-    std::fs::write(&shell, format!("#!/bin/sh\n{before}\nexec /bin/sh -c \"$3\"\n")).unwrap();
-    std::fs::set_permissions(&shell, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    shell
-}
-
 /// A start's record is invalid until that start writes it (client.md 3): while a second start
 /// on the same directory and port holds the lock and does not serve yet (here, held in the
 /// login shell it reads PATH from), `status` says it is starting and names no port and no tag,
@@ -270,7 +270,7 @@ fn status_names_no_earlier_start_while_the_next_one_starts() {
     first.end();
     // A login shell that says it was entered, then waits for the test.
     let (entered, go) = (tmp.path().join("entered"), tmp.path().join("go"));
-    let shell = login_shell(&tmp, "touch \"$ENTERED\"\nwhile [ ! -f \"$GO\" ]; do /bin/sleep 0.05; done");
+    let shell = node::login_shell(tmp.path(), "touch \"$ENTERED\"\nwhile [ ! -f \"$GO\" ]; do /bin/sleep 0.05; done");
     let env = [("SHELL", shell.to_str().unwrap().to_string()), ("ENTERED", entered.to_str().unwrap().to_string()), ("GO", go.to_str().unwrap().to_string())];
     let second = {
         let (data, env) = (data.clone(), env.clone());
@@ -391,9 +391,9 @@ fn a_harness_given_by_path_is_started_with_its_own_adapter() {
     std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}.part' && mv '{0}.part' '{0}'\nexit 1\n", args.display())).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let given = format!("claude={}", program.display());
-    let mut cmd = Command::new(EXE);
     let port = free_port();
-    cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string(), "--harness", &given]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
+    let mut cmd = Serve::command(&data, port);
+    cmd.args(["--harness", &given]);
     let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     while !args.exists() {
@@ -430,12 +430,11 @@ fn a_harness_given_wrongly_is_refused_before_anything_starts() {
         (vec!["claude"], "NAME=PATH"),
         (vec!["claude=/bin/sh", "claude=/bin/ls"], "twice"),
     ] {
-        let mut cmd = Command::new(EXE);
-        cmd.args(["serve", "--data"]).arg(&data).args(["--port", &free_port().to_string()]);
+        let mut cmd = Serve::command(&data, free_port());
         for g in &given {
             cmd.args(["--harness", g]);
         }
-        let out = cmd.env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").output().unwrap();
+        let out = cmd.output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{given:?} was taken");
         assert!(err.contains(says), "{given:?}: {err}");
@@ -1425,10 +1424,8 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         let tmp = TempDir::new().unwrap();
         let data = tmp.path().join("demo");
         seed_masked(&data, "demo", 1, mask);
-        let mut cmd = Command::new(EXE);
-        cmd.env("SHELL", login_shell(&tmp, ""));
         let port = free_port();
-        cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
+        let mut cmd = Serve::command(&data, port);
         masked(&mut cmd, mask);
         let mut serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
         // The states it comes to, once the agents started again have taken what waited for
@@ -1477,11 +1474,10 @@ fn the_users_marker_reaches_no_process_serve_starts() {
     let names = tmp.path().join("names");
     std::fs::create_dir(&names).unwrap();
     // A login shell that tells its environment's names, then does what it was asked.
-    let shell = login_shell(&tmp, "env | sed 's/=.*//' > \"$FAKE_ENV_NAMES/login-$$.part\" && mv \"$FAKE_ENV_NAMES/login-$$.part\" \"$FAKE_ENV_NAMES/login-$$\"");
+    let shell = node::login_shell(tmp.path(), "env | sed 's/=.*//' > \"$FAKE_ENV_NAMES/login-$$.part\" && mv \"$FAKE_ENV_NAMES/login-$$.part\" \"$FAKE_ENV_NAMES/login-$$\"");
     let port = free_port();
-    let mut cmd = Command::new(EXE);
-    cmd.args(["serve", "--data"]).arg(&data).args(["--port", &port.to_string()]).env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env("WORKRIVER_STRAY", "1").env_remove("WORKRIVER_TOKEN");
-    cmd.env(workriver::dev::ENV_NAMES, &names).env("SHELL", &shell);
+    let mut cmd = Serve::command(&data, port);
+    cmd.env("WORKRIVER_STRAY", "1").env(workriver::dev::ENV_NAMES, &names).env("SHELL", &shell);
     let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
     // Each role's files, once the four agents the demo starts again have a sidecar and a
     // harness each.
@@ -1601,7 +1597,7 @@ fn each_data_directory_has_a_tag_of_its_own_and_keeps_it() {
         let tag = workriver::agents::sidecars::read_tag(&d).unwrap().expect("a seeded directory has its tag");
         let claim = workriver::dev::claim(&d).unwrap();
         assert_eq!(claim.tag, tag, "the tag is kept in its directory");
-        let settings = workriver::dev::sidecar_settings(&d, 12345, Path::new(EXE), claim.tag.clone());
+        let settings = workriver::dev::sidecar_settings(&d, 12345, Path::new(EXE), claim.tag, String::new());
         assert_eq!(settings.tag, tag);
         seen.push((id, generation, tag));
     }

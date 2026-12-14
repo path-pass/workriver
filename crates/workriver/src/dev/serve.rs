@@ -93,7 +93,7 @@ pub fn open(data: &Path, port: u16, given: &[(String, std::path::PathBuf)]) -> a
         Settings { data: data.to_path_buf(), port, me: me.clone(), timings: Timings::default(), before_listening: Some(super::user::before_listening(data.to_path_buf())) },
         // The sidecars are told the port `node` bound (0 included: it binds once, after the
         // user's token exists).
-        |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe, tag), h.clone())),
+        |h, port| Arc::new(Sidecars::new(super::sidecar_settings(data, port, &exe, tag, crate::node::login_path()), h.clone())),
     )?;
     let b = opened.parts().b;
     // The fake harness under both names the agents are started with, but a harness given by

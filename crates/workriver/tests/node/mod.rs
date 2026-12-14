@@ -31,6 +31,14 @@ pub mod deliver;
 pub mod daemon;
 pub mod procs;
 
+/// Do what the daemon asks of a login shell (`-l -c command`) without reading a profile.
+pub fn login_shell(dir: &std::path::Path, before: &str) -> std::path::PathBuf {
+    let (_, path) = tempfile::Builder::new().prefix("login-shell-").tempfile_in(dir).unwrap().keep().unwrap();
+    std::fs::write(&path, format!("#!/bin/sh\n{before}\nexec /bin/sh -c \"$3\"\n")).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    path
+}
+
 pub type Calling = Caller<'static, Sqlite>;
 
 /// The id of a message nobody posted. Only chat makes a message's id, so a test that needs

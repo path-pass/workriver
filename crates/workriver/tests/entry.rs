@@ -68,6 +68,14 @@ struct Serve {
 }
 
 impl Serve {
+    fn command(data: &Path) -> Command {
+        let mut cmd = Command::new(EXE);
+        cmd.args(["serve", "--data"]).arg(data).args(["--port", "0"]);
+        cmd.env("RUST_LOG", "debug").env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN");
+        cmd.env("SHELL", node::login_shell(data.parent().unwrap(), ""));
+        cmd
+    }
+
     /// `serve` on `data` as the user, once it says it serves.
     fn start(data: &Path) -> Serve {
         Serve::with(data, &[("WORKRIVER_USER", "1")]).unwrap_or_else(|e| panic!("serve did not start: {e}"))
@@ -77,8 +85,8 @@ impl Serve {
     /// when it ended first.
     fn with(data: &Path, env: &[(&str, &str)]) -> Result<Serve, String> {
         let log = data.with_extension(format!("serve-{}.log", std::process::id()));
-        let mut cmd = Command::new(EXE);
-        cmd.args(["serve", "--data"]).arg(data).args(["--port", "0"]).env("RUST_LOG", "debug").env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied());
+        let mut cmd = Serve::command(data);
+        cmd.envs(env.iter().copied());
         let mut child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
