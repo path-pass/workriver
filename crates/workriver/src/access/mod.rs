@@ -215,6 +215,19 @@ impl Secret {
         Secret(ids::hex(&b))
     }
 
+    pub(crate) fn read(text: String) -> Option<Self> {
+        Self::valid(&text).then_some(Self(text))
+    }
+
+    fn valid(text: &str) -> bool {
+        text.len() == 64 && text.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }
+
+    #[cfg(feature = "stand-in")]
+    pub fn sample() -> Self {
+        Self::new()
+    }
+
     /// The secret itself, to hand to the one who carries it: an agent's environment, the
     /// data directory. Never to a log.
     pub fn expose(&self) -> &str {
@@ -531,7 +544,7 @@ fn kind(bound: &Bound) -> &'static str {
 /// The first half of token → principal: what the token `given` is bound to. An unknown
 /// token, or one that ended (with its reason), is refused and taken for nobody.
 pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Error> {
-    if given.len() != 64 || !given.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+    if !Secret::valid(given) {
         return Err(Error::NotAuthenticated(Why::new("access.not_a_token", "not a token")));
     }
     let token = b.read(|view| b.token(O, view, given).map_err(Error::from))?;
@@ -566,7 +579,7 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
 
 /// A repeated O1 carries exactly the pair the start's X25 committed.
 pub(crate) fn launch_tokens<B: AccessStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Secret, Secret)>, Error> {
-    Ok(b.launch_tokens(O, view, agent, generation)?.map(|(a, s)| (Secret(a), Secret(s))))
+    Ok(b.launch_tokens(O, view, agent, generation)?)
 }
 
 /// The standing token of `kind`, made at the daemon's first start and the same after: the

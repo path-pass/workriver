@@ -420,8 +420,8 @@ fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
         model: None,
         dir: "/".into(),
         resume: None,
-        agent_token: "a".into(),
-        sidecar_token: "s".into(),
+        agent_token: crate::access::Secret::sample(),
+        sidecar_token: crate::access::Secret::sample(),
     };
     assert!(rt.spawn(&l).is_err(), "no lock kept: nothing started");
     assert!(rt.exec.hands.look_turn(&agent).is_none(), "the other execution still has the turn");

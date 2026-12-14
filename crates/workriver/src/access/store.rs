@@ -53,7 +53,7 @@ pub trait Port: Backend {
     fn token(&self, own: Own, view: &Self::View<'_>, secret: &str) -> Result<Option<Token>, Fault>;
 
     /// X25's original pair. A partial or revoked pair cannot authorize a start.
-    fn launch_tokens(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(String, String)>, Fault>;
+    fn launch_tokens(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(super::Secret, super::Secret)>, Fault>;
 
     /// The secret of the oldest live standing token of `kind`, if there is one.
     /// Needs: when read in a unit, no other unit adds one of that kind before it commits.

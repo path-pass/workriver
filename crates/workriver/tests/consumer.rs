@@ -2509,7 +2509,7 @@ fn a_failed_launch_ends_both_tokens_in_the_same_unit() {
     ).unwrap();
     let check = |live| {
         for token in [&launch.agent_token, &launch.sidecar_token] {
-            assert_eq!(workriver::access::authenticate(t.k.w.n.b, token).is_ok(), live);
+            assert_eq!(workriver::access::authenticate(t.k.w.n.b, token.expose()).is_ok(), live);
         }
     };
     check(true);
@@ -2731,8 +2731,15 @@ fn x25_reopening_a_claim_approves_once_and_never_replaces_an_ended_pair() {
     t.handle(not_started.clone());
     let again = t.m.last_launch.lock().unwrap().take().unwrap();
     assert!(first.agent_token == again.agent_token && first.sidecar_token == again.sidecar_token);
-    let printed = format!("{again:?}");
-    assert!(!printed.contains(&first.agent_token) && !printed.contains(&first.sidecar_token));
+    let order = agents::MachineOrder::Start(again);
+    let encoded = serde_json::to_vec(&order).unwrap();
+    let decoded: agents::MachineOrder = serde_json::from_slice(&encoded).unwrap();
+    let printed = format!("{order:?}{decoded:#?}");
+    let agents::MachineOrder::Start(launch) = decoded else { panic!("expected a start") };
+    for (sent, received) in [(&first.agent_token, launch.agent_token), (&first.sidecar_token, launch.sidecar_token)] {
+        assert!(*sent == received);
+        assert!(!printed.contains(sent.expose()) && !format!("{received:?}").contains(sent.expose()));
+    }
     t.no_failures();
     let db = t.k.w.n.raw();
     assert_eq!(db.execute("UPDATE token SET ended_at='2026-01-01T00:00:00Z' WHERE agent_id=?1 AND generation=?2", (x.as_str(), g)).unwrap(), 2);

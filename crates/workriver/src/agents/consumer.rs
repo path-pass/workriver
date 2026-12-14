@@ -854,8 +854,8 @@ impl Consumer {
                 model: start.model,
                 dir: start.dir,
                 resume: now.session.clone(),
-                agent_token: agent_token.expose().to_string(),
-                sidecar_token: sidecar_token.expose().to_string(),
+                agent_token,
+                sidecar_token,
             }))
         })?;
         let Some(launch) = launch else { return Ok(()) };

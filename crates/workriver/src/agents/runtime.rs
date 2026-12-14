@@ -10,7 +10,7 @@ use std::fmt;
 
 use workriver_sidecar::protocol::{FromDaemon, Hello, ToDaemon};
 
-use crate::access::Role;
+use crate::access::{Role, Secret};
 use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
 
 /// An action id (sidecar.md 3.4): what a sidecar keeps its record by. Its text is the
@@ -56,7 +56,7 @@ pub struct ChildId(pub u64);
 
 /// What a launch starts (runtime.md 9; data.md 6.2). Its tokens are secrets: `Debug` shows
 /// none of them.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 #[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub struct Launch {
     pub agent: AgentId,
@@ -74,22 +74,26 @@ pub struct Launch {
     /// The harness's own session to resume, when the agent has one (runtime.md 7).
     pub resume: Option<String>,
     /// For the agent's environment (`WORKRIVER_TOKEN`).
-    pub agent_token: String,
+    #[cfg_attr(feature = "stand-in", serde(with = "token"))]
+    pub agent_token: Secret,
     /// For the sidecar's: its connection only.
-    pub sidecar_token: String,
+    #[cfg_attr(feature = "stand-in", serde(with = "token"))]
+    pub sidecar_token: Secret,
 }
 
-impl fmt::Debug for Launch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Launch")
-            .field("agent", &self.agent)
-            .field("generation", &self.generation)
-            .field("role", &self.role)
-            .field("harness", &self.harness)
-            .field("harness_path", &self.harness_path)
-            .field("model", &self.model)
-            .field("dir", &self.dir)
-            .finish_non_exhaustive()
+// Only a launch on the test link carries these fields. Secret itself
+// cannot be serialized by a derived implementation elsewhere.
+#[cfg(feature = "stand-in")]
+mod token {
+    use super::Secret;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(token: &Secret, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(token.expose())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Secret, D::Error> {
+        Secret::read(String::deserialize(d)?).ok_or_else(|| serde::de::Error::custom("invalid launch token"))
     }
 }
 

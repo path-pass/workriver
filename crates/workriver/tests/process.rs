@@ -197,8 +197,8 @@ fn auto_reap(args: &[String]) -> i32 {
         model: None,
         dir: "/".into(),
         resume: None,
-        agent_token: "a".into(),
-        sidecar_token: "s".into(),
+        agent_token: workriver::access::Secret::sample(),
+        sidecar_token: workriver::access::Secret::sample(),
     };
     match rt.spawn(&l) {
         Err(Fail::Failed(why)) => {

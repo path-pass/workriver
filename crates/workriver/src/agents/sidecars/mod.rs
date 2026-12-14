@@ -613,8 +613,8 @@ impl Sidecars {
             .arg("--lock-fd")
             .arg(fd.to_string())
             .arg(&path)
-            .env(wl::SIDECAR_TOKEN, &l.sidecar_token)
-            .env(wl::AGENT_TOKEN, &l.agent_token)
+            .env(wl::SIDECAR_TOKEN, l.sidecar_token.expose())
+            .env(wl::AGENT_TOKEN, l.agent_token.expose())
             .env(wl::MARKER, self.marker(l))
             .stdin(Stdio::null())
             .stdout(log)
@@ -911,8 +911,8 @@ mod tests {
             model: None,
             dir: "/".into(),
             resume: None,
-            agent_token: "a".into(),
-            sidecar_token: "s".into(),
+            agent_token: crate::access::Secret::sample(),
+            sidecar_token: crate::access::Secret::sample(),
         }
     }
 

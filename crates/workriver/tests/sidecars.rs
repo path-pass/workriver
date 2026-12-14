@@ -57,8 +57,8 @@ fn launch(agent: &AgentId) -> Launch {
         model: None,
         dir: "/".into(),
         resume: None,
-        agent_token: "agent-token".into(),
-        sidecar_token: "sidecar-token".into(),
+        agent_token: workriver::access::Secret::sample(),
+        sidecar_token: workriver::access::Secret::sample(),
     }
 }
 

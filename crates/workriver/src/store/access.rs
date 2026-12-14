@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
+use crate::access::Secret;
 use crate::access::store::{AccessChanged, Bound, Own, Port, Standing, Token};
 use crate::ids::AgentId;
 
@@ -68,7 +69,7 @@ impl Port for Sqlite {
         Ok(Some(Token { bound, ended }))
     }
 
-    fn launch_tokens(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(String, String)>, Fault> {
+    fn launch_tokens(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Secret, Secret)>, Fault> {
         let mut query = view.conn().prepare_cached(
             "SELECT kind, secret, ended_at FROM token WHERE agent_id=?1 AND generation=?2"
         ).map_err(fault)?;
@@ -84,7 +85,7 @@ impl Port for Sqlite {
                 "sidecar" if sidecar_token.is_none() => &mut sidecar_token,
                 _ => return Err(broken()),
             };
-            *token = Some(row.get(1).map_err(fault)?);
+            *token = Some(Secret::read(row.get(1).map_err(fault)?).ok_or_else(broken)?);
         }
         match (agent_token, sidecar_token) {
             (None, None) => Ok(None),
