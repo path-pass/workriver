@@ -703,8 +703,8 @@ refused at `hello`: a `give` whose outer part does not parse is a frame that doe
 - **A `hello` whose `file` is not the one a position names** is of a file that replaced
   it: the position is at the new file's beginning, and every row of the start in it is
   applied above 0. What the lost rows said is not known and is not made up. A `hello` of
-  the same file with a `head` below a position changes nothing: its rows up to the position
-  were applied. (The agent's note "its output file was replaced" is not built yet.)
+  the same file with a `head` below the recorded position is refused on that connection
+  alone. The reason stays beside the agent until a binding or a proven death (machines.md 7.3).
 - **A live frame of a start the row has left ends its binding**, before any other
   exit (a report already applied) and again in every unit that moves a position.
 - At a binding the consumer reads the position in this `hello`'s file and publishes

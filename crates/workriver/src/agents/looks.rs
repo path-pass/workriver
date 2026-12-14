@@ -24,6 +24,8 @@ pub struct Look {
     pub seen: Option<(Unknown, Instant)>,
     pub last: Option<Instant>,
     pub cannot_end: bool,
+    /// The last hello offered an older copy of this start's file.
+    pub file_older: bool,
 }
 
 /// What one look did to the line: whether it moved what the line reads, and, while the lock
@@ -74,6 +76,10 @@ impl Looks {
     /// whether the line reads it for the first time.
     pub fn cannot_end(&self, agent: &AgentId, generation: u32) -> bool {
         self.with(agent, generation, |l| !std::mem::replace(&mut l.cannot_end, true))
+    }
+
+    pub(super) fn file_older(&self, agent: &AgentId, generation: u32) {
+        self.with(agent, generation, |l| l.file_older = true);
     }
 
     /// The agent's start bound, or is known dead: nothing of what was seen holds.

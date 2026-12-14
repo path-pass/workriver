@@ -453,6 +453,9 @@ impl Consumer {
             if a.state == AgentState::Stopped {
                 return Ok(Err(format!("generation {generation} of agent {id} is known dead")));
             }
+            if hello.head < at(ag, B::view(unit), id, generation, &hello.file)? {
+                return Ok(Ok(None));
+            }
             let was = a.clone();
             if hello.session.is_some() {
                 a.session = hello.session.clone();
@@ -480,10 +483,17 @@ impl Consumer {
             if a != was {
                 ag.b.update_agent(O, unit, &a)?;
             }
-            Ok::<_, Error>(Ok(a))
+            Ok::<_, Error>(Ok(Some(a)))
         });
         let a = match taken {
-            Ok(Ok(a)) => a,
+            Ok(Ok(Some(a))) => a,
+            Ok(Ok(None)) => {
+                tracing::warn!(agent = %id, generation, "this agent's file is older than what was stored from it");
+                ag.looks.file_older(id, generation);
+                out.agents = true;
+                ag.runtime.hang_up(conn);
+                return Ok(());
+            }
             Ok(Err(why)) => {
                 tracing::info!(agent = %id, generation, why, "a hello is refused");
                 ag.runtime.hang_up(conn);

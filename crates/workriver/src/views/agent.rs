@@ -237,7 +237,7 @@ mod tests {
         let now = Instant::now();
         let none = Closes { arrived: None, accounted: false };
         let owed = Closes { arrived: Some(By::Human), accounted: false };
-        let seen = |u: Unknown, ago: Duration| Look { seen: Some((u, now - ago)), last: Some(now), cannot_end: false };
+        let seen = |u: Unknown, ago: Duration| Look { seen: Some((u, now - ago)), last: Some(now), ..Look::default() };
         let held = seen(Unknown::Held, SILENCE);
         let young = seen(Unknown::Held, SILENCE - Duration::from_secs(1));
         let runs = seen(Unknown::Runs, Duration::ZERO);

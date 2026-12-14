@@ -887,6 +887,7 @@ fn a_hello_that_does_not_state_the_fact_empties_it() {
     assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"));
     // The first hello this start sent states no fact.
     let hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f { ToDaemon::Hello(h) => Some(h.clone()), _ => None })).unwrap();
+    let hello = p::Hello { head: t.position(&x).unwrap().1, ..hello };
     assert_eq!(hello.unusable, None);
     t.handle(Event::Connected { conn: agents::Conn(9100), agent: x.clone(), generation: t.agent(&x).generation, hello: Box::new(hello) });
     assert_eq!(t.agent(&x).unusable_reason, None, "what a hello states is what holds");
@@ -1168,8 +1169,7 @@ fn a_stopped_worker_s_waiting_message_goes_on_to_its_resume() {
 
 // T2: a position is a position in a file.
 
-/// The same file seen again with a head below the position is the same file: nothing is
-/// written at the `hello`, and nothing the position passed is applied again.
+/// A shorter file cannot replace this binding or disturb the others.
 #[test]
 fn a_hello_of_the_same_file_writes_no_position() {
     let t = up();
@@ -1177,8 +1177,18 @@ fn a_hello_of_the_same_file_writes_no_position() {
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.handle(Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } });
     let before = position(&t, &x);
+    let other = manager_up(&t);
+    let kept = t.consumer.borrow().bound(&other).unwrap();
     hello_again(&t, &x, agents::Conn(8010), 5, None);
     assert_eq!(position(&t, &x), before);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, conn);
+    assert_eq!(t.consumer.borrow().bound(&other), Some(kept));
+    assert!(t.looks.of(&x, t.agent(&x).generation).file_older);
+    hello_again(&t, &x, agents::Conn(8011), 100, None);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(8011));
+    assert!(!t.looks.of(&x, t.agent(&x).generation).file_older);
+    hello_again(&t, &x, agents::Conn(8012), 0, Some("replacement"));
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(8012));
 }
 
 #[test]
@@ -1358,6 +1368,7 @@ fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_alone() {
         _ => None,
     }))
     .unwrap();
+    hello.head = t.position(&x).unwrap().1;
     hello.session = Some("fresh session value".into());
     t.k.w.n.raw().execute_batch("CREATE TRIGGER fail_hello BEFORE UPDATE OF session ON agent BEGIN SELECT RAISE(ABORT, 'temporary'); END").unwrap();
     let before = t.failures.borrow().len();
@@ -1814,6 +1825,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
                     _ => None,
                 }))
                 .unwrap();
+                hello.head = at;
                 hello.state = h.state;
                 hello.turn = turn;
                 hello.unusable = h.unusable.clone();
@@ -2650,7 +2662,7 @@ fn x2_a_team_stopped_before_the_first_give_gets_its_close_first() {
     let db = t.k.w.n.raw();
     db.execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
     let conn = agents::Conn(9070);
-    hello_again(&t, &x, conn, 1, None);
+    hello_again(&t, &x, conn, t.position(&x).unwrap().1, None);
     assert_eq!(closes_by(&t, &x), vec!["workriver"]);
     assert!(given_on(&t, conn, &close_of(&t, &x)));
     t.no_failures();
@@ -2664,7 +2676,7 @@ fn x2_a_failed_close_never_gives_an_empty_first_batch() {
     db.execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
     db.execute_batch("CREATE TRIGGER no_close BEFORE INSERT ON delivery WHEN NEW.kind='close' BEGIN SELECT RAISE(ABORT,'no close'); END").unwrap();
     let conn = agents::Conn(9071);
-    hello_again(&t, &x, conn, 1, None);
+    hello_again(&t, &x, conn, t.position(&x).unwrap().1, None);
     let out = t.m.out.lock().unwrap();
     assert!(!out.iter().any(|o| matches!(o, Out::Publish(c, _) if *c == conn)));
     assert!(out.iter().any(|o| matches!(o, Out::HangUp(c) if *c == conn)));
