@@ -12,7 +12,7 @@
 //! - `status --data <dir>`: what the sign-in page shows: whether the daemon serves, where.
 //! - `host <dir>` and `--fake-harness`: the roles its sidecars and their harness play.
 //!
-//! `serve` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
+//! `serve`, `machine` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
 //! `WORKRIVER_TOKEN`; anything else is refused before anything is touched.
 #![deny(unused_must_use, unused_variables)]
 
@@ -30,6 +30,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    #[command(hide = true)]
+    Machine {
+        #[arg(long)]
+        data: PathBuf,
+        #[arg(long)]
+        port: u16,
+        #[arg(long)]
+        socket: PathBuf,
+    },
     /// Run the daemon on a data directory, its agents on the fake harness.
     Serve {
         #[arg(long)]
@@ -94,6 +103,24 @@ fn main() {
         std::process::exit(dev::fake_harness());
     }
     let code = match Cli::parse().cmd {
+        Cmd::Machine { data, port, socket } => {
+            // SAFETY: as for serve, before any thread starts.
+            let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {
+                let data = std::path::absolute(data)?;
+                dev::where_seeded(&data)?;
+                let dev::Claim { me, tag, held: _held, .. } = dev::claim(&data)?;
+                let settings = dev::sidecar_settings(&data, port, &std::env::current_exe()?, tag);
+                let machine = workriver::machine::Machine::new(me, socket, settings)?;
+                machine.run(|_| {})
+            });
+            match start {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    1
+                }
+            }
+        }
         Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
         // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
         // removed before anything is started (rule 2 point 3).

@@ -239,3 +239,19 @@ pub(crate) mod token {
         Secret::read(String::deserialize(d)?).ok_or_else(|| serde::de::Error::custom("invalid launch token"))
     }
 }
+
+/// The sidecar protocol travels inside the frame, including all of
+/// hello. Only the data service binds an agent to a connection.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Up {
+    Frame { conn: u64, frame: workriver_sidecar::protocol::ToDaemon },
+    End { conn: u64 },
+    Look { agent: String, generation: u32, shows: crate::agents::Observed, left: Option<Result<Option<Duration>, String>> },
+    Exited { agent: String, generation: u32, child: u64, error: Option<String> },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Down {
+    Send { conn: u64, frame: workriver_sidecar::protocol::FromDaemon },
+    HangUp { conn: u64 },
+}

@@ -5,19 +5,25 @@ use std::io::ErrorKind;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use anyhow::bail;
-use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::oneshot;
-use axum::{Extension, Router, extract::{Request, State}, http::StatusCode, response::{IntoResponse, Response}, routing::get};
+use anyhow::{Context, bail};
+use axum::{Extension, Router, extract::{Request, State}, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}, routing::{get, post}};
 use hyper_util::rt::TokioIo;
-use crate::http::Accepted;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio_tungstenite::{WebSocketStream, tungstenite::{handshake::server::create_response, protocol::{Role, frame::coding::CloseCode}}};
+use workriver_sidecar::protocol::FromDaemon;
+use workriver_unit::Backend;
 
-use super::wire::{self, Link, Opening};
+use super::wire::{self, Down, Frame, Link, Opening, Up};
+use crate::access::{self, Caller, Connection, Facts, Secret};
+use crate::agents::{ChildId, Conn, Event, Handle, Report};
+use crate::http::Accepted;
 use crate::ids::MachineId;
+use crate::node::Parts;
 use crate::{projects, store::Sqlite};
 
 pub struct Listener {
@@ -49,7 +55,9 @@ impl Listener {
     }
 
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
-        let app = Router::new().route(wire::ENDPOINT, get(upgrade)).with_state(server);
+        let app = Router::new().route(wire::ENDPOINT, get(upgrade))
+            .route("/api/v1/sidecar", post(sidecar))
+            .with_state(server);
         let (_stop, stop) = oneshot::channel();
         crate::http::serve_within(self.socket, app, stop, crate::http::MOST_CONNECTIONS).await;
         Ok(())
@@ -62,11 +70,15 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     if ids.next().is_some() { return StatusCode::BAD_REQUEST.into_response() }
     let Ok(place) = server.opening.clone().try_acquire_owned() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
     let on = hyper::upgrade::on(&mut req);
-    let Ok(response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Ok(mut response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
+    // A check for an earlier upgrade must never reserve a number on its
+    // replacement, even when both belong to the same machine process.
+    let binding = workriver_unit::new_id();
+    response.headers_mut().insert("x-workriver-link", binding.parse().unwrap());
     tokio::spawn(async move {
         let serve = async {
             let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(on.await?)), Role::Server, Some(wire::config())).await;
-            server.connection(id, Link::new(socket), accepted.at + wire::SILENCE, place).await
+            server.connection(id, binding, Link::new(socket), accepted.at + wire::SILENCE, place).await
         };
         tokio::select! {
             _ = accepted.closed.changed() => {}
@@ -84,24 +96,52 @@ pub struct Refusal {
     pub reason: String,
 }
 
+async fn sidecar(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response {
+    let Some(id) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
+    match server.check(id, &headers).await {
+        StatusCode::OK => "ok".into_response(),
+        status => status.into_response(),
+    }
+}
+
+struct Sidecar {
+    conn: Conn,
+    caller: Caller<'static, Sqlite>,
+    room: Arc<Semaphore>,
+    closing: bool,
+}
+
 struct Bound {
     opening: Arc<Opening>,
+    binding: String,
+    sidecars: HashMap<u64, Sidecar>,
+    down: mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>,
     // Replacing the binding drops the sender and wakes the old connection.
     _end: oneshot::Sender<()>,
 }
 
 pub struct Server {
     db: Arc<Sqlite>,
-    // Four unfinished inventories can hold at most four 64 MiB frames.
-    // They never take the places reserved for HTTP or established links.
-    opening: Arc<tokio::sync::Semaphore>,
+    // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
+    opening: Arc<Semaphore>,
+    data: Option<(Parts, Handle)>,
+    next: AtomicU64,
+    #[cfg(feature = "stand-in")]
+    pub notice: Option<Arc<dyn Fn(&Event) + Send + Sync>>,
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
 }
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, opening: Arc::new(tokio::sync::Semaphore::new(4)), bound: Mutex::default(), refused: Mutex::default() }
+        Self { db, opening: Arc::new(Semaphore::new(4)), data: None, next: AtomicU64::new(1),
+            #[cfg(feature = "stand-in")]
+            notice: None,
+            bound: Mutex::default(), refused: Mutex::default() }
+    }
+
+    pub(crate) fn on(db: Arc<Sqlite>, parts: Parts, handle: Handle) -> Self {
+        Self { data: Some((parts, handle)), ..Self::new(db) }
     }
 
     pub fn bound(&self, id: &MachineId) -> Option<Arc<Opening>> {
@@ -112,8 +152,7 @@ impl Server {
         self.refused.lock().unwrap().get(id).cloned()
     }
 
-    async fn connection(&self, id: MachineId, mut link: Link, until: tokio::time::Instant, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
-        use workriver_unit::Backend;
+    async fn connection(&self, id: MachineId, binding: String, mut link: Link, until: tokio::time::Instant, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
         // Only a complete M1 (or a frame rejected for size) is an
         // opening. EOF, silence and a failed upgrade are transport ends.
         let frame = tokio::select! {
@@ -159,33 +198,192 @@ impl Server {
             }
         };
         drop(place);
-        let (end, replaced) = oneshot::channel();
-        self.bound.lock().unwrap().insert(id.clone(), Bound { opening: opening.clone(), _end: end });
-        let _binding = Binding { server: self, id, opening };
-        tokio::select! {
-            _ = replaced => link.close(CloseCode::Normal, "connection replaced").await,
-            message = link.read() => {
-                message?;
-                bail!("unexpected machine frame after opening");
+        let (end, mut replaced) = oneshot::channel();
+        // Each sidecar has its own buffer and room for an ordered end.
+        let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
+        let (down, mut frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
+        let new = Bound { opening: opening.clone(), binding, sidecars: HashMap::new(), down, _end: end };
+        {
+            let mut bound = self.bound.lock().unwrap();
+            if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
+        }
+        let guard = Binding { server: self, id, opening };
+        if let Some((_, queue)) = &self.data {
+            queue.put(Event::LinkOpened { machine: guard.id.clone() });
+        }
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut replaced => {
+                    link.close(CloseCode::Normal, "connection replaced").await;
+                    return Ok(());
+                }
+                Some((frame, _permit)) = frames.recv() => link.send(Frame::encode(&frame)?).await?,
+                message = link.read() => guard.receive(message?.decode()?).await?,
             }
         }
-        Ok(())
+    }
+
+    fn lost(&self, old: Bound) {
+        if let Some((_, queue)) = &self.data {
+            for s in old.sidecars.into_values() { queue.put(Event::LinkLost { conn: s.conn }) }
+        }
+    }
+
+    async fn check(&self, id: MachineId, headers: &HeaderMap) -> StatusCode {
+        use StatusCode as S;
+        let Some((parts, _)) = &self.data else { return S::SERVICE_UNAVAILABLE };
+        let Some(binding) = header(headers, "x-workriver-link") else { return S::BAD_REQUEST };
+        let Some(local) = header(headers, "x-workriver-connection").and_then(|s| s.parse::<u64>().ok()) else { return S::BAD_REQUEST };
+        let Some(token) = crate::http::sidecar::bearer(headers) else { return S::UNAUTHORIZED };
+        let opening = self.bound.lock().unwrap().get(&id).filter(|b| b.binding == binding).map(|b| b.opening.clone());
+        let Some(opening) = opening else { return S::SERVICE_UNAVAILABLE };
+        let parts = *parts;
+        let check = tokio::task::spawn_blocking(move || caller(parts, &opening, &token)).await;
+        let caller = match check {
+            Ok(Ok(t)) => t,
+            Ok(Err(access::Error::NotAuthenticated(_))) => return S::UNAUTHORIZED,
+            _ => return S::SERVICE_UNAVAILABLE,
+        };
+        let mut all = self.bound.lock().unwrap();
+        let Some(bound) = all.get_mut(&id).filter(|b| b.binding == binding) else { return S::SERVICE_UNAVAILABLE };
+        if bound.sidecars.contains_key(&local) || bound.sidecars.len() >= crate::http::MOST_CONNECTIONS {
+            return S::SERVICE_UNAVAILABLE;
+        }
+        let conn = Conn(self.next.fetch_add(1, Ordering::Relaxed));
+        let room = Arc::new(Semaphore::new(crate::agents::sidecars::Bounds::default().buffer));
+        bound.sidecars.insert(local, Sidecar { conn, caller, room, closing: false });
+        S::OK
+    }
+
+    pub fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        self.send(to, Some(frame))
+    }
+
+    pub fn hang_up(&self, to: Conn) {
+        self.send(to, None);
+    }
+
+    fn send(&self, to: Conn, frame: Option<FromDaemon>) -> bool {
+        let mut all = self.bound.lock().unwrap();
+        for b in all.values_mut() {
+            let Some((&conn, sidecar)) = b.sidecars.iter_mut().find(|(_, s)| s.conn == to) else { continue };
+            if sidecar.closing { return false }
+            if let Some(frame) = frame && let Ok(place) = sidecar.room.clone().try_acquire_owned() {
+                return b.down.try_send((Down::Send { conn, frame }, Some(place))).is_ok();
+            }
+            sidecar.closing = true;
+            let _ = b.down.try_send((Down::HangUp { conn }, None));
+            return false;
+        }
+        false
+    }
+
+    pub fn hang_up_all(&self) {
+        for (_, b) in self.bound.lock().unwrap().drain() { self.lost(b) }
     }
 }
 
-// Also runs if the task is aborted. A late disconnect has no claim on a
-// new connection, even with the very same M1.
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(value)
+}
+
+fn caller(parts: Parts, opening: &Opening, token: &Secret) -> Result<Caller<'static, Sqlite>, access::Error> {
+    let credential = access::authenticate(parts.b, token.expose())?;
+    let caller = Caller::new(credential, Connection { on_hello: true }, parts.facts);
+    parts.b.read(|view| {
+        let wrong = || access::Error::NotAuthenticated("not a sidecar on this machine".into());
+        let p = caller.principal(view)?;
+        let (id, _) = p.sidecar().ok_or_else(wrong)?;
+        let row = parts.facts.agent(view, id)?.ok_or_else(wrong)?;
+        let machine = row.agent.machine.filter(|m| m.as_str() == opening.machine).ok_or_else(wrong)?;
+        let m = projects::machine(parts.b, view, &machine)?.ok_or_else(wrong)?;
+        if m.state != projects::MachineState::Active || m.command_table.as_ref() != Some(&opening.ledger) {
+            return Err(wrong());
+        }
+        Ok(())
+    })?;
+    Ok(caller)
+}
+
 struct Binding<'a> {
     server: &'a Server,
     id: MachineId,
     opening: Arc<Opening>,
 }
 
+impl Binding<'_> {
+    // Lookup and enqueue are both fenced by this M1. A check may have
+    // finished after its link was replaced, even by the same machine start.
+    fn current<T>(&self, f: impl FnOnce(&mut Bound) -> T) -> Option<T> {
+        self.server.bound.lock().unwrap().get_mut(&self.id)
+            .filter(|b| Arc::ptr_eq(&b.opening, &self.opening)).map(f)
+    }
+
+    async fn receive(&self, up: Up) -> anyhow::Result<()> {
+        let (parts, queue) = self.server.data.as_ref().context("unexpected machine frame after opening")?;
+        let parts = *parts;
+        let event = match up {
+            Up::End { conn } => {
+                self.current(|b| {
+                    if let Some(s) = b.sidecars.remove(&conn) { queue.put(Event::Disconnected { conn: s.conn }) }
+                });
+                return Ok(());
+            }
+            Up::Frame { conn, frame } => {
+                let Some((conn, c)) = self.current(|b| b.sidecars.get(&conn).filter(|s| !s.closing).map(|s| (s.conn, s.caller.clone()))).flatten() else { return Ok(()) };
+                let judged = tokio::task::spawn_blocking(move || {
+                    let (agent, event) = parts.agents.frame(&c, conn, frame)?;
+                    if let Event::Connected { generation, hello, .. } = &event
+                        && (hello.agent != agent.as_str() || hello.generation != *generation)
+                    {
+                        return Err(access::Error::NotAuthenticated("hello differs from the token".into()));
+                    }
+                    Ok(event)
+                }).await?;
+                let Ok(event) = judged else {
+                    self.server.publish(conn, FromDaemon::Refused { reason: "sidecar identity".into() });
+                    self.server.hang_up(conn);
+                    return Ok(());
+                };
+                event
+            }
+            report => {
+                let id = self.id.clone();
+                let Some(event) = tokio::task::spawn_blocking(move || {
+                    let (agent, generation) = match &report {
+                        Up::Look { agent, generation, .. } | Up::Exited { agent, generation, .. } => (crate::ids::AgentId::parse(agent)?, *generation),
+                        _ => unreachable!(),
+                    };
+                    let valid = parts.b.read(|v| Ok::<_, workriver_unit::Fault>(parts.facts.agent(v, &agent)?.is_some_and(|r| {
+                        r.agent.machine.as_ref() == Some(&id) && r.agent.generation == generation
+                    })))?;
+                    Ok::<_, anyhow::Error>(valid.then(|| match report {
+                        Up::Look { shows, left, .. } => Event::Report { agent, generation, report: Report::Observed { shows, left } },
+                        Up::Exited { child, error, .. } => Event::ChildExited { agent, generation, child: ChildId(child), error },
+                        _ => unreachable!(),
+                    }))
+                }).await?? else { return Ok(()) };
+                event
+            }
+        };
+        #[cfg(feature = "stand-in")]
+        if let Some(tap) = &self.server.notice { tap(&event) }
+        if let Some(admit) = self.current(|_| queue.admit(event)) {
+            let queued = admit.await;
+            self.current(|_| queue.enqueue(queued));
+        }
+        Ok(())
+    }
+}
+
 impl Drop for Binding<'_> {
     fn drop(&mut self) {
         let mut bound = self.server.bound.lock().unwrap();
         if bound.get(&self.id).is_some_and(|b| Arc::ptr_eq(&b.opening, &self.opening)) {
-            bound.remove(&self.id);
+            self.server.lost(bound.remove(&self.id).unwrap());
         }
     }
 }

@@ -20,7 +20,7 @@ mod needs;
 mod projects;
 pub mod session;
 mod shell;
-mod sidecar;
+pub(crate) mod sidecar;
 mod team;
 mod todos;
 pub mod wire;
@@ -186,8 +186,15 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Admitted<S> {
 
 /// The local listener's routes, one line a file of them.
 pub fn router(entry: Arc<Entry>) -> Router {
-    Router::new()
-        .merge(sidecar::routes())
+    routes(Router::new().merge(sidecar::routes()), entry)
+}
+
+pub(crate) fn data_router(entry: Arc<Entry>) -> Router {
+    routes(Router::new(), entry)
+}
+
+fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
+    router
         .merge(session::routes())
         .merge(projects::routes())
         .merge(inputs::routes())

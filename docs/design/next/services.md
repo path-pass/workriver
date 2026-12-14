@@ -178,6 +178,12 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   At most four upgrades at a time may be waiting for that check. M1 must arrive
   whole within 30 seconds of accept, even if pongs keep coming. Only a rejected
   opening for a machine in the records leaves a refusal on that machine.
+  The upgrade response names that connection in `x-workriver-link`. Before a
+  sidecar's local upgrade the machine service posts its token, the machine id,
+  that link and the local connection number to `/api/v1/sidecar`. Only the
+  bound link can register a sidecar. A rejected credential gets 401. No link
+  or no complete answer within 10 seconds gets 503. The number and caller
+  stay together until that sidecar disconnects or that link ends.
 - **Everything the machine service sends up the WebSocket leaves it through one queue,
   in the order it happened there**: a sidecar's frame passed on, a connection's end, an
   observation made. The data service handles them one at a time in that order. This is

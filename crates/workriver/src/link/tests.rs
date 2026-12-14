@@ -78,7 +78,7 @@ async fn socket_path_counts_bytes_and_the_terminator() {
     assert!(err.contains(path.to_str().unwrap()) && err.contains(&max.to_string()), "{err}");
     fs::create_dir_all(d(n + 1).join("agents")).unwrap();
     let r = Record::open(&d(n + 1)).unwrap();
-    assert!(Client::new(machine(), Arc::new(r)).run(&path, Vec::new).await.is_err());
+    assert!(Client::new(machine(), Arc::new(r)).run(&path, Vec::new, None).await.is_err());
 }
 
 fn machine() -> MachineId {
@@ -338,7 +338,7 @@ async fn the_machine_reopens_with_the_same_start_and_backs_off_until_a_long_conn
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     fs::create_dir(d.path().join("agents")).unwrap();
     let client = Client::new(machine(), Arc::new(Record::open(d.path()).unwrap()));
-    let running = tokio::spawn(async move { client.run(&path, Vec::new).await });
+    let running = tokio::spawn(async move { client.run(&path, Vec::new, None).await });
     let mut start = None;
     for (delay, live) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (16, 0), (30, 30), (30, 31), (1, 0)] {
         let then = Instant::now();
@@ -576,4 +576,31 @@ async fn a_frame_keeps_arriving_past_thirty_seconds() {
         _ = slow => unreachable!()
     }
     assert!(began.elapsed() > wire::SILENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_one_complete_sidecar_answer_within_the_deadline_admits() {
+    use axum::http::StatusCode;
+    let check = async |answer: &[u8], close: bool| {
+        let (mut a, b) = UnixStream::pair().unwrap();
+        b.writable().await.unwrap();
+        assert_eq!(b.try_write(answer).unwrap(), answer.len());
+        if close { drop(b); }
+        tokio::time::timeout(crate::http::HEAD_WITHIN, client::answer(&mut a)).await.ok()
+            .and_then(Result::ok).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    };
+    assert_eq!(check(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", true).await, 200);
+    assert_eq!(check(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n", true).await, 401);
+    for bad in [
+        &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok!"[..],
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n",
+        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n",
+        b"HTTP/1.1 200 OK\nContent-Length: 2\n\nok",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\nok",
+    ] {
+        assert_eq!(check(bad, true).await, 503);
+    }
+    assert_eq!(check(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false).await, 503);
 }

@@ -23,6 +23,7 @@ pub mod http;
 pub mod ids;
 pub mod inputs;
 pub mod link;
+pub mod machine;
 pub mod merges;
 pub mod metrics;
 pub mod node;

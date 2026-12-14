@@ -1809,3 +1809,19 @@ fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
     node::store::thread_replies(&w, root, roots, each, top);
     w.execute_batch("COMMIT").unwrap();
 }
+
+/// The machine entry is for the user's own launch. It owns no public command yet.
+#[test]
+fn the_hidden_machine_entry_checks_the_user_before_touching_the_directory() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("machine");
+    let help = Command::new(EXE).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(!String::from_utf8(help.stdout).unwrap().lines().any(|l| l.trim_start().starts_with("machine ")));
+    let denied = Command::new(EXE).args(["machine", "--data"]).arg(&data)
+        .args(["--port", "0", "--socket"]).arg(root.path().join("api.sock"))
+        .env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").output().unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8(denied.stderr).unwrap().contains("WORKRIVER_USER"));
+    assert!(!data.exists());
+}

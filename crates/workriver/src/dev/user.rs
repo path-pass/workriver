@@ -216,10 +216,13 @@ impl Direct {
         let text = format!("{head}\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\r\n");
         self.stream.set_write_timeout(Some(self.left(until)?))?;
         self.stream.write_all(text.as_bytes()).context("the request could not be sent")?;
-        crate::http::response::read(|buf| {
+        let mut reader = crate::http::response::Reader::default();
+        let mut buf = [0; 4096];
+        loop {
             self.stream.set_read_timeout(Some(self.left(until)?))?;
-            Ok(self.stream.read(buf)?)
-        })
+            let n = self.stream.read(&mut buf)?;
+            if let Some(answer) = reader.push(&buf[..n])? { return Ok(answer) }
+        }
     }
 }
 

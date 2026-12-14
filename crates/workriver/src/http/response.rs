@@ -1,24 +1,21 @@
 //! A single final HTTP/1.1 answer. Both the head and body are bounded
 //! at 64 KiB. The caller gives every read the remainder of one deadline.
-use anyhow::{Context, anyhow, bail, ensure};
+use anyhow::{anyhow, bail, ensure};
 
-pub(crate) fn read(mut receive: impl FnMut(&mut [u8]) -> anyhow::Result<usize>) -> anyhow::Result<(u16, Vec<u8>)> {
-    const LIMIT: usize = 64 * 1024;
-    let mut bytes = Vec::new();
-    let mut fill = |bytes: &mut Vec<u8>| -> anyhow::Result<()> {
-        let mut buf = [0; 4096];
-        let n = receive(&mut buf).context("the daemon's answer did not come")?;
-        ensure!(n != 0, "the daemon closed the connection before it answered");
-        bytes.extend_from_slice(&buf[..n]);
-        Ok(())
-    };
-    loop {
-        fill(&mut bytes)?;
+#[derive(Default)]
+pub(crate) struct Reader(Vec<u8>);
+
+impl Reader {
+    pub(crate) fn push(&mut self, part: &[u8]) -> anyhow::Result<Option<(u16, Vec<u8>)>> {
+        const LIMIT: usize = 64 * 1024;
+        ensure!(!part.is_empty(), "the daemon closed the connection before it answered");
+        let bytes = &mut self.0;
+        bytes.extend_from_slice(part);
         let mut headers = [httparse::EMPTY_HEADER; 32];
         let mut answer = httparse::Response::new(&mut headers);
         let httparse::Status::Complete(at) = answer.parse(&bytes)? else {
             ensure!(bytes.len() < LIMIT, "the answer's head is too long");
-            continue;
+            return Ok(None);
         };
         ensure!(at <= LIMIT, "the answer's head is too long");
         let head = &bytes[..at];
@@ -37,10 +34,10 @@ pub(crate) fn read(mut receive: impl FnMut(&mut [u8]) -> anyhow::Result<usize>) 
         }
         let length = length.ok_or_else(|| anyhow!("missing length"))?;
         ensure!(length <= LIMIT, "the answer's body is too long");
-        while bytes.len() < at + length {
-            fill(&mut bytes)?;
+        if bytes.len() < at + length {
+            return Ok(None);
         }
         ensure!(bytes.len() == at + length, "the daemon sent more than its answer");
-        return Ok((status, bytes.split_off(at)));
+        Ok(Some((status, bytes.split_off(at))))
     }
 }

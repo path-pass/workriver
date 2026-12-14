@@ -93,6 +93,8 @@ pub struct Parts {
 /// A daemon put together and not started: its store is open and its change notice goes into
 /// the queue, and nothing reads the queue yet.
 pub struct Opened {
+    shared: Arc<Sqlite>,
+    separate: bool,
     parts: Parts,
     handle: Handle,
     runtime: &'static Arc<dyn Attach>,
@@ -201,7 +203,7 @@ impl Node {
         let here: &'static Here = leak(Here { me: s.me.clone() });
         let facts: &'static AccessFacts<'static, Sqlite> = leak(AccessFacts { b });
         let things: &'static AgentThings<'static, Sqlite> = leak(AgentThings { b });
-        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared, team_of, delivery::deliverer(b, things, facts)));
+        let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared.clone(), team_of, delivery::deliverer(b, things, facts)));
         let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
         let runtime: &'static dyn Runtime = &**rt;
@@ -214,12 +216,18 @@ impl Node {
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
-        Ok(Opened { parts: Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges }, handle, runtime: rt, listener, instance, timings: s.timings, lock })
+        Ok(Opened { shared, separate: false, parts: Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges }, handle, runtime: rt, listener, instance, timings: s.timings, lock })
     }
 
 }
 
 impl Opened {
+    /// Assemble the data service's end of the link before starting the consumer.
+    pub fn machine_server(&mut self) -> crate::link::server::Server {
+        self.separate = true;
+        crate::link::server::Server::on(self.shared.clone(), self.parts, self.handle.clone())
+    }
+
     /// What was put together: a caller may read and record through it before the start.
     pub fn parts(&self) -> Parts {
         self.parts
@@ -232,7 +240,7 @@ impl Opened {
     /// The listener's runtime, the consumer's thread, this machine's sampling, then `http` on
     /// the bound listener.
     pub fn start(self) -> anyhow::Result<Node> {
-        let Opened { parts, handle, runtime: rt, listener, instance, timings, lock } = self;
+        let Opened { shared: _, separate, parts, handle, runtime: rt, listener, instance, timings, lock } = self;
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
         let listener = {
             let _in = server.enter();
@@ -245,7 +253,12 @@ impl Opened {
         let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port(), load));
         entry.changes.on_consumer(&handle);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        server.spawn(crate::http::serve(listener, entry, rx));
+        if separate {
+            let app = crate::http::data_router(entry);
+            server.spawn(crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS));
+        } else {
+            server.spawn(crate::http::serve(listener, entry, rx));
+        }
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
     }
 }

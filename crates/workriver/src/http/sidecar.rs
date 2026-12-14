@@ -1,4 +1,6 @@
-//! `GET /api/sidecar`, the sidecar's WebSocket, on the
+//! The machine service routes only `GET /api/sidecar`. The data service
+//! checks the caller over HTTP, then authenticates each forwarded frame.
+//! The combined development daemon still uses the same route on the
 //! local listener (sidecar.md 3.1, 14.1.1). Before the upgrade the bearer token goes through
 //! `access`: an unknown or ended token, or one that is not a sidecar's, is refused (401) and
 //! nothing is upgraded (permissions.md 7.1, the entry's half). A read that fails is not a
@@ -20,7 +22,8 @@ use workriver_unit::Backend;
 
 use super::Entry;
 use crate::access::{self, Caller, Connection};
-use crate::agents::sidecars::Authenticate;
+use crate::agents::{Event, sidecars::{Attach, Authenticate}};
+use crate::machine::Machine;
 
 /// The sidecar's route.
 pub(super) fn routes() -> Router<Arc<Entry>> {
@@ -44,11 +47,18 @@ fn not_read(err: &access::Error) -> Response {
     }
 }
 
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<access::Secret> {
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let token = values.next()?.to_str().ok()?.strip_prefix("Bearer ")?;
+    if values.next().is_some() { return None }
+    access::Secret::read(token.trim().to_owned())
+}
+
 async fn sidecar(State(e): State<Arc<Entry>>, headers: HeaderMap, upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
-    let Some(token) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) else {
+    let Some(token) = bearer(&headers) else {
         return refused("no bearer token");
     };
-    let credential = match access::authenticate(e.parts.b, token.trim()) {
+    let credential = match access::authenticate(e.parts.b, token.expose()) {
         Ok(c) => c,
         Err(err) => return not_read(&err),
     };
@@ -67,5 +77,33 @@ async fn sidecar(State(e): State<Arc<Entry>>, headers: HeaderMap, upgrade: Resul
         let agents = e.parts.agents;
         let authenticate: Authenticate = Box::new(move |conn, frame| agents.frame(&caller, conn, frame).map(|(_, event)| event).map_err(|err| err.to_string()));
         e.runtime.attach(socket, authenticate).await;
+    })
+}
+
+pub(crate) fn machine(m: Arc<Machine>) -> Router {
+    Router::new().route("/api/sidecar", get(forward)).with_state(m)
+}
+
+async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
+    let mut link = m.link.subscribe();
+    let Some((binding, _)) = link.borrow_and_update().clone() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    let Some(token) = bearer(&headers) else { return refused("no bearer token") };
+    let upgrade = match upgrade {
+        Ok(u) => u,
+        Err(r) => return r.into_response(),
+    };
+    let reserved = m.sidecars.reserve();
+    let conn = reserved.conn;
+    let status = crate::link::client::check(&m.socket, &m.id, &binding, conn.0, &token).await;
+    if link.has_changed().unwrap_or(true) { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
+    if status != StatusCode::OK { return status.into_response() }
+    let bound = m.sidecars.bounds().frame;
+    upgrade.max_message_size(bound).max_frame_size(bound).on_upgrade(move |socket| async move {
+        let forward: Authenticate = Box::new(|conn, frame| Ok(Event::Frame { conn, frame }));
+        tokio::select! {
+            biased;
+            _ = link.changed() => {}
+            _ = m.sidecars.connection(reserved, socket, forward) => {}
+        }
     })
 }
