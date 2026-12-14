@@ -131,7 +131,7 @@ pub fn three() {
 
 // The lock can come free before the process table shows the exit.
 fn exited(pid: u32, start: u64) {
-    until("the previous sidecar's exit", || (!process::runs(&process::System, pid, start).unwrap()).then_some(()));
+    Fixture.until("the previous sidecar's exit", End::Event, || (!process::runs(&process::System, pid, start).unwrap()).then_some(()));
 }
 
 pub enum Damage { BadMode, NoHolder, CutShort }
@@ -251,7 +251,7 @@ pub fn held() {
     *guard(&r.table.before) = Some(Box::new(move |who, _| {
         if who != pid {
             std::fs::remove_file(&hold).unwrap();
-            until("the worker's Holder", || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
+            Fixture.until("the worker's Holder", End::Event, || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
         }
     }));
     let left = r.rt.end_old_sidecars().unwrap();

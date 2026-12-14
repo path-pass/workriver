@@ -706,7 +706,7 @@ fn run(point: &str, cut: Option<&str>) {
             assert!(matches!(sidecars::holding(&dir), sidecars::Holding::Nothing(_)));
             if !late {
                 held.take().unwrap().write_all(&[1]).unwrap();
-                until("the old child wrote its Holder", || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
+                Fixture.until("the old child wrote its Holder", End::Event, || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
             }
         }
         fs::remove_file(root.join("ready")).unwrap();
@@ -984,11 +984,11 @@ pub fn restart_rows() {
     };
     let bind = |start: &str, remaining, acted: &serde_json::Value| {
         let ws = opening(&owner.data, start, &remaining, acted);
-        let m = until("the opening committed", || server.bound(&w.n.me));
+        let m = Fixture.until("the opening committed", End::Input, || server.bound(&w.n.me));
         assert_eq!(m.start, start);
         assert_eq!(json!(m.remaining), remaining);
         drop(ws);
-        until("the connection ended", || server.bound(&w.n.me).is_none().then_some(()));
+        Fixture.until("the connection ended", End::Event, || server.bound(&w.n.me).is_none().then_some(()));
     };
     let first = new_id();
     bind(&first, json!([]), &json!([]));
@@ -1008,7 +1008,7 @@ pub fn restart_rows() {
         let old_server = old.link();
         let serving = old.listen(&rt).unwrap();
         let _ws = opening(copy.path(), &second, &left, &acted);
-        let m = until("the changed start bound", || {
+        let m = Fixture.until("the changed start bound", End::Input, || {
             assert!(old_server.refused(&w.n.me).is_none(), "opening refused");
             old_server.bound(&w.n.me)
         });
@@ -1146,7 +1146,7 @@ pub fn older() {
     let (remote_table, remote_start) = (new_id(), new_id());
     let connect = || bind(node::B, &remote_table, &remote_start, json!([[worker.id, 1]]));
     drop(connect());
-    until("remote connection ended", || server.bound(&b).is_none().then_some(()));
+    Fixture.until("remote connection ended", End::Event, || server.bound(&b).is_none().then_some(()));
     assert!(access::older(c.b()).is_none());
     db.execute("ATTACH ?1 AS previous", [copy.to_str().unwrap()]).unwrap();
     assert_eq!(db.execute("DELETE FROM agent WHERE id NOT IN (SELECT id FROM previous.agent)", []).unwrap(), 1);
@@ -1178,22 +1178,22 @@ pub fn older() {
         drop(here);
         assert!(read.join().unwrap().is_err());
     });
-    until("first connection ended", || server.bound(&c.n.me).is_none().then_some(()));
+    Fixture.until("first connection ended", End::Event, || server.bound(&c.n.me).is_none().then_some(()));
     let second = new_id();
     let here = bind(node::A, &table, &second, json!([[manager, 1]]));
     drop(here);
-    until("second connection ended", || server.bound(&c.n.me).is_none().then_some(()));
+    Fixture.until("second connection ended", End::Event, || server.bound(&c.n.me).is_none().then_some(()));
     let held = recorded();
     assert_ne!(status(node::A), 200);
     drop(away);
-    until("machine cut off", || server.bound(&node::mid(node::B)).is_none().then_some(()));
+    Fixture.until("machine cut off", End::Event, || server.bound(&node::mid(node::B)).is_none().then_some(()));
     assert_eq!(access::older(c.b()).as_ref(), Some(&why));
     let mut removed = subscribe();
     assert_eq!(status(node::B), 200);
     assert!(access::older(c.b()).is_none());
     removed.change("projects");
     assert!(projects()["older"].is_null());
-    until("second start handled even while cut off", || (recorded() == second).then_some(()));
+    Fixture.until("second start handled even while cut off", End::Input, || (recorded() == second).then_some(()));
     let _here = bind(node::A, &table, &second, json!([[manager, 1]]));
     let ahead = report(2, &table);
     assert_eq!(held, first);
@@ -1299,7 +1299,7 @@ pub fn processes_retry(lost: bool) {
     let bound = bind(&c, &server, node::A, table, opening["start"].as_str().unwrap(), json!([]));
     api.set_nonblocking(true).unwrap();
     let answer = |machine: &mut Service| {
-        let stream = until("the machine's process answer", || {
+        let stream = Fixture.until("the machine's process answer", End::Input, || {
             machine.check();
             match api.accept() {
                 Ok((s, _)) => Some(s),
@@ -1343,7 +1343,7 @@ pub fn processes_retry(lost: bool) {
         again.write_all(accept().as_bytes()).unwrap();
         drop(again);
         assert_eq!(json!(read.join().unwrap()), body["result"]);
-        until("the machine finished posting the answer", || {
+        Fixture.until("the machine finished posting the answer", End::Input, || {
             machine.check();
             (fs::read_to_string(root.join("processes-confirmed")).ok().as_deref() == Some(request)).then_some(())
         });
