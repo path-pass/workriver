@@ -1163,16 +1163,6 @@ impl Drop for Shapes {
             Shapes { stop: PathBuf::from(format!("{}.stop", out.display())), list: out.to_path_buf(), procs: Default::default() }
         }
 
-        /// The script's list read once it is written (within the guard's bound): each line's role,
-        /// pid and start.
-        pub fn read(&mut self) {
-            let until = Instant::now() + WAIT;
-            while self.try_read().is_none() {
-                assert!(Instant::now() < until, "the shapes started");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-
         /// Read the list once, returning None only if it has not been published.
         pub fn try_read(&mut self) -> Option<()> {
             let text = match std::fs::read_to_string(&self.list) {
