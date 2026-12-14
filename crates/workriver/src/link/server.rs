@@ -80,7 +80,7 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
         Ok(Ok(None)) => return StatusCode::UNAUTHORIZED.into_response(),
         _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
-    let place = server.place(&id).await;
+    let place = server.place().await;
     tokio::spawn(async move {
         let serve = async {
             let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(on.await?)), Role::Server, Some(wire::config())).await;
@@ -137,7 +137,7 @@ pub struct Server {
     db: Arc<Sqlite>,
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
     bind: tokio::sync::Mutex<()>,
-    opening: tokio::sync::Mutex<VecDeque<(MachineId, watch::Sender<()>)>>,
+    opening: tokio::sync::Mutex<VecDeque<watch::Sender<()>>>,
     data: Option<(Parts, Handle)>,
     next: AtomicU64,
     #[cfg(feature = "stand-in")]
@@ -170,19 +170,17 @@ impl Server {
         self.refused.lock().unwrap().get(id).cloned()
     }
 
-    /// Only unfinished openings compete for these four places. Give
-    /// preference to replacing this machine's own oldest attempt.
-    async fn place(&self, id: &MachineId) -> watch::Receiver<()> {
+    /// Only unfinished openings compete for these four places.
+    async fn place(&self) -> watch::Receiver<()> {
         let mut waiting = self.opening.lock().await;
-        waiting.retain(|(_, tx)| !tx.is_closed());
+        waiting.retain(|tx| !tx.is_closed());
         if waiting.len() == 4 {
-            let oldest = waiting.iter().position(|(m, _)| m == id).unwrap_or(0);
-            let (_, end) = waiting.remove(oldest).unwrap();
+            let end = waiting.pop_front().unwrap();
             end.send_replace(());
             end.closed().await;
         }
         let (end, place) = watch::channel(());
-        waiting.push_back((id.clone(), end));
+        waiting.push_back(end);
         place
     }
 

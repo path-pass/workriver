@@ -182,8 +182,8 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   leaves the connection in place. Only a whole opening that passes the checks
   replaces a bound connection.
   A machine id absent from the records is refused at upgrade. At most four
-  upgrades wait for M1. To make room, the data service ends the oldest one
-  for that machine, or the oldest waiting if none is for it. M1 must arrive
+  upgrades wait for M1. To make room, the data service ends the oldest opening
+  still waiting, whatever machine it names. M1 must arrive
   whole within 30 seconds of accept, even if pongs keep coming. Only a rejected
   opening for a machine in the records leaves a refusal on that machine.
   Before a sidecar's local upgrade the machine service posts its token, the

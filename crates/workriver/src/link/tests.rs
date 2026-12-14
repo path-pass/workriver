@@ -409,6 +409,7 @@ struct Rig {
     path: std::path::PathBuf,
     server: Arc<Server>,
     id: MachineId,
+    other: MachineId,
     service: tokio::task::JoinHandle<anyhow::Result<()>>,
 }
 
@@ -423,10 +424,13 @@ async fn rig() -> Rig {
     let listener = Listener::bind(&data).await.unwrap();
     let db = Arc::new(Sqlite::open_main(&data).unwrap());
     let id = machine();
-    projects::add_machine(db.as_ref(), &user(&AccessFacts { b: db.as_ref() }), &id, "here").unwrap();
+    let other = machine();
+    let facts = AccessFacts { b: db.as_ref() };
+    projects::add_machine(db.as_ref(), &user(&facts), &id, "here").unwrap();
+    projects::add_machine(db.as_ref(), &user(&facts), &other, "second").unwrap();
     let server = Arc::new(Server::new(db));
     let service = tokio::spawn(listener.serve(server.clone()));
-    Rig { _root: root, path, id, server, service }
+    Rig { _root: root, path, id, other, server, service }
 }
 
 async fn post(path: &std::path::Path) {
@@ -445,9 +449,9 @@ async fn socket_http_answers_outside_the_upgrade() {
 }
 
 #[tokio::test]
-async fn a_registered_machine_replaces_its_oldest_unopened_link_and_binds() {
+async fn the_oldest_unopened_link_goes_regardless_of_machine() {
     let r = rig().await;
-    let mut first = client::connect(&r.path, &r.id).await.unwrap();
+    let mut first = client::connect(&r.path, &r.other).await.unwrap();
     let mut held = Vec::new();
     for _ in 0..3 {
         held.push(client::connect(&r.path, &r.id).await.unwrap());
@@ -459,7 +463,10 @@ async fn a_registered_machine_replaces_its_oldest_unopened_link_and_binds() {
         remaining: vec![], acted: vec![],
     };
     next.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
-    assert!(matches!(first.next().await, None | Some(Err(_)) | Some(Ok(Message::Close(_)))));
+    tokio::select! {
+        end = first.next() => assert!(matches!(end, None | Some(Err(_)) | Some(Ok(Message::Close(_))))),
+        _ = held[0].next() => panic!("a younger connection of the same machine was displaced"),
+    }
     for peer in &mut held { answers(peer).await }
     tokio::time::timeout(wire::SILENCE, async {
         while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
