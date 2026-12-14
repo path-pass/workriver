@@ -28,8 +28,8 @@ but R25, which the caller's own machine service answers from its command table.
    7.1, for its agent and start, on its present connection. A machine's id is good for the
    calls of section 7.2. Neither can call a route of sections 3 to 6. A sidecar's token is
    read once, when its connection opens; each frame after that is judged by the agent's row
-   (its start, its close: 7.1), and the token is not read again. Under X25 in the plan the user
-   confirmed, the same order carries the same two tokens. Neither is issued again
+   (its start, its close: 7.1), and the token is not read again. Under X25, the same order
+   carries the same two tokens. Neither is issued again
    for that start. A connection of a start the row has left, or closed, is judged by
    the row.
 8. **A reaction calls its own module's write**; it is not authorized at run time. Section
