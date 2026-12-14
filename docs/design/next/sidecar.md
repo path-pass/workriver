@@ -3898,6 +3898,11 @@ settings), and **every child a test starts is ended by the test**, also when it 
 guard ends, by pid and start time, each sidecar (its role writes its pid in its
 directory), each harness (`harness.json`) and each service's process.
 
+On a quiet machine run `cargo test --locked -p workriver --test process -- --ignored`
+for the elapsed-time checks. Y3 and Z3 require the cut within 3 s and 2.6 s respectively.
+Every run checks that the writer reported its own timeout for that connection, that the
+cut was not early and the row became lost. In Z3 the read is still held at that point.
+
 | # | The test | Holds |
 |---|---|---|
 | R1 | **The data service's process killed (SIGKILL) while a turn runs**, a data service started on that directory and port | The sidecar and the harness are the same processes; the row never was `stopped` and its start number is the same; the harness read the prompt once; the delivery is in the state it had |

@@ -2974,7 +2974,7 @@ fn a_hello_of_another_protocol_is_refused_whatever_its_shape() {
 /// Check speed targets separately on a quiet machine. The outcome and the
 /// ordering of the events are required on every run.
 fn timing() -> bool {
-    std::env::var_os("WORKRIVER_TEST_TIMING").is_some()
+    std::env::args().any(|arg| arg == "--ignored")
 }
 
 /// Y3: a peer that reads nothing cannot hold up the end.
@@ -3018,6 +3018,8 @@ fn check_hang_up(reading: bool) {
     let took = t.elapsed();
     let log = connection_log();
     assert!(log.lines().any(|l| l.contains(&format!("conn={conn:?}")) && l.contains("could not be written out within its bound: cut")), "wrong end for {conn:?}: {log}");
+    // Even a slow observation cannot precede the two seconds of 3.2.
+    assert!(took >= Duration::from_secs(2), "writer cut too early: {took:?}");
     if timing() {
         let target = Duration::from_millis(if reading { 2600 } else { 3000 });
         assert!(took < target, "cut after the hang-up: {took:?}");
@@ -5372,7 +5374,10 @@ const CASES: &[(&str, fn())] = &[
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-    let chosen: Vec<_> = CASES.iter().filter(|(n, _)| filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str()))).collect();
+    let ignored = args.iter().any(|a| a == "--ignored");
+    let chosen: Vec<_> = CASES.iter().filter(|(n, _)| {
+        (!ignored || n.starts_with("hang_up_")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
+    }).collect();
     println!("running {} cases", chosen.len());
     let mut failed = Vec::new();
     // Node keeps the daemon's stores for the life of its process. End that process with
@@ -5380,7 +5385,12 @@ fn cases(args: &[String]) -> i32 {
     let exe = std::env::current_exe().unwrap();
     for (name, _) in chosen {
         let t = Instant::now();
-        let ok = Command::new(&exe).args(["--case", name]).stdin(Stdio::null()).status().unwrap().success();
+        let mut cmd = Command::new(&exe);
+        cmd.args(["--case", name]).stdin(Stdio::null());
+        if ignored {
+            cmd.arg("--ignored");
+        }
+        let ok = cmd.status().unwrap().success();
         println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, t.elapsed().as_secs_f64());
         if !ok {
             failed.push(*name);
