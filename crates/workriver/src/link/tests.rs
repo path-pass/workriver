@@ -193,15 +193,10 @@ async fn the_sender_refuses_one_byte_over_and_can_still_send_the_limit() {
 }
 
 async fn closed_with(peer: &mut wire::Socket, code: CloseCode) {
-    loop {
-        match peer.next().await.unwrap().unwrap() {
-            Message::Ping(_) => continue,
-            Message::Close(Some(close)) => {
-                assert_eq!(close.code, code);
-                break;
-            }
-            _ => panic!("expected the close"),
-        }
+    match peer.next().await.unwrap().unwrap() {
+        Message::Close(Some(close)) => assert_eq!(close.code, code),
+        Message::Ping(_) => panic!("no close before the first ping"),
+        _ => panic!("expected the close"),
     }
 }
 
@@ -213,18 +208,19 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
         peer.send(Message::text("x".repeat(64 * 1024 * 1024 + 1))).await.unwrap();
         closed_with(&mut peer, CloseCode::Size).await;
     };
-    let ((), result) = tokio::join!(send, receiver.read());
-    assert!(result.unwrap_err().to_string().contains("64 MiB"));
+    let read = async {
+        let error = receiver.read().await.expect_err("the receiver accepted one byte over");
+        assert!(error.to_string().contains("64 MiB"));
+    };
+    tokio::join!(send, read);
 }
 
 async fn answers(socket: &mut wire::Socket) {
     socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
-    loop {
-        match socket.next().await.unwrap().unwrap() {
-            Message::Ping(_) => continue,
-            Message::Pong(data) if data == b"here"[..] => return,
-            _ => panic!("no pong on the bound connection"),
-        }
+    match socket.next().await.unwrap().unwrap() {
+        Message::Pong(data) => assert_eq!(data, b"here"[..]),
+        Message::Ping(_) => panic!("no pong before the first ping"),
+        _ => panic!("no pong on the bound connection"),
     }
 }
 
