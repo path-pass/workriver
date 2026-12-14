@@ -512,6 +512,8 @@ test('the output holds its bottom when drawn blocks grow, and the next rows come
   const i = await intentOf(d, 14)
   const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
   await openAgents(page, d, i, lead.id)
+  // An empty scroller also has a zero gap. Grow only rows already drawn.
+  await expect(output(page).locator('[data-seq]').last()).toBeInViewport()
   const scroller = output(page).locator('[data-virtuoso-scroller]')
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   const seen = await output(page).locator('[data-seq]').evaluateAll(bs => bs.map(b => b.getAttribute('data-seq')))
