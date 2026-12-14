@@ -509,6 +509,24 @@ async fn socket_partial_opening_releases_its_place_at_the_deadline() {
     client::connect(&r.path, &r.id).await.unwrap();
 }
 
+#[cfg(feature = "dev")]
+#[tokio::test]
+async fn a_failed_read_at_upgrade_reports_503_only_to_the_dev_entry() {
+    static REPORT: std::sync::OnceLock<(MachineId, String)> = std::sync::OnceLock::new();
+    let r = rig().await;
+    r.server.opening_result.set(|id, result| REPORT.set((id.clone(), result.unwrap_err().into())).unwrap()).unwrap();
+    // Each reader opens the file afresh.
+    let db = r.path.with_file_name("workriver.sqlite");
+    let away = db.with_extension("away");
+    fs::rename(&db, &away).unwrap();
+    let e = client::connect(&r.path, &r.id).await.err().expect("a failed read upgraded");
+    fs::rename(away, db).unwrap();
+    assert!(matches!(e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+        Some(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 503));
+    assert!(r.server.refused(&r.id).is_none());
+    assert_eq!(REPORT.get(), Some(&(r.id.clone(), "503".into())));
+}
+
 #[tokio::test]
 async fn socket_records_only_a_known_machines_rejected_opening() {
     let r = rig().await;

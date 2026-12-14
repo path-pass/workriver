@@ -78,10 +78,15 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     let Ok(response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
     let db = server.db.clone();
     let machine = id.clone();
+    let refuse = |status: StatusCode| {
+        #[cfg(feature = "dev")]
+        if let Some(report) = server.opening_result.get() { report(&id, Err(status.as_str())) }
+        status.into_response()
+    };
     match tokio::task::spawn_blocking(move || db.read(|v| projects::machine(db.as_ref(), v, &machine))).await {
         Ok(Ok(Some(_))) => {}
-        Ok(Ok(None)) => return StatusCode::UNAUTHORIZED.into_response(),
-        _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        Ok(Ok(None)) => return refuse(StatusCode::UNAUTHORIZED),
+        _ => return refuse(StatusCode::SERVICE_UNAVAILABLE),
     }
     #[cfg(feature = "stand-in")]
     let mut cut = server.gates.cut.subscribe();

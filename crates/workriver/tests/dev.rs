@@ -252,6 +252,20 @@ fn a_changed_or_removed_local_machine_and_another_registered_id_are_refused() {
 }
 
 #[test]
+fn the_upgrade_reports_an_unregistered_machine() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let other = tmp.path().join("other");
+    configure(&data, &settings(&data, 0));
+    let mut file = settings(&data, 0);
+    file["machine_id"] = node::B.into();
+    configure(&other, &file);
+    let refused = Serve::start_pair(Serve::command(&data, 0), &data, &tmp.path().join("log"),
+        Duration::from_secs(10), None, &other, false).err().expect("an unknown machine was accepted");
+    assert_eq!(refused, format!("refused {}: 401", node::B));
+}
+
+#[test]
 fn a_refused_opening_reports_the_machine_and_reason() {
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
