@@ -80,6 +80,7 @@ pub struct Machine {
     pub id: MachineId,
     pub name: String,
     pub state: MachineState,
+    pub command_table: Option<String>,
 }
 
 /// The size of a to-do or an intent (decision 130): shown, and read by no rule.

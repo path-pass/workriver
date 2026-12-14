@@ -117,6 +117,17 @@ impl Record {
         self.with(|c| c.query_row("SELECT id FROM identity", [], |r| r.get(0)))
     }
 
+    /// M1 reports acts, including an interrupted Before, but no mere acceptance.
+    pub fn acted(&self) -> Result<Vec<(String, u32)>, String> {
+        self.with(|c| {
+            c.prepare(
+                "SELECT agent, MAX(generation) FROM action JOIN beside USING(id)
+                 WHERE kind = 'launch' AND (state IN ('possibly_issued', 'done') OR may_have_run = 1 OR launch_outcome IS NOT NULL)
+                 GROUP BY agent ORDER BY agent",
+            )?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
+    }
+
     /// The whole start's answer. The action's own outcome ends only the sweep before it.
     pub fn launch_outcome(&self, id: &str) -> Result<Option<String>, String> {
         self.with(|c| c.query_row("SELECT launch_outcome FROM beside WHERE id = ?1 AND launch_outcome IS NOT NULL", [id], |r| r.get(0)).optional())

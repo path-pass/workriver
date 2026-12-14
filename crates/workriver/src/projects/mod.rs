@@ -219,14 +219,14 @@ fn check_source<B: ProjectsStore>(b: &B, view: &B::View<'_>, source: &Source) ->
         return Err(Error::Invalid(Why::new("projects.bad_source", why)));
     }
     match source {
-        Source::Local { machine, .. } => registered(b, view, machine),
+        Source::Local { machine, .. } => registered(b, view, machine).map(drop),
         Source::Remote { .. } => Ok(()),
     }
 }
 
-fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<(), Error> {
+fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Machine, Error> {
     match b.machine(O, view, machine)? {
-        Some(m) if m.state == MachineState::Active => Ok(()),
+        Some(m) if m.state == MachineState::Active => Ok(m),
         _ => Err(Error::Invalid(Why::new("projects.machine_not_registered", format!("machine {machine} is not registered")).with("machine", &machine))),
     }
 }
@@ -348,13 +348,33 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::MachineRegister, &Target::none())?;
         nonempty("the machine's name", name)?;
-        let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active };
+        let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active, command_table: None };
         // A machine joined again is a new machine, with a new id (services.md 6.5).
         match b.machine(O, B::view(unit), id)? {
             None => b.insert_machine(O, unit, &machine)?,
             Some(_) => return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id))),
         }
         Ok(())
+    })
+}
+
+/// M1 (machines.md 3.3). A first opening claims its ledger for good,
+/// including after removal. A reconnect writes nothing.
+pub(crate) fn open_machine<B: ProjectsStore>(b: &B, id: &MachineId, ledger: &str) -> Result<(), Error> {
+    b.write(|unit| {
+        let mut m = registered(b, B::view(unit), id)?;
+        if let Some(known) = m.command_table {
+            return if known == ledger {
+                Ok(())
+            } else {
+                Err(Error::Invalid(Why::new("projects.other_table", "this id belongs to another data directory")))
+            };
+        }
+        if b.machines(O, B::view(unit))?.iter().any(|other| other.command_table.as_deref() == Some(ledger)) {
+            return Err(Error::Invalid(Why::new("projects.table_used", "this data directory was another machine's: join with an empty one")));
+        }
+        m.command_table = Some(ledger.to_owned());
+        Ok(b.update_machine(O, unit, &m)?)
     })
 }
 

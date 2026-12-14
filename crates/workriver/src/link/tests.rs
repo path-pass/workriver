@@ -62,3 +62,69 @@ async fn socket_path_counts_bytes_and_the_terminator() {
     let _server = Listener::bind(&d(n)).await.unwrap();
     assert!(Listener::bind(&d(n + 1)).await.is_err());
 }
+
+use crate::access::{self, Caller, Connection, Standing};
+use crate::agents::{AccessFacts, ActionId};
+use crate::ids::{AgentId, MachineId};
+use crate::projects;
+use crate::store::{Sqlite, machine::Record};
+use workriver_unit::new_id;
+
+fn machine() -> MachineId {
+    MachineId::parse(&new_id()).unwrap()
+}
+
+fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
+    let secret = access::standing(facts.b, Standing::User).unwrap();
+    Caller::new(access::authenticate(facts.b, secret.expose()).unwrap(), Connection::default(), facts)
+}
+
+#[test]
+fn a_machine_keeps_its_ledger_even_after_removal_and_restart() {
+    let d = tempfile::tempdir().unwrap();
+    let (a, b, ledger) = (machine(), machine(), new_id());
+    {
+        let db = Sqlite::open_main(d.path()).unwrap();
+        let facts = AccessFacts { b: &db };
+        let who = user(&facts);
+        assert!(projects::open_machine(&db, &a, &ledger).is_err());
+        projects::add_machine(&db, &who, &a, "a").unwrap();
+        projects::add_machine(&db, &who, &b, "b").unwrap();
+        projects::open_machine(&db, &a, &ledger).unwrap();
+        projects::open_machine(&db, &a, &ledger).unwrap();
+        assert!(projects::open_machine(&db, &b, &ledger).is_err());
+    }
+    let db = Sqlite::open_main(d.path()).unwrap();
+    assert!(projects::open_machine(&db, &a, &new_id()).is_err());
+    let facts = AccessFacts { b: &db };
+    projects::remove_machine(&db, &user(&facts), &b, &a).unwrap();
+    assert!(projects::open_machine(&db, &a, &ledger).is_err());
+    assert!(projects::open_machine(&db, &b, &ledger).is_err());
+    projects::open_machine(&db, &b, &new_id()).unwrap();
+}
+
+#[test]
+fn only_the_highest_launch_acted_on_is_reported_for_each_agent() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("agents")).unwrap();
+    let r = Record::open(d.path()).unwrap();
+    let (a, b) = (AgentId::parse(&new_id()).unwrap(), AgentId::parse(&new_id()).unwrap());
+    let accept = |agent: &AgentId, n| {
+        let id = ActionId::launch(agent, n).0;
+        r.accept(&id, "launch", n, agent.as_str(), Some(agent), None).unwrap();
+        id
+    };
+    let id = accept(&a, 1);
+    assert!(r.acted().unwrap().is_empty());
+    r.issued(&id, "interrupted").unwrap();
+    assert_eq!(r.acted().unwrap(), [(a.to_string(), 1)]);
+    r.done(&accept(&a, 2), "done").unwrap();
+    accept(&a, 3);
+    accept(&b, 1);
+    r.mark(&b, 1).unwrap();
+    r.accept("other", "marker", 9, b.as_str(), Some(&b), None).unwrap();
+    r.done("other", "done").unwrap();
+    let mut expected = [(a.to_string(), 2), (b.to_string(), 1)];
+    expected.sort();
+    assert_eq!(r.acted().unwrap(), expected);
+}
