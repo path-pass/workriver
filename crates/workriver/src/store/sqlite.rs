@@ -172,7 +172,7 @@ impl Sqlite {
         let (out, tables) = {
             let store = self.store();
             if work && let Some(why) = self.pause.lock().unwrap().older(None) {
-                return Err(Fault::new(FaultKind::Unavailable, why.to_string()).into())
+                return Err(Fault::unavailable(why).into())
             }
             let done = match store.write(|conn| {
                 let _callback = Callback::enter();

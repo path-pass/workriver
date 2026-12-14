@@ -336,6 +336,68 @@ impl fmt::Display for BadMachineId {
 
 impl std::error::Error for BadMachineId {}
 
+/// Why a refusal: a stable code the page's dictionaries key their text by, its parameters,
+/// and the service's own English sentence (page.md 21.2, "A refusal"). A refusal given no
+/// code of its own has its kind's (`code` empty here; the caller supplies the kind's).
+/// It reads as its sentence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Why {
+    code: &'static str,
+    params: Vec<(&'static str, String)>,
+    text: String,
+}
+
+impl Why {
+    /// A refusal with its own stable code.
+    pub fn new(code: &'static str, text: impl Into<String>) -> Why {
+        Why { code, params: Vec::new(), text: text.into() }
+    }
+
+    /// The same, with one more parameter.
+    pub fn with<T: ToString + ?Sized>(mut self, name: &'static str, value: &T) -> Why {
+        self.params.push((name, value.to_string()));
+        self
+    }
+
+    /// Its own code; empty when it has none.
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    pub fn params(&self) -> &[(&'static str, String)] {
+        &self.params
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+impl From<String> for Why {
+    fn from(text: String) -> Why {
+        Why { code: "", params: Vec::new(), text }
+    }
+}
+
+impl From<&str> for Why {
+    fn from(text: &str) -> Why {
+        Why::from(text.to_string())
+    }
+}
+
+impl std::ops::Deref for Why {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
 /// A failure of storage, as a port reports it. No backend's type is in it, and none of its
 /// kinds is ever replaced by a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,11 +405,22 @@ pub struct Fault {
     pub kind: FaultKind,
     /// What happened, for a log or an answer; not for a rule to read.
     pub detail: String,
+    reason: Option<Box<Why>>,
 }
 
 impl Fault {
     pub fn new(kind: FaultKind, detail: impl Into<String>) -> Fault {
-        Fault { kind, detail: detail.into() }
+        Fault { kind, detail: detail.into(), reason: None }
+    }
+
+    /// The writer refused work for a reason the caller may see.
+    pub fn unavailable(why: Why) -> Fault {
+        Fault { kind: FaultKind::Unavailable, detail: format!("{}: {}", why.code(), why), reason: Some(Box::new(why)) }
+    }
+
+    /// Only an explicit refusal is public. Storage diagnostics stay in the log.
+    pub fn reason(&self) -> Option<&Why> {
+        self.reason.as_deref()
     }
 }
 

@@ -1149,7 +1149,9 @@ pub fn older() {
     let projects = || c.http("GET", "/api/projects", &user, None).1;
     assert_eq!(projects()["older"], json!({"code":"older.start","params":{"machine":"b"}}));
     assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
-    let (_, refused) = c.http("POST", "/api/machines", &user, Some(json!({"id":node::C,"name":"third"})));
+    let (code, refused) = c.http("POST", "/api/machines", &user, Some(json!({"id":node::C,"name":"third"})));
+    assert_eq!(code, 503);
+    assert_eq!(refused["refused"], json!({"kind":"unavailable","code":"older.start","params":{"machine":"b"},"message":why.text()}));
     let during = report(1, &table);
     let recorded = || c.b().read(|v| workriver::projects::machine(c.b(), v, &c.n.me)).unwrap().unwrap().service_start.unwrap();
     // An order can already be on its way to the sending thread at the pause.

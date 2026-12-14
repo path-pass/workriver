@@ -3035,7 +3035,10 @@ fn only_a_result_stated_after_rebinding_can_prove_a_delivery_missing_from_a_copy
             write.unwrap();
             if !restore { assert_eq!(t.state(&m).0, State::Effect); }
         } else {
-            let reason = write.unwrap_err().to_string();
+            let fault = write.unwrap_err();
+            assert_eq!(fault.code(), "older.delivery");
+            let reason = fault.to_string();
+            assert!(reason.contains("older.delivery"), "{reason}");
             assert!(reason.contains("an agent on here holds a message this data does not have"), "{reason}");
             assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &w.n.me).is_err());
             assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).is_err());
@@ -3143,7 +3146,9 @@ fn pause_holds_the_first_give_and_the_background_close_until_the_lift() {
     t.no_failures();
     assert!(closes_by(&t, &x).is_empty());
     assert!(!t.published.borrow().iter().any(|(id, _)| id == &x));
-    assert!(t.ag().resume(&t.crew.team.tl, &x).unwrap_err().to_string().contains("on b holds"));
+    let refused = t.ag().resume(&t.crew.team.tl, &x).unwrap_err();
+    assert_eq!(refused.code(), "older.delivery");
+    assert!(refused.to_string().contains("on b holds"));
     lift(&t);
     assert_eq!(closes_by(&t, &x), vec!["workriver"]);
     assert_eq!(t.agent(&x).state, AgentState::Closed);

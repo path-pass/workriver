@@ -111,71 +111,11 @@ pub enum Error {
     Fault(Fault),
 }
 
-/// Why a refusal: a stable code the page's dictionaries key their text by, its parameters,
-/// and the service's own English sentence (page.md 21.2, "A refusal"). A refusal given no
-/// code of its own has its kind's (`code` empty here; [`Error::code`] answers the kind's).
-/// It reads as its sentence.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Why {
-    code: &'static str,
-    params: Vec<(&'static str, String)>,
-    text: String,
-}
-
-impl Why {
-    /// A refusal with its own stable code.
-    pub fn new(code: &'static str, text: impl Into<String>) -> Why {
-        Why { code, params: Vec::new(), text: text.into() }
-    }
-
-    /// The same, with one more parameter.
-    pub fn with<T: ToString + ?Sized>(mut self, name: &'static str, value: &T) -> Why {
-        self.params.push((name, value.to_string()));
-        self
-    }
-
-    /// Its own code; empty when it has none.
-    pub fn code(&self) -> &'static str {
-        self.code
-    }
-
-    pub fn params(&self) -> &[(&'static str, String)] {
-        &self.params
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-}
-
-impl From<String> for Why {
-    fn from(text: String) -> Why {
-        Why { code: "", params: Vec::new(), text }
-    }
-}
-
-impl From<&str> for Why {
-    fn from(text: &str) -> Why {
-        Why::from(text.to_string())
-    }
-}
-
-impl std::ops::Deref for Why {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-impl fmt::Display for Why {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text)
-    }
-}
+pub use workriver_unit::Why;
 
 impl Error {
     /// The refusal's stable code: its own, or its kind's (`not_authenticated`, `not_allowed`,
-    /// `invalid`, `missing`); a fault's kind (`unavailable`, `broken`, `refused`).
+    /// `invalid`, `missing`); a fault's own code or kind (`unavailable`, `broken`, `refused`).
     pub fn code(&self) -> &str {
         let (why, kind) = match self {
             Error::NotAuthenticated(w) => (w, "not_authenticated"),
@@ -183,6 +123,7 @@ impl Error {
             Error::Invalid(w) => (w, "invalid"),
             Error::Missing(w) => (w, "missing"),
             Error::Fault(f) => {
+                if let Some(w) = f.reason() { return w.code() }
                 return match f.kind {
                     FaultKind::Unavailable => "unavailable",
                     FaultKind::Broken => "broken",
@@ -190,7 +131,7 @@ impl Error {
                 };
             }
         };
-        if why.code.is_empty() { kind } else { why.code }
+        if why.code().is_empty() { kind } else { why.code() }
     }
 }
 
