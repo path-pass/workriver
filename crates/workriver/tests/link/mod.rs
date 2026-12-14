@@ -1131,6 +1131,7 @@ fn post(c: &Case, method: &str, machine: &str, table: &str, value: serde_json::V
     let body = value.to_string();
     write!(s, "POST /api/v1/{method} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len()).unwrap();
     let mut answer = String::new();
+    s.set_read_timeout(Some(BOUND)).unwrap();
     s.read_to_string(&mut answer).unwrap();
     answer
 }

@@ -67,6 +67,7 @@ impl Stream {
 
     fn next_by(&mut self, by: Option<Instant>) -> Option<(String, Value)> {
         use std::io::ErrorKind;
+        if by.is_none() { self.reader.get_ref().set_read_timeout(Some(Duration::from_secs(20))).unwrap(); }
         loop {
             if let Some(end) = by {
                 let left = end.checked_duration_since(Instant::now())?;
