@@ -3914,6 +3914,9 @@ a held sweep (W5, W6), completion of the user's sweep (U1, U2) or the harness's
 exit (U4). W5 and V7 count the pause before a second ask from the first failed
 `Swept`. In S2, V7 and W6 the first pass after a panic shares the restart's
 deadline from the panic, including W6's second ask.
+In V8, once the test removes the trigger refusing the launch record, the
+next pass can take the longest retry pause. It doubles from `pass_again`
+up to `MOST_PAUSE` (30 s). The launch clock starts at acceptance.
 
 Silence counts from the last frame before the freeze. The first frame and
 write-out have their own bounds (3.1). The first look that finds a surviving
@@ -3921,17 +3924,26 @@ harness starts the grace of 6.5. After its exit allow one look interval (2.6).
 An open socket and even an authenticated `hello` can precede the binding. To
 check a binding the test waits for the first `give` on that agent's latest
 authenticated connection. The consumer sends it after accepting the `hello`.
+After a lost connection, count from the new listener, the hang-up or the
+thaw through that binding. The longest retry pause is 5 s plus at most a
+quarter in jitter. These cases have no authorization refusal.
 
-Only the whole case's guard applies to steps without a product deadline:
+When a sidecar crashes, its harness must exit on the end of its input.
+With the daemon running, check from the crash, allowing the grace
+of 6.5 and one look interval. The table must show
+that the daemon sent the harness no signal.
+
+The manager required each shared wait to name its end. It returns the
+value it saw by that end. Only the whole case's guard applies to these steps:
 
 - The test daemon becoming ready, a claim and the first read or recording of
   the launch time. Before the machine accepts the launch it has no clock.
   V8 holds the ask itself. V7 can refuse the record before the first failure.
 - A work pass, gate, notice, delivery, turn, stop or replay of the file. Each
   waits for input or a report with no limit on the work it takes.
-- A reconnect and its binding. Tries can repeat. A first look on restart or
-  after a crash, a child's exit or a lock's release wakes the consumer by
-  an event. A full buffer drops its line directly, without a timer.
+- A first look on restart or after a crash, a child's exit or a lock's release
+  wakes the consumer by an event. A full buffer drops its line directly,
+  without a timer.
 - Test actions such as a harness script, a crash or stop file, filling a
   queue, holding a list read, provoking a panic or setting the manager's row.
   The test controls when they happen.

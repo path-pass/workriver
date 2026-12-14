@@ -52,6 +52,12 @@ const BOUND: Duration = Duration::from_secs(10);
 const READ_BACK: Duration = Duration::from_secs(3);
 static CASE_END: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(|| Instant::now() + 4 * Bounds::default().launch);
 
+// A lost connection takes Retry::Soon, including at most a quarter of the pause in jitter.
+fn reconnect_deadline() -> Instant {
+    let most = workriver_sidecar::host::RECONNECT_MOST;
+    Instant::now() + most + most / 4 + READ_BACK
+}
+
 fn close_deadline() -> Instant {
     Instant::now() + workriver_sidecar::host::ending::CLOSE_ALL + READ_BACK
 }
@@ -1130,7 +1136,6 @@ enum End {
     Input,
     /// A look, exit, lock release or disconnect reported by an event.
     Event,
-    Reconnect,
     TestAction,
     /// The sweep reads a recorded outcome.
     Recorded,
@@ -1193,6 +1198,8 @@ fn free_port() -> u16 {
 /// one for everything, and records or waits around the calls only.
 #[derive(Default)]
 struct Spy {
+    /// The same table watches 6.5 and any sweep that follows the crash.
+    table: Mutex<Arc<Held>>,
     previous: Mutex<Option<(agents::Agents<'static, Sqlite>, AgentId, u32)>>,
     first_give: Mutex<std::collections::HashMap<Conn, Vec<String>>>,
     /// The spawns the machine made.
@@ -2046,7 +2053,8 @@ fn r1() {
     d.kill();
     // A daemon on that directory and port.
     let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-    c.until("both sidecars bound again", End::Reconnect, || (c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Working).then_some(()));
+    let by = reconnect_deadline();
+    c.until("both sidecars bound again", End::By(by), || (c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Working).then_some(()));
     let until_t = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until_t {
         let a = c.agent(&x);
@@ -2094,9 +2102,10 @@ fn c1() {
     let (gx, gl) = (c.agent(&x).generation, c.agent(&lead).generation);
     let p = sidecar_of(&c.dir(&x)).unwrap();
     let before = [c.spy.hellos_of(&x), c.spy.hellos_of(&lead)];
+    let by = reconnect_deadline();
     c.local().hang_up_all();
     // Each says `hello` again, on a connection of its own that is new.
-    c.until("both bound again, each on a new connection", End::Reconnect, || {
+    c.until("both bound again, each on a new connection", End::By(by), || {
         ([&x, &lead].iter().zip(&before).all(|(a, b)| c.spy.bound(a).is_some_and(|k| b.iter().all(|old| k.0 > old.0)))
             && c.local().connections() == 2).then_some(())
     });
@@ -2146,10 +2155,8 @@ fn k1() {
     c.settle();
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
     let dir = c.dir(&lead);
-    let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
     let session = c.agent(&lead).session.expect("the harness's session");
-    crash(&dir, g);
-    c.until("the harness gone with its sidecar", End::Event, || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
+    c.crash_gone(&lead, g);
     c.up(&lead, g + 1);
     assert_eq!(c.spy.spawns_of(&lead), 2, "generation 2 spawned once");
     assert_eq!(launch_of(&dir)["resume"], session.as_str(), "it resumes the session");
@@ -2171,8 +2178,12 @@ fn c2() {
     let by = Instant::now() + c.local().bounds().silence + READ_BACK;
     freeze(&c.dir(&x), g);
     c.until("the row lost", End::By(by), || (c.state(&x) == AgentState::Lost).then_some(()));
+    let old = c.spy.bound(&x);
+    let by = reconnect_deadline();
     thaw(&c.dir(&x), g);
-    c.until("bound again", End::Reconnect, || (c.state(&x) == AgentState::Idle).then_some(()));
+    c.until("bound again", End::By(by), || {
+        c.spy.bound(&x).filter(|conn| Some(*conn) != old && c.state(&x) == AgentState::Idle)
+    });
     assert_eq!(c.agent(&x).generation, g);
     assert!(alive(p.0, p.1));
     let m = thing(&c.post(&x, "reply"));
@@ -2230,7 +2241,8 @@ fn r2() {
     d2.kill();
     // A second start with nothing new: nothing applied.
     let c = Case::again(&data, port, Some(owner), &Opts::default(), true);
-    c.until("both sidecars bound", End::Reconnect, || (c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some()).then_some(()));
+    let by = reconnect_deadline();
+    c.until("both sidecars bound", End::By(by), || (c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some()).then_some(()));
     c.settle();
     c.holds("nothing applied again", || {
         c.moves(&m).is_empty() && c.count("SELECT COUNT(*) FROM message") == after && c.position(&x) == Some((1, head)) && c.state(&x) == AgentState::Idle && c.agent(&x).turn == 1
@@ -2246,7 +2258,7 @@ fn k1x() {
     let lead = c.names.lead.clone();
     let g = c.agent(&lead).generation;
     let dir = c.dir(&lead);
-    let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+    let sidecar = sidecar_of(&dir).unwrap();
     let by = Instant::now() + c.local().bounds().silence + READ_BACK;
     freeze(&dir, g);
     c.until("the row lost", End::By(by), || (c.state(&lead) == AgentState::Lost).then_some(()));
@@ -2255,8 +2267,7 @@ fn k1x() {
     // A sidecar that hangs has not exited: the runtime still holds it, and its exit is the
     // event.
     assert_eq!(c.local().child_pid(&lead, g), Some(sidecar.0), "a sidecar that hangs is still the runtime's child");
-    crash(&dir, g);
-    c.until("the harness gone with its sidecar", End::Event, || (!alive(harness.0, harness.1)).then_some(()));
+    c.crash_gone(&lead, g);
     c.up(&lead, g + 1);
 }
 
@@ -2272,9 +2283,7 @@ fn k2() {
     assert_eq!(c.dstate(&second).0, State::Waiting, "one message at a time");
     let session = c.agent(&x).session.expect("the harness's session");
     let dir = c.dir(&x);
-    let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
-    crash(&dir, g);
-    c.until("the harness gone with its sidecar", End::Event, || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
+    c.crash_gone(&x, g);
     c.until("the row stopped", End::Event, || (c.state(&x) == AgentState::Stopped).then_some(()));
     c.holds("no generation claimed before the resume", || c.agent(&x).generation == g && c.state(&x) == AgentState::Stopped && c.spy.spawns_of(&x) == 1);
     assert_eq!(c.dstate(&first), (State::Begun, None), "nothing is written at a death: the next start states it");
@@ -2306,7 +2315,8 @@ fn k3() {
     let x = Names::read(&data).x.unwrap();
     d.kill();
     let c = Case::again(&data, port, Some(owner), &Opts { again: remaining(), ..Opts::test_silence() }, false);
-    c.until("both bound again", End::Reconnect, || (c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Idle).then_some(()));
+    let by = reconnect_deadline();
+    c.until("both bound again", End::By(by), || (c.local().connections() == 2 && c.spy.bound(&x).is_some() && c.spy.bound(&c.names.lead).is_some() && c.state(&x) == AgentState::Idle).then_some(()));
     let (p, gx) = (sidecar_of(&c.dir(&x)).unwrap(), c.agent(&x).generation);
     let by = Instant::now() + c.local().bounds().silence + READ_BACK;
     freeze(&c.dir(&x), gx);
@@ -3425,17 +3435,22 @@ impl Case {
     fn crash_gone(&self, a: &AgentId, g: u32) {
         let dir = self.dir(a);
         let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
+        let held = Arc::clone(&guard(&self.spy.table));
+        self.local().gate(sidecars::Gates { table: Some(held.clone()), ..self.local().gates() });
+        let bounds = self.local().bounds();
+        let by = Instant::now() + bounds.harness_term + bounds.look_most + READ_BACK;
         crash(&dir, g);
-        self.until("the harness gone with its sidecar", End::Event, || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
+        self.until("the harness gone with its sidecar", End::By(by), || {
+            let gone = !alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1);
+            assert_eq!(held.sends_to(harness.0), Vec::<i32>::new(), "the harness exits on EOF without help from 6.5");
+            gone.then_some(())
+        });
     }
 
     /// `a`'s sidecar of generation `g` crashes; its harness goes with it, the row is
     /// `stopped`.
     fn stop_dead(&self, a: &AgentId, g: u32) {
-        let dir = self.dir(a);
-        let (sidecar, harness) = (sidecar_of(&dir).unwrap(), harness_of(&dir).unwrap());
-        crash(&dir, g);
-        self.until("the harness gone with its sidecar", End::Event, || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
+        self.crash_gone(a, g);
         self.until("the row stopped", End::Event, || (self.state(a) == AgentState::Stopped).then_some(()));
         self.given_settled(a);
     }
@@ -3835,6 +3850,7 @@ impl Case {
     /// The sweeps' table and points held by the test: `held`'s table, every point and `Swept`
     /// kept in `taps`, and `hold` called at each point (it may wait or panic).
     fn sweeps(&self, held: &Arc<Held>, taps: &Arc<Taps>, hold: impl Fn(&str, &ActionId) + Send + Sync + 'static) {
+        *guard(&self.spy.table) = Arc::clone(held);
         gate_sweeps(self.local(), held, taps, hold);
     }
 
@@ -4779,9 +4795,10 @@ fn v3() {
         new.read();
         d.kill();
         let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+        let by = reconnect_deadline();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         c.sweeps(&held, &taps, |_, _| {});
-        c.until("the lead bound again", End::Reconnect, || (c.local().connections() >= 1 && c.spy.bound(&lead).is_some() && c.state(&lead).running()).then_some(()));
+        c.until("the lead bound again", End::By(by), || (c.local().connections() >= 1 && c.spy.bound(&lead).is_some() && c.state(&lead).running()).then_some(()));
         c.holds("no sweep asked for the agent", || guard(&c.spy.asked).iter().all(|(_, t)| !names(t, &lead)));
         let l = c.list();
         let far = entries_of(&l, old.of("far"));
@@ -5400,8 +5417,9 @@ fn v8() {
         c.until("a read that found no time", End::By(failed + again + READ_BACK), || {
             (guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 2 && d.left == Ok(None))).then_some(())
         });
+        let by = Instant::now() + agents::MOST_PAUSE + READ_BACK;
         db.execute_batch("DROP TRIGGER v8_refuse").unwrap();
-        c.until("its record written", End::BeforeLaunch, || (machine(&c.data).iter().any(|a| a.id == launch)).then_some(()));
+        c.until("its record written", End::By(by), || (machine(&c.data).iter().any(|a| a.id == launch)).then_some(()));
         c.expired(&x, 2);
         assert_eq!(c.spy.spawns_of(&x), 1, "nothing spawned for generation 2");
         drop(go);

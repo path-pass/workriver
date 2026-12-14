@@ -46,7 +46,7 @@ pub const SHARE: usize = 64;
 
 /// The longest pause before a consumer that keeps failing to begin, or keeps panicking, is
 /// begun again.
-const MOST_PAUSE: Duration = Duration::from_secs(30);
+pub const MOST_PAUSE: Duration = Duration::from_secs(30);
 
 /// The shell's timings: N2's to set; the tests shorten them.
 #[derive(Clone, Copy, Debug)]
