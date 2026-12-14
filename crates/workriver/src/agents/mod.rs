@@ -739,31 +739,33 @@ pub struct Detected {
 
 /// X13 writes only the harnesses the user confirmed. Keep quota and behaviour results.
 pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
+    b.write(|unit| record_harnesses_in(b, unit, me, detected))
+}
+
+pub(crate) fn record_harnesses_in<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
     let now = crate::ids::now();
-    b.write(|unit| {
-        let known = b.harnesses(O, B::view(unit), me)?;
-        for d in detected {
-            nonempty("a harness's name", &d.harness)?;
-            let h = match known.iter().find(|h| h.harness == d.harness) {
-                Some(h) => Harness { path: Some(d.path.clone()), version: d.version.clone(), models: d.models.clone(), seen_at: now, ..h.clone() },
-                None => Harness {
-                    machine: me.clone(),
-                    harness: d.harness.clone(),
-                    path: Some(d.path.clone()),
-                    version: d.version.clone(),
-                    models: d.models.clone(),
-                    seen_at: now,
-                    passed_version: None,
-                    check_result: None,
-                    check_summary: None,
-                    checked_at: None,
-                    quota_seen_at: None,
-                },
-            };
-            b.put_harness(O, unit, &h)?;
-        }
-        Ok(())
-    })
+    let known = b.harnesses(O, B::view(unit), me)?;
+    for d in detected {
+        nonempty("a harness's name", &d.harness)?;
+        let h = match known.iter().find(|h| h.harness == d.harness) {
+            Some(h) => Harness { path: Some(d.path.clone()), version: d.version.clone(), models: d.models.clone(), seen_at: now, ..h.clone() },
+            None => Harness {
+                machine: me.clone(),
+                harness: d.harness.clone(),
+                path: Some(d.path.clone()),
+                version: d.version.clone(),
+                models: d.models.clone(),
+                seen_at: now,
+                passed_version: None,
+                check_result: None,
+                check_summary: None,
+                checked_at: None,
+                quota_seen_at: None,
+            },
+        };
+        b.put_harness(O, unit, &h)?;
+    }
+    Ok(())
 }
 
 /// R3, the harness rows of `machine`: the user; a manager, teamlead or worker (a blind

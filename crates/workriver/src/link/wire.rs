@@ -282,6 +282,7 @@ pub(crate) enum Up {
 pub(crate) enum Down {
     Order(MachineOrder),
     Processes { request: String },
+    Harnesses { request: String, programs: Vec<super::harnesses::Program> },
     Send { conn: u64, frame: workriver_sidecar::protocol::FromDaemon },
     HangUp { conn: u64 },
 }

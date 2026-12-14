@@ -169,6 +169,11 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   request id unique across restarts. The data service checks the reader's right before it asks. The machine repeats
   a process answer with the same backoff as an order result until confirmation or
   a change of link. Losing the link fails its outstanding reads.
+  An answer about programs goes to `/api/v1/harnesses` with the same
+  machine and command table headers. The body names the machine, the
+  request and each selected program with its path and version or a reason.
+  Only the latest request on that binding can be confirmed. A repeated
+  report gives no second answer. The caller waits at most 30 seconds.
 - **By the WebSocket**, which the machine service opens. Down: orders, frames for a
   sidecar, requests for a read. Up, three kinds: a sidecar's frames (`hello`, `entry`, its
   notices), which are notifications on one ordered connection (sidecar.md 3.1); **that a
@@ -378,7 +383,8 @@ connection.
 | End what a dead start left: the sweep for a close of it | A close that is not ended, of a start whose sidecar is known dead ([delivery.md](delivery.md) R8) | The close's id | Per process: ended, alive, not verifiable; the close's outcome is written from it |
 | Look at a start | At a connection's opening: an agent not closed whose start has no binding | None | An observation, up the WebSocket (section 5.2). It is not this order's answer: the machine service sends the same by itself when something changes |
 | A sweep of leftover processes | The user's order, accepted | The order's | Per process: ended, alive, not verifiable |
-| Detect harnesses; the behaviour test | The user's request | None | What was found |
+| Find the selected harnesses (O5) | The user's request or confirmation (W33) | A request id on this connection | The programs found or a reason for each (M5). No order is kept or given again after a disconnect |
+| The behaviour test | The user's request | None | What was found |
 | A read of section 6.4 | The request | A request id | The answer, or that it failed |
 
 - **Every method of the runtime that returns a value today becomes an order and a

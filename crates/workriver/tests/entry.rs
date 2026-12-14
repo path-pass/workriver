@@ -9,6 +9,8 @@
 mod node;
 #[path = "entry/product.rs"]
 mod product;
+#[path = "entry/harnesses.rs"]
+mod harnesses;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Write};
@@ -610,6 +612,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", "/api/machines".into()),
         ("POST", "/api/machines".into()),
         ("POST", format!("/api/machines/{m}/remove")),
+        ("POST", format!("/api/machines/{m}/harnesses")),
         ("GET", format!("/api/intents/{i}")),
         ("GET", format!("/api/intents/{i}/tasks")),
         ("GET", format!("/api/tasks/{t}")),

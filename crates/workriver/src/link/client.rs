@@ -64,6 +64,27 @@ impl Client {
         link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
                 Down::Order(order) => machine.submit(order).await?,
+                Down::Harnesses { request, programs } => {
+                    let path = machine.socket.clone();
+                    let search = machine.sidecars.search_path();
+                    let id = machine.id.clone();
+                    let table = table.clone();
+                    let mut link = machine.link.subscribe();
+                    tokio::spawn(async move {
+                        let inspect = async {
+                            let mut found = Vec::new();
+                            for p in programs { found.push(p.inspect(search).await); }
+                            let answer = super::harnesses::Inspection { machine: id.to_string(), request, programs: found };
+                            let body = serde_json::to_vec(&answer).expect("a harness answer encodes");
+                            let head = json_post("harnesses", &id, &table, body.len());
+                            until_confirmed(&path, &head, &body).await;
+                        };
+                        tokio::select! {
+                            _ = link.changed() => {}
+                            _ = time::timeout(SILENCE, inspect) => {}
+                        }
+                    });
+                }
                 Down::Processes { request } => {
                     let sidecars = machine.sidecars;
                     let path = machine.socket.clone();

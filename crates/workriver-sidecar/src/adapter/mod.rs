@@ -282,12 +282,29 @@ pub(crate) fn cannot_show(what: &str, native: &Value) -> Vec<Fact> {
     vec![other(native.clone()), Fact::Notice { text: format!("the agent asked for something workriver cannot show: {what}"), level: "warning".into(), show: true }]
 }
 
+const CODEX: &str = "codex";
+const CLAUDE: &str = "claude";
+pub const PROGRAMS: [&str; 2] = [CODEX, CLAUDE];
+
+/// The stable version from the selected program's --version, without
+/// accepting the other adapter's banner or arbitrary output as a version.
+pub fn version(harness: &str, stdout: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(stdout).ok()?.trim();
+    let v = match harness {
+        CODEX => text.strip_prefix("codex-cli ").unwrap_or(text),
+        CLAUDE => text.strip_suffix(" (Claude Code)").unwrap_or(text),
+        _ => return None,
+    };
+    (v.split('.').count() == 3 && v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        .then(|| v.to_owned())
+}
+
 /// Which adapter runs: one table, harness name to adapter (14.1.3). The fake is not in it
 /// (the tests add it).
 pub fn make(harness: &str, launch: &Launch, environment: &Environment) -> Result<Box<dyn Adapter>, String> {
     match harness {
-        "codex" => Ok(Box::new(codex::Codex::new(launch, environment))),
-        "claude" => Ok(Box::new(claude::Claude::new(launch))),
+        CODEX => Ok(Box::new(codex::Codex::new(launch, environment))),
+        CLAUDE => Ok(Box::new(claude::Claude::new(launch))),
         _ => Err(format!("no adapter for the harness {harness:?}")),
     }
 }

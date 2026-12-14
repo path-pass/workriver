@@ -364,11 +364,13 @@ fn held_at(at: &std::ffi::CString, go: &std::ffi::CString) {
     }
 }
 
-fn executable(p: &Path) -> bool {
+pub(crate) fn executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 impl Sidecars {
+    pub(crate) fn search_path(&self) -> &str { &self.s.path }
+
     /// The runtime, sending into the queue `queue`. Its record is opened at its first use,
     /// once the daemon holds its data directory (2.1).
     pub fn new(s: Settings, queue: Handle) -> Sidecars {
