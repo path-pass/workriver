@@ -43,7 +43,7 @@ for every process the test starts; nothing of the user's machine is read.
 | `T/data/workriver.json` (O1–O3) | One JSON object as in services.md 10, with `machine_id` `01939f5a-0000-7000-8000-00000000c0de`, `machine_name` `case-host`, `socket` the absolute path of `T/data/api.sock` and `page_port` the free port below. No ssh address or harness |
 | Account (O4) | name `case`, password `river-case-2026` |
 | The repository | `T/src/notes`, a git repository, branch `main`, one commit: file `notes.txt` = `one` and a line break; message `Start notes`; author and committer `Case <case@example.invalid>`, both dates `2026-01-01T00:00:00Z` |
-| The harness | `T/bin/claude`, the stand-in of section 3, executable, with `T/bin` first on the machine service's `PATH`; `--version` prints `2.1.340 (Claude Code)` |
+| The harness | `T/bin/claude`, the stand-in of section 3, executable, with `T/bin` first on the login shell's `PATH` (the case's `SHELL`); `--version` prints `2.1.340 (Claude Code)` |
 | The browser | Playwright's Chromium, locale `en-US`, 1440 × 900 |
 | Port | The page service's, a free port the test writes in the file (O1) |
 

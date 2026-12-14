@@ -35,7 +35,7 @@ All of 2026-12-06. The words are the user's; the right column is what they decid
 | U14 | «页面服务和数据服务先放在一起，机器服务独立出去» | The page service and the data service are two modules of one process for now. The machine service is a process of its own on every machine, the always-on one and a machine used alone included |
 | U15 | «现在的方式先不改。… 机器服务重启的时候和sidecar一起重启»; «第三点理解对。 main切换以后再考虑之前的通过api链接»; of who ends the sidecars of before «b» | **Changed by decision 170 (2026-12-07) in what travels**: the connection and how it is made stay; (the designer's:) a delivery goes down as `give` and comes back as `entry` ([delivery.md](delivery.md) section 6). It was: How a sidecar and its machine service talk stays as built. When the machine service restarts, for any reason, its sidecars restart with it and resume their sessions: the restarted machine service ends the sidecars of before itself. Any other sidecar that holds its lock is still ended by the user's sweep alone. Turning that connection into an API is considered after the cutover to main |
 | U16 | On the read of a dead sidecar's file and on "generation" (the user repeated both points and went on) | **Changed by decisions 170 and 172 (2026-12-07)**: the next start of the agent reads the entries of the agent's file and states what a dead start left of them; a message waiting is the agent's and goes on; nothing is ended at the death. The data service and the machine service still read nothing of that file for a delivery, leftover processes are still found by the marker, and "generation" has no rules of its own. It was: Nothing is judged from the rows a dead start wrote in the agent's file: not what became of a thing handed to it, not which processes it left. The file is the agent's: rows not yet sent are sent, and the next start goes on writing it. `harness.json` and `launch.json` are records of processes and are read as before. Asked whether the sweep before a spawn still reads a dead start's tool rows: «b», it does not. A sidecar that died is replaced by a new one that resumes the session; messages still waiting are handed to it as usual; the one message that was being handed at the death ends `unknown` and its sender is told. "Generation" is no concept with rules of its own; only the number of each start remains |
-| U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd; workriver installs nothing |
+| U17 | «EC2 常开。 mac可以连进去»; «直接下载二进制，用systemd» | The always-on machine is a Linux EC2 instance. The machines open the connection to it. workriver there is a downloaded binary run by systemd (L7); workriver installs nothing |
 | U18 | «workriver使用的文件目录的path需要能自定义»; «够了» | One data directory is the default for everything; two places can be set on their own, the database and the repositories with their worktrees; in a configuration file |
 | U19 | «备份先不做» | No backup and no restore in this version |
 | U20 | «客户端只是窗口。 设定里面可以设置页面服务的URL» | The client is a window: its settings hold the page service's URL, and it runs no workriver command |
@@ -123,7 +123,7 @@ flowchart TB
 |---|---|---|---|
 | **Data service** | One | The two files; the attachments' bytes beside them (U22). Every table of [data.md](data.md) section 6 and every rule | A process on any machine; a connection to a sidecar; a file of an agent |
 | **Page service** | One, in the data service's process (U14) | The listener the application reaches; sign-in; the subscribers of change notices; the static files | Any record. The account and the sessions are rows of the main file |
-| **Machine service** | One per machine that runs agents, always its own process (U14) | Its sidecars and their connections; each agent's directory; its own record (its acts, the commands it keeps); the checkouts; the listener on `127.0.0.1` that agents' commands and sidecars reach | Any table of data.md section 6 |
+| **Machine service** | One per machine that runs agents, always its own process (U14) | Its sidecars and their connections; each agent's directory; its own record (its acts, the commands it keeps from L3); the checkouts; the listener on `127.0.0.1` that agents' commands and sidecars reach | Any table of data.md section 6 |
 | **Sidecar** | One per start of an agent | As now ([sidecar.md](sidecar.md)): the harness, the agent's file | — |
 | **Application** | Any number | A window | Data, and any rule |
 
@@ -132,7 +132,7 @@ flowchart TB
 - **There is one way to connect** (S9). On the always-on machine, and on a machine used
   alone, the machine service is the same process as anywhere and reaches the data service
   through the same API. Nothing is special to "local". So when the data service restarts,
-  the machine service beside it lives on and keeps commands like any other.
+  the machine service beside it lives on. From L3 it keeps commands like any other.
 - **The machine service is to the data service what a sidecar is to its machine
   service**: it reports from a file by a position, it is given work after the commit, and
   it acts once per id.
@@ -272,7 +272,7 @@ is never a second way in.
 |---|---|
 | The machine: id, name, `active` or `removed`, when it was last heard | Made by the user's act. Only an `active` machine is served |
 | The start of its machine service that was last handled | S8; section 5.3 |
-| How far its kept commands are applied: the command table's identity and a `seq`; and beside it the outcome of that last command | S3, S8; section 7 |
+| How far its kept commands are applied: the command table's identity and a `seq`; and beside it the outcome of that last command | S3, S8; section 7 (L3) |
 | Per agent, how far its sidecar's notices are applied: the file's identity and a `seq` | S3; sidecar.md 3.5, with one position per agent |
 | Per agent and file, how far its output is stored | S3, S8. Kept in the output file, beside the rows it guards |
 | What is owed to the machine | No table: read from the rows each time (S4) |
@@ -451,9 +451,8 @@ refusal also says that work not pushed stays on the removed machine.
 
 ## 7. An agent's commands
 
-**An agent's command line talks to its own machine's service, which passes it on.** It
-is today's rule ([runtime.md](runtime.md) section 1), and the command needs a place on its own machine to be
-written before it is sent (S3).
+**From L3 an agent's command line talks to its own machine's service, which passes
+the command on** ([runtime.md](runtime.md) section 1, S3 above).
 
 **A command that writes is an event: a row of the machine's command table first, whether
 the data service can be reached or not.** A row holds its `seq`, the request, **the agent
@@ -536,19 +535,19 @@ output of every agent of every machine.
 | Case | What happens | What is lost |
 |---|---|---|
 | A laptop closes that only shows the page, or its ssh forward ends | Nothing. Agents work on; what needs the user gathers. The client says in its own bar that it cannot reach the page service; the page stays and recovers by itself when it can (U25) | Nothing |
-| A machine with agents is cut off (a laptop closed, a network gone) | Section 6.3 for the data service, section 5.3 for its sidecars, section 7 for its agents. When it is back: kept commands in order, notices from their position, output behind everything else | Nothing recorded. Agents on that machine do not reach each other meanwhile |
-| A machine restarts while cut off | Its sidecars and harnesses end with it. Its files stay, the kept commands among them, and they are applied when it is back. When its machine service is back it is a machine service that started again (section 5.3) | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
-| A machine service restarts (an upgrade, a crash) | Its sidecars restart with it and resume their sessions (U15). Commands kept before it are applied as before | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
+| A machine with agents is cut off (a laptop closed, a network gone) | Section 6.3 for the data service, section 5.3 for its sidecars, section 7 for its agents. When it is back: kept commands in order (L3), notices from their position, output behind everything else (L2) | Nothing recorded. Agents on that machine do not reach each other meanwhile |
+| A machine restarts while cut off | Its sidecars and harnesses end with it. Its files stay. From L3 these include kept commands, applied when it is back. When its machine service is back it is a machine service that started again (section 5.3) | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
+| A machine service restarts (an upgrade, a crash) | Its sidecars restart with it and resume their sessions (U15). From L3 commands kept before the restart are applied as before | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
 | **A machine's ssh authentication has expired** (every 20 hours on the working machines, U24) | Its machine service cannot open a new connection: it is a machine cut off, the row above, and after 2 minutes a line under "needs you". The user authenticates on that machine; the machine service's next try connects. Whether a connection already open outlives the expiry is not known | Nothing recorded |
 | **A harness's authentication has expired** (U26) | The harness's next request fails; one under way is not cut (as the user told it; not seen live). A turn the adapter sees fail with an error it recognizes as an expired sign-in is "cannot be used now", reason `sign_in` ([delivery.md](delivery.md) section 5): the message that started it is to do again unless the model had answered it, the agent's row carries the fact and since when, and while a message is to do the sidecar tries once a minute. Nothing goes to its teamlead for it. One line per machine and harness under "needs you", with since when, and no control. The user authenticates there and presses nothing; the agent goes on with the same message by itself, within a minute. No idle reminder while the fact is set. Whether a harness takes the new authentication without a restart is not measured. An error not recognized as that is an ordinary failed turn | The turn that failed |
-| The data service restarts (an upgrade, a crash) | Every machine service is cut off for that long, the one beside it included, and keeps commands. The page shows "not reachable". Sessions stay | Nothing that was committed |
-| The always-on machine restarts | The same, and its own agents are a machine that restarted. systemd starts both services (section 10) | The turns that were running on it |
+| The data service restarts (an upgrade, a crash) | Every machine service is cut off for that long, the one beside it included, and keeps commands from L3. The page shows "not reachable". Sessions stay | Nothing that was committed |
+| The always-on machine restarts | The same, and its own agents are a machine that restarted. systemd starts both services (L7, section 10) | The turns that were running on it |
 | **The always-on machine's disk is lost** | **Everything workriver recorded is lost: there is no backup in this version (U19).** Code committed on the machines is not affected | Everything recorded |
 
 ## 10. Running it (U17, U18)
 
 - **The always-on machine** is a Linux EC2 instance. workriver is a binary the user
-  downloads; the release carries a systemd unit for each of the two processes, which the
+  downloads. From L7 the release carries a systemd unit for each of the two processes, which the
   user enables once, under the ordinary user. workriver installs nothing into the
   system.
 - **The two entries** **(designer: the names)**: `workriver serve` is the data and page
@@ -627,7 +626,7 @@ lines that name a thing is not a count of lines that will be deleted.
 | The API under `/api/v1/` and its WebSocket; the ssh forward; heartbeat and reconnect | The socket file, M0 and M1 are exercised together in `link`. They run separately in L1. The forward comes in L7. One hop of a kept-open ssh connection was measured at p95 13.7 ms (recorded in the former sync.md) |
 | The machine service as a process of its own | `agents/sidecars/` is the machine's half already: 3,002 lines and 1,011 of tests |
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
-| The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` | The position rule of sidecar.md 3.5 |
+| The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` (L3) | The position rule of sidecar.md 3.5 |
 | The output's table, its sending, the files of an agent in order | The reader of `workriver-sidecar` |
 | Sign-in by password and stored sessions | A library, not yet chosen |
 | The store package holding all SQL: `store/`, a module tree of the binary | `workriver-store`, folded in; the modules' `sqlite.rs` files |
@@ -644,9 +643,9 @@ Every step leaves the whole suite green. Steps 1 to 7 need one computer.
 | 4 | One store, one side. Each part is a merge that leaves the suite green; their order is below the table. **(a)** the inventory's rows no code performs go, and the reactions' calls of `authorize` as workriver; **(b)** notices say the kind only (U21): places go from the store, the entry and the page; **(c)** the page machine goes: `hub`, serving, the three ways to serve, the chat routes' `hub`; **(d)** the store without streams or capture, `Side` and `owner` gone with every caller, and with them what is defined by two sides (the arrival of a message between sides and `message.ord`; the consumer's pass, position and units per side; the seed's second store; the tests that copy a stream), in one merge; **(e)** (done) what one unit now allows: a channel's one message at a `pos` held by a unique key (`message_pos`, chat.md 3.1), "not here yet" gone from the reads and the refusals (a row a request names and that is not there is refused; a message, an agent or a task a row of ours names and that is not there is a fault; an intent id that names no intent has no team, chat.md 4, so its channel is refused like one not yet delegated, wherever the id came from); **(f)** (done within (h)) the walk that repaired the difference between two sides at a death goes; **(g)** (done) all SQL into the store package, `store/`, and `workriver-store` folded into it (U6); **(h)** delivery as [delivery.md](delivery.md) has it (below) |
 | 5 | The machine service as its own process, reached through `/api/v1`: orders and reports, the heartbeat. Of delivery it carries two frames, `give` and `entry` |
 | 6 | The output at the data service |
-| 7 | An agent's commands through the machine service |
+| 7 | An agent's commands through the machine service (L3) |
 | 8 | Through ssh: a machine joined by the user; the cases of section 9 for real |
-| 9 | The systemd units, the configuration file and its directories |
+| 9 | The systemd units (L7), the configuration file and its directories |
 | Apart, in any order before 4 | The merge queue and resending deleted (U10); lists returned whole, after step 2 (U8) |
 | Apart, before 8 | Sign-in by password; the client as a window |
 

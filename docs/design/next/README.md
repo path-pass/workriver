@@ -93,7 +93,7 @@ One term per concept, used in every file.
 | always-on machine | The machine the data service runs on ([services.md](services.md) section 3). Nothing is decided by which computer shows the page | — |
 | data service | The one part that holds the database and runs every rule; all SQL is in its store package | — |
 | page service | The part that serves the page's files and API, signs the user in and tells the application what changed. It holds no record | — |
-| machine service | The process on each machine that starts and ends its sidecars, holds their connections, keeps its agents' commands and reaches the data service through `/api/v1/`. It decides nothing | — |
+| machine service | The process on each machine that starts and ends its sidecars, holds their connections, keeps its agents' commands (L3) and reaches the data service through `/api/v1/`. It decides nothing | — |
 | application | What shows the page: a browser, or the client | — |
 | cut off | Of a machine: its connection to the data service is down. Nothing new is known of it and nothing can be given to it ([services.md](services.md) section 6.3) | — |
 | project | One or more repositories and their goal | `project` |
@@ -795,7 +795,7 @@ ordinary approval.
   close waits ([inputs.md](inputs.md) §2.4).
 - **Machine page**: machines and their versions; connected, or cut off since when; per harness
   the executable, its version, the last version that passed the behaviour test, "not tested"
-  or the failure; quota as last seen, and an expired sign-in with since when and how many agents; load; "add harness" (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9; not built yet); leftover processes, and for each one ended its outcome in three kinds (ended, still alive, could not be checked); output files' sizes with a warning
+  or the failure; quota as last seen, and an expired sign-in with since when and how many agents; load; "add harness" (the user's design of 2026-12-13, [runtime.md](runtime.md) section 9, L1); leftover processes, and for each one ended its outcome in three kinds (ended, still alive, could not be checked); output files' sizes with a warning
   above about 10 GB.
 - Every object's id can be copied.
 - **A bare URL** in a message ends where the present CJK boundary rule or a library says,
@@ -926,7 +926,7 @@ each port method takes its owner's witness and, where it leans on the backend, h
     what is installed**; with any model it starts, and the stand-in's error for an unknown
     model is returned as it is. A machine's harness rows are written only when the user
     confirms "add harness" on the machine's page, never at a service's start (the user's
-    design of 2026-12-13, runtime.md section 9; not built yet, its detail not designed yet);
+    design of 2026-12-13, runtime.md section 9, L1);
     a start that failed for a missing harness updates the row.
 13a. A blind review's worker. `task assign --new` on a blind review: one transaction holds the
     agent's row (`starting`, `blind_task_id` the task), the task's agent and the "assigned
@@ -1048,7 +1048,7 @@ each port method takes its owner's witness and, where it leans on the backend, h
     its state. And its section 8.
 32. Tokens: an earlier start's token is refused for a new request, with the reason; a
     command already kept on its machine under it is applied as its agent's, as the agent is
-    then ([services.md](services.md) section 7). The command line has nothing of the
+    then (L3, [services.md](services.md) section 7). The command line has nothing of the
     user's to fall back to.
 
 **Brief and performance**
@@ -1065,7 +1065,7 @@ Each gets its own detailed design and review before it starts.
 
 | Segment | Builds | Its acceptance will at least cover |
 |---|---|---|
-| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | [sidecar.md](sidecar.md) section 14 has the slices and which of these each makes real. The protocol's language-neutral tests; **per real harness, what its adapter is to say** (which output is the model's first; which errors mean it cannot be used now and which of them it has a read for; whether a restarted sidecar learns how a request ended); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a restart of the data service (the same sidecars and harnesses, nothing applied twice) and of the machine service (every sidecar of before ended by KILL, each agent that may be started is started once, kept commands applied), as two cases; a close written before a spawn, against a real spawn; leftovers in three kinds, checked again before a signal |
+| N2 | The sidecar and its protocol, the Codex adapter, close and sweep, recovery, the idle reminders, quota | [sidecar.md](sidecar.md) section 14 has the slices and which of these each makes real. The protocol's language-neutral tests; **per real harness, what its adapter is to say** (which output is the model's first; which errors mean it cannot be used now and which of them it has a read for; whether a restarted sidecar learns how a request ended); the case table's sidecar cells for real, with kills on disk; connection lost against process dead; a restart of the data service (the same sidecars and harnesses, nothing applied twice) and of the machine service (every sidecar of before ended by KILL, each agent that may be started is started once, kept commands applied from L3), as two cases; a close written before a spawn, against a real spawn; leftovers in three kinds, checked again before a signal |
 | N3 | The Claude adapter, the behaviour test, PATH | The same per-harness answers for Claude; what N0 did not test; the classifier's two forms; no MCP configuration in the arguments. **A probe ran ahead of it** (`claude` 2.1.336, an API key; [sidecar.md](sidecar.md) section 10.1): that section has what it measured, what it did not test (a quota's reset, two approvals held at once, a subscription login, a signal in a close) and the questions it leaves for this segment's design. It decides none of them |
 | N4 | The page service's API, the page, the desktop client. **[page.md](page.md) section 21 has the slices** (A0 to A8 the API, with `inputs`, the generator and the routes N1 left; P0 to P7 the page; C1 to C3 the client; Z the acceptance), its rules (a response authorized part by part; acceptance on what is merged; a paged read as a snapshot with a position, for chat and an agent's output only: [services.md](services.md) section 4.3), sign-in by password (services.md section 4.2), what is real before the real harnesses, and each slice's named tests | Every user action; the page's words, a waiting message's place and wait, an agent's hold, "take back"; threads; first, the 10,000-message channel with shadcn's message scroller; its performance items; the client's terminal reachable by its own view alone |
 | N5 | The machine service as its own process, reached through `/api/v1/` (orders and reports, the heartbeat); the output at the data service; an agent's commands through the machine service; ssh and a joined machine: [services.md](services.md) section 11.3, steps 5 to 8 | The cases of services.md section 9 for real; three machines; real git for a merge; its performance items, across the API ([perf.md](perf.md)) |
