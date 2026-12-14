@@ -291,45 +291,34 @@ fn daemon(args: &[String]) -> i32 {
                         c.until("the worker ignores TERM and the end of its input", End::TestAction, || (c.state(&x) == AgentState::Working).then_some(()));
                         vec![c.manager().to_string(), c.names.lead.to_string(), x.to_string()]
                     }
-                    // W7: a worker with `spawner`, its sidecar killed, a close; its sweep held
-                    // after the first TERM (`<data>.at`).
-                    "w7" => {
+                    // W7 holds a close or a launch just after TERM. Publish the instant
+                    // on the machine clock so the parent charges the file read to this hold.
+                    "w7" | "w7-before" => {
                         c.start_x();
                         let x = c.x();
                         std::mem::forget(c.spawn_shapes(&x, 1, &["spawner"]));
                         c.stop_dead(&x, 1);
                         let reached = data.with_extension("at");
-                        let hold: Arc<dyn Fn(&str, &ActionId) + Send + Sync> = Arc::new(move |p: &str, a: &ActionId| {
-                            if p == "termed" && a.0.starts_with("close:") {
-                                std::fs::write(&reached, "").unwrap();
+                        let prefix = if script == "w7" { "close:" } else { "launch:" };
+                        let hold = Arc::new(move |p: &str, a: &ActionId| {
+                            if p == "termed" && a.0.starts_with(prefix) {
+                                let tmp = reached.with_extension("at.tmp");
+                                std::fs::write(&tmp, sidecars::clock().unwrap().to_string()).unwrap();
+                                std::fs::rename(tmp, &reached).unwrap();
                                 loop {
                                     std::thread::sleep(Duration::from_secs(60));
                                 }
                             }
                         });
                         c.local().gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
-                        c.close(&x, 1);
-                        vec![x.as_str().to_owned()]
-                    }
-                    // W7, the sweep before a spawn: a worker with `spawner`, its sidecar killed,
-                    // started again; the sweep before generation 2 held after its first TERM.
-                    "w7-before" => {
-                        c.start_x();
-                        let x = c.x();
-                        std::mem::forget(c.spawn_shapes(&x, 1, &["spawner"]));
-                        c.stop_dead(&x, 1);
-                        let reached = data.with_extension("at");
-                        let hold: Arc<dyn Fn(&str, &ActionId) + Send + Sync> = Arc::new(move |p: &str, a: &ActionId| {
-                            if p == "termed" && a.0.starts_with("launch:") {
-                                std::fs::write(&reached, "").unwrap();
-                                loop {
-                                    std::thread::sleep(Duration::from_secs(60));
-                                }
-                            }
-                        });
-                        c.local().gate(sidecars::Gates { sweep_at: Some(hold), ..sidecars::Gates::default() });
-                        assert_eq!(c.resume(&x), 2);
-                        vec![x.as_str().to_owned()]
+                        if script == "w7" {
+                            let asked = sidecars::clock().unwrap();
+                            c.close(&x, 1);
+                            vec![x.as_str().to_owned(), asked.to_string()]
+                        } else {
+                            assert_eq!(c.resume(&x), 2);
+                            vec![x.as_str().to_owned()]
+                        }
                     }
                     // V3: the lead with `far` (its sends refused), crashed, its next generation
                     // up with `second` and `far`.
@@ -464,6 +453,24 @@ impl DaemonProcess {
             Ok(text) => Some(text.lines().map(str::to_owned).collect()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => panic!("reading ready: {e}"),
+        })
+    }
+
+    /// The daemon can publish its world before the machine accepts the launch.
+    /// Once accepted, even a restart spends what remains of that generation's time.
+    fn launch_deadline(&mut self, data: &Path, a: &AgentId, g: u32) -> Instant {
+        let id = ActionId::launch(a, g);
+        self.wait(data, "the daemon's launch record", End::BeforeLaunch, || {
+            let row = machine(data).into_iter().find(|r| r.id == id.0 && r.generation == g);
+            if let Some(row) = row {
+                assert_eq!(row.boot.unwrap(), workriver_sidecar::process::boot().unwrap());
+                let now = Instant::now();
+                let left = row.deadline.unwrap().saturating_sub(sidecars::clock().unwrap());
+                return Some(now + Duration::from_nanos(left) + READ_BACK);
+            }
+            let current = ro_agent(data, a);
+            assert!(!matches!(&current, Some((generation, state)) if *generation >= g && matches!(state.as_str(), "stopped" | "closed")), "{a} start {g}: {current:?}");
+            None
         })
     }
 
@@ -862,10 +869,10 @@ impl Case {
         self.agent(a).state
     }
 
-    /// The delivery of `t`, once it arrived (a message arrives at the consumer's pass).
+    /// The post or order writes its delivery in the same transaction.
     fn delivery(&self, t: &ThingId) -> Delivery {
         let d = self.parts().deliveries;
-        self.until(&format!("the delivery of {t}"), End::Input, || self.b().read(|v| d.delivery(v, t)).unwrap())
+        self.b().read(|v| d.delivery(v, t)).unwrap().unwrap_or_else(|| panic!("missing delivery of {t}\n{}", self.dump()))
     }
 
     fn dstate(&self, t: &ThingId) -> (State, Option<String>) {
@@ -2338,7 +2345,8 @@ fn starting_left(data: &Path, port: u16, launch: Duration) -> (AgentId, PathBuf,
     let xdir = data.join("agents").join(x.as_str());
     std::fs::write(xdir.join("mute"), "").unwrap();
     std::fs::remove_file(data.with_extension("hold")).unwrap();
-    let harness = Fixture.until("its harness started", End::BeforeLaunch, || harness_of(&xdir));
+    let by = d.launch_deadline(data, &x, 1);
+    let harness = d.wait(data, "its harness started", End::By(by), || harness_of(&xdir));
     let sidecar = sidecar_of(&xdir).unwrap();
     assert_eq!(ro_agent(data, &x).map(|a| a.1).as_deref(), Some("starting"));
     d.kill();
@@ -2352,8 +2360,9 @@ fn k4() {
     let data = owner.data.clone();
     let port = free_port();
     let (x, xdir, sidecar, harness) = starting_left(&data, port, Bounds::default().launch);
+    let by = close_deadline();
     std::fs::write(xdir.join("down"), "").unwrap();
-    Fixture.until("the harness and its sidecar gone", End::TestAction, || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
+    Fixture.until("the harness and its sidecar gone", End::By(by), || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
     assert!(file_rows(&xdir).iter().any(|r| r.kind == "stopped"), "the file's `stopped`");
     let c = Case::after_restart(&data, port, owner, &x, 1);
     // Nothing is read of the dead start's file (delivery.md row 17): its `stopped` is not
@@ -2378,7 +2387,7 @@ fn both(daemon_first: bool) {
     let (first, second) = (ThingId::parse(&r[0]).unwrap(), ThingId::parse(&r[1]).unwrap());
     let lead = Names::read(&data).lead;
     let ldir = data.join("agents").join(lead.as_str());
-    Fixture.until("the first begun", End::Input, || (ro_state(&data, &first).as_deref() == Some("begun")).then_some(()));
+    d.wait(&data, "the first begun", End::Input, || (ro_state(&data, &first).as_deref() == Some("begun")).then_some(()));
     let g = ro_agent(&data, &lead).unwrap().0;
     let (sidecar, harness) = (sidecar_of(&ldir).unwrap(), harness_of(&ldir).unwrap());
     if daemon_first {
@@ -2821,11 +2830,12 @@ fn n1() {
         let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--gated"]);
         let x = AgentId::parse(&d.ready(&data)[0]).unwrap();
         let xdir = data.join("agents").join(x.as_str());
-        Fixture.until("the spawn after its launch.json", End::TestAction, || data.with_extension("written").exists().then_some(()));
+        let by = d.launch_deadline(&data, &x, 1);
+        d.wait(&data, "the spawn after its launch.json", End::By(by), || data.with_extension("written").exists().then_some(()));
         assert!(xdir.join("launch.json").exists());
         assert!(held(&xdir), "(b) after launch.json");
         std::fs::write(data.with_extension("go1"), "").unwrap();
-        Fixture.until("the child after its fork", End::TestAction, || data.with_extension("forked").exists().then_some(()));
+        d.wait(&data, "the child after its fork", End::By(by), || data.with_extension("forked").exists().then_some(()));
         assert!(held(&xdir), "(b) after the fork");
         let launch = std::fs::read(xdir.join("launch.json")).unwrap();
         d.kill();
@@ -2836,10 +2846,10 @@ fn n1() {
             Ok(_) => panic!("(a) a daemon started while a child of the last one holds its lock"),
         }
         std::fs::write(data.with_extension("go2"), "").unwrap();
-        let sidecar = Fixture.until("the sidecar before its loop", End::TestAction, || sidecar_of(&xdir));
+        let sidecar = Fixture.until("the sidecar before its loop", End::By(by), || sidecar_of(&xdir));
         assert!(held(&xdir), "(b) before the sidecar's first instruction");
         let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-        c.until("(a) the new daemon looked", End::By(c.launch_deadline(&x, 1)), || (c.spy.not_known_of(&x) > 0).then_some(()));
+        c.until("(a) the new daemon looked", End::By(by), || (c.spy.not_known_of(&x) > 0).then_some(()));
         assert!(matches!(sidecars::holding(&xdir), Holding::Nothing(_)), "(a) held, by nothing identified");
         c.holds("(a) nothing claimed", || c.agent(&x).generation == 1 && c.spy.spawns_of(&x) == 0 && held(&xdir));
         assert_eq!(std::fs::read(xdir.join("launch.json")).unwrap(), launch, "(a) no launch.json replaced");
@@ -4337,7 +4347,8 @@ fn v4() {
         let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--hold-at", point]);
         let x = AgentId::parse(&d.ready(&data)[0]).unwrap();
         let xdir = data.join("agents").join(x.as_str());
-        Fixture.until("the launch held at its point", End::TestAction, || data.with_extension("at").exists().then_some(()));
+        let by = d.launch_deadline(&data, &x, stopped);
+        d.wait(&data, "the launch held at its point", End::By(by), || data.with_extension("at").exists().then_some(()));
         let mut far = (point != "first").then(|| {
             let mut s = Shapes::new(&xdir.join("spawned-1"));
             s.read();
@@ -4576,14 +4587,15 @@ fn u1() {
             let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
             let outcome = rec.outcome.clone().unwrap();
             if case == "sweep" {
-                let late = c.until("what the spawner started at its TERM", End::TestAction, || late_of(&xdir, 1));
+                assert_eq!(held.sends_of(&taps, &action.0, sidecar.0), vec![libc::SIGTERM, libc::SIGKILL], "TERM, then KILL, to the sidecar, by this sweep");
+                assert_eq!(held.sends_of(&taps, &action.0, s.pid("far")), [libc::SIGTERM], "far exits on TERM before the carry sends KILL");
+                let late = late_of(&xdir, 1).expect("the spawner wrote both children before the sweep ended");
                 // The close's own sweep (below) may already have ended `late-marked`, on a
                 // worker of its own: only this sweep's sends are its.
                 for p in late.values() {
                     assert!(held.sends_of(&taps, &action.0, p.0).is_empty(), "{p:?}: nothing under the sweep: {:?}", guard(&held.sends));
                     assert!(!outcome.to_string().contains(&format!("\"pid\":{}", p.0)), "{p:?}: not in the receipt: {outcome}");
                 }
-                assert_eq!(held.sends_of(&taps, &action.0, sidecar.0), vec![libc::SIGTERM, libc::SIGKILL], "TERM, then KILL, to the sidecar, by this sweep");
                 let first_other = guard(&held.sends).iter().position(|s| s.0 != sidecar.0);
                 let kill = guard(&held.sends).iter().position(|s| *s == (sidecar.0, libc::SIGKILL));
                 assert!(first_other.is_none_or(|o| kill.is_some_and(|k| o > k)), "the others only with the lock: {:?}", guard(&held.sends));
@@ -4641,13 +4653,13 @@ fn u2() {
         c.until("the sweep's Swept", End::By(sweep_by), || (!taps.swept_of(&action.0).is_empty()).then_some(()));
         let by = marker_deadline(Instant::now());
         assert_eq!(*guard(&held.sends), vec![(sidecar.0, libc::SIGTERM)], "one TERM, to the sidecar");
+        let late = late_of(&xdir, 1).expect("the spawner wrote both children before the sweep ended");
         assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
         assert!(file_rows(&xdir).iter().any(|r| r.kind == "closed"), "the sidecar's closed row");
         let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
         let outcome = rec.outcome.unwrap();
         assert!(pids(&outcome, "unverifiable").is_empty() && pids(&outcome, "alive").is_empty(), "every entry gone: {outcome}");
         c.closed(&x, 1, End::By(by));
-        let late = c.until("what the spawner started at its TERM", End::TestAction, || late_of(&xdir, 1));
         let marked = late["late-marked"];
         assert!(!alive(marked.0, marked.1), "ended by the sidecar");
         assert!(!outcome.to_string().contains(&format!("\"pid\":{}", marked.0)), "not in the receipt: {outcome}");
@@ -4714,12 +4726,22 @@ fn w7() {
             let data = owner.data.clone();
             let port = free_port();
             let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--script", script]);
-            let x = AgentId::parse(&d.ready(&data)[0]).unwrap();
+            let ready = d.ready(&data);
+            let x = AgentId::parse(&ready[0]).unwrap();
             let xdir = data.join("agents").join(x.as_str());
             let mut s = Shapes::new(&xdir.join("spawned-1"));
             s.read();
-            Fixture.until("held after the first TERM", End::TestAction, || data.with_extension("at").exists().then_some(()));
-            let late = Fixture.until("what the survivor started at the TERM", End::TestAction, || late_of(&xdir, 1));
+            let instant = |stamp: &str| {
+                let now = Instant::now();
+                now - Duration::from_nanos(sidecars::clock().unwrap() - stamp.parse::<u64>().unwrap())
+            };
+            let by = if script == "w7" { marker_deadline(instant(&ready[1])) } else { d.launch_deadline(&data, &x, 2) };
+            let at = data.with_extension("at");
+            let held = d.wait(&data, "held after the first TERM", End::By(by), || {
+                at.try_exists().unwrap().then(|| instant(&std::fs::read_to_string(&at).unwrap()))
+            });
+            let by = held + sidecars::AFTER_TERM + READ_BACK;
+            let late = d.wait(&data, "what the survivor started at the TERM", End::By(by), || late_of(&xdir, 1));
             d.kill();
             let (n, newcomer) = marked_process(&data, "newcomer", (workriver_sidecar::launch::MARKER, &format!("{}/1/test", x.as_str())));
             // The counting table in place before the consumer starts (as U4): no early send is
@@ -5320,7 +5342,7 @@ fn v8() {
                     c.expired(&x, 2);
                 }
                 _ => {
-                    let r = c.until("the spawn made", End::Input, || spawned(&c));
+                    let r = c.until("the spawn made", End::By(c.launch_deadline(&x, 2)), || spawned(&c));
                     assert!(r.is_ok(), "{case}: {r:?}");
                     c.up(&x, 2);
                     if case == "ask_late" {

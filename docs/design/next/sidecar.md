@@ -3917,6 +3917,16 @@ deadline from the panic, including W6's second ask.
 In V8, once the test removes the trigger refusing the launch record, the
 next pass can take the longest retry pause. It doubles from `pass_again`
 up to `MOST_PAUSE` (30 s). The launch clock starts at acceptance.
+N1, V4, K4 and L3 read the time of the launch from the other daemon's
+record. The same deadline covers the holds before spawn and survives
+the daemon's death. In K4 the harness goes down first. Allow one close
+from the test's request for it to go down.
+
+In U1 the carry sends only TERM to the process that exits on TERM. In
+U1 and U2 the spawner's file must already be there when the sweep ends.
+W7 holds the sweep just after TERM. Count to the hold from the close or
+the recorded launch, then allow the TERM interval from the hold for the
+file. The test kills the daemon before the sweep can finish.
 
 Silence counts from the last frame before the freeze. The first frame and
 write-out have their own bounds (3.1). The first look that finds a surviving
@@ -3924,7 +3934,7 @@ harness starts the grace of 6.5. After its exit allow one look interval (2.6).
 An open socket and even an authenticated `hello` can precede the binding. To
 check a binding the test waits for the first `give` on that agent's latest
 authenticated connection. The consumer sends it after accepting the `hello`.
-After a lost connection, count from the new listener, the hang-up or the
+After a lost connection, count from the return of `Case::again`, the hang-up or the
 thaw through that binding. The longest retry pause is 5 s plus at most a
 quarter in jitter. These cases have no authorization refusal.
 
@@ -3939,8 +3949,10 @@ value it saw by that end. Only the whole case's guard applies to these steps:
 - The test daemon becoming ready, a claim and the first read or recording of
   the launch time. Before the machine accepts the launch it has no clock.
   V8 holds the ask itself. V7 can refuse the record before the first failure.
-- A work pass, gate, notice, delivery, turn, stop or replay of the file. Each
-  waits for input or a report with no limit on the work it takes.
+- A work pass, gate, notice, delivery result, turn, stop or replay of the file.
+  Each waits for input or a report with no limit on the work it takes. The
+  post or order itself writes the delivery row in its transaction. Read it
+  at once.
 - A first look on restart or after a crash, a child's exit or a lock's release
   wakes the consumer by an event. A full buffer drops its line directly,
   without a timer.
