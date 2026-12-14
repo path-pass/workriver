@@ -326,6 +326,10 @@ def send(st, a):
             probe = next(s for s in st["scripts"] if "--default-toolchain" in s)
             unit = next(l.split(" -- ", 1)[0] for l in probe.splitlines() if l.startswith("systemd-run ") and "--wait" in l)
             assert line.startswith(unit + " ")
+            # The git asked to read code must be the one setup tried in the run unit.
+            env = words[words.index("/usr/bin/env"):words.index("timeout")]
+            if f"{unit} -- {' '.join(env)} git --no-lazy-fetch version" not in probe.splitlines():
+                err("git not checked in the run environment")
             assert "CARGO_NET_OFFLINE=true" in words
             i = words.index("timeout")
             assert int(words[i+3]) + 120 == int(json.loads(a["parameters"])["executionTimeout"][0])

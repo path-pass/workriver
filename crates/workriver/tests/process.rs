@@ -3,8 +3,8 @@
 //! sidecar's loop with the fake harness. This binary has its own `main` and plays every role:
 //! started as `--host [--hold <file>] <dir>` it is a sidecar (the fake adapter), as
 //! `--fake-harness` the fake harness, as `--daemon <data> <port> [--world <text>]` a daemon
-//! that runs until it is killed. With no role it runs the cases; arguments that are not flags
-//! choose cases by a part of their name.
+//! that runs until it is killed. With no role it runs each case in a fresh process (`--case NAME`);
+//! arguments that are not flags choose cases by a part of their name.
 //!
 //! Every wait has a bound (10 s, with what was waited for in the failure); every process a
 //! case started (sidecars, harnesses, daemons) is ended by its guard, by pid and start time,
@@ -96,6 +96,11 @@ fn main() {
         Some("--linger") => linger(Path::new(&args[2])),
         Some("--auto-reap") => auto_reap(&args[2..]),
         Some("--alone") => alone(),
+        Some("--case") => {
+            let (_, run) = CASES.iter().find(|(name, _)| *name == args[2]).expect("a named case");
+            run();
+            0
+        }
         _ => cases(&args[1..]),
     };
     std::process::exit(code);
@@ -5211,11 +5216,14 @@ fn cases(args: &[String]) -> i32 {
     let chosen: Vec<_> = CASES.iter().filter(|(n, _)| filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str()))).collect();
     println!("running {} cases", chosen.len());
     let mut failed = Vec::new();
-    for (name, f) in chosen {
+    // Node keeps the daemon's stores for the life of its process. End that process with
+    // the case so later cases never inherit its open databases.
+    let exe = std::env::current_exe().unwrap();
+    for (name, _) in chosen {
         let t = Instant::now();
-        let r = std::panic::catch_unwind(f);
-        println!("test {name} ... {} ({:.1} s)", if r.is_ok() { "ok" } else { "FAILED" }, t.elapsed().as_secs_f64());
-        if r.is_err() {
+        let ok = Command::new(&exe).args(["--case", name]).stdin(Stdio::null()).status().unwrap().success();
+        println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, t.elapsed().as_secs_f64());
+        if !ok {
             failed.push(*name);
         }
     }
