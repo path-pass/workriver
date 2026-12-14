@@ -650,8 +650,8 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     if queue.settle(event).await { "ok".into_response() } else { S::SERVICE_UNAVAILABLE.into_response() }
 }
 
-async fn harnesses(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<Inspection>) -> StatusCode {
-    if header(&headers, wire::MACHINE) != Some(&answer.machine) { return StatusCode::UNAUTHORIZED }
+async fn harnesses(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<Inspection>) -> Response {
+    if header(&headers, wire::MACHINE) != Some(&answer.machine) { return StatusCode::UNAUTHORIZED.into_response() }
     with_reader(&server, &headers, |b| {
         if let Some(tx) = b.check.as_mut().filter(|c| c.request == answer.request).and_then(|c| c.answer.take()) {
             drop(tx.send(answer));
@@ -663,15 +663,15 @@ async fn harnesses(State(server): State<Arc<Server>>, headers: HeaderMap, axum::
 async fn processes(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<wire::Processes>) -> Response {
     with_reader(&server, &headers, |b| {
         if let Some(read) = b.reads.remove(&answer.request) { drop(read.send(answer.result)); }
-    }).into_response()
+    })
 }
 
-fn with_reader(server: &Server, headers: &HeaderMap, f: impl FnOnce(&mut Bound)) -> StatusCode {
-    let Some(id) = header(headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST };
-    let Some(table) = header(headers, "x-workriver-command-table") else { return StatusCode::BAD_REQUEST };
+fn with_reader(server: &Server, headers: &HeaderMap, f: impl FnOnce(&mut Bound)) -> Response {
+    let Some(id) = header(headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(table) = header(headers, "x-workriver-command-table") else { return StatusCode::BAD_REQUEST.into_response() };
     let mut all = server.bound.lock().unwrap();
-    let Some(b) = all.get_mut(&id).filter(|b| b.opening.command_table == table) else { return StatusCode::UNAUTHORIZED };
+    let Some(b) = all.get_mut(&id).filter(|b| b.opening.command_table == table) else { return StatusCode::UNAUTHORIZED.into_response() };
     // A confirmation can be lost after the reader got its answer.
     f(b);
-    StatusCode::OK
+    "ok".into_response()
 }
