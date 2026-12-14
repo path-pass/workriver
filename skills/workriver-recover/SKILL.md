@@ -35,9 +35,10 @@ bring back missing ones.
 For the commands, `server` is the absolute path of the rewritten executable.
 `data` is the absolute path of the directory in use. Use a new, unused
 sibling path for each of `saved` and `saved_agents`. Check that all paths
-are absolute and distinct with the user. Run one line at a time. A failed
-check can be silent. Check the exit status and the resulting directories
-before continuing. Stop on any error. Keep every directory moved aside.
+are absolute and distinct with the user. Run one line at a time. After each
+move command, ask the user which word it printed, `moved` or `STOP`.
+Continue only on `moved` and after checking the resulting directories.
+Stop on any error. Keep every directory moved aside.
 
 Before moving anything, stop the services named below with Ctrl-C in their
 terminals. Wait for each shell prompt to return and keep the services stopped.
@@ -61,10 +62,30 @@ and keeps trying to connect. Press Ctrl-C and wait for the shell prompt
 again. If it exits early, says `previous sidecar not confirmed gone` or
 reports another error, leave the files in place.
 
-Check each agent directory under `$data/agents/`. Look up the `pid` from
-`lock` (sidecar) and from `harness.json` (if a harness started) in the
-system process viewer. A harness can outlive its sidecar. Move nothing
-until every old process is gone. If unsure, stop here.
+The machine service started alone ends only the old sidecars. A harness
+may still be waiting for a tool, and a tool can outlive both. In each
+agent directory under `$data/agents/`, skip this check only if no harness
+started. Have the user set `pgid` to the `pgid` in that start's
+`harness.json`. It must be a process group number greater than 1.
+If it is missing or uncertain, stop here.
+
+    pgrep -g "$pgid"
+
+On macOS and Linux this must print nothing. If it lists processes, only
+the user may end them. Group numbers can be reused. Stop unless the user
+recognizes every process in the group as part of that start and wants
+to end them all. Only then can the user run this line to end the group,
+including a harness still waiting for a tool.
+
+    kill -TERM -- "-$pgid"
+
+Have the user run the same `pgrep` again. Move nothing if any group
+still has processes or a check reports an error.
+
+This check misses a process that left the group. Workriver can find it
+only by the marker `WORKRIVER_AGENT=<agent id>/<generation>/<tag>` in
+its environment. If the marker is gone or unreadable, workriver cannot
+find it that way. If unsure whether an old process remains, stop here.
 
 ### (a) Put back the newer files
 
@@ -73,10 +94,11 @@ have applied. Nothing is lost with such a copy. Workriver makes no backup.
 If the copy is missing or its contents are uncertain, leave the files alone.
 
 The user stops the data service. For a separate data service directory,
-with the complete copy ready in a sibling directory named by `newer`, the
-user can put it back at its original path and start the service.
+the user puts the complete copy in a sibling directory named by `newer`.
+Never put it inside `$data`. The first move would take the copy with it.
+Use the directories themselves, without symbolic links.
 
-    [ -d "$data" ] && [ -d "$newer" ] && [ ! "$newer" -ef "$data" ] && [ -n "$saved" ] && [ ! -e "$saved" ] && [ ! -L "$saved" ] && mv "$data" "$saved" && mv "$newer" "$data"
+    [ -d "$data" ] && [ -d "$newer" ] && [ "$newer/.." -ef "$data/.." ] && [ ! "$newer" -ef "$data" ] && [ -n "$saved" ] && [ ! -e "$saved" ] && [ ! -L "$saved" ] && mv "$data" "$saved" && mv "$newer" "$data" && echo moved || echo "STOP: not moved or moved only in part; check the directories"
 
 Start the service only after the newer directory is in place.
 
@@ -102,7 +124,7 @@ L7. For that join only, after removal, stop both services and follow
 Then move its whole `agents/` aside before writing the new id. This keeps
 its repositories in place.
 
-    [ -n "$data" ] && [ -d "$data/agents" ] && [ -n "$saved_agents" ] && [ ! -e "$saved_agents" ] && [ ! -L "$saved_agents" ] && mv "$data/agents" "$saved_agents"
+    [ -n "$data" ] && [ -d "$data/agents" ] && [ -n "$saved_agents" ] && [ ! -e "$saved_agents" ] && [ ! -L "$saved_agents" ] && mv "$data/agents" "$saved_agents" && echo moved || echo "STOP: not moved or moved only in part; check the directories"
 
 The always-on machine cannot be removed. Never move its command table to
 make it join again. “Start this machine's record again” keeps its id but
@@ -121,7 +143,7 @@ For one computer with a shared directory and valid local settings, the
 user stops both services and follows **Before moving agent files** above.
 Then keep only the settings in the new directory.
 
-    [ -d "$data" ] && [ -f "$data/workriver.json" ] && [ -r "$data/workriver.json" ] && [ -n "$saved" ] && [ ! -e "$saved" ] && [ ! -L "$saved" ] && mv "$data" "$saved" && mkdir -m 700 "$data" && cp "$saved/workriver.json" "$data/workriver.json"
+    [ -d "$data" ] && [ -f "$data/workriver.json" ] && [ -r "$data/workriver.json" ] && [ -n "$saved" ] && [ ! -e "$saved" ] && [ ! -L "$saved" ] && mv "$data" "$saved" && mkdir -m 700 "$data" && cp "$saved/workriver.json" "$data/workriver.json" && echo moved || echo "STOP: not moved or moved only in part; check the directories"
 
 The user starts the two services in separate terminals with the same paths.
 
