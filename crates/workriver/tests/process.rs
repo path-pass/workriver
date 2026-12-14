@@ -4612,10 +4612,9 @@ fn v9() {
 /// manager. The sweep before its recovery's generation is held before it takes the lock; the
 /// launch deadline passes: the launch fails once, on time, its worker still held. Then:
 /// - the user starts it again; the next generation comes up on a new session (the first was
-///   never given a message) and starts a `second`; the old worker is released while that generation lives: put aside, nothing
-///   sent, `second` alive; then that generation stopped (its own recovery held in turn), and
-///   the old worker, with the lock, ends `superseded` with nothing sent, its `Swept` changing
-///   no row and starting nothing;
+///   never given a message). O2 has already told the old worker off. Released beside
+///   the live start it ends superseded without waiting for the lock. Nothing is sent,
+///   its Swept changes no row and starts nothing, and the new processes live;
 /// - a close accepted in place of the new start, before the release and after it: the row
 ///   `closed`, nothing sent.
 fn v5() {
@@ -4664,11 +4663,7 @@ fn v5() {
             let sends = guard(&held.sends).len();
             match case {
                 "start" => {
-                    let (g3, s3) = {
-                        let dir = c.dir(&m);
-                        std::fs::write(dir.join("shapes"), "second").unwrap();
-                        c.start_manager(&["second"])
-                    };
+                    let (g3, s3) = c.start_manager(&["far", "second"]);
                     assert_eq!(g3, g + 2);
                     assert!(c.spy.first_deadline(&m, g3) > BOUND, "the user's start must have its full test window");
                     // Its session was never given a message: it is not resumed, and the next
@@ -4677,17 +4672,25 @@ fn v5() {
                     assert!(next.is_some() && next.as_deref() != Some(session.as_str()), "a new session: {next:?}, was {session}");
                     let up = rows(&c, &m).into_iter().find(|r| r.kind == "launch" && r.generation == g3).map(|r| r.body);
                     assert_eq!(up.as_ref().map(|b| (&b["session"], &b["resumed"])), Some((&serde_json::json!(next), &serde_json::json!(false))), "its launch row: {up:?}");
-                    std::fs::write(&go, "").unwrap();
-                    c.holds("put aside while it lives", || taps.swept_of(&old).is_empty() && s3.alive("second"));
-                    assert_eq!(guard(&held.sends).len(), sends, "nothing sent");
-                    c.crash_gone(&m, g3);
-                    c.until("the old worker's end", || !taps.swept_of(&old).is_empty());
-                    assert_eq!(guard(&held.sends).len(), sends, "nothing sent: {:?}", guard(&held.sends));
-                    let rec = machine(&c.data).into_iter().find(|a| a.id == old).unwrap();
-                    assert!(rec.state != "done" || rec.outcome.as_ref().is_some_and(|o| o["superseded"] == true), "superseded: {rec:?}");
+                    let row = c.agent(&m);
                     let spawns = c.spy.spawns_of(&m);
+                    let (pid, born) = sidecar_of(&c.dir(&m)).unwrap();
+                    std::fs::write(&go, "").unwrap();
+                    let action = ActionId(old.clone());
+                    c.until("the superseded sweep taken while start 3 lives", || {
+                        assert_eq!(taps.at_of("aside", &old), 0, "O2 already ended the wait");
+                        taps.at_of("reported", &old) > 0 && !c.node.as_ref().unwrap().handle().swept_waiting(&action)
+                    });
                     c.settle();
-                    assert_eq!(c.spy.spawns_of(&m), spawns, "its Swept starts nothing");
+                    assert_eq!(taps.swept_of(&old), [false]);
+                    let rec = machine(&c.data).into_iter().find(|a| a.id == old).unwrap();
+                    assert_eq!(rec.state, "done");
+                    assert_eq!(rec.outcome.unwrap()["superseded"], true);
+                    assert_eq!(guard(&held.sends).len(), sends, "nothing sent");
+                    assert_eq!(c.agent(&m), row);
+                    assert_eq!(c.spy.spawns_of(&m), spawns);
+                    assert!(alive(pid, born) && s3.alive("far") && s3.alive("second"));
+                    c.crash_gone(&m, g3);
                     std::fs::write(&go_next, "").unwrap();
                     c.until("the next recovery up", || c.state(&m) == AgentState::Idle);
                 }

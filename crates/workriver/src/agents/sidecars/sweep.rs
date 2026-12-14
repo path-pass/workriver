@@ -93,6 +93,11 @@ impl Guard {
             tap(if s.failed.is_some() { "swept:failed" } else { "swept:done" }, &self.action);
         }
         self.queue.put(event);
+        // A test can now wait for the consumer to take the report.
+        #[cfg(feature = "stand-in")]
+        if let Some(tap) = &self.tap {
+            tap("reported", &self.action);
+        }
     }
 
     /// Its one end.
