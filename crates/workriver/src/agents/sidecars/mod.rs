@@ -511,8 +511,8 @@ impl Sidecars {
     /// [`Bounds::harness_kill`] after the TERM, each through the one send with its record as
     /// its tie (6.0, A1): that one process and no other. Nothing more is tried after the KILL,
     /// or once a send could not be made. Each signal is logged; nothing is recorded.
-    fn grace(&self, agent: &AgentId, generation: u32, id: &process::Identity, table: &dyn process::Table) {
-        let now = Instant::now();
+    fn grace(&self, agent: &AgentId, generation: u32, id: &process::Identity, table: &dyn process::Table, clock: impl Fn() -> Instant) {
+        let now = clock();
         let mut graces = lock(&self.graces);
         let g = graces.entry((agent.clone(), generation, id.pid, id.start)).or_insert(Grace { first: now, term: None, done: false });
         let sig = match g.term {
@@ -524,13 +524,13 @@ impl Sidecars {
         let mut set = Set::recorded(table, sweep::look(&self.s, Vec::new()), vec![Kept::open(id.clone(), Tie::Record, String::new())]);
         set.signal(table, sig);
         let sent = set.entries().iter().any(|e| e.sends() > 0);
-        let outcome = set.outcome(table);
-        tracing::warn!(agent = %agent, generation, pid = id.pid, sig, sent, ?outcome, "the harness of a sidecar that is gone (6.5)");
         if sig == libc::SIGTERM && sent {
-            g.term = Some(now);
+            g.term = Some(clock());
         } else {
             g.done = true;
         }
+        let outcome = set.outcome(table);
+        tracing::warn!(agent = %agent, generation, pid = id.pid, sig, sent, ?outcome, "the harness of a sidecar that is gone (6.5)");
     }
 
     /// A start that left no record of its harness (2.4; 14.1.2 H3): the record made before the
@@ -830,7 +830,7 @@ impl Local for Sidecars {
         };
         // Its sidecar is certainly gone (the lock is ours) and the process it recorded runs:
         // 6.5, under this lock.
-        self.grace(agent, generation, &id, &*table);
+        self.grace(agent, generation, &id, &*table, Instant::now);
         self.look_again(agent, generation, Look::Running);
         Observed::NotKnown(Unknown::Runs)
     }

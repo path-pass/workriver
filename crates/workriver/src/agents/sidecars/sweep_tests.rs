@@ -1012,3 +1012,29 @@ fn an_unrecorded_start_with_no_match_and_an_unread_process_is_unsure_not_running
     table.add(301, 1, 301, 301, 21, Some(&[(wl::MARKER, marker.as_str())]));
     assert_eq!(rt.unrecorded(&agent, 1, &dir, &table), Observed::NotKnown(Unknown::Runs));
 }
+
+#[test]
+fn the_harness_gets_the_full_grace_after_term_returns() {
+    let d = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _) = rig(d.path(), &table);
+    let agent = AgentId::new();
+    let id = workriver_sidecar::process::Identity { pid: 201, start: 21, boot: BOOT.into() };
+    table.add(id.pid, 1, id.pid, id.pid, id.start, Some(&[]));
+    table.edit(id.pid, |p| p.dies_at = None);
+
+    let clock = Arc::new(std::sync::Mutex::new(Instant::now()));
+    let look = || rt.grace(&agent, 1, &id, &table, || *lock(&clock));
+    look();
+    *lock(&clock) += rt.s.bounds.harness_term;
+    let sending = clock.clone();
+    table.at("signal 201", Box::new(move |_, _| *lock(&sending) += Duration::from_millis(300)));
+    look();
+    assert_eq!(table.sends_to(id.pid), [libc::SIGTERM]);
+    *lock(&clock) += rt.s.bounds.harness_kill - Duration::from_nanos(1);
+    look();
+    assert_eq!(table.sends_to(id.pid), [libc::SIGTERM]);
+    *lock(&clock) += Duration::from_nanos(1);
+    look();
+    assert_eq!(table.sends_to(id.pid), [libc::SIGTERM, libc::SIGKILL]);
+}
