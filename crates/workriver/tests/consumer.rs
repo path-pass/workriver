@@ -2732,9 +2732,9 @@ fn x25_reopening_a_claim_approves_once_and_never_replaces_an_ended_pair() {
     let again = t.m.last_launch.lock().unwrap().take().unwrap();
     assert!(first.agent_token == again.agent_token && first.sidecar_token == again.sidecar_token);
     let order = agents::MachineOrder::Start(again);
-    let encoded = serde_json::to_vec(&order).unwrap();
-    let decoded: agents::MachineOrder = serde_json::from_slice(&encoded).unwrap();
-    let printed = format!("{order:?}{decoded:#?}");
+    let encoded = workriver::link::wire::Frame::encode(&order).unwrap();
+    let decoded: agents::MachineOrder = encoded.decode().unwrap();
+    let printed = format!("{order:?}{decoded:#?}{encoded:?}{encoded:#?}");
     let agents::MachineOrder::Start(launch) = decoded else { panic!("expected a start") };
     for (sent, received) in [(&first.agent_token, launch.agent_token), (&first.sidecar_token, launch.sidecar_token)] {
         assert!(*sent == received);

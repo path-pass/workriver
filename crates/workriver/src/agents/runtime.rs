@@ -74,27 +74,11 @@ pub struct Launch {
     /// The harness's own session to resume, when the agent has one (runtime.md 7).
     pub resume: Option<String>,
     /// For the agent's environment (`WORKRIVER_TOKEN`).
-    #[cfg_attr(feature = "stand-in", serde(with = "token"))]
+    #[cfg_attr(feature = "stand-in", serde(with = "crate::link::wire::token"))]
     pub agent_token: Secret,
     /// For the sidecar's: its connection only.
-    #[cfg_attr(feature = "stand-in", serde(with = "token"))]
+    #[cfg_attr(feature = "stand-in", serde(with = "crate::link::wire::token"))]
     pub sidecar_token: Secret,
-}
-
-// Only a launch on the test link carries these fields. Secret itself
-// cannot be serialized by a derived implementation elsewhere.
-#[cfg(feature = "stand-in")]
-mod token {
-    use super::Secret;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(token: &Secret, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(token.expose())
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Secret, D::Error> {
-        Secret::read(String::deserialize(d)?).ok_or_else(|| serde::de::Error::custom("invalid launch token"))
-    }
 }
 
 /// Why the sidecar child could not be started.

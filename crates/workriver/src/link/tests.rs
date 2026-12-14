@@ -128,3 +128,85 @@ fn only_the_highest_launch_acted_on_is_reported_for_each_agent() {
     expected.sort();
     assert_eq!(r.acted().unwrap(), expected);
 }
+
+use super::wire::{self, Frame, Link};
+use futures_util::{SinkExt, StreamExt};
+use std::time::Duration;
+use tokio::time::Instant;
+use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::{Role, frame::coding::CloseCode}}};
+
+async fn pair() -> (wire::Socket, wire::Socket) {
+    let (a, b) = UnixStream::pair().unwrap();
+    let socket = |s, role| WebSocketStream::from_raw_socket(s, role, Some(wire::config()));
+    (socket(a, Role::Server).await, socket(b, Role::Client).await)
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_end_pings_at_ten_and_loses_a_silent_peer_at_thirty() {
+    for server in [true, false] {
+        let (a, b) = pair().await;
+        let (ours, mut peer) = if server { (a, b) } else { (b, a) };
+        let began = Instant::now();
+        let mut link = Link::new(ours);
+        // Leave the peer unread: tungstenite would answer a ping on its next poll.
+        assert!(link.read().await.unwrap_err().to_string().contains("silent"));
+        assert_eq!(began.elapsed(), Duration::from_secs(30));
+        assert!(matches!(peer.next().await.unwrap().unwrap(), Message::Ping(_)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pong_renews_the_thirty_seconds_at_either_end() {
+    for server in [true, false] {
+        let (a, b) = pair().await;
+        let (ours, mut peer) = if server { (a, b) } else { (b, a) };
+        let began = Instant::now();
+        let mut link = Link::new(ours);
+        let answer = async {
+            assert!(matches!(peer.next().await.unwrap().unwrap(), Message::Ping(_)));
+            assert_eq!(began.elapsed(), Duration::from_secs(10));
+            peer.flush().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(link.read(), answer);
+        assert!(result.unwrap_err().to_string().contains("silent"));
+        assert_eq!(began.elapsed(), Duration::from_secs(40));
+    }
+}
+
+#[tokio::test]
+async fn the_sender_refuses_one_byte_over_and_can_still_send_the_limit() {
+    let (a, b) = pair().await;
+    let (mut receiver, mut sender) = (Link::new(a), Link::new(b));
+    let mut data = "x".repeat(64 * 1024 * 1024 - 1);
+    assert!(Frame::encode(&data).unwrap_err().to_string().contains("64 MiB"));
+    data.pop();
+    let frame = Frame::encode(&data).unwrap();
+    let (sent, got) = tokio::join!(sender.send(frame), receiver.read());
+    sent.unwrap();
+    assert!(got.unwrap().decode::<String>().unwrap() == data);
+}
+
+async fn closed_with(peer: &mut wire::Socket, code: CloseCode) {
+    loop {
+        match peer.next().await.unwrap().unwrap() {
+            Message::Ping(_) => continue,
+            Message::Close(Some(close)) => {
+                assert_eq!(close.code, code);
+                break;
+            }
+            _ => panic!("expected the close"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_peer_that_sends_one_byte_over_gets_1009() {
+    let (mut peer, b) = pair().await;
+    let mut receiver = Link::new(b);
+    let send = async {
+        peer.send(Message::text("x".repeat(64 * 1024 * 1024 + 1))).await.unwrap();
+        closed_with(&mut peer, CloseCode::Size).await;
+    };
+    let ((), result) = tokio::join!(send, receiver.read());
+    assert!(result.unwrap_err().to_string().contains("64 MiB"));
+}
