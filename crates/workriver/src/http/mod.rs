@@ -7,6 +7,7 @@
 //! Every request passes [`answer::guard`] first.
 
 pub mod answer;
+pub(crate) mod response;
 mod agents;
 mod changes;
 mod chat;

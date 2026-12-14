@@ -51,11 +51,11 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["server", "http1", "service", "tokio"] }
-# The dev command line's one connection to the daemon (src/dev/user.rs), on which the
-# listener proves this start before the standing token is sent: an answer's head parsed by
-# httparse (in the lock file, through hyper). Turned down: ureq (a pool gives no promise that
-# two requests share one connection, and it reads proxies from the environment) and hyper's
-# client (its `client` feature brings `want` and `try-lock`, two crates more).
+# One HTTP/1.1 answer reader for the machine service's sidecar check over the socket
+# file and the development command line's exchange on one direct connection.
+# httparse is already in the lock through hyper. A pool cannot guarantee the same
+# connection for the command line's proof and credential, and hyper's client feature
+# would bring two more crates, want and try-lock.
 httparse = "1.10.1"
 # `debug-embed`: the web build is compiled in in every build, the development one too, so the
 # static route serves only the names the build listed and never hands a path to a

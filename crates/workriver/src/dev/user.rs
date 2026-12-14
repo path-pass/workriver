@@ -180,8 +180,6 @@ pub fn daemon(data: &Path) -> anyhow::Result<Daemon> {
 /// How long the command line waits for each answer of the daemon, from sending its request to
 /// the answer's last byte: one deadline, however the answer comes.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
-/// The largest answer the command line reads.
-const MOST_ANSWER: usize = 64 * 1024;
 
 /// One plain HTTP/1.1 connection to 127.0.0.1:`port`, opened directly: no proxy, whatever the
 /// environment says, and nothing of it logged at any level (rule 2: no log carries the
@@ -189,7 +187,6 @@ const MOST_ANSWER: usize = 64 * 1024;
 /// way; any other answer ends the connection (it is dropped with the error).
 struct Direct {
     stream: TcpStream,
-    read: Vec<u8>,
     within: Duration,
 }
 
@@ -200,7 +197,7 @@ impl Direct {
 
     fn with(port: u16, within: Duration) -> anyhow::Result<Direct> {
         let stream = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), within).with_context(|| format!("nothing answers on 127.0.0.1:{port}"))?;
-        Ok(Direct { stream, read: Vec::new(), within })
+        Ok(Direct { stream, within })
     }
 
     /// What is left of the exchange's time at `until`, or the error that it is spent.
@@ -216,59 +213,13 @@ impl Direct {
     /// `Content-Length` of digits alone and no `Transfer-Encoding`, and nothing follows it.
     fn ask(&mut self, head: &str, port: u16) -> anyhow::Result<(u16, Vec<u8>)> {
         let until = Instant::now() + self.within;
-        if !self.read.is_empty() {
-            bail!("the daemon sent what was not asked for");
-        }
         let text = format!("{head}\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\r\n");
         self.stream.set_write_timeout(Some(self.left(until)?))?;
         self.stream.write_all(text.as_bytes()).context("the request could not be sent")?;
-        loop {
-            let mut headers = [httparse::EMPTY_HEADER; 32];
-            let mut answer = httparse::Response::new(&mut headers);
-            if let httparse::Status::Complete(at) = answer.parse(&self.read).map_err(|e| anyhow!("the daemon's answer cannot be read: {e}"))? {
-                let status = answer.code.unwrap_or(0);
-                if answer.version != Some(1) || !(200..=599).contains(&status) {
-                    bail!("the daemon's answer is not one this command takes (version or status)");
-                }
-                if answer.headers.iter().any(|h| h.name.eq_ignore_ascii_case("transfer-encoding")) {
-                    bail!("the daemon's answer is framed in a way this command does not take");
-                }
-                let lengths: Vec<&[u8]> = answer.headers.iter().filter(|h| h.name.eq_ignore_ascii_case("content-length")).map(|h| h.value).collect();
-                let length = match lengths.as_slice() {
-                    [v] if !v.is_empty() && v.iter().all(u8::is_ascii_digit) => std::str::from_utf8(v).ok().and_then(|v| v.parse::<usize>().ok()),
-                    _ => None,
-                }
-                .ok_or_else(|| anyhow!("the daemon's answer has not one length"))?;
-                if length > MOST_ANSWER {
-                    bail!("the daemon's answer is too long");
-                }
-                while self.read.len() < at + length {
-                    self.fill(until)?;
-                }
-                if self.read.len() > at + length {
-                    bail!("the daemon sent more than its answer");
-                }
-                let body = self.read[at..].to_vec();
-                self.read.clear();
-                return Ok((status, body));
-            }
-            if self.read.len() > MOST_ANSWER {
-                bail!("the daemon's answer is too long");
-            }
-            self.fill(until)?;
-        }
-    }
-
-    /// Reads what has come, within what is left of the exchange's time at `until`.
-    fn fill(&mut self, until: Instant) -> anyhow::Result<()> {
-        self.stream.set_read_timeout(Some(self.left(until)?))?;
-        let mut b = [0u8; 4096];
-        let n = self.stream.read(&mut b).context("the daemon's answer did not come")?;
-        if n == 0 {
-            bail!("the daemon closed the connection before it answered");
-        }
-        self.read.extend_from_slice(&b[..n]);
-        Ok(())
+        crate::http::response::read(|buf| {
+            self.stream.set_read_timeout(Some(self.left(until)?))?;
+            Ok(self.stream.read(buf)?)
+        })
     }
 }
 
@@ -421,6 +372,17 @@ mod tests {
         ] {
             assert!(ask(bad).is_err(), "{}", String::from_utf8_lossy(bad));
         }
+    }
+
+    #[test]
+    fn a_complete_head_over_the_limit_or_a_short_body_is_refused() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX: ";
+        let limit = format!("{head}{}\r\n\r\n", "a".repeat(65536 - head.len() - 4));
+        assert_eq!(ask(limit.as_bytes()).unwrap(), (200, vec![]));
+        assert!(ask(limit.replacen("X: ", "X: b", 1).as_bytes()).is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n").is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no").is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\nContent-Length: 0\n\n").is_err());
     }
 
     /// One deadline for the whole answer: an answer that keeps coming a byte at a time does
