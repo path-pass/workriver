@@ -1,24 +1,7 @@
-//! Only orders and their outcomes still use the temporary test sockets.
+//! Test gates around the two services. Every order and report uses api.sock.
 use super::*;
 use agents::MachineOrder;
-use std::os::unix::net::UnixStream;
 use workriver_sidecar::protocol::{EntryState, ToDaemon};
-
-fn listen(path: &Path) -> UnixListener {
-    if path.exists() {
-        fs::remove_file(path).unwrap();
-    }
-    UnixListener::bind(path).unwrap()
-}
-
-fn send(s: &UnixStream, value: &impl serde::Serialize) -> std::io::Result<()> {
-    serde_json::to_writer(s, value)?;
-    s.shutdown(std::net::Shutdown::Write)
-}
-
-fn read<T: serde::de::DeserializeOwned>(s: &UnixStream) -> T {
-    serde_json::from_reader(s).unwrap()
-}
 
 pub struct Remote {
     root: PathBuf,
@@ -29,29 +12,6 @@ pub struct Remote {
 
 impl Remote {
     pub fn new(root: &Path, spy: &Arc<Spy>, opened: &mut Opened) -> Remote {
-        let dir = root.to_owned();
-        let reports = listen(&root.join("reports"));
-        let queue = spy.queue.get().unwrap().clone();
-        std::thread::spawn(move || {
-            for s in reports.incoming() {
-                let report: Event = read(&s.unwrap());
-                let late = match &report {
-                    Event::Swept(s) if dir.join("late").exists() => Some(s.action.clone()),
-                    _ => None,
-                };
-                queue.put(report);
-                if let Some(action) = late {
-                    // The next pass after the report was taken proves the
-                    // consumer finished applying it, even if it wrote nothing.
-                    wait(|| !queue.swept_waiting(&action));
-                    let pass = queue.passes();
-                    queue.changed();
-                    wait(|| queue.passes() != pass);
-                    assert_eq!(queue.begun(), 1, "the same consumer handled the late report");
-                    fs::write(dir.join("handled"), action.as_str()).unwrap();
-                }
-            }
-        });
         let mut server = opened.machine_server();
         let tap = Arc::downgrade(spy);
         server.notice = Some(Arc::new(move |event| {
@@ -60,16 +20,17 @@ impl Remote {
         Remote { root: root.to_owned(), worker: Mutex::default(), server: Arc::new(server), restarted: root.join("prepared").exists() }
     }
 
-    pub fn order(&self, order: MachineOrder, pending: &mut Vec<Event>) {
+    pub fn order(&self, order: MachineOrder) {
         match &order {
-            MachineOrder::Start(l) if l.role == Role::Worker => hold(&self.root, "A1"),
+            MachineOrder::Start(l) if l.role == Role::Worker => {
+                fs::write(self.root.join("worker"), l.agent.as_str()).unwrap();
+                hold(&self.root, "A1");
+            }
             MachineOrder::Kill(..) => hold(&self.root, "T1"),
             MachineOrder::Sweep(_, SweepTarget::Marker { .. }) => hold(&self.root, "C3"),
             _ => {}
         }
-        let s = UnixStream::connect(self.root.join("orders")).unwrap();
-        send(&s, &order).unwrap();
-        pending.extend(read::<Vec<Event>>(&s));
+        self.server.order(order);
     }
 
     pub fn frame(&self, conn: Conn, frame: &FromDaemon) {
@@ -86,6 +47,9 @@ impl Remote {
     pub fn notice(&self, e: &Event) {
         let reopened = self.restarted || self.root.join("restore").exists();
         match e {
+            Event::ChildExited { .. } if self.root.join("wait-exit").exists() => {
+                wait(|| !self.root.join("wait-exit").exists());
+            }
             Event::Connected { agent, conn, .. } => {
                 if reopened {
                     fs::write(self.root.join(agent.as_str()), "").unwrap();
@@ -124,50 +88,48 @@ pub fn machine_service(args: &[String]) -> i32 {
     let machine = workriver::machine::Machine::new(node::mid(node::A), root.join("data/api.sock"), settings).unwrap();
     let rt = machine.sidecars;
     let path = root.clone();
+    let read = root.clone();
+    let table = Arc::new(Held::default());
     rt.gate(sidecars::Gates {
+        table: Some(table.clone()),
+        listing: Some(Arc::new(move || {
+            table.unlistable.store(read.join("unreadable").exists(), Ordering::SeqCst);
+            fs::write(read.join("listed"), "").unwrap();
+        })),
         sweep_at: Some(Arc::new(move |p, a| match p {
             "guarded" if a.launch_of().is_some() => hold(&path, "A2"),
+            "launch:done" if a.launch_of().is_some_and(|(agent, _)| {
+                fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str())
+            }) => hold(&path, "A3"),
+            "signalled" => {
+                writeln!(fs::OpenOptions::new().create(true).append(true).open(path.join("signals")).unwrap(), "{a}").unwrap();
+                hold(&path, "T3");
+            }
+            "end:done" => {
+                hold(&path, "T2");
+                if path.join("wait-exit").exists() { fs::remove_file(path.join("wait-exit")).unwrap(); }
+            }
+            "confirmed" if a.0.starts_with("order:") => {
+                fs::write(path.join("sweep-confirmed"), a.as_str()).unwrap();
+            }
+            "confirmed" if a.0.starts_with("end:") => {
+                fs::write(path.join("confirmed-end"), a.as_str()).unwrap();
+            }
+            "confirmed" if a.0.starts_with("close:") => {
+                let name = if path.join("late").exists() { "handled" } else { "first-close" };
+                fs::write(path.join(name), a.as_str()).unwrap();
+            }
+            "confirmed" if a.launch_of().is_some() => {
+                let (agent, _) = a.launch_of().unwrap();
+                fs::write(path.join(format!("confirmed-{agent}")), a.as_str()).unwrap();
+            }
             "termed" if a.0.starts_with("close:") => hold(&path, "C4"),
             "swept:done" if a.0.starts_with("close:") => hold(&path, "C5"),
             _ => {}
         })),
         ..Default::default()
     });
-    let reports = root.join("reports");
-    let path = root.clone();
-    let runner = machine.clone();
-    std::thread::spawn(move || {
-        runner.run(move |event| {
-            if let Event::Report { agent, report: agents::Report::Spawned(result, _), .. } = &event
-                && fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str())
-            {
-                assert!(result.is_ok(), "the worker spawn failed: {result:?}");
-                hold(&path, "A3");
-            }
-            // A report to a service the test killed is lost on today's runtime.
-            if let Ok(s) = UnixStream::connect(&reports) {
-                drop(send(&s, &event));
-            }
-        }).unwrap();
-    });
-    let orders = listen(&root.join("orders"));
     fs::write(root.join("ready"), "").unwrap();
-    for s in orders.incoming() {
-        let s = s.unwrap();
-        let order: MachineOrder = read(&s);
-        if let MachineOrder::Start(l) = &order && l.role == Role::Worker {
-            fs::write(root.join("worker"), l.agent.as_str()).unwrap();
-        }
-        let mut pending = Vec::new();
-        machine.order(order, &mut pending);
-        for event in &pending {
-            if let Event::Report { agent, generation, report: agents::Report::Killed(Killed::Signalled, _) } = event {
-                writeln!(fs::OpenOptions::new().create(true).append(true).open(root.join("signals")).unwrap(), "{agent} {generation}").unwrap();
-                hold(&root, "T3");
-                hold(&root, "T2");
-            }
-        }
-        drop(send(&s, &pending));
-    }
+    machine.run().unwrap();
     unreachable!()
 }

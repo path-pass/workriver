@@ -18,9 +18,9 @@ use tokio_tungstenite::{WebSocketStream, tungstenite::{handshake::server::create
 use workriver_sidecar::protocol::FromDaemon;
 use workriver_unit::Backend;
 
-use super::wire::{self, Down, Frame, Link, Opening, Up};
+use super::wire::{self, Down, Frame, Link, Opening, Outcome, Up};
 use crate::access::{self, Caller, Connection, Facts, Secret};
-use crate::agents::{ChildId, Conn, Event, Handle, Report};
+use crate::agents::{ChildId, Conn, Event, Handle, MachineOrder, Report, Seen};
 use crate::http::Accepted;
 use crate::ids::MachineId;
 use crate::node::Parts;
@@ -57,6 +57,9 @@ impl Listener {
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
         let app = Router::new().route(wire::ENDPOINT, get(upgrade))
             .route("/api/v1/sidecar", post(sidecar))
+            .route("/api/v1/outcome", post(outcome))
+            .route("/api/v1/processes", post(processes))
+            .layer(axum::extract::DefaultBodyLimit::max(workriver_sidecar::host::FRAME))
             .with_state(server);
         let (_stop, stop) = oneshot::channel();
         crate::http::serve_within(self.socket, app, stop, crate::http::MOST_CONNECTIONS).await;
@@ -117,6 +120,7 @@ struct Sidecar {
 struct Bound {
     opening: Arc<Opening>,
     sidecars: HashMap<u64, Sidecar>,
+    reads: HashMap<String, std::sync::mpsc::Sender<Result<Seen, String>>>,
     down: mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>,
     // Replacing the binding drops the sender and wakes the old connection.
     _end: oneshot::Sender<()>,
@@ -216,7 +220,7 @@ impl Server {
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
         let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
-        let new = Bound { opening: opening.clone(), sidecars: HashMap::new(), down, _end: end };
+        let new = Bound { opening: opening.clone(), sidecars: HashMap::new(), reads: HashMap::new(), down, _end: end };
         {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
@@ -272,6 +276,30 @@ impl Server {
         let room = Arc::new(Semaphore::new(crate::agents::sidecars::Bounds::default().buffer));
         bound.sidecars.insert(local, Sidecar { conn, caller, room, closing: false });
         S::OK
+    }
+
+    /// The order worker may wait for buffer space. A lost connection
+    /// drops this send. The next opening reads what is still owed.
+    pub fn order(&self, order: MachineOrder) {
+        let Some((parts, _)) = &self.data else { return };
+        let down = self.bound.lock().unwrap().get(parts.me).map(|b| b.down.clone());
+        if let Some(tx) = down { drop(tx.blocking_send((Down::Order(order), None))); }
+    }
+
+    /// R19 is checked by the view before this read. The senders belong
+    /// to the binding: losing it fails all outstanding reads at once.
+    pub fn processes(&self) -> Result<Seen, String> {
+        let missing = || "the machine is cut off".to_string();
+        let (parts, _) = self.data.as_ref().ok_or_else(missing)?;
+        let request = workriver_unit::new_id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut all = self.bound.lock().unwrap();
+            let b = all.get_mut(parts.me).ok_or_else(missing)?;
+            b.down.try_send((Down::Processes { request: request.clone() }, None)).map_err(|_| "cannot send the process read")?;
+            b.reads.insert(request, tx);
+        }
+        rx.recv().map_err(|_| missing())?
     }
 
     pub fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -344,6 +372,8 @@ impl Binding<'_> {
         let (parts, queue) = self.server.data.as_ref().context("unexpected machine frame after opening")?;
         let parts = *parts;
         let event = match up {
+            Up::Observation { report: Report::Spawned(..) | Report::Killed(..), .. } =>
+                bail!("an order result requires HTTP"),
             Up::End { conn } => {
                 self.current(|b| {
                     if let Some(s) = b.sidecars.remove(&conn) { queue.put(Event::Disconnected { conn: s.conn }) }
@@ -364,14 +394,14 @@ impl Binding<'_> {
                 let id = self.id.clone();
                 let Some(event) = tokio::task::spawn_blocking(move || {
                     let (agent, generation) = match &report {
-                        Up::Look { agent, generation, .. } | Up::Exited { agent, generation, .. } => (crate::ids::AgentId::parse(agent)?, *generation),
+                        Up::Observation { agent, generation, .. } | Up::Exited { agent, generation, .. } => (agent.clone(), *generation),
                         _ => unreachable!(),
                     };
                     let valid = parts.b.read(|v| Ok::<_, workriver_unit::Fault>(parts.facts.agent(v, &agent)?.is_some_and(|r| {
                         r.agent.machine.as_ref() == Some(&id) && r.agent.generation == generation
                     })))?;
                     Ok::<_, anyhow::Error>(valid.then(|| match report {
-                        Up::Look { shows, left, .. } => Event::Report { agent, generation, report: Report::Observed { shows, left } },
+                        Up::Observation { report, .. } => Event::Report { agent, generation, report },
                         Up::Exited { child, error, .. } => Event::ChildExited { agent, generation, child: ChildId(child), error },
                         _ => unreachable!(),
                     }))
@@ -396,4 +426,44 @@ impl Drop for Binding<'_> {
             self.server.lost(bound.remove(&self.id).unwrap());
         }
     }
+}
+
+/// HTTP confirmation belongs to the order, across changes of the link.
+/// Never hold the socket's worker or the machine bindings across the commit.
+async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<Outcome>) -> Response {
+    use StatusCode as S;
+    let Some((parts, queue)) = &server.data else { return S::SERVICE_UNAVAILABLE.into_response() };
+    let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else { return S::BAD_REQUEST.into_response() };
+    if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) { return S::UNAUTHORIZED.into_response() }
+    let parts = *parts;
+    let checked = tokio::task::spawn_blocking(move || {
+        parts.b.read(|v| projects::machine(parts.b, v, parts.me).map(|m| m.is_some_and(|m|
+            m.state == projects::MachineState::Active && m.command_table.as_ref() == Some(&table))))
+    }).await;
+    match checked {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => return S::UNAUTHORIZED.into_response(),
+        _ => return S::SERVICE_UNAVAILABLE.into_response(),
+    }
+    let event = match answer {
+        Outcome::Start { agent, generation, result, before, left } => {
+            queue.put(Event::Report { agent: agent.clone(), generation, report: Report::Accepted { left } });
+            Event::Report { agent, generation, report: Report::Spawned(result, before) }
+        }
+        Outcome::End { agent, generation, result, not_started } =>
+            Event::Report { agent, generation, report: Report::Killed(result, not_started) },
+        Outcome::Sweep(s) => Event::Swept(s),
+    };
+    if queue.settle(event).await { "ok".into_response() } else { S::SERVICE_UNAVAILABLE.into_response() }
+}
+
+/// A read belongs to one binding. Its request id is fresh even across restarts.
+async fn processes(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<wire::Processes>) -> Response {
+    let Some(id) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some(table) = header(&headers, "x-workriver-command-table") else { return StatusCode::BAD_REQUEST.into_response() };
+    let mut all = server.bound.lock().unwrap();
+    let Some(bound) = all.get_mut(&id).filter(|b| b.opening.command_table == table) else { return StatusCode::UNAUTHORIZED.into_response() };
+    let Some(read) = bound.reads.remove(&answer.request) else { return StatusCode::NOT_FOUND.into_response() };
+    drop(read.send(answer.result));
+    "ok".into_response()
 }

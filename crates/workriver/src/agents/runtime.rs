@@ -398,39 +398,30 @@ pub enum Report {
 /// sends a child's exit, a sweep's completion and `Look`; `Changed`, `Give` and `LaunchDue`
 /// are the daemon's own, and so is `Look` from the shell's timer. `Changed` names no agent: the consumer's pass reads the rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
 pub enum Event {
     /// A sidecar said `hello` on `conn`; its agent and generation are its token's, as the
     /// entry authenticated it, never the frame's word.
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     Connected { conn: Conn, agent: AgentId, generation: u32, hello: Box<Hello> },
     /// A frame that came on `conn` after its `hello`. Whose it is, is the binding's.
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     Frame { conn: Conn, frame: ToDaemon },
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     Disconnected { conn: Conn },
     /// Only this link ended. No observation of a process was made.
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     LinkLost { conn: Conn },
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     LinkOpened { machine: crate::ids::MachineId },
     /// A sidecar child this daemon spawned exited.
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
     /// Rows were committed: the store's change notice.
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     Changed,
     /// Look at this agent again: the shell's timer after a step of the consumer's own that did
     /// not complete, or the runtime's word after `NotKnown` (sidecar.md 2.6: whatever answered
     /// `NotKnown` owes the next look).
     Look { agent: AgentId },
     /// The launch timer of that generation ran out (sidecar.md 2.7).
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
     Report { agent: AgentId, generation: u32, report: Report },
     /// A committed unit wrote or voided the delivery of this thing to this agent
     /// (`tell_on_commits`): it is given to the agent's bound sidecar (delivery.md R2).
-    #[cfg_attr(feature = "stand-in", serde(skip))]
     Give { thing: ThingId, agent: AgentId },
 }
 

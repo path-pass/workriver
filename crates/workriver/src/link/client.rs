@@ -48,25 +48,53 @@ impl Client {
         Ok(opening)
     }
 
-    async fn open(&self, path: &Path, remaining: &[(AgentId, u32)]) -> anyhow::Result<(Link, Frame)> {
-        let frame = Frame::encode(&self.opening(remaining).await?)?;
+    async fn open(&self, path: &Path, remaining: &[(AgentId, u32)]) -> anyhow::Result<(Link, Frame, String)> {
+        let opening = self.opening(remaining).await?;
+        let frame = Frame::encode(&opening)?;
         let socket = time::timeout(SILENCE, connect(path, &self.machine)).await??;
         let link = Link::new(socket);
-        Ok((link, frame))
+        Ok((link, frame, opening.command_table))
     }
 
-    async fn exchange(link: &mut Link, opening: Frame, machine: &crate::machine::Machine) -> anyhow::Result<()> {
+    async fn exchange(link: &mut Link, opening: Frame, table: String, machine: &crate::machine::Machine) -> anyhow::Result<()> {
         use crate::agents::{Conn, Runtime};
         use wire::Down;
         let reports = machine.connected();
         link.send(opening).await?;
-        link.exchange(reports, Frame::encode, async |down| {
+        let lost = Arc::new(tokio::sync::Notify::new());
+        let exchange = link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
+                Down::Order(order) => machine.submit(order).await?,
+                Down::Processes { request } => {
+                    let sidecars = machine.sidecars;
+                    let path = machine.socket.clone();
+                    let id = machine.id.clone();
+                    let table = table.clone();
+                    let lost = lost.clone();
+                    let mut link = machine.link.subscribe();
+                    tokio::spawn(async move {
+                        let result = tokio::task::spawn_blocking(move || sidecars.processes()).await
+                            .unwrap_or_else(|_| Err("the process read panicked".into()));
+                        let body = serde_json::to_vec(&wire::Processes { request, result }).expect("a process answer encodes");
+                        let head = json_post("processes", &id, &table, body.len());
+                        tokio::select! {
+                            _ = link.changed() => {}
+                            status = post(&path, &head, &body) => {
+                                // Losing the link fails the outstanding read.
+                                if status != StatusCode::OK { lost.notify_one(); }
+                            }
+                        }
+                    });
+                }
                 Down::Send { conn, frame } => { machine.sidecars.publish(Conn(conn), frame); }
                 Down::HangUp { conn } => machine.sidecars.hang_up(Conn(conn)),
             }
             Ok(())
-        }).await
+        });
+        tokio::select! {
+            _ = lost.notified() => anyhow::bail!("process answer lost"),
+            r = exchange => r,
+        }
     }
 
     pub async fn run(&self, path: &Path, remaining: impl Fn() -> Vec<(AgentId, u32)>, machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
@@ -78,10 +106,10 @@ impl Client {
                     tracing::warn!(error = %e, "cannot open the machine link");
                     Duration::ZERO
                 }
-                Ok((mut link, opening)) => {
+                Ok((mut link, opening, table)) => {
                     let up = Instant::now();
                     let result = if let Some(m) = machine {
-                        let result = Self::exchange(&mut link, opening, m).await;
+                        let result = Self::exchange(&mut link, opening, table, m).await;
                         m.disconnected();
                         result
                     } else {
@@ -120,10 +148,30 @@ pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &c
          x-workriver-machine: {machine}\r\nx-workriver-connection: {conn}\r\nAuthorization: Bearer {}\r\n\r\n",
         token.expose()
     );
+    post(path, &request, &[]).await
+}
+
+async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {
     let call = async {
         let mut stream = UnixStream::connect(path).await?;
         stream.write_all(request.as_bytes()).await?;
+        stream.write_all(body).await?;
         answer(&mut stream).await
     };
     time::timeout(crate::http::HEAD_WITHIN, call).await.ok().and_then(Result::ok).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+
+fn json_post(resource: &str, machine: &MachineId, table: &str, bytes: usize) -> String {
+    format!("POST /api/v1/{resource} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {bytes}\r\n\
+             x-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n")
+}
+
+/// A lost confirmation does not change the order's id or its result.
+pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcome: wire::Outcome) {
+    let body = serde_json::to_vec(&outcome).expect("an order result encodes");
+    let request = json_post("outcome", machine, table, body.len());
+    let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
+    while post(path, &request, &body).await != StatusCode::OK {
+        time::sleep(retry.after(Duration::ZERO)).await;
+    }
 }

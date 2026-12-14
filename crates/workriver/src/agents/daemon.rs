@@ -68,6 +68,7 @@ impl Default for Timings {
 }
 
 pub(crate) struct Queued {
+    confirmed: Option<tokio::sync::oneshot::Sender<bool>>,
     event: Event,
     /// The place it holds in its connection's share, given back when it is taken.
     _share: Option<OwnedSemaphorePermit>,
@@ -113,7 +114,7 @@ impl Queue {
     fn wake(&mut self) {
         if self.wake == Wake::None {
             self.wake = Wake::Queued;
-            self.events.push_back(Queued { event: Event::Changed, _share: None });
+            self.events.push_back(Queued { confirmed: None, event: Event::Changed, _share: None });
         }
     }
 
@@ -121,7 +122,7 @@ impl Queue {
         if let Event::Disconnected { conn } | Event::LinkLost { conn } = &event {
             self.shares.remove(conn);
         }
-        self.events.push_back(Queued { event, _share: share });
+        self.events.push_back(Queued { confirmed: None, event, _share: share });
     }
 
     /// An event as it arrives: "rows changed" is the store's notice ([`Queue::changed`]);
@@ -140,29 +141,33 @@ impl Queue {
 
     /// The next event at `now`, in the queue's order, the timers due by then going in first.
     pub fn take(&mut self, now: Instant) -> Option<Event> {
+        self.take_queued(now).map(|q| q.event)
+    }
+
+    fn take_queued(&mut self, now: Instant) -> Option<Queued> {
         let mut due: Vec<(Instant, AgentId)> = self.deadlines.iter().filter(|(_, at)| **at <= now).map(|(a, at)| (*at, a.clone())).collect();
         due.sort();
         for (_, agent) in due {
             self.deadlines.remove(&agent);
-            self.events.push_back(Queued { event: Event::Look { agent }, _share: None });
+            self.events.push_back(Queued { confirmed: None, event: Event::Look { agent }, _share: None });
         }
         let mut due: Vec<(Instant, AgentId)> = self.looks.iter().filter(|(_, at)| **at <= now).map(|(a, at)| (*at, a.clone())).collect();
         due.sort();
         for (_, agent) in due {
             self.looks.remove(&agent);
-            self.events.push_back(Queued { event: Event::Look { agent }, _share: None });
+            self.events.push_back(Queued { confirmed: None, event: Event::Look { agent }, _share: None });
         }
         let mut due: Vec<(Instant, (AgentId, u32))> = self.launches.iter().filter(|(_, at)| **at <= now).map(|(k, at)| (*at, k.clone())).collect();
         due.sort();
         for (_, (agent, generation)) in due {
             self.launches.remove(&(agent.clone(), generation));
-            self.events.push_back(Queued { event: Event::LaunchDue { agent, generation }, _share: None });
+            self.events.push_back(Queued { confirmed: None, event: Event::LaunchDue { agent, generation }, _share: None });
         }
         if let Wake::Delayed(at) = self.wake
             && at <= now
         {
             self.wake = Wake::Queued;
-            self.events.push_back(Queued { event: Event::Changed, _share: None });
+            self.events.push_back(Queued { confirmed: None, event: Event::Changed, _share: None });
         }
         if self.remind_at.is_some_and(|at| at <= now) {
             self.remind_at = None;
@@ -173,7 +178,7 @@ impl Queue {
             // Cleared before the pass reads: a commit during it queues the next one.
             self.wake = Wake::None;
         }
-        Some(q.event)
+        Some(q)
     }
 
     /// When the first timer is due, if one is set.
@@ -209,7 +214,8 @@ impl Queue {
         for (agent, generation, left) in &h.launches {
             // The time kept with the launch (sidecar.md 2.7): the timer only brings the
             // consumer to it.
-            self.launches.entry((agent.clone(), *generation)).or_insert(now + *left);
+            let at = self.launches.entry((agent.clone(), *generation)).or_insert(now + *left);
+            *at = (*at).min(now + *left);
         }
         for key in &h.launches_again {
             self.launches.insert(key.clone(), now + t.observe_again);
@@ -272,18 +278,19 @@ impl Shared {
     }
 
     /// The next event, or none when stopping or restarting after a machine panic.
+    #[cfg(any(test, feature = "stand-in"))]
     fn next(&self) -> Option<Event> {
-        self.next_with(|e| e)
+        self.next_with(|q| q.event)
     }
 
-    fn next_with<T>(&self, take: impl FnOnce(Event) -> T) -> Option<T> {
+    fn next_with<T>(&self, take: impl FnOnce(Queued) -> T) -> Option<T> {
         let mut s = self.lock();
         loop {
             if s.stop || s.machine_panicked {
                 return None;
             }
             let now = Instant::now();
-            if let Some(e) = s.take(now) {
+            if let Some(e) = s.take_queued(now) {
                 return Some(take(e));
             }
             s = match s.due() {
@@ -377,10 +384,19 @@ impl Handle {
         self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Swept(s) if &s.action == action))
     }
 
+    /// Only this handling can answer this HTTP call. A restart drops
+    /// the sender, so an uncommitted result will be reported again.
+    pub(crate) async fn settle(&self, event: Event) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.shared.lock().events.push_back(Queued { event, confirmed: Some(tx), _share: None });
+        self.shared.ready.notify_one();
+        rx.await == Ok(true)
+    }
+
     /// Choose the link under the queue lock. A snapshot already taken can
     /// only go to that link. Drop those still queued before opening another.
     pub(crate) fn next_machine<T>(&self, take: impl FnOnce(Event) -> T) -> T {
-        self.shared.next_with(take).expect("the machine queue runs for the life of the process")
+        self.shared.next_with(|q| take(q.event)).expect("the machine queue runs for the life of the process")
     }
 
     pub(crate) fn observed(&self, event: Event, current: impl FnOnce() -> bool) {
@@ -394,7 +410,8 @@ impl Handle {
     pub(crate) fn open_link(&self, open: impl FnOnce()) {
         let mut q = self.shared.lock();
         q.events.retain(|e| !matches!(e.event, Event::Frame { .. } | Event::Disconnected { .. } | Event::ChildExited { .. }
-            | Event::Report { report: super::Report::Observed { .. }, .. }));
+            | Event::Report { report: super::Report::Observed { .. } | super::Report::Accepted { .. }
+                | super::Report::Deadline { .. } | super::Report::KillDeferred { .. }, .. }));
         open();
     }
 
@@ -438,7 +455,7 @@ impl Handle {
                 Some(s) => Some(s.acquire_owned().await.expect("a connection's share is never closed")),
                 None => None,
             };
-            Queued { event, _share: permit }
+            Queued { confirmed: None, event, _share: permit }
         }
     }
 
@@ -664,14 +681,16 @@ where
                 }
             }
         }
-        if let Some(event) = shared.next() {
+        if let Some(Queued { event, confirmed, .. }) = shared.next_with(|q| q) {
             let pass = matches!(event, Event::Changed);
             let c = consumer.as_mut().expect("a consumer has begun");
             if let Ok(h) = catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event, Instant::now()))) {
                 if pass {
                     shared.passes.fetch_add(1, Ordering::SeqCst);
                 }
+                let applied = h.failures.is_empty();
                 shared.after(h, &t, pass);
+                if let Some(tx) = confirmed { let _ = tx.send(applied); }
                 continue;
             }
             tracing::error!("the agents' consumer panicked");
@@ -744,6 +763,18 @@ mod tests {
         shared.after(Handled::default(), &t, true);
         shared.after(failed(), &t, true);
         assert!(delay(&shared) <= Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_fresh_look_with_less_time_left_wins_over_a_delayed_launch_report() {
+        let mut q = Queue::default();
+        let t = Timings::default();
+        let agent = AgentId::new();
+        let now = Instant::now();
+        for secs in [90, 1, 120] {
+            q.after(&Handled { launches: vec![(agent.clone(), 1, Duration::from_secs(secs))], ..Handled::default() }, &t, false, now);
+        }
+        assert_eq!(q.take(now + Duration::from_secs(1)), Some(Event::LaunchDue { agent, generation: 1 }));
     }
 
     #[test]

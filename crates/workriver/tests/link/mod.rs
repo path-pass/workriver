@@ -45,27 +45,14 @@ pub fn cases(args: &[String]) -> i32 {
             continue;
         }
         let control = std::panic::catch_unwind(|| run(row.point, None)).is_ok();
-        // The local runtime has the return here, but no durable result to lose yet.
-        // Switch these gates to the committed result with M8 (step 7).
-        let durable = !matches!(row.point, "A3" | "T2");
-        println!(
-            "control {} ... {}",
-            row.point,
-            if !control {
-                "FAILED"
-            } else if durable {
-                "ok"
-            } else {
-                "return only, no M8 record"
-            }
-        );
+        println!("control {} ... {}", row.point, if control { "ok" } else { "FAILED" });
         results.push(control);
         for name in cuts {
             let step = if name.starts_with('M') { row.step.max(8) } else { row.step };
-            let ok = control && durable && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
+            let ok = control && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
             println!(
                 "test {name} (step {step}) ... {}",
-                if !control || !durable {
+                if !control {
                     "NO CONTROL"
                 } else if ok {
                     "ok"
@@ -271,6 +258,28 @@ pub fn data_service(args: &[String]) -> i32 {
         let u = c.users.as_ref().unwrap();
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
         up(&c, &u.manager, 2);
+        let processes = |who| workriver::views::machine::of_agent(&c.parts().agents, who, &u.manager);
+        let other = c.n.caller_of(&c.n.stand_agent(&c.names.lead));
+        assert!(processes(&other).is_err());
+        assert!(!root.join("listed").exists(), "a refused read reached the machine");
+        fs::write(root.join("unreadable"), "").unwrap();
+        let why = processes(&u.user).err().expect("a failed process read returned a list");
+        assert!(why.to_string().contains("cannot be listed"), "{why}");
+        fs::remove_file(root.join("unreadable")).unwrap();
+        let shown = processes(&u.user).unwrap();
+        let mut selected = shown.entries.into_iter().find(|e| e.entry.sidecar).expect("O6 did not read the machine's sidecar");
+        // The old list has no fence. It cannot end the manager. Only
+        // the entry that the user selected can appear in the receipt.
+        selected.entry.fence = None;
+        let pid = selected.entry.pid;
+        let order = workriver::inputs::sweep(c.b(), &u.user, c.parts().me, vec![selected]).unwrap();
+        let id = workriver::inputs::order(&order.id);
+        wait_for_agent(&c, &u.manager, 2, |_| root.join("sweep-confirmed").exists());
+        let result: String = c.n.raw().query_row("SELECT result FROM sweep WHERE id=?1 AND progress='confirmed'",
+            [order.id.as_str()], |row| row.get(0)).unwrap();
+        assert_eq!(pids(&serde_json::from_str(&result).unwrap(), "unverifiable"), vec![pid]);
+        assert_eq!(fs::read_to_string(root.join("sweep-confirmed")).unwrap(), id.as_str());
+        assert_eq!(c.state(&u.manager), AgentState::Idle);
         assert_eq!(upgrade_status(port, Some(&c.agent_token(&u.manager))), 401);
         let old = Bound::Sidecar { agent: u.manager.clone(), generation: 1 };
         let old = c.b().write(|unit| access::issue(c.b(), unit, &old)).unwrap();
@@ -293,6 +302,7 @@ pub fn data_service(args: &[String]) -> i32 {
          BEGIN INSERT INTO settled VALUES(NEW.thing_id); END;",
         )
         .unwrap();
+    if point == "T2" { fs::write(root.join("wait-exit"), "").unwrap(); }
     fs::write(root.join(point), "").unwrap();
     let x = c.start_x_unwaited();
     let dir = root.join("machine/agents").join(x.as_str());
@@ -511,7 +521,7 @@ fn run(point: &str, cut: Option<&str>) {
         }
         held = Some(gate.accept().unwrap().0);
     }
-    let old = [sidecar_of(&dir), harness_of(&dir)];
+    let mut old = [sidecar_of(&dir), harness_of(&dir)];
     let old_lead = sidecar_of(&machine_dir.join("agents").join(names.lead.as_str())).unwrap();
     let action = ActionId::launch(&x, 1);
     let tokens = || {
@@ -530,11 +540,22 @@ fn run(point: &str, cut: Option<&str>) {
             assert_eq!(state(), "waiting");
             assert!(old[0].is_none());
         }
-        // Spawned is held, but the sidecar can already have said ready.
+        // The original launch result is durable and held before M8.
+        // The harness has reported ready independently.
         "A3" => {
-            let (generation, state) = current();
-            assert_eq!(generation, 1);
-            assert!(matches!(state.as_str(), "starting" | "idle"), "{state}");
+            let conn = workriver::store::rusqlite::Connection::open_with_flags(
+                machine_dir.join("agents/machine.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            ).unwrap();
+            let kept: Option<String> = conn.query_row("SELECT launch_outcome FROM beside WHERE id=?1", [&action.0], |r| r.get(0)).unwrap();
+            assert!(kept.is_some(), "no durable launch result before M8");
+            run.until("ready before M8", || {
+                let (g, state) = current();
+                assert_eq!(g, 1);
+                assert!(matches!(state.as_str(), "starting" | "idle"), "{state}");
+                state == "idle"
+            });
+            assert_eq!(current(), (1, "idle".into()));
+            old = [sidecar_of(&dir), harness_of(&dir)];
         }
         "A4" | "A6" => assert_eq!(current(), (1, "starting".into())),
         "A5" => {
@@ -567,7 +588,13 @@ fn run(point: &str, cut: Option<&str>) {
                 }
             );
         }
-        "T1" | "T2" | "T3" => assert_eq!(current().1, "starting"),
+        "T1" | "T2" | "T3" => {
+            assert_eq!(current(), (1, "starting".into()));
+            let end = machine(machine_dir).into_iter().find(|a| a.id == format!("end:{x}/1"));
+            assert_eq!(end.is_some_and(|a| a.state == "done" && a.outcome.is_some()), point == "T2");
+            let sent = fs::read_to_string(root.join("signals")).unwrap_or_default();
+            assert_eq!(sent.lines().count(), usize::from(point != "T1"));
+        }
         _ => unreachable!(),
     }
     let deadline = || {
@@ -610,7 +637,9 @@ fn run(point: &str, cut: Option<&str>) {
     // In D-C5 first let the new service apply the recorded result. The
     // original report is still held on the machine and will arrive late.
     if cut == Some("D-C5") {
-        run.until("the close applied from the record", || state() == "effect");
+        let id = workriver::delivery::close_id(thing.as_ref().unwrap());
+        run.until("the close applied from the record", || fs::read_to_string(root.join("first-close")).ok().as_ref() == Some(&id));
+        assert_eq!(state(), "effect");
         fs::write(root.join("late"), "").unwrap();
     }
     if let Some(mut s) = held {
@@ -666,8 +695,15 @@ fn run(point: &str, cut: Option<&str>) {
         run.until("launch settled with exit evidence", || {
             let (generation, state) = current();
             assert_eq!(generation, g);
+            assert_ne!(state, "closed");
             state == if machine_kill { "idle" } else { "stopped" }
         });
+        if !machine_kill {
+            run.until("the end was confirmed", || root.join("confirmed-end").exists());
+            let end = machine(machine_dir).into_iter().find(|a| a.id == format!("end:{x}/1")).unwrap();
+            assert_eq!(end.state, "done");
+            assert!(end.outcome.unwrap().to_string().contains("Signalled"));
+        }
         let signals = fs::read_to_string(root.join("signals")).unwrap_or_default();
         assert_eq!(signals.lines().count(), usize::from(!(machine_kill && point == "T1")));
         if let Some((pid, born)) = old[0] {
@@ -733,6 +769,10 @@ fn run(point: &str, cut: Option<&str>) {
     }
     if !machine_kill {
         assert!(machine(machine_dir).iter().any(|a| a.id == action.0));
+    }
+    if !machine_kill && point == "A3" {
+        run.until("original M8 confirmed", || fs::read_to_string(root.join(format!("confirmed-{x}"))).ok().as_deref() == Some(action.as_str()));
+        assert_eq!(current(), (1, "idle".into()));
     }
     if !machine_kill && let Some(at) = at {
         assert_eq!(deadline(), at);

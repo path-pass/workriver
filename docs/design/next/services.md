@@ -163,8 +163,11 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
 - **What is asked and answered goes by HTTP; what has no answer, in either direction,
   and the heartbeat go by the one WebSocket.** Both are under `/api/v1/`.
 - **By HTTP**, from the machine: an agent's command, a page of output, the result of an
-  order, an answer to a read. Each names what it is by an identity and a number, so it
-  belongs to no connection.
+  order, an answer to a read. The result of an order names the machine, command
+  table and order. It belongs to no connection. A process list or the reason it
+  could not be read goes to `/api/v1/processes` with the machine, command table and a
+  request id unique across restarts. The data service checks the reader's right before it asks. Losing the
+  link fails its outstanding reads.
 - **By the WebSocket**, which the machine service opens. Down: orders, frames for a
   sidecar, requests for a read. Up, three kinds: a sidecar's frames (`hello`, `entry`, its
   notices), which are notifications on one ordered connection (sidecar.md 3.1); **that a
@@ -357,8 +360,8 @@ connection.
 
 | The order | Owed from | Its id | What comes back |
 |---|---|---|---|
-| Start a sidecar for an agent | The agent's row `starting` at a start number, with the tokens issued in that unit | The agent and the start number: started at most once | That it was spawned or could not be. Then observations: the time left of the launch, the sidecar's `hello`, or that the child exited |
-| End a sidecar | A launch past its deadline | The start's | That it ended; or that it cannot be done now |
+| Start a sidecar for an agent | The agent's row `starting` at a start number, with the tokens issued in that unit | The agent and the start number: started at most once | The sweep before the spawn, whether it spawned or why it failed, and the time left. Only the sidecar reports that the harness is up |
+| End a sidecar | A launch past its deadline | The start's | No child, signal sent, or why it cannot be done now. A signal is no proof of death |
 | End what a dead start left: the sweep for a close of it | A close that is not ended, of a start whose sidecar is known dead ([delivery.md](delivery.md) R8) | The close's id | Per process: ended, alive, not verifiable; the close's outcome is written from it |
 | Look at a start | At a connection's opening: an agent not closed whose start has no binding | None | An observation, up the WebSocket (section 5.2). It is not this order's answer: the machine service sends the same by itself when something changes |
 | A sweep of leftover processes | The user's order, accepted | The order's | Per process: ended, alive, not verifiable |
@@ -370,6 +373,14 @@ connection.
   its `Swept` are the pattern. Measured: 23 call sites of the eight such methods.
 - **An order is given again at every connection and acted on once per id**, so the data
   service never needs to know whether an earlier sending arrived.
+  At opening the data service first asks for a look at each unbound start.
+  A start still owed goes with the same pair of tokens. A repeated order joins
+  the execution still running or gets the result kept by the machine service.
+- **The machine service reports the result at `/api/v1/outcome`** with the action,
+  its id and the start it concerns. The consumer reads the order again and settles
+  it once. The HTTP request waits outside the consumer for the commit. Without
+  confirmation the machine service reports again with the pause of section 4.1.
+  An order already settled gets only confirmation.
 - **A close asked while an agent is `starting` waits as a delivery** and is given when
   its sidecar binds (the user's decision 86; permissions.md W29).
 - **The launch deadline is the machine's**: made, kept and read there, on its own clock

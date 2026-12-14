@@ -651,3 +651,55 @@ async fn only_one_complete_sidecar_answer_within_the_deadline_admits() {
     }
     assert_eq!(check(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false).await, 503);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_confirmation_repeats_the_same_outcome_after_the_pause() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("api.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let m = machine();
+    let table = new_id();
+    let result = wire::Outcome::End {
+        agent: AgentId::parse(&new_id()).unwrap(), generation: 3, result: crate::agents::Killed::Signalled, not_started: false,
+    };
+    let expected = serde_json::to_vec(&result).unwrap();
+    let serve = async {
+        let receive = async || {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut read = tokio::io::BufReader::new(socket);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") { assert_ne!(read.read_line(&mut head).await.unwrap(), 0); }
+            assert!(head.starts_with("POST /api/v1/outcome HTTP/1.1\r\n"));
+            assert!(head.contains(&format!("x-workriver-command-table: {table}\r\n")));
+            let mut body = vec![0; expected.len()];
+            read.read_exact(&mut body).await.unwrap();
+            assert_eq!(body, expected);
+            read.into_inner()
+        };
+        drop(receive().await);
+        let lost = Instant::now();
+        let mut again = receive().await;
+        assert_eq!(lost.elapsed(), Duration::from_secs(1));
+        again.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+    };
+    let report = client::report(&path, &m, &table, result);
+    tokio::pin!(report);
+    tokio::select! {
+        _ = &mut report => panic!("the request ended without confirmation"),
+        _ = serve => {}
+    }
+    report.await;
+}
+
+#[tokio::test]
+async fn a_process_answer_requires_the_link_that_asked() {
+    use tokio::io::AsyncWriteExt;
+    let r = rig().await;
+    let mut s = UnixStream::connect(&r.path).await.unwrap();
+    let body = br#"{"request":"17","result":{"Err":"cannot read"}}"#;
+    let head = format!("POST /api/v1/processes HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {}\r\nx-workriver-command-table: {}\r\n\r\n", body.len(), r.id, new_id());
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    assert_eq!(client::answer(&mut s).await.unwrap(), 401);
+}

@@ -1,5 +1,7 @@
 //! The machine WebSocket (services.md 4.1, machines.md 3.4).
 use std::fmt;
+use crate::agents::{MachineOrder, Seen, Swept, Killed, ChildId, Fail, CloseOutcome};
+use crate::ids::AgentId;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -272,12 +274,29 @@ pub(crate) mod token {
 pub(crate) enum Up {
     Frame { conn: u64, frame: workriver_sidecar::protocol::ToDaemon },
     End { conn: u64 },
-    Look { agent: String, generation: u32, shows: crate::agents::Observed, left: Option<Result<Option<Duration>, String>> },
-    Exited { agent: String, generation: u32, child: u64, error: Option<String> },
+    Observation { agent: AgentId, generation: u32, report: crate::agents::Report },
+    Exited { agent: AgentId, generation: u32, child: u64, error: Option<String> },
 }
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Down {
+    Order(MachineOrder),
+    Processes { request: String },
     Send { conn: u64, frame: workriver_sidecar::protocol::FromDaemon },
     HangUp { conn: u64 },
+}
+
+/// An order's result (M8). The start number belongs to the action, even
+/// when a later start has already taken its place.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Outcome {
+    Start { agent: AgentId, generation: u32, result: Result<ChildId, Fail>, before: CloseOutcome, left: Result<Option<Duration>, String> },
+    End { agent: AgentId, generation: u32, result: Killed, not_started: bool },
+    Sweep(Swept),
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Processes {
+    pub request: String,
+    pub result: Result<Seen, String>,
 }
