@@ -164,6 +164,8 @@ impl Link {
                 };
                 let ended = result.is_err();
                 if tx.send(result).await.is_err() || ended { break }
+                // While the consumer held us here we could not read.
+                *heard.lock().unwrap() = Instant::now();
             }
         });
         tasks.spawn(async move {
@@ -189,18 +191,43 @@ impl Link {
         Self { incoming, outgoing, _tasks: tasks }
     }
 
-    async fn write(&self, message: Message) -> anyhow::Result<()> {
+    /// Both services drain each direction independently, including
+    /// while a sidecar waits for its share of the consumer's queue.
+    pub async fn exchange<T, F>(
+        &mut self,
+        mut frames: mpsc::Receiver<T>,
+        encode: impl Fn(&T) -> anyhow::Result<Frame>,
+        receive: impl Fn(Frame) -> F,
+    ) -> anyhow::Result<()>
+    where F: Future<Output = anyhow::Result<()>> {
+        let outgoing = self.outgoing.clone();
+        let write = async {
+            while let Some(frame) = frames.recv().await {
+                Self::write(&outgoing, Message::Text(encode(&frame)?.0)).await?;
+            }
+            bail!("machine reports ended")
+        };
+        let read = async {
+            loop { receive(self.read().await?).await? }
+        };
+        tokio::select! {
+            r = write => r,
+            r = read => r,
+        }
+    }
+
+    async fn write(outgoing: &mpsc::Sender<Write>, message: Message) -> anyhow::Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.outgoing.send((message, tx)).await.map_err(|_| anyhow::anyhow!("machine writer ended"))?;
+        outgoing.send((message, tx)).await.map_err(|_| anyhow::anyhow!("machine writer ended"))?;
         rx.await.context("machine write failed or stalled")
     }
 
     pub async fn send(&self, frame: Frame) -> anyhow::Result<()> {
-        self.write(Message::Text(frame.0)).await
+        Self::write(&self.outgoing, Message::Text(frame.0)).await
     }
 
     pub async fn close(&self, code: CloseCode, reason: &'static str) {
-        let _ = self.write(Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await;
+        let _ = Self::write(&self.outgoing, Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await;
     }
 
     pub async fn read(&mut self) -> anyhow::Result<Frame> {

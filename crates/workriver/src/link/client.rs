@@ -66,17 +66,15 @@ impl Client {
         use wire::Down;
         let binding = binding.ok_or_else(|| anyhow::anyhow!("missing link identity"))?;
         crate::ids::canonical_id("link", &binding)?;
-        let mut reports = machine.connected(binding);
+        let reports = machine.connected(binding);
         link.send(opening).await?;
-        loop {
-            tokio::select! {
-                Some(up) = reports.recv() => link.send(Frame::encode(&up)?).await?,
-                down = link.read() => match down?.decode()? {
-                    Down::Send { conn, frame } => { machine.sidecars.publish(Conn(conn), frame); }
-                    Down::HangUp { conn } => machine.sidecars.hang_up(Conn(conn)),
-                }
+        link.exchange(reports, Frame::encode, async |down| {
+            match down.decode()? {
+                Down::Send { conn, frame } => { machine.sidecars.publish(Conn(conn), frame); }
+                Down::HangUp { conn } => machine.sidecars.hang_up(Conn(conn)),
             }
-        }
+            Ok(())
+        }).await
     }
 
     pub async fn run(&self, path: &Path, remaining: impl Fn() -> Vec<(AgentId, u32)>, machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {

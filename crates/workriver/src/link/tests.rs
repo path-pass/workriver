@@ -543,15 +543,52 @@ fn socket_survives_a_failed_accept() {
     });
 }
 
+/// Drive the same bounded queues and both loops as the two services.
 #[tokio::test(start_paused = true)]
-async fn simultaneous_writes_at_the_limit_cross() {
+async fn queued_frames_cross_in_both_directions() {
+    use tokio::sync::mpsc;
+    for (n, size, rounds) in [(1, 64 << 20, 1), (4, 16 << 10, 10), (3, 1 << 20, 10)] {
+        for _ in 0..rounds {
+            let (a, b) = pair().await;
+            let done = tokio::sync::Barrier::new(2);
+            let cross = async |socket, tag: char| {
+                let mut link = Link::new(socket);
+                let (tx, rx) = mpsc::channel(n);
+                for i in 0..n {
+                    tx.try_send(format!("{tag}{i}{}", "x".repeat(size - 4))).unwrap();
+                }
+                let (received, mut answers) = mpsc::channel(n);
+                let run = link.exchange(rx, Frame::encode, async |frame| {
+                    received.try_send(frame.decode::<String>()?).unwrap();
+                    Ok(())
+                });
+                let verify = async {
+                    for i in 0..n {
+                        let data = answers.recv().await.unwrap();
+                        let other = if tag == 'a' { 'b' } else { 'a' };
+                        assert_eq!(data.len(), size - 2);
+                        assert!(data.starts_with(&format!("{other}{i}")));
+                    }
+                    done.wait().await;
+                };
+                tokio::select! {
+                    r = run => panic!("exchange ended with {n} frames of {size} bytes: {r:?}"),
+                    _ = verify => {}
+                }
+                link
+            };
+            let _links = tokio::join!(cross(a, 'a'), cross(b, 'b'));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_waiting_for_the_consumer_is_not_peer_silence() {
     let (a, b) = pair().await;
-    let (mut a, mut b) = (Link::new(a), Link::new(b));
-    let data = "x".repeat(64 * 1024 * 1024 - 2);
-    let one = async { a.send(Frame::encode(&data)?).await?; a.read().await };
-    let two = async { b.send(Frame::encode(&data)?).await?; b.read().await };
-    let (x, y) = tokio::join!(one, two);
-    for frame in [x, y] { assert!(frame.unwrap().decode::<String>().unwrap() == data) }
+    let (mut a, b) = (Link::new(a), Link::new(b));
+    for i in 0..3 { b.send(Frame::encode(&i).unwrap()).await.unwrap(); }
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    for i in 0..3 { assert_eq!(a.read().await.unwrap().decode::<u32>().unwrap(), i); }
 }
 
 #[tokio::test(start_paused = true)]

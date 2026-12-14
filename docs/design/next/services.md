@@ -200,7 +200,9 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
 - **Heartbeat and reconnect** **(manager: first values)**: a ping every 10 s; the
   connection is lost after 30 s of silence, on either side. A byte received counts
   even before its frame is complete. A write ends the link if no byte of it goes
-  out for 30 s. Reading continues while a write waits. The machine service tries
+  out for 30 s. Each service reads while a write waits and writes while a read
+  waits for room in the consumer's queue. The reader's wait for room does not
+  count as silence from its peer. The machine service tries
   again from 1 s, doubling to 30 s, and never gives up. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`).
 
 Nothing above is a second mechanism for "not twice": a request sent again is answered as

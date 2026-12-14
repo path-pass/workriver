@@ -201,7 +201,7 @@ impl Server {
         let (end, mut replaced) = oneshot::channel();
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
-        let (down, mut frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
+        let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
         let new = Bound { opening: opening.clone(), binding, sidecars: HashMap::new(), down, _end: end };
         {
             let mut bound = self.bound.lock().unwrap();
@@ -211,16 +211,15 @@ impl Server {
         if let Some((_, queue)) = &self.data {
             queue.put(Event::LinkOpened { machine: guard.id.clone() });
         }
-        loop {
-            tokio::select! {
-                biased;
-                _ = &mut replaced => {
-                    link.close(CloseCode::Normal, "connection replaced").await;
-                    return Ok(());
-                }
-                Some((frame, _permit)) = frames.recv() => link.send(Frame::encode(&frame)?).await?,
-                message = link.read() => guard.receive(message?.decode()?).await?,
+        let guard = &guard;
+        tokio::select! {
+            biased;
+            _ = &mut replaced => {
+                link.close(CloseCode::Normal, "connection replaced").await;
+                Ok(())
             }
+            r = link.exchange(frames, |(frame, _permit)| Frame::encode(frame),
+                |message| async move { guard.receive(message.decode()?).await }) => r,
         }
     }
 
