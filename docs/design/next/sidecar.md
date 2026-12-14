@@ -121,8 +121,9 @@ flowchart LR
   build's `claim`): never through a link, never with a wait (a FIFO there is refused, not
   waited on), only a regular file; so a lock path that is anything else is refused before
   anything of the directory is written.
-- Its listener is bound right after its record is opened, before anything that could act
-  starts: a machine service that cannot have its port stops there (14.1.1's order).
+- In L1 it opens its record before touching previous sidecars. If that fails they
+  stay alive. It ends them before binding its local listener, then opens the link
+  on the socket file. This replaces the single process order in 14.1.1.
 - **It ends the previous sidecars** before it opens its WebSocket to the data service.
   It lists the processes and the instance directories under `agents/` before any send.
   Failure to list either stops the start. A free instance lock proves the sidecar gone
@@ -157,10 +158,9 @@ flowchart LR
   That does not change what the system shows of the machine service's own environment,
   and no environment is evidence against a process (6.0, A2): it is left out by its name
   alone.
-- Its runtime is made with a sender into its one queue up the WebSocket
-  ([services.md](services.md) 4.1): a child's exit comes back through it as an
-  observation, a sweep's completion as that order's report (the trait needs no method
-  for this).
+- Its queue sends observations and child exits over the WebSocket. Launch, end
+  and sweep results go by HTTP to the data service's consumer queue (M8,
+  [services.md](services.md) 4.1 and 6.2).
 
 ### 2.2 Starting a sidecar (`Runtime::spawn`)
 
@@ -339,7 +339,7 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
 - The sidecar goes on: the harness runs, the turn continues, every event is written to the
   file. Its connection is gone when its machine service is, and also while that service
   is cut off from the data service, which closes its sidecars' connections and answers a
-  connect with 503 meanwhile ([services.md](services.md) 5.3). The agent's own commands
+  connect with 503 meanwhile ([services.md](services.md) 5.3). From L3 the agent's own commands
   are kept by the machine service while it lives (services.md 7) and fail while it is
   gone; that is the agent's to see.
 - It connects again after 250 ms, doubling to 5 s, with jitter, **without limit**: a
@@ -455,12 +455,13 @@ close that cannot complete (6.4).
 
 ### 2.7 A launch always ends
 
-A row cannot stay `starting` for ever. **A close asked while it is `starting` waits as a
+Before X25 a close prevents the order. After X25 there is one O1 for Before
+and spawn. A team stop before the first batch requires X2's close in that batch.
+**A close asked while the launch is in progress waits as a
 delivery** (the user's decision 86, which replaces decision 80: no refusal, and
 the page does not disable Close). Its row is all that says it arrived, from its arrival. When the sidecar
 says `hello` the close is in its first `give` and has the smallest number, so it
-closes at once: no harness is started if none was, and no prompt is written (2.3). There is no way to call a start
-back. If the sidecar never connects, the launch deadline below fails the launch, the
+closes at once: no harness is started if none was, and no prompt is written (2.3). A pause can hold that batch (3.4). If the sidecar never connects, the launch deadline below fails the launch, the
 start is known dead, and the data service carries the close out through the machine
 service as any close of a dead start (runtime.md 12.2; [delivery.md](delivery.md) R8:
 the marker sweep, then `closed`).
@@ -3858,7 +3859,7 @@ library; a real `Runtime`; an executable that runs a sidecar; any caller of
 | `agents`: a connection (in `attach`) | Its number from one counter of the machine service (3.6). A reader: the first frame is `hello` within its bound; each frame decoded (3.2), authenticated by `Agents::frame` (S1 to S8 by the frame's kind) and put in the queue against the connection's share; a frame that does not authenticate ends the connection; the socket's end is `Disconnected`. A writer: the frames `publish` gave, through a buffer of 256; a full buffer ends the connection and `publish` answers `false`. Ping, and the silence bound | 3.1's table; runtime.md 12.1 item 4 |
 | `agents`: the real `Runtime` | Made with: the data directory, the port, the login shell's PATH (2.1), the machine's tag for the marker (6.2), **the command line that starts a sidecar** (in the product, this executable and `host`, followed by `--lock-fd N <dir>`), the queue's handle, the bounds. `spawn`: 2.2 whole (the directory, `launch.json`, the child in its own session with the three variables, `sidecar.log`), and a thread that waits for the child and sends `ChildExited`. `kill` (12.1). `publish`, `hang_up`, `hang_up_all` on its connections. `observe`: 2.6's table and the look it owes with each `NotKnown` (one thread blocked on the lock of a sidecar that is not its child; its timer while a recorded harness runs, or for a young `harness.json`); **it sends no signal**: 6.5 is N2.3's. `sweep`: **it reports `Swept` with `failed` at once**; the sweep itself is N2.3's | 2.1, 2.2, 2.6; 12.1, 12.2 |
 | `agents`: the consumer and its shell | "Look at this agent again" as one event from the shell's timer and from the runtime (today's `Deadline`). The launch timer: asked for when a start is first met `starting`, its event `LaunchDue {agent, generation}`; at it, a row still `starting` at that start gets `Runtime::kill`. No timer after `NotKnown`. A failed `Swept` asks for a pass again. `Launch.harness_path`. The queue's handle apart from the thread's start | 2.6, 2.7; 12.1, 12.2 |
-| `node` (new; [code.md](code.md) 4.3) | Assembly only, in this order: the data directory (2.1); `<data>/lock` (2.1); the store; **the listener, bound** (a node that cannot have its port starts nothing that could act); the queue's handle; the runtime, **made by its caller's function** from that handle (`node` has no default runtime); the store's change notice into the handle; the consumer's thread; then `http` serves on that listener (a frame that comes before the consumer takes it waits in the queue). A stop: the listener closes, the thread is joined, **no child is signalled**. What `agents` needs of modules not built (`inputs`) is its caller's too, until they exist. Its `run` returns when the consumer's thread ended (12.2) | [code.md](code.md) 4.3: no decision and no recovery logic |
+| `node` (new; [code.md](code.md) 4.3) | Before the L1 split (for the current order see 2.1), assembly only, in this order: the data directory (2.1); `<data>/lock` (2.1); the store; **the listener, bound** (a node that cannot have its port starts nothing that could act); the queue's handle; the runtime, **made by its caller's function** from that handle (`node` has no default runtime); the store's change notice into the handle; the consumer's thread; then `http` serves on that listener (a frame that comes before the consumer takes it waits in the queue). A stop: the listener closes, the thread is joined, **no child is signalled**. What `agents` needs of modules not built (`inputs`) is its caller's too, until they exist. Its `run` returns when the consumer's thread ended (12.2) | [code.md](code.md) 4.3: no decision and no recovery logic |
 | `workriver-sidecar` | **Decision 137 in the core** (4.4, 4.5): a stop is begun only while a named harness turn runs in the span, and nothing ends a begun prompt `unknown` but the harness's death and a close. **The fake harness's protocol gets one script, `late`** (below). **The fake harness's program and the role "run the sidecar's loop with the fake adapter" move from `tests/process.rs` into `testing`**, so both crates' process tests run the same two | 4.4, 4.5; 12.2 |
 
 **How the fake harness gets in.** The runtime starts whatever command line it was made

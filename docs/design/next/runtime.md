@@ -470,7 +470,7 @@ Kept from revision 2, with the review's narrowing (P2-7):
 - A task records at delivery what its agent was started with and what the harness reported
   it ran; where the harness reported nothing the page says "not reported".
 
-**Adding a harness.** Harnesses are not detected and registered at a start of any service,
+**Adding a harness (L1).** Harnesses are not detected and registered at a start of any service,
 and no configuration file names one. On a machine's page the user starts "add harness" and
 ticks which harnesses that machine has (Claude Code, Codex); workriver has that machine
 find their install paths and shows each path and version; nothing is recorded until the
@@ -489,8 +489,8 @@ stderr are closed to the caller. The machine reads at most 4 KiB of stdout
 and one byte to detect overflow. It allows five seconds per program. The
 program starts in its own process group. The machine ends the group when the
 program exits, even if a child still holds stdout, and also on timeout,
-failure or cancellation. A child that leaves the group (for example with
-`setsid`) escapes this. The adapter reads the version, and the page receives
+failure or cancellation. The program itself is also ended if it left the group. A child that
+leaves the group can escape. The adapter reads the version, and the page receives
 that text or a reason.
 
 The confirmation asks that same machine to check the original choices
@@ -777,13 +777,16 @@ between them.
    `starting` for that start, no close of it was written, its team (if any) is not `stopped`.
    It issues the start's tokens, and the order to start the sidecar is owed from that unit
    ([services.md](services.md) 6.2): its id is the agent and the start number, and the
-   machine service starts it at most once, so a start is spawned once whatever the order
-   of events. The machine service reports that it spawned the child or could not, then the
-   launch's time left, and observes the child. The first `hello` binds and gets its `give`; the
+   machine service starts it at most once. X25 owes **one O1 for Before and spawn**.
+   On reconnect the same order uses the original tokens, even with a close now due.
+   M8 carries the result of Before, the spawn result and time left. It enters the
+   consumer's queue by HTTP. Readiness can arrive first. Confirmation waits for
+   settlement, and a late report cannot settle another start.
+   The first `hello` normally binds and gets its `give` (for a pause see machines.md 7.3). The
    row stays `starting`, including when a close of it was written. Before the harness starts, `hello` reports
    `starting` and omits the session, model and version. Only after reading that `give` does the
    sidecar start its harness. A close in it (X2's for a stopped team included) goes first: it starts no harness and S7 accounts for
-   the close. Otherwise X11 completes
+   the close. If X2 still owes that close, the first batch waits for it. Otherwise X11 completes
    on the first report that the harness is up, with its session, model and version. A
    spawn that could not be made, `state stopped` or the present child's exit before that
    report fails the launch with `start_error` (X11); a close that waits is then carried
@@ -1033,14 +1036,14 @@ every `hello` brings a `give` with all that is not ended.
 The interface is "give frames and orders, receive notices and reports". Nothing waits for
 a sidecar or a machine, and nothing returns what a sidecar did. The consumer gives frames
 and orders only after the unit has returned successfully, outside its closure, which the
-store may run again. Across the two processes **every method of the runtime that returns
-a value is an order and a report** ([services.md](services.md) 6.2); `sweep` and its
+store may run again. Across the two processes **the consumer sends `MachineOrder` through
+`Runtime::order` and handles reports on its queue** ([services.md](services.md) 6.2); `sweep` and its
 `Swept` are the pattern. Names are **[two-way]**.
 
-| The runtime's method | Becomes |
+| Machine operation | Across the link |
 |---|---|
 | `spawn` | The order to start a sidecar: its id the agent and the start number, started at most once. Reported: spawned or not; then the launch's time left, the sidecar's `hello` or the child's exit. It uses the instance lock kept since that start's `Before` sweep (sidecar.md 6.0, B3) |
-| `kill` | The order to end a sidecar whose launch is past its deadline, by the start (permissions.md O2). Reported: ended, or not now. It also tells that launch off (sidecar.md 2.7) |
+| `kill` | The order to end a sidecar whose launch is past its deadline, by the start (permissions.md O2). Reported: signal sent, no child, or not now. Sending a signal alone does not establish death. It also tells that launch off (sidecar.md 2.7) |
 | `observe` | A look: an observation up the WebSocket, `Dead`, `NotKnown` or `NotStarted` (sidecar.md 2.2, 2.6). Asked at a connection's opening; otherwise sent by the machine service by itself. It may signal the recorded harness after its sidecar is gone (sidecar.md 6.5) |
 | `processes` | A read the machine answers ([services.md](services.md) 6.4; sidecar.md 6.3) |
 | `deadline` | The launch's time left, reported with the start: a duration, never a time (sidecar.md 2.7) |
