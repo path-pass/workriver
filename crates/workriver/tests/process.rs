@@ -5160,15 +5160,15 @@ fn u4() {
 }
 
 /// V8: the deadline is a time kept with the launch (2.7, B8), on a worker's resume (its
-/// generation 2), `T_launch` 3 s.
+/// generation 2). Only the two launches that must expire before spawn get 3 s.
 /// - `swept_late`: the `Swept` handled after the deadline and before the timer (the consumer
 ///   told a later time, so its timer comes late): the spawn is asked and refuses, no child;
 ///   the launch fails.
 /// - `spawn_held`: the `Swept` handled before it and the spawn held at its last step until
 ///   after it: no child; the launch fails.
-/// - `ask_late`: the first ask held long after the claim's commit (the consumer's step late,
-///   longer than `T_launch`): the deadline counts from the ask; the spawn is made and the
-///   worker comes up.
+/// - `ask_late`: the first ask held after the claim's commit. The recorded time starts
+///   between releasing the ask and reaching the lock. The worker has its full launch
+///   window to spawn and come up.
 /// - `timer_early`: the timer fired while the recorded clock says not yet (the consumer told
 ///   an earlier time once; the sweep held past that): it is armed again, nothing fails, the
 ///   worker comes up.
@@ -5189,7 +5189,7 @@ fn v8() {
     for case in ["swept_late", "spawn_held", "ask_late", "timer_early"] {
         {
             let c = Case::new();
-            if case != "timer_early" {
+            if matches!(case, "swept_late" | "spawn_held") {
                 c.expire_worker(2, launch);
             }
             let x = c.x();
@@ -5201,8 +5201,17 @@ fn v8() {
                 reached.send(sidecars::clock().unwrap()).unwrap();
                 wait();
             };
+            let accepted = Arc::new(std::sync::OnceLock::new());
             if case == "ask_late" {
                 guard(&c.spy.ask_late).replace(Box::new(pause));
+                // Before takes the lock after acceptance, before it can ask for a spawn.
+                let accepted = Arc::clone(&accepted);
+                c.local().gate(sidecars::Gates {
+                    sweep_at: Some(Arc::new(move |point, id| {
+                        if point == "lock" && id == &action { accepted.get_or_init(|| sidecars::clock().unwrap()); }
+                    })),
+                    ..sidecars::Gates::default()
+                });
             } else {
                 if case == "timer_early" {
                     let once = AtomicBool::new(false);
@@ -5231,7 +5240,7 @@ fn v8() {
             match case {
                 "ask_late" => {
                     let held_at = Instant::now();
-                    c.until("the claim is older than T_launch", || held_at.elapsed() > launch);
+                    c.until("the claim is older than the short launch window", || held_at.elapsed() > launch);
                     assert_eq!(c.local().deadline(&x, 2).unwrap(), None);
                 }
                 "timer_early" => c.starting(&x, 2, |_| {
@@ -5247,6 +5256,7 @@ fn v8() {
                     c.until_for("the recorded launch expired", left() + READ_BACK, || left().is_zero());
                 }
             }
+            let released = sidecars::clock().unwrap();
             drop(go);
             let spawned = |c: &Case| guard(&c.spy.spawned).iter().find(|s| s.0 == x && s.1 == 2).map(|s| s.2.clone());
             match case {
@@ -5260,7 +5270,10 @@ fn v8() {
                     assert!(r.is_ok(), "{case}: {r:?}");
                     c.up(&x, 2);
                     if case == "ask_late" {
-                        assert!(claimed.elapsed() > launch, "the spawn later than T_launch after the claim");
+                        assert!(claimed.elapsed() > launch, "the spawn later than the hold after the claim");
+                        let from = recorded_time(&c.data, &x, 2).1 - c.local().bounds().launch.as_nanos() as u64;
+                        let by = *accepted.get().expect("the sweep reached the lock");
+                        assert!((released..=by).contains(&from), "launch counted from {from}, outside the ask {released}..={by}");
                     } else {
                         let answers: Vec<Duration> = guard(&c.spy.deadlines).iter().filter(|d| d.agent == x && d.generation == 2).filter_map(|d| d.left.clone().ok().flatten()).collect();
                         assert!(answers.len() >= 2 && answers[1] > Duration::ZERO, "the timer fired early and was armed again: {answers:?}");

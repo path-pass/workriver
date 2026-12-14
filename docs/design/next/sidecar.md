@@ -3966,7 +3966,10 @@ for that connection and that the cut was not early. In Z3 the read is still held
 at that point.
 Only a launch whose deadline is under test gets a short deadline. For a worker the test
 advances that action's deadline as the fixture records it, so the final check before
-spawn sees the same time as the consumer. On restart L3 and V8 compare the original
+spawn sees the same time as the consumer. In V8 the ask held after the claim gets
+the full launch time. The recorded deadline less that time must fall between the
+machine clock readings at release and at the first attempt to take the lock, before
+the spawn. The worker must still come up. On restart L3 and V8 compare the original
 boot and deadline with the record and check the remaining time against the boot clock
 on either side of the read. A first read after expiry must already return zero.
 
