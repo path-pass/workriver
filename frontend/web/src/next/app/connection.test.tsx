@@ -50,7 +50,7 @@ it.each([
     </LiveContext.Provider>,
   ))
   draw(true)
-  const sentence = `this data is older than what machines have applied: ${proof}. Work assignments are paused, but you can still read everything.`
+  const sentence = `This data is older than what machines have applied: ${proof}. Work assignments are paused, but you can still read everything.`
   expect(host.textContent).toBe(sentence)
   expect(host.querySelector('button')).toBeNull()
   // A machine name may be one long word.

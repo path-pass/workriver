@@ -532,7 +532,7 @@ test.describe('older data', () => {
     const id = lostWorker(d.data)
     const { agent } = await d.api.get(`/api/agents/${id}`)
     const paused = page.locator('[data-connection]')
-    const proof = 'this data is older than what machines have applied: lab-1 started an agent this data does not have. Work assignments are paused, but you can still read everything.'
+    const proof = 'This data is older than what machines have applied: lab-1 started an agent this data does not have. Work assignments are paused, but you can still read everything.'
     const reason = "this agent's file is older than what was stored from it"
     await openAgents(page, d, { project: agent.project, id: agent.intent })
     await expect(paused).toHaveText(proof)
