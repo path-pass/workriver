@@ -451,7 +451,14 @@ struct Opts {
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { launch: Duration::from_secs(120), bounds: Bounds { first: Duration::from_secs(2), ping: Duration::from_millis(500), silence: Duration::from_secs(3), ..Bounds::default() }, hold: None, again: OBSERVE_AGAIN }
+        Opts { launch: Duration::from_secs(120), bounds: Bounds::default(), hold: None, again: OBSERVE_AGAIN }
+    }
+}
+
+impl Opts {
+    fn test_silence() -> Self {
+        let bounds = Bounds { ping: Duration::from_millis(500), silence: Duration::from_secs(3), ..Bounds::default() };
+        Self { bounds, ..Self::default() }
     }
 }
 
@@ -1970,7 +1977,7 @@ fn k1() {
 
 /// C2: a sidecar stopped past the silence bound, then continued.
 fn c2() {
-    let c = Case::new();
+    let c = Case::with(Opts::test_silence());
     let x = c.x();
     let g = c.agent(&x).generation;
     let p = sidecar_of(&c.dir(&x)).unwrap();
@@ -2047,7 +2054,7 @@ fn r2() {
 /// was stopped past the silence bound: `lost`, looked at, not known) when it is killed; only
 /// its exit can bring the next look.
 fn k1x() {
-    let c = Case::new();
+    let c = Case::with(Opts::test_silence());
     let lead = c.names.lead.clone();
     let g = c.agent(&lead).generation;
     let dir = c.dir(&lead);
@@ -2109,7 +2116,7 @@ fn k3() {
     d.ready(&data);
     let x = Names::read(&data).x.unwrap();
     d.kill();
-    let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
+    let c = Case::again(&data, port, Some(owner), &Opts { again: remaining(), ..Opts::test_silence() }, false);
     c.until("both bound again", || c.local().connections() == 2 && c.state(&x) == AgentState::Idle);
     let (p, gx) = (sidecar_of(&c.dir(&x)).unwrap(), c.agent(&x).generation);
     freeze(&c.dir(&x), gx);
@@ -2117,10 +2124,9 @@ fn k3() {
     c.until("looked at: the lock held, not known", || c.spy.not_known_of(&x) > 0);
     assert!(alive(p.0, p.1), "the same sidecar, holding its lock");
     crash(&c.dir(&x), gx);
-    // No timer brings it within the bound: the consumer's own is 30 s (`OBSERVE_AGAIN`).
+    // The consumer's fallback timer is beyond the whole case. Only the lock can wake it.
     c.until("stopped by itself", || c.state(&x) == AgentState::Stopped);
     assert!(c.spy.observed_of(&x, Observed::Dead) > 0);
-    assert!(agents::OBSERVE_AGAIN > BOUND);
 }
 
 /// The world of a daemon of its own with its worker `x` started and its harness never up
@@ -2239,7 +2245,10 @@ fn s1() {
         go = held.recv_timeout(remaining()).unwrap();
         assert_eq!(queue.passes(), pass, "one pass ordered all eight");
     }
-    c.until("two workers' hellos in the queue before that pass ends", || ids.iter().filter(|a| queue.hello_waiting(a)).count() >= 2);
+    c.until("two workers' hellos in the queue before that pass ends", || {
+        let queued = queue.waiting_hellos(&ids, 1);
+        queued.iter().any(|(a, c)| queued.iter().any(|(b, d)| a != b && c != d))
+    });
     drop(held);
     go.send(()).unwrap();
     for a in &ids {
@@ -2349,7 +2358,7 @@ fn l4() {
 fn a2() {
     let hold_dir = tempfile::tempdir().unwrap();
     let hold = hold_dir.path().join("hold");
-    let bounds = Bounds { frame: 64 * 1024, ..Opts::default().bounds };
+    let bounds = Bounds { first: Duration::from_secs(2), frame: 64 * 1024, ..Bounds::default() };
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), bounds, ..Opts::default() });
     std::fs::write(&hold, "").unwrap();
     let x = c.start_x_held();
@@ -2819,19 +2828,22 @@ fn ends_under_backpressure() {
     for n in 0..(agents::SHARE + 8) {
         assert!(w.send(json!({"jsonrpc": "2.0", "method": "head", "params": {"head": 2 + n}}).to_string()));
     }
-    std::thread::sleep(LOOK);
+    let queue = c.spy.queue.get().unwrap();
+    c.until("this connection filled its share", || {
+        assert_eq!(queue.ends_waiting(conn), 0, "connection ended before backpressure");
+        queue.queued_share(conn) == agents::SHARE
+    });
     let end = *CASE_END;
     while c.local().publish(conn, FromDaemon::Give { deliveries: Vec::new() }) {
         assert!(Instant::now() < end, "the buffer never filled");
     }
     // The daemon's own end first, while the consumer is still held: the connection takes no
     // more, and its end is in the queue, once.
-    let queue = c.spy.queue.get().unwrap();
     until("its end in the queue", || (queue.ends_waiting(conn) > 0).then_some(()));
     assert!(!c.local().publish(conn, FromDaemon::Give { deliveries: Vec::new() }), "the connection is cut");
-    c.holds("its end is in the queue once", || queue.ends_waiting(conn) == 1);
     // Then the peer, which sees the end once it uses the connection, as a sidecar does.
     assert!(w.closed_when_used(remaining()), "the connection ends while its reader waits for room");
+    assert_eq!(queue.ends_waiting(conn), 1, "its end is in the queue once");
     go.send(()).unwrap();
     std::fs::remove_file(&hold).unwrap();
 }

@@ -366,10 +366,23 @@ impl Handle {
         q.launches.contains_key(&(agent.clone(), generation)) || q.events.iter().any(|e| matches!(&e.event, Event::LaunchDue { agent: a, generation: g } if a == agent && *g == generation))
     }
 
-    /// Has the reader already queued this agent's hello?
+    /// The batch's hellos in one snapshot, before the consumer takes them.
     #[cfg(feature = "stand-in")]
-    pub fn hello_waiting(&self, id: &AgentId) -> bool {
-        self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Connected { agent, .. } if agent == id))
+    pub fn waiting_hellos(&self, batch: &[AgentId], generation: u32) -> Vec<(AgentId, Conn)> {
+        let q = self.shared.lock();
+        q.events.iter().filter_map(|item| {
+            let Event::Connected { agent, generation: g, conn, .. } = &item.event else { return None };
+            if *g != generation || !batch.contains(agent) || q.events.iter().any(|e| e.event == Event::Disconnected { conn: *conn }) {
+                return None;
+            }
+            Some((agent.clone(), *conn))
+        }).collect()
+    }
+
+    /// Slots occupied by this connection's queued events, excluding its end.
+    #[cfg(feature = "stand-in")]
+    pub fn queued_share(&self, conn: Conn) -> usize {
+        self.shared.lock().events.iter().filter(|e| e._share.is_some() && conn_of(&e.event) == Some(conn)).count()
     }
 
     /// How many times "connection `conn` ended" waits in the queue now (one at most, when the

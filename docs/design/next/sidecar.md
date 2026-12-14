@@ -3892,8 +3892,11 @@ the present system's.
 **Acceptance.** `crates/workriver/tests/process.rs`, unless a line says otherwise. Each
 test has its own data directory and port; the sidecars are real processes started by the
 real runtime; the services are `node` in the test's process, except where one is killed.
-The user chose to wait for the result of each operation within its own deadline, with
-time to read back the result. Without a deadline the guard for the whole case applies.
+The user's requirement in the test plan started on 2026-12-14 was
+“正确性测试不是不该因机器快慢而过或不过，而是无论机器快慢都应该过”
+(correctness tests must pass on both fast and slow machines).
+The plan gives each operation the product's own deadline and a small margin to read
+back its result. Without a deadline the guard for the whole case applies.
 A hold lasts until release. For the local cases the runner owns the temporary directory
 outside the case process. Even if that process is killed, it cancels holds before exec,
 ends fixtures through their stop files and checks their pid and start time. A daemon
