@@ -10,8 +10,8 @@ use std::path::Path;
 use anyhow::Context;
 use workriver_unit::Backend;
 
-use crate::agents::{self, Timings};
-use crate::node::{Node, Opened, Settings};
+use crate::agents;
+use crate::node::{Node, Opened};
 use crate::projects;
 
 /// What `serve` does first, as a process, before it starts a thread or another process (rule
@@ -50,22 +50,10 @@ pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<(Opened, super::He
     let data = &std::path::absolute(data)?;
     super::where_seeded(data)?;
     let lock = crate::node::serve_lock(data)?;
-    let file = crate::settings::for_serve(data)?;
-    let port = port.unwrap_or(file.page_port);
-    let me = file.machine_id;
     super::user::forget_earlier_start(data)?;
     let held = super::held(data)?;
     let before = super::user::before_listening(data.clone());
-    let check = me.clone();
-    let opened = Node::data(Settings {
-        data: data.clone(), port, me, timings: Timings::default(),
-        before_listening: Some(Box::new(move |b, instance| {
-            if !b.read(|v| projects::machine(b, v, &check))?.is_some_and(|m| m.state == projects::MachineState::Active) {
-                anyhow::bail!("the machine is not registered in this directory");
-            }
-            before(b, instance)
-        })),
-    }, lock)?;
+    let opened = Node::data(data, lock, port, Some(before))?;
     opened.on_opening(|machine, result| match result {
         Ok(()) => println!("bound {machine}"),
         Err(code) => println!("refused {machine}: {code}"),

@@ -33,6 +33,8 @@ pub fn read(data: &Path) -> anyhow::Result<Settings> {
 }
 
 fn parse(bytes: &[u8]) -> anyhow::Result<Settings> {
+    // serde also accepts a struct as a positional array.
+    ensure!(bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{'), "expected a JSON object");
     let f: Fields = serde_json::from_slice(bytes)?;
     let machine_id = f.machine_id.as_str().and_then(|s| MachineId::parse(s).ok())
         .context("machine_id must be a lower-case UUID")?;
@@ -51,4 +53,21 @@ pub fn for_serve(data: &Path) -> anyhow::Result<Settings> {
     let socket = data.join("api.sock");
     ensure!(settings.socket == socket, "{}: socket must be {}", data.join(FILE).display(), socket.display());
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_named_object_with_one_of_each_setting() {
+        let id = "01939f5a-0000-7000-8000-00000000c0de";
+        let valid = format!(r#""machine_id":"{id}","machine_name":"host","socket":"/tmp/api.sock","page_port":0"#);
+        assert!(super::parse(format!("{{{valid}}}").as_bytes()).is_ok());
+        for wrong in [
+            format!(r#"{{{valid},"page_port":1}}"#),
+            format!(r#"{{{valid},"extra":true}}"#),
+            format!(r#"["{id}","host","/tmp/api.sock",0]"#),
+        ] {
+            assert!(super::parse(wrong.as_bytes()).is_err(), "{wrong}");
+        }
+    }
 }

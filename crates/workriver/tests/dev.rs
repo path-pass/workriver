@@ -131,12 +131,17 @@ fn settings(data: &Path, port: u16) -> serde_json::Value {
     serde_json::json!({"machine_id": CASE_ID, "machine_name": "case-host", "socket": data.join("api.sock"), "page_port": port})
 }
 
-fn configure(data: &Path, value: &serde_json::Value) -> Vec<u8> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).recursive(true).create(data).unwrap();
-    let bytes = serde_json::to_vec_pretty(value).unwrap();
-    std::fs::write(data.join("workriver.json"), &bytes).unwrap();
-    bytes
+use node::configure;
+
+#[test]
+fn seed_keeps_the_supplied_id_and_name() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let bytes = configure(&data, &settings(&data, 0));
+    seed(&data, "empty", 1);
+    assert_eq!(std::fs::read(data.join("workriver.json")).unwrap(), bytes);
+    assert_eq!(one::<String>(&peek(&data), "SELECT id FROM machine"), CASE_ID);
+    assert_eq!(one::<String>(&peek(&data), "SELECT name FROM machine"), "case-host");
 }
 
 #[test]
@@ -146,8 +151,19 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
     let data = tmp.path().join("data");
     let path = data.join("workriver.json");
     let reject = |role: &str, field: &str| {
-        let output = Command::new(EXE).args([role, "--data"]).arg(&data).args(["--port", "0"])
-            .env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), "")).output().unwrap();
+        let mut child = Command::new(EXE).args([role, "--data"]).arg(&data)
+            .env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
+            .stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let by = Instant::now() + Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= by {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{role} did not refuse {field}");
+            }
+            std::thread::yield_now();
+        }
+        let output = child.wait_with_output().unwrap();
         let why = String::from_utf8(output.stderr).unwrap();
         assert!(!output.status.success() && why.contains(path.to_str().unwrap()) && why.contains(field), "{role} {field}: {why}");
         assert!(!data.join("workriver.sqlite").exists() && !data.join("agents").exists());
@@ -171,6 +187,68 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
     }
     configure(&data, &settings(tmp.path(), 0));
     reject("serve", "socket");
+}
+
+#[test]
+fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
+    for separate in [false, true] {
+        for first in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let data = tmp.path().join("data");
+            let machine = if separate { tmp.path().join("other") } else { data.clone() };
+            let port = free_port();
+            #[cfg(target_os = "macos")]
+            assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
+            let file = settings(&data, port);
+            let bytes = configure(&data, &file);
+            if separate { configure(&machine, &file); }
+            for start in 1..=2 {
+                let mut cmd = Command::new(EXE);
+                cmd.args(["serve", "--data"]).arg(&data).env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
+                let s = Serve::start_pair(cmd, &data, &tmp.path().join("log"), Duration::from_secs(10), None, &machine, first && start == 1).unwrap();
+                assert_eq!(s.port, port);
+                let db = peek(&data);
+                assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine"), 1);
+                assert_eq!(one::<String>(&db, "SELECT id FROM machine"), CASE_ID);
+                assert_eq!(one::<String>(&db, "SELECT name FROM machine"), "case-host");
+                assert!(one::<bool>(&db, "SELECT service_start IS NOT NULL FROM machine"));
+                assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine_harness"), 0);
+                s.end();
+                assert_eq!(std::fs::read(data.join("workriver.json")).unwrap(), bytes);
+                assert_eq!(std::fs::read(machine.join("workriver.json")).unwrap(), bytes);
+                if separate {
+                    assert!(!machine.join("workriver.sqlite").exists());
+                    assert!(!data.join("agents/machine.sqlite").exists());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changed_or_removed_local_machine_and_another_registered_id_are_refused() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("workriver.json")).unwrap()).unwrap();
+    let b = open(&data);
+    let facts = TestFacts::default();
+    projects::add_machine(&b, &user(&b, &facts), &node::mid(node::B), "other").unwrap();
+    drop(b);
+    let refuse = |id: &str, name: &str, why: &str| {
+        let mut bad = file.clone();
+        bad["machine_id"] = id.into();
+        bad["machine_name"] = name.into();
+        configure(&data, &bad);
+        let e = Serve::start(&data).err().expect("accepted the wrong machine");
+        assert!(e.contains("workriver.json") && e.contains(why), "{e}");
+        assert_eq!(one::<i64>(&peek(&data), "SELECT count(*) FROM machine"), 2);
+    };
+    let id = file["machine_id"].as_str().unwrap();
+    refuse(node::B, "other", "another machine");
+    refuse(node::A, "desk", "machine_id");
+    refuse(id, "renamed", "machine_name");
+    rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap().execute("UPDATE machine SET state='removed' WHERE id=?1", [id]).unwrap();
+    refuse(id, "desk", "removed");
 }
 
 #[test]
@@ -709,6 +787,7 @@ const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_ans
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).
+    ("machine", "local"),
     ("machine", "command_table"),
     ("machine", "service_start"),
     // An agent's machine as a column (data.md 2; services.md 11.3 step 1).

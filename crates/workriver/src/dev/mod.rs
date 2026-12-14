@@ -26,7 +26,7 @@ const SEEDED: &str = "seeded";
 /// A data directory held: its lock, and its machine and its tag (sidecar.md 6.2), read or
 /// made under it. Dropped, the lock is let go along with the data service's lock.
 pub struct Claim {
-    pub me: MachineId,
+    pub settings: crate::settings::Settings,
     pub tag: String,
     pub held: Held,
     pub lock: File,
@@ -75,19 +75,17 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
     let _serve = node::serve_lock(data)?;
     let held = held(data)?;
     let file = data.join(crate::settings::FILE);
-    let me = if file.try_exists()? {
-        crate::settings::for_serve(data)?.machine_id
-    } else {
+    if !file.try_exists()? {
         let id = MachineId::parse(&workriver_unit::new_id())?;
         let settings = serde_json::json!({
             "machine_id": id.as_str(), "machine_name": seed::words::MACHINES[0],
             "socket": std::path::absolute(data)?.join("api.sock"), "page_port": 0,
         });
         publish(&file, &serde_json::to_vec_pretty(&settings)?)?;
-        id
-    };
+    }
+    let settings = crate::settings::for_serve(data)?;
     let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
-    Ok(Claim { me, tag, held, lock, _serve })
+    Ok(Claim { settings, tag, held, lock, _serve })
 }
 
 /// Refuses a seeded data directory that is not where it was made: its records name places

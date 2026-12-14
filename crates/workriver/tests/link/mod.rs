@@ -10,19 +10,15 @@ use workriver_sidecar::process::start;
 mod local;
 pub use local::machine_service;
 
-fn data_node(data: &Path, port: u16) -> Opened {
-    let settings = Settings {
-        data: data.to_owned(), port, me: node::mid(node::A),
-        timings: Timings::default(), before_listening: None,
-    };
-    let opened = daemon_node::Node::data(settings, daemon_node::serve_lock(data).unwrap()).unwrap();
+fn data_node(data: &Path) -> Opened {
+    let opened = daemon_node::Node::data(data, daemon_node::serve_lock(data).unwrap(), None, None).unwrap();
     assert!(daemon_node::take_lock(data).is_ok(), "the data service took the machine lock");
     assert!(daemon_node::serve_lock(data).is_err(), "the data service did not keep serve.lock");
     opened
 }
 
-fn data_up(data: &Path, port: u16) -> Up {
-    let opened = data_node(data, port);
+fn data_up(data: &Path) -> Up {
+    let opened = data_node(data);
     let spy = Arc::new(Spy::default());
     let _ = spy.queue.set(opened.handle().clone());
     Up { opened, rt: None, spy }
@@ -164,11 +160,13 @@ fn with_link(
 ) {
     let owner = Owner::new();
     let root = owner.data.parent().unwrap();
-    let opened = data_node(&owner.data, 0);
+    node::here(&owner.data, &owner.data, 0);
+    let opened = data_node(&owner.data);
     let n = node::Node::over(tempfile::tempdir().unwrap(), node::mid(node::A), opened.parts());
     let w = World::on(n);
     let bound = Bound::Sidecar { agent: w.manager.id.clone(), generation: w.manager.generation };
     let token = w.n.b.write(|u| access::issue(w.n.b, u, &bound)).unwrap();
+    node::here(&root.join("machine"), &owner.data, 0);
     let server = opened.link();
     prepare(server);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
@@ -276,7 +274,7 @@ pub fn data_service(args: &[String]) -> i32 {
     let data = root.join("data");
     let port = args[1].parse().unwrap();
     let point = args[2].as_str();
-    let opened = data_up(&data, 0);
+    let opened = data_up(&data);
     local::Remote::observe(root, &opened.opened);
     let bound = opened.opened.link().clone();
     if point == "A5" {
@@ -522,6 +520,8 @@ fn run(point: &str, cut: Option<&str>) {
     let data = owner.data.clone();
     owner.data = root.join("machine");
     let machine_dir = &owner.data;
+    node::here(&data, &data, 0);
+    node::here(machine_dir, &data, 0);
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
@@ -938,7 +938,8 @@ pub fn restart_rows() {
     use workriver_unit::new_id;
     use AgentState::*;
     let owner = Owner::new();
-    let opened = data_node(&owner.data, 0);
+    node::here(&owner.data, &owner.data, 0);
+    let opened = data_node(&owner.data);
     let w = World::on(node::Node::over(tempfile::tempdir().unwrap(), node::mid(node::A), opened.parts()));
     let team = w.team("working");
     let model = node::world::model("codex", None);
@@ -1001,7 +1002,8 @@ pub fn restart_rows() {
     sql.execute("VACUUM INTO ?1", [copy.path().join("workriver.sqlite").to_str().unwrap()]).unwrap();
     let acted = json!([[worker(), 1]]);
     {
-        let old = data_node(copy.path(), 0);
+        node::here(copy.path(), copy.path(), 0);
+        let old = data_node(copy.path());
         let db = old.parts().b;
         let old_server = old.link();
         let serving = old.listen(&rt).unwrap();
@@ -1073,7 +1075,8 @@ fn api() -> (Case, Arc<workriver::link::server::Server>) {
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
-    let up = data_up(&data, port);
+    node::here(&data, &data, port);
+    let up = data_up(&data);
     let server = up.opened.link().clone();
     let c = Case::build(up, data, port, Some(owner), false, false);
     (c, server)
@@ -1287,6 +1290,7 @@ pub fn processes_retry(lost: bool) {
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
+    node::here(&root.join("machine"), &owner.data, 0);
     let mut machine = Service::start(root, "--link-machine-service", port, "processes");
     let mut ws = accept(api.accept().unwrap().0).unwrap();
     let opening = down(&mut ws);

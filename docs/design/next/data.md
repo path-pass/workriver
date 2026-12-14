@@ -148,6 +148,7 @@ configuration, and cannot be removed (services.md section 10).
 | Column | |
 |---|---|
 | `name` | |
+| `local` INTEGER | 1 on the one row made at the data service's first start, 0 on every machine added on the page. Set once at registration. A unique index admits at most one 1 (services.md 10) |
 | `state` | `active` / `removed`. Only an `active` machine is served (services.md 6.5) |
 | `heard_at?` | When it was last heard: the page shows "cut off since" then (services.md 6.3) |
 | `service_start?` | The identity of the start of its machine service last handled. A connection that carries another is that service started again, handled once (services.md 5.3) |

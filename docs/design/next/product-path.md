@@ -40,13 +40,12 @@ for every process the test starts; nothing of the user's machine is read.
 | What | Value |
 |---|---|
 | Data directory | `T/data`, empty, made by the test |
-| Configuration file (O1, O2) | `machine id` `01939f5a-0000-7000-8000-00000000c0de`; `socket` `T/data/api.sock` (machines.md 3.1, 4); no ssh address (machines.md 4: a machine used alone) |
-| The always-on machine's name (O3) | `case-host` |
+| `T/data/workriver.json` (O1–O3) | One JSON object as in services.md 10, with `machine_id` `01939f5a-0000-7000-8000-00000000c0de`, `machine_name` `case-host`, `socket` the absolute path of `T/data/api.sock` and `page_port` the free port below. No ssh address or harness |
 | Account (O4) | name `case`, password `river-case-2026` |
 | The repository | `T/src/notes`, a git repository, branch `main`, one commit: file `notes.txt` = `one` and a line break; message `Start notes`; author and committer `Case <case@example.invalid>`, both dates `2026-01-01T00:00:00Z` |
 | The harness | `T/bin/claude`, the stand-in of section 3, executable, with `T/bin` first on the machine service's `PATH`; `--version` prints `2.1.340 (Claude Code)` |
 | The browser | Playwright's Chromium, locale `en-US`, 1440 × 900 |
-| Port | The page service's, a free port the test picks and passes (O1) |
+| Port | The page service's, a free port the test writes in the file (O1) |
 
 ## 3. The scripted harness
 
@@ -124,11 +123,12 @@ and P8) · *today* on `next` at `7a26ddcd`, read in the code, not run. A control
 the design only in Chinese, or not at all, is marked [O8].
 
 1. **Test** · makes `T`, the repository, the configuration file, the stand-in · — · — ·
-   10 s · L1 (the minimal settings file) · *today*: nothing reads a configuration file;
+   10 s · L1 (the test writes all four settings before either service starts) · *today*: nothing reads a configuration file;
    the machine's id is a file the one process writes at its first claim (`dev/mod.rs:79`).
-2. **Test** · starts `workriver serve` and `workriver machine`, each its own process,
-   both on the configuration file (services.md 10) · the page's address shows the
-   sign-in form (page.md 11) · 10 s · L1 · *today*: **fails here.** No product binary:
+2. **Test** · starts `workriver serve --data T/data` and `workriver machine --data T/data`
+   in either order. Each reads the file. `serve` registers `case-host` once (services.md 10)
+   · the page's address shows the sign-in form (page.md 11) · 10 s · L1 (the two services),
+   C3 (the form) · *today*: **fails here.** No product binary:
    the one executable is `workriver-next`, built only with `dev` (`Cargo.toml:94`,
    `bin/workriver-next.rs:2`); no `serve`, `machine` or `account` entry of the product.
 3. **User, on a terminal** · `workriver account password`, given `case` and
@@ -230,13 +230,15 @@ The same steps and script (machines.md 12.2; the plan's Z1 (b)). What changes:
   goes on. `i2`'s push after `i1`'s merge is refused: its teamlead records `merge failed`,
   takes the new `main` in and asks again (README 5.6; O11).
 
-## 6. Open points
+## 6. Open points and decisions
 
-| # | What the designs do not settle | Recommendation |
+O1–O3 and O13 follow the L1 plan the user confirmed on 2026-12-14.
+
+| # | Question | Recommendation or decision |
 |---|---|---|
-| O1 | The configuration file: its path, format and key names, and how the page service's port is set (services.md 10 and machines.md 4 say "three lines" and leave the names to the designer) | L1's plan names them; this case then copies them |
-| O2 | The always-on machine's id: who makes it before the first start and its form (services.md 10 only reads it) | The page cannot show it before sign-in: `workriver machine` writes one if the file has none |
-| O3 | That machine's name (data.md 6.1 `machine.name`) | A line of the configuration file |
+| O1 | File and port | Decided in section 2 and services.md 10 |
+| O2 | Who supplies the id | Whoever prepares the file writes the UUID first. Both services refuse a missing id and neither writes the file |
+| O3 | That machine's name (data.md 6.1 `machine.name`) | `machine_name` in the file |
 | O4 | `workriver account password`: how the name is given; services.md 4.2 asks "on that terminal", which a test has only through a pseudo-terminal | A name argument; the test drives it through a pseudo-terminal |
 | O5 | The brief's first line for the manager and the worker; where it prints the project's id, a repository's base and worktrees, a merge request's id and commit (agents-cli.md 6 gives the teamlead's skeleton only) | C2 fixes the four first lines; the script reads them |
 | O6 | What an agent is given for a merge request (its `about` kind's spelling), for a gate answered, and what `task show` prints of a gate's answer (agents-cli.md 5.2 fixes the notices of steps 10 and 19, not these details) | C2 slice 1 fixes the three sentences |
@@ -246,15 +248,15 @@ The same steps and script (machines.md 12.2; the plan's Z1 (b)). What changes:
 | O10 | No unit names X12 for the product: RX is X1, X2, X17, X3 | It runs already; RX's acceptance includes step 8 |
 | O11 | The rehearsal's second intent and its refused push are not in machines.md 12.2 | Added to Z1 (b) |
 | O12 | Step 18's short commit: page.md 5.1 shows 7 characters ("merged a91e3b4"), the page draws 8 | The case reads the commit's first 8; page.md's example corrected |
-| O13 | The always-on machine's own row is L7's in the plan (its section 1), but steps 5 and 7 need it at the first start on one computer | Into L1, with the minimal settings file |
+| O13 | When the local row is made | In L1, at the first start of `serve`. Steps 5 and 7 use the row even before a machine joins over ssh |
 | O14 | Nobody clones a remote repository's base (the coverage check, B.2) | C2's `plan` guide gets its sentence; the script clones |
 
 ## 7. Step, unit, state today
 
-| Step | Unit | Today on `next` |
+| Step | Unit | Baseline on `next` at `7a26ddcd` |
 |---|---|---|
 | 1 fixture, configuration | L1 | Not built |
-| **2 the product's entries** | **L1** | **Not built: the case stops here** |
+| **2 the product's entries and sign-in form** | **L1, C3** | **Not built: the case stops here** |
 | 3 account password | C3 | Not built |
 | 4 sign in | C3, Z0 | Not built (a code) |
 | 5 the machine and its harness | L1, O13 | Card built; no product record, no row |

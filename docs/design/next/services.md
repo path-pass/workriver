@@ -549,8 +549,28 @@ output of every agent of every machine.
   user enables once, under the ordinary user. workriver installs nothing into the
   system.
 - **The two entries** **(designer: the names)**: `workriver serve` is the data and page
-  service; `workriver machine` is the machine service. Each reads the configuration
-  file.
+  service and `workriver machine` is the machine service.
+- **On one computer** (the L1 plan confirmed by the user, 2026-12-14). Each takes
+  `--data <directory>` and reads `workriver.json` there. The person or program
+  preparing the directory supplies all four fields before either starts. Neither
+  service writes the file or makes up a missing value. A refusal names the file
+  and the field. In the development build, `seed` prepares the file if absent.
+  The JSON object for the case in [product-path.md](product-path.md) section 2
+  looks like this, with the directory and free port chosen for that run:
+
+  ```json
+  {
+    "machine_id": "01939f5a-0000-7000-8000-00000000c0de",
+    "machine_name": "case-host",
+    "socket": "/tmp/case/data/api.sock",
+    "page_port": 32109
+  }
+  ```
+
+  The id is a lower-case UUID and the name a nonempty string. The socket is the
+  absolute path of `api.sock` in the data service's directory, also when a test
+  runs the machine service in a directory of its own. The port is an integer
+  from 0 to 65535 (0 lets the system pick). The file names no harness.
 - **Each has its own lock, so both run on one data directory.** `<data>/lock` is the
   machine service's, as built: a second machine service on that directory says so and
   exits. The data service's "only one" is a lock of its own in the place where the
@@ -559,14 +579,17 @@ output of every agent of every machine.
   set on their own: where the database is, and where repositories and their worktrees
   are. They are set in a configuration file the unit points to; the environment
   variables still work.
-- **A machine is joined by two values of its configuration file** **(designer)**: the
-  always-on machine's ssh address, and the machine's id, which the page showed when the
-  user made the machine there. It is no command, so no rule of permission is needed for
-  it.
+- **Joining another computer** (machines.md 4). L7 extends the same reader.
+  The machine service there needs its id from the page, the socket path and
+  the always-on machine's ssh address. The name and port stay on the always-on
+  machine.
 - **The always-on machine's own row.** The data service reads its machine's id from the
   configuration file, the same value the machine service beside it reads, and at its
   first start makes that row. So "the always-on machine", the default of a manager's
-  machine (U23), is that id. Its row cannot be removed.
+  machine (U23), is that id. Its row cannot be removed. Only an empty machine
+  table admits this first registration. A later start requires that same local
+  row, active and with the same name. Neither a machine added on the page nor
+  a connection can supply or change the local identity.
 - **A project's manager** runs on the machine its own row names, the always-on machine
   by default (U23; decision 185). That decides where the manager's process and its working copy are,
   and nothing about a repository.

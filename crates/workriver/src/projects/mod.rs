@@ -347,13 +347,32 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::MachineRegister, &Target::none())?;
-        nonempty("the machine's name", name)?;
-        let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active, command_table: None, service_start: None };
-        // A machine joined again is a new machine, with a new id (services.md 6.5).
-        match b.machine(O, B::view(unit), id)? {
-            None => b.insert_machine(O, unit, &machine)?,
-            Some(_) => return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id))),
-        }
+        register(b, unit, id, name, false)
+    })
+}
+
+fn register<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, name: &str, local: bool) -> Result<(), Error> {
+    nonempty("the machine's name", name)?;
+    if b.machine(O, B::view(unit), id)?.is_some() {
+        return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id)));
+    }
+    let machine = Machine { id: id.clone(), name: name.to_string(), local, state: MachineState::Active, command_table: None, service_start: None };
+    b.insert_machine(O, unit, &machine)?;
+    Ok(())
+}
+
+/// Only the first start of the data service can register its own machine
+/// (services.md 10). A matching name and id alone could be a W7 row.
+pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Result<(), Error> {
+    b.write(|unit| {
+        let rows = b.machines(O, B::view(unit))?;
+        if rows.is_empty() { return register(b, unit, id, name, true) }
+        let refuse = |why| Error::Invalid(Why::new("projects.local_machine", why));
+        let m = rows.iter().find(|m| &m.id == id)
+            .ok_or_else(|| refuse("machine_id is not registered as the local machine"))?;
+        if m.state == MachineState::Removed { return Err(refuse("machine_id names a removed machine")) }
+        if !m.local { return Err(refuse("machine_id belongs to another machine")) }
+        if m.name != name { return Err(refuse("machine_name differs from the registered local name")) }
         Ok(())
     })
 }

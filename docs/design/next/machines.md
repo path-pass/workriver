@@ -874,10 +874,11 @@ meet, the thing is built once, in the slice named here:
 | An agent's command | **L3 builds the transport**: `cli/client.rs` to this machine's service, the command table, "kept", `workriver kept`, the exit status of a kept command. The command tree, the guides and the guide handed to a start, **with the sentence of 3.5**, are the command line's own unit, which merges **after L3** and takes L3's outcomes as given (recorded, refused, kept as number N) | L3's acceptance with a real model (3.5) is run at that unit's merge: it needs the real command line |
 | The machine in `work`'s reads | **L4**, in the same merge that writes an agent's machine from its intent's; before it the one process would start another machine's team on itself | — |
 | The code view's read | **L5 only**; nothing of the read is touched before | — |
-| The configuration file, and this machine's own row | **L7** | — |
+| The configuration file and this machine's own row | **L1**, by the plan confirmed by the user on 2026-12-14 (services.md 10). **L7** adds the join over ssh and directory settings | Either service can start first. Only the data service makes the local row |
 
 | Where | Change | Slice |
 |---|---|---|
+| `settings.rs` | Both services read the same four settings. The data service registers its machine through `projects/` | L1 |
 | `node.rs`, `main.rs` | One process is the data service and its machine's service together (services.md 11.3, under step 4). It becomes two entries, `serve` and `machine`. `serve` holds no sidecar and no child | L1 |
 | `agents/runtime.rs`, the `Runtime` trait | `spawn`, `kill`, `observe`, `processes`, `deadline` and `sweep` return or cause what happens on a machine: each becomes an order and its report (services.md 6.2). `publish`, `hang_up` and `hang_up_all` become frames down the machine's connection. The tests' runtime (the sidecar crate's rig) stays behind the same trait for the data service's own tests | L1 |
 | `agents/sidecars/` (connections, files, hand, processes, sweep) | Moves to the machine service whole; it is the machine's half already | L1 |

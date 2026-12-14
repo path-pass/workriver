@@ -83,7 +83,8 @@ pub fn machine_service(args: &[String]) -> i32 {
         command: vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()],
         bounds: Bounds::default(),
     };
-    let machine = workriver::machine::Machine::new(node::mid(node::A), root.join("data/api.sock"), settings, lock).unwrap();
+    let file = workriver::settings::read(&data).unwrap();
+    let machine = workriver::machine::Machine::new(file.machine_id, file.socket, settings, lock).unwrap();
     if args[2] == "check" {
         let dir = root.clone();
         assert!(machine.checking.set(Arc::new(move |status| match status {

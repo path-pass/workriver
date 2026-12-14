@@ -308,13 +308,9 @@ impl Fx {
         // write connection, and a daemon opens a store no other writes.
         let dir = TempDir::new().unwrap();
         let data = dir.path().join("data");
-        std::fs::create_dir(&data).unwrap();
-        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        node::here(&data, &data, 0);
         let from = workriver::store::rusqlite::Connection::open_with_flags(w.n.dir.path().join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         from.execute("VACUUM INTO ?1", [data.join("workriver.sqlite").to_str().unwrap()]).unwrap();
-        std::fs::write(data.join("workriver.json"), json!({
-            "machine_id": w.n.me.as_str(), "machine_name": "here", "socket": data.join("api.sock"), "page_port": 0,
-        }).to_string()).unwrap();
         let worker_id = worker_row.id.clone();
         Fx { _dir: dir, w, data, team, other, line, implement, blind_task, requests: vec![a, q], agents, manager, worker, worker_caller, blind, blind_caller, teamlead, gate, other_worker, other_teamlead, worker_id, finished, ended_project, ended_manager: ended_manager.id }
     }

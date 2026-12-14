@@ -192,17 +192,29 @@ impl Node {
         workriver_sidecar::host::lock::Holder::me(None)
             .and_then(|h| h.write(&lock, &lock_path))
             .context("the daemon's identity cannot be written into its lock")?;
-        Self::assemble(s, lock, |h, port, _| Service::Local(runtime(h, port)))
+        let db = Self::store(&s.data)?;
+        Self::assemble(s, lock, db, |h, port, _| Service::Local(runtime(h, port)))
     }
 
     /// The data service. The caller has taken serve.lock before reading
     /// anything of the directory or publishing its status.
-    pub fn data(s: Settings, lock: File) -> anyhow::Result<Opened> {
-        Self::assemble(s, lock, |_, _, db| Service::Data(Arc::new(Server::new(db))))
+    pub fn data(data: &Path, lock: File, port: Option<u16>, before_listening: Option<BeforeListening>) -> anyhow::Result<Opened> {
+        let file = crate::settings::for_serve(data)?;
+        let db = Self::store(data)?;
+        crate::projects::local_machine(db.as_ref(), &file.machine_id, &file.machine_name)
+            .with_context(|| data.join(crate::settings::FILE).display().to_string())?;
+        let s = Settings {
+            data: data.to_owned(), port: port.unwrap_or(file.page_port), me: file.machine_id,
+            timings: Timings::default(), before_listening,
+        };
+        Self::assemble(s, lock, db, |_, _, db| Service::Data(Arc::new(Server::new(db))))
     }
 
-    fn assemble(s: Settings, lock: File, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
-        let shared = Arc::new(Sqlite::open_main(&s.data).context("the store cannot be opened")?);
+    fn store(data: &Path) -> anyhow::Result<Arc<Sqlite>> {
+        Ok(Arc::new(Sqlite::open_main(data).context("the store cannot be opened")?))
+    }
+
+    fn assemble(s: Settings, lock: File, shared: Arc<Sqlite>, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
         crate::files::remove_unnamed(b, &crate::files::dir(&s.data)).context("the attachments no row names cannot be removed")?;

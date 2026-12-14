@@ -78,6 +78,8 @@ pub enum MachineState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
     pub id: MachineId,
+    /// Set once by the data service, never by W7 or an opening.
+    pub(crate) local: bool,
     pub name: String,
     pub state: MachineState,
     pub command_table: Option<String>,

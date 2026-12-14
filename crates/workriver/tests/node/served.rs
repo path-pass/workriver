@@ -17,9 +17,13 @@ pub struct Pair {
 }
 
 impl Pair {
-    pub fn spawn(mut cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>) -> Result<Pair, String> {
+    pub fn spawn(cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>) -> Result<Pair, String> {
+        Self::start_pair(cmd, data, log, deadline, mask, data, false)
+    }
+
+    pub fn start_pair(mut cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>, directory: &Path, first: bool) -> Result<Pair, String> {
         let mut machine = Command::new(EXE);
-        machine.args(["machine", "--data"]).arg(data).args(["--port", "0"]);
+        machine.args(["machine", "--data"]).arg(directory);
         for (key, value) in cmd.get_envs() {
             if let Some(v) = value { machine.env(key, v); } else { machine.env_remove(key); }
         }
@@ -30,8 +34,29 @@ impl Pair {
         }
         let err = std::fs::File::create(log).unwrap();
         machine.stderr(err.try_clone().unwrap());
-        let child = cmd.stdout(Stdio::piped()).stderr(err).spawn().map_err(|e| e.to_string())?;
-        let mut s = Pair { child, machine: None, data: data.to_owned(), port: 0, log: log.to_owned(), bound: false, stopped: false };
+        let until = Instant::now() + deadline;
+        let mut early = first.then(|| machine.spawn()).transpose().map_err(|e| e.to_string())?;
+        if let Some(child) = &mut early {
+            while !directory.join("agents/machine.sqlite").exists() {
+                if child.try_wait().unwrap().is_some() { return Err(std::fs::read_to_string(log).unwrap()) }
+                if Instant::now() >= until {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("the first machine did not open its command table".into());
+                }
+                std::thread::yield_now();
+            }
+            if data.join("workriver.sqlite").exists() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("the machine opened the data service's store".into());
+            }
+        }
+        let child = cmd.stdout(Stdio::piped()).stderr(err).spawn().map_err(|e| {
+            if let Some(child) = &mut early { let _ = child.kill(); let _ = child.wait(); }
+            e.to_string()
+        })?;
+        let mut s = Pair { child, machine: early, data: data.to_owned(), port: 0, log: log.to_owned(), bound: false, stopped: false };
         let out = BufReader::new(s.child.stdout.take().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -39,12 +64,11 @@ impl Pair {
                 if tx.send(line).is_err() { break }
             }
         });
-        let until = Instant::now() + deadline;
         loop {
             if let Ok(line) = rx.recv_timeout(Duration::from_millis(50)) {
                 if line.starts_with("serving ") {
                     s.port = line.rsplit(':').next().unwrap().parse().expect("serving names its address");
-                    s.machine = Some(machine.spawn().map_err(|e| e.to_string())?);
+                    if s.machine.is_none() { s.machine = Some(machine.spawn().map_err(|e| e.to_string())?); }
                 } else if line.starts_with("refused ") {
                     return Err(line);
                 } else if let Some(id) = line.strip_prefix("bound ") {

@@ -320,7 +320,7 @@ pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Re
     // opens it meanwhile.
     let result = super::claim(data).and_then(|claim| {
         claim.seeded(data)?;
-        generate(data, claim.me.clone(), p, seed, at, local)
+        generate(data, claim.settings, p, seed, at, local)
     });
     workriver_unit::seeded::stop();
     let (p, files, rows, counted, spent) = result?;
@@ -328,14 +328,15 @@ pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Re
     Ok(Report { profile: p.name, seed, seconds: began.elapsed().as_secs_f64(), rows: counted, bytes, output_files: files, output_rows: rows, spent })
 }
 
-fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime, local: &[Detected]) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
+fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: u64, at: SystemTime, local: &[Detected]) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
     let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::store::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
     shared.write(|u| crate::store::clock::install(u))?;
     let mut machines = Vec::new();
-    for i in 0..p.machines {
-        let me = if i == 0 { me.clone() } else { MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id") };
-        machines.push(Mach::open(&shared, data, me, words::MACHINES[i], i == 0)?);
+    machines.push(Mach::open(&shared, data, settings.machine_id, leak(settings.machine_name), true)?);
+    for i in 1..p.machines {
+        let me = MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id");
+        machines.push(Mach::open(&shared, data, me, words::MACHINES[i], false)?);
     }
     let a = &machines[0];
     let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
@@ -404,7 +405,8 @@ impl Gen {
     fn setup(&mut self, local: &[Detected]) -> anyhow::Result<()> {
         let names: Vec<(MachineId, &'static str)> = self.machines.iter().map(|x| (x.me.clone(), x.name)).collect();
         let a = &self.machines[0];
-        for (id, name) in &names {
+        m("local machine", projects::local_machine(a.b, &a.me, a.name))?;
+        for (id, name) in &names[1..] {
             m("machine add", projects::add_machine(a.b, &self.user, id, name))?;
         }
         // Each machine's harnesses, as X13 finds them: what a teamlead starts a worker with
