@@ -68,6 +68,14 @@ struct Serve {
 }
 
 impl Serve {
+    fn command(data: &Path) -> Command {
+        let mut cmd = Command::new(EXE);
+        cmd.args(["serve", "--data"]).arg(data).args(["--port", "0"]);
+        cmd.env("RUST_LOG", "debug").env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN");
+        cmd.env("SHELL", node::login_shell(data.parent().unwrap(), ""));
+        cmd
+    }
+
     /// `serve` on `data` as the user, once it says it serves.
     fn start(data: &Path) -> Serve {
         Serve::with(data, &[("WORKRIVER_USER", "1")]).unwrap_or_else(|e| panic!("serve did not start: {e}"))
@@ -77,8 +85,8 @@ impl Serve {
     /// when it ended first.
     fn with(data: &Path, env: &[(&str, &str)]) -> Result<Serve, String> {
         let log = data.with_extension(format!("serve-{}.log", std::process::id()));
-        let mut cmd = Command::new(EXE);
-        cmd.args(["serve", "--data"]).arg(data).args(["--port", "0"]).env("RUST_LOG", "debug").env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied());
+        let mut cmd = Serve::command(data);
+        cmd.envs(env.iter().copied());
         let mut child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2974,6 +2982,61 @@ fn nothing_above_the_place_is_read() {
     commit(&above, "secret.txt", "still not\n", "on its feat/x");
     let a = get(s.port, &format!("/api/lines/{}/diff", fx.line.as_str()), &user);
     assert_eq!((a.status, a.code().as_str()), (422, "diff.unreadable"), "{}", a.body);
+}
+
+/// Positions belong to one process. Get them with the real git, then put an older one
+/// first on this daemon's PATH so the reads from a position reach git too.
+#[test]
+fn every_code_read_names_the_old_git_and_the_version_needed() {
+    check_old_git("2.43.0", "unknown");
+    check_old_git("2.16.0", "Unknown");
+}
+
+fn check_old_git(version: &str, unknown: &str) {
+    let fx = Fx::new();
+    let r = repo(&fx);
+    let home = TempDir::new().unwrap();
+    let path = format!("{}:{}", home.path().display(), std::env::var("PATH").unwrap());
+    let s = Serve::with(&fx.data, &[("WORKRIVER_USER", "1"), ("HOME", home.path().to_str().unwrap()), ("PATH", &path), ("LC_ALL", "zh_CN.UTF-8")]).unwrap();
+    let user = s.standing();
+    let line = format!("/api/lines/{}", fx.line.as_str());
+    let first = ok(get(s.port, &format!("{line}/diff?limit=1"), &user));
+    let next = first["files"]["next"].as_str().unwrap();
+    let reading = first["reading"].as_str().unwrap();
+    let commit = format!("commit={}", r.c1);
+    let one = ok(get(s.port, &format!("{line}/diff?{commit}"), &user));
+    let of_one = one["reading"].as_str().unwrap();
+
+    let git = home.path().join("git");
+    std::fs::write(&git, format!(r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'git version {version}'; exit 0; fi
+for arg do
+    if [ "$arg" = --no-lazy-fetch ]; then
+        if [ "$LC_ALL" = C ]; then echo '{unknown} option: --no-lazy-fetch' >&2; else echo '未知选项：--no-lazy-fetch' >&2; fi
+        exit 129
+    fi
+done
+: > "$HOME/unprotected"
+exit 1
+"#)).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let reads = [
+        "diff".to_string(),
+        format!("diff?{commit}"),
+        format!("diff?after={next}"),
+        format!("whole?reading={reading}&path=a.txt"),
+        format!("whole?{commit}&reading={of_one}&path=a.txt"),
+    ];
+    let answers = reads.map(|read| get(s.port, &format!("{line}/{read}"), &user));
+    assert!(!home.path().join("unprotected").exists());
+    assert_eq!(answers.each_ref().map(|a| a.code()), ["diff.git_too_old"; 5], "Git {version}");
+    for a in answers {
+        assert_eq!(a.status, 422, "{}", a.body);
+        let why = &a.json()["refused"];
+        assert_eq!(why["params"], json!({"found": version, "required": "2.45"}));
+        let message = why["message"].as_str().unwrap();
+        assert!(message.contains(version) && message.contains("2.45"), "{message}");
+    }
 }
 
 /// An answer never carries this machine's paths or git's own words: what git could not read

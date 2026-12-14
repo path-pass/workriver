@@ -1,6 +1,7 @@
 // The code view (page.md 5.2), fed the route's own answers (__fixtures__/diff.ts: route.json is
 // what crates/workriver/tests/entry.rs reads through the route): the line picker, the commit
 // picker, every kind of change drawn, pages read when needed, "read again", a refusal in place.
+import i18n from 'i18next'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { VirtuosoMockContext } from 'react-virtuoso'
@@ -268,6 +269,22 @@ describe('a reading', () => {
     await act(async () => $<HTMLButtonElement>('[data-read-again]')!.click())
     await settle()
     expect(svc.reads).toEqual([{ line: 'l2' }, { line: 'l2' }])
+  })
+
+  it.each([
+    ['en', 'This machine has Git 2.43.0. Reading code requires Git 2.45 or newer.'],
+    ['zh-CN', '本机的 Git 版本是 2.43.0。读取代码需要 Git 2.45 或更高版本。'],
+    ['ja', 'このマシンの Git は 2.43.0 です。コードを読むには Git 2.45 以上が必要です。'],
+  ])('shows the installed and required Git versions in %s', async (language, words) => {
+    svc.answer = () => Promise.reject(new Refused(422, { kind: 'invalid', code: 'diff.git_too_old', params: { found: '2.43.0', required: '2.45' }, message: 'old git' }))
+    try {
+      await i18n.changeLanguage(language)
+      await show(LINES)
+      await settle()
+      expect($('[data-failed]')!.textContent).toContain(words)
+    } finally {
+      await act(async () => void (await i18n.changeLanguage('en')))
+    }
   })
 
   it('a refusal is shown in place, in the dictionary’s words, with "try again"', async () => {

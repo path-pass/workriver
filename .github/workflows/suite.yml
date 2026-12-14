@@ -60,7 +60,8 @@ jobs:
         # A hang fails this step, not the job: the summary and the output still come.
         timeout-minutes: 60
         run: |
-          ulimit -n 65536
+          # Use a bare environment's soft limit to catch leaked descriptors. Keep the runner's hard limit.
+          ulimit -Sn 1024
           cargo test --workspace --no-fail-fast 2>&1 | tee logs/cargo-test.log
       - id: install
         name: pnpm install --frozen-lockfile

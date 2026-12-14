@@ -12,6 +12,8 @@ through the key broker of section 2.2: built, not yet run), or **signin** (what 
 does when its subscription sign-in expires and comes back, measured offline against a local
 fixture with made-up logins: no key, no secret, no model; section 9: built, not yet run).
 Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
+**Build** (section 10) runs a local commit without a bundle. Its instance, disk, lifetime,
+role, commands and results differ from the bundle modes described below.
 
 ## 1. What is made
 
@@ -452,7 +454,7 @@ machine's lifetime.
 
 ## 5. Create, destroy, verify
 
-- **Create** requires the bundle's proof (`accept-bundle-arm64.proved`, written by
+- **Create** in the three bundle modes requires the bundle's proof (`accept-bundle-arm64.proved`, written by
   `container.sh` only when both dry runs passed, holding the digest it proved, which must be the
   bundle's; for `create signin` also `accept-bundle-arm64.proved-signin`, the signin mode's own
   proof, section 7, which the other modes refuse); a bundle left by a failed proof is refused,
@@ -462,17 +464,22 @@ machine's lifetime.
   (`head-bucket` must say 404), the role, the profile, the group. Interrupted, it is run again
   and goes on from the manifest, reading each existing thing's tag again before using it; the
   image and the instance type are recorded before the launch; `run-instances` carries the run's
-  client token. The new profile's delay is waited out (that
-  one error, for three minutes). A refusal by AWS (access denied) stops it, said as such.
-- **Every verb** first checks that the signed-in account is the manifest's.
+  client token. Launch waits up to three minutes for the new profile. The wait for running
+  also covers an instance not yet visible to EC2. The same read checks the instance tag.
+  Every mode requires a scheduled poweroff after the guest's current time and within its
+  lifetime (one second for rounding). A refusal by AWS stops the run.
+- **Every verb** using AWS checks the signed-in account against the manifest. The manager
+  chose the same tag checks for all modes, at create and before deletion. Between them the
+  script uses the recorded instance id and supplies the expected bucket owner on transfers.
 - **Destroy** first removes the role's inline policy (the role must carry the run's tag), before
   anything that can stop it: that is what ends the key's use (section 2.1). Then it refuses
   while an archive is not collected (`ACCEPT_DESTROY_UNCOLLECTED=1` gives it up; with the policy
   gone the archive can no longer be uploaded). It works from the manifest and checks the tag
   before each deletion: a thing without `wr-accept=<run>` is not touched (the script stops and
   says so). The profile, the role and the bucket are found by their names, whatever create
-  recorded of them. It tolerates what is gone
-  already (a missing thing is told apart from a refused call), waits for the instance to be
+  recorded of them. Destroy ends both the recorded instance and any other live instances
+  with this run's tag, even if the launch reply was lost before an id was recorded.
+  It tolerates what is gone already (a missing thing is told apart from a refused call), waits for the instance to be
   terminated, retries the group while its network interface detaches (ten minutes), and empties
   the bucket of every version, delete marker and unfinished upload before deleting it. Run
   again, it does nothing to what is gone.
@@ -794,3 +801,132 @@ GUESSED until `measure` has run, each shown by the controls or the report:
 Not learnt this way (the method's limits): the real service's payloads and words, the real
 limit's semantics and reset, a browser sign-in's side effects, macOS's keychain, and whether a
 real refresh token expires as the made-up one is refused.
+
+## 10. Build a local commit on Linux (manager only)
+
+From the checkout, in Bash, one command at a time. Only public source, commands and results.
+No login, key or model. Use a fresh folder and keep it through verification.
+
+```bash
+E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
+W=.local/accept/runs/build-$(date -u +%Y%m%d-%H%M%S)
+rig() { bash "$E" "$W" "$@"; }
+rig create build
+rig put HEAD                   # or any local branch or commit, even if never pushed
+ACCEPT_SECONDS=2400 rig run -- cargo test --locked -p workriver-sidecar
+rig run -- bash -ec 'for i in {1..20}; do yes >/dev/null & done; cargo test --locked --no-fail-fast -p workriver-sidecar'
+rig run -- bash -ec 'for i in {1..20}; do cargo test --locked -p workriver-sidecar --lib process::tests::the_real_table_reads_this_process -- --exact; done'
+rig run -- bash -ec 'mkdir results; rustc -V >results/compiler'
+rig fetch results              # or rig fetch results/compiler
+rig destroy
+rig verify
+```
+
+Same Ubuntu arm64, tag, group without ingress, private bucket, role and profile as section 1.
+One encrypted 64 GiB gp3 root disk, deleted on termination. Choose `ACCEPT_INSTANCE_TYPE`
+at creation. Linux on-demand compute in us-east-1, checked 2026-12-14 against the
+[AWS price list as reported by Usage AI](https://instances.usage.ai/aws/ec2/family/c7g)
+and Vantage (links below). Add IPv4, disk and S3 as in section 2.3.
+
+| Graviton3 | vCPU | GiB RAM | USD/hour | 4 hours |
+|---|---:|---:|---:|---:|
+| [c7g.xlarge](https://instances.vantage.sh/aws/ec2/c7g.xlarge) (default) | 4 | 8 | 0.145 | 0.58 |
+| [c7g.2xlarge](https://instances.vantage.sh/aws/ec2/c7g.2xlarge) | 8 | 16 | 0.290 | 1.16 |
+
+The default gives section 7's four build jobs a core each and leaves room for tests.
+For measured times see 10.1. Disk use is still unmeasured.
+`ACCEPT_MAX_MIN` (30–1440, default 240)
+sets the boot script's `shutdown -h +MINUTES`. Before setup, create checks EC2's terminate
+attribute and the machine's scheduled poweroff and deadline. Losing the manager does not
+cancel it. This needs a working guest and leaves the bucket and IAM resources. Even on
+failure run **destroy then verify** (section 5), until `verified=` is in the manifest.
+
+- `put` resolves the commit and archives it in the repository containing the script,
+  regardless of the caller's directory. The archive excludes files named `.env` or matching
+  `.env.*` at any depth. This is only a name filter. Root checks the SHA-256 of the role's
+  single readable object, `source.tar.gz`, before `wrbuild` unpacks it. Each put replaces
+  the checkout, including the target directory and pnpm store. Runs share these until then.
+- Fetching with Cargo on the instance avoids a second local dependency tree and shipping
+  vendored crates for each commit. Root retains the normal network for Ubuntu packages,
+  Git, SSM and S3. Ubuntu 24.04's Git 2.43 refuses the code reader's `--no-lazy-fetch`.
+  For build mode, root downloads Git 2.55.1 from kernel.org and checks its
+  [SHA-256](https://www.kernel.org/pub/software/scm/git/sha256sums.asc) against the
+  value in the script. The build user compiles it once and installs it under `$HOME/git`.
+  The manager chose to omit Git's HTTP helpers (`NO_CURL=1 NO_EXPAT=1`) and their
+  development packages. The run unit has no network and reads only local repositories.
+  Setup tries `git --no-lazy-fetch version` in the run unit with the run environment.
+  During setup and put, the build user reaches only section 2.4's proxy on
+  loopback, with DNS and direct connections blocked. CONNECT to port 443 is allowed for
+  `static.rust-lang.org` (rustup, Rust 1.100.0 per mise.toml), `index.crates.io` and
+  `static.crates.io` (`cargo fetch --locked`). Only `ACCEPT_PAGE=1` at creation adds
+  `nodejs.org` and `registry.npmjs.org` (setup.sh's Node 24.16.0, pnpm 12.18.0 and the
+  frozen web lockfile, install scripts off). The proxy checks the CONNECT name and port.
+  It cannot see what passes through a tunnel to a shared CDN. No browser installation.
+- The manager kept the proxy and chose to test isolation on the guest. Each build create
+  ends setup with a root DNS and direct HTTPS control for `static.crates.io`. Given that
+  same IPv4 address, `wrbuild` must fail to connect directly. It must also fail to
+  connect to either metadata address and to resolve the host. Through the proxy it must
+  reach the registry host and get the proxy's own 403 for an unlisted host.
+  Inside the same systemd settings as a run, only `lo` may exist. Writes must succeed
+  in the checkout and temporary directory and fail with a read-only filesystem in
+  the build user's home directory (`/home/wrbuild`). Failure stops creation with `destroy now`.
+- `run --` takes literal arguments. Use Bash explicitly for a script. SSM retains the
+  arguments. The build user runs offline with a private loopback. The command starts
+  with only `HOME=/home/wrbuild`, `CARGO_NET_OFFLINE=true` and `PATH` (the build user's
+  Cargo, Node and Git bin directories, then `/usr/bin` and `/bin`). No login shell
+  supplies `SHELL` or `USER`. The unit leaves the open-file limit at systemd's default.
+  `ACCEPT_SECONDS` defaults to 1800. GNU timeout sends TERM, then KILL after 5 s.
+  A transient systemd service bounds the whole group and removes stragglers on exit.
+  The manager wants several commits per machine. In the run and fetch unit on Ubuntu
+  24.04 with systemd 255.4, `ProtectSystem=strict` made system files read-only but left
+  `/home` writable, `ProtectHome=read-only` made the home, toolchain and Cargo cache
+  read-only, and `ReadWritePaths` and `PrivateTmp=yes` kept the checkout and private
+  temporary directories writable.
+  The pnpm store lives inside the checkout so even hard-linked files go with it.
+  Run returns a SHA-256 checked combined log in `$W/out` even on command failure.
+  Run and fetch print `remote exit: N` and return N for a collected result. A script
+  refusal has no such line, even if its status also equals N. Tar warnings go to
+  `$W/steps/fetch-*.out`. Inspect the log for actual test counts. A zero with no matching test
+  proves nothing. Results are unscreened. Fetch takes a checkout-relative path and uses
+  section 3's extraction checks into `$W/open/fetch-*` (regular files and directories,
+  200 MiB total). Keep secrets out of inputs and outputs.
+- `EC2_TEST_RECORD=/absolute/path bash "${E%.sh}_test.sh"` records the stand-in's build
+  calls. The stand-in cannot run the guest checks. They sample setup and the run unit
+  at creation only. They do not test each put, later changes to the rules, cron or at,
+  or distinguish a missing IPv6 route from a blocked connection. A second put after
+  a build and process cleanup still need checking on the guest.
+
+### 10.1 First build run and Linux listing (sidecar.md 6.1.1)
+
+On 2026-12-14 the manager's first `create` on a c7g.xlarge stopped at the setup
+probe with `cargo bin writable`. With only `ProtectHome=read-only` added, the probe
+passed. The times for `create`, `put`, the build and the quiet suite come from
+one run each on the same instance type. `create` took 2 min 13 s and `put` took 24 s.
+Cargo built the listing example in release mode in 1 min 18 s. All four measurements
+below completed. The quiet sidecar suite passed in 7 min 5 s.
+
+With 20 busy loops the rig's own `broker_test.py` failed with `BrokenPipeError`.
+Cargo stopped at the first failing test binary (`accept_machine`), so the remaining
+binaries did not run. Fetch succeeded and, after destroy, verify found nothing left.
+The manager will rerun the loaded suite with `--no-fail-fast` as shown above.
+
+Keep both suite logs. To repeat the measurement, build this example on the guest after `put`.
+```bash
+rig run -- bash -ec 'mkdir -p crates/workriver-sidecar/examples; echo "$1" >crates/workriver-sidecar/examples/listing.rs; cargo build --locked --release -p workriver-sidecar --example listing' _ '
+use workriver_sidecar::process::{System, Table, Listed};
+fn main() { for _ in 0..30 {
+    let t = std::time::Instant::now();
+    let Listed::Rows(rows) = System.listing(Some(t + std::time::Duration::from_secs(60))).unwrap() else { panic!() };
+    let us = t.elapsed().as_micros();
+    println!("{} {} {}", rows.len(), rows.iter().filter(|r| r.mine).count(), us);
+} }'
+for n in 500 5000; do for busy in 0 20; do
+  rig run -- bash -ec 'for ((i=0;i<$2;i++)); do yes >/dev/null & done
+  p=(/proc/[0-9]*); for ((i=${#p[@]};i<$1;i++)); do sleep 120 & done; target/release/examples/listing' _ "$n" "$busy"
+done; done
+```
+1. Check all 30 rows (total, own, µs) and look for fork errors. The manager chose the run's
+   own sleepers. Totals should be near the target, own rows near the target less the
+   system processes.
+2. Report median, p95, maximum and count ≥500000 µs per cell. This times one listing, not the full look.
+3. Keep the logs with commit and type. Destroy and verify as above even if the probe fails.

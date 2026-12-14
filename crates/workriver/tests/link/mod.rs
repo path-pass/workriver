@@ -36,6 +36,24 @@ const ROWS: &[Row] = &[
     Row { point: "T3", step: 7, data: Some("D-T3"), machine: None },
 ];
 
+/// A point's control and its selected cuts share one test process.
+pub fn isolated(args: &[String]) -> i32 {
+    let mut results = Vec::new();
+    for row in ROWS {
+        let mut names = Vec::new();
+        if args.iter().any(|s| s == "control" || s == row.point) { names.push(row.point); }
+        for name in [row.data, row.machine].into_iter().flatten() {
+            if args.iter().any(|s| s == "all" || s == name) { names.push(name); }
+        }
+        if !names.is_empty() {
+            results.push(Command::new(std::env::current_exe().unwrap())
+                .args(["--case", "--link"]).args(names).stdin(Stdio::null()).status().unwrap().success());
+        }
+    }
+    assert!(!results.is_empty(), "choose control, a point, a cell or all");
+    i32::from(results.contains(&false))
+}
+
 pub fn cases(args: &[String]) -> i32 {
     let mut results = Vec::new();
     for row in ROWS {
@@ -74,7 +92,7 @@ struct Service {
 
 impl Service {
     fn start(root: &Path, role: &str, port: u16, point: &str) -> Self {
-        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point).spawn().unwrap();
+        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let service = Self { born: start(child.id()), child };
         assert!(service.born.is_some(), "the new child's start time");
         service

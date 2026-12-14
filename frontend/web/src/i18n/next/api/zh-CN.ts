@@ -30,6 +30,7 @@ const zhCN: OneForm<typeof en> = {
     diff_no_code: '这条线不产出代码。',
     diff_not_in_line: '那个提交不属于这条线。',
     diff_no_base: '这条线的分支和它的基线没有交汇点。',
+    diff_git_too_old: '本机的 Git 版本是 {{found}}。读取代码需要 Git {{required}} 或更高版本。',
     diff_unreadable: '这里读不了这条线的代码：它的仓库、分支或基线不在这里。',
     diff_elsewhere: '这条线的代码在另一台机器上，不从这里读。',
     diff_not_changed: '这个文件不在这次读取的改动文件里。',
