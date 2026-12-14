@@ -1188,3 +1188,37 @@ pub fn processes_other_table() {
         assert_eq!(read.join().unwrap(), Ok(seen));
     });
 }
+
+pub fn processes_retry() {
+    use std::io::{BufRead, BufReader};
+    use tokio_tungstenite::tungstenite::{accept, Message};
+    let owner = Owner::new();
+    let root = owner.data.parent().unwrap();
+    fs::create_dir_all(&owner.data).unwrap();
+    let api = UnixListener::bind(owner.data.join("api.sock")).unwrap();
+    let port = free_port();
+    #[cfg(target_os = "macos")]
+    assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
+    let mut machine = Service::start(root, "--link-machine-service", port, "processes");
+    let mut ws = accept(api.accept().unwrap().0).unwrap();
+    let opening = down(&mut ws);
+    assert_eq!(opening["machine"], node::A);
+    let request = workriver_unit::new_id();
+    ws.send(Message::text(json!({"Processes":{"request":request}}).to_string())).unwrap();
+    let answer = |status: &str| {
+        let mut s = BufReader::new(api.accept().unwrap().0);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") { assert_ne!(s.read_line(&mut head).unwrap(), 0) }
+        assert!(head.starts_with("POST /api/v1/processes "), "the machine opened a new link instead of repeating the answer");
+        let n = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
+        let mut body = vec![0; n];
+        s.read_exact(&mut body).unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(message["request"], request);
+        write!(s.into_inner(), "HTTP/1.1 {status}\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        message
+    };
+    let first = answer("503 Service Unavailable");
+    assert_eq!(answer("200 OK"), first);
+    machine.kill();
+}

@@ -5290,6 +5290,7 @@ const CASES: &[(&str, fn())] = &[
     ("link_outcome_other_table", link::outcome_other_table),
     ("link_outcome_failed_commit", link::outcome_failed_commit),
     ("link_processes_other_table", link::processes_other_table),
+    ("link_processes_retry", link::processes_retry),
     ("link_replaced_during_check", link::replaced_during_check),
     ("link_removed_machine", link::removed_machine),
     ("link_different_command_table", link::different_command_table),

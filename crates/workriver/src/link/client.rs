@@ -61,8 +61,7 @@ impl Client {
         use wire::Down;
         let reports = machine.connected();
         link.send(opening).await?;
-        let lost = Arc::new(tokio::sync::Notify::new());
-        let exchange = link.exchange(reports, Frame::encode, async |down| {
+        link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
                 Down::Order(order) => machine.submit(order).await?,
                 Down::Processes { request } => {
@@ -70,7 +69,6 @@ impl Client {
                     let path = machine.socket.clone();
                     let id = machine.id.clone();
                     let table = table.clone();
-                    let lost = lost.clone();
                     let mut link = machine.link.subscribe();
                     tokio::spawn(async move {
                         let result = tokio::task::spawn_blocking(move || sidecars.processes()).await
@@ -79,10 +77,7 @@ impl Client {
                         let head = json_post("processes", &id, &table, body.len());
                         tokio::select! {
                             _ = link.changed() => {}
-                            status = post(&path, &head, &body) => {
-                                // Losing the link fails the outstanding read.
-                                if status != StatusCode::OK { lost.notify_one(); }
-                            }
+                            _ = until_confirmed(&path, &head, &body) => {}
                         }
                     });
                 }
@@ -90,11 +85,7 @@ impl Client {
                 Down::HangUp { conn } => machine.sidecars.hang_up(Conn(conn)),
             }
             Ok(())
-        });
-        tokio::select! {
-            _ = lost.notified() => anyhow::bail!("process answer lost"),
-            r = exchange => r,
-        }
+        }).await
     }
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
@@ -170,8 +161,12 @@ fn json_post(resource: &str, machine: &MachineId, table: &str, bytes: usize) -> 
 pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcome: wire::Outcome) {
     let body = serde_json::to_vec(&outcome).expect("an order result encodes");
     let request = json_post("outcome", machine, table, body.len());
+    until_confirmed(path, &request, &body).await
+}
+
+async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
     let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
-    while post(path, &request, &body).await != StatusCode::OK {
+    while post(path, request, body).await != StatusCode::OK {
         time::sleep(retry.after(Duration::ZERO)).await;
     }
 }

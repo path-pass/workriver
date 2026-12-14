@@ -166,8 +166,9 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   order, an answer to a read. The result of an order names the machine, command
   table and order. It belongs to no connection. A process list or the reason it
   could not be read goes to `/api/v1/processes` with the machine, command table and a
-  request id unique across restarts. The data service checks the reader's right before it asks. Losing the
-  link fails its outstanding reads.
+  request id unique across restarts. The data service checks the reader's right before it asks. The machine repeats
+  a process answer with the same backoff as an order result until confirmation or
+  a change of link. Losing the link fails its outstanding reads.
 - **By the WebSocket**, which the machine service opens. Down: orders, frames for a
   sidecar, requests for a read. Up, three kinds: a sidecar's frames (`hello`, `entry`, its
   notices), which are notifications on one ordered connection (sidecar.md 3.1); **that a
