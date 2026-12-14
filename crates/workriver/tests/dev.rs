@@ -7,10 +7,9 @@
 mod node;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,20 +36,9 @@ fn free_port() -> u16 {
     }
 }
 
-/// A `serve` process, held from its spawn: dropping it ends and reaps it, and never panics;
-/// once it served (or while it still runs) its sidecars and harnesses are ended first (the end
-/// file) and waited for, with its port. One that ended by itself (a refused start) is only
-/// reaped: the end file would end another daemon's agents. [`Serve::end`] is the same, and
-/// fails when anything is left.
-struct Serve {
-    child: Child,
-    data: PathBuf,
-    port: u16,
-    /// What it wrote to stderr, beside the data directory.
-    log: PathBuf,
-    serving: bool,
-    stopped: bool,
-}
+#[path = "node/served.rs"]
+mod served;
+use served::Pair as Serve;
 
 impl Serve {
     fn command(data: &Path, port: u16) -> Command {
@@ -71,97 +59,11 @@ impl Serve {
         let log = data.with_extension(format!("serve-{port}-{}.log", std::process::id()));
         let mut cmd = Serve::command(data, port);
         cmd.envs(env.iter().copied());
-        Serve::spawn(cmd, data, port, &log, Duration::from_secs(60))
+        Serve::spawn(cmd, data, &log, Duration::from_secs(60), None)
     }
 
-    /// `cmd`, which is to say "serving <data> on <addr>" within `deadline`. The guard holds the
-    /// child from its spawn: a deadline missed is a panic that still ends it.
-    fn spawn(mut cmd: Command, data: &Path, port: u16, log: &Path, deadline: Duration) -> Result<Serve, String> {
-        let child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(log).unwrap()).spawn().unwrap();
-        let mut s = Serve { child, data: data.to_path_buf(), port, log: log.to_path_buf(), serving: false, stopped: false };
-        let out = BufReader::new(s.child.stdout.take().unwrap());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in out.lines().map_while(Result::ok) {
-                let _ = tx.send(line);
-            }
-        });
-        let until = Instant::now() + deadline;
-        loop {
-            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50))
-                && line.starts_with("serving ")
-            {
-                s.serving = true;
-                // The port it serves on, the system's when it was given 0.
-                s.port = line.rsplit(':').next().and_then(|p| p.trim().parse().ok()).expect("serving names its address");
-                return Ok(s);
-            }
-            if let Some(status) = s.child.try_wait().unwrap() {
-                return Err(format!("{status}: {}", std::fs::read_to_string(&s.log).unwrap()));
-            }
-            assert!(Instant::now() < until, "serve did not start in time");
-        }
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap()
-    }
-}
-
-impl Serve {
-    /// Ends it, as dropping it does, and fails when a process of its directory is left or its
-    /// port still listens.
     fn end(mut self) {
-        if let Err(e) = self.stop() {
-            panic!("{e}");
-        }
-    }
-
-    /// Ends and reaps the child, whatever else fails; once it served (or while it still runs)
-    /// ends its sidecars and harnesses first (the end file) and waits for them and its port.
-    /// What is left, or a listing that failed, is the error; it never panics. Run again, it
-    /// does nothing.
-    fn stop(&mut self) -> Result<(), String> {
-        if self.stopped {
-            return Ok(());
-        }
-        self.stopped = true;
-        let running = matches!(self.child.try_wait(), Ok(None));
-        let end = workriver::dev::end_file(&self.data);
-        if self.serving || running {
-            // A directory that is not there has no sidecar to end: not an error here.
-            let _ = std::fs::write(&end, b"");
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if !(self.serving || running) {
-            return Ok(());
-        }
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let r = loop {
-            let left = match listing(&self.data) {
-                Ok(left) => left,
-                Err(e) => break Err(e),
-            };
-            let open = self.port != 0 && listens(self.port);
-            if left.is_empty() && !open {
-                break Ok(());
-            }
-            if Instant::now() >= deadline {
-                break Err(format!("left after serve: {left:?}, listening on {}: {open}", self.port));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let _ = std::fs::remove_file(&end);
-        r
-    }
-}
-
-impl Drop for Serve {
-    fn drop(&mut self) {
-        if let Err(e) = self.stop() {
-            eprintln!("serve on {}: {e}", self.data.display());
-        }
+        self.stop().unwrap();
     }
 }
 
@@ -178,6 +80,16 @@ fn listing(data: &Path) -> Result<Vec<String>, String> {
 
 fn listens(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_err()
+}
+
+#[test]
+fn the_project_count_decides_whether_a_profile_is_empty() {
+    let mut p = profile::named("empty").unwrap();
+    p.name = "unnamed".into();
+    p.check().unwrap();
+    p.name = "empty".into();
+    p.projects = 1;
+    assert!(p.check().is_err());
 }
 
 /// `seed`, and what it reported.
@@ -206,7 +118,228 @@ fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
     Caller::new(access::authenticate(b, secret.expose()).unwrap(), Connection::default(), facts)
 }
 
-/// A data directory not made yet: `serve` makes it.
+/// A prepared empty project list still names its machine and local harnesses.
+fn prepared(root: &Path) -> PathBuf {
+    let data = root.join("data");
+    seed(&data, "empty", 1);
+    data
+}
+
+const CASE_ID: &str = "01939f5a-0000-7000-8000-00000000c0de";
+
+fn settings(data: &Path, port: u16) -> serde_json::Value {
+    serde_json::json!({"machine_id": CASE_ID, "machine_name": "case-host", "socket": data.join("api.sock"), "page_port": port})
+}
+
+use node::configure;
+
+#[test]
+fn seed_keeps_the_supplied_id_and_name() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let bytes = configure(&data, &settings(&data, 0));
+    seed(&data, "empty", 1);
+    assert_eq!(std::fs::read(data.join("workriver.json")).unwrap(), bytes);
+    assert_eq!(one::<String>(&peek(&data), "SELECT id FROM machine"), CASE_ID);
+    assert_eq!(one::<String>(&peek(&data), "SELECT name FROM machine"), "case-host");
+}
+
+#[test]
+fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
+    use serde_json::json;
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let path = data.join("workriver.json");
+    let reject = |role: &str, field: &str| {
+        let mut child = Command::new(EXE).args([role, "--data"]).arg(&data)
+            .env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
+            .stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let by = Instant::now() + Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= by {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{role} did not refuse {field}");
+            }
+            std::thread::yield_now();
+        }
+        let output = child.wait_with_output().unwrap();
+        let why = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success() && why.contains(path.to_str().unwrap()) && why.contains(field), "{role} {field}: {why}");
+        assert!(!data.join("workriver.sqlite").exists() && !data.join("agents").exists());
+    };
+    for role in ["serve", "machine"] {
+        reject(role, "cannot be read");
+        assert!(!path.exists());
+    }
+    assert!(Command::new("mkfifo").arg(&path).status().unwrap().success());
+    for role in ["serve", "machine"] { reject(role, "is not a regular file"); }
+    std::fs::remove_file(&path).unwrap();
+    // The path may be a link. At the limit the reader reaches the
+    // missing field, even with a final byte of whitespace.
+    let target = tmp.path().join("settings");
+    let mut text = "{}".to_owned();
+    text.push_str(&" ".repeat(65536 - text.len()));
+    std::fs::write(&target, &text).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    for role in ["serve", "machine"] { reject(role, "machine_id"); }
+    text.push(' ');
+    std::fs::write(&target, &text).unwrap();
+    for role in ["serve", "machine"] { reject(role, "is 65537 bytes, more than the limit of 65536"); }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    std::fs::remove_file(&path).unwrap();
+    for (key, wrong) in [("machine_id", json!("bad")), ("machine_name", json!("  ")), ("socket", json!("relative/api.sock")),
+        ("socket", json!(data.join("x".repeat(120)))), ("page_port", json!(65536)), ("page_port", json!("0"))] {
+        let mut file = settings(&data, 0);
+        file.as_object_mut().unwrap().remove(key);
+        for value in [None, Some(wrong)] {
+            if let Some(v) = value { file[key] = v }
+            let bytes = configure(&data, &file);
+            for role in ["serve", "machine"] {
+                reject(role, key);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+        }
+    }
+    configure(&data, &settings(tmp.path(), 0));
+    reject("serve", "socket");
+}
+
+#[test]
+fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
+    for separate in [false, true] {
+        for first in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let data = tmp.path().join("data");
+            let machine = if separate { tmp.path().join("other") } else { data.clone() };
+            let port = free_port();
+            #[cfg(target_os = "macos")]
+            assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
+            let file = settings(&data, port);
+            let bytes = configure(&data, &file);
+            if separate { configure(&machine, &file); }
+            for start in 1..=2 {
+                let mut cmd = Command::new(EXE);
+                cmd.args(["serve", "--data"]).arg(&data).env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
+                let s = Serve::start_pair(cmd, &data, &tmp.path().join("log"), Duration::from_secs(10), None, &machine, first && start == 1).unwrap();
+                assert_eq!(s.port, port);
+                let db = peek(&data);
+                assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine"), 1);
+                assert_eq!(one::<String>(&db, "SELECT id FROM machine"), CASE_ID);
+                assert_eq!(one::<String>(&db, "SELECT name FROM machine"), "case-host");
+                assert!(one::<bool>(&db, "SELECT service_start IS NOT NULL FROM machine"));
+                assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine_harness"), 0);
+                s.end();
+                assert_eq!(std::fs::read(data.join("workriver.json")).unwrap(), bytes);
+                assert_eq!(std::fs::read(machine.join("workriver.json")).unwrap(), bytes);
+                if separate {
+                    assert!(!machine.join("workriver.sqlite").exists());
+                    assert!(!data.join("agents/machine.sqlite").exists());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changed_local_machine_and_another_id_even_if_removed_are_refused() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("workriver.json")).unwrap()).unwrap();
+    let b = open(&data);
+    let facts = TestFacts::default();
+    projects::add_machine(&b, &user(&b, &facts), &node::mid(node::B), "other").unwrap();
+    drop(b);
+    let refuse = |id: &str, name: &str, why: &str| {
+        let mut bad = file.clone();
+        bad["machine_id"] = id.into();
+        bad["machine_name"] = name.into();
+        configure(&data, &bad);
+        let e = Serve::start(&data).err().expect("accepted the wrong machine");
+        assert!(e.contains("workriver.json") && e.contains(why), "{e}");
+        assert_eq!(one::<i64>(&peek(&data), "SELECT count(*) FROM machine"), 2);
+    };
+    let id = file["machine_id"].as_str().unwrap();
+    refuse(node::B, "other", "another machine");
+    refuse(node::A, "desk", "machine_id");
+    refuse(id, "renamed", "machine_name");
+    let b = open(&data);
+    projects::remove_machine(&b, &user(&b, &facts), &node::mid(id), &node::mid(node::B)).unwrap();
+    drop(b);
+    refuse(node::B, "other", "belongs to another machine");
+}
+
+#[test]
+fn the_upgrade_reports_an_unregistered_machine() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let other = tmp.path().join("other");
+    configure(&data, &settings(&data, 0));
+    let mut file = settings(&data, 0);
+    file["machine_id"] = node::B.into();
+    configure(&other, &file);
+    let refused = Serve::start_pair(Serve::command(&data, 0), &data, &tmp.path().join("log"),
+        Duration::from_secs(10), None, &other, false).err().expect("an unknown machine was accepted");
+    assert_eq!(refused, format!("refused {}: 401", node::B));
+}
+
+#[test]
+fn a_refused_opening_reports_the_machine_and_reason() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let me = workriver::settings::read(&data).unwrap().machine_id;
+    let db = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    db.execute("UPDATE machine SET command_table=?1", [workriver_unit::new_id()]).unwrap();
+    let refused = Serve::start(&data).err().expect("a different command table was accepted");
+    assert_eq!(refused, format!("refused {me}: projects.other_table"));
+}
+
+#[test]
+fn a_start_neither_registers_harnesses_nor_changes_the_machine() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let me = workriver::settings::read(&data).unwrap().machine_id;
+    let db = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    assert_eq!(one::<String>(&db, "SELECT id FROM machine"), me.to_string());
+    assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine_harness"), 2);
+    db.execute("DELETE FROM machine_harness", []).unwrap();
+    let pair = Serve::start(&data).unwrap();
+    assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine_harness"), 0);
+    assert!(one::<bool>(&db, "SELECT service_start IS NOT NULL FROM machine"));
+    pair.end();
+    let mut changed = settings(&data, 0);
+    changed["machine_id"] = node::B.into();
+    configure(&data, &changed);
+    let refused = Serve::start(&data).err().expect("an unregistered machine was accepted");
+    assert!(refused.contains("not registered"), "{refused}");
+    assert_eq!(one::<String>(&db, "SELECT id FROM machine"), me.to_string());
+}
+
+#[test]
+fn the_machine_and_page_have_independent_lifetimes() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let mut pair = Serve::start(&data).unwrap();
+    assert!(workriver::node::take_lock(&data).is_err());
+    let lock = std::fs::File::open(data.join("serve.lock")).unwrap();
+    assert!(matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    pair.child.kill().unwrap();
+    pair.child.wait().unwrap();
+    assert_eq!(pair.machine.as_mut().unwrap().try_wait().unwrap(), None);
+    assert!(workriver::node::take_lock(&data).is_err());
+    assert_eq!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::None);
+    pair.end();
+    let mut pair = Serve::start(&data).unwrap();
+    let machine = pair.machine.as_mut().unwrap();
+    machine.kill().unwrap();
+    machine.wait().unwrap();
+    assert_eq!(pair.child.try_wait().unwrap(), None);
+    assert!(listens(pair.port));
+    assert!(workriver::node::take_lock(&data).is_ok());
+    pair.end();
+}
+
+/// An unprepared directory.
 fn private(data: &Path) -> PathBuf {
     data.join("data")
 }
@@ -216,7 +349,7 @@ fn private(data: &Path) -> PathBuf {
 #[test]
 fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
+    let data = prepared(tmp.path());
     let first = Serve::start(&data).unwrap();
     // The directory is the daemon's alone: private, and locked against a second daemon.
     use std::os::unix::fs::PermissionsExt;
@@ -235,7 +368,7 @@ fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
 #[test]
 fn status_tells_one_start_from_the_next() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
+    let data = prepared(tmp.path());
     let port = free_port();
     let tag = || -> String {
         let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
@@ -252,13 +385,13 @@ fn status_tells_one_start_from_the_next() {
 }
 
 /// A start's record is invalid until that start writes it (client.md 3): while a second start
-/// on the same directory and port holds the lock and does not serve yet (here, held in the
-/// login shell it reads PATH from), `status` says it is starting and names no port and no tag,
+/// on the same directory and port holds the lock and does not serve yet (here, opened
+/// before starting its listeners), `status` says it is starting and names no port and no tag,
 /// never the first start's; once it serves, its own tag.
 #[test]
 fn status_names_no_earlier_start_while_the_next_one_starts() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
+    let data = prepared(tmp.path());
     let port = free_port();
     let status = || -> serde_json::Value {
         let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
@@ -268,24 +401,11 @@ fn status_names_no_earlier_start_while_the_next_one_starts() {
     let first = Serve::on(&data, port, &[]).unwrap();
     let a = status()["instance"].as_str().unwrap().to_string();
     first.end();
-    // A login shell that says it was entered, then waits for the test.
-    let (entered, go) = (tmp.path().join("entered"), tmp.path().join("go"));
-    let shell = node::login_shell(tmp.path(), "touch \"$ENTERED\"\nwhile [ ! -f \"$GO\" ]; do /bin/sleep 0.05; done");
-    let env = [("SHELL", shell.to_str().unwrap().to_string()), ("ENTERED", entered.to_str().unwrap().to_string()), ("GO", go.to_str().unwrap().to_string())];
-    let second = {
-        let (data, env) = (data.clone(), env.clone());
-        std::thread::spawn(move || Serve::on(&data, port, &env.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>()))
-    };
-    let until = std::time::Instant::now() + Duration::from_secs(30);
-    while !entered.exists() {
-        assert!(std::time::Instant::now() < until, "the second start never read its login shell");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let (opening, held) = workriver::dev::serve::open(&data, Some(port)).unwrap();
     let early = status();
-    std::fs::write(&go, "").unwrap();
-    let second = second.join().unwrap().unwrap();
+    let second = workriver::dev::serve::listen(opening, held, None).unwrap();
     let late = status();
-    second.end();
+    drop(second);
     assert_eq!((early["serving"].clone(), early["starting"].clone(), early["address"].clone(), early["instance"].clone()), (serde_json::json!(false), serde_json::json!(true), serde_json::Value::Null, serde_json::Value::Null), "{early}");
     let b = late["instance"].as_str().unwrap();
     assert!(late["serving"] == serde_json::json!(true) && late["starting"] == serde_json::json!(false) && b != a, "{late}");
@@ -301,7 +421,7 @@ fn status_in_a_tight_loop_never_makes_a_start_fail() {
     for n in 0..24 {
         let base = tmp.path().join(n.to_string());
         std::fs::create_dir(&base).unwrap();
-        let data = private(&base);
+        let data = prepared(&base);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let askers: Vec<_> = (0..2)
             .map(|_| {
@@ -332,7 +452,7 @@ fn status_in_a_tight_loop_never_makes_a_start_fail() {
 /// A project added by the user to a stopped data directory: its manager is what the daemon
 /// starts when it starts.
 fn add_project(data: &Path) {
-    let me = workriver::dev::machine_of(data).unwrap().expect("a data directory names its machine");
+    let me = workriver::settings::read(data).unwrap().machine_id;
     let b = open(data);
     let facts = TestFacts::default();
     let user = user(&b, &facts);
@@ -362,8 +482,7 @@ fn manager_up(data: &Path, serve: &Serve) -> String {
 #[test]
 fn a_fake_agent_starts_and_its_sidecar_connects() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
-    Serve::start(&data).unwrap().end();
+    let data = prepared(tmp.path());
     add_project(&data);
     let serve = Serve::start(&data).unwrap();
     let id = manager_up(&data, &serve);
@@ -375,7 +494,7 @@ fn a_fake_agent_starts_and_its_sidecar_connects() {
     assert!(left(&data).is_empty());
 }
 
-/// `serve --harness claude=<path>`: an agent of that harness is started with the program at
+/// `seed --harness claude=<path>`: an agent of that harness is started with the program at
 /// `path` and the adapters' table's adapter (here Claude's command line, which the fake never
 /// writes), not with the fake. The program stands in for a real harness: it writes the
 /// arguments it was given and exits.
@@ -384,17 +503,15 @@ fn a_harness_given_by_path_is_started_with_its_own_adapter() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
-    Serve::start(&data).unwrap().end();
-    add_project(&data);
     let args = tmp.path().join("args");
     let program = tmp.path().join("harness");
     std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}.part' && mv '{0}.part' '{0}'\nexit 1\n", args.display())).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let given = format!("claude={}", program.display());
-    let port = free_port();
-    let mut cmd = Serve::command(&data, port);
-    cmd.args(["--harness", &given]);
-    let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+    let out = Command::new(EXE).args(["seed", "--data"]).arg(&data).args(["--profile", "empty", "--harness", &given]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    add_project(&data);
+    let serve = Serve::start(&data).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     while !args.exists() {
         assert!(Instant::now() < deadline, "the program was not started\n{}", serve.log());
@@ -430,7 +547,8 @@ fn a_harness_given_wrongly_is_refused_before_anything_starts() {
         (vec!["claude"], "NAME=PATH"),
         (vec!["claude=/bin/sh", "claude=/bin/ls"], "twice"),
     ] {
-        let mut cmd = Serve::command(&data, free_port());
+        let mut cmd = Command::new(EXE);
+        cmd.args(["seed", "--data"]).arg(&data).args(["--profile", "empty"]);
         for g in &given {
             cmd.args(["--harness", g]);
         }
@@ -443,17 +561,19 @@ fn a_harness_given_wrongly_is_refused_before_anything_starts() {
 }
 
 #[test]
-fn serve_on_port_0_tells_its_sidecars_the_port_it_took() {
+fn the_machine_gives_its_sidecars_its_own_port_not_the_page_port() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
-    Serve::start(&data).unwrap().end();
+    let data = prepared(tmp.path());
     add_project(&data);
     let serve = Serve::on(&data, 0, &[]).unwrap();
     assert!(serve.port != 0 && listens(serve.port));
     let id = manager_up(&data, &serve);
     // The sidecar connected (the manager is up), to the port in its launch settings.
     let launch = std::fs::read_to_string(data.join("agents").join(&id).join("launch.json")).unwrap();
-    assert!(launch.contains(&format!("127.0.0.1:{}/", serve.port)), "{launch}");
+    let file: serde_json::Value = serde_json::from_str(&launch).unwrap();
+    assert_eq!(file["port"], serve.port);
+    assert!(launch.contains("127.0.0.1:"));
+    assert!(!launch.contains(&format!("127.0.0.1:{}/", serve.port)));
 }
 
 #[test]
@@ -465,6 +585,8 @@ fn a_start_that_loses_the_directory_changes_nothing_in_it() {
     std::fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
     let held = std::fs::File::options().write(true).create(true).truncate(false).open(data.join("lock")).unwrap();
     held.try_lock().unwrap();
+    let page = std::fs::File::create(data.join("serve.lock")).unwrap();
+    page.try_lock().unwrap();
     let names = || -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
@@ -475,13 +597,15 @@ fn a_start_that_loses_the_directory_changes_nothing_in_it() {
     let out = Command::new(EXE).args(["seed", "--data"]).arg(&data).args(["--profile", "demo"]).output().unwrap();
     assert!(!out.status.success());
     // Nothing written: no store, no machine named.
-    assert_eq!(names(), vec!["lock".to_string()]);
+    assert_eq!(names(), vec!["lock".to_string(), "serve.lock".to_string()]);
     // Let go, the directory is served, and its machine named once.
+    drop(page);
     drop(held);
+    seed(&data, "empty", 1);
     Serve::start(&data).unwrap().end();
-    let me = workriver::dev::machine_of(&data).unwrap().expect("named");
+    let me = workriver::settings::read(&data).unwrap().machine_id;
     Serve::start(&data).unwrap().end();
-    assert_eq!(workriver::dev::machine_of(&data).unwrap(), Some(me));
+    assert_eq!(workriver::settings::read(&data).unwrap().machine_id, me);
 }
 
 #[test]
@@ -540,7 +664,7 @@ fn a_serve_that_never_says_it_serves_is_ended_by_its_guard() {
                 None
             }
         });
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, 0, &log, Duration::from_secs(2)).map(|_| ())));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, &log, Duration::from_secs(2), None).map(|_| ())));
         assert!(r.is_err(), "the deadline is a failure");
         let (pid, start) = watched.join().unwrap().expect("the child told its pid while it ran");
         assert!(!node::procs::alive(pid, start), "made {made}: the guard left its child {pid} running");
@@ -589,7 +713,7 @@ enum Val {
 /// Every row of a store's records ([`records`]), every row of every output file and
 /// the machine the directory names, ids and times included, each table's rows in the order of
 /// all their columns, under keys that cannot meet: `store/<table>`, `file/<agent>/<table>`,
-/// `machine-file`. The data directory's own path, which the records name (the agents' places
+/// `workriver.json`. The data directory's own path, which the records name (the agents' places
 /// are under it), is written `<data>`: two runs write two directories.
 fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
     // As the records write it: one separator between parts, whatever the temporary
@@ -633,7 +757,7 @@ fn generated(data: &Path) -> BTreeMap<String, Vec<Vec<Val>>> {
         let name = f.parent().unwrap().file_name().unwrap().to_string_lossy().to_string();
         dump(&c, &tables, &format!("file/{name}/"), &mut out);
     }
-    out.insert("machine-file".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("machine")).unwrap())]]);
+    out.insert("workriver.json".into(), vec![vec![Val::Text(std::fs::read_to_string(data.join("workriver.json")).unwrap().replace(&at, "<data>"))]]);
     // The attachments' bytes, by their names (their hashes, which the rows name).
     let mut files: Vec<String> = std::fs::read_dir(workriver::files::dir(data)).map(|d| d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     files.sort();
@@ -694,6 +818,10 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
+    // The command table bound at the first machine opening (machines.md 3.3).
+    ("machine", "local"),
+    ("machine", "command_table"),
+    ("machine", "service_start"),
     // An agent's machine as a column (data.md 2; services.md 11.3 step 1).
     ("agent", "machine_id"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
@@ -1370,7 +1498,7 @@ fn masked(cmd: &mut Command, mask: libc::mode_t) {
 
 /// The agent rows not closed, grouped: (on this machine, role, state, generation, how many).
 fn agents_now(data: &Path) -> Vec<(bool, String, String, i64, i64)> {
-    let me = workriver::dev::machine_of(data).unwrap().unwrap();
+    let me = workriver::settings::read(data).unwrap().machine_id;
     node::store::open_agents(&peek(data), me.as_str())
 }
 
@@ -1427,7 +1555,7 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         let port = free_port();
         let mut cmd = Serve::command(&data, port);
         masked(&mut cmd, mask);
-        let mut serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+        let mut serve = Serve::spawn(cmd, &data, &tmp.path().join("serve.log"), Duration::from_secs(60), Some(mask)).unwrap();
         // The states it comes to, once the agents started again have taken what waited for
         // them (a second of no change to any row).
         let want = after_serve_on_demo();
@@ -1478,7 +1606,7 @@ fn the_users_marker_reaches_no_process_serve_starts() {
     let port = free_port();
     let mut cmd = Serve::command(&data, port);
     cmd.env("WORKRIVER_STRAY", "1").env(workriver::dev::ENV_NAMES, &names).env("SHELL", &shell);
-    let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+    let serve = Serve::spawn(cmd, &data, &tmp.path().join("serve.log"), Duration::from_secs(60), None).unwrap();
     // Each role's files, once the four agents the demo starts again have a sidecar and a
     // harness each.
     let told = |role: &str| -> Vec<Vec<String>> {
@@ -1597,8 +1725,10 @@ fn each_data_directory_has_a_tag_of_its_own_and_keeps_it() {
         let tag = workriver::agents::sidecars::read_tag(&d).unwrap().expect("a seeded directory has its tag");
         let claim = workriver::dev::claim(&d).unwrap();
         assert_eq!(claim.tag, tag, "the tag is kept in its directory");
-        let settings = workriver::dev::sidecar_settings(&d, 12345, Path::new(EXE), claim.tag, String::new());
-        assert_eq!(settings.tag, tag);
+        let target = t.path().join(format!("tag-{dir}"));
+        std::fs::rename(d.join("tag"), &target).unwrap();
+        std::os::unix::fs::symlink(target, d.join("tag")).unwrap();
+        assert!(workriver::agents::sidecars::read_tag(&d).is_err());
         seen.push((id, generation, tag));
     }
     assert_eq!((&seen[0].0, seen[0].1), (&seen[1].0, seen[1].1), "the two seeds name one agent and generation");
@@ -1624,14 +1754,14 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
         let _ = std::fs::File::open(fifo.join("lock"));
     }
     assert!(matches!(r, Ok(Err(_))), "a FIFO lock: {r:?}");
-    assert!(!fifo.join("machine").exists(), "the machine was written");
+    assert!(!fifo.join("workriver.json").exists(), "the machine was written");
 
     let link = t.path().join("link");
     std::fs::DirBuilder::new().mode(0o700).create(&link).unwrap();
     std::os::unix::fs::symlink(link.join("elsewhere"), link.join("lock")).unwrap();
     assert!(workriver::dev::claim(&link).is_err(), "a lock that is a link was taken");
     assert!(!link.join("elsewhere").exists(), "what the link names was made");
-    assert!(!link.join("machine").exists(), "the machine was written");
+    assert!(!link.join("workriver.json").exists(), "the machine was written");
 }
 
 /// A3a's measurement (page.md 21.3, 21.7): chat's reads on the longest channel of a seeded
@@ -1806,4 +1936,20 @@ fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
     node::store::thread_roots(&w, root, roots, at);
     node::store::thread_replies(&w, root, roots, each, top);
     w.execute_batch("COMMIT").unwrap();
+}
+
+/// The machine entry is for the user's own launch. It owns no public command yet.
+#[test]
+fn the_hidden_machine_entry_checks_the_user_before_touching_the_directory() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("machine");
+    let help = Command::new(EXE).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(!String::from_utf8(help.stdout).unwrap().lines().any(|l| l.trim_start().starts_with("machine ")));
+    let denied = Command::new(EXE).args(["machine", "--data"]).arg(&data)
+        .args(["--port", "0"])
+        .env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").output().unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8(denied.stderr).unwrap().contains("WORKRIVER_USER"));
+    assert!(!data.exists());
 }

@@ -23,9 +23,25 @@ pub const A: &str = "0193a000-0000-7000-8000-00000000000a";
 pub const B: &str = "0193a000-0000-7000-8000-00000000000b";
 pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 
+pub fn configure(data: &std::path::Path, value: &serde_json::Value) -> Vec<u8> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).recursive(true).create(data).unwrap();
+    let bytes = serde_json::to_vec_pretty(value).unwrap();
+    std::fs::write(data.join("workriver.json"), &bytes).unwrap();
+    bytes
+}
+
+/// The two processes in a World can read two directories with the same socket.
+pub fn here(directory: &std::path::Path, data: &std::path::Path, port: u16) {
+    configure(directory, &serde_json::json!({
+        "machine_id": A, "machine_name": "here", "socket": data.join("api.sock"), "page_port": port,
+    }));
+}
+
 #[path = "../store/mod.rs"]
 pub mod store;
 pub mod stand;
+pub mod stream;
 pub mod world;
 pub mod deliver;
 pub mod daemon;

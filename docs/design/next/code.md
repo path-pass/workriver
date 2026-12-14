@@ -206,7 +206,7 @@ door; the review checks it (section 5 row 17). The first use: the
 
 | Crate | Why a crate | State it owns | Outward | Called by |
 |---|---|---|---|---|
-| `workriver-unit` | Chat's port and the binary's store must name the same unit of work, and the chat crate cannot depend on the binary | None | `Backend` with its `Unit` and `View`, `Fault` (section 4.5); and the ids two crates name, one type each: `MachineId`, `AgentId`, `MessageId`, `ProjectId`, `IntentId` (parsed, never a bare string, so the chat crate and the binary need no conversion between them). No row, no query | Every owner's port and logic; the store |
+| `workriver-unit` | Chat's port and the binary's store must name the same unit of work, and the chat crate cannot depend on the binary | None | `Backend` with its `Unit` and `View`, `Fault` and the reason `Why` a writer can give (section 4.5); and the ids two crates name, one type each: `MachineId`, `AgentId`, `MessageId`, `ProjectId`, `IntentId` (parsed, never a bare string, so the chat crate and the binary need no conversion between them). No row, no query | Every owner's port and logic; the store |
 | `workriver-chat` | The user's decision: its own module, nobody touches its tables; it must not know tasks, agents or the page | Its records: `message`, `chat_read` | [chat.md](chat.md) section 4, generic over the backend | The page service, the entry for agents' commands, `work`, `merges`, `inputs`, `delivery` |
 | `workriver-sidecar` | Another process with one protocol; it must not know the data service's files | The instance directory, the agent's file and its SQL, the harness child | The protocol's types; the `host` entry; a read-only reader of an agent's file | The binary's `host` entry; the machine service |
 | `workriver-scan` | It exists and is independent | None | As today | The page's code view, through the machine that holds the checkout ([services.md](services.md) 6.4) |
@@ -348,7 +348,7 @@ pub trait Backend: Send + Sync + 'static {
     /// A unit reads its own writes: the state check runs in the unit that writes.
     fn view<'u>(unit: &'u Self::Unit<'_>) -> &'u Self::View<'u>;
 }
-pub struct Fault { pub kind: FaultKind, pub detail: String }   // no backend's type in it
+pub struct Fault { pub kind: FaultKind, pub detail: String, reason: Option<Box<Why>> }   // no backend's type in it
 pub enum FaultKind {
     /// It did not happen and nothing was written; the same call may succeed later.
     Unavailable,
@@ -379,7 +379,9 @@ impl InputsStore for Sqlite { … }
   The SQLite backend runs a closure once: its writes are serial.
 - **`Fault` has kinds and no backend's type.** A rule can distinguish a temporary failure
   (`Unavailable`), damaged or incompatible storage (`Broken`) and a refused operation
-  (`Refused`). None of these faults is replaced by a value.
+  (`Refused`). None of these faults is replaced by a value. When work is paused
+  ([machines.md](machines.md) 7.3), the writer gives the reason with `Unavailable`.
+  Only this explicit reason may go to the caller. Storage diagnostics stay in the log.
 - **Ports are synchronous [one-way].** Every port method and both closures are plain
   functions; none is `async`, and no port may become so alone. A module function that opens
   a unit or a view is synchronous too; the entry and the reactions, which are asynchronous,
@@ -506,8 +508,17 @@ GitHub Actions (`.github/workflows/suite.yml`, Linux only: GitHub's macOS runner
 threads a process and run with SIP off, and the suite needs neither); that run replaces the
 manager's own rerun. Two jobs, two results: `suite` (`cargo check --workspace --all-targets
 --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest) and
-`e2e` (the Playwright specs, chromium and webkit). The perf suite (`perf/perf.config.ts`) is not
-in CI.
+`e2e` (the isolated release and the Playwright specs on Chromium and WebKit). The perf
+suite (`perf/perf.config.ts`) is not in CI.
+
+After the page and development build, `bash crates/workriver/tests/product.sh`
+checks the development symbols as a control, checks the product's dependency tree
+and builds `workriver` in its own empty target with no default features. It checks
+the unstripped file's symbols and strings and runs that file by absolute path.
+The internal restart case prepares a user, a scripted Claude program and a worker
+claim through the owners' functions. It uses the page API for project creation,
+delegation and the agents' states. The full browser case in product-path.md
+still needs the password form from C3.
 
 Reading a run with `gh`:
 

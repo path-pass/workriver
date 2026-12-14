@@ -6,8 +6,9 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::access::store::{AccessChanged, Bound, Own, Port, Standing, Token};
-use crate::ids::AgentId;
+use crate::access::{Secret, Why};
+use crate::access::store::{AccessChanged, Bound, Change, Own, Port, Restart, Standing, Token};
+use crate::ids::{AgentId, MachineId};
 
 /// The tables `access` registers at schema version 1: none.
 pub const V1: &[Table] = &[];
@@ -36,7 +37,59 @@ fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Pause {
+    proofs: Vec<(MachineId, Why)>,
+    restarts: std::collections::HashMap<MachineId, Restart>,
+    lifts: u64,
+}
+
+impl Pause {
+    pub(super) fn committed(&mut self, changes: &super::Raised) {
+        let paused = !self.proofs.is_empty();
+        for change in changes.of::<Change>() {
+            let proofs = &mut self.proofs;
+            match change {
+                Change::Ahead(id, why) if !proofs.iter().any(|(m, _)| m == id) => proofs.push((id.clone(), why.clone())),
+                Change::Ahead(..) => {}
+                Change::Restart(id, Some(r)) => { self.restarts.insert(id.clone(), r.clone()); }
+                Change::Restart(id, None) | Change::Removed(id) => {
+                    if matches!(change, Change::Removed(_)) { proofs.retain(|(m, _)| m != id); }
+                    self.restarts.remove(id);
+                }
+            }
+        }
+        if paused && self.proofs.is_empty() { self.lifts += 1; }
+    }
+
+    pub(super) fn older(&self, removing: Option<&MachineId>) -> Option<Why> {
+        let proofs = &self.proofs;
+        if proofs.iter().any(|(id, _)| Some(id) == removing) { return None }
+        proofs.first().map(|(_, why)| why.clone())
+    }
+}
+
 impl Port for Sqlite {
+    fn lifts(&self, _: Own) -> u64 {
+        self.pause.lock().unwrap().lifts
+    }
+
+    fn pending_restarts(&self, _: Own) -> Vec<(MachineId, Restart)> {
+        self.pause.lock().unwrap().restarts.iter().map(|(m, r)| (m.clone(), r.clone())).collect()
+    }
+
+    fn reaching<T, E: From<Fault>>(&self, _: Own, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
+        self.transaction(false, f)
+    }
+
+    fn older(&self, _: Own, removing: Option<&MachineId>) -> Option<Why> {
+        self.pause.lock().unwrap().older(removing)
+    }
+
+    fn change_access(&self, _: Own, unit: &mut Unit<'_>, change: Change) {
+        unit.raise(change);
+    }
+
     fn put_token(&self, _: Own, unit: &mut Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault> {
         let (kind, agent, generation) = kind(bound);
         unit.conn()
@@ -68,6 +121,31 @@ impl Port for Sqlite {
         Ok(Some(Token { bound, ended }))
     }
 
+    fn launch_tokens(&self, _: Own, view: &View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Secret, Secret)>, Fault> {
+        let mut query = view.conn().prepare_cached(
+            "SELECT kind, secret, ended_at FROM token WHERE agent_id=?1 AND generation=?2"
+        ).map_err(fault)?;
+        let mut rows = query.query(params![agent.as_str(), generation]).map_err(fault)?;
+        let broken = || Fault::new(FaultKind::Broken, format!("no unique live token pair for {agent} start {generation}"));
+        let (mut agent_token, mut sidecar_token) = (None, None);
+        while let Some(row) = rows.next().map_err(fault)? {
+            if row.get::<_, Option<String>>(2).map_err(fault)?.is_some() {
+                return Err(broken());
+            }
+            let token = match row.get::<_, String>(0).map_err(fault)?.as_str() {
+                "agent" if agent_token.is_none() => &mut agent_token,
+                "sidecar" if sidecar_token.is_none() => &mut sidecar_token,
+                _ => return Err(broken()),
+            };
+            *token = Some(Secret::read(row.get(1).map_err(fault)?).ok_or_else(broken)?);
+        }
+        match (agent_token, sidecar_token) {
+            (None, None) => Ok(None),
+            (Some(a), Some(s)) => Ok(Some((a, s))),
+            _ => Err(broken()),
+        }
+    }
+
     fn standing(&self, _: Own, view: &View<'_>, kind: Standing) -> Result<Option<String>, Fault> {
         let kind = match kind {
             Standing::User => "user",
@@ -78,15 +156,21 @@ impl Port for Sqlite {
             .map_err(fault)
     }
 
-    fn end_tokens(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, before: Option<u32>, reason: &str) -> Result<usize, Fault> {
+    fn end_tokens(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, why: crate::access::End) -> Result<usize, Fault> {
+        use crate::access::End;
+        let (before, only) = match why {
+            End::NewGeneration(g) => (Some(g), None),
+            End::LaunchFailed(g) | End::MachineRestarted(g) => (None, Some(g)),
+            End::Closed => (None, None),
+        };
         unit.conn()
             .execute(
                 &format!(
                     "UPDATE token SET ended_at = {NOW}, end_reason = ?2
                      WHERE agent_id = ?1 AND kind IN ('agent', 'sidecar') AND ended_at IS NULL
-                       AND (?3 IS NULL OR generation < ?3)"
+                       AND (?3 IS NULL OR generation < ?3) AND (?4 IS NULL OR generation = ?4)"
                 ),
-                params![agent.as_str(), reason, before],
+                params![agent.as_str(), why.reason(), before, only],
             )
             .map_err(fault)
     }

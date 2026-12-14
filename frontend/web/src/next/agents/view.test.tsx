@@ -132,6 +132,16 @@ describe("the picked agent's line", () => {
     expect(svc.mounts).toBe(1)
   })
 
+  it("shows a file refusal beside just that agent and keeps its other facts", async () => {
+    svc.live = [{ ...a1, file_refusal: 'older', unusable_reason: 'quota', unusable_since_ms: 500 }, { ...a1, id: 'a2', name: 'worker-4' }]
+    await view()
+    const reason = "this agent's file is older than what was stored from it"
+    const row = (id: string) => host.querySelector(`li[data-agent="${id}"] [data-says]`)!.textContent
+    expect(row('a1')).toContain(reason)
+    expect(row('a1')).toContain('waiting for quota')
+    expect(row('a2')).not.toContain(reason)
+  })
+
   it('the message it is held at is a link to it in the conversation', async () => {
     svc.live = [{ ...a1, waits: { held: { message: 'm7', since: new Date().toISOString() }, waiting: 1 } }]
     await view()

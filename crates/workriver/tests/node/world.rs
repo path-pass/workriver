@@ -4,10 +4,10 @@
 use workriver::access::{AgentRef, Role};
 use workriver::ids::{AgentId, IntentId, LineId, ProjectId, RepositoryId, TaskId};
 use workriver::projects::{self, Here, Model, NewProject, Source};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use workriver::agents::looks::Looks;
-use workriver::agents::{ActionId, AgentThings, Agents, ChildId, Conn, Consumer, Detected, Event, Fail, Killed, Launch, Observed, Runtime, SweepTarget};
+use workriver::agents::{AgentThings, Agents, Conn, Consumer, Detected, Event, MachineOrder, Runtime};
 use workriver::delivery::{self, Deliveries};
 use workriver_sidecar::protocol::FromDaemon;
 use workriver::work::{self, Delivery, Kind, NewIntent, NewLine, NewTask, NewWorker};
@@ -65,7 +65,7 @@ impl World {
         let user = n.user_of();
         let new = NewProject { title: "one".into(), manager: model("claude", None), lead: model("codex", Some("gpt-lead")) };
         let project = projects::add_project(n.b, &here, &user, &workriver::agents::RoleRows(n.b), &new).unwrap();
-        projects::add_machine(n.b, &user, &n.me, "here").unwrap();
+        projects::local_machine(n.b, &n.me, "here").unwrap();
         projects::add_machine(n.b, &user, &super::mid(B), "b").unwrap();
         let remote = projects::add_repository(n.b, &user, &project, "app", &Source::Remote { url: "https://example.org/app.git".into() }).unwrap();
         let local_here = projects::add_repository(n.b, &user, &project, "tools", &Source::Local { path: "/srv/tools".into(), machine: n.me.clone() }).unwrap();
@@ -132,7 +132,15 @@ impl World {
         let looks = Looks::default();
         let work = n.work(here);
         let ag = Agents { b: n.b, here, data: n.dir.path(), runtime: &Quiet, chat: n.chat, delivery: &deliveries, looks: &looks, work: &work };
-        Consumer::default().handle(&ag, Event::Changed, Instant::now()).failures
+        let mut consumer = Consumer::default();
+        let mut queue = std::collections::VecDeque::from([Event::Changed]);
+        let mut failures = Vec::new();
+        while let Some(event) = queue.pop_front() {
+            let handled = consumer.handle(&ag, event, Instant::now());
+            failures.extend(handled.failures);
+            queue.extend(handled.reports);
+        }
+        failures
     }
 
     /// A worker of the team, running on this machine.
@@ -142,7 +150,7 @@ impl World {
         (a, c)
     }
 
-    /// The harnesses installed on this machine, as X13 records them: exactly `names`.
+    /// Add these harnesses on this machine through X13.
     pub fn installed(&self, names: &[&str]) {
         let found: Vec<Detected> = names.iter().map(|h| Detected { harness: h.to_string(), path: "/bin/echo".into(), version: Some("1.0".into()), models: None }).collect();
         workriver::agents::record_harnesses(self.n.b, &self.n.me, &found).unwrap();
@@ -152,10 +160,8 @@ impl World {
     /// installed here, its launch complete (running, as [`World::team`] leaves a teamlead).
     pub fn blind_worker(&self, t: &Team, task: &TaskId, m: &Model) -> (AgentRef, Calling) {
         let installed = self.n.b.read(|v| workriver::agents::harnesses(self.n.b, v, &self.user, &self.n.me)).unwrap();
-        let mut names: Vec<&str> = installed.iter().filter(|h| h.installed()).map(|h| h.harness.as_str()).collect();
-        if !names.contains(&m.harness.as_str()) {
-            names.push(&m.harness);
-            self.installed(&names);
+        if !installed.iter().any(|h| h.installed() && h.harness == m.harness) {
+            self.installed(&[&m.harness]);
         }
         // Its working directory made here, so that a daemon that starts it finds it.
         let place = self.n.dir.path().join("place");
@@ -190,18 +196,11 @@ impl World {
     }
 }
 
-/// The runtime of [`World::pass`]: it starts, signals and reaches nothing. A pass asks it
-/// only to spawn a claim (after the sweep before it, which it never answers) and to sweep.
+/// A pass can order work, but this machine sends no reports.
 struct Quiet;
 
 impl Runtime for Quiet {
-    fn spawn(&self, _: &Launch) -> Result<ChildId, Fail> {
-        panic!("a pass spawns only once the sweep before the spawn is answered, which this runtime never does")
-    }
-
-    fn kill(&self, _: &AgentId, _: u32) -> Killed {
-        Killed::Signalled
-    }
+    fn order(&'static self, _: MachineOrder, _: &mut Vec<Event>) {}
 
     fn publish(&self, _: Conn, _: FromDaemon) -> bool {
         false
@@ -211,17 +210,7 @@ impl Runtime for Quiet {
 
     fn hang_up_all(&self) {}
 
-    fn observe(&self, _: &AgentId, _: u32) -> Observed {
-        panic!("a pass observes nothing")
-    }
-
     fn processes(&self) -> Result<workriver::agents::Seen, String> {
         Err("this runtime lists no processes".into())
     }
-
-    fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
-        Ok(None)
-    }
-
-    fn sweep(&self, _: &ActionId, _: &SweepTarget) {}
 }

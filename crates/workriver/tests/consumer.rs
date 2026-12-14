@@ -250,6 +250,8 @@ fn a_frame_of_a_superseded_connection_changes_nothing() {
     assert_ne!(old, new);
     let m = message(&t, "one");
     let action = t.row(&m).action();
+    t.tell(Event::Disconnected { conn: old });
+    t.tell(Event::LinkLost { conn: old });
     t.tell(Event::Frame { conn: old, frame: ended(action, p::EntryResult::NotDone, Some(reason::REFUSED), None) });
     t.run();
     assert_eq!(t.state(&m).0, State::Begun, "a frame of the old connection is no report");
@@ -885,6 +887,7 @@ fn a_hello_that_does_not_state_the_fact_empties_it() {
     assert_eq!(t.agent(&x).unusable_reason.as_deref(), Some("quota"));
     // The first hello this start sent states no fact.
     let hello = t.rig(&x, |r| r.sent.iter().find_map(|f| match f { ToDaemon::Hello(h) => Some(h.clone()), _ => None })).unwrap();
+    let hello = p::Hello { head: t.position(&x).unwrap().1, ..hello };
     assert_eq!(hello.unusable, None);
     t.handle(Event::Connected { conn: agents::Conn(9100), agent: x.clone(), generation: t.agent(&x).generation, hello: Box::new(hello) });
     assert_eq!(t.agent(&x).unusable_reason, None, "what a hello states is what holds");
@@ -964,6 +967,27 @@ fn a_starting_generation_the_machine_shows_dead_is_recorded_dead_and_its_close_c
 }
 
 // ---- round 2: evidence names its delivery ---------------------------------------------------
+
+#[test]
+fn a_late_sweep_cannot_close_a_start_the_row_does_not_show_stopped() {
+    let t = up();
+    let x = t.x();
+    lose(&t, &x);
+    t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let close = close_of(&t, &x);
+    let action = t.row(&close).action();
+    let lost = t.agent(&x);
+    t.m.dead.lock().unwrap().insert((x.clone(), 1));
+    t.tell(Event::Look { agent: x.clone() });
+    let end = t.run_to(|e| matches!(e, Event::Swept(s) if s.action.0 == action));
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    // Restore the row from before the look. The close itself is still owed.
+    t.k.w.n.put_row(&lost);
+    t.handle(end);
+    assert_eq!(t.agent(&x), lost);
+    assert_eq!(t.state(&close).0, State::Waiting);
+    t.no_failures();
+}
 
 #[test]
 fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
@@ -1166,8 +1190,7 @@ fn a_stopped_worker_s_waiting_message_goes_on_to_its_resume() {
 
 // T2: a position is a position in a file.
 
-/// The same file seen again with a head below the position is the same file: nothing is
-/// written at the `hello`, and nothing the position passed is applied again.
+/// A shorter file cannot replace this binding or disturb the others.
 #[test]
 fn a_hello_of_the_same_file_writes_no_position() {
     let t = up();
@@ -1175,8 +1198,31 @@ fn a_hello_of_the_same_file_writes_no_position() {
     let conn = t.consumer.borrow().bound(&x).unwrap().0;
     t.handle(Event::Frame { conn, frame: ToDaemon::Compacted { seq: 100 } });
     let before = position(&t, &x);
+    let other = manager_up(&t);
+    let kept = t.consumer.borrow().bound(&other).unwrap();
     hello_again(&t, &x, agents::Conn(8010), 5, None);
     assert_eq!(position(&t, &x), before);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, conn);
+    assert_eq!(t.consumer.borrow().bound(&other), Some(kept));
+    assert!(t.looks.of(&x, t.agent(&x).generation).file_older);
+    let refusal = |id| {
+        let w = &t.k.w;
+        let parts = w.n.b.read(|v| workriver::views::agent(w.n.b, v, &w.user, &t.looks, t.clock.get(), id)).unwrap();
+        serde_json::to_value(workriver::http::wire::agents::Agent::from(&parts)).unwrap()["file_refusal"].clone()
+    };
+    assert_eq!(refusal(&x), "older");
+    assert!(refusal(&other).is_null());
+    assert_eq!(t.agents_told.take(), 1, "a refusal moves the line without a row change");
+    hello_again(&t, &x, agents::Conn(8013), 5, None);
+    assert_eq!(t.agents_told.take(), 0, "the same refusal moves nothing");
+    hello_again(&t, &x, agents::Conn(8011), 100, None);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(8011));
+    assert!(!t.looks.of(&x, t.agent(&x).generation).file_older);
+    assert!(refusal(&x).is_null());
+    assert_eq!(t.agents_told.take(), 1, "the page learns when the refusal clears too");
+    hello_again(&t, &x, agents::Conn(8012), 0, Some("replacement"));
+    assert_eq!(t.agents_told.get(), 0, "the line did not move again");
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(8012));
 }
 
 #[test]
@@ -1319,10 +1365,9 @@ fn a_death_observed_again_changes_nothing() {
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
 }
 
-/// A launch observed dead: claimed again as before (12.4), not held; nothing of its file is
-/// read.
+/// A changed machine start has proved the old launch dead.
 #[test]
-fn a_launch_observed_dead_is_claimed_again() {
+fn a_dead_launch_of_the_previous_start_is_claimed_again() {
     let t = up();
     let x = t.x();
     t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
@@ -1332,14 +1377,7 @@ fn a_launch_observed_dead_is_claimed_again() {
     t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     t.m.dead.lock().unwrap().insert((x.clone(), g));
     t.restart_quiet();
-    for _ in 0..3 {
-        t.tell(Event::Changed);
-        t.run();
-        for a in t.deadlines.borrow_mut().drain(..).collect::<Vec<_>>() {
-            t.tell(Event::Look { agent: a });
-        }
-        t.run();
-    }
+    t.ag().previous_start_dead(&x, g).unwrap();
     assert_eq!(t.agent(&x).generation, g + 1, "claimed again");
 }
 
@@ -1356,6 +1394,7 @@ fn a_hello_that_fails_before_it_is_taken_leaves_the_bound_one_alone() {
         _ => None,
     }))
     .unwrap();
+    hello.head = t.position(&x).unwrap().1;
     hello.session = Some("fresh session value".into());
     t.k.w.n.raw().execute_batch("CREATE TRIGGER fail_hello BEFORE UPDATE OF session ON agent BEGIN SELECT RAISE(ABORT, 'temporary'); END").unwrap();
     let before = t.failures.borrow().len();
@@ -1386,17 +1425,28 @@ fn a_dead_generation_with_no_file_does_not_hold_the_next() {
 /// that generation, and a later read settles it (review of the real runtime, P2-6).
 #[test]
 fn a_launch_deadline_whose_read_fails_is_kept_until_a_read_settles_it() {
-    let t = T::new();
-    let x = t.x();
-    let g = t.agent(&x).generation;
+    let (t, x, g) = resuming();
     let raw = t.k.w.n.raw();
     raw.execute_batch("ALTER TABLE agent RENAME TO agent_away").unwrap();
     let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g }, t.clock.get());
     raw.execute_batch("ALTER TABLE agent_away RENAME TO agent").unwrap();
     assert!(!h.failures.is_empty(), "the read failed");
     assert_eq!(h.launches_again, vec![(x.clone(), g)], "the deadline is asked for again");
-    let h = t.consumer.borrow_mut().handle(&t.ag(), Event::LaunchDue { agent: x.clone(), generation: g }, t.clock.get());
-    assert!(h.failures.is_empty() && h.launches_again.is_empty(), "a read that settles it asks for nothing more");
+    let answered = || {
+        t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
+        let report = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { .. } } if *agent == x && *generation == g));
+        t.consumer.borrow_mut().handle(&t.ag(), report, t.clock.get())
+    };
+    *t.m.left.lock().unwrap() = Some(Err("the clock cannot be read".into()));
+    let h = answered();
+    assert_eq!(h.launches_again, vec![(x.clone(), g)]);
+    assert!(h.failures.is_empty() && h.launches.is_empty());
+    let left = std::time::Duration::from_secs(7);
+    *t.m.left.lock().unwrap() = Some(Ok(left));
+    let h = answered();
+    assert_eq!(h.launches, vec![(x, g, left)]);
+    assert!(h.failures.is_empty() && h.launches_again.is_empty());
+    t.no_failures();
 }
 
 
@@ -1801,6 +1851,7 @@ fn every_report_a_sidecar_states_is_applied_to_the_store() {
                     _ => None,
                 }))
                 .unwrap();
+                hello.head = at;
                 hello.state = h.state;
                 hello.turn = turn;
                 hello.unusable = h.unusable.clone();
@@ -2437,4 +2488,676 @@ fn x3_leaves_a_teamlead_with_a_pending_request_open_and_closes_none_the_user_clo
     u.run();
     assert!(!closes_by(&u, &lead).contains(&"workriver".to_string()), "closed already: {:?}", closes_by(&u, &lead));
     assert!(u.k.w.n.posted("team_closed").is_empty());
+}
+
+// Runtime 12.8: the test chooses when a report is taken, even when its
+// machine already knows the answer.
+#[test]
+fn a_close_can_arrive_between_a_look_and_its_report_of_death() {
+    let t = up();
+    let x = t.x();
+    t.cut(&x);
+    t.m.dead.lock().unwrap().insert((x.clone(), 1));
+    t.handle(Event::Look { agent: x.clone() });
+    assert_eq!(t.agent(&x).state, AgentState::Lost, "the look has not been reported yet");
+    let _ = t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+    let close = close_of(&t, &x);
+    assert_eq!(t.state(&close).0, State::Waiting);
+    t.run();
+    assert_eq!(t.state(&close).0, State::Effect);
+    assert_eq!(t.sweeps.borrow().len(), 1);
+    t.no_failures();
+}
+
+#[test]
+fn a_hello_can_bind_before_the_look_reports_a_held_lock() {
+    let t = up();
+    let x = t.x();
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), agents::Unknown::Held);
+    let conn = t.cars.borrow_mut().get_mut(&x).unwrap().conn.take().unwrap();
+    t.cars.borrow_mut().get_mut(&x).unwrap().r.step(Input::Disconnected);
+    t.handle(Event::Disconnected { conn });
+    assert_eq!(t.agent(&x).state, AgentState::Idle, "the look has not been reported yet");
+    t.connect(&x);
+    let hello = t.run_to(|e| matches!(e, Event::Connected { agent, .. } if *agent == x));
+    t.handle(hello);
+    t.run();
+    assert!(t.consumer.borrow().bound(&x).is_some());
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    assert_eq!(t.looks.of(&x, 1), agents::looks::Look::default());
+    t.no_failures();
+}
+
+fn resuming() -> (T, AgentId, u32) {
+    let t = up();
+    let x = t.x();
+    t.kill(&x);
+    let g = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    (t, x, g)
+}
+
+#[test]
+fn a_failed_launch_ends_both_tokens_in_the_same_unit() {
+    let (t, x, g) = resuming();
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.handle(Event::Changed);
+    let launch = t.m.last_launch.lock().unwrap().take().unwrap();
+    let db = t.k.w.n.raw();
+    let count = || db.query_row(
+        "SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2 AND ended_at IS NOT NULL AND end_reason='the launch failed'",
+        (x.as_str(), g), |r| r.get::<_, i64>(0)
+    ).unwrap();
+    let check = |live| {
+        for token in [&launch.agent_token, &launch.sidecar_token] {
+            assert_eq!(workriver::access::authenticate(t.k.w.n.b, token.expose()).is_ok(), live);
+        }
+    };
+    check(true);
+    db.execute_batch("CREATE TRIGGER refuse_end BEFORE UPDATE OF ended_at ON token
+                      BEGIN SELECT RAISE(ABORT,'cannot end a token'); END").unwrap();
+    let failed = t.run_to(|e| matches!(e, Event::Report { report: agents::Report::Spawned(Err(_), _), .. }));
+    t.handle(failed);
+    assert_eq!(t.agent(&x).state, AgentState::Starting, "a failed write rolls back the row too");
+    assert!(!t.failures.take().is_empty());
+    check(true);
+    db.execute_batch("DROP TRIGGER refuse_end").unwrap();
+    assert!(t.deadlines.borrow().contains(&x));
+    t.m.dead.lock().unwrap().insert((x.clone(), g));
+    t.deadline(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert!(t.agent(&x).start_error.is_some());
+    assert_eq!(count(), 2);
+    check(false);
+    t.no_failures();
+}
+
+#[test]
+fn a_close_can_arrive_before_a_spawn_failure_is_reported() {
+    let (t, x, g) = resuming();
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.handle(Event::Changed);
+    t.carry_out();
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    t.ag().close(&t.crew.team.tl, &x, g).unwrap();
+    t.m.dead.lock().unwrap().insert((x.clone(), g));
+    t.tell(Event::Look { agent: x.clone() });
+    t.run();
+    assert!(t.agent(&x).accounted());
+    t.no_failures();
+}
+
+#[test]
+fn the_deadline_and_the_kill_each_wait_for_their_report() {
+    let (t, x, g) = resuming();
+    *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
+    t.m.cannot_kill.store(true, std::sync::atomic::Ordering::SeqCst);
+    t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
+    let killed = || t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Kill(a, n) if *a == x && *n == g));
+    assert!(!killed(), "the deadline report is pending");
+    let deadline = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { .. } } if *agent == x && *generation == g));
+    t.handle(deadline);
+    assert!(killed());
+    assert!(!t.looks.of(&x, g).cannot_end, "the kill report is pending");
+    let kill = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Killed(..) } if *agent == x && *generation == g));
+    let h = t.consumer.borrow_mut().handle(&t.ag(), kill, t.clock.get());
+    assert!(t.looks.of(&x, g).cannot_end);
+    assert_eq!(h.launches_again, vec![(x.clone(), g)]);
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    assert!(h.failures.is_empty());
+}
+
+#[test]
+fn the_child_can_exit_before_the_spawn_report_is_taken() {
+    let (t, x, g) = resuming();
+    t.handle(Event::Changed);
+    t.carry_out();
+    let child = t.cars.borrow()[&x].child.unwrap();
+    t.cars.borrow_mut().get_mut(&x).unwrap().gone = true;
+    t.m.dead.lock().unwrap().insert((x.clone(), g));
+    t.handle(Event::ChildExited { agent: x.clone(), generation: g, child, error: Some("gone".into()) });
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    let spawn = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Spawned(Ok(c), _) } if *agent == x && *generation == g && *c == child));
+    t.handle(spawn.clone());
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    let next = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    t.run();
+    assert_eq!(t.agent(&x).generation, next);
+    t.handle(spawn);
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped, "the late report did not replace the new child");
+    t.no_failures();
+}
+
+#[test]
+fn a_machine_order_panic_begins_the_consumer_again() {
+    let t = T::new();
+    let x = t.x();
+    t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    *t.m.reads.lock().unwrap() = Some(tx);
+    *t.m.panic_observe.lock().unwrap() = Some(x);
+    let mut d = agents::Daemon::start(t.ag());
+    // Only the restarted consumer can get the deadline of the launch
+    // whose observation panicked. No further wake is supplied by the test.
+    while rx.recv().unwrap().0 != "deadline" {}
+    d.stop().unwrap();
+    assert_eq!(d.begun(), 2);
+    assert!(t.m.marks.lock().unwrap().contains(&Mark::AllHungUp));
+}
+
+#[test]
+fn the_machine_reads_a_start_once_at_opening_outside_the_consumer() {
+    let t = T::new();
+    let x = t.x();
+    t.k.w.n.raw().execute("UPDATE agent SET state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    *t.m.reads.lock().unwrap() = Some(tx);
+    let mut d = agents::Daemon::start(t.ag());
+    // An unbound frame makes the consumer end that connection.
+    d.put(Event::Frame { conn: agents::Conn(777), frame: ToDaemon::Head { head: 1 } });
+    let mut consumer = None;
+    let mut observation = None;
+    let mut deadline = None;
+    while consumer.is_none() || observation.is_none() || deadline.is_none() {
+        let (what, thread) = rx.recv().unwrap();
+        match what {
+            "hang_up" => consumer = Some(thread),
+            "observe" => observation = Some(thread),
+            "deadline" => deadline = Some(thread),
+            _ => unreachable!(),
+        }
+    }
+    d.stop().unwrap();
+    assert_ne!(observation, consumer);
+    assert_ne!(deadline, consumer);
+    assert!(rx.try_iter().all(|(what, _)| what != "deadline"), "one deadline at opening");
+}
+
+#[test]
+fn a_failed_process_read_is_not_an_empty_list() {
+    let t = T::new();
+    let Err(e) = t.ag().processes() else { panic!("a failed read gave a list") };
+    assert!(e.to_string().contains("the test's machine lists no processes"), "{e}");
+}
+
+#[test]
+fn x2_a_team_stopped_before_the_first_give_gets_its_close_first() {
+    let t = up();
+    let x = t.x();
+    let db = t.k.w.n.raw();
+    db.execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
+    let conn = agents::Conn(9070);
+    hello_again(&t, &x, conn, t.position(&x).unwrap().1, None);
+    assert_eq!(closes_by(&t, &x), vec!["workriver"]);
+    assert!(given_on(&t, conn, &close_of(&t, &x)));
+    t.no_failures();
+}
+
+#[test]
+fn x2_a_failed_close_never_gives_an_empty_first_batch() {
+    let t = up();
+    let x = t.x();
+    let db = t.k.w.n.raw();
+    db.execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
+    db.execute_batch("CREATE TRIGGER no_close BEFORE INSERT ON delivery WHEN NEW.kind='close' BEGIN SELECT RAISE(ABORT,'no close'); END").unwrap();
+    let conn = agents::Conn(9071);
+    hello_again(&t, &x, conn, t.position(&x).unwrap().1, None);
+    let out = t.m.out.lock().unwrap();
+    assert!(!out.iter().any(|o| matches!(o, Out::Publish(c, _) if *c == conn)));
+    assert!(out.iter().any(|o| matches!(o, Out::HangUp(c) if *c == conn)));
+    assert!(!t.failures.borrow().is_empty());
+}
+
+#[test]
+fn x25_issues_both_tokens_before_the_machine_starts_work() {
+    let t = up();
+    let x = t.x();
+    t.kill(&x);
+    let g = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    let db = t.k.w.n.raw();
+    let count = || db.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2", (x.as_str(), g), |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count(), 0);
+    t.handle(Event::Changed);
+    assert_eq!(count(), 2);
+    t.handle(Event::Changed);
+    assert_eq!(count(), 2);
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    t.no_failures();
+}
+
+#[test]
+fn x25_rollback_leaves_no_token_or_order() {
+    let t = up();
+    let x = t.x();
+    t.kill(&x);
+    let g = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    let db = t.k.w.n.raw();
+    db.execute_batch("CREATE TRIGGER no_pair BEFORE INSERT ON token WHEN NEW.kind='sidecar' BEGIN SELECT RAISE(ABORT,'no pair'); END").unwrap();
+    t.handle(Event::Changed);
+    assert_eq!(db.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2", (x.as_str(), g), |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert!(!t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Spawn(..) | Out::Sweep(..))));
+    assert!(!t.failures.borrow().is_empty());
+}
+
+#[test]
+fn x25_a_close_before_approval_never_asks_the_machine_to_start_or_end() {
+    let (t, x, g) = resuming();
+    t.ag().close(&t.crew.team.tl, &x, g).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    *t.m.reads.lock().unwrap() = Some(tx);
+    t.handle(Event::Changed);
+    assert!(!rx.try_iter().any(|(what, _)| what == "deadline"), "no launch to time");
+    assert!(!t.m.out.lock().unwrap().iter().any(|o| matches!(o, Out::Spawn(..) | Out::Kill(..))));
+    let db = t.k.w.n.raw();
+    assert_eq!(db.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2", (x.as_str(), g), |r| r.get::<_, i64>(0)).unwrap(), 0);
+    t.run();
+    assert!(t.agent(&x).accounted());
+    t.no_failures();
+}
+
+#[test]
+fn x25_reopening_a_claim_approves_once_and_never_replaces_an_ended_pair() {
+    let (t, x, g) = resuming();
+    let not_started = Event::Report { agent: x.clone(), generation: g, report: agents::Report::Observed { shows: agents::Observed::NotStarted, left: Some(Ok(None)) } };
+    t.restart_quiet();
+    t.handle(not_started.clone());
+    t.handle(not_started.clone());
+    let spawns = || t.m.out.lock().unwrap().iter().filter(|o| matches!(o, Out::Spawn(a, n, _) if *a == x && *n == g)).count();
+    assert_eq!(spawns(), 1);
+    let first = t.m.last_launch.lock().unwrap().take().unwrap();
+    t.restart_quiet();
+    t.handle(not_started.clone());
+    let again = t.m.last_launch.lock().unwrap().take().unwrap();
+    assert!(first.agent_token == again.agent_token && first.sidecar_token == again.sidecar_token);
+    let order = agents::MachineOrder::Start(again);
+    let encoded = workriver::link::wire::Frame::encode(&order).unwrap();
+    let decoded: agents::MachineOrder = encoded.decode().unwrap();
+    let printed = format!("{order:?}{decoded:#?}{encoded:?}{encoded:#?}");
+    let agents::MachineOrder::Start(launch) = decoded else { panic!("expected a start") };
+    for (sent, received) in [(&first.agent_token, launch.agent_token), (&first.sidecar_token, launch.sidecar_token)] {
+        assert!(*sent == received);
+        assert!(!printed.contains(sent.expose()) && !format!("{received:?}").contains(sent.expose()));
+    }
+    t.no_failures();
+    let db = t.k.w.n.raw();
+    assert_eq!(db.execute("UPDATE token SET ended_at='2026-01-01T00:00:00Z' WHERE agent_id=?1 AND generation=?2", (x.as_str(), g)).unwrap(), 2);
+    t.restart_quiet();
+    t.handle(not_started);
+    assert_eq!(spawns(), 0);
+    assert!(!t.failures.borrow().is_empty());
+}
+
+#[test]
+fn a_repeated_deadline_report_asks_for_one_end_until_the_machine_answers() {
+    let (t, x, g) = resuming();
+    *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
+    let due = Event::Report { agent: x.clone(), generation: g, report: agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)) } };
+    t.handle(due.clone());
+    // A start's acceptance may arrive while the machine still owes the kill.
+    t.handle(Event::Report { agent: x.clone(), generation: g, report: agents::Report::Accepted { left: Ok(Some(std::time::Duration::ZERO)) } });
+    t.handle(due);
+    assert_eq!(t.m.out.lock().unwrap().iter().filter(|o| matches!(o, Out::Kill(a, n) if *a == x && *n == g)).count(), 1);
+    t.no_failures();
+}
+
+#[test]
+fn three_passes_before_a_report_give_each_order_once() {
+    let (t, x, g) = resuming();
+    for _ in 0..3 {
+        t.handle(Event::Changed);
+    }
+    let reports = |matches: fn(&agents::Report) -> bool| t.queue.borrow().iter().filter(|e| {
+        matches!(e, Event::Report { agent, generation, report } if *agent == x && *generation == g && matches(report))
+    }).count();
+    assert_eq!(reports(|r| matches!(r, agents::Report::Spawned(..))), 1);
+    assert_eq!(reports(|r| matches!(r, agents::Report::Accepted { .. })), 1);
+    t.restart_quiet();
+    for _ in 0..3 {
+        t.handle(Event::Look { agent: x.clone() });
+    }
+    assert_eq!(reports(|r| matches!(r, agents::Report::Observed { .. })), 1);
+    t.no_failures();
+}
+
+#[test]
+fn a_timer_already_asked_waits_for_its_report() {
+    let (t, x, g) = resuming();
+    let due = Event::LaunchDue { agent: x.clone(), generation: g };
+    let count = || t.queue.borrow().iter().filter(|e| {
+        matches!(e, Event::Report { agent, generation, report: agents::Report::Deadline { .. } } if *agent == x && *generation == g)
+    }).count();
+    t.handle(due.clone());
+    t.handle(due.clone());
+    assert_eq!(count(), 1);
+    let report = t.run_to(|e| matches!(e, Event::Report { report: agents::Report::Deadline { .. }, .. }));
+    t.handle(report);
+    t.handle(due);
+    assert_eq!(count(), 1);
+    t.no_failures();
+}
+
+#[test]
+fn a_lock_released_before_the_look_reports_is_still_seen() {
+    let t = up();
+    let x = t.x();
+    t.cut(&x);
+    t.m.shows.lock().unwrap().insert((x.clone(), 1), agents::Unknown::Held);
+    let look = Event::Look { agent: x.clone() };
+    t.handle(look.clone());
+    // The lock's waiter can wake us before the machine queues its first answer.
+    t.m.dead.lock().unwrap().insert((x.clone(), 1));
+    t.handle(look);
+    assert_eq!(t.queue.borrow().iter().filter(|e| matches!(e, Event::Report { agent, report: agents::Report::Observed { .. }, .. } if *agent == x)).count(), 1);
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn x25_team_stopped_while_x2_cannot_write_its_close() {
+    let (t, x, g) = resuming();
+    let db = t.k.w.n.raw();
+    db.execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
+    db.execute_batch("CREATE TRIGGER no_close BEFORE INSERT ON delivery WHEN NEW.kind='close' BEGIN SELECT RAISE(ABORT,'no close'); END").unwrap();
+    t.handle(Event::Changed);
+    assert!(!t.failures.borrow().is_empty(), "X2 could not write the close");
+    let tokens: i64 = db.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2", (x.as_str(), g), |r| r.get(0)).unwrap();
+    let spawned = t.m.out.lock().unwrap().iter().filter(|o| matches!(o, Out::Spawn(a, n, _) if *a == x && *n == g)).count();
+    assert_eq!((tokens, spawned), (0, 0), "X25's team check");
+}
+
+#[test]
+fn a_lost_first_look_still_asks_for_the_launch_time_on_reopening() {
+    let (t, x, g) = resuming();
+    t.restart_quiet();
+    let took_time = |e: &Event| matches!(e, Event::Report {
+        agent, generation, report: agents::Report::Observed { left: Some(_), .. }
+    } if *agent == x && *generation == g);
+    assert!(t.queue.borrow().iter().any(took_time));
+    t.queue.borrow_mut().retain(|e| !took_time(e));
+    t.handle(Event::LinkOpened { machine: t.k.w.n.me.clone() });
+    assert!(t.queue.borrow().iter().any(took_time), "the first answer was lost");
+    t.no_failures();
+}
+
+#[test]
+fn a_lost_start_order_is_looked_at_and_given_with_the_same_pair() {
+    let (t, x, g) = resuming();
+    t.handle(Event::Changed);
+    let first = t.m.last_launch.lock().unwrap().take().unwrap();
+    t.queue.borrow_mut().clear();
+    t.handle(Event::LinkOpened { machine: t.k.w.n.me.clone() });
+    assert!(t.queue.borrow().iter().any(|e| matches!(e, Event::Report {
+        agent, generation, report: agents::Report::Observed { left: Some(_), .. }
+    } if *agent == x && *generation == g)));
+    t.handle(Event::Report { agent: x, generation: g, report: agents::Report::Observed {
+        shows: agents::Observed::NotStarted, left: Some(Ok(None)),
+    }});
+    let repeated = t.m.last_launch.lock().unwrap().take().unwrap();
+    assert_eq!(first.generation, repeated.generation);
+    assert!(first.agent_token.expose() == repeated.agent_token.expose());
+    assert!(first.sidecar_token.expose() == repeated.sidecar_token.expose());
+    t.no_failures();
+}
+
+#[test]
+fn a_dead_start_found_after_its_deadline_is_not_started_again() {
+    let (t, x, g) = resuming();
+    t.restart_quiet();
+    t.handle(Event::Report { agent: x.clone(), generation: g, report: agents::Report::Observed {
+        shows: agents::Observed::Dead, left: Some(Ok(Some(std::time::Duration::ZERO))),
+    }});
+    assert_eq!(t.agent(&x).generation, g);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn a_spawn_failure_before_the_launch_tokens_exist_changes_nothing() {
+    let (t, x, g) = resuming();
+    let before = t.agent(&x);
+    assert_eq!(before.state, AgentState::Starting);
+    t.handle(Event::Report {
+        agent: x.clone(), generation: g,
+        report: agents::Report::Spawned(Err(agents::Fail::Failed("no child".into())), Default::default()),
+    });
+    assert_eq!(t.agent(&x), before);
+    t.no_failures();
+}
+
+#[test]
+fn a_spawn_failure_can_only_settle_its_own_machines_start() {
+    let (t, x, g) = resuming();
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.handle(Event::Changed);
+    let failed = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Spawned(Err(_), _) }
+        if agent == &x && *generation == g));
+    let before = t.agent(&x);
+    assert_eq!(before.state, AgentState::Starting);
+    let other = workriver::projects::Here { me: node::mid(node::B) };
+    let ag = agents::Agents { here: &other, ..t.ag() };
+    let h = agents::Consumer::default().handle(&ag, failed.clone(), t.clock.get());
+    assert!(h.failures.is_empty(), "{:?}", h.failures);
+    assert_eq!(t.agent(&x), before);
+    t.handle(failed);
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no child"));
+    t.no_failures();
+}
+
+#[test]
+fn a_spawn_failure_after_reopening_finds_the_order_in_the_row() {
+    let (t, x, g) = resuming();
+    t.handle(Event::Changed);
+    t.restart_quiet();
+    let failed = Event::Report {
+        agent: x.clone(), generation: g,
+        report: agents::Report::Spawned(Err(agents::Fail::Failed("no child".into())), Default::default()),
+    };
+    t.handle(failed.clone());
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some("no child"));
+    t.handle(failed);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn after_reopening_the_deadline_and_the_proof_of_death_can_arrive_separately() {
+    let (t, x, g) = resuming();
+    t.restart_quiet();
+    let report = |report| t.handle(Event::Report { agent: x.clone(), generation: g, report });
+    report(agents::Report::Deadline { left: Ok(Some(std::time::Duration::ZERO)) });
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    report(agents::Report::Observed { shows: agents::Observed::Dead, left: None });
+    assert_eq!(t.agent(&x).generation, g);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}
+
+#[test]
+fn only_a_result_stated_after_rebinding_can_prove_a_delivery_missing_from_a_copy() {
+    use workriver::projects;
+    for (restore, offline) in [(false, false), (true, true), (true, false)] {
+        let t = up();
+        let w = &t.k.w;
+        let x = t.x();
+        let db = w.n.raw();
+        let copy = t.dir.path().join("copy");
+        db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
+        let m = message(&t, "since the copy");
+        started(&t, "h");
+        t.cut(&x);
+        let result = || t.line(&x, json!({"t": "output", "turn": "h", "text": "done"}));
+        if offline { result(); }
+        if restore {
+            db.execute("ATTACH ?1 AS previous", [copy.to_str().unwrap()]).unwrap();
+            // Put back the records changed since the copy, leaving the agent's file alone.
+            for table in ["delivery", "message", "agent", "agent_position"] {
+                db.execute_batch(&format!("DELETE FROM {table}; INSERT INTO {table} SELECT * FROM previous.{table};")).unwrap();
+            }
+        }
+        t.published.borrow_mut().clear();
+        t.begin();
+        t.connect(&x);
+        t.run();
+        let conn = t.consumer.borrow().bound(&x).unwrap();
+        assert_eq!(t.published.borrow().iter().any(|(a, f)| a == &x && matches!(f,
+            p::FromDaemon::Give { deliveries } if deliveries.iter().any(|d| d.id == prompt_id(&t, &m)))), !restore);
+        if !offline { result(); }
+        t.line(&x, json!({"t":"ended","turn":"h","how":"completed"}));
+        t.no_failures();
+        assert_eq!(t.consumer.borrow().bound(&x), Some(conn));
+        assert_eq!(t.agent(&x).state, AgentState::Idle);
+        let write = projects::add_machine(w.n.b, &w.user, &node::mid(node::C), "more");
+        if !restore || offline {
+            write.unwrap();
+            if !restore { assert_eq!(t.state(&m).0, State::Effect); }
+        } else {
+            let fault = write.unwrap_err();
+            assert_eq!(fault.code(), "older.delivery");
+            let reason = fault.to_string();
+            assert!(reason.contains("older.delivery"), "{reason}");
+            assert!(reason.contains("an agent on here holds a message this data does not have"), "{reason}");
+            assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &w.n.me).is_err());
+            assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).is_err());
+            assert!(w.n.b.read(|v| projects::show_project(w.n.b, v, &w.user, &w.project)).is_ok());
+        }
+    }
+}
+
+fn pause_on_b(t: &T) {
+    let w = &t.k.w;
+    let id = &w.manager.id;
+    w.n.raw().execute("UPDATE agent SET machine_id=?1 WHERE id=?2", [node::B, id.as_str()]).unwrap();
+    let conn = t.consumer.borrow().bound(id).unwrap().0;
+    t.handle(Event::Frame { conn, frame: ended(delivery::order_id(&ThingId::new()), p::EntryResult::Effect, None, None) });
+    assert!(workriver::access::older(w.n.b).unwrap().contains("on b holds"));
+}
+
+fn lift(t: &T) {
+    let w = &t.k.w;
+    workriver::projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    t.run();
+    t.no_failures();
+}
+
+#[test]
+fn pause_keeps_a_spawned_harness_not_yet_up_and_reads_its_first_state_at_the_lift() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
+    t.kill(&x);
+    t.defer_up.set(true);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
+    t.run();
+    assert!(t.consumer.borrow().bound(&x).is_some());
+    t.cut(&x);
+    pause_on_b(&t);
+    t.published.borrow_mut().clear();
+    t.connect(&x);
+    let conn = t.cars.borrow()[&x].conn.unwrap();
+    t.run();
+    t.harness_up(&x);
+    assert!(!t.published.borrow().iter().any(|(id, _)| id == &x));
+    assert_eq!(t.cars.borrow()[&x].conn, Some(conn));
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    assert!(t.consumer.borrow().bound(&x).is_none());
+    // Admission on the data side is by the current connection. The
+    // sidecar itself waits for the give before sending its reports.
+    let head = Event::Frame { conn, frame: ToDaemon::Head { head: 0 } };
+    let handled = t.consumer.borrow_mut().handle(&t.ag(), head, t.clock.get());
+    assert!(handled.output);
+    t.after(handled);
+    lift(&t);
+    assert_eq!(t.consumer.borrow().bound(&x), Some((conn, 2)));
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    assert_eq!(t.agent(&x).session.as_deref(), Some("s2"));
+}
+
+#[test]
+fn pause_binds_a_running_harness_and_gives_what_is_owed_only_at_the_lift() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cut(&x);
+    let m = t.post(t.lead(), &x, "owed");
+    pause_on_b(&t);
+    t.published.borrow_mut().clear();
+    t.connect(&x);
+    t.run();
+    let bound = t.consumer.borrow().bound(&x).unwrap();
+    let frames = || t.published.borrow().iter().filter(|(id, _)| id == &x).map(|(_, f)| f.clone()).collect::<Vec<_>>();
+    assert!(matches!(&frames()[..], [p::FromDaemon::Give { deliveries }, p::FromDaemon::Events { .. }] if deliveries.is_empty()));
+    t.handle(Event::Give { thing: m.clone(), agent: x.clone() });
+    t.run();
+    assert_eq!(t.state(&m).0, State::Waiting);
+    lift(&t);
+    assert_eq!(t.consumer.borrow().bound(&x), Some(bound));
+    assert_eq!(t.state(&m).0, State::Begun);
+    assert_eq!(t.rig(&x, |r| r.prompt_writes(&prompt_id(&t, &m))), 1);
+    assert_eq!(frames().iter().filter(|f| matches!(f, p::FromDaemon::Events { .. })).count(), 1);
+}
+
+#[test]
+fn pause_cannot_be_renewed_by_a_late_entry_from_a_removed_machine() {
+    let t = up();
+    let id = manager_up(&t);
+    let conn = t.consumer.borrow().bound(&id).unwrap().0;
+    pause_on_b(&t);
+    lift(&t);
+    t.handle(Event::Frame { conn, frame: ended(delivery::order_id(&ThingId::new()), p::EntryResult::Effect, None, None) });
+    t.no_failures();
+    assert!(workriver::access::older(t.k.w.n.b).is_none());
+}
+
+#[test]
+fn pause_holds_the_first_give_and_the_background_close_until_the_lift() {
+    let t = T::new();
+    manager_up(&t);
+    let x = t.x();
+    pause_on_b(&t);
+    t.sidecar(&x, 1);
+    t.k.w.n.raw().execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
+    t.handle(Event::Changed);
+    t.run();
+    t.no_failures();
+    assert!(closes_by(&t, &x).is_empty());
+    assert!(!t.published.borrow().iter().any(|(id, _)| id == &x));
+    let refused = t.ag().resume(&t.crew.team.tl, &x).unwrap_err();
+    assert_eq!(refused.code(), "older.delivery");
+    assert!(refused.to_string().contains("on b holds"));
+    lift(&t);
+    assert_eq!(closes_by(&t, &x), vec!["workriver"]);
+    assert_eq!(t.agent(&x).state, AgentState::Closed);
+}
+
+#[test]
+fn pause_does_not_use_up_a_bound_launch_deadline() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
+    t.kill(&x);
+    t.defer_up.set(true);
+    let g = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    t.run();
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().1, g);
+    pause_on_b(&t);
+    t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
+    let w = &t.k.w;
+    workriver::projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    let result = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Killed(..) }
+        if agent == &x && *generation == g));
+    t.handle(result);
+    // The machine sent the signal. Only the exit proves the death.
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
 }

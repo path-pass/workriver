@@ -66,6 +66,7 @@ export function AgentLine({ agent: a, team, intentNo, tasks, nameOf, picked, onP
         {l.says && <span className={TONE[l.tone]}>{say(l.says)}</span>}
         {l.closing && <OrderWords order={l.closing} />}
         {fact && <span className={TONE[fact.tone]} data-beside="">· {say(fact)}</span>}
+        {a.file_refusal && <span className={TONE.hold}>· {t(`beside.${a.file_refusal}`)}</span>}
       </p>
       {h && (
         <p className="mt-0.5 text-xs text-ink" data-held="">

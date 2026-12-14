@@ -99,8 +99,10 @@ flowchart LR
 
 ### 2.1 The machine service's own start
 
-- The data directory is the owner's alone. The machine service makes it with mode 700 if
-  it is not there. One that is there is used only when it is a directory (not a link),
+- The data directory is the owner's alone. Both product services need its settings
+  ([services.md](services.md) 10). If the directory is missing, both refuse before
+  making or locking anything. The development build still makes it with mode 700
+  (the manager, 2026-12-15). One that is there is used only when it is a directory (not a link),
   owned by the machine service's effective user, with no group or other permission bit; anything else is refused
   before its lock or its store is opened, and the refusal says how to fix it (`chmod 700`).
   **That is all that is checked**: what is in the directory (the store's files among it) is
@@ -119,12 +121,25 @@ flowchart LR
   build's `claim`): never through a link, never with a wait (a FIFO there is refused, not
   waited on), only a regular file; so a lock path that is anything else is refused before
   anything of the directory is written.
-- Its listener is bound right after its record is opened, before anything that could act
-  starts: a machine service that cannot have its port stops there (14.1.1's order).
-- **It ends the sidecars of before**, before it opens its WebSocket to the data service:
-  each is sent KILL and nothing else, and the ones it could not end are named on that
-  connection's opening ([services.md](services.md) 5.3; 2.6, case 1). A sidecar lives and
-  ends with its machine service, so no sidecar is ever served by another start of it.
+- In L1 it opens its record before touching previous sidecars. If that fails they
+  stay alive. It ends them before binding its local listener, then opens the link
+  on the socket file. This replaces the single process order in 14.1.1.
+- **It ends the previous sidecars** before it opens its WebSocket to the data service.
+  It lists the processes and the instance directories under `agents/` before any send.
+  Failure to list either stops the start. A free instance lock proves the sidecar gone
+  (6.0, B1). For a held lock whose file does not yet identify a live sidecar of the
+  recorded start, it looks again every `look_first` (250 ms), for at most `look_most`
+  (5 s) across all such locks. The process named by the file must have a descriptor
+  of that file open. This does not prove which process holds the lock. The send checks
+  the exact marker in the process's own environment (6.2). It sends only KILL, once.
+  After the sends it allows 3 s in all for the locks to come free (6.4).
+  The lock's file, `harness.json` and `launch.json` are read without waiting or following
+  a link, only as regular files of at most 4 KiB, 64 KiB and 1 MiB respectively.
+  At either bound, or when a check or send fails, the opening names the agent and
+  its start number if known ([services.md](services.md) 5.3). One unreadable instance
+  does not stop the machine. The changed machine start tells the data service of the
+  other sidecars' deaths. An ordinary look at an agent the data service has not
+  shown closed handles a harness left behind (6.5).
 - It reads the user's login shell's PATH once: it runs the login shell (`$SHELL -l -c`)
   with a command that prints the PATH between two marker lines, and takes what is between
   them only when both markers came, within 64 KiB, and the shell exited with success, all
@@ -143,10 +158,9 @@ flowchart LR
   That does not change what the system shows of the machine service's own environment,
   and no environment is evidence against a process (6.0, A2): it is left out by its name
   alone.
-- Its runtime is made with a sender into its one queue up the WebSocket
-  ([services.md](services.md) 4.1): a child's exit comes back through it as an
-  observation, a sweep's completion as that order's report (the trait needs no method
-  for this).
+- Its queue sends observations and child exits over the WebSocket. Launch, end
+  and sweep results go by HTTP to the data service's consumer queue (M8,
+  [services.md](services.md) 4.1 and 6.2).
 
 ### 2.2 Starting a sidecar (`Runtime::spawn`)
 
@@ -180,7 +194,7 @@ In this order, without waiting for the child, **and with the agent's lock held f
    | `home`, `port` | The data directory and the local API's port, for the agent's command line. **The port is not changed while an agent runs**: it is in this file and in the harness's environment, and neither is read again. A machine service that starts again, on any port, ends every sidecar of before (2.1), and the agents started again are given its port |
    | `path` | The login shell's PATH of 2.1 |
    | `marker` | `<agent id>/<generation>/<tag>` (section 6.2) |
-3. Start `workriver host --dir <that directory>`: the machine service's own executable, in a session
+3. Start `workriver host --lock-fd N <that directory>`: the machine service's own executable, in a session
    of its own (`setsid`), standard input from `/dev/null`, output and errors appended to
    `sidecar.log` there (moved to `sidecar.log.1` first when over 10 MiB; a link under that
    name is removed and the log made new). **It inherits its standard streams and the
@@ -249,10 +263,12 @@ sets it, and no read: after a restart the runtime keeps none, and the look reads
    **before anything else**: the same open file the machine service locked, so the call succeeds
    and shows that it holds the lock. It uses that descriptor only if it is `<dir>/lock`
    (the same device and file as that name) and never opens the name in its place; it
-   marks it to close at an exec again, before it starts anything. Started by hand with
-   no descriptor, it opens that file and makes the same call. Not taken, or not that
-   file: it logs and exits with a status of its own (75): at most one sidecar and one
-   harness of an agent. It tries once.
+   marks it to close at an exec again, before it starts anything. Only the machine
+   service starts the product's hidden `host`. Its directory is positional. Without
+   `--lock-fd` the command reports the missing argument and exits with 2. Only the
+   library and development entry allow a start by hand without a descriptor, opening
+   the file themselves. A descriptor other than the lock or a lock it cannot take
+   is reported and ends the start with 75. It tries once.
 2. Reads `launch.json`, then **writes who it is into the lock's file**: its pid, start
    time, boot and start number (truncated and written whole; the lock's holder is its
    only writer), as the machine service does with its own lock (2.1), and **into exactly one
@@ -323,7 +339,7 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
 - The sidecar goes on: the harness runs, the turn continues, every event is written to the
   file. Its connection is gone when its machine service is, and also while that service
   is cut off from the data service, which closes its sidecars' connections and answers a
-  connect with 503 meanwhile ([services.md](services.md) 5.3). The agent's own commands
+  connect with 503 meanwhile ([services.md](services.md) 5.3). From L3 the agent's own commands
   are kept by the machine service while it lives (services.md 7) and fail while it is
   gone; that is the agent's to see.
 - It connects again after 250 ms, doubling to 5 s, with jitter, **without limit**: a
@@ -337,9 +353,10 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   unknown; or `refused`, 3.2):
   - A sidecar that has started no harness exits at once. It holds nothing.
   - One whose token is ended and whose harness runs is a process of a start the row has
-    left (runtime.md 12.4): one its machine service could not end at its start (2.1). It
-    stays, tries again every 60 s, is in the process list under its marker, and is ended
-    by the user's sweep (6.4). No reaction signals it.
+    left (runtime.md 12.4), or of a start its machine service could not end at its start
+    (2.1, 2.7: the row stays lost at it). It stays, tries again every 60 s, is in the
+    process list under its marker, and is ended by the user's sweep (6.4). No reaction
+    signals it.
   - One sent `refused` (3.2) carries out section 6.1 at once and exits.
 - **A signal to the sidecar** (TERM, INT, HUP: a sweep, or a hand) is a close by hand: it
   carries out section 6.1 and reports `closed`. With no close arrived S7 records it as
@@ -356,7 +373,7 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
 
 | Sees | Answers |
 |---|---|
-| The sweep before that start's spawn was asked of this runtime, and neither the spawn was made nor the launch failed (2.2) | `NotStarted`, without looking: nothing of it runs, and it is not dead. The consumer leaves the row as it is, claims nothing over it, and asks for the sweep before its spawn (section 9) |
+| The machine accepted the start and has neither spawned nor failed it (2.2). Or, at opening, the look for a row still `starting` shows nothing running and the machine has no record of that order | `NotStarted`. In the first case the machine knows this without looking. The consumer leaves the row as it is, claims nothing over it, and sends the same start order (section 9) |
 | The instance lock cannot be taken (it tries; if it got it, it holds it across the look and releases it after). A sidecar holds it, from before its `launch.json` was written (6.0, B1); or an execution of this runtime does, and the look comes again at its end. The look also says whether the lock's file names a live sidecar of the start `launch.json` names, for the page and for 6.4: "held, by nothing identified" is shown as that | `NotKnown` |
 | The lock is free, and `harness.json` is absent, names another start, or names a process (`pid`, `start`, under `boot`) that is not running (another boot; no process of this account with that pid and start; or one that has exited and is not reaped) | `Dead` |
 | The directory, `harness.json` or the process cannot be read or looked at; the file makes no sense, or is not a regular file of at most 64 KiB (it is opened without a wait and without following a link); or it names a process but not whole: an identity is `pid`, `start`, `pgid`, `sid` and `boot` all there, and the boot of this run could be read to compare, and a `start` of 0 (what an older sidecar wrote when it could not read one) is no start | `NotKnown`, the reason logged; looked at again as a running harness is. **`Dead` only on evidence** |
@@ -438,12 +455,13 @@ close that cannot complete (6.4).
 
 ### 2.7 A launch always ends
 
-A row cannot stay `starting` for ever. **A close asked while it is `starting` waits as a
+Before X25 a close prevents the order. After X25 there is one O1 for Before
+and spawn. A team stop before the first batch requires X2's close in that batch.
+**A close asked while the launch is in progress waits as a
 delivery** (the user's decision 86, which replaces decision 80: no refusal, and
 the page does not disable Close). Its row is all that says it arrived, from its arrival. When the sidecar
 says `hello` the close is in its first `give` and has the smallest number, so it
-closes at once: no harness is started if none was, and no prompt is written (2.3). There is no way to call a start
-back. If the sidecar never connects, the launch deadline below fails the launch, the
+closes at once: no harness is started if none was, and no prompt is written (2.3). A pause can hold that batch (3.4). If the sidecar never connects, the launch deadline below fails the launch, the
 start is known dead, and the data service carries the close out through the machine
 service as any close of a dead start (runtime.md 12.2; [delivery.md](delivery.md) R8:
 the marker sweep, then `closed`).
@@ -455,7 +473,8 @@ the marker sweep, then `closed`).
 | The harness exits, or refuses its handshake or its thread, before "up" | The sidecar reports `state stopped` with the reason (2.4); X11 fails it |
 | **The row is still `starting` at the launch deadline** (the sidecar never said `hello`; or it said it and no "up" came: the harness neither came up nor exited; or the sidecar went silent) | **`T_launch` after the launch's ask (the sweep before its spawn first asked: below, and B8), one deadline for the whole launch up to the harness being up** (120 s in the first version; decision 87; it covers the sweep every spawn waits for, section 9): **the consumer has the machine service end the sidecar child it holds for that start** (the order "end a sidecar", [services.md](services.md) 6.2) (`Runtime::kill`, section 12: KILL through the child's handle, so the process is certain; a runtime that holds no such child does nothing). **A kill that cannot be done now** (the runtime holds the child but cannot show that it is still its own, or the signal failed: 2.2) sends nothing, and the deadline stays owed until the row is settled: it comes again after the pause of an unsettled step, and the row's state and start number are read again then. An uncertain signal is never sent. The exit follows the second row. **With no spawn made yet** (the runtime says `NotStarted`: the sweep before it has not reported, is put aside for the lock, or failed and is asked again) the launch fails as a failed `spawn` does, first row: nothing was spawned; the runtime is told (`kill`), lets the lock go if it keeps it, and answers `NotStarted` no longer; that sweep's worker, if it still runs, finds another fence at the next start (6.0, B5), and its `Swept`, if it still comes, starts nothing (section 9). If that sidecar had started a harness, the harness loses its pipes; one that still does not go is ended by the machine service (6.5), and what else outlives it is a leftover (6.3). A start has no event that says "it will never come up", so this deadline stays |
 | After a restart of the machine service: `starting`, no child of it, `Dead` | Carry out a close of it that is not ended, by the marker sweep. With none, claim a new start (runtime.md 12.2) |
-| After a restart of either service, or after the consumer started again from a panic: a row found `starting`, `NotKnown` | **The deadline is the recorded one** (below), not a new one. Its `hello` binds if it lives, and its "up" completes the launch for as long as the launch has not been failed, before the deadline or after it: the deadline gives the right to end a launch, it ends none by itself. At the deadline, or found past it, still `starting`: if the runtime still holds the child (a panic or a restart of the data service leaves the machine service and its handles as they are), the consumer has it ended as above. If it holds none (a sidecar of before a restart of the machine service that it could not end, 2.1), nothing ends it by itself (decision 88, 6.5): the page shows "starting: it did not come up" with its processes. Only beside a close does the page offer "end its processes" (6.4). Once the sweep leaves the start dead, the close takes effect and the agent stays closed |
+| After a restart of the data service, or after the consumer started again from a panic: a row found `starting`, `NotKnown` | **The deadline is the recorded one**, not a new one. The machine service still holds the child. Its `hello` binds if it lives, and its "up" completes the launch for as long as the launch has not been failed, before the deadline or after it: the deadline gives the right to end a launch, it ends none by itself. At the deadline, or found past it, the machine service is asked to end the child as above |
+| After a restart of the machine service: a sidecar of before that could not be ended (2.1) | It never binds again. The opening leaves the agent `lost` and ends both tokens of that start. A sidecar that has started no harness exits on the refusal (2.5). An ordinary look reports its death when proved. One still running is left to the user's sweep (6.4) |
 
 **The deadline is a time kept with the launch, and the timer only brings the consumer to
 it** (6.0, B8). **Its origin is the machine's**: when the sweep before a spawn is first
@@ -468,7 +487,7 @@ every reader: the consumer that started again, the machine service that started 
 (under another boot nothing of that launch runs any more, and the look says `Dead`). **It is
 read where the effect is made**: `spawn`, holding the lock, refuses a launch that is past
 it, read at its last step (after `launch.json` and the launch's mark, just before the
-child), so nothing that delays the consumer between a `Swept` and the spawn, or the spawn
+child), so nothing that delays the machine between Before and the spawn, or the spawn
 itself, can start a launch late. A launch refused there has its `launch.json` and its mark:
 it is one that may have run, and the next start's sweep treats it so (6.0, B5). The machine
 answers the start's order with the time left, a duration and never a time
@@ -622,6 +641,15 @@ there. No other place maps either.
 
 ### 3.4 Data service → sidecar
 
+**During the pause of [machines.md](machines.md) 7.3** a `hello` with a state
+gets an empty first `give` followed by `events`. Without a state the connection
+stays at `hello` sent until the pause ends. The data service accepts reports
+on it as on any bound connection, though the sidecar sends none before the
+first `give`. Even an empty first `give` could
+start a harness. At the end of the pause the ordinary first batch below goes to
+a sidecar still waiting, with a close first if owed. A sidecar already bound
+gets only the deliveries still owed. Its cursor stays where it is.
+
 | Method | Params | Notes |
 |---|---|---|
 | `give` (+) | `deliveries` | After each `hello`, first, once per binding: every delivery of the agent that is not ended, which may be none. After the commit that wrote or voided a delivery: that one ([delivery.md](delivery.md) R2). The sidecar orders them itself (R4) |
@@ -690,8 +718,8 @@ refused at `hello`: a `give` whose outer part does not parse is a frame that doe
 - **A `hello` whose `file` is not the one a position names** is of a file that replaced
   it: the position is at the new file's beginning, and every row of the start in it is
   applied above 0. What the lost rows said is not known and is not made up. A `hello` of
-  the same file with a `head` below a position changes nothing: its rows up to the position
-  were applied. (The agent's note "its output file was replaced" is not built yet.)
+  the same file with a `head` below the recorded position is refused on that connection
+  alone. The reason stays beside the agent until a binding or a proven death (machines.md 7.3).
 - **A live frame of a start the row has left ends its binding**, before any other
   exit (a report already applied) and again in every unit that moves a position.
 - At a binding the consumer reads the position in this `hello`'s file and publishes
@@ -2394,7 +2422,8 @@ descriptor does.
    exited delays its start's sweep and does not cancel it. **One put aside holds
    nothing: not the lock, and not the agent's turn** (item 4 is for executions that
    act), so the force-end that would free the lock, a close, or a later claim is carried
-   out while it waits. **The waiter's kernel wait obtains the lock only to let it go at
+   out while it waits. O2 at the deadline ends the launch put aside and releases its
+   two tokens without waiting for the lock (2.7). **The waiter's kernel wait obtains the lock only to let it go at
    once**: it never uses it and never hands it on; it wakes every one put aside, and each
    that is still wanted (its launch not failed or told off) asks for the agent's turn and
    tries the lock in it, then reads its right again (the fence); one no longer wanted ends
@@ -2864,8 +2893,8 @@ or the development build's `claim` and `seed`) and kept in `<data>/tag`, read fr
 at every later start. Never a constant, and never of anything two directories can share:
 not of `machine_id`, which two seeds of one seed give alike. So two data directories on
 one computer, the same agent and start number in both, never take each other's processes by
-the marker. **A stated limit**: a copy of a data directory carries its tag; two copies
-served at once are one directory to the marker.
+the marker. **A stated limit**: a copy of a data directory carries its tag.
+Any two directories made to carry the same tag in that file are one to the marker.
 
 | System | Environment | Start time |
 |---|---|---|
@@ -3075,6 +3104,7 @@ under the agent's lock with the start number and the boot. The hand is rule B's:
 look takes the agent's lock, without a wait, and holds it through any signal; a lock
 that is free proves the sidecar gone (6.0, B1); the fence is that `harness.json` names
 the start number `launch.json` names.
+Only `harness.json` names the harness left behind, with no independent check of who started it.
 
 1. When the lock is taken and `harness.json` names this start and a live process
    (pid, start time, boot), the runtime keeps the first observation time in memory per
@@ -3254,18 +3284,18 @@ section 5). What is Codex's of it:
   - **Before every spawn of an agent, what its earlier starts left is swept** (the
     user's decision 144): one rule for a recovery, a worker's resume and the user's own
     start after a close; how the start before ended, by a death or by a recorded
-    close, makes no difference. When the new start's row is claimed (it is
-    `starting`), the consumer asks for that sweep (6.4: for every start below the
-    new one, its marker) and calls `spawn` when its `Swept` comes back. **A
-    first start has the same sweep**: it names nothing and ends at once, and with
-    it the first spawn has the lock and the deadline as every other has. **The launch deadline is set at the
-    claim** (2.7), so a sweep that never reports cannot leave the row `starting` for
+    close, makes no difference. **Under X25, the data service
+    sends one start order after approval.** The machine service sweeps each earlier
+    start's marker (6.4) and spawns the sidecar under the same lock. **A
+    first start has the same sweep**. It names nothing and ends at once, and with
+    it the first spawn has the lock and the deadline as every other has. **The machine sets the deadline
+    when it accepts the order** (2.7), so a sweep that never reports cannot leave the row `starting` for
     ever, nor a close accepted meanwhile (decision 86) unsettled. Until the spawn is
     made the start is observed `NotStarted` (2.2, 2.6), so nothing claims the next
-    one over it, and a consumer that started again asks for the same sweep. **A sidecar
+    one over it, and a consumer that started again sends the same order with the same tokens. **A sidecar
     of the start before that has said `stopped` and not yet exited holds the lock**:
-    the sweep is put aside until it goes (6.0, B6) and is not counted as done. **A `Swept` for a start the row has left, or whose
-    launch has failed, starts nothing.** The sweep's own end is the forced end of a
+    the sweep is put aside until it goes (6.0, B6) and is not counted as done. **Only the
+    deadline can end a pending launch (O2). A close goes in the first `give`.** The sweep's own end is the forced end of a
     close.
   - It is the crash's sweep (6.4). **What no marker finds is out of reach**, as 6.1 says of an earlier command's leftovers; the
     page's sentence for it is 6.3's.
@@ -3277,7 +3307,7 @@ section 5). What is Codex's of it:
     item 4): it could not read the table, the boot or the fence, or write its record, so
     it has shown nothing; it is asked again after the pause, and the launch's deadline
     ends the waiting.
-  - When the machine service stops after the claim and before the spawn, the row is
+  - When the machine service stops after accepting the order and before the spawn, the row is
     found `starting` with nothing spawned and the next start is claimed (2.7). That
     one's sweep names the start that never ran **and, behind it, the one that really
     died**: it names every start below the new one (6.4). So decisions 94 and 144 hold in
@@ -3720,7 +3750,7 @@ consumer, which needs `inputs` (its slice).
 |---|---|---|
 | **A sweep that never reports its end.** The consumer starts each sweep once in its life and forgets it only at its `Swept` | **`Runtime::sweep` always ends in exactly one `Swept`, whatever happened**: `Swept.failed` says why when the sweep could not run to its end (the process list could not be read, its record could not be written, its thread panicked: the runtime catches that and reports). The consumer keeps no deadline for a sweep. On a failed `Swept` it changes no row and asks for a pass again after the pause; the rows still say the sweep is owed, so that pass starts it again | Events first (decision 87): the sweep's own thread can always give the event, so no clock stands in for it. "A reaction of its own that failed runs again after a pause" is the pass's existing rule (runtime.md 12.1); a failed scan is kept apart from an empty one (the leftover acceptance of 2026-11-28) |
 | **The death's record on the sidecar's own live `stopped`** | One function records a death, on every path, the live `stopped` among them (runtime.md 12.4) | — |
-| **A `starting` start with no close, observed dead.** Nothing observed it again | The death is recorded from any state; the consumer's own timer brings the observation that then claims the launch again. N2.2 owes the test with real files (14.1.1, K4) | — |
+| **A `starting` start with no close, observed dead.** Nothing observed it again | On the machine start that made the launch, the observation fails it (X11). Only M1 of a different machine start settles the earlier launch and can claim it again in that unit (14.1.1, K4). | — |
 | **A stop given while a prompt is written and the harness has not named its turn** | **A stop is begun only when it can be carried out** (the user's decision 137; 4.5). In that window the harness has most likely received the prompt and runs it, so neither "the turn has ended" nor "the stop took effect" would be true. The stop stays to do in the sidecar until the harness names its turn, and is then begun. A stop settles no message. It is `not_done`, `turn_ended` only when its turn ended before it was begun | [delivery.md](delivery.md) section 5 |
 | **The thread of the consumer ends** outside what catches a consumer's panic (a panic in the runtime's `hang_up_all`, or in the loop itself) | `node` learns of it (the thread's end) and its `run` returns that error to its caller. **What the data service's process then does is not decided in this slice**: nothing but tests calls `node` yet. Recommended for the slice that builds the process: it exits with a status of its own, and the machine services keep their agents' commands and connect again when it is back (2.5) | runtime.md 12.7 covers a consumer's panic only. A data service with no consumer applies nothing and gives nothing, and "a restart of the data service stops no agent" makes its exit harmless. The user sees it, so it is the user's to confirm |
 
@@ -3793,7 +3823,7 @@ once-a-minute look included, are in 14.1.3.
 |---|---|---|---|
 | **N2.0** (a spike) | Nothing kept: the questions 5.1 still lists (every kind of server request; the session, group and readable environment of Codex's tool shells and MCP servers; the marker for MCP servers; the echo at a 429; the item states that prove an answer and what else can resolve a request before its response; the idle rate-limit push, signed in; what an automatic review's refusal sends; managed settings and shell start-up files) | The fallbacks of 5.1 that still depend on an answer | **Done**: 5.1's second table, 5.5, 6.1 and 6.2 are written from it; it gave decisions 92 and 93 their facts and found the question that decision 91 answers. Two probes followed it: one retry after a denial (5.5), what a normal exit leaves (6.1) |
 | **N2.1** | `workriver-sidecar`: **the core as a function of one input (4.4)** and the loop around it; the file, the entries (4.1, 4.2), turns as spans, the notices in `seq` order of the sidecar's own start, the protocol's types, what it does with what it does not know (3.2); the fake harness; **a test endpoint** (a WebSocket server of the tests that speaks the fixture frames); **the frames as JSON fixtures both sides' tests read**; **a `tool` row's `pid`, `start` and `sid`** (decision 97, added after its first build: the fake adapter gives a pid, the loop reads the other two); **`event.raw` and `frame` rows** (decision 98, the same) | A `tool` row of a living process has the three, and one of a process already gone has `pid` alone; **every line the fake harness wrote, but a delta's, is in exactly one row's `raw`, byte for byte, a line that gives no event and one that is not UTF-8 included; a delta's line is in no `raw` and its text is in a `delta` row; a page read returns no `raw` unless asked, and returns the `seq` it looked up to when every row it passed was a `frame`**; a `tool` row gets `start` and `sid` only for a process under the harness; one effect; the order of 4.2 under a kill at each step (a fail point named in the environment, the real process killed); a close acting when read; **a file that already holds an earlier start's `closed` and `stopped`: the new start sends none of them**; the lock taken on a retry and refused to a second sidecar; **the file opened read-only after its writer was killed (SIGKILL) mid-write**, and a reader that holds no transaction open | "The protocol's language-neutral tests"; README 9.1 item 23 on disk, the sidecar's half |
-| **N2.2** | The machine service's real runtime and the sidecar's entry, **in full in 14.1.1**: `http` with `GET /api/sidecar` alone; `node`, the assembly; in `agents`, the real `Runtime` and the seam's additions of section 12; `workriver host --dir`; in the sidecar's core, the stop of decision 137 (4.5) | **The acceptance list of 14.1.1**, with a real sidecar process over the real WebSocket and the fake harness: each kind of delivery end to end; the data service killed and started again stops no agent and applies nothing twice; the machine service killed and started again ends every sidecar of before, starts each agent that may be started once, and applies the commands it kept; a connection cut against a process killed; a sidecar killed, and the next start only after the old one is settled; both killed; a pass that spawns many; the launch deadline; the entry's refusals and bounds. (N1's invariants test already runs on the real core and the fake harness: it was merged so) | "Connection lost against process dead"; "a restart of the data service that stops no agent and applies no event twice"; [delivery.md](delivery.md) section 8 |
+| **N2.2** | The machine service's real runtime and the sidecar's entry, **in full in 14.1.1**: `http` with `GET /api/sidecar` alone; `node`, the assembly; in `agents`, the real `Runtime` and the seam's additions of section 12; the tests' `--host`; in the sidecar's core, the stop of decision 137 (4.5) | **The acceptance list of 14.1.1**, with a real sidecar process over the real WebSocket and the fake harness: each kind of delivery end to end; the data service killed and started again stops no agent and applies nothing twice; the machine service killed and started again ends every sidecar of before, starts each agent that may be started once, and from L3 applies the commands it kept; a connection cut against a process killed; a sidecar killed, and the next start only after the old one is settled; both killed; a pass that spawns many; the launch deadline; the entry's refusals and bounds. (N1's invariants test already runs on the real core and the fake harness: it was merged so) | "Connection lost against process dead"; "a restart of the data service that stops no agent and applies no event twice"; [delivery.md](delivery.md) section 8 |
 | **N2.3** | **In full in 14.1.2.** Close and sweep: 6.1 to 6.4 (**the runtime's sweep itself**: N2.2's only reports that it failed, 14.1.1), the signals of 6.5, `machine.sqlite`, the process read, the signal as a close by hand; **the close ends what is tied by the tree or the session** (decision 93); **the sweep before a recovery** (`SweepTarget::Before`, section 12), and the spawn that waits for it (decision 94); the force-end's one end and the start button's state (decision 95) | The close fence against a real spawn (a close given at the `hello` starts nothing; a close mid-turn); leftovers in three kinds, each checked again before a signal, with a process that changed identity between the checks; **the marker still read from a process that called `setsid` and from one that forked twice** (the user's acceptance, 2026-11-28); **a child of the harness that leads its own session with no readable marker, and a process under it, are ended by the close after pid and start time are read again, one whose pid was taken by another process is not signalled, and a subtree with another start's marker is ended with the agent, while this directory's machine service and what is under it are never signalled** (6.1; decision 154); a close whose harness is already gone goes by the markers alone; **a recovery ends what the dead start left before the new spawn, never after it, and spawns all the same when something could not be ended** (section 9); after the user's force-end the agent stays ended, and a manager that crashed is recovered (6.4); a hung sidecar ended by the user's sweep and by nothing else; **a harness that outlives its sidecar ended by the machine service, and not signalled when its pid names another process** (6.5); **a close signals neither its own sidecar nor the machine service, by whatever tie, and never a group: a process in the harness's group that is also in the snapshot gets one TERM and one KILL of its own** (6.1 step 6); **after the machine service stopped between a claim and its spawn, the next recovery's sweep ends what the start that really died left; a sweep that never reports fails the launch at the deadline recorded at its ask, an accepted close then settles, and its late `Swept` starts nothing** (2.7, section 9) | "The close fence against a real spawn"; "leftovers in three kinds"; a stop's and a close's lives and failures ([delivery.md](delivery.md) sections 7 and 8) and the sweep's rows of [inputs.md](inputs.md) section 4 |
 | **N2.4** | **In full in 14.1.3, which was revised after the measuring and holds where this row says otherwise**: `isBlocking` is not read and a question is given as a request the harness waits on, by choice; "contract test" here means the use cases, and nothing of a run is kept (decision 167). **First, in the core** (the check of slice N2.1): the core settles a request and its answer by the adapter's two words (`Resolved`, `AnswerRefused`: 14.1.3, rule E) and the harness's death alone, and its own inference (a started item, "the turn went on") goes, with the test that held it; a request that holds nothing, and its time limit (4.5); the way for the adapter to give `guide`, `usage`, `diff` and `expires` (4.3); `leave` (6.1 step 4). Then the Codex adapter, scripted: 5.1 to 5.5, 5.8, with **the question mapped to a `form`** (decision 91), **the `denied` card and its one action** (decision 92) | **A request that holds nothing leaves the state and the span as they are; with a time limit it is settled `withdrawn` at the timer with nothing written to the harness, is left to its answer's outcome when one is written and unconfirmed at the timer, and an answer read after the limit is `not_done`, `request_ended`** (the fake harness, a clock the test moves); **the completed item's frame holds all that its deltas streamed, for each kind of item that streams, and whether the replies to `thread/start` and `thread/resume` give back the tool shell's environment** (4.1); a `question` answered and withdrawn settles by the adapter's word alone; **the retry action against the real binary: the call's shape, `{}` as the request's end, one write for an answer delivered twice, an error reply `refused` and the card closed, a timed-out review with no card**; the mapping as a use case for each kind of request and each option it offers, the frames after an answered question, and the effect of a refusal on the turn; **the marker on an stdio MCP server of a user configuration, at a start and at a resume** (6.2); a prompt's evidence ([delivery.md](delivery.md) section 5); no second write; the join (5.3); **an answer racing an interrupt in both orders of writing, and a `resolved` that comes late after a written answer (5.5)**; an unknown server request refused; the 429; **what the model is actually sent as developer and user content, at a start and at a resume** (the guide); usage taken from its own notification | "Per real harness, what its adapter is to say" (5.6) |
 | **N2.5** | Approvals through `inputs` (X19), output reads (section 7), `head`; **the two new cards**: a `question` (the flat form: text, choices, another answer typed) and a `denied` (the command, its cwd, the rationale, "approve one retry"); a `kind` the page has no card for drawn from what the request has (3.2) | An answer from the page's call to the harness and back; one answer in flight; a request gone with its start; **a form's answer stored and delivered whole; a `denied` card open while its agent is `idle` or `working`, answered once, "answered: approve one retry" at the reply to its call, `gone` with its start, and closed as "not approved in time" when the sidecar settles it at its limit, after which `team finish` and `intent done` are no longer refused for it; its texts chosen by `kind`** (5.5) | An answer's life and failures ([delivery.md](delivery.md) sections 7 and 8) and the gate answer's rows of [inputs.md](inputs.md) section 4; perf.md item 14 |
@@ -3827,9 +3857,9 @@ library; a real `Runtime`; an executable that runs a sidecar; any caller of
 |---|---|---|
 | `http` (new; [code.md](code.md) 4.3) | **One route, `GET /api/sidecar`**, on the local listener. Before the upgrade: the bearer token through `access`; unknown, ended, or not a sidecar's: refused (401), no upgrade; a read that fails: 503, no upgrade. After it: the socket and the caller go to the runtime's `attach`, one function of `agents`; the handler holds nothing | 3.1; [permissions.md](permissions.md) 7.1, the entry's half |
 | `agents`: a connection (in `attach`) | Its number from one counter of the machine service (3.6). A reader: the first frame is `hello` within its bound; each frame decoded (3.2), authenticated by `Agents::frame` (S1 to S8 by the frame's kind) and put in the queue against the connection's share; a frame that does not authenticate ends the connection; the socket's end is `Disconnected`. A writer: the frames `publish` gave, through a buffer of 256; a full buffer ends the connection and `publish` answers `false`. Ping, and the silence bound | 3.1's table; runtime.md 12.1 item 4 |
-| `agents`: the real `Runtime` | Made with: the data directory, the port, the login shell's PATH (2.1), the machine's tag for the marker (6.2), **the command line that starts a sidecar** (in the product: this executable, `host`, `--dir`), the queue's handle, the bounds. `spawn`: 2.2 whole (the directory, `launch.json`, the child in its own session with the three variables, `sidecar.log`), and a thread that waits for the child and sends `ChildExited`. `kill` (12.1). `publish`, `hang_up`, `hang_up_all` on its connections. `observe`: 2.6's table and the look it owes with each `NotKnown` (one thread blocked on the lock of a sidecar that is not its child; its timer while a recorded harness runs, or for a young `harness.json`); **it sends no signal**: 6.5 is N2.3's. `sweep`: **it reports `Swept` with `failed` at once**; the sweep itself is N2.3's | 2.1, 2.2, 2.6; 12.1, 12.2 |
+| `agents`: the real `Runtime` | Made with: the data directory, the port, the login shell's PATH (2.1), the machine's tag for the marker (6.2), **the command line that starts a sidecar** (in the product, this executable and `host`, followed by `--lock-fd N <dir>`), the queue's handle, the bounds. `spawn`: 2.2 whole (the directory, `launch.json`, the child in its own session with the three variables, `sidecar.log`), and a thread that waits for the child and sends `ChildExited`. `kill` (12.1). `publish`, `hang_up`, `hang_up_all` on its connections. `observe`: 2.6's table and the look it owes with each `NotKnown` (one thread blocked on the lock of a sidecar that is not its child; its timer while a recorded harness runs, or for a young `harness.json`); **it sends no signal**: 6.5 is N2.3's. `sweep`: **it reports `Swept` with `failed` at once**; the sweep itself is N2.3's | 2.1, 2.2, 2.6; 12.1, 12.2 |
 | `agents`: the consumer and its shell | "Look at this agent again" as one event from the shell's timer and from the runtime (today's `Deadline`). The launch timer: asked for when a start is first met `starting`, its event `LaunchDue {agent, generation}`; at it, a row still `starting` at that start gets `Runtime::kill`. No timer after `NotKnown`. A failed `Swept` asks for a pass again. `Launch.harness_path`. The queue's handle apart from the thread's start | 2.6, 2.7; 12.1, 12.2 |
-| `node` (new; [code.md](code.md) 4.3) | Assembly only, in this order: the data directory (2.1); `<data>/lock` (2.1); the store; **the listener, bound** (a node that cannot have its port starts nothing that could act); the queue's handle; the runtime, **made by its caller's function** from that handle (`node` has no default runtime); the store's change notice into the handle; the consumer's thread; then `http` serves on that listener (a frame that comes before the consumer takes it waits in the queue). A stop: the listener closes, the thread is joined, **no child is signalled**. What `agents` needs of modules not built (`inputs`) is its caller's too, until they exist. Its `run` returns when the consumer's thread ended (12.2) | [code.md](code.md) 4.3: no decision and no recovery logic |
+| `node` (new; [code.md](code.md) 4.3) | Before the L1 split (for the current order see 2.1), assembly only, in this order: the data directory (2.1); `<data>/lock` (2.1); the store; **the listener, bound** (a node that cannot have its port starts nothing that could act); the queue's handle; the runtime, **made by its caller's function** from that handle (`node` has no default runtime); the store's change notice into the handle; the consumer's thread; then `http` serves on that listener (a frame that comes before the consumer takes it waits in the queue). A stop: the listener closes, the thread is joined, **no child is signalled**. What `agents` needs of modules not built (`inputs`) is its caller's too, until they exist. Its `run` returns when the consumer's thread ended (12.2) | [code.md](code.md) 4.3: no decision and no recovery logic |
 | `workriver-sidecar` | **Decision 137 in the core** (4.4, 4.5): a stop is begun only while a named harness turn runs in the span, and nothing ends a begun prompt `unknown` but the harness's death and a close. **The fake harness's protocol gets one script, `late`** (below). **The fake harness's program and the role "run the sidecar's loop with the fake adapter" move from `tests/process.rs` into `testing`**, so both crates' process tests run the same two | 4.4, 4.5; 12.2 |
 
 **How the fake harness gets in.** The runtime starts whatever command line it was made
@@ -3850,12 +3880,14 @@ reads `FAKE_LOG` (the prompt was read, no `stop` line) and the delivery's row (t
 is `waiting`). The fake adapter's `stop` writes only for a span with a harness turn, as
 it does today; with the core's change it is not called otherwise.
 
-**Not in N2.2.** The sidecar's executable as a subcommand of the product's binary,
-`workriver host --dir <dir>` (hidden from the help, calling `host::run` with the adapters'
-table; turned down: a `[[bin]]` of the sidecar crate): its place is the cutover, when
-`main.rs` runs `node`; until then only the tests' binary starts a sidecar (`--host`). 2.2 and 2.4 rest on one
-binary (the token variables are two-way because of it; the agent's `workriver` is found
-beside the sidecar's own executable). Any route but `/api/sidecar`: T15 and T16 are called as functions by the tests; the page; the command line.
+**After N2.2.** In L1 the product starts the sidecar by
+`workriver host --lock-fd N <dir>` (the L1 plan confirmed by the user, 2026-12-14).
+The hidden command calls `host::run` with the adapters' table. Sections 2.2 and 2.4
+use one binary. The sidecar puts its directory first on its harness child's PATH.
+The machine service carries agent commands from L3 (M6).
+
+**Also outside N2.2.** Any route but `/api/sidecar`, the page and the command line.
+The tests call T15 and T16 as functions.
 `inputs` (an answer arrives through the tests' own `Others`). The sweep itself,
 `machine.sqlite`, the marker scan, 6.5's signals, the sweep before a recovery, the lists of processes and leftovers (N2.3): so in N2.2 **a close of a start
 known dead stays not ended**, its sweep asked again at the pass's pause, and a start
@@ -3877,7 +3909,7 @@ directory), each harness (`harness.json`) and each service's process.
 |---|---|---|
 | R1 | **The data service's process killed (SIGKILL) while a turn runs**, a data service started on that directory and port | The sidecar and the harness are the same processes; the row never was `stopped` and its start number is the same; the harness read the prompt once; the delivery is in the state it had |
 | R2 | As R1, and the turn ends while no data service runs | After the start, `turn_ended` and what followed are applied once from `events {after}`: one end for the turn, one system message at most, the position at the file's head; a second restart with nothing new applies nothing |
-| R1m | **The machine service's process killed (SIGKILL) while a turn runs**, with a command of its agent kept, a machine service started on that directory and port | Every sidecar of before is ended by KILL at the start, before the WebSocket opens, and its harness goes with it; the data service records each death once, by the new start's identity ([services.md](services.md) 5.3); what was begun is stated `unknown` by the new start ([delivery.md](delivery.md) R7); each agent that may be started is started once, as a new start that resumes its session, after the sweep before its spawn; the kept command is applied once |
+| R1m | **The machine service's process killed (SIGKILL) while a turn runs**, with a command of its agent kept, a machine service started on that directory and port | Every sidecar of before is ended by KILL at the start, before the WebSocket opens, and its harness goes with it; the data service records each death once, by the new start's identity ([services.md](services.md) 5.3); what was begun is stated `unknown` by the new start ([delivery.md](delivery.md) R7); each agent that may be started is started once, as a new start that resumes its session, after the sweep before its spawn; the kept command is applied once (L3) |
 | R3 | A second machine service on the directory of a running one | It says so and exits; the first is untouched |
 | C1 | **Every connection cut, no process killed** (`hang_up_all`) | Each sidecar says `hello` again; no row becomes `stopped`; no start is claimed; nothing is written to a harness twice |
 | C2 | A sidecar stopped (SIGSTOP) past the silence bound, then continued | The machine service ends the connection; the row is `lost`, never `stopped`; after the continue it binds again and the row takes its `hello`'s state |
@@ -3888,7 +3920,7 @@ directory), each harness (`harness.json`) and each service's process.
 | B1 | **Both**: the data service killed, then the sidecar killed, then a data service started | As K1 from the connection's first look: `Dead` by the free lock and the harness that is gone |
 | B1m | The machine service killed, then the sidecar killed, then a machine service started | Its start finds no sidecar of before to end; the death is recorded once by the new start's identity; then as K1 |
 | B2 | The sidecar killed, and the data service killed before it handled the exit; a data service started | The same end as B1 |
-| S1 | **A pass that spawns eight agents**, the first ones' `hello` already in the queue when it ends | Eight children, one per start; each binds; no launch fails; no second start |
+| S1 | **A pass that orders eight starts**, the first ones' `hello` already in the queue when it ends | Eight children, one per start; each binds; no launch fails; no second start |
 | S2 | An agent looked at again while its sidecar has not yet taken its lock (the role waits before it does) | `NotKnown` without looking, since the runtime holds the child: no launch fails, nothing is claimed |
 | L1 | **A sidecar that never says `hello`** | At the launch deadline the runtime kills that child; its exit and the observation fail the launch with a reason; nothing of it runs |
 | L2 | A sidecar that says `hello` and whose harness never comes up | The same; the harness is gone with its pipes |
@@ -3949,7 +3981,7 @@ runtime's file.
 | 4 | `agents/sidecars/`, `workriver-sidecar`: `host/lock.rs` | **Born holding the lock** (B1): `spawn` takes the lock (or has it, commit 7), writes `launch.json`, and the child inherits that one descriptor beside its standard streams; the machine service's copy is closed after the start. The descriptor is marked to close at an exec from its opening, cleared in that child only, and closed in the machine service without an unlock. The sidecar checks that the descriptor is its directory's lock, locks it with the call it has, marks it again, **writes its identity into the lock's file**, and retries nothing. The two rows of `observe` that answered without a look go; the look says whether the lock's file names a live sidecar. **The merged test of a sidecar that gets the lock at a retry is replaced** by N1 and by the direct refusal of a second sidecar, which stays | B1; 2.2, 2.3, 2.6 |
 | 5 | `workriver-sidecar`: `adapter`, `core`, `host/tied.rs`, `host/ending.rs`, `testing` | **One path for every close**: the core asks for the end whatever became of the harness (never started, running, exited and held, reaped), and the host takes the snapshot with the ties that are certain then (6.1 step 3) and the machine service's identity. The ending machine holds the set and signals it at its two moments, one process a signal, with a new scan for the marker at each; **no call signals a group any more**, in 2.8 and in a failed start as well. The outcome is the set's three lists and `incomplete`. The fake harness: the script `spawn` (below); **a resumed session is reported as the session it was asked to resume** (it reported a new one made from its pid) | A1, A2, A5; 6.1 |
 | 6 | `agents`: `sidecars/processes.rs`, one read in `mod.rs` | `Runtime::processes()`: one read of the table: every process whose marker has this directory's tag. `Agents::processes()` groups by 6.3. **An entry is what a sweep will need of it**: pid, start, boot, the marker as `name=value`, its agent, whether the lock's file names it as the sidecar, and the fence, read as one fact (6.3); as what it is listed is the page's grouping beside it. The harness a dead sidecar left is an entry by `harness.json`. The runtime is made with one more function, (harness, version, session) to (variable, value) (the version since N2.4's commit 3): the adapters' table in the product (empty until N2.4), the fake's in the tests | 6.3; A4; B5 |
-| 7 | `agents`: `sidecars/hand.rs`, `sweep.rs`, `record.rs`; `runtime.rs`; `consumer.rs`; two reads in the sidecar crate's reader | **The hand** (rule B): per agent, the one place the machine service takes the lock, inside a turn (an execution's or a reader's), the lock's one waiter (which lets the lock go at once and wakes those put aside), the executions in their turn. **The sweep** for `Processes`, `Marker` and `Before`: registered as running by the function that owns its one `Swept` (a guard that reports `failed` if it is dropped without an end: a thread that could not be started, an error, a panic); the record `accepted` (the target it was first asked with, found by its id alone and read before the request, which only makes a record that is not there; with the launch's deadline, for `Before`), `possibly_issued` written once before the first signal with the outcome the action has if it is never heard of again, `done`; for a launch also `may_have_run`, written after `launch.json` and before the child; a record found `possibly_issued` with no worker running is `done` with that outcome, nothing sent. An execution put aside for the lock holds neither the lock nor the turn. TERM, up to 2 s, KILL, up to 3 s. `record.rs` is `<data>/agents/machine.sqlite`, the sidecar crate's `action` table by its schema text, with the agent, the deadline and the mark beside what that table has. The sequence for a start that does not answer (6.4). After `Before` the runtime keeps the lock, answers `Observed::NotStarted`, and `spawn` uses it: a spawn only with the lock kept since that sweep (B3), so its end lets go only the turn that lock held; an interrupted `Before` keeps no lock and starts no spawn, as a superseded one. **The consumer**: its set of sweeps goes; every start it may spawn, or that the runtime says was not started, gets `Before`, and its spawn at the `Swept` whose action names it, in the unit that already checks the row, a close and the team; `spawn` refuses a launch past its deadline, and the consumer's timer is asked with the time the runtime gives. **14.1.1's L4 counts the asks of `Marker` alone** (it counted every sweep call, and `Before` is one now) | B2 to B8; section 9; 2.7 |
+| 7 | `agents`: `sidecars/hand.rs`, `sweep.rs`, `record.rs`; `runtime.rs`; `consumer.rs`; two reads in the sidecar crate's reader | **The hand** (rule B): per agent, the one place the machine service takes the lock, inside a turn (an execution's or a reader's), the lock's one waiter (which lets the lock go at once and wakes those put aside), the executions in their turn. **The sweep** for `Processes`, `Marker` and `Before`: registered as running by the function that owns its one `Swept` (a guard that reports `failed` if it is dropped without an end: a thread that could not be started, an error, a panic); the record `accepted` (the target it was first asked with, found by its id alone and read before the request, which only makes a record that is not there; with the launch's deadline, for `Before`), `possibly_issued` written once before the first signal with the outcome the action has if it is never heard of again, `done`; for a launch also `may_have_run`, written after `launch.json` and before the child; a record found `possibly_issued` with no worker running is `done` with that outcome, nothing sent. An execution put aside for the lock holds neither the lock nor the turn. TERM, up to 2 s, KILL, up to 3 s. `record.rs` is `<data>/agents/machine.sqlite`, the sidecar crate's `action` table by its schema text, with the agent, the deadline and the mark beside what that table has. The sequence for a start that does not answer (6.4). After `Before` the runtime keeps the lock, answers `Observed::NotStarted`, and `spawn` uses it: a spawn only with the lock kept since that sweep (B3), so its end lets go only the turn that lock held; an interrupted `Before` keeps no lock and starts no spawn, as a superseded one. Under X25 the consumer checks the row, a close and the team when it issues the tokens, then orders the start. The machine carries out `Before` and `spawn` together, refuses a launch past its deadline and reports the time left for the consumer's timer. **14.1.1's L4 counts the asks of `Marker` alone** (it counted every sweep call, and `Before` is one now) | B2 to B8; section 9; 2.7 |
 | 8 | `agents/sidecars/mod.rs` (`observe`) | 6.5, under the lock and through commit 2's send; the two times join the runtime's bounds | 6.5; A1, A3; B1, B5 |
 
 **What is real, what is fake.** Real: every process, signal and kernel read; the sidecar
@@ -4031,12 +4063,12 @@ never only a list.
 | V2 | Machine service | As V1, the table refusing every send to `far` | Start 2 is spawned all the same. `far` is a leftover, by start 1's exact marker |
 | V3 | Machine service | Start 2 of V1 starts a `far`; the data service is restarted; then the user's sweep of a leftover start 1 left (by its exact marker) | **Two assertions**: no automatic sweep is asked for the agent after the restart (the runtime's actions); the user's sweep is carried out, sends to that one leftover and to nothing of start 2 |
 | V4 | Machine service | **The fence, and the mark, at each point a machine service can stop.** The machine service's process killed: while the sweep before start 2 is held; after start 2's `launch.json` is renamed and before its record is marked; after the mark and before the fork; and, for a first start, before any `launch.json`. A machine service started. Controls: `launch.json` removed while a marked record of a start that runs is there; removed where no record is marked | Each time the lock is free and the next start is claimed, and no child of the stopped start exists. Start 2 is not marked in the first two (never ran: complete), and marked in the third (looked for by its marker). What start 1 left is gone before the spawn. First control: the fence cannot be read, `failed`, nothing sent and no entry of that start treated as an old one's; second: 0 |
-| V5 | Machine service | **A worker held, then released after a later start of the same session.** The sweep before start 2 is held before it takes the lock; the launch deadline passes; the user starts the agent again; start 3 comes up on the same session and starts a `far`; the old worker is released while start 3 lives, and again after start 3 was stopped. Once more with a close accepted in place of the new start, in both orders of the close and the release | The launch of start 2 fails once, on time, while its worker is still held. Released beside a live start 3 it is put aside (the lock is held); with the lock it reads the fence, sends nothing (the table's sends), ends `superseded`, and its `Swept` changes no row and starts nothing; start 3's process lives. With the close: the row is `closed` |
+| V5 | Machine service | **A worker held, then released after a later start of the same agent.** The sweep before start 2 is held before it takes the lock. The launch deadline passes. The user starts the agent again. Start 3 comes up and starts a `far` and a `second`. The old worker is released while start 3 lives. Once more with a close accepted in place of the new start, in both orders of the close and the release | The launch of start 2 fails once, on time, while its worker is still held. Told off by O2 at the deadline and released while start 3 lives, start 2's execution ends `superseded` at once, without waiting for the lock. Nothing is sent, its `Swept` changes no row and starts nothing, start 3's process lives and the spawn count stays the same. V5b checks the fence under the lock when no O2 told the launch off. With the close: the row is `closed` |
 | V6 | Machine service | 14.1.1's K2, with a `far` | The teamlead's resume waits for the same sweep; `far` is gone at the spawn |
-| V7 | Machine service | **The claim keeps its owner**: a look handled before the `Swept` that waits in the queue; a look after a `Swept` that failed, before its retry; the consumer started again while the sweep runs; the sweep before a spawn whose record could not be written | In each the answer is `NotStarted`, no start is claimed and the start is spawned once |
-| V8 | Machine service | **The deadline is a time kept with the launch**: the `Swept` handled after the deadline and before the timer; the `Swept` handled before it and the spawn held at its last step until after it; the machine service restarted near the deadline, its KILL of the sidecars of before refused by the table, with the sidecar alive and not up | No spawn in the first two; the launch fails. In the third the deadline is the recorded one, not a new one: it has passed when the record says so, the page's line follows, and nothing is killed that the machine service does not hold. And: the first ask held long after the claim's commit (the deadline counts from the ask); the timer fired while the recorded clock says not yet (it is armed again, nothing fails); the restart with the sidecar alive and silent and `machine.sqlite` removed (no record is made, no time kept and no launch timer armed, the launch is not failed, its late "up" completes it, and the sweep before the next start looks for it by its marker); the first reads of the deadline failed while the record could not be written, then the record written (the launch is met once a time is read and fails at that deadline) |
+| V7 | Machine service | **The claim keeps its owner**: a look while the machine holds the result of `Before` before the spawn; a look after a `Swept` that failed, before its retry; the consumer started again while the sweep runs; the sweep before a spawn whose record could not be written | In each the answer is `NotStarted`, no start is claimed and the start is spawned once |
+| V8 | Machine service | **The deadline is a time kept with the launch**: `Before` held until after the deadline and before the timer, then in another run the spawn held at its last step until after the deadline; the machine service restarted near the deadline, its KILL of the sidecars of before refused by the table, with the sidecar alive and not up | No spawn in the first two; the launch fails. In the third the deadline is the recorded one, not a new one: it has passed when the record says so, the page's line follows, and nothing is killed that the machine service does not hold. And: the first ask held long after the claim's commit (the deadline counts from the ask); the timer fired while the recorded clock says not yet (it is armed again, nothing fails); the restart with the sidecar alive and silent and `machine.sqlite` removed (no record is made, no time kept and no launch timer armed, the launch is not failed, its late "up" completes it, and the sweep before the next start looks for it by its marker); the first reads of the deadline failed while the record could not be written, then the record written (the launch is met once a time is read and fails at that deadline) |
 | V9 | Machine service | **A start after a recorded close** (decision 144): a worker closed with `far` left `alive` (the table refusing its send); then the agent started again, once with the refusal lifted and once with it kept | Lifted: the sweep before the new start names the closed one and `far` is gone at the spawn. Kept: the spawn is made, `far` is a leftover |
-| V10 | Machine service | **A sidecar that said `stopped` and has not exited** (held by the test before its exit), a `far` of its start alive; the recovery is asked | The sweep is put aside while the lock is held and nothing is spawned; at the sidecar's exit it runs, `far` is gone, then the spawn. Its record is not `done` before the exit. **While it is put aside**: a close of that agent is accepted and the user's force-end of the old sidecar is carried out (it is not blocked), after which the one put aside finds its launch told off and ends with nothing sent; and, in another run, the look for the new start answers `NotStarted` the whole time and its deadline fails it on time |
+| V10 | Machine service | **A sidecar that said `stopped` and has not exited** (held by the test before its exit), a `far` of its start alive; the recovery is asked | The sweep is put aside while the lock is held and nothing is spawned; at the sidecar's exit it runs, `far` is gone, then the spawn. Its record is not `done` before the exit. Under 2.7 and X25, while it is put aside, the close is accepted at once and the user's force-end of the old sidecar is not blocked. When the lock is freed before the deadline, Before ends `far` and records it in the outcome of start 2. The machine spawns the second sidecar once. Its first `give` carries the close. It starts no harness and writes no prompt. The close is accounted for once, the row ends `closed` and there is no third spawn. In a separate run the look answers `NotStarted` while the lock is held and the deadline fails the launch on time, without a spawn. |
 | U1 | Machine service | A manager's sidecar stopped (SIGSTOP) past the silence bound, **the machine service restarted with its KILL of the sidecars of before refused by the table (no child handle; 2.1)**, the harness and a `far` showing the same marker as the sidecar; a close accepted; the list read; the user's sweep of it. Controls, each made **after the list was read**: the sidecar's entry left out of the order; the lock's file rewritten to name a process that is gone; rewritten to name the `far`, whole and alive. And one made before the list is read: the lock's file names the `far` | Before the sweep nothing is sent. The sweep: TERM to the entry marked as the sidecar, then KILL to it; only with the lock the other entries are checked and ended. After: `Dead`, the close carried out once, the row `closed`; a whole pass of recovery claims no start. Each control: "sidecar not identified", **no send to anything** (the `far` named by the file is not the marked entry and holds no descriptor of the lock's file), every entry `unverifiable` and still listed. In the last the list marks no entry as the sidecar |
 | U2 | Machine service | A sidecar that cannot connect (one of before a restart of the machine service on another port, its KILL refused by the table); a close accepted; the same sweep | The machine service's sends: one TERM, to the sidecar. The sidecar's sends: its harness. The sidecar's `closed` row is the outcome, and the machine service's step 4 finds every entry gone **A process the harness starts after the list was read** is ended by the sidecar and is in the close's outcome, not in the receipt; with the sidecar unresponsive (U1) the same process gets nothing under the sweep and is ended by the close's own sweep |
 | U3 | Machine service | **The path at the act, never as listed**: (d) an entry found by start 1's exact marker, listed while `launch.json` named 2, the sweep run after start 3 started; (e) one found by start 1's exact marker, listed while start 1 ran, the sweep run while start 2 is up; (f) the same, start 2 stopped | (d), (e), (f): the marker read again, no lock: it is ended, the receipt `ended` |
@@ -4709,7 +4741,9 @@ The user's decisions: 165 («workriver能检测到设置？ 启动的时候可�
 
 - **Who reads, and when.** The machine's service: at its start (the user's words above)
   and when the user adds the harness ("add harness", [runtime.md](runtime.md) section 9,
-  the user's design of 2026-12-13; not built yet) ([data.md](data.md), `machine_harness`).
+  the user's design of 2026-12-13, L1). L1 checks the program and its version.
+  Reading the question setting at either point and recording it on
+  `machine_harness` ([data.md](data.md)) are not built yet.
   No agent's start reads anything, and no sidecar or adapter takes part.
 - **What is read.** Codex's configuration file of the user the service runs as (the one
   under `CODEX_HOME` when the service's environment sets it, else Codex's default place),

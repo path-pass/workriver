@@ -573,6 +573,18 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
 }
 
 #[test]
+fn x13_adding_one_program_leaves_the_other_row_intact() {
+    let w = World::new();
+    let rows = || w.n.b.read(|v| workriver::agents::harnesses(w.n.b, v, &w.user, &w.n.me)).unwrap();
+    w.installed(&["codex"]);
+    let before = rows().pop().unwrap();
+    w.installed(&["claude"]);
+    let after = rows();
+    assert!(after.iter().any(|h| h.harness == "claude" && h.installed()));
+    assert!(after.contains(&before), "{after:?}");
+}
+
+#[test]
 fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     let w = World::new();
     let t = w.team("one");

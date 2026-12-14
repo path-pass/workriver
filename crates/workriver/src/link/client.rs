@@ -1,0 +1,199 @@
+//! The machine service opens the WebSocket and repeats M1 on every connection.
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixStream;
+use tokio::time::{self, Instant};
+use tokio_tungstenite::{client_async_with_config, tungstenite::client::IntoClientRequest};
+use workriver_sidecar::backoff::Backoff;
+
+use super::wire::{self, Frame, Link, Opening, SILENCE, Socket};
+use crate::ids::{AgentId, MachineId};
+use crate::store::machine::Record;
+
+pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socket> {
+    let mut request = format!("ws://localhost{}", wire::ENDPOINT).into_client_request()?;
+    request.headers_mut().insert(wire::MACHINE, id.as_str().parse()?);
+    let stream = UnixStream::connect(path).await?;
+    let (socket, _) = client_async_with_config(request, wire::Measured::new(stream), Some(wire::config())).await?;
+    Ok(socket)
+}
+
+pub struct Client {
+    machine: MachineId,
+    start: String,
+    record: Arc<Record>,
+}
+
+impl Client {
+    pub(crate) fn new(machine: MachineId, record: Arc<Record>) -> Self {
+        Self { machine, start: workriver_unit::new_id(), record }
+    }
+
+    pub(super) async fn opening(&self, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<Opening> {
+        let record = self.record.clone();
+        let (command_table, acted) = tokio::task::spawn_blocking(move || {
+            Ok::<_, String>((record.identity()?, record.acted()?))
+        }).await?.map_err(anyhow::Error::msg)?;
+        let opening = Opening {
+            machine: self.machine.to_string(),
+            start: self.start.clone(),
+            command_table,
+            remaining: remaining.iter().map(|(agent, n)| (agent.to_string(), *n)).collect(),
+            acted,
+        };
+        Ok(opening)
+    }
+
+    async fn open(&self, path: &Path, remaining: &[(AgentId, Option<u32>)]) -> anyhow::Result<(Link, Frame, String)> {
+        let opening = self.opening(remaining).await?;
+        let frame = Frame::encode(&opening)?;
+        let socket = time::timeout(SILENCE, connect(path, &self.machine)).await??;
+        let link = Link::new(socket);
+        Ok((link, frame, opening.command_table))
+    }
+
+    async fn exchange(link: &mut Link, opening: Frame, table: String, machine: &crate::machine::Machine) -> anyhow::Result<()> {
+        use crate::agents::{Conn, Runtime};
+        use wire::Down;
+        let reports = machine.connected();
+        link.send(opening).await?;
+        link.exchange(reports, Frame::encode, async |down| {
+            match down.decode()? {
+                Down::Order(order) => machine.submit(order).await?,
+                Down::Harnesses { request, programs } => {
+                    let path = machine.socket.clone();
+                    let search = machine.sidecars.search_path();
+                    let id = machine.id.clone();
+                    let table = table.clone();
+                    let mut link = machine.link.subscribe();
+                    tokio::spawn(async move {
+                        let inspect = async {
+                            let mut found = Vec::new();
+                            for p in programs { found.push(p.inspect(search).await); }
+                            let answer = super::harnesses::Inspection { machine: id.to_string(), request, programs: found };
+                            let body = serde_json::to_vec(&answer).expect("a harness answer encodes");
+                            let head = json_post("harnesses", &id, &table, body.len());
+                            until_confirmed(&path, &head, &body).await;
+                        };
+                        tokio::select! {
+                            _ = link.changed() => {}
+                            _ = time::timeout(SILENCE, inspect) => {}
+                        }
+                    });
+                }
+                Down::Processes { request } => {
+                    let sidecars = machine.sidecars;
+                    let path = machine.socket.clone();
+                    let id = machine.id.clone();
+                    let table = table.clone();
+                    let mut link = machine.link.subscribe();
+                    tokio::spawn(async move {
+                        let result = tokio::task::spawn_blocking(move || sidecars.processes()).await
+                            .unwrap_or_else(|_| Err("the process read panicked".into()));
+                        let answer = wire::Processes { request, result };
+                        let body = serde_json::to_vec(&answer).expect("a process answer encodes");
+                        let head = json_post("processes", &id, &table, body.len());
+                        tokio::select! {
+                            _ = link.changed() => {}
+                            _ = until_confirmed(&path, &head, &body) => {
+                                #[cfg(feature = "stand-in")]
+                                if let Some(at) = sidecars.gates().sweep_at {
+                                    at("processes:confirmed", &crate::agents::ActionId(answer.request));
+                                }
+                            }
+                        }
+                    });
+                }
+                Down::Send { conn, frame } => { machine.sidecars.publish(Conn(conn), frame); }
+                Down::HangUp { conn } => machine.sidecars.hang_up(Conn(conn)),
+            }
+            Ok(())
+        }).await
+    }
+
+    pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
+        super::check_path(path)?;
+        let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
+        loop {
+            let lived = match self.open(path, remaining).await {
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot open the machine link");
+                    Duration::ZERO
+                }
+                Ok((mut link, opening, table)) => {
+                    let up = Instant::now();
+                    let result = if let Some(m) = machine {
+                        let result = Self::exchange(&mut link, opening, table, m).await;
+                        m.disconnected();
+                        result
+                    } else {
+                        async { link.send(opening).await?; link.read().await.map(drop) }.await
+                    };
+                    if let Err(e) = result {
+                        tracing::info!(error = %e, "machine link ended");
+                    }
+                    up.elapsed()
+                }
+            };
+            time::sleep(retry.after(lived)).await;
+        }
+    }
+}
+
+pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
+    let mut reader = crate::http::response::Reader::default();
+    let mut buf = [0; 4096];
+    loop {
+        let n = stream.read(&mut buf).await?;
+        if let Some((status, body)) = reader.push(&buf[..n])? {
+            anyhow::ensure!(stream.read(&mut buf).await? == 0, "unexpected bytes after the answer");
+            return Ok(match (status, body.as_slice()) {
+                (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
+                (401, b"") => StatusCode::UNAUTHORIZED,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            });
+        }
+    }
+}
+
+pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &crate::access::Secret) -> StatusCode {
+    let request = format!(
+        "POST /api/v1/sidecar HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\
+         x-workriver-machine: {machine}\r\nx-workriver-connection: {conn}\r\nAuthorization: Bearer {}\r\n\r\n",
+        token.expose()
+    );
+    post(path, &request, &[]).await
+}
+
+async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {
+    let call = async {
+        let mut stream = UnixStream::connect(path).await?;
+        stream.write_all(request.as_bytes()).await?;
+        stream.write_all(body).await?;
+        answer(&mut stream).await
+    };
+    time::timeout(crate::http::HEAD_WITHIN, call).await.ok().and_then(Result::ok).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+
+fn json_post(resource: &str, machine: &MachineId, table: &str, bytes: usize) -> String {
+    format!("POST /api/v1/{resource} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {bytes}\r\n\
+             x-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n")
+}
+
+/// A lost confirmation does not change the order's id or its result.
+pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcome: wire::Outcome) {
+    let body = serde_json::to_vec(&outcome).expect("an order result encodes");
+    let request = json_post("outcome", machine, table, body.len());
+    until_confirmed(path, &request, &body).await
+}
+
+async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
+    let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
+    while post(path, request, body).await != StatusCode::OK {
+        time::sleep(retry.after(Duration::ZERO)).await;
+    }
+}

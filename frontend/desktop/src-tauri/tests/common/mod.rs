@@ -193,6 +193,15 @@ pub fn real_core_dir(dir: &Path) -> PathBuf {
     bin
 }
 
+/// A directory for the real development service, including its machine.
+pub fn seeded_dir(dir: &Path, profile: &str) -> PathBuf {
+    let data = dir.join("data");
+    let status = Command::new(real_core()).args(["seed", "--profile", profile, "--data"]).arg(&data)
+        .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", dir).stdout(Stdio::null()).status().unwrap();
+    assert!(status.success());
+    data
+}
+
 /// A new data directory only this account may enter, as `serve` asks.
 pub fn data_dir(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;

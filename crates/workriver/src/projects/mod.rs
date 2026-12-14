@@ -219,14 +219,14 @@ fn check_source<B: ProjectsStore>(b: &B, view: &B::View<'_>, source: &Source) ->
         return Err(Error::Invalid(Why::new("projects.bad_source", why)));
     }
     match source {
-        Source::Local { machine, .. } => registered(b, view, machine),
+        Source::Local { machine, .. } => registered(b, view, machine).map(drop),
         Source::Remote { .. } => Ok(()),
     }
 }
 
-fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<(), Error> {
+fn registered<B: ProjectsStore>(b: &B, view: &B::View<'_>, machine: &MachineId) -> Result<Machine, Error> {
     match b.machine(O, view, machine)? {
-        Some(m) if m.state == MachineState::Active => Ok(()),
+        Some(m) if m.state == MachineState::Active => Ok(m),
         _ => Err(Error::Invalid(Why::new("projects.machine_not_registered", format!("machine {machine} is not registered")).with("machine", &machine))),
     }
 }
@@ -341,27 +341,73 @@ pub fn manager_dir(data: &Path, project: &ProjectId) -> PathBuf {
 
 // --- machines (W7) ---
 
+/// W33, before the request to the machine and again in X13's write.
+pub(crate) fn check_harnesses<B: ProjectsStore>(b: &B, view: &B::View<'_>, caller: &Caller<'_, B>, id: &MachineId) -> Result<(), Error> {
+    authorize(&caller.principal(view)?, Action::HarnessDetect, &Target::none())?;
+    registered(b, view, id).map(drop)
+}
+
 /// W7 `machine add`: the user registers a machine by a new id; an id registered once, removed
 /// or not, is refused.
 pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &MachineId, name: &str) -> Result<(), Error> {
     b.write(|unit| {
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::MachineRegister, &Target::none())?;
-        nonempty("the machine's name", name)?;
-        let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active };
-        // A machine joined again is a new machine, with a new id (services.md 6.5).
-        match b.machine(O, B::view(unit), id)? {
-            None => b.insert_machine(O, unit, &machine)?,
-            Some(_) => return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id))),
-        }
+        register(b, unit, id, name, false)
+    })
+}
+
+fn register<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, name: &str, local: bool) -> Result<(), Error> {
+    nonempty("the machine's name", name)?;
+    if b.machine(O, B::view(unit), id)?.is_some() {
+        return Err(Error::Invalid(Why::new("projects.machine_registered", format!("machine {id} is registered already")).with("machine", &id)));
+    }
+    let machine = Machine { id: id.clone(), name: name.to_string(), local, state: MachineState::Active, command_table: None, service_start: None };
+    b.insert_machine(O, unit, &machine)?;
+    Ok(())
+}
+
+/// Only the first start of the data service can register its own machine
+/// (services.md 10). A matching name and id alone could be a W7 row.
+pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Result<(), Error> {
+    b.write(|unit| {
+        let rows = b.machines(O, B::view(unit))?;
+        if rows.is_empty() { return register(b, unit, id, name, true) }
+        let refuse = |why| Error::Invalid(Why::new("projects.local_machine", why));
+        let m = rows.iter().find(|m| &m.id == id)
+            .ok_or_else(|| refuse("machine_id is not registered as the local machine"))?;
+        if !m.local { return Err(refuse("machine_id belongs to another machine")) }
+        if m.name != name { return Err(refuse("machine_name differs from the registered local name")) }
         Ok(())
     })
 }
 
+/// M1 (machines.md 3.3). A first opening claims its command table for good,
+/// including after removal. A reconnect writes nothing.
+/// Returns true only when a previously handled machine start changed.
+pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, command_table: &str, start: &str, defer: bool) -> Result<bool, Error> {
+    let mut m = registered(b, B::view(unit), id)?;
+    if let Some(known) = &m.command_table {
+        if known != command_table {
+            return Err(Error::Invalid(Why::new("projects.other_table", "this id belongs to another data directory")));
+        }
+    } else {
+        if b.machines(O, B::view(unit))?.iter().any(|other| other.command_table.as_deref() == Some(command_table)) {
+            return Err(Error::Invalid(Why::new("projects.table_used", "this data directory was another machine's: join with an empty one")));
+        }
+        m.command_table = Some(command_table.to_owned());
+    }
+    if m.service_start.as_deref() == Some(start) { return Ok(false) }
+    if defer && m.service_start.is_some() { return Ok(true) }
+    let restarted = m.service_start.replace(start.to_owned()).is_some();
+    b.update_machine(O, unit, &m)?;
+    Ok(restarted)
+}
+
 /// W7 `machine remove`: the user; the row stays, `removed`. `me` is the machine this service
 /// runs on: its own row cannot be removed (services.md 10).
-pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId) -> Result<(), Error> {
-    b.write(|unit| {
+pub fn remove_machine<B: ProjectsStore + crate::access::AccessStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId) -> Result<(), Error> {
+    crate::access::reaching(b, |unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
         authorize(p, Action::MachineRegister, &Target::none())?;
@@ -371,6 +417,7 @@ pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, me: &Mach
         if m.state != MachineState::Active {
             return Err(Error::Invalid(Why::new("projects.machine_removed", format!("machine {id} is removed")).with("machine", &id)));
         }
+        crate::access::removing(b, unit, id)?;
         m.state = MachineState::Removed;
         b.update_machine(O, unit, &m)?;
         Ok(())

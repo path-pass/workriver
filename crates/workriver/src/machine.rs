@@ -1,0 +1,255 @@
+//! The machine service. Its only store is the machine's execution record.
+//! All sidecars, child exits and looks go through the same queue.
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::agents::{Local, Killed, Event, Handle, MachineOrder, Report, Runtime, sidecars::{self, Sidecars}};
+#[cfg(feature = "stand-in")]
+use crate::agents::ActionId;
+use crate::ids::{AgentId, MachineId};
+use crate::link::{client::Client, wire::{Outcome, Up}};
+
+pub struct Machine {
+    pub(crate) id: MachineId,
+    pub(crate) socket: PathBuf,
+    pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
+    pub(crate) queue: Handle,
+    pub sidecars: &'static Sidecars,
+    #[cfg(feature = "stand-in")]
+    pub checking: std::sync::OnceLock<Arc<dyn Fn(Option<u16>) + Send + Sync>>,
+    orders: std::sync::OnceLock<mpsc::Sender<MachineOrder>>,
+    looks: Mutex<HashMap<AgentId, (u32, bool)>>,
+    listener: std::net::TcpListener,
+    remaining: Vec<(AgentId, Option<u32>)>,
+    _lock: std::fs::File,
+}
+
+impl Machine {
+    /// The machine entry in both builds. Only the development entry
+    /// lets its caller choose the port of the sidecar listener.
+    pub fn open(data: &Path, port: u16) -> anyhow::Result<Arc<Self>> {
+        Self::open_with(data, port, vec![std::env::current_exe()?.into_os_string(), "host".into()])
+    }
+
+    pub fn open_with(data: &Path, port: u16, command: Vec<std::ffi::OsString>) -> anyhow::Result<Arc<Self>> {
+        let lock = crate::node::machine_lock(data)?;
+        let file = crate::settings::read(data)?;
+        let settings = sidecars::Settings {
+            data: data.to_owned(), port, path: crate::node::login_path(),
+            tag: sidecars::tag(data).map_err(anyhow::Error::msg)?,
+            command, bounds: sidecars::Bounds::default(),
+        };
+        Self::new(file.machine_id, file.socket, settings, lock)
+    }
+
+    /// The caller holds the lock and has already recorded its identity.
+    fn new(id: MachineId, socket: PathBuf, settings: sidecars::Settings, lock: std::fs::File) -> anyhow::Result<Arc<Self>> {
+        crate::link::check_path(&socket)?;
+        let queue = Handle::new();
+        let port = settings.port;
+        let data = settings.data.clone();
+        let mut sidecars = Sidecars::new(settings, queue.clone());
+        sidecars.record().map_err(|e| anyhow::anyhow!("{}: {e}", data.display()))?;
+        let remaining = sidecars.end_old_sidecars().map_err(|e| anyhow::anyhow!("{}: {e}", data.display()))?;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port))?;
+        listener.set_nonblocking(true)?;
+        sidecars.set_port(listener.local_addr()?.port());
+        let sidecars = Box::leak(Box::new(sidecars));
+        Ok(Arc::new(Self {
+            id, socket, link: watch::channel(None).0, queue, sidecars,
+            #[cfg(feature = "stand-in")]
+            checking: Default::default(),
+            orders: Default::default(), looks: Mutex::default(), listener, remaining, _lock: lock,
+        }))
+    }
+
+    pub(crate) async fn submit(&self, order: MachineOrder) -> anyhow::Result<()> {
+        self.orders.get().expect("the order worker starts before opening").send(order).await
+            .map_err(|_| anyhow::anyhow!("machine orders ended"))
+    }
+
+    fn order(&self, order: MachineOrder) {
+        // The opening asks again for everything still owed. A panic
+        // must not take away the worker for all subsequent orders.
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute(order))).is_err() {
+            tracing::error!("a machine order panicked, ending the link");
+            self.link.send_replace(None);
+        }
+    }
+
+    fn execute(&self, order: MachineOrder) {
+        if let MachineOrder::Kill(a, g) = &order {
+            let report = self.end(a, *g).unwrap_or_else(|why| Report::Killed(Killed::NotNow(why), false));
+            self.queue.put(Event::Report { agent: a.clone(), generation: *g, report });
+            return;
+        }
+        let target = match &order {
+            MachineOrder::Start(l) => Some((&l.agent, l.generation, true)),
+            MachineOrder::Observe { agent, generation, starting } => Some((agent, *generation, *starting)),
+            _ => None,
+        };
+        if let Some((agent, generation, starting)) = target {
+            self.looks.lock().unwrap().insert(agent.clone(), (generation, starting));
+        }
+        if matches!(order, MachineOrder::Observe { .. }) {
+            let link = self.link.subscribe();
+            if link.borrow().is_none() { return }
+            let mut observed = Vec::new();
+            self.sidecars.order(order, &mut observed);
+            for event in observed {
+                self.queue.observed(event, || !link.has_changed().unwrap_or(true));
+            }
+        } else {
+            let mut pending = Vec::new();
+            self.sidecars.order(order, &mut pending);
+            for event in pending { self.queue.put(event); }
+        }
+    }
+
+    /// O2 never extends O1's time. A temporary inability to signal
+    /// leaves the order owed. An end is answered from its first result.
+    fn end(&self, agent: &AgentId, generation: u32) -> Result<Report, String> {
+        let record = self.sidecars.record()?;
+        let id = format!("end:{agent}/{generation}");
+        if let Some(s) = record.read(&id)?.and_then(|r| r.outcome) {
+            return serde_json::from_str(&s).map_err(|e| e.to_string());
+        }
+        let mut events = Vec::new();
+        self.sidecars.order(MachineOrder::Kill(agent.clone(), generation), &mut events);
+        let Some(Event::Report { report, .. }) = events.pop() else { unreachable!() };
+        if matches!(report, Report::Killed(Killed::Signalled | Killed::NoChild, _)) {
+            record.accept(&id, "end", generation, agent.as_str(), Some(agent), None)?;
+            record.done(&id, &serde_json::to_string(&report).map_err(|e| e.to_string())?)?;
+            #[cfg(feature = "stand-in")]
+            if let Some(at) = self.sidecars.gates().sweep_at { at("end:done", &ActionId(id)); }
+        }
+        Ok(report)
+    }
+
+    fn reports(self: Arc<Self>, runtime: tokio::runtime::Handle, table: String) {
+        loop {
+            let (event, link) = self.queue.next_machine(|e| (e, self.link.borrow().clone()));
+            let up = match event {
+                Event::Frame { conn, frame } => Up::Frame { conn: conn.0, frame },
+                Event::Disconnected { conn } => Up::End { conn: conn.0 },
+                Event::ChildExited { agent, child, generation, error } => {
+                    #[cfg(feature = "stand-in")]
+                    if let Some(at) = self.sidecars.gates().sweep_at { at("exited", &ActionId::launch(&agent, generation)); }
+                    let exited = Up::Exited { agent: agent.clone(), generation, child: child.0, error };
+                    self.queue.put(Event::Look { agent });
+                    exited
+                }
+                Event::Look { agent } => {
+                    let look = self.looks.lock().unwrap().get(&agent).copied();
+                    if let Some((generation, starting)) = look {
+                        self.order(MachineOrder::Observe { agent, generation, starting });
+                    }
+                    continue;
+                }
+                Event::Report { agent, generation, report: report @ (Report::Observed { .. }
+                    | Report::Accepted { .. } | Report::Deadline { .. } | Report::KillDeferred { .. }) } =>
+                    Up::Observation { agent, generation, report },
+                other => {
+                    let result = match other {
+                        Event::Report { agent, generation, report: Report::Spawned(result, before) } => {
+                            let left = self.sidecars.deadline(&agent, generation);
+                            Outcome::Start { agent, generation, result, before, left }
+                        }
+                        Event::Report { agent, generation, report: Report::Killed(result, not_started) } =>
+                            Outcome::End { agent, generation, result, not_started },
+                        Event::Swept(s) => Outcome::Sweep(s),
+                        _ => unreachable!("only machine reports reach this queue"),
+                    };
+                    let machine = self.clone();
+                    let table = table.clone();
+                    runtime.spawn(async move {
+                        #[cfg(feature = "stand-in")]
+                        let action = match &result {
+                            Outcome::Sweep(s) => s.action.clone(),
+                            Outcome::Start { agent, generation, .. } => ActionId::launch(agent, *generation),
+                            Outcome::End { agent, generation, .. } => ActionId(format!("end:{agent}/{generation}")),
+                        };
+                        crate::link::client::report(&machine.socket, &machine.id, &table, result).await;
+                        #[cfg(feature = "stand-in")]
+                        if let Some(at) = machine.sidecars.gates().sweep_at { at("confirmed", &action); }
+                    });
+                    continue;
+                }
+            };
+            if let Some(tx) = link {
+                // A closed link discards its unsent observations.
+                drop(tx.blocking_send(up));
+            }
+        }
+    }
+
+    pub(crate) fn connected(&self) -> mpsc::Receiver<Up> {
+        let (send, receive) = mpsc::channel(1);
+        self.queue.open_link(|| { self.link.send_replace(Some(send)); });
+        receive
+    }
+
+    pub(crate) fn disconnected(&self) {
+        self.link.send_replace(None);
+        self.sidecars.hang_up_all();
+    }
+
+    pub fn run(self: Arc<Self>) -> anyhow::Result<()> {
+        let record = self.sidecars.record().map_err(anyhow::Error::msg)?;
+        let table = record.identity().map_err(anyhow::Error::msg)?;
+        let client = Client::new(self.id.clone(), record);
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+        let machine = self.clone();
+        let (send, mut orders) = mpsc::channel(256);
+        self.orders.set(send).expect("one order worker");
+        std::thread::Builder::new().name("machine-orders".into()).spawn(move || {
+            while let Some(order) = orders.blocking_recv() { machine.order(order); }
+        })?;
+        let machine = self.clone();
+        let handle = runtime.handle().clone();
+        std::thread::Builder::new().name("machine-reports".into()).spawn(move || machine.reports(handle, table))?;
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::from_std(self.listener.try_clone()?)?;
+            let (_stop, rx) = oneshot::channel();
+            let app = crate::http::sidecar::machine(self.clone());
+            tokio::select! {
+                result = client.run(&self.socket, &self.remaining, Some(&self)) => result,
+                _ = crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS) => anyhow::bail!("machine listener ended"),
+            }
+        })
+    }
+}
+
+#[cfg(all(test, feature = "stand-in"))]
+mod tests {
+    use super::*;
+    use crate::agents::SweepTarget;
+    use crate::ids::Fresh;
+
+    #[test]
+    fn an_order_panic_ends_the_link_and_leaves_the_worker_for_the_next_order() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = sidecars::Settings {
+            data: root.path().join("machine"), command: vec![], port: 0,
+            path: String::new(), tag: "test".into(), bounds: sidecars::Bounds::default(),
+        };
+        let lock = crate::node::machine_lock(&settings.data).unwrap();
+        let m = Machine::new(MachineId::parse(&workriver_unit::new_id()).unwrap(), root.path().join("api.sock"), settings, lock).unwrap();
+        let first = m.connected();
+        let id = ActionId(format!("order:{}", workriver_unit::new_id()));
+        m.sidecars.gate(sidecars::Gates {
+            sweep_at: Some(Arc::new(|at, _| assert_ne!(at, "guarded", "order panic"))),
+            ..Default::default()
+        });
+        m.order(MachineOrder::Sweep(id.clone(), SweepTarget::Processes(vec![])));
+        assert!(first.is_closed());
+        assert!(matches!(m.queue.next_report(), Event::Swept(s) if s.action == id && s.failed.is_some()));
+        let _second = m.connected();
+        let agent = AgentId::new();
+        m.order(MachineOrder::Deadline { agent: agent.clone(), generation: 1 });
+        assert!(matches!(m.queue.next_report(), Event::Report { agent: a, report: Report::Deadline { .. }, .. } if a == agent));
+    }
+}

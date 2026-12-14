@@ -135,7 +135,9 @@ jobs:
       - name: Build the development daemon
         run: |
           touch crates/workriver/src/http/shell.rs
-          cargo build -p workriver --features dev --bin workriver-next
+          cargo build --locked -p workriver --features dev --bin workriver-next
+      - name: Check the isolated release and restart its machine service
+        run: bash crates/workriver/tests/product.sh
       # The browsers, with the system libraries they need. (perl and sqlite3, which the specs
       # run, are in the image.)
       - name: Install the browsers

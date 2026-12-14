@@ -8,6 +8,8 @@ const ja: OneForm<typeof en> = {
   unknown: '問題が発生しました',
   broken: 'サービスの応答に {{field}} がありません',
   codes: {
+    older_start: 'このデータは各マシンが処理済みの内容より古く、{{machine}} が起動したエージェントの記録がありません。作業の割り当ては一時停止中ですが、引き続きすべて閲覧できます。',
+    older_delivery: 'このデータは各マシンが処理済みの内容より古く、{{machine}} のエージェントが持っているメッセージの記録がありません。作業の割り当ては一時停止中ですが、引き続きすべて閲覧できます。',
     work_intent_not_draft: 'この intent はもう下書きではありません。',
     work_intent_not_delegated: 'この intent は委任されていません。',
     work_intent_not_open: 'この intent は終了しています。',
@@ -26,6 +28,9 @@ const ja: OneForm<typeof en> = {
     projects_repository_removed: 'このリポジトリは削除されました。',
     projects_bad_source: 'リポジトリにこのソースは使えません。',
     projects_machine_removed: 'そのマシンは削除されました。',
+    projects_check_again: 'プログラムをもう一度確認してください。',
+    projects_no_answer: 'マシンが応答しませんでした。',
+    projects_bad_program: '各プログラムを一度だけ選択し、絶対パスを指定してください。',
     projects_machine_not_registered: 'そのマシンは登録されていません。',
     diff_no_code: 'このラインはコードを生みません。',
     diff_not_in_line: 'そのコミットはこのラインのものではありません。',

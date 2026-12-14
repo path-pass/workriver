@@ -7,16 +7,21 @@
 //! blind reviewer, each by its own token.
 
 mod node;
+#[path = "entry/product.rs"]
+mod product;
+#[path = "entry/harnesses.rs"]
+mod harnesses;
 
 use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
+use node::stream::Stream;
 use node::world::*;
 use node::*;
 use serde_json::{Value, json};
@@ -57,14 +62,22 @@ impl ListedProcess {
     }
 }
 
-/// A `serve` process, held from its spawn: dropped, its sidecars are ended (the end file),
-/// it is killed and reaped, and nothing of its directory may be left running or listening.
+#[path = "node/served.rs"]
+mod served;
+
 struct Serve {
-    child: Child,
-    data: PathBuf,
-    port: u16,
-    log: PathBuf,
+    pair: served::Pair,
     stopped: Option<(ListedProcess, PathBuf)>,
+}
+
+impl std::ops::Deref for Serve {
+    type Target = served::Pair;
+    fn deref(&self) -> &Self::Target { &self.pair }
+}
+
+fn empty(data: &Path) {
+    let out = Command::new(EXE).args(["seed", "--data"]).arg(data).args(["--profile", "empty"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 impl Serve {
@@ -87,31 +100,8 @@ impl Serve {
         let log = data.with_extension(format!("serve-{}.log", std::process::id()));
         let mut cmd = Serve::command(data);
         cmd.envs(env.iter().copied());
-        let mut child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
-        let out = BufReader::new(child.stdout.take().unwrap());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in out.lines().map_while(Result::ok) {
-                let _ = tx.send(line);
-            }
-        });
-        let until = Instant::now() + Duration::from_secs(60);
-        loop {
-            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50))
-                && line.starts_with("serving ")
-            {
-                let port = line.rsplit(':').next().and_then(|p| p.trim().parse().ok()).expect("serving names its address");
-                return Ok(Serve { child, data: data.to_path_buf(), port, log, stopped: None });
-            }
-            if let Some(status) = child.try_wait().unwrap() {
-                return Err(format!("{status}: {}", std::fs::read_to_string(&log).unwrap_or_default()));
-            }
-            assert!(Instant::now() < until, "serve did not start in time");
-        }
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap_or_default()
+        let pair = served::Pair::spawn(cmd, data, &log, Duration::from_secs(60), None)?;
+        Ok(Serve { pair, stopped: None })
     }
 
     /// The user's standing token, as the daemon wrote it.
@@ -130,30 +120,7 @@ impl Drop for Serve {
                 eprintln!("ending stopped harness {}: {e}", harness.hold.pid);
             }
         }
-        let end = workriver::dev::end_file(&self.data);
-        let _ = std::fs::write(&end, b"");
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            // What a stopped daemon must not leave: its sidecars and harnesses still running.
-            let left = node::procs::left(&self.data);
-            let open = TcpListener::bind(("127.0.0.1", self.port)).is_err();
-            let stopped = self.stopped.as_ref().map(|(h, _)| h.running()).transpose();
-            if left.as_ref().is_ok_and(Vec::is_empty) && !open && matches!(stopped, Ok(None | Some(false))) {
-                break;
-            }
-            if Instant::now() >= deadline {
-                let problem = format!("left after serve on {}: {left:?}, listening: {open}, stopped harness running: {stopped:?}", self.data.display());
-                if std::thread::panicking() {
-                    eprintln!("{problem}");
-                    return;
-                }
-                panic!("{problem}");
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = std::fs::remove_file(&end);
+        // Pair checks the same harness file and waits for its process.
     }
 }
 
@@ -195,6 +162,13 @@ impl Answer {
 /// One request on its own connection: `head` lines beside the defaults (a `Host` given there
 /// replaces `127.0.0.1:<port>`).
 fn request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Option<&str>) -> Answer {
+    let mut s = send_request(port, method, path, head, body);
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    parse(&raw)
+}
+
+fn send_request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Option<&str>) -> TcpStream {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     let mut text = format!("{method} {path} HTTP/1.1\r\n");
@@ -211,9 +185,7 @@ fn request(port: u16, method: &str, path: &str, head: &[(&str, &str)], body: Opt
     text.push_str("Connection: close\r\n\r\n");
     text.push_str(body);
     s.write_all(text.as_bytes()).unwrap();
-    let mut raw = Vec::new();
-    s.read_to_end(&mut raw).unwrap();
-    parse(&raw)
+    s
 }
 
 fn parse(raw: &[u8]) -> Answer {
@@ -254,55 +226,6 @@ fn post(port: u16, path: &str, token: &str, body: &Value) -> Answer {
 fn ok(a: Answer) -> Value {
     assert_eq!(a.status, 200, "{}", a.body);
     a.json()
-}
-
-/// A change stream read as the page reads it: its events as they come.
-struct Stream {
-    reader: BufReader<TcpStream>,
-}
-
-impl Stream {
-    fn open(port: u16, token: &str) -> Result<Stream, Answer> {
-        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        write!(s, "GET /api/changes HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nAccept: text/event-stream\r\n\r\n").unwrap();
-        let mut reader = BufReader::new(s);
-        let mut head = Vec::new();
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            if line == "\r\n" {
-                break;
-            }
-            head.push(line);
-        }
-        let status: u16 = head[0].split_whitespace().nth(1).unwrap().parse().unwrap();
-        if status != 200 {
-            let mut rest = Vec::new();
-            let _ = reader.read_to_end(&mut rest);
-            let raw = [head.concat().into_bytes(), b"\r\n".to_vec(), rest].concat();
-            return Err(parse(&raw));
-        }
-        Ok(Stream { reader })
-    }
-
-    /// The next event that is not a keep-alive: its name and data. The body is chunked: the
-    /// size lines are passed over.
-    fn next(&mut self) -> (String, Value) {
-        let (mut name, mut data) = (String::new(), String::new());
-        loop {
-            let mut line = String::new();
-            self.reader.read_line(&mut line).expect("an event in time");
-            let line = line.trim_end_matches(['\r', '\n']);
-            if let Some(n) = line.strip_prefix("event:") {
-                name = n.trim().to_string();
-            } else if let Some(d) = line.strip_prefix("data:") {
-                data.push_str(d.trim());
-            } else if line.is_empty() && !name.is_empty() {
-                return (name, serde_json::from_str(&data).unwrap());
-            }
-        }
-    }
 }
 
 // --- the records ---
@@ -382,6 +305,7 @@ impl Fx {
         w.n.set_life(&ended_manager.id, "closed", true);
         w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver::store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
         let worker = (worker_row, worker_caller);
+        workriver::agents::record_harnesses(w.n.b, &w.n.me, &workriver::dev::seed::harnesses(&[], Path::new(EXE)).unwrap()).unwrap();
         extra(&w, &team, &worker);
         let (worker_row, worker_caller) = worker;
         // A daemon starts the manager and the teamleads again at its start, each with a new
@@ -393,11 +317,9 @@ impl Fx {
         // write connection, and a daemon opens a store no other writes.
         let dir = TempDir::new().unwrap();
         let data = dir.path().join("data");
-        std::fs::create_dir(&data).unwrap();
-        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        node::here(&data, &data, 0);
         let from = workriver::store::rusqlite::Connection::open_with_flags(w.n.dir.path().join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         from.execute("VACUUM INTO ?1", [data.join("workriver.sqlite").to_str().unwrap()]).unwrap();
-        std::fs::write(data.join("machine"), w.n.me.as_str()).unwrap();
         let worker_id = worker_row.id.clone();
         Fx { _dir: dir, w, data, team, other, line, implement, blind_task, requests: vec![a, q], agents, manager, worker, worker_caller, blind, blind_caller, teamlead, gate, other_worker, other_teamlead, worker_id, finished, ended_project, ended_manager: ended_manager.id }
     }
@@ -412,12 +334,12 @@ fn served() -> (Fx, Serve, String) {
 fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
     let s = Serve::start(&fx.data);
     let user = s.standing();
-    let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id)).collect();
+    let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id, fx.w.n.row_of(id).generation)).collect();
     [fx.manager, fx.teamlead, fx.worker, fx.blind, fx.other_worker, fx.other_teamlead] = [tokens[0].clone(), tokens[1].clone(), tokens[2].clone(), tokens[3].clone(), tokens[4].clone(), tokens[5].clone()];
     (fx, s, user)
 }
 
-/// [`served`], with each recorded working directory made first. The daemon also creates
+/// [`served`], with each recorded working directory made first. The machine also creates
 /// the project folders it uses when it starts managers and teamleads again.
 fn served_up() -> (Fx, Serve, String) {
     let fx = Fx::new();
@@ -430,28 +352,25 @@ fn served_up() -> (Fx, Serve, String) {
     serve_fx(fx)
 }
 
-/// The agent's token of `id`'s generation once the daemon's start has left it alone (the
-/// same generation and not `starting`, read as the user, for a second): the one the daemon
-/// issued for that generation, as its sidecar hands it to the harness, read from the store
-/// without writing.
-fn settled(s: &Serve, user: &str, id: &AgentId) -> String {
-    let until = Instant::now() + Duration::from_secs(60);
-    let mut last: Option<(u64, Instant)> = None;
+/// A terminal row needs no work. A restarted agent must have taken
+/// everything the fixture left it before the test reads or writes.
+fn settled(s: &Serve, user: &str, id: &AgentId, recorded: u32) -> String {
+    let until = Instant::now() + workriver::agents::sidecars::Bounds::default().launch + Duration::from_secs(3);
     loop {
-        let a = ok(get(s.port, &format!("/api/agents/{}", id.as_str()), user));
-        let g = a["agent"]["generation"].as_u64().unwrap();
-        let starting = a["agent"]["state"] == json!("starting");
-        match last {
-            Some((was, since)) if was == g && !starting && since.elapsed() >= Duration::from_secs(1) => {
-                let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                return c
-                    .query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
-                    .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
-            }
-            Some((was, _)) if was == g && !starting => {}
-            _ => last = Some((g, Instant::now())),
+        let row = agent_row(s, user, id.as_str());
+        let g = row["generation"].as_u64().unwrap();
+        let state = row["state"].as_str().unwrap();
+        let restarted = g > u64::from(recorded);
+        if restarted { assert!(row["start_error"].is_null(), "agent {id} failed to restart: {}", row["start_error"]); }
+        // M1 stops running managers and teamleads before X10 reclaims
+        // them. Only a worker or a failed launch stays stopped then.
+        let ended = state == "closed" || (state == "stopped" && (restarted || row["role"] == "worker" || row["start_error"].is_string()));
+        if ended || (restarted && state == "idle" && row["waits"] == json!({"held": null, "waiting": 0})) {
+            let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            return c.query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
+                .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
         }
-        assert!(Instant::now() < until, "agent {} did not settle", id.as_str());
+        assert!(Instant::now() < until, "agent {id} did not settle: start {g}, {state}, waits {}", row["waits"]);
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -522,6 +441,7 @@ fn keys(v: &Value) -> BTreeSet<String> {
 fn the_first_start_makes_the_users_token_and_its_file() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("data");
+    empty(&data);
     let s = Serve::start(&data);
     let file = data.join("user/token");
     let token = s.standing();
@@ -604,10 +524,9 @@ fn the_code_is_in_no_request_line_and_no_log() {
     assert_eq!(before, format!("http://127.0.0.1:{}/", s.port));
     let token = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())))["token"].as_str().unwrap().to_string();
     ok(get(s.port, "/api/session", &token));
-    // A request the daemon logs, carrying the token: the sidecar's route refuses the user's
-    // token and says so in the log. (The daemon's start logs nothing when every agent starts.)
+    // The sidecar's route belongs to the machine listener alone.
     let refused = get(s.port, "/api/sidecar", &token);
-    assert_ne!(refused.status, 200, "{}", refused.body);
+    assert_eq!(refused.status, 404, "{}", refused.body);
     let log = s.log();
     assert!(!log.is_empty(), "the daemon logs at debug");
     for secret in [code, token.as_str(), s.standing().as_str()] {
@@ -619,6 +538,7 @@ fn the_code_is_in_no_request_line_and_no_log() {
 fn a_first_serve_on_a_new_directory_makes_the_token_then_serves() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("new");
+    empty(&data);
     let s = Serve::start(&data);
     // Made, written, and the daemon listens with it.
     let token = s.standing();
@@ -634,6 +554,7 @@ fn a_first_serve_on_a_new_directory_makes_the_token_then_serves() {
 fn on_an_old_one_the_same() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("old");
+    empty(&data);
     let first = Serve::start(&data);
     let token = first.standing();
     drop(first);
@@ -696,6 +617,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", "/api/machines".into()),
         ("POST", "/api/machines".into()),
         ("POST", format!("/api/machines/{m}/remove")),
+        ("POST", format!("/api/machines/{m}/harnesses")),
         ("GET", format!("/api/intents/{i}")),
         ("GET", format!("/api/intents/{i}/tasks")),
         ("GET", format!("/api/tasks/{t}")),
@@ -974,9 +896,7 @@ fn the_subscription_is_registered_before_the_first_event() {
     assert_eq!(first.as_object().unwrap().len(), 2, "the first event names the stream and the build alone: {first}");
     // A commit right after the first event is noticed.
     ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "renamed"})));
-    let (name, notice) = stream.next();
-    assert_eq!(name, "change");
-    assert!(notice["kinds"].as_array().unwrap().contains(&json!("projects")), "{notice}");
+    let notice = stream.change("projects");
     assert_eq!(keys(&notice), BTreeSet::from(["kinds".to_string()]), "a notice carries the kinds alone");
 }
 
@@ -1030,7 +950,7 @@ fn a_commit_reaches_the_stream_once_joined() {
 fn the_stream_refuses_an_agent() {
     let (fx, s, _) = served();
     for token in [&fx.manager, &fx.worker, &fx.blind, &fx.teamlead] {
-        let a = Stream::open(s.port, token).err().expect("refused");
+        let a = parse(&Stream::open(s.port, token).err().expect("refused"));
         assert_eq!(a.status, 403, "{}", a.body);
     }
 }
@@ -1542,7 +1462,7 @@ fn each_part_by_its_row_for_four_callers() {
                 expected.insert("sign_in".to_string());
             }
             assert_eq!(keys(&this), expected, "{who}");
-            // What the daemon found at its start (X13), as the store holds it.
+            // The harnesses recorded by X13, as the store holds them.
             let found: BTreeSet<String> = this["harnesses"].as_array().unwrap().iter().map(|x| x["harness"].as_str().unwrap().to_string()).collect();
             let held: BTreeSet<String> = store(&fx).prepare("SELECT harness FROM machine_harness WHERE machine_id = ?1").unwrap().query_map([fx.w.n.me.as_str()], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
             assert!(!held.is_empty() && found == held, "{who}: {this}");
@@ -1729,6 +1649,7 @@ fn the_token_goes_only_to_the_listener_that_proved_this_start() {
 fn a_session_lives_no_longer_than_the_daemon_that_issued_it() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("data");
+    empty(&data);
     let first = Serve::start(&data);
     let page = session(&first);
     ok(get(first.port, "/api/session", &page));
@@ -4511,7 +4432,7 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
         assert!(Instant::now() < until, "its sidecar and harness never listed: {got}");
         std::thread::sleep(Duration::from_millis(100));
     };
-    let row = || ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"]["situation"]["row"].clone();
+    let row = || ok(get(s.pair.port, &format!("/api/agents/{lead}"), &user))["agent"]["situation"]["row"].clone();
     let mut stream = Stream::open(s.port, &user).ok().unwrap();
     stream.next();
     let (harness, _) = s.stopped.insert((harness, dir.clone()));
@@ -4613,16 +4534,15 @@ fn an_agent_held_at_an_unconfirmed_message_says_since_when_and_how_many_wait_beh
     let (fx, s, user) = served_up();
     let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
     let to_lead = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
-    // `silent`: the harness reads the prompt and says nothing of it, so no evidence comes.
+    let until = Instant::now() + Duration::from_secs(60);
+    // The harness reads a silent prompt without producing evidence.
     let held = to_lead("say nothing silent");
     let behind = to_lead("then this reply");
-    let until = Instant::now() + Duration::from_secs(60);
     let waits = loop {
-        let a = ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"].clone();
-        if !a["waits"]["held"].is_null() {
-            break a["waits"].clone();
-        }
-        assert!(Instant::now() < until, "never held: {a}");
+        let a = agent_row(&s, &user, lead);
+        assert!(a["start_error"].is_null() && a["state"] != "stopped" && a["state"] != "closed", "{a}");
+        if !a["waits"]["held"].is_null() { break a["waits"].clone() }
+        assert!(Instant::now() < until, "unexpected queue: {a}");
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!((waits["held"]["message"].clone(), waits["waiting"].clone()), (json!(held), json!(1)), "{waits}");

@@ -1,6 +1,6 @@
 //! The real-model acceptance of what next has merged (docs/design/next/accept.md): one harness's
 //! agent driven end to end through the page's own API: a project's manager, started by the
-//! development daemon (`workriver-next serve --harness NAME=PATH`) with the real binary under
+//! development daemon (`workriver-next seed --harness NAME=PATH`) with the real binary under
 //! its real adapter, given messages, its cards answered, stopped and closed, every verdict read
 //! from what the API and the agent's folder show; never by eye.
 //!
@@ -269,11 +269,15 @@ fn main() {
     // written to the evidence.
     let log = run.join("serve.log");
 
-    // 1. The project, added on the fake harness alone, then the daemon stopped: its manager's
-    // folder exists from the next start (the daemon makes a project's places when it starts).
-    // The setup runs on the fake harness alone, and is given no secret of the run.
+    // Prepare the local harness path before the first start. Only the
+    // page runs during setup, with none of the run's secrets.
     let setup_env: Vec<(String, String)> = env.iter().filter(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str())).cloned().collect();
-    let first = daemon::Daemon::start(&next, &data, &setup_env, &[], &log);
+    let seeded = daemon::command(&next, harness == Harness::Codex)
+        .args(["seed", "--profile", "empty", "--data"]).arg(&data)
+        .arg("--harness").arg(format!("{}={}", harness.name(), bin.display()))
+        .env_clear().envs(setup_env.iter().map(|(k, v)| (k, v))).output().unwrap();
+    if !seeded.status.success() { broken(String::from_utf8_lossy(&seeded.stderr)); }
+    let first = daemon::Daemon::start(&next, &data, &setup_env, None, &log);
     let api = api::Api::sign_in(&next, &data, first.port, &setup_env);
     let m = json!({"harness": harness.name(), "model": model});
     let (status, made) = api.post("/api/projects", &json!({"title": "accept", "manager": m, "lead": m}));
@@ -297,8 +301,8 @@ fn main() {
         std::fs::write(config.join("settings.json"), cases::CLAUDE_USER_SETTINGS).unwrap();
     }
 
-    // 2. The daemon again, the harness given by path: the manager starts on the real binary.
-    let daemon = daemon::Daemon::start(&next, &data, &env, &[(harness.name().into(), bin.clone())], &log);
+    // The machine now starts the manager on the real binary.
+    let daemon = daemon::Daemon::start(&next, &data, &env, Some(harness), &log);
     let api = api::Api::sign_in(&next, &data, daemon.port, &env);
     let scrub = evidence::Scrub::new(&run, &[api.secret().to_owned()]);
     evidence::set(&scrub);

@@ -9,14 +9,14 @@ license.workspace = true
 [dependencies]
 workriver-scan.workspace = true
 # The next model (src/lib.rs): the unit of work its ports name.
-workriver-unit.workspace = true
+workriver-unit = { workspace = true, features = ["serde"] }
 # The next model's store (src/store/, services.md U6): its one SQLite database, with the
 # update hook that notes what each write changed, and its errors.
 rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
 thiserror.workspace = true
 # Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
 # `merges` post their notices through it.
-workriver-chat.workspace = true
+workriver-chat = { workspace = true, features = ["serde"] }
 # The sidecar's protocol and its file's read-only reader (code.md 4.5's crate table: `agents`
 # uses them); the sidecar knows nothing of this crate.
 workriver-sidecar.workspace = true
@@ -30,7 +30,7 @@ serde_json.workspace = true
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive", "env"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time", "process", "io-util"] }
 # `ws`: the sidecar's WebSocket (`GET /api/sidecar`, sidecar.md 3.1). It builds on
 # tokio-tungstenite 0.29, the one the sidecar's client already brings, and sha1 (in the lock
 # file already); it adds one crate, base64 0.22.1 (MIT OR Apache-2.0), beside the 0.23 that
@@ -40,6 +40,8 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "s
 # with axum). Turned down: JSON with the files in base64, a third larger against the post's
 # budget, and a parser of our own.
 axum = { version = "0.8.9", features = ["ws", "multipart"] }
+# The machine link, with the same WebSocket client as the sidecar.
+tokio-tungstenite = "0.29.0"
 # The halves of a sidecar's WebSocket (agents/sidecars.rs); already in the lock file, through
 # axum and the sidecar crate. The same version and features as the sidecar's.
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
@@ -49,11 +51,11 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["server", "http1", "service", "tokio"] }
-# The dev command line's one connection to the daemon (src/dev/user.rs), on which the
-# listener proves this start before the standing token is sent: an answer's head parsed by
-# httparse (in the lock file, through hyper). Turned down: ureq (a pool gives no promise that
-# two requests share one connection, and it reads proxies from the environment) and hyper's
-# client (its `client` feature brings `want` and `try-lock`, two crates more).
+# One HTTP/1.1 answer reader for the machine service's sidecar check over the socket
+# file and the development command line's exchange on one direct connection.
+# httparse is already in the lock through hyper. A pool cannot guarantee the same
+# connection for the command line's proof and credential, and hyper's client feature
+# would bring two more crates, want and try-lock.
 httparse = "1.10.1"
 # `debug-embed`: the web build is compiled in in every build, the development one too, so the
 # static route serves only the names the build listed and never hands a path to a
@@ -92,6 +94,11 @@ stand-in = ["workriver-sidecar/testing"]
 # (`serve` on the fake harness, `seed`) and the source of ids and time a generator sets. Never in the product.
 dev = ["stand-in", "workriver-unit/seeded", "rusqlite/functions", "dep:fastrand"]
 
+# Build on its own without the test dependencies below.
+[[bin]]
+name = "workriver"
+path = "src/main.rs"
+
 # The development build's executable (src/bin/workriver-next.rs).
 [[bin]]
 name = "workriver-next"
@@ -99,9 +106,7 @@ required-features = ["dev"]
 
 [dev-dependencies]
 workriver = { path = ".", features = ["dev"] }
-# A WebSocket client for the entry's refusals and bounds (tests/process.rs, A2 and A3): the one
-# the sidecar's client already brings (0.29.0, MIT, in the lock).
-tokio-tungstenite = "0.29.0"
+tokio = { version = "1.54.1", features = ["test-util"] }
 
 # N2.2's acceptance through real sidecar processes (sidecar.md 14.1.1): one test binary with a
 # main of its own, which is also the sidecar, the fake harness and a daemon that is killed.

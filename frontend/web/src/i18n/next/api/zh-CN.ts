@@ -8,6 +8,8 @@ const zhCN: OneForm<typeof en> = {
   unknown: '出了点问题',
   broken: '服务的答复缺少 {{field}}',
   codes: {
+    older_start: '这份数据比各台机器已经做过的要旧：{{machine}} 启动过一个这份数据里没有的 agent。已暂停派活，仍可查看。',
+    older_delivery: '这份数据比各台机器已经做过的要旧：{{machine}} 上的一个 agent 持有一条这份数据里没有的消息。已暂停派活，仍可查看。',
     work_intent_not_draft: '这个 intent 已经不是草稿。',
     work_intent_not_delegated: '这个 intent 没有委派。',
     work_intent_not_open: '这个 intent 已经结束。',
@@ -26,6 +28,9 @@ const zhCN: OneForm<typeof en> = {
     projects_repository_removed: '这个仓库已移除。',
     projects_bad_source: '仓库不能用这个来源。',
     projects_machine_removed: '那台机器已移除。',
+    projects_check_again: '请重新检查程序。',
+    projects_no_answer: '这台机器没有响应。',
+    projects_bad_program: '每个程序只能选一次，路径须为绝对路径。',
     projects_machine_not_registered: '那台机器没有登记。',
     diff_no_code: '这条线不产出代码。',
     diff_not_in_line: '那个提交不属于这条线。',

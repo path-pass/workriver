@@ -25,13 +25,13 @@ use super::hand::{Hands, Tried, Turn};
 use crate::store::machine::{Deadline, Rec, Record, Stage};
 use super::{Settings, lock as guard};
 use crate::agents::daemon::Handle;
-use crate::agents::runtime::{ActionId, Entry, Event, Found, SweepTarget, Swept};
+use crate::agents::runtime::{ActionId, Entry, Event, Found, Launch, Local, Report, SweepTarget, Swept};
 use crate::ids::AgentId;
 
 /// TERM, then this long for the set to go, then KILL (6.4).
 const AFTER_TERM: Duration = Duration::from_secs(2);
 /// After KILL, this long before what is left is `alive`.
-const AFTER_KILL: Duration = Duration::from_secs(3);
+pub(super) const AFTER_KILL: Duration = Duration::from_secs(3);
 /// How often the set is read while it is waited for.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -48,6 +48,8 @@ pub(super) struct Guard {
     of: Option<(AgentId, u32)>,
     action: ActionId,
     ended: bool,
+    record: Option<Arc<Record>>,
+    start: Option<(Launch, &'static dyn Local)>,
     /// A test's tap, told `swept:done` or `swept:failed` as the `Swept` goes.
     #[cfg(feature = "stand-in")]
     tap: Option<Arc<dyn Fn(&str, &ActionId) + Send + Sync>>,
@@ -71,13 +73,38 @@ impl Guard {
 
     /// Its one `Swept`, the action no longer running.
     fn send(&mut self, s: Swept) {
+        // Keep Before registered through spawn. The test sees the end
+        // of Before here, while the machine still owns the launch.
+        let event = match self.start.take() {
+            Some((launch, runtime)) if s.failed.is_none() && !s.superseded => {
+                #[cfg(feature = "stand-in")]
+                if let Some(tap) = &self.tap {
+                    tap("swept:done", &self.action);
+                }
+                let report = Report::Spawned(runtime.spawn(&launch), s.as_close());
+                let record = self.record.as_ref().expect("a launch has its record before spawn");
+                let result = serde_json::to_string(&report).map_err(|e| e.to_string())
+                    .and_then(|s| record.finish_launch(&self.action.0, &s));
+                if let Err(why) = result { return self.send(self.swept(CloseOutcome::default(), false, Some(why))); }
+                #[cfg(feature = "stand-in")]
+                if let Some(tap) = &self.tap { tap("launch:done", &self.action); }
+                Event::Report { agent: launch.agent, generation: launch.generation, report }
+            }
+            _ => Event::Swept(s),
+        };
         self.ended = true;
         guard(&self.running).remove(&self.action.0);
+        // A lost report cannot leave the action running.
         #[cfg(feature = "stand-in")]
-        if let Some(tap) = &self.tap {
+        if let Event::Swept(s) = &event && let Some(tap) = &self.tap {
             tap(if s.failed.is_some() { "swept:failed" } else { "swept:done" }, &self.action);
         }
-        self.queue.put(Event::Swept(s));
+        self.queue.put(event);
+        // A test can now wait for the consumer to take the report.
+        #[cfg(feature = "stand-in")]
+        if let Some(tap) = &self.tap {
+            tap("reported", &self.action);
+        }
     }
 
     /// Its one end.
@@ -152,7 +179,7 @@ pub(super) fn look(s: &Settings, markers: Vec<String>) -> Look {
 }
 
 impl Exec {
-    fn record(&self) -> Result<Arc<Record>, String> {
+    pub(super) fn record(&self) -> Result<Arc<Record>, String> {
         let mut r = guard(&self.record);
         if let Some(r) = &*r {
             return Ok(Arc::clone(r));
@@ -195,8 +222,8 @@ impl Exec {
 
     /// The turn of `agent` holding its lock, the instance directory made first (2.2 step 1):
     /// put aside while another holds it, holding nothing (B6); woken when the waiter saw it
-    /// free, it asks `wanted` again (no longer wanted: none), then its turn, and tries again.
-    fn hand(&self, agent: &AgentId, action: &ActionId, wanted: &dyn Fn() -> bool) -> Result<Option<Turn>, String> {
+    /// free or O2 told the launch off. Only a still wanted execution takes another turn.
+    fn hand(&self, agent: &AgentId, action: &ActionId, launch: Option<u32>) -> Result<Option<Turn>, String> {
         let dir = self.s.data.join("agents").join(agent.as_str());
         let repair = |p: &std::path::Path| workriver_sidecar::dir::private(p, workriver_sidecar::dir::Policy::Repair).map_err(|r| r.to_string()).map(drop);
         repair(&self.s.data.join("agents")).and_then(|()| repair(&dir)).map_err(|e| format!("the instance directory: {e}"))?;
@@ -208,13 +235,13 @@ impl Exec {
                 Tried::Failed(e) => return Err(format!("the instance lock: {e}")),
                 Tried::Held { .. } => {
                     tracing::info!(agent = %agent, action = %action, "the instance lock is held: the execution is put aside for it");
-                    let woken = self.hands.aside(turn, dir.clone());
+                    let Some(woken) = self.hands.aside(turn, dir.clone(), launch) else { return Ok(None) };
                     self.at("aside", action);
                     if woken.recv().is_err() {
                         return Err("the wait for the instance lock ended without it".into());
                     }
                     self.at("woken", action);
-                    if !wanted() {
+                    if launch.is_some_and(|g| self.hands.is_told_off(agent, g)) {
                         return Ok(None);
                     }
                 }
@@ -357,6 +384,10 @@ impl Exec {
     /// is answered from the record. The `Swept`'s agent and generation and, for `Before`, the
     /// generation not started from here (2.2) are the record's.
     pub fn ask(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget) {
+        self.run_order(action, asked, None)
+    }
+
+    pub(super) fn run_order(self: &Arc<Exec>, action: &ActionId, asked: &SweepTarget, start: Option<(Launch, &'static dyn Local)>) {
         // The launch's state is the ask's, before anything of the ask can return (2.2): it only
         // moves forward, so every ask of the id may make it.
         if let Some((agent, generation)) = action.launch_of() {
@@ -365,8 +396,8 @@ impl Exec {
         if !guard(&self.running).insert(action.0.clone()) {
             return;
         }
-        self.at("guarded", action);
         let mut g = Guard {
+            start, record: None,
             queue: self.queue.clone(),
             running: Arc::clone(&self.running),
             of: None,
@@ -375,12 +406,33 @@ impl Exec {
             #[cfg(feature = "stand-in")]
             tap: guard(&self.gates).sweep_at.clone(),
         };
+        self.at("guarded", action);
         let (rec, target) = match self.accept(action, asked).and_then(|rec| recorded(&rec).map(|t| (rec, t))) {
             Ok(found) => found,
             Err(why) => return g.fail(why),
         };
         if let SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } = &target {
             g.of = Some((agent.clone(), *generation));
+        }
+        // Read under the same ownership that covers Before and spawn.
+        // A completed Before alone is not proof that the child started.
+        if g.start.is_some() {
+            let record = match self.record() { Ok(r) => r, Err(e) => return g.fail(e) };
+            match record.launch_outcome(&action.0) {
+                Ok(Some(text)) => {
+                    let report = match serde_json::from_str(&text) {
+                        Ok(r @ Report::Spawned(..)) => r,
+                        _ => return g.fail("the recorded launch result cannot be read".into()),
+                    };
+                    let (agent, generation) = g.of.take().expect("a launch has a target");
+                    g.ended = true;
+                    guard(&self.running).remove(&action.0);
+                    self.queue.put(Event::Report { agent, generation, report });
+                    return;
+                }
+                Ok(None) => g.record = Some(record),
+                Err(e) => return g.fail(e),
+            }
         }
         let (me, action) = (Arc::clone(self), action.clone());
         #[cfg(feature = "stand-in")]
@@ -435,12 +487,11 @@ impl Exec {
     /// lock, a fence at or above `g` is a start since: nothing is sent, superseded. Each end is
     /// recorded, so the id asked again is answered.
     fn before(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
-        let wanted = || !self.hands.is_told_off(agent, g);
         let superseded = || self.done(&action.0, &CloseOutcome::default(), true).map(|()| (CloseOutcome::default(), true));
-        let Some(turn) = self.hand(agent, action, &wanted)? else {
+        let Some(turn) = self.hand(agent, action, Some(g))? else {
             return superseded();
         };
-        if !wanted() {
+        if self.hands.is_told_off(agent, g) {
             return superseded();
         }
         let fence = self.fence(agent)?;
@@ -462,7 +513,7 @@ impl Exec {
     /// The marker sweep of a dead generation `g`'s close (6.4): its exact marker, under the
     /// agent's lock.
     fn marker(&self, action: &ActionId, agent: &AgentId, g: u32) -> Result<(CloseOutcome, bool), String> {
-        let Some(_turn) = self.hand(agent, action, &|| true)? else {
+        let Some(_turn) = self.hand(agent, action, None)? else {
             return Ok((CloseOutcome::default(), true));
         };
         let mut markers = Vec::new();
@@ -712,7 +763,7 @@ impl Exec {
 
     /// The lock of the agent, taken by `turn` once it comes free within `d` (6.4's bounded
     /// steps); whether it was.
-    fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration) -> bool {
+    pub(super) fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration) -> bool {
         let by = Instant::now() + d;
         loop {
             if let Tried::Taken = turn.try_lock(dir) {

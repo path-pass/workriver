@@ -36,6 +36,7 @@ const ja: OneForm<typeof en> = {
     leadCanResume: 'チームリードが再開するか置き換えられます',
   },
   beside: {
+    older: 'このエージェントのファイルは、そこから保存した記録より古くなっています',
     quota: 'クォータ待ち、{{since}} から',
     signIn: 'サインインの期限切れ、{{since}} から',
     other: '使用できません（{{reason}}）、{{since}} から',

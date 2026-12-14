@@ -10,13 +10,14 @@ use std::fmt;
 
 use workriver_sidecar::protocol::{FromDaemon, Hello, ToDaemon};
 
-use crate::access::Role;
+use crate::access::{Role, Secret};
 use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
 
 /// An action id (sidecar.md 3.4): what a sidecar keeps its record by. Its text is the
 /// delivery's ([`crate::delivery::Delivery::action`]) or, for a user's sweep, `order:<id>`;
 /// the sidecar reads it as opaque.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ActionId(pub String);
 
 impl ActionId {
@@ -50,11 +51,13 @@ pub struct Conn(pub u64);
 
 /// A sidecar child the daemon started, as the runtime numbers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ChildId(pub u64);
 
 /// What a launch starts (runtime.md 9; data.md 6.2). Its tokens are secrets: `Debug` shows
 /// none of them.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Launch {
     pub agent: AgentId,
     pub generation: u32,
@@ -71,27 +74,16 @@ pub struct Launch {
     /// The harness's own session to resume, when the agent has one (runtime.md 7).
     pub resume: Option<String>,
     /// For the agent's environment (`WORKRIVER_TOKEN`).
-    pub agent_token: String,
+    #[serde(with = "crate::link::wire::token")]
+    pub agent_token: Secret,
     /// For the sidecar's: its connection only.
-    pub sidecar_token: String,
-}
-
-impl fmt::Debug for Launch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Launch")
-            .field("agent", &self.agent)
-            .field("generation", &self.generation)
-            .field("role", &self.role)
-            .field("harness", &self.harness)
-            .field("harness_path", &self.harness_path)
-            .field("model", &self.model)
-            .field("dir", &self.dir)
-            .finish_non_exhaustive()
-    }
+    #[serde(with = "crate::link::wire::token")]
+    pub sidecar_token: Secret,
 }
 
 /// Why the sidecar child could not be started.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Fail {
     /// The harness is not installed on this machine.
     HarnessMissing,
@@ -113,6 +105,7 @@ impl fmt::Display for Fail {
 /// for one tied without one) and, for one `unverifiable`, why (6.0, A1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]
+#[derive(serde::Deserialize)]
 pub struct Process {
     pub pid: u32,
     pub start: String,
@@ -142,6 +135,7 @@ impl Process {
 /// it needed and could not read (6.0, A4: `incomplete`), by name; empty for one that looked
 /// everywhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(serde::Deserialize)]
 #[ts(export_to = "wire.ts")]
 pub struct CloseOutcome {
     /// The processes it ended.
@@ -212,6 +206,7 @@ pub enum ListedAs {
 /// An entry of the list (sidecar.md 6.3; inputs.md 2.4): what a sweep will need of a process,
 /// **read as one fact**. A sweep carries it whole.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub pid: u32,
     pub start: u64,
@@ -285,6 +280,7 @@ pub struct Listing {
 /// What one read of the table showed of an instance directory, read with the processes as
 /// one fact ([`Runtime::processes`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DirSeen {
     pub agent: AgentId,
     /// The fence (6.0, B5): the generation `launch.json` names, 0 with none; why not, when it
@@ -300,6 +296,7 @@ pub struct DirSeen {
 /// How a process of [`Seen`] was found: our marker with this data directory's tag, its
 /// agent, its generation and its value. Nothing else finds a process (sidecar.md 6.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SeenBy {
     pub agent: AgentId,
     pub generation: u32,
@@ -308,6 +305,7 @@ pub struct SeenBy {
 
 /// One read of this machine's processes, before the rows group it ([`Runtime::processes`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Seen {
     pub boot: String,
     /// Each process taken, how, and its command's name.
@@ -318,6 +316,7 @@ pub struct Seen {
 
 /// What a sweep did to one process (inputs.md 1.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ProcessOutcome {
     Ended,
     Alive,
@@ -328,6 +327,7 @@ pub enum ProcessOutcome {
 /// them; what is left with a dead generation's marker, for its close; or what every
 /// generation below one to be started left, before its spawn (sidecar.md 6.4, section 9).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum SweepTarget {
     Processes(Vec<Entry>),
     Marker { agent: AgentId, generation: u32 },
@@ -340,6 +340,7 @@ pub enum SweepTarget {
 /// one `Swept` (sidecar.md 12.2): `failed` says why it did not run to its end, and then
 /// `outcome` says nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Swept {
     pub of: Option<(AgentId, u32)>,
     pub action: ActionId,
@@ -367,6 +368,31 @@ impl Swept {
     }
 }
 
+/// What the consumer gives a machine. Start includes Before and the spawn.
+/// At the timer the machine checks how much time remains (sidecar.md 2.7).
+#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum MachineOrder {
+    Start(Launch),
+    Kill(AgentId, u32),
+    Observe { agent: AgentId, generation: u32, starting: bool },
+    Deadline { agent: AgentId, generation: u32 },
+    Sweep(ActionId, SweepTarget),
+}
+
+/// A local result travels through the same queue as an exit or a Swept.
+/// A launch is ready only when the sidecar says so, never by Spawned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Report {
+    Spawned(Result<ChildId, Fail>, CloseOutcome),
+    Killed(Killed, bool),
+    Observed { shows: Observed, left: Option<Result<Option<std::time::Duration>, String>> },
+    Accepted { left: Result<Option<std::time::Duration>, String> },
+    KillDeferred { left: Result<Option<std::time::Duration>, String> },
+    Deadline { left: Result<Option<std::time::Duration>, String> },
+}
+
 /// What goes into the daemon's one queue (runtime.md 12.1 item 4, 12.8). The entry makes
 /// `Connected` and `Frame` from an authenticated connection, and `Disconnected`; the runtime
 /// sends a child's exit, a sweep's completion and `Look`; `Changed`, `Give` and `LaunchDue`
@@ -379,6 +405,9 @@ pub enum Event {
     /// A frame that came on `conn` after its `hello`. Whose it is, is the binding's.
     Frame { conn: Conn, frame: ToDaemon },
     Disconnected { conn: Conn },
+    /// Only this link ended. No observation of a process was made.
+    LinkLost { conn: Conn },
+    LinkOpened { machine: crate::ids::MachineId },
     /// A sidecar child this daemon spawned exited.
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
     /// Rows were committed: the store's change notice.
@@ -390,6 +419,7 @@ pub enum Event {
     /// The launch timer of that generation ran out (sidecar.md 2.7).
     LaunchDue { agent: AgentId, generation: u32 },
     Swept(Swept),
+    Report { agent: AgentId, generation: u32, report: Report },
     /// A committed unit wrote or voided the delivery of this thing to this agent
     /// (`tell_on_commits`): it is given to the agent's bound sidecar (delivery.md R2).
     Give { thing: ThingId, agent: AgentId },
@@ -398,13 +428,8 @@ pub enum Event {
 /// The agent runtime (runtime.md 12.8). The daemon's consumer calls it after its unit
 /// returned, never inside it; no method waits for another process.
 pub trait Runtime: Send + Sync {
-    /// Starts the sidecar child of a claimed launch. Returns when the child is started or
-    /// could not be; what the sidecar does, and the child's exit, come as events.
-    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;
-    /// Ends the sidecar child this runtime holds for that generation, by its handle (KILL), and
-    /// returns without waiting; the exit comes as [`Event::ChildExited`]. It holds none (after a
-    /// daemon's restart): nothing (sidecar.md 12.1; decision 88). Says what it did.
-    fn kill(&self, agent: &AgentId, generation: u32) -> Killed;
+    /// Reports go back through the queue, even when already known.
+    fn order(&'static self, order: MachineOrder, pending: &mut Vec<Event>);
     /// Writes one frame to a connection and returns. `false`: that connection is gone.
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool;
     /// Ends a connection (runtime.md 12.1 item 4, 12.3); its sidecar says `hello` again.
@@ -412,16 +437,74 @@ pub trait Runtime: Send + Sync {
     /// Ends every sidecar connection, those yet to bind included: a consumer that panicked
     /// is begun again as at the daemon's start (runtime.md 12.7).
     fn hang_up_all(&self);
-    /// What this machine shows of a generation with no connection: a local observation, never a
-    /// wait. With `NotKnown` it has arranged the event that brings the next look (sidecar.md
-    /// 2.6): the child's exit, the lock's thread, or its own timer, as [`Event::Look`].
-    fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// One read of this machine's processes, made when asked, never polled (sidecar.md 6.3):
     /// every process whose marker has this data directory's tag; with each instance
     /// directory's fence, the sidecar its lock's file names, and the harness a dead
     /// sidecar left, read with the processes as one fact. `Err`: the boot or the table as a
     /// whole cannot be read (nothing is listed then).
     fn processes(&self) -> Result<Seen, String>;
+}
+
+/// Only the machine has these operations. The consumer has a Runtime.
+pub trait Local: Send + Sync {
+    /// Local adapter (runtime.md 12.8). Only enqueue reports, even when
+    /// the machine knows the answer before the order returns. A sweep
+    /// already queues its own Swept on completion.
+    fn run_order(&'static self, order: MachineOrder, pending: &mut Vec<Event>) {
+        let (agent, generation, report) = match order {
+            MachineOrder::Start(l) => {
+                let (agent, generation) = (l.agent.clone(), l.generation);
+                self.start(l, pending);
+                // Acceptance sets the time. The timer must cover Before too.
+                let left = self.deadline(&agent, generation);
+                (agent, generation, Report::Accepted { left })
+            }
+            MachineOrder::Kill(a, g) => {
+                // O2 checks the machine clock at execution, too.
+                let report = match self.deadline(&a, g) {
+                    Ok(Some(left)) if left.is_zero() => {
+                        let not_started = self.observe(&a, g) == Observed::NotStarted;
+                        Report::Killed(self.kill(&a, g), not_started)
+                    }
+                    left => Report::KillDeferred { left },
+                };
+                (a, g, report)
+            }
+            MachineOrder::Observe { agent, generation, starting } => {
+                let mut shows = self.observe(&agent, generation);
+                let left = starting.then(|| self.deadline(&agent, generation));
+                // No launch record and nothing running: O1 never arrived.
+                if shows == Observed::Dead && matches!(left, Some(Ok(None))) {
+                    shows = Observed::NotStarted;
+                }
+                (agent, generation, Report::Observed { shows, left })
+            }
+            MachineOrder::Deadline { agent, generation } => {
+                let left = self.deadline(&agent, generation);
+                (agent, generation, Report::Deadline { left })
+            }
+            MachineOrder::Sweep(action, target) => return self.sweep(&action, &target),
+        };
+        pending.push(Event::Report { agent, generation, report });
+    }
+
+    /// One O1. The hand-driven machine has no leftovers to sweep.
+    fn start(&'static self, l: Launch, pending: &mut Vec<Event>) {
+        let report = Report::Spawned(self.spawn(&l), CloseOutcome::default());
+        pending.push(Event::Report { agent: l.agent, generation: l.generation, report });
+    }
+
+    /// Starts the sidecar child of a claimed launch. Returns when the child is started or
+    /// could not be; what the sidecar does, and the child's exit, come as events.
+    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail>;
+    /// Ends the sidecar child this runtime holds for that generation, by its handle (KILL), and
+    /// returns without waiting; the exit comes as [`Event::ChildExited`]. It holds none (after a
+    /// daemon's restart): nothing (sidecar.md 12.1; decision 88). Says what it did.
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed;
+    /// What this machine shows of a generation with no connection: a local observation, never a
+    /// wait. With `NotKnown` it has arranged the event that brings the next look (sidecar.md
+    /// 2.6): the child's exit, the lock's thread, or its own timer, as [`Event::Look`].
+    fn observe(&self, agent: &AgentId, generation: u32) -> Observed;
     /// What is left of the launch deadline of `agent`'s `generation`, by the time kept with
     /// the launch (sidecar.md 2.7, 6.0 B8): zero once it has passed; none when no time is kept
     /// (only the launch's ask makes its record: read it after the ask). Only reads. `Err`: it
@@ -433,8 +516,9 @@ pub trait Runtime: Send + Sync {
     fn sweep(&self, action: &ActionId, target: &SweepTarget);
 }
 
-/// What [`Runtime::kill`] did.
+/// What [`Local::kill`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Killed {
     /// It holds no child of that generation that has not exited: nothing was sent.
     NoChild,
@@ -448,6 +532,7 @@ pub enum Killed {
 /// What a look that cannot say a start is dead saw (sidecar.md 2.6), for the page (page.md
 /// 5.3 rows 1, 2, 8 and 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Unknown {
     /// The instance lock is held (by its sidecar, or by nothing identified).
     Held,
@@ -462,6 +547,7 @@ pub enum Unknown {
 /// What this machine shows of a generation with no connection (runtime.md 12.2). `alive` is
 /// not asked: it is the binding the consumer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Observed {
     Dead,
     NotKnown(Unknown),

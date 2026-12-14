@@ -1,0 +1,259 @@
+//! Internal controls on the separate release build (tests/product.sh).
+use super::*;
+
+fn command(home: &Path) -> Command {
+    let binary = PathBuf::from(std::env::var_os("WORKRIVER_PRODUCT").expect("run tests/product.sh"));
+    assert!(binary.is_absolute());
+    let mut cmd = Command::new(binary);
+    cmd.env_clear().env("HOME", home).env("TMPDIR", home).env("PATH", "/usr/bin:/bin")
+        .env("SHELL", node::login_shell(home, r#"cat "$HOME/data/lock" > "$HOME/at-login""#)).current_dir(home);
+    cmd
+}
+
+#[test]
+#[ignore = "tests/product.sh runs the isolated release build"]
+fn only_the_two_public_entries_and_a_host_with_its_lock() {
+    let tmp = TempDir::new().unwrap();
+    let run = |args: &[&str], status| {
+        let out = command(tmp.path()).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(status), "{args:?}: {out:?}");
+        String::from_utf8(if status == 0 { out.stdout } else { out.stderr }).unwrap()
+    };
+    let help = run(&["--help"], 0);
+    let commands: Vec<_> = help.split_once("Commands:").unwrap().1.lines()
+        .take_while(|line| !line.starts_with("Options:")).filter_map(|line| line.split_whitespace().next()).collect();
+    assert_eq!(commands, ["serve", "machine"]);
+    for arg in ["seed", "--fake-harness", "open", "status"] {
+        assert!(run(&[arg], 2).contains(arg));
+    }
+    for role in ["serve", "machine"] {
+        assert!(run(&[role], 2).contains("--data"));
+        let missing = tmp.path().join(role).join("missing");
+        let why = run(&[role, "--data", missing.to_str().unwrap()], 1);
+        assert!(!missing.parent().unwrap().exists(), "{why}");
+        assert_eq!(why.trim(), format!("the data directory {} does not exist", missing.display()));
+        for arg in ["--harness", "--seed-older", "--port"] {
+            assert!(run(&[role, "--data", ".", arg, "1"], 2).contains(arg));
+        }
+    }
+    assert!(run(&["host", "."], 2).contains("--lock-fd"));
+    assert!(run(&["host", "--lock-fd", "999999", "."], 75).contains("no descriptor"));
+    std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(tmp.path().join("lock"), "unchanged").unwrap();
+    assert!(run(&["host", "--lock-fd", "0", "."], 75).contains("descriptor 0 is not"));
+    assert_eq!(std::fs::read(tmp.path().join("lock")).unwrap(), b"unchanged");
+}
+
+use std::fs;
+use std::process::{Child, Stdio};
+use workriver::{access, agents, store::{Sqlite, rusqlite::Connection as Db}};
+use workriver_sidecar::{host::lock::Holder, launch::{HarnessFile, Launch}};
+
+struct Services {
+    data: PathBuf,
+    serve: Option<Child>,
+    machine: Option<Child>,
+    port: u16,
+}
+
+impl Services {
+    fn start(&mut self, role: &str) {
+        let mut cmd = command(self.data.parent().unwrap());
+        cmd.arg(role).arg("--data").arg(&self.data)
+            .env("WORKRIVER_SIDECAR_FAIL", "start:output").env("WORKRIVER_UNRELATED", "test");
+        if role == "serve" {
+            let child = self.serve.insert(cmd.stdout(Stdio::piped()).spawn().unwrap());
+            let stdout = child.stdout.take().unwrap();
+            let ready = std::io::BufReader::new(stdout).lines().next().expect("serve exited").unwrap();
+            self.port = ready.strip_prefix("serving on 127.0.0.1:").unwrap().parse().unwrap();
+            assert!(!matches!(self.port, 0 | 47820));
+            assert_eq!(request(self.port, "GET", "/", &[], None).status, 200);
+        } else {
+            self.machine = Some(cmd.spawn().unwrap());
+        }
+    }
+
+    fn check(&mut self) {
+        for child in [&mut self.serve, &mut self.machine].into_iter().flatten() {
+            assert_eq!(child.try_wait().unwrap(), None, "service exited");
+        }
+    }
+
+    fn stop(child: &mut Option<Child>) {
+        if let Some(mut c) = child.take() {
+            // A Child that has not been waited on still owns its pid.
+            let _ = c.kill();
+            c.wait().unwrap();
+        }
+    }
+
+    fn idle(&mut self, user: &str, project: &str, role: &str, generation: u32) -> String {
+        let url = format!("/api/agents?project={project}&state=live");
+        let by = Instant::now() + agents::sidecars::Bounds::default().launch + Duration::from_secs(3);
+        loop {
+            self.check();
+            let reply = ok(get(self.port, &url, user));
+            let rows = reply["items"].as_array().unwrap();
+            for row in rows {
+                assert!(row["start_error"].is_null(), "{}: {}", row["role"], row["start_error"]);
+            }
+            if let Some(row) = rows.iter().find(|r| r["role"] == role) {
+                let g = row["generation"].as_u64().unwrap();
+                assert!(g <= u64::from(generation), "{role} started again");
+                if g == u64::from(generation) && row["state"] == "idle" {
+                    return row["id"].as_str().unwrap().into();
+                }
+            }
+            assert!(Instant::now() < by, "{role} did not become idle: {reply}");
+            std::thread::yield_now();
+        }
+    }
+
+    fn processes(&self, id: &str, generation: u32) -> [ListedProcess; 2] {
+        let dir = self.data.join("agents").join(id);
+        let sidecar = Holder::read(&dir.join("lock")).unwrap();
+        let harness = HarnessFile::read(&dir).unwrap();
+        assert_eq!(sidecar.generation, Some(generation));
+        assert_eq!(harness.generation, generation);
+        let pair = [ListedProcess { hold: System.hold(sidecar.pid).unwrap(), start: sidecar.start },
+            ListedProcess { hold: System.hold(harness.pid.unwrap()).unwrap(), start: harness.start.unwrap() }];
+        assert!(pair.iter().all(|p| p.running().unwrap()));
+        pair
+    }
+}
+
+impl Drop for Services {
+    fn drop(&mut self) {
+        Self::stop(&mut self.serve);
+        Self::stop(&mut self.machine);
+        let by = Instant::now() + workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(3);
+        // After fork the lock can be held before its new holder is written.
+        // A signal to that sidecar ends its own harness (sidecar.md 2.5).
+        let mut sent = BTreeSet::new();
+        loop {
+            let left = node::procs::left(&self.data).unwrap();
+            if left.is_empty() { return }
+            for entry in fs::read_dir(self.data.join("agents")).unwrap() {
+                let dir = entry.unwrap().path();
+                if !node::procs::instance(&dir) { continue }
+                let Ok(who) = Holder::read(&dir.join("lock")) else { continue };
+                if !sent.contains(&(who.pid, who.start)) && let Ok(hold) = System.hold(who.pid) {
+                    let sidecar = ListedProcess { hold, start: who.start };
+                    if sidecar.signal(libc::SIGTERM).unwrap_or(false) { sent.insert((who.pid, who.start)); }
+                }
+            }
+            if Instant::now() >= by {
+                if std::thread::panicking() { eprintln!("cleanup: {left:?}"); return }
+                panic!("cleanup: {left:?}");
+            }
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// The internal restart control uses the real release executable throughout.
+/// This is separate from the password and browser case in product-path.md.
+#[test]
+#[ignore = "tests/product.sh runs the isolated release build"]
+fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let data = root.join("data");
+    let machine = "01939f5a-0000-7000-8000-00000000c0de";
+    let original = node::configure(&data, &json!({"machine_id": machine, "machine_name": "case-host",
+        "socket": data.join("api.sock"), "page_port": 0}));
+    let mut s = Services { data: data.clone(), port: 0, serve: None, machine: None };
+    s.start("serve");
+    s.start("machine");
+    let store = data.join("workriver.sqlite");
+    {
+        let c = Db::open_with_flags(&store, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        while !c.query_row("SELECT service_start IS NOT NULL FROM machine WHERE id=?1 AND name='case-host'", [machine], |r| r.get::<_, bool>(0)).unwrap() {
+            s.check();
+            std::thread::yield_now();
+        }
+    }
+    assert_eq!(fs::read(root.join("at-login")).unwrap(), fs::read(data.join("lock")).unwrap(),
+        "the login shell ran before its parent recorded its identity");
+    assert_eq!(fs::read(data.join("workriver.json")).unwrap(), original);
+    for (role, service) in [("serve", "data"), ("machine", "machine")] {
+        let second = command(root).args([role, "--data"]).arg(&data).output().unwrap();
+        assert_eq!(second.status.code(), Some(1));
+        assert_eq!(String::from_utf8(second.stderr).unwrap().trim(),
+            format!("the {service} service already runs on {}", data.display()));
+        s.check();
+    }
+    Services::stop(&mut s.serve);
+
+    // The internal restart control supplies the user and program records.
+    // No development entry runs here.
+    let db = || Sqlite::open(&store, &workriver::store::schema()).unwrap();
+    let me = node::mid(machine);
+    let program = root.join("claude");
+    let node = std::env::var("PRODUCT_NODE").unwrap();
+    fs::write(&program, format!("#!{node}\n{}", include_str!("__fixtures__/claude.cjs"))).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let user = {
+        let b = db();
+        agents::record_harnesses(&b, &me, &[agents::Detected { harness: "claude".into(), path: program.display().to_string(),
+            version: Some("2.1.340".into()), models: None }]).unwrap();
+        access::standing(&b, access::Standing::User).unwrap()
+    };
+    let user = user.expose();
+    fs::write(data.join("end"), "").unwrap();
+    s.start("serve");
+    let model = json!({"harness":"claude"});
+    let made = ok(post(s.port, "/api/projects", user, &json!({"title":"notes", "manager":model, "lead":model})));
+    let p = made["project"]["id"].as_str().unwrap();
+    let manager = s.idle(user, p, "manager", 1);
+    let intent = ok(post(s.port, &format!("/api/projects/{p}/intents"), user, &json!({"title":"second line", "goal":"write it"})));
+    let i = intent["intent"]["id"].as_str().unwrap();
+    ok(post(s.port, &format!("/api/intents/{i}/delegate"), user, &json!({"machine":machine})));
+    let lead = s.idle(user, p, "teamlead", 1);
+
+    // T14's command transport is L3. Prepare only its claim while
+    // serve is stopped. The same machine keeps both running agents.
+    Services::stop(&mut s.serve);
+    let custom = root.join("worker");
+    fs::create_dir(&custom).unwrap();
+    let worker = {
+        let b = db();
+        let row = access::rows().iter().find(|r| r.id == "T14").unwrap();
+        let new = workriver::work::NewWorker { name: "one".into(), harness: "claude".into(), model: None,
+            dir: Some(custom.display().to_string()) };
+        b.write(|u| agents::claim_worker(&b, u, &me, &data, row, &ProjectId::parse(p).unwrap(),
+            &IntentId::parse(i).unwrap(), &new, &AgentId::parse(&lead).unwrap(), None)).unwrap().to_string()
+    };
+    s.start("serve");
+    assert_eq!(s.idle(user, p, "worker", 1), worker);
+    let agents = [("manager", manager, data.join("projects").join(p)), ("teamlead", lead, data.join("repos").join(p)), ("worker", worker, custom)];
+    let old: Vec<_> = agents.iter().flat_map(|(_, id, _)| s.processes(id, 1)).collect();
+    Services::stop(&mut s.machine);
+    s.start("machine");
+    for (role, id, _) in &agents {
+        assert_eq!(&s.idle(user, p, role, 2), id);
+        s.processes(id, 2);
+    }
+    let by = Instant::now() + workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(3);
+    while old.iter().any(|p| p.running().unwrap()) {
+        s.check();
+        assert!(Instant::now() < by, "an earlier sidecar or harness survived");
+        std::thread::yield_now();
+    }
+    let starts: Vec<Value> = fs::read_to_string(root.join("starts")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(starts.len(), 6);
+    for (role, id, cwd) in agents {
+        let file = Launch::read(&data.join("agents").join(&id)).unwrap();
+        let tag = agents::sidecars::read_tag(&data).unwrap().unwrap();
+        assert_eq!(file.marker, format!("{id}/2/{tag}"));
+        assert_eq!(file.daemon, format!("ws://127.0.0.1:{}/api/sidecar", file.port));
+        assert_ne!(file.port, s.port);
+        for g in [1, 2] {
+            let start = starts.iter().find(|r| r["agent"] == id && r["generation"] == g).unwrap();
+            assert_eq!(start["cwd"], json!(cwd.canonicalize().unwrap()), "{role} {g}");
+            assert_eq!(start["home"], json!(data));
+            assert_ne!(start["port"], s.port);
+            if g == 2 { assert_eq!(start["port"], file.port); }
+        }
+    }
+}

@@ -46,6 +46,30 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/machines/{id}/remove", post(remove_machine))
 }
 
+use crate::link::{harnesses::{HarnessRequest, Inspection}, server::Server};
+
+pub(super) fn harnesses(link: Arc<Server>) -> Router<Arc<Entry>> {
+    Router::new().route("/api/machines/{id}/harnesses", post(add_harnesses).layer(axum::Extension(link)))
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub(super) enum HarnessAnswer {
+    Added,
+    #[serde(untagged)]
+    Found(Inspection),
+}
+
+async fn add_harnesses(axum::Extension(link): axum::Extension<Arc<Server>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<HarnessAnswer> {
+    let id = machine_id(&id)?;
+    let request: HarnessRequest = body(&b)?;
+    blocking(move || Ok(axum::Json(match link.harnesses(&called.caller, &id, request)? {
+        Some(found) => HarnessAnswer::Found(found),
+        None => HarnessAnswer::Added,
+    }))).await
+}
+
 /// A query's parameters, as given; each read takes what it names and refuses what it cannot
 /// read (never the framework's own refusal, which has not the one shape).
 pub type Params = Query<HashMap<String, String>>;
@@ -90,7 +114,11 @@ async fn list(State(e): State<Arc<Entry>>, called: Called) -> Answer<ProjectList
             .iter()
             .map(|r| ProjectLine { project: (&r.project).into(), manager_agent: (&r.manager).into(), under_way: r.under_way, ended: r.ended, needs: r.needs })
             .collect();
-        Ok(axum::Json(ProjectList { items, signed_out_machines: all.signed_out_machines }))
+        let older = crate::access::older(b).map(|why| Older {
+            code: why.code(),
+            params: why.params().iter().cloned().collect(),
+        });
+        Ok(axum::Json(ProjectList { items, signed_out_machines: all.signed_out_machines, older }))
     })
     .await
 }
@@ -108,12 +136,21 @@ pub(super) struct ProjectLine {
     needs: u32,
 }
 
-/// R1: the open projects, and how many machines have a harness whose sign-in expired.
+/// The proof of an older database (machines.md 7.3), in the page's one shared read.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct Older {
+    code: &'static str,
+    params: std::collections::BTreeMap<&'static str, String>,
+}
+
+/// R1: the open projects, machines with an expired sign-in, and any pause.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub(super) struct ProjectList {
     items: Vec<ProjectLine>,
     signed_out_machines: u32,
+    older: Option<Older>,
 }
 
 /// R2: a project, its manager's line, and (R2a, rule 1) its repositories.

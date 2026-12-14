@@ -210,23 +210,14 @@ impl Holder {
     /// [`Holder::read_by`], with `after` called once its last file call has returned (a test's
     /// pause there).
     fn read_within(path: &Path, by: Option<std::time::Instant>, after: impl FnOnce()) -> Result<Holder, String> {
-        use std::io::Read as _;
         let late = || {
-            if by.is_some_and(|b| std::time::Instant::now() >= b) { Err(format!("{}: {}", path.display(), crate::process::table::LATE)) } else { Ok(()) }
+            if by.is_some_and(|b| std::time::Instant::now() >= b) { Err(crate::process::table::LATE.to_owned()) } else { Ok(()) }
         };
-        late()?;
-        let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path).map_err(|e| format!("{} cannot be opened: {e}", path.display()))?;
-        late()?;
-        let meta = file.metadata().map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
-        if !meta.is_file() || meta.len() > HOLDER_MOST {
-            return Err(format!("{} is not a lock's file", path.display()));
-        }
-        late()?;
-        let mut bytes = Vec::new();
-        file.take(HOLDER_MOST).read_to_end(&mut bytes).map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+        let why = |e| format!("{} {e}", path.display());
+        let bytes = crate::launch::read_file(path, HOLDER_MOST, false, late).map_err(why)?.ok_or_else(|| format!("{} is missing", path.display()))?;
         after();
         // The read may have taken what was left: what it gave past the deadline is no answer.
-        late()?;
+        late().map_err(why)?;
         if bytes.is_empty() {
             return Err(format!("{} names nobody", path.display()));
         }

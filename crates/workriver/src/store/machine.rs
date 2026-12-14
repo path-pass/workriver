@@ -1,7 +1,9 @@
 //! The runtime's record of its executions (sidecar.md 6.0, B4, B5, B8; 6.4):
-//! `<data>/agents/machine.sqlite`. Its `action` table (`ACTION_TABLE`); beside each row: the agent, the launch's deadline (for the sweep before a spawn,
-//! written when it is first asked), and the launch's mark `may_have_run` (written after
-//! `launch.json` and before the child). **The mark `possibly_issued` is written once, before
+//! `<data>/agents/machine.sqlite`. Each `action` has a row in `beside` holding the agent,
+//! the launch's deadline (for the sweep before a spawn, written when it is first asked),
+//! the launch's mark `may_have_run` (written after
+//! `launch.json` and before the child), and the whole launch's outcome, separate from the
+//! sweep's. **The mark `possibly_issued` is written once, before
 //! the first signal, with the outcome the execution has if its worker is never heard of
 //! again** (B4); ending such an execution is one update of its state. One connection, one
 //! writer: this daemon, under the data directory's lock.
@@ -34,7 +36,7 @@ const BESIDE: &str = "
 CREATE UNIQUE INDEX IF NOT EXISTS action_id ON action(id);
 CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL PRIMARY KEY,
     agent TEXT, boot TEXT, deadline INTEGER,
-    may_have_run INTEGER NOT NULL DEFAULT 0);
+    may_have_run INTEGER NOT NULL DEFAULT 0, launch_outcome TEXT);
 ";
 
 /// Where an execution's record stands.
@@ -97,15 +99,44 @@ impl Record {
     pub fn open(data: &Path) -> Result<Record, String> {
         let path = data.join("agents").join(MACHINE_FILE);
         let conn = Connection::open(&path).map_err(sql)?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;").map_err(sql)?;
+        conn.execute_batch("PRAGMA journal_mode = WAL;").map_err(sql)?;
+        super::database::flush_settings(&conn).map_err(sql)?;
         conn.execute_batch(ACTION_TABLE).map_err(sql)?;
         conn.execute_batch(BESIDE).map_err(sql)?;
+        conn.execute("CREATE TABLE IF NOT EXISTS identity AS SELECT ?1 AS id", [workriver_unit::new_id()]).map_err(sql)?;
         Ok(Record { conn: Mutex::new(conn) })
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T, String> {
         let mut c = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         f(&mut c).map_err(sql)
+    }
+
+    /// The identity made with the file, sent at each opening (machines.md 3.3).
+    pub fn identity(&self) -> Result<String, String> {
+        self.with(|c| c.query_row("SELECT id FROM identity", [], |r| r.get(0)))
+    }
+
+    /// M1 reports acts, including an interrupted Before, but no mere acceptance.
+    pub fn acted(&self) -> Result<Vec<(String, u32)>, String> {
+        self.with(|c| {
+            c.prepare(
+                "SELECT agent, MAX(generation) FROM action JOIN beside USING(id)
+                 WHERE kind = 'launch' AND (state IN ('possibly_issued', 'done') OR may_have_run = 1 OR launch_outcome IS NOT NULL)
+                 GROUP BY agent ORDER BY agent",
+            )?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
+    }
+
+    /// The whole start's answer. The action's own outcome ends only the sweep before it.
+    pub fn launch_outcome(&self, id: &str) -> Result<Option<String>, String> {
+        self.with(|c| c.query_row("SELECT launch_outcome FROM beside WHERE id = ?1 AND launch_outcome IS NOT NULL", [id], |r| r.get(0)).optional())
+    }
+
+    /// Keep the first answer beside the launch, including when the answer is a failure.
+    pub fn finish_launch(&self, id: &str, outcome: &str) -> Result<String, String> {
+        self.with(|c| c.execute("UPDATE beside SET launch_outcome = ?2 WHERE id = ?1 AND launch_outcome IS NULL", [id, outcome]))?;
+        self.launch_outcome(id)?.ok_or_else(|| format!("no launch record of {id}"))
     }
 
     /// The execution `id` asked for: its record made `accepted` when it has none (with what the
@@ -219,12 +250,70 @@ mod tests {
     use super::*;
     use crate::ids::Fresh;
 
+    fn directory() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("agents")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_identity_belongs_to_the_file() {
+        let dir = directory();
+        let identity = |dir: &Path| Record::open(dir).unwrap().identity().unwrap();
+        let id = identity(dir.path());
+        assert_eq!(identity(dir.path()), id);
+        let other = directory();
+        std::fs::rename(dir.path().join("agents").join(MACHINE_FILE), other.path().join("agents").join(MACHINE_FILE)).unwrap();
+        assert_eq!(identity(other.path()), id);
+        assert_ne!(identity(dir.path()), id);
+    }
+
+    #[test]
+    fn a_repeated_launch_returns_the_first_outcome_without_writing() {
+        let dir = directory();
+        let r = Record::open(dir.path()).unwrap();
+        let a = AgentId::new();
+        let id = ActionId::launch(&a, 1).0;
+        assert!(r.finish_launch(&id, "unasked").is_err());
+        r.accept(&id, "launch", 1, a.as_str(), Some(&a), None).unwrap();
+        r.done(&id, "swept").unwrap();
+        assert_eq!(r.launch_outcome(&id).unwrap(), None);
+        assert_eq!(r.finish_launch(&id, "started").unwrap(), "started");
+        let kept: String = r.with(|c| c.query_row("SELECT launch_outcome FROM beside WHERE id = ?1", [&id], |row| row.get(0))).unwrap();
+        assert_eq!(kept, "started");
+        drop(r);
+        let r = Record::open(dir.path()).unwrap();
+        let changes = || r.with(|c| Ok(c.total_changes())).unwrap();
+        let before = changes();
+        let rec = r.accept(&id, "launch", 1, a.as_str(), Some(&a), None).unwrap();
+        assert_eq!(rec.outcome.as_deref(), Some("swept"));
+        assert_eq!(r.launch_outcome(&id).unwrap().as_deref(), Some("started"));
+        assert_eq!(r.finish_launch(&id, "failed").unwrap(), "started");
+        assert_eq!(r.launch_outcome(&id).unwrap().as_deref(), Some("started"));
+        assert_eq!(changes(), before);
+        assert_eq!(r.launch_outcome(&ActionId::launch(&a, 2).0).unwrap(), None);
+    }
+
+    #[test]
+    fn machine_flush_settings() {
+        let dir = directory();
+        let r = Record::open(dir.path()).unwrap();
+        crate::store::database::assert_flush_settings(&r.conn.lock().unwrap(), cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    #[ignore = "measure on an idle machine"]
+    fn commit_times_with_and_without_fullfsync() {
+        let dir = directory();
+        let r = Record::open(dir.path()).unwrap();
+        crate::store::database::measure_commits(&r.conn.lock().unwrap());
+    }
+
     /// A deadline is kept whole or not at all: its writer gives both halves from one value, so
     /// a record with one half is broken and reads as an error, never as a launch with none.
     #[test]
     fn a_deadline_is_both_halves_or_neither() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("agents")).unwrap();
+        let dir = directory();
         let r = Record::open(dir.path()).unwrap();
         let a = AgentId::new();
         assert_eq!(r.deadline(&a, 1).unwrap(), None, "no record");

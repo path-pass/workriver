@@ -79,6 +79,9 @@ impl From<access::Error> for Refusal {
 /// of what the code asked) is 500. Its detail goes to the log, not to the answer.
 impl From<Fault> for Refusal {
     fn from(f: Fault) -> Refusal {
+        if let Some(why) = f.reason() {
+            return Refusal::of(StatusCode::SERVICE_UNAVAILABLE, "unavailable", why.code(), why);
+        }
         let (status, kind) = match f.kind {
             FaultKind::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             FaultKind::Broken | FaultKind::Refused => (StatusCode::INTERNAL_SERVER_ERROR, "broken"),

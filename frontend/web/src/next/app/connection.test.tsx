@@ -35,3 +35,33 @@ it('says the service was updated once the page stops, and reloads only when the 
   expect(reloads).toEqual([1])
   act(() => root.unmount())
 })
+
+it.each([
+  ['older.start', 'desk-mini started an agent this data does not have'],
+  ['older.delivery', 'an agent on desk-mini holds a message this data does not have'],
+])('shows %s on the connection line until the pause ends', (code, proof) => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const live = new Live({ hidden: () => false }, () => 0)
+  live.first()
+  const draw = (paused: boolean) => act(() => root.render(
+    <LiveContext.Provider value={live}>
+      <ConnectionBar older={paused ? { code, params: { machine: 'desk-mini' } } : null} />
+    </LiveContext.Provider>,
+  ))
+  draw(true)
+  const sentence = `This data is older than what machines have applied: ${proof}. Work assignments are paused, but you can still read everything.`
+  expect(host.textContent).toBe(sentence)
+  expect(host.querySelector('button')).toBeNull()
+  // A machine name may be one long word.
+  expect(host.querySelector('[role="status"]')!.classList.contains('wrap-anywhere')).toBe(true)
+  act(() => live.lost())
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(1)
+  expect(host.querySelector('[data-connection="lost"]')).not.toBeNull()
+  expect(host.textContent).toContain('Not connected')
+  act(() => live.first())
+  expect(host.textContent).toBe(sentence)
+  draw(false)
+  expect(host.querySelector('[role="status"]')).toBeNull()
+  act(() => root.unmount())
+})

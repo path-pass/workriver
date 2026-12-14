@@ -36,6 +36,7 @@ const zhCN: OneForm<typeof en> = {
     leadCanResume: '它的 teamlead 可以恢复或替换它',
   },
   beside: {
+    older: '这个 agent 的文件比已从中保存的记录更旧',
     quota: '等待额度，自 {{since}} 起',
     signIn: '它的登录已过期，自 {{since}} 起',
     other: '无法使用（{{reason}}），自 {{since}} 起',

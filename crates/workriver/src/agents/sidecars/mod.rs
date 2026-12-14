@@ -39,7 +39,7 @@ use workriver_sidecar::host::lock;
 use workriver_sidecar::launch::{self as wl, HarnessFile};
 use workriver_sidecar::protocol::{FromDaemon, ToDaemon};
 
-use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Runtime, Seen, SweepTarget, Unknown};
+use super::runtime::{ActionId, ChildId, Conn, Event, Fail, Killed, Launch, Observed, Local, Runtime, Seen, SweepTarget, Unknown};
 use super::daemon::Handle;
 use crate::ids::AgentId;
 
@@ -52,6 +52,8 @@ mod sweep_tests;
 mod sweep;
 
 pub use files::{read_tag, tag};
+#[cfg(feature = "dev")]
+pub(crate) use files::project_places;
 
 use connection::Line;
 
@@ -117,7 +119,7 @@ pub struct Settings {
     pub tag: String,
     /// The command line that starts a sidecar; `--lock-fd <n>` (the lock it is born holding,
     /// 2.2) and the instance directory follow it, the directory last. In the product: this
-    /// executable, `host`, `--dir`.
+    /// executable and `host`.
     pub command: Vec<OsString>,
     pub bounds: Bounds,
 }
@@ -141,7 +143,14 @@ pub trait Attach: Runtime {
 struct Held {
     pid: i32,
     child: ChildId,
-    exited: Mutex<bool>,
+    state: Mutex<ChildState>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChildState {
+    Running,
+    Signalled,
+    Exited,
 }
 
 /// A generation's repeated look: what it saw, and the pause the next one asks for.
@@ -212,6 +221,8 @@ fn says(h: &HarnessFile, fence: Result<u32, String>, boot: Result<String, String
 /// The real runtime.
 pub struct Sidecars {
     s: Settings,
+    #[cfg(feature = "dev")]
+    pub agent_port: std::sync::OnceLock<fn(&std::path::Path) -> Result<u16, String>>,
     queue: Handle,
     /// The children it holds, until each one's exit is recorded.
     children: Arc<Mutex<Children>>,
@@ -306,14 +317,14 @@ fn helper(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> 
 /// not by a successful exit. The wait is the sidecar crate's one wait for a held child, under
 /// that lock where it may reap (a stop's report on macOS).
 fn watch(mut child: std::process::Child, held: &Held) -> Option<String> {
-    let reaped = match process::wait_exit(held.pid as u32, || lock(&held.exited)) {
-        Ok(process::Waited::Reaped(how, mut exited)) => {
-            *exited = true;
+    let reaped = match process::wait_exit(held.pid as u32, || lock(&held.state)) {
+        Ok(process::Waited::Reaped(how, mut state)) => {
+            *state = ChildState::Exited;
             Some(how)
         }
         Ok(process::Waited::Held(_)) | Err(_) => None,
     };
-    *lock(&held.exited) = true;
+    *lock(&held.state) = ChildState::Exited;
     match reaped {
         Some(how) if how == "exited with status 0" => None,
         Some(how) => Some(format!("the sidecar {how}")),
@@ -353,11 +364,13 @@ fn held_at(at: &std::ffi::CString, go: &std::ffi::CString) {
     }
 }
 
-fn executable(p: &Path) -> bool {
+pub(crate) fn executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 impl Sidecars {
+    pub(crate) fn search_path(&self) -> &str { &self.s.path }
+
     /// The runtime, sending into the queue `queue`. Its record is opened at its first use,
     /// once the daemon holds its data directory (2.1).
     pub fn new(s: Settings, queue: Handle) -> Sidecars {
@@ -370,7 +383,10 @@ impl Sidecars {
             #[cfg(feature = "stand-in")]
             gates: Arc::default(),
         });
-        Sidecars { s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), graces: Mutex::default(), exec }
+        Sidecars {
+            #[cfg(feature = "dev")]
+            agent_port: Default::default(),
+            s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), graces: Mutex::default(), exec }
     }
 
     /// The points the next spawns and sweeps are held at, and the table a sweep reads (a
@@ -430,6 +446,15 @@ pub fn holding(dir: &Path) -> Holding {
 
 impl Sidecars {
 
+    /// The port selected by the machine listener, before any launch.
+    pub(crate) fn set_port(&mut self, port: u16) {
+        self.s.port = port;
+    }
+
+    pub(crate) fn record(&self) -> Result<Arc<crate::store::machine::Record>, String> {
+        self.exec.record()
+    }
+
     /// The instance directory of `agent`.
     pub fn dir(&self, agent: &AgentId) -> PathBuf {
         self.s.data.join("agents").join(agent.as_str())
@@ -438,7 +463,7 @@ impl Sidecars {
     /// The pid of the sidecar child it holds for that generation, while it has not exited.
     pub fn child_pid(&self, agent: &AgentId, generation: u32) -> Option<u32> {
         let h = lock(&self.children).get(&(agent.clone(), generation)).cloned()?;
-        (!*lock(&h.exited)).then_some(h.pid as u32)
+        (*lock(&h.state) != ChildState::Exited).then_some(h.pid as u32)
     }
 
     /// The sidecar children it holds an entry for (an exited one's entry goes once its exit
@@ -504,8 +529,8 @@ impl Sidecars {
     /// [`Bounds::harness_kill`] after the TERM, each through the one send with its record as
     /// its tie (6.0, A1): that one process and no other. Nothing more is tried after the KILL,
     /// or once a send could not be made. Each signal is logged; nothing is recorded.
-    fn grace(&self, agent: &AgentId, generation: u32, id: &process::Identity, table: &dyn process::Table) {
-        let now = Instant::now();
+    fn grace(&self, agent: &AgentId, generation: u32, id: &process::Identity, table: &dyn process::Table, clock: impl Fn() -> Instant) {
+        let now = clock();
         let mut graces = lock(&self.graces);
         let g = graces.entry((agent.clone(), generation, id.pid, id.start)).or_insert(Grace { first: now, term: None, done: false });
         let sig = match g.term {
@@ -517,13 +542,13 @@ impl Sidecars {
         let mut set = Set::recorded(table, sweep::look(&self.s, Vec::new()), vec![Kept::open(id.clone(), Tie::Record, String::new())]);
         set.signal(table, sig);
         let sent = set.entries().iter().any(|e| e.sends() > 0);
-        let outcome = set.outcome(table);
-        tracing::warn!(agent = %agent, generation, pid = id.pid, sig, sent, ?outcome, "the harness of a sidecar that is gone (6.5)");
         if sig == libc::SIGTERM && sent {
-            g.term = Some(now);
+            g.term = Some(clock());
         } else {
             g.done = true;
         }
+        let outcome = set.outcome(table);
+        tracing::warn!(agent = %agent, generation, pid = id.pid, sig, sent, ?outcome, "the harness of a sidecar that is gone (6.5)");
     }
 
     /// A start that left no record of its harness (2.4; 14.1.2 H3): the record made before the
@@ -574,7 +599,7 @@ impl Sidecars {
 }
 
 impl Sidecars {
-    /// [`Runtime::spawn`] with the lock it was given (none: the sweep before it did not keep
+    /// [`Local::spawn`] with the lock it was given (none: the sweep before it did not keep
     /// one).
     fn spawn_held(&self, l: &Launch, held: Option<lock::Lock>) -> Result<ChildId, Fail> {
         reaps_its_children().map_err(Fail::Failed)?;
@@ -606,8 +631,8 @@ impl Sidecars {
             .arg("--lock-fd")
             .arg(fd.to_string())
             .arg(&path)
-            .env(wl::SIDECAR_TOKEN, &l.sidecar_token)
-            .env(wl::AGENT_TOKEN, &l.agent_token)
+            .env(wl::SIDECAR_TOKEN, l.sidecar_token.expose())
+            .env(wl::AGENT_TOKEN, l.agent_token.expose())
             .env(wl::MARKER, self.marker(l))
             .stdin(Stdio::null())
             .stdout(log)
@@ -642,19 +667,25 @@ impl Sidecars {
         }
         // Read where the effect is made, at the last step before the child (2.7): nothing that
         // delayed the consumer or this spawn starts it late.
+        // A deadline cannot find no child between the last clock read
+        // and the registration of the child that passed it.
+        let mut children = lock(&self.children);
         match self.exec.launch_left(&l.agent, l.generation) {
             Ok(Some(left)) if left.is_zero() => return Err(Fail::Failed("the launch is past its deadline".into())),
             Ok(Some(_)) => {}
             Ok(None) => return Err(Fail::Failed("the launch's deadline: no time is kept for it".into())),
             Err(why) => return Err(Fail::Failed(format!("the launch's deadline: {why}"))),
         }
+        #[cfg(test)]
+        self.exec.at("clock", &action);
         let spawned = c.spawn();
         // The daemon's copy, closed without an unlock: the child holds the lock from its fork.
         drop(held);
         let child = spawned.map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
         let id = ChildId(self.next_child.fetch_add(1, Ordering::SeqCst));
-        let held = Arc::new(Held { pid: child.id() as i32, child: id, exited: Mutex::new(false) });
-        lock(&self.children).insert((l.agent.clone(), l.generation), Arc::clone(&held));
+        let held = Arc::new(Held { pid: child.id() as i32, child: id, state: Mutex::new(ChildState::Running) });
+        children.insert((l.agent.clone(), l.generation), Arc::clone(&held));
+        drop(children);
         lock(&self.pauses).remove(&(l.agent.clone(), l.generation));
         // The watcher waits on its channel: it is there to take the child.
         if watcher.send((child, held)).is_err() {
@@ -664,7 +695,43 @@ impl Sidecars {
     }
 }
 
+impl Sidecars {
+    /// Keep the launch on the machine throughout Before. Tests can watch
+    /// the spawn through the runtime they placed in front of this one.
+    pub fn start_with(&self, launch: Launch, runtime: &'static dyn Local) {
+        let action = ActionId::launch(&launch.agent, launch.generation);
+        let target = SweepTarget::Before { agent: launch.agent.clone(), generation: launch.generation };
+        self.exec.run_order(&action, &target, Some((launch, runtime)));
+    }
+}
+
 impl Runtime for Sidecars {
+    fn order(&'static self, order: super::MachineOrder, pending: &mut Vec<Event>) {
+        self.run_order(order, pending);
+    }
+
+    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
+        Sidecars::publish(self, to, frame)
+    }
+
+    fn hang_up(&self, conn: Conn) {
+        Sidecars::hang_up(self, conn);
+    }
+
+    fn hang_up_all(&self) {
+        Sidecars::hang_up_all(self);
+    }
+
+    fn processes(&self) -> Result<Seen, String> {
+        self.read_processes()
+    }
+}
+
+impl Local for Sidecars {
+    fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
+        self.start_with(launch, self);
+    }
+
     /// 2.2, in order, without waiting for the child. The lock is the one kept since the sweep
     /// before this spawn (6.0, B3), held from before `launch.json` is written (B1): the child
     /// is born holding it. A spawn the runtime keeps no lock for is refused, and so is one past
@@ -682,13 +749,17 @@ impl Runtime for Sidecars {
         // The launch is told off (2.7): the lock kept for it goes, it is not started any more,
         // and a sweep before it still to come ends with nothing sent.
         self.exec.hands.told_off(agent, generation);
+        #[cfg(test)]
+        self.exec.at("ending", &ActionId::launch(agent, generation));
         let Some(h) = lock(&self.children).get(&(agent.clone(), generation)).cloned() else { return Killed::NoChild };
-        let exited = lock(&h.exited);
-        if *exited {
-            return Killed::NoChild;
+        let mut state = lock(&h.state);
+        match *state {
+            ChildState::Exited => return Killed::NoChild,
+            ChildState::Signalled => return Killed::Signalled,
+            ChildState::Running => {}
         }
         // Its identity, shown just before the signal: still this process's child (not reaped
-        // while `exited` is false and this lock is held, and no system reaping, checked at its
+        // while this lock is held, and no system reaping, checked at its
         // spawn). Nothing is sent when that cannot be shown, and the kill is owed again.
         let parent = parent_of(h.pid as u32);
         if parent != Some(std::process::id()) {
@@ -700,19 +771,9 @@ impl Runtime for Sidecars {
         if unsafe { libc::kill(h.pid, libc::SIGKILL) } != 0 {
             return Killed::NotNow(format!("the signal failed: {}", std::io::Error::last_os_error()));
         }
+        *state = ChildState::Signalled;
+        self.exec.at("signalled", &ActionId::launch(agent, generation));
         Killed::Signalled
-    }
-
-    fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
-        Sidecars::publish(self, to, frame)
-    }
-
-    fn hang_up(&self, conn: Conn) {
-        Sidecars::hang_up(self, conn);
-    }
-
-    fn hang_up_all(&self) {
-        Sidecars::hang_up_all(self);
     }
 
     /// 2.6's table, and the look it owes with each `NotKnown`. `Dead` only on evidence: what
@@ -765,7 +826,7 @@ impl Runtime for Sidecars {
                 drop(turn);
                 // A child of this daemon that has not exited: its exit is the event (2.2).
                 // Anything else: the lock's one waiter.
-                if !lock(&self.children).get(&key).is_some_and(|h| !*lock(&h.exited)) && !self.exec.hands.wait(agent, dir) {
+                if !lock(&self.children).get(&key).is_some_and(|h| *lock(&h.state) != ChildState::Exited) && !self.exec.hands.wait(agent, dir) {
                     // No waiter could start: the repeated look takes its place.
                     self.look_again(agent, generation, Look::Uncertain);
                 }
@@ -788,13 +849,9 @@ impl Runtime for Sidecars {
         };
         // Its sidecar is certainly gone (the lock is ours) and the process it recorded runs:
         // 6.5, under this lock.
-        self.grace(agent, generation, &id, &*table);
+        self.grace(agent, generation, &id, &*table, Instant::now);
         self.look_again(agent, generation, Look::Running);
         Observed::NotKnown(Unknown::Runs)
-    }
-
-    fn processes(&self) -> Result<Seen, String> {
-        self.read_processes()
     }
 
     /// 6.4: one execution per action id, in a worker of its own; its one `Swept` comes
@@ -810,7 +867,7 @@ impl Runtime for Sidecars {
 
 impl Attach for Sidecars {
     fn attach(&self, socket: WebSocket, authenticate: Authenticate) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(self.connection(socket, authenticate))
+        Box::pin(self.connection(self.reserve(), socket, authenticate))
     }
 
     fn bounds(&self) -> Bounds {
@@ -860,7 +917,7 @@ mod tests {
         assert_eq!(says(&HarnessFile { generation: 1, ..HarnessFile::default() }, Ok(1), boot(), runs), Says::Unrecorded, "made before the harness's start");
     }
 
-    fn launch(agent: &AgentId) -> Launch {
+    pub(super) fn launch(agent: &AgentId) -> Launch {
         Launch {
             agent: agent.clone(),
             generation: 1,
@@ -873,9 +930,78 @@ mod tests {
             model: None,
             dir: "/".into(),
             resume: None,
-            agent_token: "a".into(),
-            sidecar_token: "s".into(),
+            agent_token: crate::access::Secret::sample(),
+            sidecar_token: crate::access::Secret::sample(),
         }
+    }
+
+    #[test]
+    fn the_machine_makes_both_places_and_uses_its_own_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let (rt, _) = runtime(data, vec![]);
+        let dir = std::fs::File::open(data).unwrap();
+        let mut l = launch(&AgentId::new());
+        let manager = crate::projects::manager_dir(data, &l.project);
+        let repo = crate::projects::project_dir(data, &l.project);
+        let write = |l: &Launch| {
+            rt.launch_file(l, "/bin/echo".into(), &dir).unwrap();
+            wl::Launch::read(data).unwrap().dir
+        };
+        l.role = Role::Manager;
+        assert_eq!(write(&l), manager);
+        assert!(manager.is_dir() && repo.is_dir());
+        std::fs::set_permissions(&repo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(repo.join("keep"), "content").unwrap();
+        l.role = Role::Teamlead;
+        assert_eq!(write(&l), repo);
+        assert_eq!(std::fs::metadata(&repo).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(std::fs::read(repo.join("keep")).unwrap(), b"content");
+        l.role = Role::Worker;
+        assert_eq!(write(&l), Path::new(&l.dir));
+    }
+
+    #[test]
+    fn a_file_or_link_in_either_place_stops_the_launch_at_that_path() {
+        for link in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let data = tmp.path();
+            let (rt, _) = runtime(data, vec![]);
+            let dir = std::fs::File::open(data).unwrap();
+            let l = launch(&AgentId::new());
+            let bad = if link {
+                let parent = data.join("repos");
+                std::os::unix::fs::symlink(data, &parent).unwrap();
+                parent
+            } else {
+                let path = crate::projects::manager_dir(data, &l.project);
+                std::fs::create_dir(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, "").unwrap();
+                path
+            };
+            let error = rt.launch_file(&l, "/bin/echo".into(), &dir).unwrap_err();
+            assert!(error.contains(bad.to_str().unwrap()), "{error}");
+            assert!(!data.join("launch.json").exists());
+            assert!(!data.join(l.project.as_str()).exists());
+        }
+    }
+
+    #[test]
+    fn the_launch_writer_observes_the_readers_limit() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _) = runtime(data.path(), vec![]);
+        let dir = std::fs::File::open(data.path()).unwrap();
+        let mut l = launch(&AgentId::new());
+        let write = |l: &Launch| rt.launch_file(l, "/bin/echo".into(), &dir);
+        write(&l).unwrap();
+        let len = || std::fs::metadata(data.path().join(wl::LAUNCH_FILE)).unwrap().len() as usize;
+        l.name.push_str(&"a".repeat(1024 * 1024 - len()));
+        write(&l).unwrap();
+        assert_eq!(len(), 1024 * 1024);
+        l.name.push('a');
+        assert!(write(&l).unwrap_err().contains("1048577"));
+        assert_eq!(len(), 1024 * 1024);
     }
 
     /// No child is given out unless the thread that sees its exit exists (P2-7).
@@ -911,12 +1037,118 @@ mod tests {
         assert_eq!(rt.kill(&agent, 1), Killed::Signalled);
     }
 
+    #[test]
+    fn a_kill_before_the_deadline_leaves_the_launch_alone() {
+        use crate::agents::{MachineOrder, Report};
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _) = runtime(data.path(), vec![]);
+        let rt = Box::leak(Box::new(rt));
+        let agent = AgentId::new();
+        before(rt, &agent);
+        let mut pending = Vec::new();
+        rt.order(MachineOrder::Kill(agent.clone(), 1), &mut pending);
+        assert!(matches!(&pending[..], [Event::Report { report: Report::KillDeferred { left: Ok(Some(t)) }, .. }] if !t.is_zero()));
+        assert!(rt.exec.hands.keeps(&agent, 1));
+        assert!(!rt.exec.hands.is_told_off(&agent, 1));
+    }
+
+    #[test]
+    fn a_kill_at_the_last_clock_read_finds_the_child() {
+        use std::sync::mpsc::channel;
+        let data = tempfile::tempdir().unwrap();
+        let fifo = data.path().join("input");
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let (rt, h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exec /bin/cat < \"$1\"".into(), "sh".into(), fifo.into_os_string()]);
+        let agent = AgentId::new();
+        before(&rt, &agent);
+        let (clock, at_clock) = channel();
+        let (ending, at_end) = channel();
+        let at_end = Mutex::new(at_end);
+        rt.gate(Gates {
+            sweep_at: Some(Arc::new(move |point, _| match point {
+                "clock" => {
+                    clock.send(()).unwrap();
+                    lock(&at_end).recv().unwrap();
+                }
+                "ending" => { let _ = ending.send(()); }
+                _ => {}
+            })),
+            ..Default::default()
+        });
+        let (locked, result) = std::thread::scope(|scope| {
+            let spawn = scope.spawn(|| rt.spawn(&launch(&agent)));
+            at_clock.recv().unwrap();
+            let locked = rt.children.try_lock().is_err();
+            let killed = rt.kill(&agent, 1);
+            spawn.join().unwrap().unwrap();
+            (locked, killed)
+        });
+        if result == Killed::NoChild {
+            rt.kill(&agent, 1);
+        }
+        while !matches!(h.next_report(), Event::ChildExited { .. }) {}
+        assert!(locked, "the child table must already cover the last clock read");
+        assert_eq!(result, Killed::Signalled);
+    }
+
+    #[test]
+    fn a_repeated_start_after_the_child_exits_does_not_spawn_again() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
+        let rt = Box::leak(Box::new(rt));
+        let agent = AgentId::new();
+        let action = ActionId::launch(&agent, 1);
+        rt.start(launch(&agent), &mut Vec::new());
+        let (mut spawned, mut exited) = (None, None);
+        while spawned.is_none() || exited.is_none() {
+            match h.next_report() {
+                Event::Report { report: crate::agents::Report::Spawned(result, _), .. } => spawned = Some(result.unwrap()),
+                Event::ChildExited { child, .. } => exited = Some(child),
+                Event::Look { .. } => {}
+                e => panic!("unexpected report: {e:?}"),
+            }
+        }
+        assert_eq!(spawned, exited);
+        let record = rt.record().unwrap();
+        assert!(record.launch_outcome(&action.0).unwrap().is_some(), "the whole launch must be recorded before its report");
+        rt.start(launch(&agent), &mut Vec::new());
+        loop {
+            match h.next_report() {
+                Event::Report { report: crate::agents::Report::Spawned(Ok(child), _), .. } => {
+                    assert_eq!(Some(child), spawned);
+                    break;
+                }
+                Event::Look { .. } => {}
+                e => panic!("unexpected report: {e:?}"),
+            }
+        }
+        assert_eq!(rt.next_child.load(Ordering::SeqCst), 2, "one child");
+    }
+
+    #[test]
+    fn a_repeated_end_before_the_exit_returns_the_first_result() {
+        let data = tempfile::tempdir().unwrap();
+        let (rt, _) = runtime(data.path(), vec![]);
+        let agent = AgentId::new();
+        // Keep our unreaped child in the table until both orders have come.
+        let mut child = std::process::Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let held = Arc::new(Held { pid: child.id() as i32, child: ChildId(1), state: Mutex::new(ChildState::Running) });
+        lock(&rt.children).insert((agent.clone(), 1), held);
+        let first = rt.kill(&agent, 1);
+        NO_PARENT.with(|n| n.set(true));
+        let second = rt.kill(&agent, 1);
+        NO_PARENT.with(|n| n.set(false));
+        child.wait().unwrap();
+        assert_eq!(first, Killed::Signalled);
+        assert_eq!(second, first);
+    }
+
     /// A generation's pause of repeated looks goes when a look answers anything but "the
     /// recorded harness runs": its next repeat starts again at the first pause (2.6).
     #[test]
     fn a_pause_goes_when_the_harness_is_not_seen_running() {
         let data = tempfile::tempdir().unwrap();
-        let (rt, _h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let (rt, _h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
         let agent = AgentId::new();
         for _ in 0..3 {
             rt.look_again(&agent, 1, Look::Running);
@@ -940,7 +1172,7 @@ mod tests {
         // The pauses alone: a look through `observe` takes the instance lock, which a fork in
         // another test of this binary may hold until its exec (macOS), and answers otherwise.
         let data = tempfile::tempdir().unwrap();
-        let (rt, _h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let (rt, _h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
         let agent = AgentId::new();
         let next = || lock(&rt.pauses).get(&(agent.clone(), 1)).map(|p| p.next);
         let first = rt.s.bounds.look_first;
@@ -959,7 +1191,7 @@ mod tests {
     #[test]
     fn a_lock_wait_that_cannot_start_still_arranges_the_next_look() {
         let data = tempfile::tempdir().unwrap();
-        let (rt, h) = runtime(data.path(), vec!["/usr/bin/true".into()]);
+        let (rt, h) = runtime(data.path(), vec!["/bin/sh".into(), "-c".into(), "exit 0".into()]);
         let agent = AgentId::new();
         let dir = rt.dir(&agent);
         std::fs::create_dir_all(&dir).unwrap();

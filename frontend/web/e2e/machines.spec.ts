@@ -2,7 +2,10 @@
 // expired sign-in as the service groups it; its load read every 15 s while open; its processes
 // and output files with the one sentence; another machine's parts say the refusal's own words,
 // never an empty list; "+ machine" (W7) shows the id the page made, and "remove" asks once.
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import type { HarnessAnswer } from '../src/next/api/wire'
 import { expect, test } from './fixtures'
 import { signIn, type Daemon } from './daemon'
 
@@ -124,7 +127,13 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
 test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it gets its word', async ({ page, d }) => {
   const m = await machines(d)
   type Listed = { pid: number; start: number; listed: string }
-  const answered = page.waitForResponse(r => new URL(r.url()).pathname === `/api/machines/${m.this}/processes`)
+  // M1 is earlier than the two processes the two sweeps below need.
+  const path = `/api/machines/${m.this}/processes`
+  await expect.poll(async () => {
+    const { items } = await d.api.get<{ items: Listed[] }>(path)
+    return items.filter(p => p.listed === 'generation').length
+  }, { timeout: 0 }).toBeGreaterThanOrEqual(2)
+  const answered = page.waitForResponse(r => new URL(r.url()).pathname === path)
   await open(page, d)
   const items = ((await (await answered).json()) as { items: Listed[] }).items
   const one = items.find(p => p.listed === 'generation')!
@@ -147,4 +156,61 @@ test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it
   await card.locator('[data-act="sweep"]').click()
   await page.getByRole('dialog').getByRole('button', { name: 'End them' }).click()
   await expect(card.locator(`[data-group] li[data-pid="${two.pid}"] [data-said]`)).toHaveText(word, { timeout: 30_000 })
+})
+
+test.describe('W33', () => {
+  test.use({ seeded: { profile: 'empty', options: { edit: 'DELETE FROM machine_harness', programs: true } } })
+
+  test('only confirmation records the checked paths, and a changed version needs a new confirmation', async ({ page, d }) => {
+    const bin = join(d.dir, 'home/bin')
+    const program = (name: string, version: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho '${version}'\n`, { mode: 0o700 })
+    program('claude', '2.1.340 (Claude Code)')
+    await open(page, d)
+    const card = page.locator('[data-machine-card][data-open]')
+    const add = card.locator('[data-add-harness]')
+    const dialog = page.getByRole('dialog')
+    const confirm = dialog.locator('[data-confirm]')
+    const tick = (name: string) => dialog.getByRole('checkbox', { name })
+    // Each look, including a confirmation, has 30 s on the link (wire::SILENCE).
+    // Read its own answer before checking the dialog: a previous version can
+    // still be visible, and a refusal or unexpected reason is already final.
+    const within = { timeout: 35_000 }
+    const check = async (act: () => Promise<void>, ...expected: string[]) => {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/harnesses'), within),
+        act(),
+      ])
+      expect(response.status()).toBe(200)
+      const answer: HarnessAnswer = await response.json()
+      expect(answer === 'added' ? ['added'] : answer.programs.map(p => p.reason ?? p.version)).toEqual(expected)
+    }
+    const claude = () => check(() => tick('Claude Code').check(), '2.1.340')
+    await add.click()
+    await claude()
+    await expect(dialog).toContainText('2.1.340', within)
+    await expect(tick('Codex')).not.toBeChecked()
+    await expect(confirm).toBeEnabled()
+    await dialog.locator('[data-cancel]').click()
+    await expect(dialog).toHaveCount(0)
+    expect((await machines(d)).items[0].harnesses).toEqual([])
+    await add.click()
+    await claude()
+    await expect(dialog).toContainText('2.1.340', within)
+    await check(() => tick('Codex').check(), '2.1.340', 'not_found')
+    await expect(dialog.locator('[data-reason="not_found"]')).toBeVisible(within)
+    await expect(confirm).toBeDisabled()
+    const other = join(bin, 'other codex')
+    program('other codex', 'codex-cli 0.174.0')
+    await dialog.locator('[data-path="codex"]').fill(other)
+    await check(() => dialog.locator('[data-check]').click(), '2.1.340', '0.174.0')
+    await expect(dialog).toContainText('0.174.0', within)
+    program('claude', '2.1.341 (Claude Code)')
+    await check(() => confirm.click(), '2.1.341', '0.174.0')
+    await expect(dialog).toContainText('2.1.341', within)
+    expect((await machines(d)).items[0].harnesses).toEqual([])
+    await check(() => confirm.click(), 'added')
+    await expect(dialog).toHaveCount(0, within)
+    await expect(card.locator('[data-harness="claude"]')).toContainText('2.1.341')
+    await expect(card.locator('[data-harness="codex"] [title]')).toHaveAttribute('title', other)
+  })
 })

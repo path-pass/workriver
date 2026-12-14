@@ -63,9 +63,42 @@ pub const HARNESS_FILE: &str = "harness.json";
 pub const LOCK_FILE: &str = "lock";
 pub const OUTPUT_FILE: &str = "output.sqlite";
 
+/// One MiB for the whole launch, including the start guide's text and the login PATH.
+pub const LAUNCH_MOST: u64 = 1024 * 1024;
+
+/// Read without waiting. Only the settings follow links. Check the opened file,
+/// then read at most one byte past the bound in case it grew. Only a missing name is
+/// None. The lock's reader checks its deadline before each operation.
+pub fn read_file(path: &Path, most: u64, follow: bool, check: impl Fn() -> Result<(), String>) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    check()?;
+    let flags = libc::O_NONBLOCK | if follow { 0 } else { libc::O_NOFOLLOW };
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot be opened: {e}")),
+    };
+    check()?;
+    let meta = file.metadata().map_err(|e| format!("cannot be read: {e}"))?;
+    if !meta.is_file() {
+        return Err("is not a regular file".into());
+    }
+    if meta.len() > most {
+        return Err(format!("is {} bytes, more than the limit of {most}", meta.len()));
+    }
+    check()?;
+    let mut bytes = Vec::new();
+    file.take(most + 1).read_to_end(&mut bytes).map_err(|e| format!("cannot be read: {e}"))?;
+    if bytes.len() as u64 > most {
+        return Err(format!("grew past the limit of {most} bytes"));
+    }
+    Ok(Some(bytes))
+}
+
 impl Launch {
     pub fn read(dir: &Path) -> Result<Launch, String> {
-        let bytes = std::fs::read(dir.join(LAUNCH_FILE)).map_err(|e| format!("cannot read {LAUNCH_FILE}: {e}"))?;
+        let bytes = read_file(&dir.join(LAUNCH_FILE), LAUNCH_MOST, false, || Ok(())).map_err(|e| format!("{LAUNCH_FILE} {e}"))?.ok_or_else(|| format!("{LAUNCH_FILE} is missing"))?;
         serde_json::from_slice(&bytes).map_err(|e| format!("cannot read {LAUNCH_FILE}: {e}"))
     }
 }
@@ -104,25 +137,9 @@ impl HarnessFile {
     /// opened without blocking and without following a link, and read only when what was
     /// opened is a regular file of at most [`HARNESS_MOST`] bytes.
     pub fn read_checked(dir: &Path) -> Result<Option<HarnessFile>, String> {
-        use std::io::Read as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(dir.join(HARNESS_FILE)) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("{HARNESS_FILE} cannot be opened: {e}")),
+        let Some(bytes) = read_file(&dir.join(HARNESS_FILE), HARNESS_MOST, false, || Ok(())).map_err(|e| format!("{HARNESS_FILE} {e}"))? else {
+            return Ok(None);
         };
-        let meta = file.metadata().map_err(|e| format!("{HARNESS_FILE} cannot be read: {e}"))?;
-        if !meta.is_file() {
-            return Err(format!("{HARNESS_FILE} is not a regular file"));
-        }
-        if meta.len() > HARNESS_MOST {
-            return Err(format!("{HARNESS_FILE} is {} bytes, more than such a file holds", meta.len()));
-        }
-        let mut bytes = Vec::new();
-        file.take(HARNESS_MOST + 1).read_to_end(&mut bytes).map_err(|e| format!("{HARNESS_FILE} cannot be read: {e}"))?;
-        if bytes.len() as u64 > HARNESS_MOST {
-            return Err(format!("{HARNESS_FILE} grew past what such a file holds"));
-        }
         serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("{HARNESS_FILE} makes no sense: {e}"))
     }
 
@@ -139,5 +156,58 @@ impl HarnessFile {
             (Some(pid), Some(start), Some(_), Some(_), Some(boot)) if start != 0 => Some(crate::process::Identity { pid, start, boot: boot.clone() }),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    fn launch(dir: &Path) -> Launch {
+        crate::testing::launch(1, Path::new("fake"), "", dir)
+    }
+
+    #[test]
+    fn a_launch_does_not_wait_for_a_fifo_writer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let path = dir.join(LAUNCH_FILE);
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        std::thread::scope(|s| {
+            let (send, recv) = std::sync::mpsc::channel();
+            s.spawn(move || send.send(Launch::read(dir)).unwrap());
+            // A watchdog only: release a regressed blocking open before joining the thread.
+            let result = recv.recv_timeout(std::time::Duration::from_secs(5));
+            if result.is_err() {
+                let _release = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&path).unwrap();
+                std::fs::remove_file(&path).unwrap();
+            }
+            assert!(result.expect("waited for a writer").is_err());
+        });
+    }
+
+    #[test]
+    fn a_launch_is_never_read_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("other");
+        std::fs::write(&file, serde_json::to_vec(&launch(tmp.path())).unwrap()).unwrap();
+        std::os::unix::fs::symlink(file, tmp.path().join(LAUNCH_FILE)).unwrap();
+        assert!(Launch::read(tmp.path()).is_err());
+    }
+
+    #[test]
+    fn a_launch_can_hold_a_guide_but_is_bounded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(LAUNCH_FILE);
+        let mut l = launch(tmp.path());
+        l.guide = Some(Guide { hash: "guide".into(), text: "x".repeat(256 * 1024) });
+        let mut bytes = serde_json::to_vec(&l).unwrap();
+        bytes.resize(1024 * 1024, b' ');
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(Launch::read(tmp.path()).unwrap(), l);
+        bytes.push(b' ');
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(Launch::read(tmp.path()).is_err());
     }
 }

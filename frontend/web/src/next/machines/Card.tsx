@@ -14,6 +14,7 @@ import type { Harness, Load as LoadRead } from '../api/wire'
 import { FailedRead, Placeholder } from '../app/frames'
 import { TONE } from '../app/roles'
 import { shortTime } from '../agents/line'
+import { AddHarness } from './AddHarness'
 import { Load } from './Load'
 import { MachineProcesses } from './Processes'
 import { useMachinesText } from './text'
@@ -41,7 +42,10 @@ function Harnesses({ machine: m }: { machine: Machine }) {
   const others = signIns.filter(r => !known.has(r.harness))
   return (
     <section aria-label={t('harnesses')} className="flex flex-col gap-1">
-      <h3 className="text-xs text-ink-2">{t('harnesses')}</h3>
+      <div className="flex items-center gap-2">
+        <h3 className="text-xs text-ink-2">{t('harnesses')}</h3>
+        {m.state === 'active' && <AddHarness machine={m} />}
+      </div>
       {m.harnesses.length === 0 ? (
         <p className="text-xs text-ink-2">{t('noHarness')}</p>
       ) : (

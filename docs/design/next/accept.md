@@ -112,12 +112,15 @@ in as the user), `daemon.rs` (the dev daemon), `cases.rs` (the cases above), `ev
 tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/codex/stream.rs`,
 `tests/claude/stream.rs`) and Claude's rule (`tests/claude/home.rs`).
 
-- It starts the dev daemon (`workriver-next serve`) on a free port, never 47820, bound to
-  127.0.0.1, with its data in a temporary folder, and the harness under test given by path
+- It prepares a temporary folder with `workriver-next seed --profile empty` and the harness under test given by path
   (`--harness codex=PATH` or `claude=PATH`: the dev host then runs the product's adapter for
   it, and the fake harness for anything else). The daemon's environment is built from nothing:
   a plain `PATH`, `HOME`, `TMPDIR`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` in the run's folder,
   Claude's three switches against updates and telemetry, the proxy variables, and the one key.
+- It starts the data service (`workriver-next serve`) alone for setup, without the run's secrets.
+  For the cases it starts both `serve` and `machine`, each on its own free port on 127.0.0.1,
+  never 47820. It waits for the page and the binding. Until M6 in L3, the local development
+  harness calls the data service directly. This tests that service's authorization only.
 - It signs in through the page's own sign-in (`workriver-next open --print`, then
   `POST /api/sign-in`), makes the project, and runs the cases through the API only.
 - It writes one tarball per run, named `accept-<harness>-<mode>-<run id>.tar.gz` (the run id is

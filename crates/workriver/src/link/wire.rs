@@ -1,0 +1,309 @@
+//! The machine WebSocket (services.md 4.1, machines.md 3.4).
+use std::fmt;
+use crate::agents::{MachineOrder, Seen, Swept, Killed, ChildId, Fail, CloseOutcome};
+use crate::ids::AgentId;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::net::UnixStream;
+use tokio::time::{self, Instant, MissedTickBehavior};
+use tokio_tungstenite::{WebSocketStream, tungstenite::{Error, Message, Utf8Bytes, protocol::{CloseFrame, WebSocketConfig, frame::coding::CloseCode}}};
+use workriver_sidecar::host::FRAME;
+
+pub(super) const ENDPOINT: &str = "/api/v1/machine";
+pub(super) const MACHINE: &str = "x-workriver-machine";
+pub(super) const CONFIRMED: &str = "ok";
+
+pub(super) fn confirmed() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    CONFIRMED.into_response()
+}
+
+/// M1, always the first text frame. The two lists name agents and their
+/// start numbers. A machine service has one start across all reconnects.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Opening {
+    pub machine: String,
+    pub start: String,
+    pub command_table: String,
+    pub remaining: Vec<(String, Option<u32>)>,
+    pub acted: Vec<(String, u32)>,
+}
+
+impl Opening {
+    pub(super) fn check(&self, machine: &crate::ids::MachineId) -> anyhow::Result<()> {
+        use crate::ids::{AgentId, canonical_id};
+        anyhow::ensure!(self.machine == machine.as_str(), "machine differs from the request");
+        canonical_id("machine service start", &self.start)?;
+        canonical_id("command table", &self.command_table)?;
+        let mut seen = std::collections::HashSet::new();
+        for (agent, generation) in &self.acted {
+            anyhow::ensure!(seen.insert(agent), "duplicate highest start");
+            anyhow::ensure!(*generation != 0, "invalid highest start");
+            AgentId::parse(agent)?;
+        }
+        for (agent, generation) in &self.remaining {
+            anyhow::ensure!(*generation != Some(0), "invalid old start");
+            AgentId::parse(agent)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) const SILENCE: Duration = Duration::from_secs(30);
+pub(super) type Socket = WebSocketStream<Measured<UnixStream>>;
+
+pub(super) fn config() -> WebSocketConfig {
+    // Read the first excess byte before refusing so even a peer writing
+    // the boundary case can read the close. The message limit also
+    // applies across fragments.
+    WebSocketConfig::default().max_frame_size(Some(FRAME + 1)).max_message_size(Some(FRAME))
+}
+
+/// The whole JSON frame. Its text can contain a launch's two tokens.
+pub struct Frame(Utf8Bytes);
+
+impl fmt::Debug for Frame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frame").field("bytes", &self.0.len()).finish()
+    }
+}
+
+impl Frame {
+    pub fn encode(value: &impl Serialize) -> anyhow::Result<Self> {
+        let text = serde_json::to_string(value)?;
+        if text.len() > FRAME {
+            bail!("a machine frame exceeds 64 MiB");
+        }
+        Ok(Self(text.into()))
+    }
+
+    pub fn decode<T: DeserializeOwned>(&self) -> anyhow::Result<T> {
+        serde_json::from_str(&self.0).map_err(|_| anyhow::anyhow!("invalid machine frame"))
+    }
+}
+
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context as Task, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{mpsc, oneshot};
+
+/// Tungstenite returns only whole messages. Measure progress below it,
+/// separately for the bytes arriving and the bytes of an outstanding send.
+pub(super) struct Measured<S> {
+    io: S,
+    read: Arc<Mutex<Instant>>,
+    written: Arc<Mutex<Instant>>,
+}
+
+impl<S> Measured<S> {
+    pub fn new(io: S) -> Self {
+        Self { io, read: Arc::new(Mutex::new(Instant::now())), written: Arc::new(Mutex::new(Instant::now())) }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Measured<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Task<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let result = Pin::new(&mut self.io).poll_read(cx, buf);
+        if buf.filled().len() > before { *self.read.lock().unwrap() = Instant::now() }
+        result
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Measured<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Task<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+        let result = Pin::new(&mut self.io).poll_write(cx, bytes);
+        if matches!(result, Poll::Ready(Ok(n)) if n > 0) { *self.written.lock().unwrap() = Instant::now() }
+        result
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Task<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Task<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+async fn silent(last: &Mutex<Instant>) {
+    loop {
+        let until = *last.lock().unwrap() + SILENCE;
+        if until <= Instant::now() { return }
+        time::sleep_until(until).await;
+    }
+}
+
+type Write = (Message, oneshot::Sender<()>);
+
+/// One reader keeps draining the socket even while a send is waiting for
+/// room. The writer also owns the ping timer. Dropping the link ends both.
+pub(super) struct Link {
+    outgoing: mpsc::Sender<Write>,
+    incoming: mpsc::Receiver<anyhow::Result<Frame>>,
+    _tasks: tokio::task::JoinSet<()>,
+}
+
+impl Link {
+    pub fn new<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(socket: WebSocketStream<Measured<S>>) -> Self {
+        let heard = socket.get_ref().read.clone();
+        let written = socket.get_ref().written.clone();
+        let (mut sink, mut stream) = socket.split();
+        let (outgoing, mut writes) = mpsc::channel::<Write>(1);
+        let (tx, incoming) = mpsc::channel(1);
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
+            loop {
+                let result = tokio::select! {
+                    biased;
+                    _ = silent(&heard) => Err(anyhow::anyhow!("machine link silent")),
+                    m = stream.next() => match m {
+                        Some(Ok(Message::Text(text))) => Ok(Frame(text)),
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                        None | Some(Ok(Message::Close(_))) => Err(anyhow::anyhow!("machine link closed")),
+                        Some(Err(e @ Error::Capacity(_))) => Err(anyhow::Error::new(e).context("a machine frame exceeds 64 MiB")),
+                        Some(Err(e)) => Err(e.into()),
+                        _ => Err(anyhow::anyhow!("expected a text frame")),
+                    },
+                };
+                let ended = result.is_err();
+                if tx.send(result).await.is_err() || ended { break }
+                // While the consumer held us here we could not read.
+                *heard.lock().unwrap() = Instant::now();
+            }
+        });
+        tasks.spawn(async move {
+            let every = Duration::from_secs(10);
+            let mut ping = time::interval_at(Instant::now() + every, every);
+            ping.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                let (message, done) = tokio::select! {
+                    w = writes.recv() => match w {
+                        Some((message, done)) => (message, Some(done)),
+                        None => break,
+                    },
+                    _ = ping.tick() => (Message::Ping(Default::default()), None),
+                };
+                *written.lock().unwrap() = Instant::now();
+                tokio::select! {
+                    _ = silent(&written) => break,
+                    r = sink.send(message) => if r.is_err() { break },
+                }
+                if let Some(done) = done { let _ = done.send(()); }
+            }
+        });
+        Self { incoming, outgoing, _tasks: tasks }
+    }
+
+    /// Both services drain each direction independently, including
+    /// while a sidecar waits for its share of the consumer's queue.
+    pub async fn exchange<T, F>(
+        &mut self,
+        mut frames: mpsc::Receiver<T>,
+        encode: impl Fn(&T) -> anyhow::Result<Frame>,
+        receive: impl Fn(Frame) -> F,
+    ) -> anyhow::Result<()>
+    where F: Future<Output = anyhow::Result<()>> {
+        let outgoing = self.outgoing.clone();
+        let write = async {
+            while let Some(frame) = frames.recv().await {
+                Self::write(&outgoing, Message::Text(encode(&frame)?.0)).await?;
+            }
+            bail!("machine reports ended")
+        };
+        let read = async {
+            loop { receive(self.read().await?).await? }
+        };
+        tokio::select! {
+            r = write => r,
+            r = read => r,
+        }
+    }
+
+    async fn write(outgoing: &mpsc::Sender<Write>, message: Message) -> anyhow::Result<()> {
+        let (tx, rx) = oneshot::channel();
+        outgoing.send((message, tx)).await.map_err(|_| anyhow::anyhow!("machine writer ended"))?;
+        rx.await.context("machine write failed or stalled")
+    }
+
+    pub async fn send(&self, frame: Frame) -> anyhow::Result<()> {
+        Self::write(&self.outgoing, Message::Text(frame.0)).await
+    }
+
+    pub async fn close(&self, code: CloseCode, reason: &'static str) {
+        let _ = Self::write(&self.outgoing, Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await;
+    }
+
+    pub async fn read(&mut self) -> anyhow::Result<Frame> {
+        let result = self.receive().await;
+        if let Err(e) = &result && oversized(e) {
+            self.close(CloseCode::Size, "a machine frame exceeds 64 MiB").await;
+        }
+        result
+    }
+
+    pub async fn receive(&mut self) -> anyhow::Result<Frame> {
+        tokio::select! {
+            biased;
+            frame = self.incoming.recv() => frame.context("machine reader ended")?,
+            _ = self.outgoing.closed() => bail!("machine writer ended"),
+        }
+    }
+}
+
+pub(super) fn oversized(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<Error>(), Some(Error::Capacity(_)))
+}
+
+// Only a launch on the machine link carries these fields. Secret itself
+// cannot be serialized by a derived implementation elsewhere.
+pub(crate) mod token {
+    use crate::access::Secret;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(token: &Secret, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(token.expose())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Secret, D::Error> {
+        Secret::read(String::deserialize(d)?).ok_or_else(|| serde::de::Error::custom("invalid launch token"))
+    }
+}
+
+/// The sidecar protocol travels inside the frame, including all of
+/// hello. Only the data service binds an agent to a connection.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Up {
+    Frame { conn: u64, frame: workriver_sidecar::protocol::ToDaemon },
+    End { conn: u64 },
+    Observation { agent: AgentId, generation: u32, report: crate::agents::Report },
+    Exited { agent: AgentId, generation: u32, child: u64, error: Option<String> },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Down {
+    Order(MachineOrder),
+    Processes { request: String },
+    Harnesses { request: String, programs: Vec<super::harnesses::Program> },
+    Send { conn: u64, frame: workriver_sidecar::protocol::FromDaemon },
+    HangUp { conn: u64 },
+}
+
+/// An order's result (M8). The start number belongs to the action, even
+/// when a later start has already taken its place.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Outcome {
+    Start { agent: AgentId, generation: u32, result: Result<ChildId, Fail>, before: CloseOutcome, left: Result<Option<Duration>, String> },
+    End { agent: AgentId, generation: u32, result: Killed, not_started: bool },
+    Sweep(Swept),
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Processes {
+    pub request: String,
+    pub result: Result<Seen, String>,
+}

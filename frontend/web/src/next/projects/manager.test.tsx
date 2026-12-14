@@ -68,3 +68,8 @@ it("the line where the manager is referred to draws its name as text", async () 
   expect(line.textContent).toContain('mgr ⟨U+202E⟩one')
   expect(line.textContent).not.toContain(RLO)
 })
+
+it('keeps the file refusal on the manager’s line in the rail', async () => {
+  await draw(<ManagerLine project="p" manager={{ ...manager, file_refusal: 'older' }} />)
+  expect(host.querySelector('[data-manager-line]')!.textContent).toContain("this agent's file is older than what was stored from it")
+})

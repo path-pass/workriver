@@ -11,7 +11,7 @@ export type AddedBy = { "kind": "user" } | { "kind": "agent", agent: string, };
  * R19's part, what its last close found (null when no close was accounted for), present only
  * when R19 allows the caller; the user's receipts (its orders, what waits for it).
  */
-export type Agent = { situation: Situation, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
+export type Agent = { situation: Situation, file_refusal?: FileRefusal, close_outcome?: CloseOutcome | null, leftovers?: number, waits?: Waits, orders?: Array<Order>, id: string, machine: string | null, project: string, intent: string | null, role: Role, name: string, harness: string | null, model: string | null, runs_model: string | null, runs_version: string | null, generation: number, turn: number, state: AgentState, state_since_ms: number, 
 /**
  * As its harness said it: shown as itself (wire.md 3).
  */
@@ -120,6 +120,8 @@ export type Beside = { "kind": "agent", state: AgentState, started: boolean, } |
  * on the wire by `kind`, the user's `user` (wire.md 2 item 5).
  */
 export type By = { "kind": "user" } | { "kind": "agent", agent: string, } | { "kind": "workriver" };
+
+export type Candidate = { harness: string, path: string | null, version: string | null, reason: VersionError | null, };
 
 /**
  * A channel: a project's or an intent's.
@@ -239,6 +241,11 @@ export type FilePatch = { path: string,
 status: string, add: number, del: number, omitted: boolean, patch?: string, };
 
 /**
+ * Why this start's file was refused at hello, beside its state (machines.md 7.3).
+ */
+export type FileRefusal = "older";
+
+/**
  * `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
  * read on the agent's machine; a file request's `item` too (R13), null while not recorded.
  * A row of an agent's file: its place and its body as the file holds it.
@@ -320,6 +327,10 @@ export type Harness = { harness: string, installed: boolean, path: string | null
  */
 models: string | null, seen_at_ms: number, passed_version: string | null, check_result: string | null, check_summary: string | null, checked_at_ms: number | null, quota_seen_at_ms: number | null, };
 
+export type HarnessAnswer = "added" | Inspection;
+
+export type HarnessRequest = { "programs": Array<Program> } | { "confirm": string };
+
 /**
  * The message an agent's harness holds now, and since when.
  */
@@ -340,6 +351,8 @@ export type InputId = string;
  * An input (R24).
  */
 export type InputOne = { input: Input, };
+
+export type Inspection = { machine: string, request: string, programs: Array<Candidate>, };
 
 export type Intent = { id: string, project: string, no: number, title: string, goal: string, state: IntentState, rank: number, size: Size | null, machine: string | null, brief: string | null, lead: Model, supersedes: string | null, split_from: string | null, close_note: string | null, };
 
@@ -572,6 +585,11 @@ export type NoteId = string;
 export type Notice = { kinds: Array<string>, };
 
 /**
+ * The proof of an older database (machines.md 7.3), in the page's one shared read.
+ */
+export type Older = { code: string, params: { [key in string]: string }, };
+
+/**
  * The first event of a stream (`stream`): its name, and the page build this service holds
  * (wire.md 3: a page of another build stops).
  */
@@ -647,6 +665,8 @@ export type Process = { pid: number, start: string, marker: string, why?: string
  */
 export type Processes = { items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
 
+export type Program = { harness: string, path?: string | null, };
+
 export type Project = { id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
 
 export type ProjectEditIn = { title?: string | null, manager?: ModelIn | null, lead?: ModelIn | null, };
@@ -660,9 +680,9 @@ export type ProjectIn = { title: string, manager: ModelIn, lead: ModelIn, };
 export type ProjectLine = { manager_agent: Agent, under_way: number, ended: number, needs: number, id: string, title: string, state: ProjectState, manager: Model, lead: Model, };
 
 /**
- * R1: the open projects, and how many machines have a harness whose sign-in expired.
+ * R1: the open projects, machines with an expired sign-in, and any pause.
  */
-export type ProjectList = { items: Array<ProjectLine>, signed_out_machines: number, };
+export type ProjectList = { items: Array<ProjectLine>, signed_out_machines: number, older: Older | null, };
 
 /**
  * A merge request as R9 lists it: with its intent's number and title and its repository's
@@ -1015,6 +1035,8 @@ export type Todos = { items: Array<Todo>, archived?: number, };
  * A new session's token.
  */
 export type Token = { token: string, };
+
+export type VersionError = "not_found" | "not_executable" | "failed" | "timeout" | "too_long" | "no_version";
 
 /**
  * A message, an answer, a stop or a close that waits for an agent (R24's list).

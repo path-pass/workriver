@@ -1,0 +1,301 @@
+//! W33 goes from a user to the machine process and back. Only X13 writes.
+use super::*;
+use std::fs;
+
+fn program(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn start(root: &Path) -> Serve {
+    let data = root.join("data");
+    node::here(&data, &data, 0);
+    let shell = node::login_shell(root, &format!("export PATH='{}'", root.display()));
+    Serve::with(&data, &[("WORKRIVER_USER", "1"), ("SHELL", shell.to_str().unwrap()), ("WORKRIVER_TEST", "forbidden")]).unwrap()
+}
+
+fn route() -> String { format!("/api/machines/{A}/harnesses") }
+
+fn fifo(path: &Path) -> fs::File {
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
+}
+
+fn forked(wait: bool) {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    // Even a failing test releases the child by closing the writer.
+    let _release = fifo(&root.join("hold"));
+    program(&root.join("claude"), &format!(r#"
+(read line < "$PATH/hold") &
+echo "$$ $!" > "$PATH/pids"
+echo '2.1.340 (Claude Code)'
+{}
+"#, if wait { "wait" } else { "" }));
+    let s = start(root);
+    let result = ok(post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"}]})));
+    let pids = fs::read_to_string(root.join("pids")).unwrap();
+    let [parent, child]: [u32; 2] = pids.split_whitespace().map(|p| p.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap();
+    for pid in [parent, child] {
+        assert!(System.row(pid).unwrap().is_none_or(|r| r.exited), "{pid} still running at {result}");
+    }
+    if wait { assert_eq!(result["programs"][0]["reason"], "timeout") }
+    else { assert_eq!(result["programs"][0]["version"], "2.1.340") }
+}
+
+#[test]
+fn w33_forked_child_holding_stdout_does_not_delay_the_version() { forked(false) }
+
+#[test]
+fn w33_forked_child_and_program_end_at_the_bound() { forked(true) }
+
+fn changes_group(root: &Path) -> fs::File {
+    assert!(Path::new("/usr/bin/perl").is_file(), "these tests need /usr/bin/perl");
+    let file = root.join("claude");
+    fs::write(&file, r#"#!/usr/bin/perl
+setpgrp(0, getpgrp(getppid())) or die;
+open(my $pid, '>', "$ENV{PATH}/writing") or die;
+print $pid "$$";
+close $pid;
+rename("$ENV{PATH}/writing", "$ENV{PATH}/pid") or die;
+open(my $hold, '<', "$ENV{PATH}/hold") or die;
+<$hold>;
+"#).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+    fifo(&root.join("hold"))
+}
+
+#[test]
+fn w33_a_program_that_changes_groups_times_out_without_losing_the_next_version() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let _release = changes_group(root);
+    program(&root.join("codex"), "echo 'codex-cli 0.174.0'");
+    let s = start(root);
+    let a = post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"},{"harness":"codex"}]}));
+    let pid = fs::read_to_string(root.join("pid")).unwrap().parse().unwrap();
+    assert!(System.row(pid).unwrap().is_none_or(|r| r.exited), "{pid} still running at {} {}", a.status, a.body);
+    let result = ok(a);
+    assert_eq!(result["programs"][0]["reason"], "timeout");
+    assert_eq!(result["programs"][1]["version"], "0.174.0");
+}
+
+#[test]
+fn w33_a_program_that_changes_groups_ends_within_the_bound_even_offline() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let _release = changes_group(root);
+    let mut s = start(root);
+    let stream = send_request(s.port, "POST", &route(), &[("Authorization", &format!("Bearer {}", s.standing()))],
+        Some(r#"{"programs":[{"harness":"claude"}]}"#));
+    stream.set_nonblocking(true).unwrap();
+    while !root.join("pid").exists() {
+        assert_eq!(stream.peek(&mut [0]).expect_err("answered before the move").kind(), std::io::ErrorKind::WouldBlock);
+        std::thread::yield_now();
+    }
+    let pid = fs::read_to_string(root.join("pid")).unwrap().parse().unwrap();
+    let start = System.row(pid).unwrap().unwrap().start;
+    s.pair.child.kill().unwrap();
+    s.pair.child.wait().unwrap();
+    // Either cancellation or the program's own timeout can end it.
+    let by = Instant::now() + Duration::from_secs(5) + Duration::from_secs(2);
+    while runs(&System, pid, start).unwrap() {
+        assert!(Instant::now() < by, "program {pid} still running past the bound");
+        std::thread::yield_now();
+    }
+    assert!(s.pair.machine.as_mut().unwrap().try_wait().unwrap().is_none());
+}
+
+#[test]
+fn w33_an_unknown_machine_is_refused_before_lookup() {
+    let tmp = TempDir::new().unwrap();
+    let s = start(tmp.path());
+    let a = post(s.port, &format!("/api/machines/{B}/harnesses"), &s.standing(), &json!({"programs":[{"harness":"claude"}]}));
+    assert_eq!(a.status, 422);
+    assert_eq!(a.code(), "projects.machine_not_registered");
+}
+
+fn during_confirmation(sign_out: bool) {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let mut release = fifo(&root.join("release"));
+    let s = start(root);
+    let page = session(&s);
+    let claude = root.join("claude");
+    program(&claude, "echo 2.1.340");
+    let first = ok(post(s.port, &route(), &page, &json!({"programs":[{"harness":"claude"}]})));
+    assert_eq!(first["programs"][0]["version"], "2.1.340");
+    program(&claude, r#"
+> "$PATH/entered"
+read line < "$PATH/release" || exit 1
+echo 2.1.340
+"#);
+    let port = s.port;
+    let user = s.standing();
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| post(port, &route(), &page, &json!({"confirm":first["request"]})));
+        let entered = root.join("entered");
+        while !entered.exists() {
+            assert!(!second.is_finished(), "confirmation returned before the second run");
+            std::thread::yield_now();
+        }
+        if sign_out {
+            ok(post(port, "/api/sign-out", &page, &json!({})));
+        } else {
+            ok(post(port, &route(), &user, &json!({"programs":[{"harness":"codex"}]})));
+        }
+        writeln!(release, "go").unwrap();
+        let a = second.join().unwrap();
+        assert_eq!(a.status, if sign_out { 401 } else { 422 }, "{}", a.body);
+        if !sign_out { assert_eq!(a.code(), "projects.check_again") }
+    });
+    assert_eq!(ok(get(port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
+}
+
+#[test]
+fn w33_signing_out_during_confirmation_prevents_the_write() { during_confirmation(true) }
+
+#[test]
+fn w33_a_newer_look_during_confirmation_requires_another_check() { during_confirmation(false) }
+
+#[test]
+fn w33_looks_only_on_request_and_rechecks_before_one_write() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let claude = root.join("claude");
+    program(&claude, r#"
+[ "$#" = 1 ] && [ "$1" = --version ] && [ "$PWD" = / ] || exit 1
+if /usr/bin/env | /usr/bin/grep -q '^WORKRIVER_'; then exit 2; fi
+echo "$PPID" >> "$PATH/calls"
+echo '2.1.340 (Claude Code)'
+"#);
+    program(&root.join("codex"), r#"echo wrong > "$PATH/wrong""#);
+    let s = start(root);
+    let user = s.standing();
+    let page = session(&s);
+    let rows = || ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"].clone();
+    assert_eq!(rows(), json!([]));
+    assert!(!root.join("calls").exists());
+    let look = |b: Value| ok(post(s.port, &route(), &page, &b));
+    let found = look(json!({"programs":[{"harness":"claude"}]}));
+    assert_eq!(found["machine"], A);
+    assert_eq!(found["programs"][0]["path"], json!(claude));
+    assert_eq!(found["programs"][0]["version"], "2.1.340", "{found}");
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap().trim(), s.machine.as_ref().unwrap().id().to_string());
+    assert!(!root.join("wrong").exists());
+    assert_eq!(rows(), json!([]));
+    let confirm = json!({"confirm":found["request"]});
+    program(&claude, "echo '2.1.341 (Claude Code)'");
+    let changed = look(confirm.clone());
+    assert_eq!(changed["programs"][0]["version"], "2.1.341");
+    assert_ne!(changed["request"], found["request"]);
+    assert_eq!(post(s.port, &route(), &user, &confirm).status, 422);
+    assert_eq!(rows(), json!([]));
+    let ask = json!({"confirm":changed["request"]});
+    assert_eq!(ok(post(s.port, &route(), &user, &ask)), "added");
+    assert_eq!(rows()[0]["version"], "2.1.341");
+    assert_eq!(post(s.port, &route(), &user, &ask).status, 422);
+}
+
+#[test]
+fn w33_only_the_user_can_ask_and_confirm() {
+    let (fx, s, _) = served();
+    let token = session(&s);
+    let sidecar: String = store(&fx).query_row("SELECT secret FROM token WHERE kind='sidecar' AND ended_at IS NULL LIMIT 1", [], |r| r.get(0)).unwrap();
+    ok(post(s.port, "/api/sign-out", &token, &json!({})));
+    let marker = fx.data.join("called");
+    let path = fx.data.join("program");
+    program(&path, &format!("echo ran > '{}'", marker.display()));
+    for body in [json!({"programs":[{"harness":"codex","path":path}]}), json!({"confirm":"no"})] {
+        assert_eq!(request(s.port, "POST", &route(), &[], Some(&body.to_string())).status, 401);
+        assert_eq!(post(s.port, &route(), &token, &body).status, 401);
+        // A sidecar is only authenticated on the connection that sent hello.
+        assert_eq!(post(s.port, &route(), &sidecar, &body).status, 401);
+        assert_eq!(request(s.port, "POST", &route(), &[("x-workriver-machine", A)], Some(&body.to_string())).status, 401);
+        for role in [&fx.manager, &fx.worker] {
+            assert_eq!(post(s.port, &route(), role, &body).status, 403);
+        }
+    }
+    assert!(!marker.exists());
+}
+
+#[test]
+fn w33_an_edited_path_is_one_program_and_a_failure_never_writes() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let s = start(root);
+    let user = s.standing();
+    let ask = |body: Value| post(s.port, &route(), &user, &body);
+    let file = root.join("codex ' ; $(echo wrong)");
+    let body = json!({"programs":[{"harness":"codex","path":file}]});
+    for bad in [json!([]), json!([{"harness":"other"}]), json!([{"harness":"claude","path":"relative"}]),
+        json!([{"harness":"codex"},{"harness":"codex"}])] {
+        assert_eq!(ask(json!({"programs":bad})).status, 422);
+    }
+    let bad = ok(ask(json!({"programs":[{"harness":"codex"}]})));
+    assert_eq!(bad["programs"][0]["reason"], "not_found");
+    assert_eq!(ask(json!({"confirm":bad["request"]})).status, 422);
+    fs::write(&file, "no").unwrap();
+    assert_eq!(ok(ask(body.clone()))["programs"][0]["reason"], "not_executable");
+    for (script, reason) in [("exit 3", "failed"), ("echo '<bad>'", "no_version"),
+        ("/usr/bin/yes 0.1.2", "too_long"), ("exec /bin/sleep 60", "timeout")] {
+        program(&file, script);
+        let result = ok(ask(body.clone()));
+        assert_eq!(result["programs"][0]["reason"], reason, "{result}");
+    }
+    program(&file, r#"[ "$0" = "$PATH/codex ' ; \$(echo wrong)" ] && echo 'codex-cli 0.174.0'"#);
+    let good = ok(ask(body));
+    assert_eq!(good["programs"][0]["version"], "0.174.0");
+    assert_eq!(ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
+    let mut s = s;
+    let child = s.pair.machine.as_mut().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let a = post(s.port, &route(), &user, &json!({"confirm":good["request"]}));
+    assert_eq!(a.status, 503);
+    assert_eq!(ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
+}
+
+#[test]
+fn w33_a_failed_second_insert_leaves_neither_program() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let s = start(root);
+    let user = s.standing();
+    let ask = |body: Value| post(s.port, &route(), &user, &body);
+    program(&root.join("claude"), "echo 2.1.340");
+    program(&root.join("codex"), "echo 'codex-cli 0.174.0'");
+    let both = json!({"programs":[{"harness":"claude"},{"harness":"codex"}]});
+    let check = || {
+        let answer = ok(ask(both.clone()));
+        assert_eq!(answer["programs"].as_array().unwrap().len(), 2);
+        json!({"confirm":answer["request"]})
+    };
+    let db = workriver::store::rusqlite::Connection::open(s.data.join("workriver.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_second BEFORE INSERT ON machine_harness
+        WHEN NEW.harness='codex' BEGIN SELECT RAISE(ABORT, 'second'); END;").unwrap();
+    let earlier = check();
+    let current = check();
+    assert_eq!(ask(earlier).status, 422);
+    assert_eq!(ask(current).status, 500);
+    let rows = || ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"].clone();
+    assert_eq!(rows(), json!([]));
+    db.execute_batch("DROP TRIGGER refuse_second").unwrap();
+    assert_eq!(ok(ask(check())), "added");
+    assert_eq!(rows().as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn w33_the_other_programs_version_is_not_a_match() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let s = start(root);
+    program(&root.join("claude"), "echo 'codex-cli 0.174.0'");
+    program(&root.join("codex"), "echo '2.1.340 (Claude Code)'");
+    let user = s.standing();
+    let answer = ok(post(s.port, &route(), &user, &json!({"programs":[{"harness":"claude"},{"harness":"codex"}]})));
+    for item in answer["programs"].as_array().unwrap() {
+        assert_eq!(item["reason"], "no_version", "{answer}");
+    }
+    assert_eq!(post(s.port, &route(), &user, &json!({"confirm":answer["request"]})).status, 422);
+}

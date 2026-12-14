@@ -22,6 +22,9 @@ const GiB = 1024 ** 3
 
 const svc = vi.hoisted(() => ({ processes: null as unknown, refuse: null as unknown, processReads: 0 }))
 vi.mock('../api/calls', () => ({
+  harnesses: vi.fn(async () => ({ request: 'check', machine: 'here', programs: [
+    { harness: 'claude', path: '/bin/claude', version: `2.1.340${RLO}<i>text</i>`, reason: null },
+  ] })),
   machines: async () => ({ items: [here, far], this: 'here' }),
   machineProcesses: async () => {
     svc.processReads++
@@ -155,4 +158,61 @@ it("shows the machine it made by the name typed, as text", async () => {
   await act(async () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit())
   expect(host.querySelector('[data-made]')!.textContent).toContain('new ⟨U+202E⟩one')
   expect(host.querySelector('[data-made]')!.textContent).not.toContain(RLO)
+})
+
+it('checks only the chosen program, draws its version as text and invalidates the result on edit', async () => {
+  const { harnesses } = await import('../api/calls')
+  await show()
+  const add = card('here').querySelector<HTMLButtonElement>('[data-add-harness]')
+  expect(add).not.toBeNull()
+  await act(async () => add!.click())
+  expect(harnesses).not.toHaveBeenCalled()
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  await act(async () => dialog.querySelector<HTMLInputElement>('input[value="claude"]')!.click())
+  expect(harnesses).toHaveBeenCalledWith('here', { programs: [{ harness: 'claude' }] })
+  expect(dialog.textContent).toContain('2.1.340⟨U+202E⟩<i>text</i>')
+  const confirm = dialog.querySelector<HTMLButtonElement>('[data-confirm]')!
+  expect(confirm.disabled).toBe(false)
+  const field = dialog.querySelector<HTMLInputElement>('[data-path="claude"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '/new/claude')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(confirm.disabled).toBe(true)
+  expect(dialog.textContent).not.toContain('2.1.340')
+  expect(harnesses).toHaveBeenCalledTimes(1)
+})
+
+it('closes the dialog when the machine answers that the program was added', async () => {
+  const { harnesses } = await import('../api/calls')
+  await show()
+  await act(async () => card('here').querySelector<HTMLButtonElement>('[data-add-harness]')!.click())
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  await act(async () => dialog.querySelector<HTMLInputElement>('input[value="claude"]')!.click())
+  vi.mocked(harnesses).mockResolvedValueOnce('added')
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[data-confirm]')!.click())
+  expect(harnesses).toHaveBeenLastCalledWith('here', { confirm: 'check' })
+  expect(dialog.isConnected).toBe(false)
+})
+
+it('editing a missing path keeps the other program visible without confirming the old result', async () => {
+  const { harnesses } = await import('../api/calls')
+  vi.mocked(harnesses).mockResolvedValueOnce({ request: 'one', machine: 'here', programs: [
+    { harness: 'claude', path: '/bin/claude', version: '2.1.340', reason: null },
+  ] }).mockResolvedValueOnce({ request: 'two', machine: 'here', programs: [
+    { harness: 'claude', path: '/bin/claude', version: '2.1.340', reason: null },
+    { harness: 'codex', path: null, version: null, reason: 'not_found' },
+  ] })
+  await show()
+  await act(async () => card('here').querySelector<HTMLButtonElement>('[data-add-harness]')!.click())
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  for (const box of dialog.querySelectorAll<HTMLInputElement>('[type=checkbox]')) await act(async () => box.click())
+  const field = dialog.querySelector<HTMLInputElement>('[data-path="codex"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '/bin/codex')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(dialog.querySelector<HTMLInputElement>('[data-path="claude"]')!.value).toBe('/bin/claude')
+  expect(dialog.textContent).toContain('2.1.340')
+  expect(dialog.querySelector<HTMLButtonElement>('[data-confirm]')!.disabled).toBe(true)
 })

@@ -49,7 +49,7 @@ enum Launch { Pending, Spawned, Off }
 struct Hand {
     turn: Option<Kind>,
     /// Put aside for the lock: each is woken (no lock) when the waiter saw it free.
-    aside: Vec<Sender<()>>,
+    aside: Vec<(Option<u32>, Sender<()>)>,
     /// The lock's one waiter runs.
     waiting: bool,
     /// The lock kept after the sweep before a spawn, for that generation's spawn.
@@ -195,13 +195,20 @@ impl Hands {
     /// waiter saw the lock free, it asks its turn and tries the lock again. The one waiter is
     /// started if none runs; one that cannot start, or whose wait failed, leaves the channel
     /// closed.
-    pub fn aside(self: &Arc<Hands>, turn: Turn, dir: PathBuf) -> Receiver<()> {
+    pub fn aside(self: &Arc<Hands>, turn: Turn, dir: PathBuf, launch: Option<u32>) -> Option<Receiver<()>> {
         let agent = turn.agent.clone();
         drop(turn);
         let (tx, rx) = channel();
-        guard(&self.hands).entry(agent.clone()).or_default().aside.push(tx);
+        // O2 may already have run. Check and register under its lock.
+        let mut h = guard(&self.hands);
+        let a = h.entry(agent.clone()).or_default();
+        if launch.is_some_and(|g| a.launch.get(&g) == Some(&Launch::Off)) {
+            return None;
+        }
+        a.aside.push((launch, tx));
+        drop(h);
         self.wait(&agent, dir);
-        rx
+        Some(rx)
     }
 
     /// The lock's one waiter for `agent` (2.6), started unless it runs. Its kernel wait obtains
@@ -225,7 +232,7 @@ impl Hands {
             match got {
                 Ok(l) => {
                     drop(l);
-                    for w in a.aside.drain(..) {
+                    for (_, w) in a.aside.drain(..) {
                         let _ = w.send(());
                     }
                 }
@@ -309,6 +316,14 @@ impl Hands {
         let mut h = guard(&self.hands);
         let a = h.entry(agent.clone()).or_default();
         Self::advance(a, generation, Launch::Off);
+        // The old lock holder need never leave. Release this launch alone.
+        a.aside.retain(|(launch, wake)| {
+            if *launch == Some(generation) {
+                let _ = wake.send(());
+                return false;
+            }
+            true
+        });
         if a.kept.as_ref().is_some_and(|(g, _)| *g == generation) {
             let lock = a.kept.take().map(|(_, l)| l);
             self.end(h, agent, lock);

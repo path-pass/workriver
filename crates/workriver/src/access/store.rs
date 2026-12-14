@@ -45,21 +45,42 @@ pub struct AccessChanged {
     pub tokens: bool,
 }
 
+/// In-memory changes that take effect with the unit, before the next writer.
+pub enum Change {
+    Restart(crate::ids::MachineId, Option<Restart>),
+    Ahead(crate::ids::MachineId, super::Why),
+    Removed(crate::ids::MachineId),
+}
+
+#[derive(Clone)]
+pub struct Restart {
+    pub table: String,
+    pub start: String,
+    pub remaining: Vec<(String, Option<u32>)>,
+}
+
 pub trait Port: Backend {
+    fn lifts(&self, own: Own) -> u64;
+    fn pending_restarts(&self, own: Own) -> Vec<(crate::ids::MachineId, Restart)>;
+    fn reaching<T, E: From<Fault>>(&self, own: Own, f: impl Fn(&mut Self::Unit<'_>) -> Result<T, E>) -> Result<T, E>;
+    fn older(&self, own: Own, except: Option<&crate::ids::MachineId>) -> Option<super::Why>;
+    fn change_access(&self, own: Own, unit: &mut Self::Unit<'_>, change: Change);
+
     /// Stores a new token. The secret is new: made from 32 random bytes.
     fn put_token(&self, own: Own, unit: &mut Self::Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault>;
 
     /// The token with this secret, ended or not; none when there is no such token here.
     fn token(&self, own: Own, view: &Self::View<'_>, secret: &str) -> Result<Option<Token>, Fault>;
 
+    /// X25's original pair. A partial or revoked pair cannot authorize a start.
+    fn launch_tokens(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(super::Secret, super::Secret)>, Fault>;
+
     /// The secret of the oldest live standing token of `kind`, if there is one.
     /// Needs: when read in a unit, no other unit adds one of that kind before it commits.
     fn standing(&self, own: Own, view: &Self::View<'_>, kind: Standing) -> Result<Option<String>, Fault>;
 
-    /// Ends the live tokens of `agent`, its own and its sidecar's, with `reason`: every one
-    /// when `before` is none (a close), else those of a generation below `before` (a new
-    /// generation). Returns how many it ended.
-    fn end_tokens(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, before: Option<u32>, reason: &str) -> Result<usize, Fault>;
+    /// Ends the live tokens selected by the reason and returns how many ended.
+    fn end_tokens(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, why: super::End) -> Result<usize, Fault>;
 
     /// Ends the live session token with this secret, with `reason`: whether there was one.
     fn end_session(&self, own: Own, unit: &mut Self::Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault>;

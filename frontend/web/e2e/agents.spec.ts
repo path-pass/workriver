@@ -3,7 +3,7 @@
 // agents are fake-harness scripts with real sidecars; the user's messages to them are posted
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
-import { project, signIn, type Daemon } from './daemon'
+import { lostWorker, project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, placeOf, positioned, rewrite, settled, test } from './fixtures'
 
 interface Agent {
@@ -214,8 +214,8 @@ test("W29: a teamlead's close asks in its own words, and cancelling sends nothin
 
 test("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d }) => {
   const i = await intentOf(d, 13)
-  const lead = (await i.live()).find(a => a.role === 'teamlead')!
-  // The development daemon starts teamleads again itself: the page is told this one stopped, and the service refuses.
+  // The seeded row may precede recovery. Only a live successor can refuse this request.
+  const lead = await until(i, 'teamlead', running, 0)
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
       for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
@@ -434,15 +434,17 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
+function running(a: Agent) {
+  if (a.start_error !== null) throw new Error(a.start_error)
+  return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
+}
+
 const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
   started: [
     async ({ d }, use) => {
       const i = await intentOf(d, 14)
       // Generation one can already say idle in the seed, before the daemon recovers it.
-      await until(i, 'teamlead', a => {
-        if (a.start_error !== null) throw new Error(a.start_error)
-        return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
-      }, 0)
+      await until(i, 'teamlead', running, 0)
       await use(i)
     },
     { timeout: 120_000 + 5_000 }, // The launch deadline plus time to see its result.
@@ -510,6 +512,8 @@ test('the output holds its bottom when drawn blocks grow, and the next rows come
   const i = await intentOf(d, 14)
   const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
   await openAgents(page, d, i, lead.id)
+  // An empty scroller also has a zero gap. Grow only rows already drawn.
+  await expect(output(page).locator('[data-seq]').last()).toBeInViewport()
   const scroller = output(page).locator('[data-virtuoso-scroller]')
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   const seen = await output(page).locator('[data-seq]').evaluateAll(bs => bs.map(b => b.getAttribute('data-seq')))
@@ -521,4 +525,34 @@ test('the output holds its bottom when drawn blocks grow, and the next rows come
   await expect(reply.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
   await expect(reply).toBeInViewport()
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+})
+
+test.describe('older data', () => {
+  test.use({ seeded: { profile: 'small', options: { older: true } } })
+
+  test('the pause follows the view until removal, a refused file belongs to one agent', async ({ page, d }) => {
+    const id = lostWorker(d.data)
+    const { agent } = await d.api.get(`/api/agents/${id}`)
+    const paused = page.locator('[data-connection]')
+    const proof = 'This data is older than what machines have applied: lab-1 started an agent this data does not have. Work assignments are paused, but you can still read everything.'
+    const reason = "this agent's file is older than what was stored from it"
+    await openAgents(page, d, { project: agent.project, id: agent.intent })
+    await expect(paused).toHaveText(proof)
+    await expect(page.locator('li[data-agent]').nth(1)).toBeVisible()
+    await expect(line(page, id)).toContainText(reason)
+    await expect(page.locator('li[data-agent]').filter({ hasText: reason })).toHaveCount(1)
+    await page.goto(`${d.origin}/machines`)
+    await expect(page.locator('[data-machines]')).toBeVisible()
+    await expect(paused).toHaveText(proof)
+    // The open card above lab-1 grows when its processes and files arrive.
+    await expect(page.locator('[data-machines] [data-placeholder]')).toHaveCount(0)
+    await expect(page.locator('[data-machine-card][data-open] [data-files]')).toBeVisible()
+    const lab = page.locator(`[data-machine-card="${agent.machine}"]`)
+    await expect(lab).toContainText('lab-1')
+    await lab.getByRole('button', { name: 'Settings of lab-1' }).click()
+    await page.getByRole('button', { name: 'Remove', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    await expect(lab).toContainText('removed')
+    await expect(paused).toHaveCount(0)
+  })
 })

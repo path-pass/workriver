@@ -421,25 +421,28 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
     /// agent that is not ended takes it; an ended row, and an id the agent has no row for,
     /// are left. An end that is `not_done` or `unknown` tells the sender (section 9). Every
     /// id stated came from a `give` of this service: one that names no thing is broken.
-    pub fn stated(&self, unit: &mut B::Unit<'_>, agent: &AgentId, s: &Statement) -> Result<(), Fault> {
+    /// Return only a well-formed id absent from the whole database (machines.md 7.3).
+    pub fn stated(&self, unit: &mut B::Unit<'_>, agent: &AgentId, s: &Statement) -> Result<Option<ThingId>, Fault> {
         let thing = thing_of(&s.id).ok_or_else(|| broken(format!("agent {agent} stated an entry {:?} that names no delivery", s.id)))?;
         let change = Change { state: s.state, reason: s.reason.as_deref(), generation: s.generation, turn: s.turn };
         if !self.b.change(O, unit, agent, &thing, &change)? {
-            tracing::info!(agent = %agent, id = %s.id, "an entry of a delivery that is ended, or not the agent's: nothing is recorded");
-            return Ok(());
+            let Some(row) = self.b.get(O, B::view(unit), &thing)? else { return Ok(Some(thing)) };
+            tracing::info!(%agent, %thing, other = row.agent != *agent, ended = row.state.ended(), "delivery left unchanged");
+            return Ok(None);
         }
         if matches!(s.state, State::NotDone | State::Unknown) {
             let d = self.b.get(O, B::view(unit), &thing)?.ok_or_else(|| broken(format!("the delivery {thing} just changed is not there")))?;
             self.notices.failed(unit, &d)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     /// R8: the machine service ended what `agent`'s dead start left, under the close
     /// `thing`'s id: whether that close is `agent`'s and not ended. The unit that accounts for
     /// the start ends it ([`start_over`]).
-    pub fn swept(&self, view: &B::View<'_>, agent: &AgentId, thing: &ThingId) -> Result<bool, Fault> {
-        Ok(self.b.get(O, view, thing)?.is_some_and(|d| d.agent == *agent && !d.state.ended()))
+    pub fn swept(&self, view: &B::View<'_>, agent: &AgentId, generation: u32, thing: &ThingId) -> Result<bool, Fault> {
+        Ok(self.b.get(O, view, thing)?.is_some_and(|d|
+            d.kind == Kind::Close && d.agent == *agent && d.generation == Some(generation) && !d.state.ended()))
     }
 
     /// R8, in the unit that accounts for `agent`'s start `generation`: [`start_over`].

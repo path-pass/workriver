@@ -58,6 +58,44 @@ impl<B: Port> AccessStore for B {}
 /// The witness every port call carries.
 const O: Own = Own(());
 
+/// Only sessions, bindings, the bound sidecar's reports and W7a may
+/// write through the stop of machines.md 7.3.
+pub(crate) fn reaching<B: AccessStore, T, E: From<Fault>>(b: &B, f: impl Fn(&mut B::Unit<'_>) -> Result<T, E>) -> Result<T, E> {
+    b.reaching(O, f)
+}
+
+pub fn older<B: AccessStore>(b: &B) -> Option<Why> {
+    b.older(O, None)
+}
+
+pub(crate) fn ahead<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, machine: &crate::projects::Machine, code: &'static str, proof: String) -> Why {
+    let why = Why::new(code, format!("This data is older than what machines have applied: {proof}")).with("machine", &machine.name);
+    b.change_access(O, unit, store::Change::Ahead(machine.id.clone(), why.clone()));
+    why
+}
+
+pub(crate) use store::Restart;
+
+/// Changed is coalesced. Even if a pause begins and ends between two
+/// passes, the next pass must look again for orders held back on the link.
+pub(crate) fn lifts<B: AccessStore>(b: &B) -> u64 {
+    b.lifts(O)
+}
+
+pub(crate) fn pending_restarts<B: AccessStore>(b: &B) -> Vec<(ids::MachineId, Restart)> {
+    b.pending_restarts(O)
+}
+
+pub(crate) fn restart<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, machine: &ids::MachineId, deferred: Option<Restart>) {
+    b.change_access(O, unit, store::Change::Restart(machine.clone(), deferred))
+}
+
+pub(crate) fn removing<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, id: &ids::MachineId) -> Result<(), Error> {
+    if let Some(why) = b.older(O, Some(id)) { return Err(Error::Invalid(why)) }
+    b.change_access(O, unit, store::Change::Removed(id.clone()));
+    Ok(())
+}
+
 /// Why an operation did not happen. A refusal says which kind it was (permissions.md
 /// section 1 rule 6) and why ([`Why`]); a storage fault is never replaced by a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,71 +111,11 @@ pub enum Error {
     Fault(Fault),
 }
 
-/// Why a refusal: a stable code the page's dictionaries key their text by, its parameters,
-/// and the service's own English sentence (page.md 21.2, "A refusal"). A refusal given no
-/// code of its own has its kind's (`code` empty here; [`Error::code`] answers the kind's).
-/// It reads as its sentence.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Why {
-    code: &'static str,
-    params: Vec<(&'static str, String)>,
-    text: String,
-}
-
-impl Why {
-    /// A refusal with its own stable code.
-    pub fn new(code: &'static str, text: impl Into<String>) -> Why {
-        Why { code, params: Vec::new(), text: text.into() }
-    }
-
-    /// The same, with one more parameter.
-    pub fn with<T: ToString + ?Sized>(mut self, name: &'static str, value: &T) -> Why {
-        self.params.push((name, value.to_string()));
-        self
-    }
-
-    /// Its own code; empty when it has none.
-    pub fn code(&self) -> &'static str {
-        self.code
-    }
-
-    pub fn params(&self) -> &[(&'static str, String)] {
-        &self.params
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-}
-
-impl From<String> for Why {
-    fn from(text: String) -> Why {
-        Why { code: "", params: Vec::new(), text }
-    }
-}
-
-impl From<&str> for Why {
-    fn from(text: &str) -> Why {
-        Why::from(text.to_string())
-    }
-}
-
-impl std::ops::Deref for Why {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-impl fmt::Display for Why {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text)
-    }
-}
+pub use workriver_unit::Why;
 
 impl Error {
     /// The refusal's stable code: its own, or its kind's (`not_authenticated`, `not_allowed`,
-    /// `invalid`, `missing`); a fault's kind (`unavailable`, `broken`, `refused`).
+    /// `invalid`, `missing`); a fault's own code or kind (`unavailable`, `broken`, `refused`).
     pub fn code(&self) -> &str {
         let (why, kind) = match self {
             Error::NotAuthenticated(w) => (w, "not_authenticated"),
@@ -145,6 +123,7 @@ impl Error {
             Error::Invalid(w) => (w, "invalid"),
             Error::Missing(w) => (w, "missing"),
             Error::Fault(f) => {
+                if let Some(w) = f.reason() { return w.code() }
                 return match f.kind {
                     FaultKind::Unavailable => "unavailable",
                     FaultKind::Broken => "broken",
@@ -152,7 +131,7 @@ impl Error {
                 };
             }
         };
-        if why.code.is_empty() { kind } else { why.code }
+        if why.code().is_empty() { kind } else { why.code() }
     }
 }
 
@@ -213,6 +192,19 @@ impl Secret {
         let mut b = [0u8; 32];
         ids::random(&mut b);
         Secret(ids::hex(&b))
+    }
+
+    pub(crate) fn read(text: String) -> Option<Self> {
+        Self::valid(&text).then_some(Self(text))
+    }
+
+    fn valid(text: &str) -> bool {
+        text.len() == 64 && text.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }
+
+    #[cfg(feature = "stand-in")]
+    pub fn sample() -> Self {
+        Self::new()
     }
 
     /// The secret itself, to hand to the one who carries it: an agent's environment, the
@@ -531,7 +523,7 @@ fn kind(bound: &Bound) -> &'static str {
 /// The first half of token → principal: what the token `given` is bound to. An unknown
 /// token, or one that ended (with its reason), is refused and taken for nobody.
 pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Error> {
-    if given.len() != 64 || !given.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+    if !Secret::valid(given) {
         return Err(Error::NotAuthenticated(Why::new("access.not_a_token", "not a token")));
     }
     let token = b.read(|view| b.token(O, view, given).map_err(Error::from))?;
@@ -564,11 +556,16 @@ pub fn issue<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, bound: &Bound) -> Re
     Ok(secret)
 }
 
+/// A repeated O1 carries exactly the pair the start's X25 committed.
+pub(crate) fn launch_tokens<B: AccessStore>(b: &B, view: &B::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(Secret, Secret)>, Error> {
+    Ok(b.launch_tokens(O, view, agent, generation)?)
+}
+
 /// The standing token of `kind`, made at the daemon's first start and the same after: the
 /// user's command line reads it from the data directory. Writing it there is
 /// the daemon's.
 pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         if let Some(secret) = b.standing(O, B::view(unit), kind)? {
             return Ok(Secret(secret));
         }
@@ -584,7 +581,7 @@ pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> 
 /// A new session of the page (page.md 21.2 rule 2 point 4): a token bound to the user, made
 /// at a sign-in (the one-time code is the entry's), local to this machine.
 pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         let secret = Secret::new();
         b.put_token(O, unit, secret.expose(), &Bound::Session)?;
         Ok(secret)
@@ -594,7 +591,7 @@ pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
 /// Signs the session `secret` out: its token ends, and is nobody after. Whether a live session
 /// ended; a token that is not a session (the standing token) is refused.
 pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         if let Some(t) = b.token(O, B::view(unit), secret)?
             && t.bound != Bound::Session
         {
@@ -609,7 +606,7 @@ pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
 /// a token a later listener at the same address read is worthless once the user's daemon is
 /// back. Returns how many ended.
 pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         Ok(b.end_sessions(O, unit, "the daemon started again")?)
     })
 }
@@ -619,22 +616,28 @@ pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
 pub enum End {
     /// The agent started generation `.0`: every token of an earlier one ends.
     NewGeneration(u32),
-    /// A new pair is issued for generation `.0` (a spawn known not to have been written):
-    /// the earlier pair of that generation ends, with every older one.
-    Reissued(u32),
+    /// X11 failed this launch. Only this generation's pair ends.
+    LaunchFailed(u32),
+    /// A sidecar of before a machine restart cannot bind again.
+    MachineRestarted(u32),
     /// The agent was closed: every token of it ends.
     Closed,
 }
 
-/// Ends an agent's tokens and its sidecar's, in the caller's unit (this machine's side):
-/// a new generation or a close (runtime.md 4.1). Returns how many ended.
+impl End {
+    pub(crate) fn reason(self) -> String {
+        match self {
+            End::NewGeneration(g) => format!("the agent started generation {g}"),
+            End::LaunchFailed(_) => "the launch failed".into(),
+            End::MachineRestarted(_) => "the machine service started again".into(),
+            End::Closed => "the agent was closed".into(),
+        }
+    }
+}
+
+/// Ends the tokens of an agent and its sidecar in the caller's unit (runtime.md 4.1).
 pub fn end<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, agent: &AgentId, why: End) -> Result<usize, Error> {
-    let (before, reason) = match why {
-        End::NewGeneration(g) => (Some(g), format!("the agent started generation {g}")),
-        End::Reissued(g) => (Some(g.saturating_add(1)), format!("a new pair was issued for generation {g}")),
-        End::Closed => (None, "the agent was closed".to_string()),
-    };
-    Ok(b.end_tokens(O, unit, agent, before, &reason)?)
+    Ok(b.end_tokens(O, unit, agent, why)?)
 }
 
 /// How much of a thing a principal sees once its read is authorized.

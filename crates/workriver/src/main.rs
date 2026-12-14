@@ -1,0 +1,61 @@
+//! The two services and the sidecar started by the machine service.
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use workriver::{machine::Machine, node};
+use workriver_sidecar::{adapter, host};
+
+#[derive(Parser)]
+#[command(disable_help_subcommand = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the data and page service.
+    Serve {
+        #[arg(long)]
+        data: PathBuf,
+    },
+    /// Run the machine service on this computer.
+    Machine {
+        #[arg(long)]
+        data: PathBuf,
+    },
+    #[command(hide = true)]
+    Host {
+        #[arg(long)]
+        lock_fd: std::os::fd::RawFd,
+        dir: PathBuf,
+    },
+}
+
+fn main() {
+    let command = Cli::parse().command;
+    if !matches!(command, Command::Host { .. }) {
+        // SAFETY: neither service has started another thread.
+        unsafe { node::clear_environment() };
+        tracing_subscriber::fmt().with_writer(std::io::stderr).with_max_level(tracing::Level::WARN).init();
+    }
+    if let Err(e) = run(command) {
+        eprintln!("{e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run(command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::Serve { data } => {
+            let data = std::path::absolute(data)?;
+            let mut service = node::Node::data(&data, node::serve_lock(&data)?, None, None)?.start()?;
+            println!("serving on {}", service.addr());
+            service.run().map_err(anyhow::Error::msg)
+        }
+        Command::Machine { data } => Machine::open(&std::path::absolute(data)?, 0)?.run(),
+        Command::Host { dir, lock_fd } => {
+            std::process::exit(host::run(&dir, Some(lock_fd), &|l, e| adapter::make(&l.harness, l, e)));
+        }
+    }
+}

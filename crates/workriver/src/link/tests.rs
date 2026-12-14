@@ -1,0 +1,833 @@
+use crate::access::{self, Caller, Connection, Standing};
+use crate::agents::{AccessFacts, ActionId};
+use crate::ids::{AgentId, MachineId};
+use crate::node::take_lock;
+use crate::projects;
+use crate::store::{Sqlite, machine::Record};
+use futures_util::{SinkExt, StreamExt};
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+use super::client::{self, Client};
+use super::server::{Listener, Server};
+use super::wire::{self, Frame, Link, Opening};
+use tokio::net::UnixStream;
+use tokio::time::Instant;
+use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::{Role, frame::coding::CloseCode}}};
+use workriver_unit::new_id;
+
+#[tokio::test]
+async fn the_two_services_lock_independently_in_private_directories() {
+    let root = tempfile::tempdir().unwrap();
+    let d = root.path().join("shared");
+    let server = Listener::bind(&d).await.unwrap();
+    assert_eq!(fs::metadata(&d).unwrap().mode() & 0o777, 0o700);
+    let _machine = take_lock(&d).unwrap();
+    assert!(take_lock(&d).is_err());
+    assert!(Listener::bind(&d).await.is_err());
+    drop(server);
+    let _again = Listener::bind(&d).await.unwrap();
+    let other = root.path().join("other");
+    let _separate = take_lock(&other).unwrap();
+    assert!(other.join("lock").is_file());
+    assert!(d.join("serve.lock").is_file());
+    let public = root.path().join("public");
+    fs::create_dir(&public).unwrap();
+    fs::set_permissions(&public, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Listener::bind(&public).await.is_err());
+    assert!(take_lock(&public).is_err());
+    assert_eq!(fs::read_dir(&public).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn only_a_stale_socket_under_the_lock_is_replaced() {
+    let d = tempfile::tempdir().unwrap();
+    fs::set_permissions(d.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = d.path().join("api.sock");
+    fs::write(&path, "keep").unwrap();
+    assert!(Listener::bind(d.path()).await.is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
+    fs::remove_file(&path).unwrap();
+    symlink(d.path().join("absent"), &path).unwrap();
+    assert!(Listener::bind(d.path()).await.is_err());
+    assert!(path.is_symlink());
+    fs::remove_file(&path).unwrap();
+    let live = tokio::net::UnixListener::bind(&path).unwrap();
+    let ino = fs::metadata(&path).unwrap().ino();
+    assert!(Listener::bind(d.path()).await.is_err());
+    assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
+    drop(live);
+    let lock = crate::node::serve_lock(d.path()).unwrap();
+    assert!(Listener::bind(d.path()).await.is_err());
+    assert_eq!(fs::metadata(&path).unwrap().ino(), ino);
+    drop(lock);
+    let _server = Listener::bind(d.path()).await.unwrap();
+    UnixStream::connect(path).await.unwrap();
+}
+
+#[tokio::test]
+async fn socket_path_counts_bytes_and_the_terminator() {
+    let root = tempfile::tempdir().unwrap();
+    let max = if cfg!(target_os = "macos") { 104 } else { 108 };
+    let n = max - root.path().join("界/api.sock").as_os_str().len() - 1;
+    let d = |n| root.path().join(format!("界{}", "a".repeat(n)));
+    let _server = Listener::bind(&d(n)).await.unwrap();
+    let path = d(n + 1).join("api.sock");
+    let err = Listener::bind(&d(n + 1)).await.err().unwrap().to_string();
+    assert!(err.contains(path.to_str().unwrap()) && err.contains(&max.to_string()), "{err}");
+    fs::create_dir_all(d(n + 1).join("agents")).unwrap();
+    let r = Record::open(&d(n + 1)).unwrap();
+    assert!(Client::new(machine(), Arc::new(r)).run(&path, &[], None).await.is_err());
+}
+
+fn machine() -> MachineId {
+    MachineId::parse(&new_id()).unwrap()
+}
+
+pub(super) fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
+    let secret = access::standing(facts.b, Standing::User).unwrap();
+    Caller::new(access::authenticate(facts.b, secret.expose()).unwrap(), Connection::default(), facts)
+}
+
+#[test]
+fn a_machine_keeps_its_command_table_even_after_removal_and_restart() {
+    let d = tempfile::tempdir().unwrap();
+    let used = "refused: this data directory was another machine's: join with an empty one";
+    use workriver_unit::Backend;
+    let start = new_id();
+    let open = |db: &Sqlite, id: &MachineId, table: &str| db.write(|u| projects::open_machine(db, u, id, table, &start, false));
+    let (a, b, command_table) = (machine(), machine(), new_id());
+    {
+        let db = Sqlite::open_main(d.path()).unwrap();
+        let facts = AccessFacts { b: &db };
+        let who = user(&facts);
+        assert!(open(&db, &a, &command_table).is_err());
+        projects::add_machine(&db, &who, &a, "a").unwrap();
+        projects::add_machine(&db, &who, &b, "b").unwrap();
+        open(&db, &a, &command_table).unwrap();
+        open(&db, &a, &command_table).unwrap();
+        assert_eq!(open(&db, &b, &command_table).unwrap_err().to_string(), used);
+    }
+    let db = Sqlite::open_main(d.path()).unwrap();
+    assert!(open(&db, &a, &new_id()).is_err());
+    let facts = AccessFacts { b: &db };
+    projects::remove_machine(&db, &user(&facts), &b, &a).unwrap();
+    assert!(open(&db, &a, &command_table).is_err());
+    assert_eq!(open(&db, &b, &command_table).unwrap_err().to_string(), used);
+    open(&db, &b, &new_id()).unwrap();
+}
+
+#[test]
+fn only_the_highest_launch_acted_on_is_reported_for_each_agent() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir(d.path().join("agents")).unwrap();
+    let r = Record::open(d.path()).unwrap();
+    let (a, b) = (AgentId::parse(&new_id()).unwrap(), AgentId::parse(&new_id()).unwrap());
+    let accept = |agent: &AgentId, n| {
+        let id = ActionId::launch(agent, n).0;
+        r.accept(&id, "launch", n, agent.as_str(), Some(agent), None).unwrap();
+        id
+    };
+    let id = accept(&a, 1);
+    assert!(r.acted().unwrap().is_empty());
+    r.issued(&id, "interrupted").unwrap();
+    assert_eq!(r.acted().unwrap(), [(a.to_string(), 1)]);
+    r.done(&accept(&a, 2), "done").unwrap();
+    accept(&a, 3);
+    accept(&b, 1);
+    r.mark(&b, 1).unwrap();
+    r.accept("other", "marker", 9, b.as_str(), Some(&b), None).unwrap();
+    r.done("other", "done").unwrap();
+    let mut expected = [(a.to_string(), 2), (b.to_string(), 1)];
+    expected.sort();
+    assert_eq!(r.acted().unwrap(), expected);
+}
+
+async fn pair() -> (wire::Socket, wire::Socket) {
+    let (a, b) = UnixStream::pair().unwrap();
+    let socket = |s, role| WebSocketStream::from_raw_socket(wire::Measured::new(s), role, Some(wire::config()));
+    (socket(a, Role::Server).await, socket(b, Role::Client).await)
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_end_pings_at_ten_and_loses_a_silent_peer_at_thirty() {
+    for server in [true, false] {
+        let (a, b) = pair().await;
+        let (ours, mut peer) = if server { (a, b) } else { (b, a) };
+        let began = Instant::now();
+        let mut link = Link::new(ours);
+        // Leave the peer unread: tungstenite would answer a ping on its next poll.
+        assert!(link.read().await.unwrap_err().to_string().contains("silent"));
+        assert_eq!(began.elapsed(), Duration::from_secs(30));
+        assert!(matches!(peer.next().await.unwrap().unwrap(), Message::Ping(_)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pong_renews_the_thirty_seconds_at_either_end() {
+    for server in [true, false] {
+        let (a, b) = pair().await;
+        let (ours, mut peer) = if server { (a, b) } else { (b, a) };
+        let began = Instant::now();
+        let mut link = Link::new(ours);
+        let answer = async {
+            assert!(matches!(peer.next().await.unwrap().unwrap(), Message::Ping(_)));
+            assert_eq!(began.elapsed(), Duration::from_secs(10));
+            peer.flush().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(link.read(), answer);
+        assert!(result.unwrap_err().to_string().contains("silent"));
+        assert_eq!(began.elapsed(), Duration::from_secs(40));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_sender_refuses_one_byte_over_and_can_still_send_the_limit() {
+    let (a, b) = pair().await;
+    let (mut receiver, sender) = (Link::new(a), Link::new(b));
+    let mut data = "x".repeat(64 * 1024 * 1024 - 1);
+    assert!(Frame::encode(&data).unwrap_err().to_string().contains("64 MiB"));
+    data.pop();
+    let frame = Frame::encode(&data).unwrap();
+    let (sent, got) = tokio::join!(sender.send(frame), receiver.read());
+    sent.unwrap();
+    assert!(got.unwrap().decode::<String>().unwrap() == data);
+}
+
+async fn closed_with(peer: &mut wire::Socket, code: CloseCode) {
+    match peer.next().await.unwrap().unwrap() {
+        Message::Close(Some(close)) => assert_eq!(close.code, code),
+        Message::Ping(_) => panic!("no close before the first ping"),
+        _ => panic!("expected the close"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_sends_one_byte_over_gets_1009() {
+    let (mut peer, b) = pair().await;
+    let mut receiver = Link::new(b);
+    let send = async {
+        peer.send(Message::text("x".repeat(64 * 1024 * 1024 + 1))).await.unwrap();
+        closed_with(&mut peer, CloseCode::Size).await;
+    };
+    let read = async {
+        let error = receiver.read().await.expect_err("the receiver accepted one byte over");
+        assert!(error.to_string().contains("64 MiB"));
+    };
+    tokio::join!(send, read);
+}
+
+async fn answers(socket: &mut wire::Socket) {
+    socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
+    match socket.next().await.unwrap().unwrap() {
+        Message::Pong(data) => assert_eq!(data, b"here"[..]),
+        Message::Ping(_) => panic!("no pong before the first ping"),
+        _ => panic!("no pong on the bound connection"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
+    let d = tempfile::tempdir().unwrap();
+    let data = d.path().join("data");
+    let path = data.join("api.sock");
+    let listener = Listener::bind(&data).await.unwrap();
+    let db = Arc::new(Sqlite::open_main(&data).unwrap());
+    let id = machine();
+    let facts = AccessFacts { b: db.as_ref() };
+    projects::add_machine(db.as_ref(), &user(&facts), &id, "here").unwrap();
+    let who = user(&facts);
+    let server = Arc::new(Server::new(db.clone()));
+    let service = tokio::spawn(listener.serve(server.clone()));
+    let other = d.path().join("machine");
+    let _lock = take_lock(&other).unwrap();
+    fs::create_dir(other.join("agents")).unwrap();
+    let record = Arc::new(Record::open(&other).unwrap());
+    let client = Client::new(id.clone(), record.clone());
+    let a = AgentId::parse(&new_id()).unwrap();
+    let old = [(a.clone(), Some(4))];
+    let open = async |client: &Client, old: &[(AgentId, Option<u32>)]| {
+        let opening = client.opening(old).await.unwrap();
+        let mut peer = client::connect(&path, &id).await.unwrap();
+        peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+        peer
+    };
+    let mut first = open(&client, &old).await;
+    // The reader can answer a ping while the opening is still being checked.
+    tokio::time::timeout(wire::SILENCE, async {
+        while server.bound(&id).is_none() { tokio::time::sleep(Duration::from_millis(20)).await }
+    }).await.unwrap();
+    answers(&mut first).await;
+    let bound = server.bound(&id).unwrap();
+    assert_eq!(serde_json::to_value(bound.as_ref()).unwrap()["command_table"], record.identity().unwrap());
+    assert_eq!(bound.remaining, [(a.to_string(), Some(4))]);
+    assert!(bound.acted.is_empty());
+
+    // A ping between fragments confirms that the server read the first
+    // part and has not replaced the binding on the strength of the header.
+    use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
+    let mut other = client::connect(&path, &id).await.unwrap();
+    let mut wrong = (*bound).clone();
+    wrong.command_table = new_id();
+    let mut text = serde_json::to_string(&wrong).unwrap();
+    let tail = text.split_off(text.len() - 1);
+    other.send(Message::Frame(Fragment::message(text, OpCode::Data(Data::Text), false))).await.unwrap();
+    answers(&mut other).await;
+    answers(&mut first).await;
+    let before = SystemTime::now();
+    other.send(Message::Frame(Fragment::message(tail, OpCode::Data(Data::Continue), true))).await.unwrap();
+    closed_with(&mut other, CloseCode::Policy).await;
+    let refused = server.refused(&id).unwrap();
+    assert!(refused.at >= before && refused.at <= SystemTime::now());
+    assert!(refused.reason.contains("another data directory"));
+    answers(&mut first).await;
+
+    for (field, bad) in [
+        ("machine", serde_json::json!(new_id())),
+        ("start", serde_json::json!("invalid")),
+        ("command_table", serde_json::json!("invalid")),
+        ("remaining", serde_json::json!([[a.as_str(), 0]])),
+        ("acted", serde_json::json!([["invalid", 1]])),
+        ("acted", serde_json::json!([[a.as_str(), 1], [a.as_str(), 2]])),
+    ] {
+        let mut invalid = serde_json::to_value(bound.as_ref()).unwrap();
+        invalid[field] = bad;
+        let mut attempt = client::connect(&path, &id).await.unwrap();
+        attempt.send(Message::text(invalid.to_string())).await.unwrap();
+        closed_with(&mut attempt, CloseCode::Policy).await;
+        answers(&mut first).await;
+    }
+    // One extra byte on an otherwise valid M1, including its envelope.
+    let mut big = serde_json::to_string(bound.as_ref()).unwrap();
+    big.push_str(&" ".repeat(64 * 1024 * 1024 + 1 - big.len()));
+    let mut attempt = client::connect(&path, &id).await.unwrap();
+    attempt.send(Message::text(big)).await.unwrap();
+    closed_with(&mut attempt, CloseCode::Size).await;
+    assert!(Arc::ptr_eq(&server.bound(&id).unwrap(), &bound));
+    answers(&mut first).await;
+    let last = server.refused(&id).unwrap();
+    assert!(last.reason.contains("64 MiB"));
+
+    let write = || projects::add_machine(db.as_ref(), &who, &machine(), "elsewhere");
+    write().unwrap();
+    let launch = ActionId::launch(&a, 5).0;
+    record.accept(&launch, "launch", 5, a.as_str(), Some(&a), None).unwrap();
+    record.mark(&a, 5).unwrap();
+    let mut next = open(&client, &old).await;
+    answers(&mut next).await;
+    closed_with(&mut first, CloseCode::Normal).await;
+    drop(first);
+    let current = server.bound(&id).unwrap();
+    assert_eq!(current.start, bound.start);
+    assert_eq!(current.acted, [(a.to_string(), 5)]);
+    let reason = write().unwrap_err().to_string();
+    assert!(reason.contains("This data is older than what machines have applied: here started an agent this data does not have"), "{reason}");
+    assert_eq!(server.refused(&id).unwrap().at, last.at);
+    answers(&mut next).await;
+
+    next.close(None).await.unwrap();
+    tokio::time::timeout(wire::SILENCE, async {
+        while server.bound(&id).is_some() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    assert_eq!(write().unwrap_err().to_string(), reason);
+    let session = access::sign_in(db.as_ref()).unwrap();
+    assert!(access::sign_out(db.as_ref(), session.expose()).unwrap());
+    let restarted = Client::new(id.clone(), record);
+    let mut third = open(&restarted, &[]).await;
+    tokio::time::timeout(wire::SILENCE, async {
+        while server.bound(&id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    assert_ne!(server.bound(&id).unwrap().start, current.start);
+    answers(&mut third).await;
+    service.abort();
+    assert!(service.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_machine_reopens_with_the_same_start_and_backs_off_until_a_long_connection() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("api.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    fs::create_dir(d.path().join("agents")).unwrap();
+    let client = Client::new(machine(), Arc::new(Record::open(d.path()).unwrap()));
+    let a = AgentId::parse(&new_id()).unwrap();
+    let b = AgentId::parse(&new_id()).unwrap();
+    let remaining = [(a.clone(), Some(7)), (b.clone(), None)];
+    let running = tokio::spawn(async move { client.run(&path, &remaining, None).await });
+    let mut start = None;
+    for (delay, live) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (16, 0), (30, 30), (30, 31), (1, 0)] {
+        let then = Instant::now();
+        let (stream, _) = listener.accept().await.unwrap();
+        assert_eq!(then.elapsed(), Duration::from_secs(delay));
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let opening: Opening = serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
+        assert_eq!(start.get_or_insert(opening.start.clone()), &opening.start);
+        assert_eq!(serde_json::to_value(&opening.remaining).unwrap(), serde_json::json!([[a.as_str(), 7], [b.as_str(), null]]));
+        if live > 0 {
+            // Exactly the bound does not reset the wait. Longer does.
+            let connected = Instant::now();
+            while connected.elapsed() < Duration::from_secs(live) {
+                assert!(matches!(socket.next().await.unwrap().unwrap(), Message::Ping(_)));
+                socket.flush().await.unwrap();
+            }
+        }
+        socket.close(None).await.unwrap();
+    }
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn the_upgrade_requires_the_versioned_path_and_one_machine_id() {
+    use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+    let d = tempfile::tempdir().unwrap();
+    let data = d.path().join("data");
+    let listener = Listener::bind(&data).await.unwrap();
+    let server = Server::new(Arc::new(Sqlite::open_main(&data).unwrap()));
+    let running = tokio::spawn(listener.serve(Arc::new(server)));
+    let id = new_id();
+    for (path, ids) in [
+        ("/api/v1/machine", vec![]),
+        ("/api/v1/machine", vec!["invalid"]),
+        ("/api/v1/machine", vec![id.as_str(), id.as_str()]),
+        ("/api/machine", vec![id.as_str()]),
+    ] {
+        let mut request = format!("ws://localhost{path}").into_client_request().unwrap();
+        for id in ids {
+            request.headers_mut().append("x-workriver-machine", id.parse().unwrap());
+        }
+        let stream = UnixStream::connect(data.join("api.sock")).await.unwrap();
+        assert!(matches!(tokio_tungstenite::client_async(request, stream).await, Err(Error::Http(r)) if r.status() == if path == wire::ENDPOINT { 400 } else { 404 }));
+    }
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+}
+
+struct Rig {
+    _root: tempfile::TempDir,
+    path: std::path::PathBuf,
+    server: Arc<Server>,
+    id: MachineId,
+    other: MachineId,
+    service: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) { self.service.abort() }
+}
+
+async fn rig() -> Rig {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let path = data.join("api.sock");
+    let listener = Listener::bind(&data).await.unwrap();
+    let db = Arc::new(Sqlite::open_main(&data).unwrap());
+    let id = machine();
+    let other = machine();
+    let facts = AccessFacts { b: db.as_ref() };
+    projects::add_machine(db.as_ref(), &user(&facts), &id, "here").unwrap();
+    projects::add_machine(db.as_ref(), &user(&facts), &other, "second").unwrap();
+    let server = Arc::new(Server::new(db));
+    let service = tokio::spawn(listener.serve(server.clone()));
+    Rig { _root: root, path, id, other, server, service }
+}
+
+async fn post(path: &std::path::Path) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = UnixStream::connect(path).await.unwrap();
+    s.write_all(b"POST /api/v1/report HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 404 "), "{answer:?}");
+}
+
+#[tokio::test]
+async fn socket_http_answers_outside_the_upgrade() {
+    let r = rig().await;
+    post(&r.path).await;
+}
+
+#[tokio::test]
+async fn the_oldest_unopened_link_goes_regardless_of_machine() {
+    let r = rig().await;
+    let mut first = client::connect(&r.path, &r.other).await.unwrap();
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        held.push(client::connect(&r.path, &r.id).await.unwrap());
+    }
+    post(&r.path).await;
+    let mut next = client::connect(&r.path, &r.id).await.unwrap();
+    let opening = Opening {
+        machine: r.id.to_string(), start: new_id(), command_table: new_id(),
+        remaining: vec![], acted: vec![],
+    };
+    next.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+    tokio::select! {
+        end = first.next() => assert!(matches!(end, None | Some(Err(_)) | Some(Ok(Message::Close(_))))),
+        _ = held[0].next() => panic!("a younger connection of the same machine was displaced"),
+    }
+    for peer in &mut held { answers(peer).await }
+    tokio::time::timeout(wire::SILENCE, async {
+        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    assert_eq!(r.server.bound(&r.id).unwrap().start, opening.start);
+    answers(&mut next).await;
+}
+
+async fn until_opening_ends(mut peer: wire::Socket, began: Instant) {
+    loop {
+        match peer.next().await {
+            Some(Ok(Message::Ping(_))) => {
+                assert!(began.elapsed() <= wire::SILENCE, "pong renewed the opening");
+                if began.elapsed() < wire::SILENCE { peer.flush().await.unwrap() }
+            }
+            Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+            _ => panic!("unexpected data before opening"),
+        }
+    }
+    assert_eq!(began.elapsed(), wire::SILENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn socket_pongs_cannot_extend_the_opening() {
+    let r = rig().await;
+    let began = Instant::now();
+    let peer = client::connect(&r.path, &r.id).await.unwrap();
+    until_opening_ends(peer, began).await;
+    assert!(r.server.refused(&r.id).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn socket_partial_opening_releases_its_place_at_the_deadline() {
+    use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
+    let r = rig().await;
+    let began = Instant::now();
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    peer.send(Message::Frame(Fragment::message("{", OpCode::Data(Data::Text), false))).await.unwrap();
+    until_opening_ends(peer, began).await;
+    client::connect(&r.path, &r.id).await.unwrap();
+}
+
+#[cfg(feature = "dev")]
+#[tokio::test]
+async fn a_failed_read_at_upgrade_reports_503_only_to_the_dev_entry() {
+    static REPORT: std::sync::OnceLock<(MachineId, String)> = std::sync::OnceLock::new();
+    let r = rig().await;
+    r.server.opening_result.set(|id, result| REPORT.set((id.clone(), result.unwrap_err().into())).unwrap()).unwrap();
+    // Each reader opens the file afresh.
+    let db = r.path.with_file_name("workriver.sqlite");
+    let away = db.with_extension("away");
+    fs::rename(&db, &away).unwrap();
+    let e = client::connect(&r.path, &r.id).await.err().expect("a failed read upgraded");
+    fs::rename(away, db).unwrap();
+    assert!(matches!(e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+        Some(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 503));
+    assert!(r.server.refused(&r.id).is_none());
+    assert_eq!(REPORT.get(), Some(&(r.id.clone(), "503".into())));
+}
+
+#[tokio::test]
+async fn socket_records_only_a_known_machines_rejected_opening() {
+    let r = rig().await;
+    let unknown = machine();
+    let e = client::connect(&r.path, &unknown).await.err().expect("an unknown id upgraded");
+    assert!(matches!(e.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+        Some(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 401));
+    assert!(r.server.refused(&unknown).is_none());
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    peer.send(Message::text("{}")).await.unwrap();
+    closed_with(&mut peer, CloseCode::Policy).await;
+    let last = r.server.refused(&r.id).unwrap();
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    peer.close(None).await.unwrap();
+    while peer.next().await.is_some() {}
+    assert_eq!(r.server.refused(&r.id).unwrap().at, last.at);
+}
+
+#[test]
+fn socket_survives_a_failed_accept() {
+    // The soft limit belongs to the process, so run the case alone.
+    if std::env::var_os("TEST_ONE_ACCEPT").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "link::tests::socket_survives_a_failed_accept"]).env("TEST_ONE_ACCEPT", "1").status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let listener = Listener::bind(&data).await.unwrap();
+        let path = data.join("api.sock");
+        let db = Arc::new(Sqlite::open_main(&data).unwrap());
+        let id = machine();
+        projects::add_machine(db.as_ref(), &user(&AccessFacts { b: db.as_ref() }), &id, "here").unwrap();
+        let server = Arc::new(Server::new(db));
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: valid local storage. Only the isolated child's soft limit changes.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        limit.rlim_cur = limit.rlim_cur.min(96);
+        // SAFETY: the hard limit is unchanged and the soft limit only lowered.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        let mut service = Box::pin(listener.serve(server));
+        use std::task::Poll;
+        // Poll to register the listener, then make it readable. The next
+        // poll of the service is the accept itself.
+        let mut peer = None;
+        std::future::poll_fn(|cx| {
+            if peer.is_some() { return Poll::Ready(()) }
+            assert!(service.as_mut().poll(cx).is_pending());
+            peer = Some(std::os::unix::net::UnixStream::connect(&path).unwrap());
+            Poll::Pending
+        }).await;
+        let mut held = Vec::new();
+        loop {
+            match fs::File::open("/dev/null") {
+                Ok(f) => held.push(f),
+                Err(e) => { assert_eq!(e.raw_os_error(), Some(libc::EMFILE)); break }
+            }
+        }
+        // Drive the pending accept with the table full, before releasing it.
+        std::future::poll_fn(|cx| {
+            assert!(service.as_mut().poll(cx).is_pending(), "accept ended the listener");
+            Poll::Ready(())
+        }).await;
+        drop(held);
+        drop(peer);
+        tokio::select! {
+            _ = service => panic!("listener ended"),
+            opened = client::connect(&path, &id) => { opened.unwrap(); }
+        }
+    });
+}
+
+/// Drive the same bounded queues and both loops as the two services.
+#[tokio::test(start_paused = true)]
+async fn queued_frames_cross_in_both_directions() {
+    use tokio::sync::mpsc;
+    for (n, size, rounds) in [(1, 64 << 20, 1), (4, 16 << 10, 10), (3, 1 << 20, 10)] {
+        for _ in 0..rounds {
+            let (a, b) = pair().await;
+            let done = tokio::sync::Barrier::new(2);
+            let cross = async |socket, tag: char| {
+                let mut link = Link::new(socket);
+                let (tx, rx) = mpsc::channel(n);
+                for i in 0..n {
+                    tx.try_send(format!("{tag}{i}{}", "x".repeat(size - 4))).unwrap();
+                }
+                let (received, mut answers) = mpsc::channel(n);
+                let run = link.exchange(rx, Frame::encode, async |frame| {
+                    received.try_send(frame.decode::<String>()?).unwrap();
+                    Ok(())
+                });
+                let verify = async {
+                    for i in 0..n {
+                        let data = answers.recv().await.unwrap();
+                        let other = if tag == 'a' { 'b' } else { 'a' };
+                        assert_eq!(data.len(), size - 2);
+                        assert!(data.starts_with(&format!("{other}{i}")));
+                    }
+                    done.wait().await;
+                };
+                tokio::select! {
+                    r = run => panic!("exchange ended with {n} frames of {size} bytes: {r:?}"),
+                    _ = verify => {}
+                }
+                link
+            };
+            let _links = tokio::join!(cross(a, 'a'), cross(b, 'b'));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_waiting_for_the_consumer_is_not_peer_silence() {
+    let (a, b) = pair().await;
+    let (mut a, b) = (Link::new(a), Link::new(b));
+    for i in 0..3 { b.send(Frame::encode(&i).unwrap()).await.unwrap(); }
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    for i in 0..3 { assert_eq!(a.read().await.unwrap().decode::<u32>().unwrap(), i); }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_frame_keeps_arriving_past_thirty_seconds() {
+    use tokio::io::AsyncWriteExt;
+    let (a, mut raw) = UnixStream::pair().unwrap();
+    let mut link = Link::new(WebSocketStream::from_raw_socket(wire::Measured::new(a), Role::Client, Some(wire::config())).await);
+    let slow = async {
+        raw.write_all(&[0x81, 126, 160, 0]).await.unwrap();
+        for _ in 0..40 {
+            raw.write_all(&[b'x'; 1024]).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        std::future::pending::<()>().await
+    };
+    let began = Instant::now();
+    tokio::select! {
+        result = link.read() => { result.unwrap(); }
+        _ = slow => unreachable!()
+    }
+    assert!(began.elapsed() > wire::SILENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_one_complete_sidecar_answer_within_the_deadline_admits() {
+    use axum::http::StatusCode;
+    let check = async |answer: &[u8], close: bool| {
+        let (mut a, b) = UnixStream::pair().unwrap();
+        b.writable().await.unwrap();
+        assert_eq!(b.try_write(answer).unwrap(), answer.len());
+        if close { drop(b); }
+        tokio::time::timeout(crate::http::HEAD_WITHIN, client::answer(&mut a)).await.ok()
+            .and_then(Result::ok).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    };
+    assert_eq!(check(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", true).await, 200);
+    assert_eq!(check(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n", true).await, 401);
+    for bad in [
+        &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok!"[..],
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n",
+        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n",
+        b"HTTP/1.1 200 OK\nContent-Length: 2\n\nok",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\nok",
+    ] {
+        assert_eq!(check(bad, true).await, 503);
+    }
+    assert_eq!(check(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false).await, 503);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_confirmation_repeats_the_same_outcome_after_the_pause() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("api.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let m = machine();
+    let table = new_id();
+    let result = wire::Outcome::End {
+        agent: AgentId::parse(&new_id()).unwrap(), generation: 3, result: crate::agents::Killed::Signalled, not_started: false,
+    };
+    let expected = serde_json::to_vec(&result).unwrap();
+    let serve = async {
+        let receive = async || {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut read = tokio::io::BufReader::new(socket);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") { assert_ne!(read.read_line(&mut head).await.unwrap(), 0); }
+            assert!(head.starts_with("POST /api/v1/outcome HTTP/1.1\r\n"));
+            assert!(head.contains(&format!("x-workriver-command-table: {table}\r\n")));
+            let mut body = vec![0; expected.len()];
+            read.read_exact(&mut body).await.unwrap();
+            assert_eq!(body, expected);
+            read.into_inner()
+        };
+        drop(receive().await);
+        let lost = Instant::now();
+        let mut again = receive().await;
+        assert_eq!(lost.elapsed(), Duration::from_secs(1));
+        again.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+    };
+    let report = client::report(&path, &m, &table, result);
+    tokio::pin!(report);
+    tokio::select! {
+        _ = &mut report => panic!("the request ended without confirmation"),
+        _ = serve => {}
+    }
+    report.await;
+}
+
+#[tokio::test]
+async fn a_process_answer_requires_the_link_that_asked() {
+    use tokio::io::AsyncWriteExt;
+    let r = rig().await;
+    let mut s = UnixStream::connect(&r.path).await.unwrap();
+    let body = br#"{"request":"17","result":{"Err":"cannot read"}}"#;
+    let head = format!("POST /api/v1/processes HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {}\r\nx-workriver-command-table: {}\r\n\r\n", body.len(), r.id, new_id());
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    assert_eq!(client::answer(&mut s).await.unwrap(), 401);
+}
+
+#[tokio::test]
+async fn a_copy_of_the_directory_cannot_replace_a_live_machine_start() {
+    let r = rig().await;
+    let source = r._root.path().join("source");
+    let copy = r._root.path().join("copy");
+    for dir in [&source, &copy] { fs::create_dir_all(dir.join("agents")).unwrap(); }
+    let table = Record::open(&source).unwrap().identity().unwrap();
+    fs::copy(source.join("agents/machine.sqlite"), copy.join("agents/machine.sqlite")).unwrap();
+    let open = async |dir: &std::path::Path| {
+        let c = Client::new(r.id.clone(), Arc::new(Record::open(dir).unwrap()));
+        let opening = c.opening(&[]).await.unwrap();
+        assert_eq!(opening.command_table, table);
+        let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+        peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+        (peer, opening.start)
+    };
+    let (mut first, start) = open(&source).await;
+    tokio::time::timeout(wire::SILENCE, async {
+        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    let (mut second, other) = open(&copy).await;
+    assert_ne!(start, other);
+    tokio::select! {
+        r = first.next() => panic!("the original connection was disturbed: {r:?}"),
+        () = closed_with(&mut second, CloseCode::Policy) => {}
+    }
+    assert_eq!(r.server.refused(&r.id).unwrap().reason, "this machine is connected from another start");
+    assert_eq!(r.server.bound(&r.id).unwrap().start, start);
+    answers(&mut first).await;
+}
+
+#[test]
+fn each_proof_lasts_until_its_machine_is_removed_and_only_a_commit_counts() {
+    use workriver_unit::Backend;
+    let d = tempfile::tempdir().unwrap();
+    let db = Sqlite::open_main(d.path()).unwrap();
+    let facts = AccessFacts { b: &db };
+    let who = user(&facts);
+    let (here, a, b) = (machine(), machine(), machine());
+    for (id, name) in [(&here, "here"), (&a, "a"), (&b, "b")] {
+        projects::add_machine(&db, &who, id, name).unwrap();
+    }
+    let proof = |id, commit| access::reaching(&db, |unit| {
+        let m = projects::machine(&db, Sqlite::view(unit), id)?.unwrap();
+        let why = access::ahead(&db, unit, &m, "older.start", m.name.clone());
+        if commit { Ok(why) } else { Err(access::Error::Invalid(why)) }
+    });
+    proof(&a, false).unwrap_err();
+    assert!(access::older(&db).is_none());
+    let first = proof(&a, true).unwrap();
+    let second = proof(&b, true).unwrap();
+    assert_eq!(access::older(&db), Some(first));
+    projects::remove_machine(&db, &who, &here, &a).unwrap();
+    assert_eq!(access::older(&db), Some(second));
+    projects::remove_machine(&db, &who, &here, &b).unwrap();
+    assert!(access::older(&db).is_none());
+    assert_eq!(access::lifts(&db), 1);
+}
+
+#[tokio::test]
+async fn a_repeated_m5_needs_the_machine_and_table_and_gets_a_complete_confirmation() {
+    use tokio::io::AsyncWriteExt;
+    use axum::http::StatusCode;
+    let r = rig().await;
+    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
+    let opening = Opening { machine: r.id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] };
+    peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
+    tokio::time::timeout(wire::SILENCE, async {
+        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
+    }).await.unwrap();
+    let body = serde_json::json!({"machine":opening.machine,"request":new_id(),"programs":[]}).to_string();
+    for (id, table, expected) in [
+        (&r.other, &opening.command_table, StatusCode::UNAUTHORIZED),
+        (&r.id, &new_id(), StatusCode::UNAUTHORIZED),
+        (&r.id, &opening.command_table, StatusCode::OK),
+    ] {
+        let mut stream = UnixStream::connect(&r.path).await.unwrap();
+        let request = format!("POST /api/v1/harnesses HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {id}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len());
+        stream.write_all(request.as_bytes()).await.unwrap();
+        assert_eq!(client::answer(&mut stream).await.unwrap(), expected);
+    }
+}

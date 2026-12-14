@@ -58,7 +58,7 @@
 //! | all | 11,800 | `closed` |
 
 /// How much a profile holds, as targets the generator meets exactly where it says so.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Profile {
     pub name: String,
     pub projects: usize,
@@ -111,6 +111,7 @@ pub fn named(name: &str) -> Option<Profile> {
         return n.parse().ok().filter(|n| *n > 0).map(|n| named("year").expect("year is a profile").scaled(n));
     }
     Some(match name {
+        "empty" => Profile { name: name.into(), machines: 1, ..Profile::default() },
         "year" => Profile {
             name: "year".into(),
             projects: 6,
@@ -229,9 +230,10 @@ impl Profile {
     /// live intent, each team and each shape needs at least. The counts it is to meet exactly
     /// are checked again on what it wrote, at the run's end (`seed::run`).
     pub fn check(&self) -> Result<(), String> {
+        if self.projects == 0 { return Ok(()) }
         let teams = self.intents.saturating_sub(self.drafts);
         let need = |ok: bool, why: String| if ok { Ok(()) } else { Err(format!("profile {}: {why}", self.name)) };
-        need(self.projects >= 1 && self.machines >= 1 && self.machines <= 4, format!("{} projects on {} machines", self.projects, self.machines))?;
+        need(self.machines >= 1 && self.machines <= 4, format!("{} projects on {} machines", self.projects, self.machines))?;
         need(self.live >= 1 && self.live < teams, format!("{} live intents need fewer than the {teams} intents with a team, and one", self.live))?;
         need(self.needing_you <= self.live, format!("{} intents needing the user, of {} live", self.needing_you, self.live))?;
         need(self.drafts >= 1, "at least one draft".into())?;

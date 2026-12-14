@@ -6,6 +6,8 @@ const en = {
   unknown: 'something went wrong',
   broken: 'the service answered without {{field}}',
   codes: {
+    older_start: 'This data is older than what machines have applied: {{machine}} started an agent this data does not have. Work assignments are paused, but you can still read everything.',
+    older_delivery: 'This data is older than what machines have applied: an agent on {{machine}} holds a message this data does not have. Work assignments are paused, but you can still read everything.',
     work_intent_not_draft: 'This intent is no longer a draft.',
     work_intent_not_delegated: 'This intent is not delegated.',
     work_intent_not_open: 'This intent has ended.',
@@ -24,6 +26,9 @@ const en = {
     projects_repository_removed: 'This repository was removed.',
     projects_bad_source: 'That is not a source a repository can have.',
     projects_machine_removed: 'That machine was removed.',
+    projects_check_again: 'Check the programs again.',
+    projects_no_answer: 'The machine did not answer.',
+    projects_bad_program: 'Choose each program once and use absolute paths.',
     projects_machine_not_registered: 'That machine is not registered.',
     diff_no_code: 'This line produces no code.',
     diff_not_in_line: 'That commit is not one of this line’s.',

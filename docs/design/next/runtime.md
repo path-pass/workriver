@@ -31,7 +31,7 @@ and is named where it changes a sentence here.
 | Process | How many | Does |
 |---|---|---|
 | Data and page service (`workriver serve`) | One, on the always-on machine; two modules of one process | Holds the two database files; runs every rule; serves the page, and the API under `/api/v1/` that machine services reach |
-| Machine service (`workriver machine`) | One per machine that runs agents, a process of its own | Starts and ends sidecars and holds their connections; reads the agents' files; keeps its agents' commands; serves the listener on `127.0.0.1` that agents' commands and sidecars reach; reaches the data service through `/api/v1/` |
+| Machine service (`workriver machine`) | One per machine that runs agents, a process of its own | Starts and ends sidecars and holds their connections; reads the agents' files; keeps its agents' commands (L3); serves the listener on `127.0.0.1` for sidecars and, from L3, agents' commands; reaches the data service through `/api/v1/` |
 | Sidecar (`workriver host`) | One per start of an agent | Starts and holds the harness process; writes the agent's file (its output and its entries); connects to its machine service |
 | Command line (`workriver …`) | One per call | What agents run; talks to its machine service |
 
@@ -41,18 +41,18 @@ and is named where it changes a sentence here.
   come up. Its frames travel as they are between the machine service and the data service.
   An agent and its sidecar are joined by the child's standard input and output.
 - **The sidecar never touches the main database.** **[one-way]**
-- An agent's commands reach its own machine's service only, which passes them on. A
+- From L3 an agent's commands reach its own machine's service only, which passes them on. A
   command that writes is kept on the machine when the data service cannot be reached and
   is applied when it is back; a read fails; no command takes effect locally, so a worker
   and a teamlead of one machine do not reach each other while it is cut off
   ([services.md](services.md) section 7). What its sidecars were given before the cut goes
   on ([delivery.md](delivery.md) section 8).
 - A restart of the data service, for an upgrade or any reason, stops no sidecar or agent:
-  the machine services keep commands and connect again. A restart of a machine service
-  restarts its sidecars, which resume their sessions ([services.md](services.md) 5.3).
+  the machine services connect again. From L3 they also keep commands. A restart of a
+  machine service restarts its sidecars, which resume their sessions ([services.md](services.md) 5.3).
   (Acceptance items of N2: the data service restarted, the same sidecars and harnesses and
   nothing applied twice; the machine service restarted, every sidecar of before ended by
-  KILL, each agent that may be started started once, kept commands applied.)
+  KILL, each agent that may be started started once, kept commands applied (L3).)
 
 ## 2. The sidecar protocol (direction, N2)
 
@@ -163,8 +163,11 @@ operation's own transaction, not at the entry.
 - A new start ends the earlier start's tokens for new requests. A command already a row of
   its machine's command table is applied as its agent's, whatever became of the token
   ([services.md](services.md) section 7). A close ends both tokens of its start when its
-  outcome is recorded. An ended token is refused with the reason and never taken for
-  anyone else.
+  outcome is recorded. If a launch fails, both tokens of that start end in the same
+  unit as the failure (X11), with the reason "the launch failed". When the machine
+  service starts again, both tokens of a start it could not end are ended in the
+  opening unit (M1), with the reason "the machine service started again". An ended token is
+  refused with the reason and never taken for anyone else.
 - A start has at most one live token of each kind, issued in the unit the order to start
   it is owed from ([services.md](services.md) 6.2).
 - The command line carries the token it was given and stops if that is refused. It
@@ -366,6 +369,12 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   ([services.md](services.md) section 10). A role's directory is the claiming machine's: it is
   derived there at each claim from that machine's data directory and the project (12.4), so
   a manager the user moved (W2a) works in the new machine's folder.
+  When a machine executes the project's first start order it makes both
+  `projects/<project id>/` and `repos/<project id>/` under its own data directory.
+  Existing directories keep their contents and permissions. A link or file at
+  either level, or a directory it cannot make, fails the launch with the path.
+  The manager works in the first, the teamlead in the second. A worker keeps
+  the working directory given to it.
   workriver runs no git; the brief says each repository's base and its worktrees place, and
   mentions `.local/` at the project's level (`<data>/repos/<project id>/.local/`, with
   `.local/<repository name>/` for one repository's own files), the convention for
@@ -461,15 +470,36 @@ Kept from revision 2, with the review's narrowing (P2-7):
 - A task records at delivery what its agent was started with and what the harness reported
   it ran; where the harness reported nothing the page says "not reported".
 
-**Adding a harness.** Harnesses are not detected and registered at a start of any service,
+**Adding a harness (L1).** Harnesses are not detected and registered at a start of any service,
 and no configuration file names one. On a machine's page the user starts "add harness" and
 ticks which harnesses that machine has (Claude Code, Codex); workriver has that machine
 find their install paths and shows each path and version; nothing is recorded until the
 user confirms. When one is not found or is not the one wanted, the path is editable in the
 same dialog: workriver checks the file exists and reports a version, then the user confirms
-(the user's own design, 2026-12-13: «手动选择有哪些harness，比如选择claude code和codex，然后自动找这两个harness的安装路径，然后点一下确认就加进去», then «a吧»). **Not built yet, and its detail not designed yet** (L1/L4 and the page: a
-dialog and one act on the machine's side). Behaviour tests of a harness stay after the
-cutover. No polling. A list of models is recorded when the harness offers one, for
+(the user's own design, 2026-12-13: «手动选择有哪些harness，比如选择claude code和codex，然后自动找这两个harness的安装路径，然后点一下确认就加进去», then «a吧»). The user alone can request this (W33). The machine runs the file with
+`--version` as its own account. An edited path can run any executable that
+account can run. Workriver builds no command line. It passes the absolute
+path as the program and `--version` as its only argument. As in a terminal,
+the system can run an executable text file without an interpreter line
+through `/bin/sh`. The machine does not inspect the file's first bytes
+(the manager, 2026-12-14). With no path given it searches the absolute
+directories of its login PATH for the chosen name. The working directory
+is `/`, the only environment variable supplied is that PATH, and stdin and
+stderr are closed to the caller. The machine reads at most 4 KiB of stdout
+and one byte to detect overflow. It allows five seconds per program. The
+program starts in its own process group. The machine ends the group when the
+program exits, even if a child still holds stdout, and also on timeout,
+failure or cancellation. On each way out of the check the machine also ends
+the program by pid if it left the group. A child that leaves can escape.
+If a signal ends the machine service during a check, the program keeps
+running until it exits on its own. How the service stops comes with the
+service units in L7. The adapter reads the version, and the page receives
+that text or a reason.
+
+The confirmation asks that same machine to check the original choices
+again. A change of path or version needs a new confirmation. X13 writes
+only the selected rows in one unit. A cancellation writes nothing.
+Behaviour tests of a harness stay after the cutover. No polling. A list of models is recorded when the harness offers one, for
 reference only, never to refuse.
 
 - **The approval mode is `auto` for every agent**, at a start and at a resume
@@ -487,12 +517,12 @@ reference only, never to refuse.
 - The machine page shows each machine's version. A machine service and the data service
   of different versions work together through the API ([services.md](services.md) 4.1).
 - Autostart is the user's to configure: on the always-on machine by the release's systemd
-  units, which the user enables once ([services.md](services.md) section 10); elsewhere the
+  units (L7), which the user enables once ([services.md](services.md) section 10); elsewhere the
   documentation gives the way. workriver installs nothing into the system.
 - **After a machine reboots, its agents do not come back until its machine service is
   started**; then they are started again as at its restart ([services.md](services.md)
   5.3). A cut network is different: the harnesses run on, and what their agents write is
-  kept and applied when the machine is back ([services.md](services.md) section 7).
+  kept and applied when the machine is back (L3, [services.md](services.md) section 7).
 
 ## 11. Commands — FIXED NOW
 
@@ -516,7 +546,7 @@ workriver merge done ID --sha S --how H | failed ID --note …                 #
 workriver agent start NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
 workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
 workriver note …     workriver todo …
-workriver kept N                                                             # the caller's own kept commands
+workriver kept N                                                             # the caller's own kept commands (L3)
 ```
 
 - `chat post` takes **at most one** `--to`. A post names its place; one that names none is refused. Every operation and who may run it is a row of
@@ -750,13 +780,16 @@ between them.
    `starting` for that start, no close of it was written, its team (if any) is not `stopped`.
    It issues the start's tokens, and the order to start the sidecar is owed from that unit
    ([services.md](services.md) 6.2): its id is the agent and the start number, and the
-   machine service starts it at most once, so a start is spawned once whatever the order
-   of events. The machine service reports that it spawned the child or could not, then the
-   launch's time left, and observes the child. The first `hello` binds and gets its `give`; the
+   machine service starts it at most once. X25 owes **one O1 for Before and spawn**.
+   On reconnect the same order uses the original tokens, even with a close now due.
+   M8 carries the result of Before, the spawn result and time left. It enters the
+   consumer's queue by HTTP. Readiness can arrive first. Confirmation waits for
+   settlement, and a late report cannot settle another start.
+   The first `hello` normally binds and gets its `give` (for a pause see machines.md 7.3). The
    row stays `starting`, including when a close of it was written. Before the harness starts, `hello` reports
    `starting` and omits the session, model and version. Only after reading that `give` does the
    sidecar start its harness. A close in it (X2's for a stopped team included) goes first: it starts no harness and S7 accounts for
-   the close. Otherwise X11 completes
+   the close. If X2 still owes that close, the first batch waits for it. Otherwise X11 completes
    on the first report that the harness is up, with its session, model and version. A
    spawn that could not be made, `state stopped` or the present child's exit before that
    report fails the launch with `start_error` (X11); a close that waits is then carried
@@ -891,8 +924,10 @@ start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) 
 and has no rules of its own: its tokens, the marker on its processes and the once of its
 order to start name it.
 
-- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** A start accounted for has no close left that is not ended: the unit that accounts for it ends every close of it `effect` ([delivery.md](delivery.md) R8). Known dead: the row is `stopped`, or it
-  is `starting` and the observation answers `dead` for its spawn. Accounted for:
+- **A new start is claimed only when the present one is known dead with no close of it that is not ended, or closed with its close accounted for; a role's row never started ([data.md](data.md) 6.1: `closed`, start 0) has no close and is claimed as one closed.** A start accounted for has no close left that is not ended: the unit that accounts for it ends every close of it `effect` ([delivery.md](delivery.md) R8). Known dead: the row is `stopped`.
+  A `starting` launch with no close observed dead on the machine start that made it
+  fails (X11). Only M1 of a different machine start settles a launch of the previous
+  one and can claim it again in that unit. Accounted for:
   `closed_generation` is the present start and `close_outcome` is set. One function
   records a death, on every path (an observation from any state; a launch that failed; the
   sidecar's own `stopped`; a claim that never ran; a restart of the machine service, for
@@ -901,8 +936,7 @@ order to start name it.
   same unit claims the new start of each worker among those deaths that X10's conditions
   allow**; a manager and a teamlead are started by their rules from the row as it then
   is. No column says why an agent died. Every claim checks the two
-  conditions in the claiming unit: X1, X10, X12, T17, and a launch that replaces a spawn
-  known dead.
+  conditions in the claiming unit: X1, X10, X12 and T17.
 - **Claiming** writes the start whole (`harness`, `model`, `dir`, `started_by`; [data.md](data.md)
   6.1), on the machine the row names, which is the one that claims it: a role's `dir` is
   derived there from that machine's data directory and the project (section 7), never kept
@@ -962,7 +996,7 @@ holds "one message at a time" and "never a prompt twice".
 No operation on an agent is a call to the runtime. Each is a row, **and its
 command answers at once from that row**: in the command's own unit, without waiting for a
 sidecar, a delivery, a turn's end, or anything asked earlier of that agent. While its
-machine is cut off an agent's command is kept like any other ([services.md](services.md)
+machine is cut off an agent's command is kept like any other (L3, [services.md](services.md)
 section 7).
 
 | Operation | The row, written in the command's or reaction's own unit | The command answers | Then |
@@ -986,33 +1020,33 @@ every `hello` brings a `give` with all that is not ended.
 
 | What stops, and when | What is left | How it goes on |
 |---|---|---|
-| The data service, before a thing's unit commits | Nothing | The command was not answered; nothing was asked. A command of an agent's is kept by its machine service and sent again ([services.md](services.md) section 7) |
+| The data service, before a thing's unit commits | Nothing | The command was not answered; nothing was asked. From L3 an agent's command is kept by its machine service and sent again ([services.md](services.md) section 7) |
 | The data service, after a delivery's unit commits, before or after `give` is written | The row | The sidecar connects again and its `give` carries it; an entry the file has is not made twice |
 | The data service, with notices in its queue, or sent while it was down | The agent's file | `hello` carries the state and the turn; each entry is stated again for its `give`; a turn's end missed is replayed (`events {after}`, from the position the data service keeps of what it applied, [services.md](services.md) 5.1). A notice applied twice changes nothing (12.3) |
 | The data service, after the unit that owes a start, before the first harness-up report is recorded | The row `starting` | The order to start is given again at the next connection and acted on once ([services.md](services.md) 6.2); 12.2's row for a launch |
-| The data service, the sidecars living on | Rows `idle`, `working`, `blocked` | Every machine is cut off for that long and keeps its agents' commands. At each machine's connection its agents are looked at and each sidecar's `hello` says what is so. A row with no connection yet is `lost`, never `idle` or `working` by guess |
-| The machine service (an upgrade, a crash), its sidecars and harnesses with it | The agents' files; its record of its acts and the commands it keeps | At its start it ends the sidecars of before by KILL. At its connection the data service sees another start of it and records, in one unit, the death of each start of that machine that had a sidecar, but those the opening request names as not ended; each worker among them that X10's conditions allow gets its new start in that unit. A manager and a teamlead are started by X10 and X12, a team by X1, from the row as it then is; kept commands are applied ([services.md](services.md) 5.3, section 7) |
+| The data service, the sidecars living on | Rows `idle`, `working`, `blocked` | Every machine is cut off for that long and keeps its agents' commands (L3). At each machine's connection its agents are looked at and each sidecar's `hello` says what is so. A row with no connection yet is `lost`, never `idle` or `working` by guess |
+| The machine service (an upgrade, a crash), its sidecars and harnesses with it | The agents' files; its record of its acts and the commands it keeps (L3) | At its start it ends the sidecars of before by KILL. At its connection the data service sees another start of it and records, in one unit, the death of each start of that machine that had a sidecar, but those the opening request names as not ended; each worker among them that X10's conditions allow gets its new start in that unit. A manager and a teamlead are started by X10 and X12, a team by X1, from the row as it then is; kept commands are applied (L3, [services.md](services.md) 5.3, section 7) |
 | The sidecar, the harness with it | The connection ends | By the machine service's observation: `dead` → `stopped`; `not known` → `lost`. Deliveries stay as they are either way; the next start states what the file holds |
 | The harness, while its sidecar lives | The file, the connection and the lock | The sidecar settles what was tied to that process and states it, then `state stopped` (12.3), releases its lock and exits |
 | The sidecar alone | The agent's file | It does not come back: a dead sidecar is a dead start ([sidecar.md](sidecar.md) section 1). As the row above |
 | The sidecar, between beginning a close and reporting `closed` | The close not ended; the instance lock free | On `dead` the pass reads a close that is not ended of a dead start and orders the marker sweep under the close's id, again at every connection while owed. Its `Swept` ends the close and accounts for it by 12.2, in one unit |
-| The consumer, by a panic while it handles an event | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it), waited out whatever comes into the queue meanwhile. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`): judged at the panic, so the sidecars' `hello`s handled after each restart do not shorten it |
+| The consumer, by a panic while it handles an event or while the local machine carries out an order | The rows; the machine services, their sidecars and connections | **A restart of the data service without the process ending.** The panic is caught at the loop. The queue and the consumer's memory are dropped whole, every machine's connection is ended, which ends every binding ([services.md](services.md) 5.3), and a new consumer begins as at the data service's start: it reads the rows, each machine's connection begins with a look, and each sidecar's `hello` binds anew and gets its `give`. The events that were in the queue are in the agents' files. `Needs:` the store lock remains usable after the panic. Otherwise the data service ends. A panic that comes again is a fault to show: the consumer begins again after a growing pause (N2 sets it), waited out whatever comes into the queue meanwhile. The one retry rule: at each failure the wait doubles up to its bound, and starts again from the first only if what failed had lived longer than the bound (`workriver-sidecar`'s `backoff`): judged at the panic, so the sidecars' `hello`s handled after each restart do not shorten it |
 | The connection only | Both sides live | A later `hello` takes the binding (12.3) and gets its `give`; meanwhile the sidecar goes on with what its file has |
-| A machine's connection only | The machine service, its sidecars and harnesses | The bindings it carried are gone; nothing else changes ([services.md](services.md) 6.3). When it is back: a look, what is owed, kept commands in order, output from its position (5.3) |
+| A machine's connection only | The machine service, its sidecars and harnesses | The bindings it carried are gone; nothing else changes ([services.md](services.md) 6.3). When it is back: a look, what is owed, kept commands in order (L3), output from its position (L2, 5.3) |
 
 ### 12.8 The runtime as `agents` sees it, and the tests
 
 The interface is "give frames and orders, receive notices and reports". Nothing waits for
 a sidecar or a machine, and nothing returns what a sidecar did. The consumer gives frames
 and orders only after the unit has returned successfully, outside its closure, which the
-store may run again. Across the two processes **every method of the runtime that returns
-a value is an order and a report** ([services.md](services.md) 6.2); `sweep` and its
+store may run again. Across the two processes **the consumer sends `MachineOrder` through
+`Runtime::order` and handles reports on its queue** ([services.md](services.md) 6.2); `sweep` and its
 `Swept` are the pattern. Names are **[two-way]**.
 
-| The runtime's method | Becomes |
+| Machine operation | Across the link |
 |---|---|
 | `spawn` | The order to start a sidecar: its id the agent and the start number, started at most once. Reported: spawned or not; then the launch's time left, the sidecar's `hello` or the child's exit. It uses the instance lock kept since that start's `Before` sweep (sidecar.md 6.0, B3) |
-| `kill` | The order to end a sidecar whose launch is past its deadline, by the start (permissions.md O2). Reported: ended, or not now. It also tells that launch off (sidecar.md 2.7) |
+| `kill` | The order to end a sidecar whose launch is past its deadline, by the start (permissions.md O2). Reported: signal sent, no child, or not now. Sending a signal alone does not establish death. It also tells that launch off (sidecar.md 2.7) |
 | `observe` | A look: an observation up the WebSocket, `Dead`, `NotKnown` or `NotStarted` (sidecar.md 2.2, 2.6). Asked at a connection's opening; otherwise sent by the machine service by itself. It may signal the recorded harness after its sidecar is gone (sidecar.md 6.5) |
 | `processes` | A read the machine answers ([services.md](services.md) 6.4; sidecar.md 6.3) |
 | `deadline` | The launch's time left, reported with the start: a duration, never a time (sidecar.md 2.7) |

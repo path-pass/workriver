@@ -57,7 +57,7 @@ use std::time::{Duration, SystemTime};
 
 pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
-pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, ListedAs, Listed, ListedForm, Listing, Observed, Process, ProcessOutcome, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
+pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, Local, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
 pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
@@ -257,7 +257,7 @@ pub struct Agents<'a, B: ChatStore> {
     pub here: &'a Here,
     /// workriver's data directory: where agents work (runtime.md 7).
     pub data: &'a Path,
-    pub runtime: &'a dyn Runtime,
+    pub runtime: &'static dyn Runtime,
     pub chat: &'a Chat<B>,
     /// The delivery module, over [`AgentThings`] of this machine.
     pub delivery: &'a Deliveries<'a, B>,
@@ -727,7 +727,7 @@ impl<B: AgentsStore + WorkStore + ProjectsStore + AccessStore> access::Facts<B> 
 
 // --- harnesses (X13; R3's harness rows) ---
 
-/// A harness the daemon found on this machine at its start (real detection is N2's).
+/// A harness the user chose on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detected {
     pub harness: String,
@@ -737,38 +737,35 @@ pub struct Detected {
     pub models: Option<String>,
 }
 
-/// X13, as workriver itself: writes this machine's harness rows from what was detected. A
-/// harness known before and not found now is written as not installed. When quota was last
-/// seen used up and the behaviour test's columns stay, as read in this unit.
+/// X13 writes only the harnesses the user confirmed. Keep quota and behaviour results.
 pub fn record_harnesses<B: AgentsStore>(b: &B, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
+    b.write(|unit| record_harnesses_in(b, unit, me, detected))
+}
+
+pub(crate) fn record_harnesses_in<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineId, detected: &[Detected]) -> Result<(), Error> {
     let now = crate::ids::now();
-    b.write(|unit| {
-        let known = b.harnesses(O, B::view(unit), me)?;
-        for d in detected {
-            nonempty("a harness's name", &d.harness)?;
-            let h = match known.iter().find(|h| h.harness == d.harness) {
-                Some(h) => Harness { path: Some(d.path.clone()), version: d.version.clone(), models: d.models.clone(), seen_at: now, ..h.clone() },
-                None => Harness {
-                    machine: me.clone(),
-                    harness: d.harness.clone(),
-                    path: Some(d.path.clone()),
-                    version: d.version.clone(),
-                    models: d.models.clone(),
-                    seen_at: now,
-                    passed_version: None,
-                    check_result: None,
-                    check_summary: None,
-                    checked_at: None,
-                    quota_seen_at: None,
-                },
-            };
-            b.put_harness(O, unit, &h)?;
-        }
-        for h in known.into_iter().filter(|h| h.installed() && !detected.iter().any(|d| d.harness == h.harness)) {
-            b.put_harness(O, unit, &Harness { path: None, version: None, seen_at: now, ..h })?;
-        }
-        Ok(())
-    })
+    let known = b.harnesses(O, B::view(unit), me)?;
+    for d in detected {
+        nonempty("a harness's name", &d.harness)?;
+        let h = match known.iter().find(|h| h.harness == d.harness) {
+            Some(h) => Harness { path: Some(d.path.clone()), version: d.version.clone(), models: d.models.clone(), seen_at: now, ..h.clone() },
+            None => Harness {
+                machine: me.clone(),
+                harness: d.harness.clone(),
+                path: Some(d.path.clone()),
+                version: d.version.clone(),
+                models: d.models.clone(),
+                seen_at: now,
+                passed_version: None,
+                check_result: None,
+                check_summary: None,
+                checked_at: None,
+                quota_seen_at: None,
+            },
+        };
+        b.put_harness(O, unit, &h)?;
+    }
+    Ok(())
 }
 
 /// R3, the harness rows of `machine`: the user; a manager, teamlead or worker (a blind
@@ -1064,19 +1061,19 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// `stopped` team gets workriver's own close. Run again, it closes none twice.
     #[deny(dead_code)]
     pub(crate) fn close_for_stopped(&self, ids: &[AgentId]) -> Result<Each<AgentId>, Error> {
-        let one = |id: &AgentId| {
-            self.b.write(|unit| {
-                let view = B::view(unit);
-                let a = self.row(view, id)?;
-                if a.state == AgentState::Closed || a.machine.as_ref() != Some(self.me()) || closes(self.b, view, &a)?.closed() || !self.team_stopped(view, &a)? {
-                    return Ok(());
-                }
-                let g = a.generation;
-                self.write_local(unit, &a, g, Order::Close, Sender::System)?;
-                Ok::<_, Error>(())
-            })
-        };
+        let one = |id: &AgentId| self.b.write(|unit| self.close_if_stopped(unit, id));
         Ok(ids.iter().map(|id| (id.clone(), one(id))).collect())
+    }
+
+    /// X2 also runs in the unit that reads the first give. A team stop
+    /// can have committed even when its closes have not.
+    fn close_if_stopped(&self, unit: &mut B::Unit<'_>, id: &AgentId) -> Result<(), Error> {
+        let view = B::view(unit);
+        let a = self.row(view, id)?;
+        if a.state != AgentState::Closed && a.machine.as_ref() == Some(self.me()) && self.team_stopped(view, &a)? && !closes(self.b, view, &a)?.closed() {
+            self.write_local(unit, &a, a.generation, Order::Close, Sender::System)?;
+        }
+        Ok(())
     }
 
     /// X3: each teamlead among `ids` of a `finished` team of this machine is closed by
@@ -1128,15 +1125,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 if a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
                     return Ok(());
                 }
+                let Some(project) = projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open) else {
+                    return Ok(());
+                };
                 let launch_try = match &a.scope {
                     RoleScope::Teamlead(i) => match work::team(self.b, view, i, self.me())? {
                         Some(t) if t.state == TeamState::Working && t.fail_reason.is_none() => None,
                         _ => return Ok(()),
                     },
-                    RoleScope::Manager => match projects::project(self.b, view, &a.project)? {
-                        Some(pr) if pr.state == ProjectState::Open => Some(pr.start_try),
-                        _ => return Ok(()),
-                    },
+                    RoleScope::Manager => Some(project.start_try),
                     // Its teamlead starts a worker again (T17), never the recovery.
                     RoleScope::Worker(_) => return Ok(()),
                 };
@@ -1300,7 +1297,9 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         let rows = || self.b.read(|view| Ok::<_, Error>(self.b.in_states(O, view, self.me(), &AgentState::ALL)?));
         for _ in 0..TRIES {
             let before = rows()?;
-            let seen = self.runtime.processes().map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
+            let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.runtime.processes()))
+                .map_err(|_| Error::Fault(Fault::new(FaultKind::Unavailable, "the machine's process read panicked")))?
+                .map_err(|why| Error::Fault(Fault::new(FaultKind::Unavailable, format!("the processes cannot be listed: {why}"))))?;
             let after = rows()?;
             if before.iter().map(key).eq(after.iter().map(key)) {
                 return Ok(listing(&before, seen));
@@ -1408,4 +1407,3 @@ fn reminder_text(kind: ReminderKind, a: &Agent) -> String {
         ReminderKind::Free => format!("Worker {} has been idle for 10 minutes with no task. Close it if it is not needed: idle agents hold memory.", a.id),
     }
 }
-

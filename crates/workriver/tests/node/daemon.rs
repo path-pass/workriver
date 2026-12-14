@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::deliver::{Crew, Keeper, thing};
 use serde_json::{Value, json};
 use workriver::access::Role;
-use workriver::agents::{self, ActionId, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Runtime, SweepTarget, Swept};
+use workriver::agents::{self, ActionId, AgentState, Agents, ChildId, Consumer, Conn, Event, Fail, Handled, Killed, Launch, Observed, Local, Runtime, SweepTarget, Swept};
 use workriver::delivery::{self, Deliveries, Delivery, Kind, New, Order, Origin, Sender, State};
 use workriver::ids::{AgentId, MessageId, ThingId};
 use workriver_chat::{Recipient, Who};
@@ -50,6 +50,12 @@ pub struct Machine {
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
     pub children: AtomicU64,
+    pub panic_observe: Mutex<Option<AgentId>>,
+    pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
+    pub last_launch: Mutex<Option<Launch>>,
+    pub spawn_error: Mutex<Option<Fail>>,
+    pub left: Mutex<Option<Result<Duration, String>>>,
+    pub cannot_kill: AtomicBool,
     /// The sweeps running, by action id: one asked again while it runs starts nothing
     /// (sidecar.md 6.0, B4), as the real runtime's.
     pub running: Mutex<HashSet<String>>,
@@ -69,16 +75,17 @@ pub enum Mark {
     AllHungUp,
 }
 
-impl Runtime for Machine {
-    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
-        let child = ChildId(self.children.fetch_add(1, Ordering::SeqCst));
-        self.out.lock().unwrap().push(Out::Spawn(launch.agent.clone(), launch.generation, child));
-        Ok(child)
+impl Machine {
+    fn reading(&self, what: &'static str) {
+        if let Some(send) = self.reads.lock().unwrap().as_ref() {
+            send.send((what, std::thread::current().id())).unwrap();
+        }
     }
+}
 
-    fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
-        self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
-        Killed::Signalled
+impl Runtime for Machine {
+    fn order(&'static self, order: agents::MachineOrder, pending: &mut Vec<Event>) {
+        self.run_order(order, pending);
     }
 
     fn publish(&self, to: Conn, frame: FromDaemon) -> bool {
@@ -90,6 +97,7 @@ impl Runtime for Machine {
     }
 
     fn hang_up(&self, conn: Conn) {
+        self.reading("hang_up");
         if *self.poison.lock().unwrap() == Some(conn) {
             panic!("the test's machine was told to panic as connection {conn:?} is hung up");
         }
@@ -101,7 +109,33 @@ impl Runtime for Machine {
         self.all_hung_up.lock().unwrap().push(Instant::now());
     }
 
+    fn processes(&self) -> Result<workriver::agents::Seen, String> {
+        self.reading("processes");
+        Err("the test's machine lists no processes".into())
+    }
+}
+
+impl Local for Machine {
+    fn spawn(&self, launch: &Launch) -> Result<ChildId, Fail> {
+        *self.last_launch.lock().unwrap() = Some(launch.clone());
+        if let Some(error) = self.spawn_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        let child = ChildId(self.children.fetch_add(1, Ordering::SeqCst));
+        self.out.lock().unwrap().push(Out::Spawn(launch.agent.clone(), launch.generation, child));
+        Ok(child)
+    }
+
+    fn kill(&self, agent: &AgentId, generation: u32) -> Killed {
+        self.out.lock().unwrap().push(Out::Kill(agent.clone(), generation));
+        if self.cannot_kill.load(Ordering::SeqCst) { Killed::NotNow("held".into()) } else { Killed::Signalled }
+    }
+
     fn observe(&self, agent: &AgentId, generation: u32) -> Observed {
+        self.reading("observe");
+        if self.panic_observe.lock().unwrap().take_if(|a| a == agent).is_some() {
+            panic!("one machine order panics");
+        }
         let key = (agent.clone(), generation);
         if self.dead.lock().unwrap().contains(&key) {
             return Observed::Dead;
@@ -109,12 +143,9 @@ impl Runtime for Machine {
         Observed::NotKnown(self.shows.lock().unwrap().get(&key).copied().unwrap_or(workriver::agents::Unknown::Unsure))
     }
 
-    fn processes(&self) -> Result<workriver::agents::Seen, String> {
-        Err("the test's machine lists no processes".into())
-    }
-
     fn deadline(&self, _: &AgentId, _: u32) -> Result<Option<Duration>, String> {
-        Ok(Some(Duration::from_secs(120)))
+        self.reading("deadline");
+        self.left.lock().unwrap().clone().unwrap_or(Ok(Duration::from_secs(120))).map(Some)
     }
 
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
@@ -188,8 +219,6 @@ pub struct T {
     pub marked: RefCell<HashSet<String>>,
     /// Every sweep the consumer started: under which action id, of what.
     pub sweeps: RefCell<Vec<(ActionId, SweepTarget)>>,
-    /// The sweeps before a spawn asked, in order.
-    pub befores: RefCell<Vec<ActionId>>,
     /// How many handlings panicked (each caught as the daemon's loop catches it).
     pub panics: Cell<usize>,
     /// The version each agent's harness reports when it comes up (none: no version); not
@@ -243,7 +272,6 @@ impl T {
             auto_end: Cell::new(true),
             marked: RefCell::default(),
             sweeps: RefCell::default(),
-            befores: RefCell::default(),
             panics: Cell::new(0),
             versions: RefCell::default(),
             sessions: RefCell::default(),
@@ -279,6 +307,7 @@ impl T {
     }
 
     pub fn after(&self, h: Handled) {
+        self.queue.borrow_mut().extend(h.reports);
         self.failures.borrow_mut().extend(h.failures);
         self.deadlines.borrow_mut().extend(h.deadlines);
         self.agents_told.set(self.agents_told.get() + usize::from(h.agents));
@@ -299,16 +328,6 @@ impl T {
                 self.restart_quiet();
             }
         }
-    }
-
-    /// The `Swept` of the sweep before `a`'s generation `g`, waiting in the queue, handled; what
-    /// it asked carried out.
-    pub fn before_answered(&self, a: &AgentId, g: u32) {
-        let action = ActionId::launch(a, g);
-        let at = self.queue.borrow().iter().position(|e| matches!(e, Event::Swept(s) if s.action == action)).expect("the sweep before the spawn answered");
-        let e = self.queue.borrow_mut().remove(at).unwrap();
-        self.handle(e);
-        self.carry_out();
     }
 
     pub fn tell(&self, e: Event) {
@@ -423,17 +442,11 @@ impl T {
                     self.tell(Event::Disconnected { conn });
                 }
                 Out::Sweep(action, target) => {
-                    // The sweep before a spawn is answered at once, as for a first generation
-                    // (it names nothing); the others are what the tests look at.
                     let of = match &target {
                         SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } => Some((agent.clone(), *generation)),
                         SweepTarget::Processes(_) => None,
                     };
-                    if matches!(target, SweepTarget::Before { .. }) {
-                        self.befores.borrow_mut().push(action.clone());
-                    } else {
-                        self.sweeps.borrow_mut().push((action.clone(), target.clone()));
-                    }
+                    self.sweeps.borrow_mut().push((action.clone(), target));
                     self.m.running.lock().unwrap().remove(&action.0);
                     self.tell(Event::Swept(Swept { of, action, outcome: Vec::new(), incomplete: Vec::new(), superseded: false, failed: None }));
                 }

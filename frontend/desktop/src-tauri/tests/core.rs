@@ -60,7 +60,7 @@ fn fake_dir(dir: &Path) -> std::path::PathBuf {
 /// private data directory; its port the system's.
 fn real(dir: &Path) -> (Core, std::path::PathBuf) {
     let bin = real_core_dir(dir);
-    let data = data_dir(dir);
+    let data = seeded_dir(dir, "empty");
     let shell = login_shell(dir, &[&bin]);
     (found(dir, &own(dir, &shell, &data)), data)
 }
@@ -205,7 +205,7 @@ fn a_serve_that_lost_to_another_ends_in_the_winners_page() {
         .spawn()
         .unwrap();
     // The winner holds the directory's lock before the client's `serve` runs.
-    let lock = data.join("lock");
+    let lock = data.join("serve.lock");
     assert!(until(Duration::from_secs(10), || std::fs::File::open(&lock).is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))));
     let log = dir.path().join("logs");
     let shown = start::start(&core, &log, Duration::from_secs(30), Duration::from_millis(100));

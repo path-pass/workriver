@@ -1,18 +1,16 @@
 //! `workriver-next`, the development build's executable (docs/design/next/page.md 21.3, A0),
-//! built only with the feature `dev`; the product's entries are not built yet.
+//! built only with the feature `dev`.
 //!
-//! - `serve --data <dir> --port <n> [--harness NAME=PATH]...`: the next model's daemon on
-//!   `<dir>`, its agents on the fake harness, until it is stopped; a harness given by path is
-//!   that program under its own adapter. Creating `<dir>/end` ends its sidecars and the fake
-//!   harnesses.
-//! - `seed --data <dir> --profile small|year|demo --seed <n>`: a new data directory with that
+//! - `serve` on a prepared data directory, and `machine` beside it.
+//!   The fake harness or the program for each adapter is chosen at seed time.
+//! - `seed --data <dir> --profile empty|small|year|demo --seed <n>`: a new data directory with that
 //!   profile of made-up records; prints what it wrote, with its time and size, as JSON.
 //! - `open --data <dir> [--print] [--port N]`: the page's address with a one-time code, as the
 //!   user (page.md 21.2 rule 2); `--port` names a forward's local port.
 //! - `status --data <dir>`: what the sign-in page shows: whether the daemon serves, where.
 //! - `host <dir>` and `--fake-harness`: the roles its sidecars and their harness play.
 //!
-//! `serve` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
+//! `serve`, `machine` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
 //! `WORKRIVER_TOKEN`; anything else is refused before anything is touched.
 #![deny(unused_must_use, unused_variables)]
 
@@ -30,17 +28,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the daemon on a data directory, its agents on the fake harness.
+    #[command(hide = true)]
+    Machine {
+        #[arg(long)]
+        data: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
+    /// Run the data service on a prepared directory.
     Serve {
         #[arg(long)]
         data: PathBuf,
         #[arg(long)]
-        port: u16,
-        /// `NAME=PATH`: the harness NAME (codex, claude) is the program at PATH, run by its
-        /// own adapter, in place of the fake (the real-model acceptance, docs/design/next/
-        /// accept.md). Repeatable, once a harness.
-        #[arg(long = "harness", value_name = "NAME=PATH")]
-        harness: Vec<String>,
+        port: Option<u16>,
+        /// Seed the in-memory facts of machines.md 7.3 for the page's tests.
+        #[arg(long, hide = true)]
+        seed_older: Option<String>,
     },
     /// Write a profile of made-up records into a new data directory.
     Seed {
@@ -50,6 +53,11 @@ enum Cmd {
         profile: String,
         #[arg(long, default_value_t = 1)]
         seed: u64,
+        /// `NAME=PATH`: the harness NAME (codex, claude) is the program at PATH, run by its
+        /// own adapter, in place of the fake (the real-model acceptance, docs/design/next/
+        /// accept.md). Repeatable, once a harness.
+        #[arg(long = "harness", value_name = "NAME=PATH")]
+        harness: Vec<String>,
     },
     /// The page's address with a one-time code in it, as the user.
     Open {
@@ -77,13 +85,17 @@ enum Cmd {
     },
 }
 
-/// The log, as `RUST_LOG` asks, never with an HTTP client's own lines: what a client logs of a
-/// request or an answer at any level would carry the user's token or a code (rule 2).
+/// The log, as `RUST_LOG` asks, without HTTP or WebSocket traces. A
+/// request, answer or launch frame can carry a code or tokens (rule 2).
+fn show(target: &str) -> bool {
+    !["ureq", "hyper", "httparse", "tungstenite", "tokio_tungstenite"].iter().any(|prefix| target.starts_with(prefix))
+}
+
 fn log() {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::{EnvFilter, Layer, filter};
-    let no_client = filter::filter_fn(|m| !(m.target().starts_with("ureq") || m.target().starts_with("hyper") || m.target().starts_with("httparse")));
+    let no_client = filter::filter_fn(|m| show(m.target()));
     let layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(EnvFilter::from_default_env()).with_filter(no_client);
     let _ = tracing_subscriber::registry().with(layer).try_init();
 }
@@ -94,10 +106,32 @@ fn main() {
         std::process::exit(dev::fake_harness());
     }
     let code = match Cli::parse().cmd {
+        Cmd::Machine { data, port } => {
+            // SAFETY: as for serve, before any thread starts.
+            let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {
+                let data = std::path::absolute(data)?;
+                dev::where_seeded(&data)?;
+                let machine = workriver::machine::Machine::open(&data, port)?;
+                // Local development tests the data service's agent API.
+                // Forwarding a command through the machine is M6 in L3.
+                machine.sidecars.agent_port.set(|data| match dev::user::daemon(data).map_err(|e| e.to_string())? {
+                    dev::user::Daemon::Serving { port, .. } => Ok(port),
+                    _ => Err("the data service is not serving".into()),
+                }).unwrap();
+                machine.run()
+            });
+            match start {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    1
+                }
+            }
+        }
         Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
         // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
         // removed before anything is started (rule 2 point 3).
-        Cmd::Serve { data, port, harness } => match dev::serve::harnesses(&harness).and_then(|given| unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, &given))) {
+        Cmd::Serve { data, port, seed_older } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, seed_older.as_deref())) {
             Ok(mut served) => {
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {
@@ -152,12 +186,12 @@ fn main() {
                 1
             }
         },
-        Cmd::Seed { data, profile, seed } => {
+        Cmd::Seed { data, profile, seed, harness } => {
             let Some(p) = dev::seed::profile::named(&profile) else {
-                eprintln!("no profile {profile}: small, year or demo");
+                eprintln!("no profile {profile}: empty, small, year or demo");
                 std::process::exit(2);
             };
-            match dev::seed::run(&data, p, seed) {
+            match std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| dev::seed::harnesses(&harness, &exe)).and_then(|local| dev::seed::run(&data, p, seed, &local)) {
                 Ok(r) => {
                     let rows: serde_json::Map<String, serde_json::Value> = r.rows.iter().map(|(k, v)| (k.clone(), (*v).into())).collect();
                     let out = serde_json::json!({"profile": r.profile, "seed": r.seed, "seconds": r.seconds, "bytes": r.bytes, "output_files": r.output_files, "output_rows": r.output_rows, "rows": rows,
@@ -173,4 +207,36 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+#[tokio::test]
+async fn a_start_at_trace_logs_neither_token() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::Role}};
+    use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
+    use workriver::{access, agents, ids::{Fresh, AgentId, ProjectId}};
+
+    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    let layer = tracing_subscriber::fmt::layer().with_writer(|| tracing_subscriber::fmt::MakeWriter::make_writer(&LOG))
+        .with_filter(tracing_subscriber::EnvFilter::new("trace"))
+        .with_filter(tracing_subscriber::filter::filter_fn(|m| show(m.target())));
+    tracing_subscriber::registry().with(layer).try_init().unwrap();
+    tracing::trace!("log enabled");
+    let start = agents::MachineOrder::Start(agents::Launch {
+        agent: AgentId::new(), generation: 1, role: access::Role::Worker, project: ProjectId::new(), intent: None,
+        name: "worker".into(), harness: "test".into(), harness_path: None, model: None, dir: ".".into(), resume: None,
+        agent_token: access::Secret::sample(), sidecar_token: access::Secret::sample(),
+    });
+    let (a, b) = tokio::net::UnixStream::pair().unwrap();
+    let mut a = WebSocketStream::from_raw_socket(a, Role::Server, None).await;
+    let mut b = WebSocketStream::from_raw_socket(b, Role::Client, None).await;
+    a.send(Message::text(serde_json::to_string(&start).unwrap())).await.unwrap();
+    let frame = b.next().await.unwrap().unwrap().into_text().unwrap();
+    let agents::MachineOrder::Start(l) = start else { unreachable!() };
+    let text = String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned();
+    assert!(text.contains("log enabled"));
+    for token in [l.agent_token, l.sidecar_token] {
+        assert!(frame.contains(token.expose()));
+        assert!(!text.contains(token.expose()), "a token reached the log");
+    }
 }

@@ -15,7 +15,7 @@ use workriver_sidecar::process::scripted::Scripted;
 use crate::store::machine::{Record, Stage, rows};
 use super::{Bounds, Settings, Sidecars, lock};
 use crate::agents::daemon::Handle;
-use crate::agents::runtime::{ActionId, Entry, Found, Runtime, SweepTarget};
+use crate::agents::runtime::{ActionId, Entry, Found, Local, Runtime, SweepTarget};
 use crate::ids::{AgentId, Fresh};
 
 const BOOT: &str = "b1";
@@ -420,8 +420,8 @@ fn a_spawn_without_the_kept_lock_ends_no_turn_it_does_not_hold() {
         model: None,
         dir: "/".into(),
         resume: None,
-        agent_token: "a".into(),
-        sidecar_token: "s".into(),
+        agent_token: crate::access::Secret::sample(),
+        sidecar_token: crate::access::Secret::sample(),
     };
     assert!(rt.spawn(&l).is_err(), "no lock kept: nothing started");
     assert!(rt.exec.hands.look_turn(&agent).is_none(), "the other execution still has the turn");
@@ -839,20 +839,29 @@ fn kill_and_the_ask_in_either_order_end_off() {
         let agent = AgentId::new();
         launched(&rt, &agent, 1);
         let held = stranger(&rt, &agent);
-        let (action, before) = (ActionId::launch(&agent, 2), SweepTarget::Before { agent: agent.clone(), generation: 2 });
+        let rt = Box::leak(Box::new(rt));
+        let action = ActionId::launch(&agent, 2);
+        let mut launch = super::tests::launch(&agent);
+        launch.generation = 2;
+        let (aside, waiting) = std::sync::mpsc::channel();
+        lock(&rt.exec.gates).sweep_at = Some(Arc::new(move |point, _| {
+            if point == "aside" { aside.send(()).unwrap(); }
+        }));
         if kill_first {
             rt.kill(&agent, 2);
-            rt.sweep(&action, &before);
-        } else {
-            rt.sweep(&action, &before);
+        }
+        rt.start(launch, &mut Vec::new());
+        if !kill_first {
+            waiting.recv().unwrap();
             rt.kill(&agent, 2);
         }
-        assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted, "kill first: {kill_first}");
+        // The old lock can outlive the deadline indefinitely. O2 alone
+        // must end the execution, including the launch it owns.
+        let crate::agents::Event::Swept(s) = h.next_report() else { panic!("expected the superseded sweep") };
+        assert_eq!(s.action, action);
+        assert_eq!(stage(data.path(), &action), Stage::Done);
+        assert_ne!(rt.observe(&agent, 2), crate::agents::runtime::Observed::NotStarted);
         drop(held);
-        until("its Swept", || !h.swept(&action).is_empty());
-        let s = h.swept(&action);
-        assert_eq!(s.len(), 1, "kill first: {kill_first}: one Swept: {s:?}");
-        let s = &s[0];
         assert_eq!((&s.of, s.superseded, &s.failed, s.outcome.is_empty(), s.incomplete.is_empty()), (&Some((agent.clone(), 2)), true, &None, true, true), "kill first: {kill_first}: it starts nothing: {s:?}");
         assert!(!rt.exec.hands.keeps(&agent, 2), "kill first: {kill_first}: no lock kept");
         assert!(table.sends().is_empty());
@@ -1002,4 +1011,30 @@ fn an_unrecorded_start_with_no_match_and_an_unread_process_is_unsure_not_running
     let marker = format!("{agent}/1/test");
     table.add(301, 1, 301, 301, 21, Some(&[(wl::MARKER, marker.as_str())]));
     assert_eq!(rt.unrecorded(&agent, 1, &dir, &table), Observed::NotKnown(Unknown::Runs));
+}
+
+#[test]
+fn the_harness_gets_the_full_grace_after_term_returns() {
+    let d = tempfile::tempdir().unwrap();
+    let table = Scripted::new(BOOT);
+    let (rt, _) = rig(d.path(), &table);
+    let agent = AgentId::new();
+    let id = workriver_sidecar::process::Identity { pid: 201, start: 21, boot: BOOT.into() };
+    table.add(id.pid, 1, id.pid, id.pid, id.start, Some(&[]));
+    table.edit(id.pid, |p| p.dies_at = None);
+
+    let clock = Arc::new(std::sync::Mutex::new(Instant::now()));
+    let look = || rt.grace(&agent, 1, &id, &table, || *lock(&clock));
+    look();
+    *lock(&clock) += rt.s.bounds.harness_term;
+    let sending = clock.clone();
+    table.at("signal 201", Box::new(move |_, _| *lock(&sending) += Duration::from_millis(300)));
+    look();
+    assert_eq!(table.sends_to(id.pid), [libc::SIGTERM]);
+    *lock(&clock) += rt.s.bounds.harness_kill - Duration::from_nanos(1);
+    look();
+    assert_eq!(table.sends_to(id.pid), [libc::SIGTERM]);
+    *lock(&clock) += Duration::from_nanos(1);
+    look();
+    assert_eq!(table.sends_to(id.pid), [libc::SIGTERM, libc::SIGKILL]);
 }
