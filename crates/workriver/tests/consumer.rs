@@ -2929,3 +2929,178 @@ fn a_dead_launch_of_an_earlier_machine_process_can_be_claimed_even_after_the_dea
     assert_eq!(t.agent(&x).generation, g + 1);
     t.no_failures();
 }
+
+#[test]
+fn only_a_result_stated_after_rebinding_can_prove_a_delivery_missing_from_a_copy() {
+    use workriver::projects;
+    for (restore, offline) in [(false, false), (true, true), (true, false)] {
+        let t = up();
+        let w = &t.k.w;
+        let x = t.x();
+        let db = w.n.raw();
+        let copy = t.dir.path().join("copy");
+        db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
+        let m = message(&t, "since the copy");
+        started(&t, "h");
+        t.cut(&x);
+        let result = || t.line(&x, json!({"t": "output", "turn": "h", "text": "done"}));
+        if offline { result(); }
+        if restore {
+            db.execute("ATTACH ?1 AS previous", [copy.to_str().unwrap()]).unwrap();
+            // Put back the records changed since the copy, leaving the agent's file alone.
+            for table in ["delivery", "message", "agent", "agent_position"] {
+                db.execute_batch(&format!("DELETE FROM {table}; INSERT INTO {table} SELECT * FROM previous.{table};")).unwrap();
+            }
+        }
+        t.published.borrow_mut().clear();
+        t.begin();
+        t.connect(&x);
+        t.run();
+        let conn = t.consumer.borrow().bound(&x).unwrap();
+        assert_eq!(t.published.borrow().iter().any(|(a, f)| a == &x && matches!(f,
+            p::FromDaemon::Give { deliveries } if deliveries.iter().any(|d| d.id == prompt_id(&t, &m)))), !restore);
+        if !offline { result(); }
+        t.line(&x, json!({"t":"ended","turn":"h","how":"completed"}));
+        t.no_failures();
+        assert_eq!(t.consumer.borrow().bound(&x), Some(conn));
+        assert_eq!(t.agent(&x).state, AgentState::Idle);
+        let write = projects::add_machine(w.n.b, &w.user, &node::mid(node::C), "more");
+        if !restore || offline {
+            write.unwrap();
+            if !restore { assert_eq!(t.state(&m).0, State::Effect); }
+        } else {
+            let reason = write.unwrap_err().to_string();
+            assert!(reason.contains("an agent on here holds a message this data does not have"), "{reason}");
+            assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &w.n.me).is_err());
+            assert!(projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).is_err());
+            assert!(w.n.b.read(|v| projects::show_project(w.n.b, v, &w.user, &w.project)).is_ok());
+        }
+    }
+}
+
+fn pause_on_b(t: &T) {
+    let w = &t.k.w;
+    let id = &w.manager.id;
+    w.n.raw().execute("UPDATE agent SET machine_id=?1 WHERE id=?2", [node::B, id.as_str()]).unwrap();
+    let conn = t.consumer.borrow().bound(id).unwrap().0;
+    t.handle(Event::Frame { conn, frame: ended(delivery::order_id(&ThingId::new()), p::EntryResult::Effect, None, None) });
+    assert!(workriver::access::older(w.n.b).unwrap().contains("on b holds"));
+}
+
+fn lift(t: &T) {
+    let w = &t.k.w;
+    workriver::projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    t.run();
+    t.no_failures();
+}
+
+#[test]
+fn pause_keeps_a_spawned_harness_not_yet_up_and_reads_its_first_state_at_the_lift() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
+    t.kill(&x);
+    t.defer_up.set(true);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
+    t.run();
+    assert!(t.consumer.borrow().bound(&x).is_some());
+    t.cut(&x);
+    pause_on_b(&t);
+    t.published.borrow_mut().clear();
+    t.connect(&x);
+    let conn = t.cars.borrow()[&x].conn.unwrap();
+    t.run();
+    t.harness_up(&x);
+    assert!(!t.published.borrow().iter().any(|(id, _)| id == &x));
+    assert_eq!(t.cars.borrow()[&x].conn, Some(conn));
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    assert!(t.consumer.borrow().bound(&x).is_none());
+    lift(&t);
+    assert_eq!(t.consumer.borrow().bound(&x), Some((conn, 2)));
+    assert_eq!(t.agent(&x).state, AgentState::Idle);
+    assert_eq!(t.agent(&x).session.as_deref(), Some("s2"));
+}
+
+#[test]
+fn pause_binds_a_running_harness_and_gives_what_is_owed_only_at_the_lift() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cut(&x);
+    let m = t.post(t.lead(), &x, "owed");
+    pause_on_b(&t);
+    t.published.borrow_mut().clear();
+    t.connect(&x);
+    t.run();
+    let bound = t.consumer.borrow().bound(&x).unwrap();
+    let frames = || t.published.borrow().iter().filter(|(id, _)| id == &x).map(|(_, f)| f.clone()).collect::<Vec<_>>();
+    assert!(matches!(&frames()[..], [p::FromDaemon::Give { deliveries }, p::FromDaemon::Events { .. }] if deliveries.is_empty()));
+    t.handle(Event::Give { thing: m.clone(), agent: x.clone() });
+    t.run();
+    assert_eq!(t.state(&m).0, State::Waiting);
+    lift(&t);
+    assert_eq!(t.consumer.borrow().bound(&x), Some(bound));
+    assert_eq!(t.state(&m).0, State::Begun);
+    assert_eq!(t.rig(&x, |r| r.prompt_writes(&prompt_id(&t, &m))), 1);
+    assert_eq!(frames().iter().filter(|f| matches!(f, p::FromDaemon::Events { .. })).count(), 1);
+}
+
+#[test]
+fn pause_cannot_be_renewed_by_a_late_entry_from_a_removed_machine() {
+    let t = up();
+    let id = manager_up(&t);
+    let conn = t.consumer.borrow().bound(&id).unwrap().0;
+    pause_on_b(&t);
+    lift(&t);
+    t.handle(Event::Frame { conn, frame: ended(delivery::order_id(&ThingId::new()), p::EntryResult::Effect, None, None) });
+    t.no_failures();
+    assert!(workriver::access::older(t.k.w.n.b).is_none());
+}
+
+#[test]
+fn pause_holds_the_first_give_and_the_background_close_until_the_lift() {
+    let t = T::new();
+    manager_up(&t);
+    let x = t.x();
+    pause_on_b(&t);
+    t.sidecar(&x, 1);
+    t.k.w.n.raw().execute("UPDATE team SET state='stopped' WHERE intent_id=?1", [t.crew.team.intent.as_str()]).unwrap();
+    t.handle(Event::Changed);
+    t.run();
+    t.no_failures();
+    assert!(closes_by(&t, &x).is_empty());
+    assert!(!t.published.borrow().iter().any(|(id, _)| id == &x));
+    assert!(t.ag().resume(&t.crew.team.tl, &x).unwrap_err().to_string().contains("on b holds"));
+    lift(&t);
+    assert_eq!(closes_by(&t, &x), vec!["workriver"]);
+    assert_eq!(t.agent(&x).state, AgentState::Closed);
+}
+
+#[test]
+fn pause_does_not_use_up_a_bound_launch_deadline() {
+    let t = up();
+    manager_up(&t);
+    let x = t.x();
+    t.cars.borrow_mut().get_mut(&x).unwrap().reconnects = false;
+    t.kill(&x);
+    t.defer_up.set(true);
+    let g = t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    t.run();
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().1, g);
+    pause_on_b(&t);
+    t.handle(Event::LaunchDue { agent: x.clone(), generation: g });
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    *t.m.left.lock().unwrap() = Some(Ok(std::time::Duration::ZERO));
+    let w = &t.k.w;
+    workriver::projects::remove_machine(w.n.b, &w.user, &w.n.me, &node::mid(node::B)).unwrap();
+    let result = t.run_to(|e| matches!(e, Event::Report { agent, generation, report: agents::Report::Killed(..) }
+        if agent == &x && *generation == g));
+    t.handle(result);
+    // The machine sent the signal. Only the exit proves the death.
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    t.no_failures();
+}

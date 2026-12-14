@@ -635,6 +635,13 @@ there. No other place maps either.
 
 ### 3.4 Data service → sidecar
 
+**During the pause of [machines.md](machines.md) 7.3** a `hello` with a state
+gets an empty first `give` followed by `events`. Without a state the connection
+stays at `hello` sent until the pause ends. Even an empty first `give` could
+start a harness. At the end of the pause the ordinary first batch below goes to
+a sidecar still waiting, with a close first if owed. A sidecar already bound
+gets only the deliveries still owed. Its cursor stays where it is.
+
 | Method | Params | Notes |
 |---|---|---|
 | `give` (+) | `deliveries` | After each `hello`, first, once per binding: every delivery of the agent that is not ended, which may be none. After the commit that wrote or voided a delivery: that one ([delivery.md](delivery.md) R2). The sidecar orders them itself (R4) |

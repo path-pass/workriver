@@ -361,7 +361,7 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
 /// M1 (machines.md 3.3). A first opening claims its command table for good,
 /// including after removal. A reconnect writes nothing.
 /// Returns true only when a previously handled machine start changed.
-pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, command_table: &str, start: &str) -> Result<bool, Error> {
+pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, command_table: &str, start: &str, defer: bool) -> Result<bool, Error> {
     let mut m = registered(b, B::view(unit), id)?;
     if let Some(known) = &m.command_table {
         if known != command_table {
@@ -374,6 +374,7 @@ pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: 
         m.command_table = Some(command_table.to_owned());
     }
     if m.service_start.as_deref() == Some(start) { return Ok(false) }
+    if defer && m.service_start.is_some() { return Ok(true) }
     let restarted = m.service_start.replace(start.to_owned()).is_some();
     b.update_machine(O, unit, &m)?;
     Ok(restarted)

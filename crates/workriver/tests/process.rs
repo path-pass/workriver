@@ -5285,6 +5285,7 @@ macro_rules! link_case {
 const CASES: &[(&str, fn())] = &[
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
+    ("link_older", link::older),
     ("link_replaced_during_check", link::replaced_during_check),
     ("link_removed_machine", link::removed_machine),
     ("link_different_command_table", link::different_command_table),

@@ -177,7 +177,10 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   Its first text frame (M1) carries the same id, the identity of this start of the machine
   service, its command table's identity, the starts of before whose sidecar it could not end
   (section 5.3) and each agent's highest start acted on. Accepting a launch alone is no
-  act. Only a whole opening that passes the checks replaces a bound connection.
+  act. At M1 and on a launch report the data service checks for a missing agent
+  or a higher start number (machines.md 7.3). Either pauses writes of work and
+  leaves the connection in place. Only a whole opening that passes the checks
+  replaces a bound connection.
   A machine id absent from the records is refused at upgrade. At most four
   upgrades wait for M1. To make room, the data service ends the oldest one
   for that machine, or the oldest waiting if none is for it. M1 must arrive
@@ -306,6 +309,11 @@ asks for a look only where it has seen nothing: at a connection's opening. There
   not show closed, then sends what is owed (S4). Sidecars connect again and are given
   `give` and `events {after}`. Kept commands are sent in their order, output
   from its position.
+- **During the pause of machines.md 7.3** the opening keeps the binding and
+  identifies the exceptions. A changed start is held in memory with those exceptions
+  even if the link is lost. The identity last handled stays in the database until
+  the deaths and claims below can be recorded with the new identity. The service
+  then checks what is still owed. Sidecar bindings follow sidecar.md 3.4.
 - **When the machine service itself has started again** (U15): every start of a machine
   service has an identity, made with it and carried on each WebSocket's opening request.
   The data service compares it with the one it last handled for that machine. The same:

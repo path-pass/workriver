@@ -683,16 +683,30 @@ numbers that are there today, each compared in its place.
 
 | | |
 |---|---|
-| What stops | **The writes of work, as a list**: what a machine passes on (permissions.md M6, a command; M7, a page of output; M8, a report), an agent's command, and the user's acts of permissions.md sections 3 to 5 but W7a. Each is refused with the one reason. An agent's command is kept on its machine as when the data service cannot be reached (services.md 7); output stays in the agents' files; nothing new is given to an agent. A turn that runs goes on |
-| What stays | **Every read**, and the writes the service needs to be reached and read at all: sign-in and sign-out (a session is a row), `workriver account password` (A1), `heard_at`, an agent's and a machine's binding, and the unit of an opening (M1). So a user whose session ran out can sign in and read the line, and the machine that gave the proof shows as connected |
+| What stops | **The writes of work, as a list**: what a machine passes on (permissions.md M6, a command; M7, a page of output; M8, a report), an agent's command, and the user's acts of permissions.md sections 3 to 5 but W7a. Each is refused with the one reason. An agent's command is kept on its machine as when the data service cannot be reached (services.md 7). Output stays in the agents' files. The background also stops claiming starts, recovering agents and closing them. No work is given, even a second time. A turn that runs goes on |
+| What stays | **Every read**, and the writes the service needs to be reached and read at all: sign-in and sign-out (a session is a row), `workriver account password` (A1), `heard_at`, the bindings of machines and sidecars, the records needed for an opening (M1) and the reports of a bound sidecar (permissions.md S2 to S8, including results and a close that happened). So a user whose session ran out can sign in and read the line, and the machine that gave the proof shows as connected |
 | What the page says | One line on every view, in the place of "not connected": **"this data is older than what machines have applied"**, and inside the same sentence which proof it was: "… : desk-mini has command 412 applied, this data has 398"; "… : desk-mini started an agent this data does not have"; "… : an agent on desk-mini holds a message this data does not have". One sentence, three endings; its words are told to the user (section 14) |
-| How long | It is held in memory, per machine that gave a proof. It is found again at every start, as the machines open: the always-on machine's own machine service opens within seconds of the start. Writes are taken again when no proof stands |
+| How long | It is held in memory, per machine that gave a proof. A disconnect leaves it in place. After a restart the report has to come again. Removing a machine clears its proofs only. Writes are taken again when no proof stands |
 | Of the writes that stop, the one still taken | The user's removal of a machine that gave a proof (W7a): it is the way out (b). The writes of "What stays" above go on as they are; everything else in "What stops" is refused |
 | A fault of the build that looks the same | A sidecar that names a delivery nobody made stops everything too. That is a stop for a fault, loud and at once, as the rules ask |
 
-**What it notices.** Every write of an agent is a kept command with a `seq`, so any
-command applied from any machine since the copy is a proof; so is any start acted on
-and any delivery an agent's file knows.
+**While the writes of work are paused.** The machine or sidecar that gave the proof
+stays connected. The user confirmed that the pause includes background writes. A first
+opening still takes the command table. A changed machine start waits for the unit
+that records its deaths and claims together (services.md 5.3), even across a disconnect.
+When the pause ends the service handles that opening and looks again for work owed.
+
+The manager clarified which sidecars can bind during the pause (2026-12-14).
+A `hello` with a state shows the harness is up. It binds with an empty `give` and
+`events {after}`. Without a state the service cannot tell whether the harness has
+started. It keeps the connection and sends neither frame until the pause ends.
+Then it sends the ordinary first batch, including a close if owed (sidecar.md 3.4).
+A binding that already has its cursor gets the deliveries still owed, with no second
+`events`. No launch deadline changes.
+
+**What it notices.** A command or start can show the database is behind when the
+machine reports its numbers. A missing delivery shows it only when a sidecar states
+the entry. A result that first comes after binding again can do that.
 
 **The data service's own loss of power, and one computer.** A commit of the main file
 lost to a loss of power would read exactly as a copy put back: the machine has
@@ -705,6 +719,9 @@ only way out that keeps the records is the act of Q9, **asked before L3 is cut**
 
 **What it still cannot notice.**
 
+- The first batch cannot name a delivery the database forgot. Neither service searches
+  the sidecar's file for it. An entry already ended, one ended while cut off, a lost
+  report never made again or a sidecar that never returns can leave no proof.
 - What left no number on any machine: the user's own acts on the page since the copy (a
   message not yet given to an agent, a decision, a plan, a machine added) and the
   service's own records. They are gone without a word.
@@ -866,7 +883,7 @@ meet, the thing is built once, in the slice named here:
 | `agents/consumer.rs` | Its queue is fed from the machines' WebSockets, in each one's order; a connection's end and a machine service started again are handled as services.md 5.3 has them | L1 |
 | `http/sidecar.rs` | `/api/sidecar` is the machine service's route. The token is turned into a principal by a request to the data service before the upgrade | L1 |
 | `store/machine.rs` | The file's identity, named at the opening (L1). The `command` table (data.md 6.3), the `seq` rule at M6 and the last acknowledged `seq` named at the opening (L3) | L1, L3 |
-| The data service's write path (`http/`, the units), `agents/consumer.rs`, and the page | The stop of 7.3: one state in memory, asked before each write of 7.3's list of what stops, and before no other; the three proofs set it; the page's line. An `entry` that names no delivery is a proof, no longer the end of one connection | L1 (a start, an entry), L3 (a `seq`) |
+| The data service's write path (`http/`, the units), `agents/consumer.rs`, and the page | The stop of 7.3: one state in memory, asked before each write of 7.3's list of what stops, and before no other; the three proofs set it; the page's line. A well-formed `entry` naming a missing delivery is a proof and leaves the connection in place | L1 (a start, an entry), L3 (a `seq`) |
 | `agents/output.rs`, `store/` | The read opens the agent's file today ("until the output is copied to the data service"). It reads the output file's two tables instead; the machine service's sender is new | L2 |
 | `cli/client.rs` | An agent's command goes to its machine's service, which keeps it | L3 |
 | The guide handed to a start | The one sentence of 3.5 | The command line's own unit, after L3 |
@@ -983,7 +1000,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 
 | Slice | Builds | Its tests, on one computer |
 |---|---|---|
-| **L1** The two processes and the link without ssh (step 5) | `serve` and `machine`; the socket file; the opening (M1) with the table's identity (3.3); the heartbeat; binding and its end; a machine service started again; a sidecar's frames both ways; the orders O1 to O4 and their reports; looks | Two processes, two directories. Either one killed and started again, at each step of a start, a delivery and a close: the cases R1, R1m and C1 of sidecar.md 14.1.1 across the two. The same order given twice is acted on once. An opening with another's table, while the first stays bound. **The opening's numbers (3.3)**, with a table the test fills: a highest `seq` below the position is refused, and the command after it is not answered with another's outcome; a first opening with a table that holds commands, and one whose table a removed machine's row holds, are refused and stop nothing; the directory emptied as 3.3 says, it joins. **An agent's file put back** with output since and no command: its `hello` is refused, the reason is beside the agent, the other agents stay bound. A machine made, a start intended on it, never connected: under "needs you" after the 2 minutes. **The data service put back (7.3)** with a start made since the copy, and with a delivery an agent's file knows since the copy: each stops the writes 7.3 lists as stopped, and the agent's connection is not ended for it; **under each of the two proofs the writes that stay are checked: a sign-in is taken, a machine's and an agent's binding are taken, `heard_at` is written, and the user's removal of that machine is taken** |
+| **L1** The two processes and the link without ssh (step 5) | `serve` and `machine`; the socket file; the opening (M1) with the table's identity (3.3); the heartbeat; binding and its end; a machine service started again; a sidecar's frames both ways; the orders O1 to O4 and their reports; looks | Two processes, two directories. Either one killed and started again, at each step of a start, a delivery and a close: the cases R1, R1m and C1 of sidecar.md 14.1.1 across the two. The same order given twice is acted on once. An opening with another's table, while the first stays bound. **The opening's numbers (3.3)**, with a table the test fills: a highest `seq` below the position is refused, and the command after it is not answered with another's outcome; a first opening with a table that holds commands, and one whose table a removed machine's row holds, are refused and stop nothing; the directory emptied as 3.3 says, it joins. **An agent's file put back** with output since and no command: its `hello` is refused, the reason is beside the agent, the other agents stay bound. A machine made, a start intended on it, never connected: under "needs you" after the 2 minutes. **The data service put back (7.3)** with a start made since the copy, and with a delivery made since the copy whose result the sidecar states after binding again: each stops the writes 7.3 lists as stopped, and the agent's connection is not ended for it; **under each of the two proofs the writes that stay are checked: a sign-in is taken, a machine's and an agent's binding are taken, `heard_at` is written, and the user's removal of that machine is taken** |
 | **L2** The output at the data service (step 6) | The sender; the two tables; the page's read from them | A backlog built while the machine service is stopped, then sent; killed in the middle of a page; a file made again; a row larger than a page; nothing stored twice, nothing missing, in order |
 | **L3** An agent's commands (step 7) | The guide's one sentence (3.5). The command table; kept; the one outcome; the `seq` rule at M6 (3.3); `workriver kept`; the notice of a refusal | Commands given with the data service stopped, then applied in order; the data service killed between the apply and the answer; a command of an agent closed meanwhile; a `seq` below the position, and of another table: refused, nothing applied. **The data service put back (7.3)**: its directory is copied, commands are applied, it is stopped, the copy is put back, it is started. At the machine's opening it stops: a write of the page is refused with the line, **a sign-in is taken and the machine shows connected**, an agent's command is kept and not applied, every read answers, the line names the machine and the two numbers. Started again: stopped again. The machine removed: writes are taken. The same with a `seq` beyond the position given at M6 while bound. **The sentence**: it is in the guide each adapter gives, at a start and after a changed guide (a test of the lines). With a real Codex and a model, in the acceptance: an agent's real workriver command, asked to leave the sandbox, approved, applied |
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; the reads a machine answers (processes, load, `raw`; not the diff); `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two |

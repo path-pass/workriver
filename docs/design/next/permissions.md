@@ -278,11 +278,11 @@ in one transaction.
 
 | # | Notice | Target | Written by |
 |---|---|---|---|
-| S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. A row `starting` stays so. Publish `give`: every delivery of this agent that is not ended |
+| S1 | `hello` | Its agent | X18 binds the connection. Every running row takes the state and turn as S2 allows. A row `starting` stays so. Give every delivery of this agent that is not ended. During the pause of machines.md 7.3 a hello with a state gets an empty first batch and its cursor. With no state both wait |
 | S2 | `state`, `unusable`, `usable`, `compacted` | Its agent | X11 for a starting harness's first up report or launch failure; otherwise X18 for `agent.state`, `turn`, `runs_model`, and for `unusable_reason` and `unusable_since`, set by `unusable` and emptied by `usable`; `machine_harness` quota; X9 for the message, for `unusable` with the reason `quota` |
 | S3 | `pending` added | A request of its agent | X19: opens an `approval` row. A request of a turn that was running when the team ended is opened too. X9 for the message to the user |
 | S4 | `pending` settled | A request of its agent | X19: `approval.settled` |
-| S5 | `entry` | A delivery of its agent | X7: a delivery that is not ended takes what is stated; an ended one does not change |
+| S5 | `entry` | A delivery of its agent | X7 records what is stated for a delivery that is not ended. A missing delivery gives the proof of machines.md 7.3 (delivery.md R6) |
 | S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; nothing of another agent and nothing of a delivery |
 | S7 | `closed` | Its agent | X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16. Nothing of a delivery: the close's own `entry`, stated before `closed`, ends it |
 | S8 | `notice`, `head` | Its agent | Nothing is written: a `notice` is a row of the agent's output and is shown there; at `head` the page is told the output grew. **A message for a classifier's refusal (X9, [chat.md](chat.md) section 7) is not built**: no harness measured so far sends one that needs it ([sidecar.md](sidecar.md) 5A.3) |
@@ -303,14 +303,14 @@ What a machine sends:
 | # | Call | Allowed | State required | Effect |
 |---|---|---|---|---|
 | M0 | The heartbeat: the WebSocket's own ping and pong | either end | — | None |
-| M1 | Open the WebSocket: the machine's id; the identity of this start of its machine service; its command table's identity; the starts of before whose sidecar it could not end; each agent's highest start acted on | the machine | `active` | It is the machine's bound connection; one bound before from the same start is ended in the same unit, with everything an end does. A different start is refused while one is bound. **Another identity than the one last handled for that machine**: one unit records the new identity and the death of each start of that machine that had a sidecar (its row bound, `lost` or `starting`), but those the request names, by the one function that records every death ([runtime.md](runtime.md) 12.4); **in that unit, the new start of each worker among those deaths that X10's conditions allow is claimed**. Then O3 for each agent of the machine not shown closed, and every order owed ([services.md](services.md) 5.3) |
+| M1 | Open the WebSocket: the machine's id; the identity of this start of its machine service; its command table's identity; the starts of before whose sidecar it could not end; each agent's highest start acted on | the machine | `active` | It is the machine's bound connection; one bound before from the same start is ended in the same unit, with everything an end does. A different start is refused while one is bound. **Another identity than the one last handled for that machine**: one unit records the new identity and the death of each start of that machine that had a sidecar (its row bound, `lost` or `starting`), but those the request names, by the one function that records every death ([runtime.md](runtime.md) 12.4); **in that unit, the new start of each worker among those deaths that X10's conditions allow is claimed**. Then O3 for each agent of the machine not shown closed, and every order owed ([services.md](services.md) 5.3). During the pause of machines.md 7.3 the binding stands and the unit that records a changed start with its claims waits |
 | M2 | A sidecar's frame, passed on | the machine | — | Section 7.1, as the sidecar's token says |
 | M3 | That a sidecar's connection to the machine service ended | the machine | — | X18, by [runtime.md](runtime.md) 12.3: the binding is gone. The row is found by agent and start; one for a start the row has left changes nothing |
 | M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine | — | X18 and X11, by runtime.md 12.3. The row is found by agent and start; one for a start the row has left changes nothing |
 | M5 | The harnesses found | the machine | — | X13 |
 | M6 | An agent's command | the machine | — | The row of sections 3 to 6 that it is, as that agent. Kept (with the command table's identity and its `seq`): applied once, in `seq` order, in a unit that also moves the position and writes the outcome beside it; asked again for the command at the position, that outcome. A kept command refused: its agent is told by one notice ([services.md](services.md) section 7) |
 | M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
-| M8 | What came of an order | the machine | — | By the order's row below, found by the order's id |
+| M8 | What came of an order | the machine | — | By the order's row below, found by the order's id. Check a reported start as at M1. A proof pauses work and M8 itself is refused during the pause (machines.md 7.3) |
 | M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id |
 
 What a machine is given (S4). An order is owed from the commit of the unit that makes it,

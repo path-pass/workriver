@@ -102,6 +102,13 @@ pub struct Refusal {
     pub reason: String,
 }
 
+fn ahead(db: &Sqlite, unit: &mut crate::store::Unit<'_>, machine: &MachineId, id: &crate::ids::AgentId, generation: u32) -> Result<Option<access::Why>, access::Error> {
+    let view = Sqlite::view(unit);
+    if crate::agents::agent(db, view, id)?.is_some_and(|a| a.generation >= generation) { return Ok(None) }
+    let m = projects::machine(db, view, machine)?.ok_or_else(|| access::Error::Invalid("unknown machine".into()))?;
+    Ok(Some(access::ahead(db, unit, &m, "older.start", format!("{} started an agent this data does not have", m.name))))
+}
+
 async fn sidecar(State(server): State<Arc<Server>>, headers: HeaderMap) -> Response {
     let Some(id) = header(&headers, wire::MACHINE).and_then(|s| MachineId::parse(s).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
     match server.check(id, &headers).await {
@@ -207,13 +214,24 @@ impl Server {
                 bail!("this machine is connected from another start");
             }
             let count = opening.remaining.len();
-            opening.remaining = db.write(|unit| {
-                let restarted = projects::open_machine(db.as_ref(), unit, &machine, &opening.command_table, &opening.start)?;
-                if let Some(agents) = agents {
-                    agents.machine_opened(unit, &machine, restarted, &opening.remaining)
-                } else {
-                    Ok(opening.remaining.clone())
+            opening.remaining = access::reaching(db.as_ref(), |unit| {
+                let mut defer = access::older(db.as_ref()).is_some();
+                for (id, g) in &opening.acted {
+                    let id = crate::ids::AgentId::parse(id).expect("opening checked");
+                    if ahead(&db, unit, &machine, &id, *g)?.is_some() { defer = true; break }
                 }
+                let restarted = projects::open_machine(db.as_ref(), unit, &machine, &opening.command_table, &opening.start, defer)?;
+                let remaining = if let Some(agents) = agents {
+                    agents.machine_opened(unit, &machine, restarted, &opening.remaining, defer)?
+                } else {
+                    opening.remaining.clone()
+                };
+                if restarted {
+                    access::restart(db.as_ref(), unit, &machine, defer.then(|| access::Restart {
+                        table: opening.command_table.clone(), start: opening.start.clone(), remaining: remaining.clone(),
+                    }));
+                }
+                Ok::<_, access::Error>(remaining)
             })?;
             tracing::info!(%machine, count, ignored = count - opening.remaining.len(), "previous sidecars reported at opening");
             Ok(opening)
@@ -325,7 +343,11 @@ impl Server {
                 }
             }
         }
-        drop(tx.blocking_send((Down::Order(order), None)));
+        // A pause may have begun while this order waited for the worker.
+        // The pass at the lift observes starts and reads the sweeps still owed.
+        if access::older(parts.b).is_none() {
+            drop(tx.blocking_send((Down::Order(order), None)));
+        }
     }
 
     /// R19 is checked by the view before this read. The senders belong
@@ -478,13 +500,29 @@ async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Js
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else { return S::BAD_REQUEST.into_response() };
     if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) { return S::UNAUTHORIZED.into_response() }
     let parts = *parts;
+    let acted = match &answer {
+        Outcome::Start { generation: 0, .. } => return S::BAD_REQUEST.into_response(),
+        Outcome::Start { agent, generation, .. } => Some((agent.clone(), *generation)),
+        _ => None,
+    };
     let checked = tokio::task::spawn_blocking(move || {
-        parts.b.read(|v| projects::machine(parts.b, v, parts.me).map(|m| m.is_some_and(|m|
-            m.state == projects::MachineState::Active && m.command_table.as_ref() == Some(&table))))
+        access::reaching(parts.b, |unit| {
+            if !projects::machine(parts.b, Sqlite::view(unit), parts.me)?.is_some_and(|m|
+                m.state == projects::MachineState::Active && m.command_table.as_ref() == Some(&table))
+            {
+                return Ok::<_, access::Error>(None)
+            }
+            let proof = match &acted {
+                Some((a, g)) => ahead(parts.b, unit, parts.me, a, *g)?,
+                None => None,
+            };
+            Ok(Some(access::older(parts.b).or(proof)))
+        })
     }).await;
     match checked {
-        Ok(Ok(true)) => {}
-        Ok(Ok(false)) => return S::UNAUTHORIZED.into_response(),
+        Ok(Ok(Some(None))) => {}
+        Ok(Ok(Some(Some(why)))) => return (S::SERVICE_UNAVAILABLE, why.to_string()).into_response(),
+        Ok(Ok(None)) => return S::UNAUTHORIZED.into_response(),
         _ => return S::SERVICE_UNAVAILABLE.into_response(),
     }
     let event = match answer {

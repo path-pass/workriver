@@ -96,7 +96,7 @@ fn a_machine_keeps_its_command_table_even_after_removal_and_restart() {
     let used = "refused: this data directory was another machine's: join with an empty one";
     use workriver_unit::Backend;
     let start = new_id();
-    let open = |db: &Sqlite, id: &MachineId, table: &str| db.write(|u| projects::open_machine(db, u, id, table, &start));
+    let open = |db: &Sqlite, id: &MachineId, table: &str| db.write(|u| projects::open_machine(db, u, id, table, &start, false));
     let (a, b, command_table) = (machine(), machine(), new_id());
     {
         let db = Sqlite::open_main(d.path()).unwrap();
@@ -237,7 +237,8 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let id = machine();
     let facts = AccessFacts { b: db.as_ref() };
     projects::add_machine(db.as_ref(), &user(&facts), &id, "here").unwrap();
-    let server = Arc::new(Server::new(db));
+    let who = user(&facts);
+    let server = Arc::new(Server::new(db.clone()));
     let service = tokio::spawn(listener.serve(server.clone()));
     let other = d.path().join("machine");
     let _lock = take_lock(&other).unwrap();
@@ -308,6 +309,8 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let last = server.refused(&id).unwrap();
     assert!(last.reason.contains("64 MiB"));
 
+    let write = || projects::add_machine(db.as_ref(), &who, &machine(), "elsewhere");
+    write().unwrap();
     let launch = ActionId::launch(&a, 5).0;
     record.accept(&launch, "launch", 5, a.as_str(), Some(&a), None).unwrap();
     record.mark(&a, 5).unwrap();
@@ -318,6 +321,8 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let current = server.bound(&id).unwrap();
     assert_eq!(current.start, bound.start);
     assert_eq!(current.acted, [(a.to_string(), 5)]);
+    let reason = write().unwrap_err().to_string();
+    assert!(reason.contains("this data is older than what machines have applied: here started an agent this data does not have"), "{reason}");
     assert_eq!(server.refused(&id).unwrap().at, last.at);
     answers(&mut next).await;
 
@@ -325,6 +330,9 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     tokio::time::timeout(wire::SILENCE, async {
         while server.bound(&id).is_some() { tokio::task::yield_now().await }
     }).await.unwrap();
+    assert_eq!(write().unwrap_err().to_string(), reason);
+    let session = access::sign_in(db.as_ref()).unwrap();
+    assert!(access::sign_out(db.as_ref(), session.expose()).unwrap());
     let restarted = Client::new(id.clone(), record);
     let mut third = open(&restarted, &[]).await;
     tokio::time::timeout(wire::SILENCE, async {

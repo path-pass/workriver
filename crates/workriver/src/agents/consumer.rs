@@ -45,6 +45,8 @@ struct Binding {
     generation: u32,
     /// The identity of the file its sidecar writes: its `seq`s are positions in it.
     file: String,
+    /// A hello with no state cannot receive even an empty give during a pause.
+    waiting: bool,
 }
 
 /// One agent's entry in the consumer's memory (runtime.md 12.1 item 4).
@@ -149,6 +151,7 @@ pub struct Consumer {
     failed_sweeps: HashMap<String, Instant>,
     /// A sweep was held back for its pause in this handling: a pass comes again.
     held_back: bool,
+    lifts: u64,
 }
 
 impl Consumer {
@@ -167,8 +170,10 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let ids = ag.b.read(|view| Ok::<_, Error>(ag.b.open(O, view, ag.me())?))?;
-        let mut c = Consumer { machine, ..Self::default() };
+        let mut c = Consumer { machine, lifts: access::lifts(ag.b), ..Self::default() };
         let mut out = Handled::default();
+        if access::older(ag.b).is_some() { return Ok((c, out)) }
+        ag.resume_openings()?;
         c.opened(ag, ids, now, &mut out);
         c.pass(ag, &mut out);
         Ok((c, out))
@@ -206,7 +211,7 @@ impl Consumer {
 
     /// The connection bound now for `agent`, and its generation.
     pub fn bound(&self, agent: &AgentId) -> Option<(Conn, u32)> {
-        self.agents.get(agent).and_then(|e| e.bound.as_ref()).map(|b| (b.conn, b.generation))
+        self.agents.get(agent).and_then(|e| e.bound.as_ref()).filter(|b| !b.waiting).map(|b| (b.conn, b.generation))
     }
 
     fn entry(&mut self, agent: &AgentId) -> &mut Entry {
@@ -249,6 +254,36 @@ impl Consumer {
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
         let mut out = Handled::default();
+        let pause = access::older(ag.b);
+        if let Some(why) = &pause {
+            // S1-S8 remain live. The next pass after removal looks again
+            // and reads all the work owed, as at a link opening.
+            match &event {
+                Event::Connected { .. } | Event::Frame { .. } | Event::Disconnected { .. } | Event::LinkLost { .. } => {}
+                Event::Swept(_) | Event::Report { report: Report::Spawned(..) | Report::Killed(..), .. } => {
+                    out.failures.push(why.to_string());
+                    return out;
+                }
+                _ => return out,
+            }
+        } else if matches!(event, Event::Changed | Event::LinkOpened { .. }) && let Err(e) = ag.resume_openings() {
+            out.failures.push(e.to_string());
+            out.pass_again = true;
+            return out;
+        } else if matches!(event, Event::Changed) {
+            let lifts = access::lifts(ag.b);
+            if self.lifts != lifts {
+                let Some(ids) = pass_agents(ag, &mut out) else { return out };
+                self.lifts = lifts;
+                for id in &ids {
+                    if let Some(b) = self.entry(id).bound.clone() {
+                        let r = self.batch(ag, id, &b, true, &mut out);
+                        self.failed(ag, id, r, &mut out);
+                    }
+                }
+                self.opened(ag, ids, now, &mut out);
+            }
+        }
         match event {
             Event::Connected { conn, agent, generation, hello } => {
                 out.output = true;
@@ -256,7 +291,7 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Frame { conn, frame } => {
-                let bound = self.conns.get(&conn).and_then(|a| Some((a.clone(), self.agents.get(a)?.bound.clone().filter(|b| b.conn == conn)?)));
+                let bound = self.conns.get(&conn).and_then(|a| Some((a.clone(), self.agents.get(a)?.bound.clone().filter(|b| b.conn == conn && !b.waiting)?)));
                 let Some((agent, b)) = bound else {
                     // Not the connection bound now: it changes nothing, and it is hung up.
                     tracing::info!(?conn, "a frame of a connection that is not bound now is dropped");
@@ -279,7 +314,7 @@ impl Consumer {
                 let Some(agent) = self.conns.remove(&conn) else { return out };
                 let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
                 let bound = e.bound.take().unwrap();
-                let r = if lost { ag.lost(&agent, bound.generation) } else { self.observe(ag, &agent, now, &mut out) };
+                let r = if lost || pause.is_some() { ag.lost(&agent, bound.generation) } else { self.observe(ag, &agent, now, &mut out) };
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
@@ -384,7 +419,7 @@ impl Consumer {
         let Some((conn, _)) = self.bound(agent) else { return };
         match ag.b.read(|view| ag.delivery.given_one(view, thing)) {
             Ok(Some(g)) => {
-                ag.runtime.publish(conn, seam::give(&[g]));
+                if access::older(ag.b).is_none() { ag.runtime.publish(conn, seam::give(&[g])); }
             }
             Ok(None) => {}
             Err(e) => self.failed(ag, agent, Err(e.into()), out),
@@ -442,7 +477,7 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
-        let taken = ag.b.write(|unit| {
+        let taken = access::reaching(ag.b, |unit| {
             let Some(mut a) = ag.b.agent(O, B::view(unit), id)? else { return Ok(Err(format!("no agent {id} here"))) };
             if a.generation != generation {
                 return Ok(Err(format!("generation {generation} of agent {id} is not its present one")));
@@ -454,7 +489,7 @@ impl Consumer {
                 return Ok(Err(format!("generation {generation} of agent {id} is known dead")));
             }
             if hello.head < at(ag, B::view(unit), id, generation, &hello.file)? {
-                return Ok(Ok(None));
+                return Ok(Ok(false));
             }
             let was = a.clone();
             if hello.session.is_some() {
@@ -483,11 +518,11 @@ impl Consumer {
             if a != was {
                 ag.b.update_agent(O, unit, &a)?;
             }
-            Ok::<_, Error>(Ok(Some(a)))
+            Ok::<_, Error>(Ok(true))
         });
-        let a = match taken {
-            Ok(Ok(Some(a))) => a,
-            Ok(Ok(None)) => {
+        match taken {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => {
                 tracing::warn!(agent = %id, generation, "this agent's file is older than what was stored from it");
                 ag.looks.file_older(id, generation);
                 out.agents = true;
@@ -514,24 +549,46 @@ impl Consumer {
             self.conns.remove(&old.conn);
             ag.runtime.hang_up(old.conn);
         }
-        let given = ag.b.write(|unit| {
-            ag.close_if_stopped(unit, id)?;
-            let view = B::view(unit);
-            Ok::<_, Error>((ag.delivery.given(view, id)?, at(ag, view, &a.id, generation, &hello.file)?))
-        });
-        let (given, after) = match given {
-            Ok(x) => x,
-            Err(e) => {
-                ag.runtime.hang_up(conn);
-                return Err(e);
-            }
-        };
-        self.entry(id).bound = Some(Binding { conn, generation, file: hello.file.clone() });
+        let binding = Binding { conn, generation, file: hello.file.clone(), waiting: hello.state.is_none() };
+        self.entry(id).bound = Some(binding.clone());
         ag.looks.forget(id);
         self.conns.insert(conn, id.clone());
-        ag.runtime.publish(conn, seam::give(&given));
-        // sidecar.md 3.5: the cursor is always given, from its position.
-        ag.runtime.publish(conn, FromDaemon::Events { after });
+        self.batch(ag, id, &binding, false, out)
+    }
+
+    /// S1 and the lift of a pause share the same check for a close owed
+    /// before the first give. A running binding already has its cursor.
+    fn batch<B>(&mut self, ag: &Agents<'_, B>, id: &AgentId, b: &Binding, lifting: bool, out: &mut Handled) -> Result<(), Error>
+    where
+        B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
+    {
+        let first = !lifting || b.waiting;
+        let batch = access::reaching(ag.b, |unit| {
+            let paused = access::older(ag.b).is_some();
+            if paused && (lifting || b.waiting) { return Ok(None) }
+            if !paused { ag.close_if_stopped(unit, id)?; }
+            let view = B::view(unit);
+            let given = if paused { Vec::new() } else { ag.delivery.given(view, id)? };
+            let after = first.then(|| at(ag, view, id, b.generation, &b.file)).transpose()?;
+            let starting = lifting && ag.row(view, id)?.state == AgentState::Starting;
+            Ok::<_, Error>(Some((given, after, starting)))
+        })?;
+        let Some((given, after, starting)) = batch else { return Ok(()) };
+        if first || !given.is_empty() {
+            ag.runtime.publish(b.conn, seam::give(&given));
+        }
+        if let Some(after) = after {
+            self.entry(id).bound.as_mut().unwrap().waiting = false;
+            ag.runtime.publish(b.conn, FromDaemon::Events { after });
+        }
+        if starting {
+            // A timer or its answer can have arrived during the pause.
+            // Ask for the time left on that same start.
+            let e = self.entry(id);
+            e.ending = None;
+            e.timing = Some(b.generation);
+            self.order(ag, MachineOrder::Deadline { agent: id.clone(), generation: b.generation }, out);
+        }
         Ok(())
     }
 
@@ -580,7 +637,7 @@ impl Consumer {
             return Ok(());
         }
         let statement = seam::statement(frame);
-        ag.b.write(|unit| {
+        access::reaching(ag.b, |unit| {
             if applied(B::view(unit))? {
                 return Ok(());
             }
@@ -589,8 +646,14 @@ impl Consumer {
             // accounted for (permissions.md 7.1: rule_in's arms ask `live`); an `entry` is
             // taken whatever start made it, and R6 alone answers it.
             ag.rule_in(unit, id, generation, frame)?;
-            if let Some(st) = &statement {
-                ag.delivery.stated(unit, id, st)?;
+            if let Some(st) = &statement && ag.delivery.stated(unit, id, st)?.is_some() {
+                let machine = a.machine.as_ref().ok_or_else(|| broken(format!("agent {id} has no machine")))?;
+                let m = projects::machine(ag.b, B::view(unit), machine)?.ok_or_else(|| broken(format!("no machine {machine}")))?;
+                // W7a keeps the row. An entry in flight at removal cannot
+                // put the removed machine back among the proofs.
+                if m.state == projects::MachineState::Active {
+                    access::ahead(ag.b, unit, &m, "older.delivery", format!("an agent on {} holds a message this data does not have", m.name));
+                }
             }
             moved(unit)?;
             Ok::<_, Error>(())
@@ -626,6 +689,7 @@ impl Consumer {
     where
         B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + ChatStore + DeliveryStore,
     {
+        if access::older(ag.b).is_some() { return }
         let failed_before = out.failures.len();
         let Some(ids) = pass_agents(ag, out) else { return };
         let me = ag.me();
@@ -1295,10 +1359,25 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         })
     }
 
+    /// A disconnect cannot consume the machine start whose deaths and
+    /// worker claims were deferred. Finish them before ordinary recovery.
+    fn resume_openings(&self) -> Result<(), Error> {
+        if access::pending_restarts(self.b).is_empty() { return Ok(()) }
+        self.b.write(|unit| {
+            for (id, r) in access::pending_restarts(self.b) {
+                if projects::open_machine(self.b, unit, &id, &r.table, &r.start, false)? {
+                    self.machine_opened(unit, &id, true, &r.remaining, false)?;
+                }
+                access::restart(self.b, unit, &id, None);
+            }
+            Ok(())
+        })
+    }
+
     /// M1. Only the data service knows which starts belong to this machine.
     /// The first opening has no previous service whose starts could have died.
     pub(crate) fn machine_opened(&self, unit: &mut B::Unit<'_>, machine: &MachineId, restarted: bool,
-        remaining: &[(String, Option<u32>)]) -> Result<Vec<(String, Option<u32>)>, Error> {
+        remaining: &[(String, Option<u32>)], defer: bool) -> Result<Vec<(String, Option<u32>)>, Error> {
         use AgentState::*;
         if !restarted && remaining.is_empty() { return Ok(Vec::new()) }
         let rows = self.b.in_states(O, B::view(unit), machine, &[Starting, Idle, Working, Blocked, Lost])?;
@@ -1320,7 +1399,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                         a.state_since = crate::ids::now();
                         self.b.update_agent(O, unit, &a)?;
                     }
-                } else {
+                } else if !defer {
                     self.dead_in(unit, a, true)?;
                 }
             }
@@ -1375,7 +1454,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
 
     /// Observed "not known" (12.2): a running row of that generation becomes `lost`.
     fn lost(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
-        self.b.write(|unit| {
+        access::reaching(self.b, |unit| {
             let mut a = self.row(B::view(unit), id)?;
             if a.generation != generation || !a.state.running() || a.accounted() {
                 return Ok(());

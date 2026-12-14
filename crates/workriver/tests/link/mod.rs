@@ -977,3 +977,104 @@ pub fn restart_rows() {
     assert_eq!(row(&team.lead.id), (2, Stopped));
     assert_eq!(row(&a), (2, Stopped));
 }
+
+pub fn older() {
+    use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
+    use workriver_unit::new_id;
+    let owner = Owner::new();
+    let data = owner.data.clone();
+    let port = free_port();
+    #[cfg(target_os = "macos")]
+    assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
+    let mut up = open(&data, port, &Opts::default()).unwrap();
+    let remote = Remote::new(&data, &up.spy, &mut up.opened);
+    let server = remote.server.clone();
+    assert!(up.spy.remote.set(remote).is_ok());
+    let c = Case::build(up, data.clone(), port, Some(owner), false, false);
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let listener = rt.block_on(workriver::link::server::Listener::bind(&data)).unwrap();
+    let _serve = rt.spawn(listener.serve(server.clone()));
+    let socket = || {
+        let s = std::os::unix::net::UnixStream::connect(data.join("api.sock")).unwrap();
+        s.set_read_timeout(Some(BOUND)).unwrap();
+        s
+    };
+    let bind = |machine: &str, table: &str, start: &str, acted| {
+        let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
+        req.headers_mut().insert("x-workriver-machine", machine.parse().unwrap());
+        let (mut ws, _) = tungstenite::client(req, socket()).unwrap();
+        ws.send(Message::text(json!({"machine":machine,"start":start,"command_table":table,"remaining":[],"acted":acted}).to_string())).unwrap();
+        until("opening taken", || server.bound(&node::mid(machine)).filter(|m| m.start == start));
+        ws
+    };
+    let table = new_id();
+    let manager = &c.users.as_ref().unwrap().manager;
+    let report = |n: u32, table: &str| {
+        let mut s = socket();
+        let body = json!({"Start":{"agent":manager,"generation":n,"result":{"Ok":1},"before":agents::CloseOutcome::default(),"left":{"Ok":null}}}).to_string();
+        write!(s, "POST /api/v1/outcome HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {}\r\nx-workriver-command-table: {table}\r\n\r\n{body}",body.len(),node::A).unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let user = c.user_token();
+    let status = |id: &str| c.http("POST", &format!("/api/machines/{id}/remove"), &user, None).0;
+    let first = new_id();
+    let mut here = bind(node::A, &table, &first, json!([[manager, 1]]));
+    assert!(report(2, &new_id()).starts_with("HTTP/1.1 401"));
+    assert!(report(1, &table).starts_with("HTTP/1.1 200"));
+    assert!(access::older(c.b()).is_none());
+    // The same statement is harmless before we put the older data back.
+    let db = c.n.raw();
+    let copy = data.join("copy");
+    db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
+    let b = node::mid(node::B);
+    let worker = c.n.put_agent(Role::Worker, &c.users.as_ref().unwrap().project, Some(&c.names.intent),
+        &b, &node::world::model("codex", None));
+    let (remote_table, remote_start) = (new_id(), new_id());
+    let connect = || bind(node::B, &remote_table, &remote_start, json!([[worker.id, 1]]));
+    drop(connect());
+    until("remote connection ended", || server.bound(&b).is_none().then_some(()));
+    assert!(access::older(c.b()).is_none());
+    db.execute("ATTACH ?1 AS previous", [copy.to_str().unwrap()]).unwrap();
+    assert_eq!(db.execute("DELETE FROM agent WHERE id NOT IN (SELECT id FROM previous.agent)", []).unwrap(), 1);
+    let away = connect();
+    let why = access::older(c.b()).unwrap();
+    assert!(why.contains("b started an agent"));
+    assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
+    let (_, refused) = c.http("POST", "/api/machines", &user, Some(json!({"id":node::C,"name":"third"})));
+    let during = report(1, &table);
+    let recorded = || c.b().read(|v| workriver::projects::machine(c.b(), v, &c.n.me)).unwrap().unwrap().service_start.unwrap();
+    // An order can already be on its way to the sending thread at the pause.
+    // A read on the same queue must get through, with no sweep before it.
+    server.order(agents::MachineOrder::Sweep(agents::ActionId(new_id()), agents::SweepTarget::Processes(Vec::new())));
+    std::thread::scope(|scope| {
+        let read = scope.spawn(|| server.processes());
+        let frame = here.read().unwrap().into_text().unwrap();
+        assert!(frame.contains("Processes") && !frame.contains("Order"), "{frame}");
+        drop(here);
+        assert!(read.join().unwrap().is_err());
+    });
+    until("first connection ended", || server.bound(&c.n.me).is_none().then_some(()));
+    let second = new_id();
+    let here = bind(node::A, &table, &second, json!([[manager, 1]]));
+    drop(here);
+    until("second connection ended", || server.bound(&c.n.me).is_none().then_some(()));
+    let held = recorded();
+    assert_ne!(status(node::A), 200);
+    drop(away);
+    until("machine cut off", || server.bound(&node::mid(node::B)).is_none().then_some(()));
+    assert_eq!(access::older(c.b()).as_ref(), Some(&why));
+    assert_eq!(status(node::B), 200);
+    assert!(access::older(c.b()).is_none());
+    until("second start handled even while cut off", || (recorded() == second).then_some(()));
+    let _here = bind(node::A, &table, &second, json!([[manager, 1]]));
+    let ahead = report(2, &table);
+    assert_eq!(held, first);
+    assert!(refused.to_string().contains(why.text()), "{refused}");
+    assert!(during.contains(why.text()), "{during}");
+    assert!(ahead.starts_with("HTTP/1.1 503"), "{ahead}");
+    assert!(access::older(c.b()).unwrap().contains("here started"));
+    assert!(server.bound(&node::mid(node::A)).is_some());
+    assert_ne!(status(node::A), 200);
+}
