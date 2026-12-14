@@ -3082,6 +3082,12 @@ fn pause_keeps_a_spawned_harness_not_yet_up_and_reads_its_first_state_at_the_lif
     assert_eq!(t.cars.borrow()[&x].conn, Some(conn));
     assert_eq!(t.agent(&x).state, AgentState::Starting);
     assert!(t.consumer.borrow().bound(&x).is_none());
+    // Admission on the data side is by the current connection. The
+    // sidecar itself waits for the give before sending its reports.
+    let head = Event::Frame { conn, frame: ToDaemon::Head { head: 0 } };
+    let handled = t.consumer.borrow_mut().handle(&t.ag(), head, t.clock.get());
+    assert!(handled.output);
+    t.after(handled);
     lift(&t);
     assert_eq!(t.consumer.borrow().bound(&x), Some((conn, 2)));
     assert_eq!(t.agent(&x).state, AgentState::Idle);

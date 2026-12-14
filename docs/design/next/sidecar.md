@@ -638,7 +638,9 @@ there. No other place maps either.
 
 **During the pause of [machines.md](machines.md) 7.3** a `hello` with a state
 gets an empty first `give` followed by `events`. Without a state the connection
-stays at `hello` sent until the pause ends. Even an empty first `give` could
+stays at `hello` sent until the pause ends. The data service accepts reports
+on it as on any bound connection, though the sidecar sends none before the
+first `give`. Even an empty first `give` could
 start a harness. At the end of the pause the ordinary first batch below goes to
 a sidecar still waiting, with a close first if owed. A sidecar already bound
 gets only the deliveries still owed. Its cursor stays where it is.

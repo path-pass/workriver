@@ -291,7 +291,7 @@ impl Consumer {
                 self.failed(ag, &agent, r, &mut out);
             }
             Event::Frame { conn, frame } => {
-                let bound = self.conns.get(&conn).and_then(|a| Some((a.clone(), self.agents.get(a)?.bound.clone().filter(|b| b.conn == conn && !b.waiting)?)));
+                let bound = self.conns.get(&conn).and_then(|a| Some((a.clone(), self.agents.get(a)?.bound.clone().filter(|b| b.conn == conn)?)));
                 let Some((agent, b)) = bound else {
                     // Not the connection bound now: it changes nothing, and it is hung up.
                     tracing::info!(?conn, "a frame of a connection that is not bound now is dropped");
