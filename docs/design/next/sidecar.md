@@ -99,8 +99,10 @@ flowchart LR
 
 ### 2.1 The machine service's own start
 
-- The data directory is the owner's alone. The machine service makes it with mode 700 if
-  it is not there. One that is there is used only when it is a directory (not a link),
+- The data directory is the owner's alone. Both product services need its settings
+  ([services.md](services.md) 10). If the directory is missing, both refuse before
+  making or locking anything. The development build still makes it with mode 700
+  (the manager, 2026-12-15). One that is there is used only when it is a directory (not a link),
   owned by the machine service's effective user, with no group or other permission bit; anything else is refused
   before its lock or its store is opened, and the refusal says how to fix it (`chmod 700`).
   **That is all that is checked**: what is in the directory (the store's files among it) is

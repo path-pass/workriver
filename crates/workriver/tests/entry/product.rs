@@ -28,6 +28,10 @@ fn only_the_two_public_entries_and_a_host_with_its_lock() {
     }
     for role in ["serve", "machine"] {
         assert!(run(&[role], 2).contains("--data"));
+        let missing = tmp.path().join(role).join("missing");
+        let why = run(&[role, "--data", missing.to_str().unwrap()], 1);
+        assert!(!missing.parent().unwrap().exists(), "{why}");
+        assert_eq!(why.trim(), format!("the data directory {} does not exist", missing.display()));
         for arg in ["--harness", "--seed-older", "--port"] {
             assert!(run(&[role, "--data", ".", arg, "1"], 2).contains(arg));
         }
@@ -172,6 +176,13 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
     assert_eq!(fs::read(root.join("at-login")).unwrap(), fs::read(data.join("lock")).unwrap(),
         "the login shell ran before its parent recorded its identity");
     assert_eq!(fs::read(data.join("workriver.json")).unwrap(), original);
+    for (role, service) in [("serve", "data"), ("machine", "machine")] {
+        let second = command(root).args([role, "--data"]).arg(&data).output().unwrap();
+        assert_eq!(second.status.code(), Some(1));
+        assert_eq!(String::from_utf8(second.stderr).unwrap().trim(),
+            format!("the {service} service already runs on {}", data.display()));
+        s.check();
+    }
     Services::stop(&mut s.serve);
 
     // The internal restart control supplies the user and program records.

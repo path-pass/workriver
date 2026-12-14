@@ -122,16 +122,18 @@ pub struct Node {
     _lock: File,
 }
 
-/// The data directory, the owner's alone (sidecar.md 2.1): made with mode 700 if it is not
-/// there; one that is there is refused, before its lock or its store is opened, unless it is a
+/// Only the development build makes the directory. Both builds refuse it
+/// before its lock or its store is opened unless it is a
 /// directory (not a link), owned by the effective user, with no group or other permission bit.
 /// What is in it is not checked: the directory keeps everyone else out of it.
 fn private_data(data: &Path) -> anyhow::Result<()> {
+    #[cfg(feature = "dev")]
     if let Some(parent) = data.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("the data directory's parent {} cannot be made", parent.display()))?;
     }
     use workriver_sidecar::dir::{self, Policy, Refused};
-    dir::private(data, Policy::Check).map_err(|r| match r {
+    dir::private(data, Policy::Check { create: cfg!(feature = "dev") }).map_err(|r| match r {
+        Refused::Unread(e) if e.kind() == std::io::ErrorKind::NotFound => anyhow!("the data directory {} does not exist", data.display()),
         // The system's error stays the source, under the words this place gives it.
         Refused::Unread(e) => anyhow::Error::new(e).context(format!("the data directory {} cannot be read", data.display())),
         Refused::Other(why) => anyhow!("the data directory {why}"),
@@ -142,8 +144,7 @@ fn private_data(data: &Path) -> anyhow::Result<()> {
 /// `<data>/lock` opened and taken with one try (2.1): **the one way a data directory is
 /// taken**, by the daemon and by whatever takes it before the daemon starts (the development
 /// build's `claim`). Opened as every lock's file is (`host::lock::open_file`: never through a
-/// link, never with a wait, a regular file, nothing made where a link points); another holder
-/// is "another daemon runs".
+/// link, never with a wait, a regular file, nothing made where a link points).
 pub fn take_lock(data: &Path) -> anyhow::Result<File> {
     named_lock(data, "lock")
 }
@@ -168,7 +169,13 @@ fn named_lock(data: &Path, name: &str) -> anyhow::Result<File> {
     let lock = workriver_sidecar::host::lock::open_file(&data.join(name)).context("the data directory's lock cannot be opened")?;
     match lock.try_lock() {
         Ok(()) => Ok(lock),
+        #[cfg(feature = "dev")]
         Err(std::fs::TryLockError::WouldBlock) => Err(anyhow!("another daemon runs on {} (or a seed writes it)", data.display())),
+        #[cfg(not(feature = "dev"))]
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let service = if name == "serve.lock" { "data" } else { "machine" };
+            Err(anyhow!("the {service} service already runs on {}", data.display()))
+        }
         Err(std::fs::TryLockError::Error(e)) => Err(anyhow::Error::new(e).context("the data directory's lock cannot be taken")),
     }
 }

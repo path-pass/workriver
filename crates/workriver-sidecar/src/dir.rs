@@ -10,10 +10,10 @@ use std::path::Path;
 /// What is asked of the directory, and what is done to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
-    /// The data directory's (2.1): made with mode 700 if it is not there; one that is there
+    /// The data directory's (2.1): made with mode 700 if requested; one that is there
     /// is used only when it is a directory (not a link) of this account with no group or
     /// other permission bit, whatever the owner's bits. Nothing is changed in it.
-    Check,
+    Check { create: bool },
     /// An instance directory as the daemon makes it (2.2): made with mode 700 if it is not
     /// there, opened without following a link, and used only if it is a directory of this
     /// account; its mode made 700 through that handle, which is given back.
@@ -46,7 +46,7 @@ impl std::fmt::Display for Refused {
 /// [`Policy::Repair`] gives back the directory's handle. Nothing is changed in a path that
 /// is not a directory of this account.
 pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, Refused> {
-    if policy != Policy::Exact {
+    if matches!(policy, Policy::Check { create: true } | Policy::Repair) {
         match DirBuilder::new().mode(0o700).create(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -74,7 +74,7 @@ pub fn private(path: &Path, policy: Policy) -> Result<Option<File>, Refused> {
     let m = std::fs::symlink_metadata(path).map_err(Refused::Unread)?;
     let mine = m.is_dir() && m.uid() == me;
     match policy {
-        Policy::Check if !mine || m.mode() & 0o077 != 0 => Err(Refused::Other(format!(
+        Policy::Check { .. } if !mine || m.mode() & 0o077 != 0 => Err(Refused::Other(format!(
             "{} must be a directory of this account that only it may enter (owner {}, mode {:o}): fix it with `chmod 700` if it is yours",
             path.display(),
             m.uid(),
