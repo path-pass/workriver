@@ -2,6 +2,8 @@
 // for an agent of an intent, with "start again" (W6) while it is stopped or closed, running or
 // closed as the project's read carries it; a project with no intent under way and none ended
 // says how one starts.
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from './fixtures'
 import { project, signIn } from './daemon'
 
@@ -41,7 +43,7 @@ test.describe('closed', () => {
   })
 })
 
-test('a new project: "no intents started yet"; its manager, which could not start in no folder, stopped with W6', async ({ page, d }) => {
+test('a new project: "no intents started yet"; the first launch makes its folders and the manager goes idle', async ({ page, d }) => {
   const ps = await d.api.get<{ items: Project[] }>('/api/projects')
   const like = ps.items[0]!
   const made = (await d.api.post<{ project: Project }>('/api/projects', { title: 'empty-one', manager: like.manager, lead: like.lead })).body.project
@@ -50,11 +52,35 @@ test('a new project: "no intents started yet"; its manager, which could not star
   await expect(page.locator('[data-no-intents]')).toHaveText('No intents started yet: start one from the to-dos, or tell the manager what you want in the conversation.')
   await page.goto(`${d.origin}/p/${made.id}?view=manager`)
   const view = page.locator('[data-manager]')
-  await expect(view).toContainText('stopped')
-  await expect(view.locator('[data-act="startAgain"]')).toBeVisible()
+  const state = view.locator('[data-says]')
+  // A fast start can be idle before the page first reads it.
+  await expect(state).toHaveText(/^(idle since|stopped)/)
+  expect(await state.innerText()).toMatch(/^idle since/)
+  await expect(page.locator('[data-level="two"] [data-manager-line]')).toContainText('idle since')
+  await expect(view.locator('[data-start]')).toHaveText('start 1')
+  await expect(view.locator('[data-act="startAgain"]')).toHaveCount(0)
   // A project that has intents does not say it.
   const harbor = await project(d, 'harbor')
   await page.goto(`${d.origin}/p/${harbor.id}`)
   await expect(page.locator('[data-open-todos], [data-todos]').first()).toBeVisible()
   await expect(page.locator('[data-no-intents]')).toHaveCount(0)
+})
+
+test.describe('a failed first launch', () => {
+  test.use({ seeded: { profile: 'empty', options: {} } })
+
+  test('a file in place of the projects directory leaves the manager stopped with the path and W6', async ({ page, d }) => {
+    const path = join(d.data, 'projects')
+    writeFileSync(path, '', { flag: 'wx' })
+    const model = { harness: 'claude', model: null }
+    const made = (await d.api.post<{ project: Project }>('/api/projects', { title: 'blocked', manager: model, lead: model })).body.project
+    await signIn(page, d)
+    await page.goto(`${d.origin}/p/${made.id}?view=manager`)
+    const view = page.locator('[data-manager]')
+    const state = view.locator('[data-says]')
+    await expect(state).toHaveText(/^(idle since|stopped)/)
+    expect(await state.innerText()).toContain(`stopped: ${path} must be a directory`)
+    await expect(page.locator('[data-level="two"] [data-manager-line]')).toContainText(path)
+    await expect(view.locator('[data-act="startAgain"]')).toBeVisible()
+  })
 })
