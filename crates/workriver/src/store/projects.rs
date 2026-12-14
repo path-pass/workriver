@@ -406,8 +406,8 @@ impl Port for Sqlite {
     }
 
     fn watch(&self, _: Own, f: Box<dyn Fn() + Send + Sync>) {
-        self.on_commit(move |tables, _| {
-            if Table::any_changed(V1, tables) {
+        self.on_commit(move |tables, raised| {
+            if Table::any_changed(V1, tables) || raised.of::<crate::access::store::Change>().next().is_some() {
                 f();
             }
         });

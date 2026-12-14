@@ -214,6 +214,15 @@ impl FromRequestParts<Arc<Entry>> for Called {
         let (b, facts) = (e.parts.b, e.parts.facts);
         let given = token.clone();
         let credential = blocking(move || access::authenticate(b, &given).map_err(Refusal::from)).await?;
+        // Reject before parsing a work command or staging attachments.
+        // W7a checks the particular machine under the writer.
+        if head.method == axum::http::Method::POST
+            && !matches!(head.extensions.get::<axum::extract::MatchedPath>().map(|p| p.as_str()),
+                Some("/api/codes" | "/api/sign-out" | "/api/machines/{id}/remove"))
+            && let Some(why) = access::older(b)
+        {
+            return Err(Refusal::of(StatusCode::SERVICE_UNAVAILABLE, "unavailable", why.code(), &why));
+        }
         Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token })
     }
 }

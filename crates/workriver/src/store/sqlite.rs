@@ -69,6 +69,7 @@ impl Drop for Callback {
 pub struct Sqlite {
     /// The write connection and everything that writes through it.
     store: Mutex<Store>,
+    pub(super) pause: Mutex<super::access::Pause>,
     read: ReadHandle,
     version: i64,
     listeners: RwLock<Vec<Arc<Listener>>>,
@@ -140,24 +141,7 @@ impl Backend for Sqlite {
 
     /// Runs `f` once, in one write transaction.
     fn write<T, E: From<Fault>>(&self, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
-        Callback::check()?;
-        let mut raised = Raised::default();
-        let (out, tables) = {
-            let store = self.store();
-            match store.write(|conn| {
-                let _callback = Callback::enter();
-                let mut unit = Unit { view: View { conn }, raised: Raised::default() };
-                let out = f(&mut unit).map_err(Carried::Caller)?;
-                raised = unit.raised;
-                Ok(out)
-            }) {
-                Ok(done) => done,
-                Err(Carried::Store(e)) => return Err(Fault::from(e).into()),
-                Err(Carried::Caller(e)) => return Err(e),
-            }
-        };
-        self.tell(&tables, &raised);
-        Ok(out)
+        self.transaction(true, f)
     }
 
     /// A reader of its own, in one read transaction: it runs beside the writes.
@@ -180,6 +164,34 @@ impl Backend for Sqlite {
 }
 
 impl Sqlite {
+    /// Check work after taking the writer. Publish a proof or removal
+    /// only on commit, before any other write can get in.
+    pub(super) fn transaction<T, E: From<Fault>>(&self, work: bool, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
+        Callback::check()?;
+        let mut raised = Raised::default();
+        let (out, tables) = {
+            let store = self.store();
+            if work && let Some(why) = self.pause.lock().unwrap().older(None) {
+                return Err(Fault::new(FaultKind::Unavailable, why.to_string()).into())
+            }
+            let done = match store.write(|conn| {
+                let _callback = Callback::enter();
+                let mut unit = Unit { view: View { conn }, raised: Raised::default() };
+                let out = f(&mut unit).map_err(Carried::Caller)?;
+                raised = unit.raised;
+                Ok(out)
+            }) {
+                Ok(done) => done,
+                Err(Carried::Store(e)) => return Err(Fault::from(e).into()),
+                Err(Carried::Caller(e)) => return Err(e),
+            };
+            self.pause.lock().unwrap().committed(&raised);
+            done
+        };
+        self.tell(&tables, &raised);
+        Ok(out)
+    }
+
     /// The data service's main file. Its commits must survive a loss of power.
     pub(crate) fn open_main(data: &Path) -> Result<Sqlite> {
         Store::open(&data.join("workriver.sqlite"), &super::schema(), true).map(Self::from_store)
@@ -193,7 +205,7 @@ impl Sqlite {
 
     fn from_store(store: Store) -> Sqlite {
         let (read, version) = (store.read_handle(), store.schema_version());
-        Sqlite { store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()) }
+        Sqlite { pause: Default::default(), store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()) }
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the

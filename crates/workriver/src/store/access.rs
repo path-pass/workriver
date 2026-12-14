@@ -6,9 +6,9 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::access::Secret;
-use crate::access::store::{AccessChanged, Bound, Own, Port, Standing, Token};
-use crate::ids::AgentId;
+use crate::access::{Secret, Why};
+use crate::access::store::{AccessChanged, Bound, Change, Own, Port, Restart, Standing, Token};
+use crate::ids::{AgentId, MachineId};
 
 /// The tables `access` registers at schema version 1: none.
 pub const V1: &[Table] = &[];
@@ -37,7 +37,59 @@ fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Pause {
+    proofs: Vec<(MachineId, Why)>,
+    restarts: std::collections::HashMap<MachineId, Restart>,
+    lifts: u64,
+}
+
+impl Pause {
+    pub(super) fn committed(&mut self, changes: &super::Raised) {
+        let paused = !self.proofs.is_empty();
+        for change in changes.of::<Change>() {
+            let proofs = &mut self.proofs;
+            match change {
+                Change::Ahead(id, why) if !proofs.iter().any(|(m, _)| m == id) => proofs.push((id.clone(), why.clone())),
+                Change::Ahead(..) => {}
+                Change::Restart(id, Some(r)) => { self.restarts.insert(id.clone(), r.clone()); }
+                Change::Restart(id, None) | Change::Removed(id) => {
+                    if matches!(change, Change::Removed(_)) { proofs.retain(|(m, _)| m != id); }
+                    self.restarts.remove(id);
+                }
+            }
+        }
+        if paused && self.proofs.is_empty() { self.lifts += 1; }
+    }
+
+    pub(super) fn older(&self, removing: Option<&MachineId>) -> Option<Why> {
+        let proofs = &self.proofs;
+        if proofs.iter().any(|(id, _)| Some(id) == removing) { return None }
+        proofs.first().map(|(_, why)| why.clone())
+    }
+}
+
 impl Port for Sqlite {
+    fn lifts(&self, _: Own) -> u64 {
+        self.pause.lock().unwrap().lifts
+    }
+
+    fn pending_restarts(&self, _: Own) -> Vec<(MachineId, Restart)> {
+        self.pause.lock().unwrap().restarts.iter().map(|(m, r)| (m.clone(), r.clone())).collect()
+    }
+
+    fn reaching<T, E: From<Fault>>(&self, _: Own, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {
+        self.transaction(false, f)
+    }
+
+    fn older(&self, _: Own, removing: Option<&MachineId>) -> Option<Why> {
+        self.pause.lock().unwrap().older(removing)
+    }
+
+    fn change_access(&self, _: Own, unit: &mut Unit<'_>, change: Change) {
+        unit.raise(change);
+    }
+
     fn put_token(&self, _: Own, unit: &mut Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault> {
         let (kind, agent, generation) = kind(bound);
         unit.conn()

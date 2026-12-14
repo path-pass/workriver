@@ -746,3 +746,31 @@ async fn a_copy_of_the_directory_cannot_replace_a_live_machine_start() {
     assert_eq!(r.server.bound(&r.id).unwrap().start, start);
     answers(&mut first).await;
 }
+
+#[test]
+fn each_proof_lasts_until_its_machine_is_removed_and_only_a_commit_counts() {
+    use workriver_unit::Backend;
+    let d = tempfile::tempdir().unwrap();
+    let db = Sqlite::open_main(d.path()).unwrap();
+    let facts = AccessFacts { b: &db };
+    let who = user(&facts);
+    let (here, a, b) = (machine(), machine(), machine());
+    for (id, name) in [(&here, "here"), (&a, "a"), (&b, "b")] {
+        projects::add_machine(&db, &who, id, name).unwrap();
+    }
+    let proof = |id, commit| access::reaching(&db, |unit| {
+        let m = projects::machine(&db, Sqlite::view(unit), id)?.unwrap();
+        let why = access::ahead(&db, unit, &m, "older.start", m.name.clone());
+        if commit { Ok(why) } else { Err(access::Error::Invalid(why)) }
+    });
+    proof(&a, false).unwrap_err();
+    assert!(access::older(&db).is_none());
+    let first = proof(&a, true).unwrap();
+    let second = proof(&b, true).unwrap();
+    assert_eq!(access::older(&db), Some(first));
+    projects::remove_machine(&db, &who, &here, &a).unwrap();
+    assert_eq!(access::older(&db), Some(second));
+    projects::remove_machine(&db, &who, &here, &b).unwrap();
+    assert!(access::older(&db).is_none());
+    assert_eq!(access::lifts(&db), 1);
+}

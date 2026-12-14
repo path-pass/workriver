@@ -58,6 +58,44 @@ impl<B: Port> AccessStore for B {}
 /// The witness every port call carries.
 const O: Own = Own(());
 
+/// Only sessions, bindings, the bound sidecar's reports and W7a may
+/// write through the stop of machines.md 7.3.
+pub(crate) fn reaching<B: AccessStore, T, E: From<Fault>>(b: &B, f: impl Fn(&mut B::Unit<'_>) -> Result<T, E>) -> Result<T, E> {
+    b.reaching(O, f)
+}
+
+pub fn older<B: AccessStore>(b: &B) -> Option<Why> {
+    b.older(O, None)
+}
+
+pub(crate) fn ahead<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, machine: &crate::projects::Machine, code: &'static str, proof: String) -> Why {
+    let why = Why::new(code, format!("this data is older than what machines have applied: {proof}")).with("machine", &machine.name);
+    b.change_access(O, unit, store::Change::Ahead(machine.id.clone(), why.clone()));
+    why
+}
+
+pub(crate) use store::Restart;
+
+/// Changed is coalesced. Even if a pause begins and ends between two
+/// passes, the next pass must look again for orders held back on the link.
+pub(crate) fn lifts<B: AccessStore>(b: &B) -> u64 {
+    b.lifts(O)
+}
+
+pub(crate) fn pending_restarts<B: AccessStore>(b: &B) -> Vec<(ids::MachineId, Restart)> {
+    b.pending_restarts(O)
+}
+
+pub(crate) fn restart<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, machine: &ids::MachineId, deferred: Option<Restart>) {
+    b.change_access(O, unit, store::Change::Restart(machine.clone(), deferred))
+}
+
+pub(crate) fn removing<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>, id: &ids::MachineId) -> Result<(), Error> {
+    if let Some(why) = b.older(O, Some(id)) { return Err(Error::Invalid(why)) }
+    b.change_access(O, unit, store::Change::Removed(id.clone()));
+    Ok(())
+}
+
 /// Why an operation did not happen. A refusal says which kind it was (permissions.md
 /// section 1 rule 6) and why ([`Why`]); a storage fault is never replaced by a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -586,7 +624,7 @@ pub(crate) fn launch_tokens<B: AccessStore>(b: &B, view: &B::View<'_>, agent: &A
 /// user's command line reads it from the data directory. Writing it there is
 /// the daemon's.
 pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         if let Some(secret) = b.standing(O, B::view(unit), kind)? {
             return Ok(Secret(secret));
         }
@@ -602,7 +640,7 @@ pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> 
 /// A new session of the page (page.md 21.2 rule 2 point 4): a token bound to the user, made
 /// at a sign-in (the one-time code is the entry's), local to this machine.
 pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         let secret = Secret::new();
         b.put_token(O, unit, secret.expose(), &Bound::Session)?;
         Ok(secret)
@@ -612,7 +650,7 @@ pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
 /// Signs the session `secret` out: its token ends, and is nobody after. Whether a live session
 /// ended; a token that is not a session (the standing token) is refused.
 pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         if let Some(t) = b.token(O, B::view(unit), secret)?
             && t.bound != Bound::Session
         {
@@ -627,7 +665,7 @@ pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
 /// a token a later listener at the same address read is worthless once the user's daemon is
 /// back. Returns how many ended.
 pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
-    b.write(|unit| {
+    reaching(b, |unit| {
         Ok(b.end_sessions(O, unit, "the daemon started again")?)
     })
 }

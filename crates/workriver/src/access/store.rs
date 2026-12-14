@@ -45,7 +45,27 @@ pub struct AccessChanged {
     pub tokens: bool,
 }
 
+/// In-memory changes that take effect with the unit, before the next writer.
+pub enum Change {
+    Restart(crate::ids::MachineId, Option<Restart>),
+    Ahead(crate::ids::MachineId, super::Why),
+    Removed(crate::ids::MachineId),
+}
+
+#[derive(Clone)]
+pub struct Restart {
+    pub table: String,
+    pub start: String,
+    pub remaining: Vec<(String, Option<u32>)>,
+}
+
 pub trait Port: Backend {
+    fn lifts(&self, own: Own) -> u64;
+    fn pending_restarts(&self, own: Own) -> Vec<(crate::ids::MachineId, Restart)>;
+    fn reaching<T, E: From<Fault>>(&self, own: Own, f: impl Fn(&mut Self::Unit<'_>) -> Result<T, E>) -> Result<T, E>;
+    fn older(&self, own: Own, except: Option<&crate::ids::MachineId>) -> Option<super::Why>;
+    fn change_access(&self, own: Own, unit: &mut Self::Unit<'_>, change: Change);
+
     /// Stores a new token. The secret is new: made from 32 random bytes.
     fn put_token(&self, own: Own, unit: &mut Self::Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault>;
 

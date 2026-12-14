@@ -381,8 +381,8 @@ pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: 
 
 /// W7 `machine remove`: the user; the row stays, `removed`. `me` is the machine this service
 /// runs on: its own row cannot be removed (services.md 10).
-pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId) -> Result<(), Error> {
-    b.write(|unit| {
+pub fn remove_machine<B: ProjectsStore + crate::access::AccessStore>(b: &B, caller: &Caller<'_, B>, me: &MachineId, id: &MachineId) -> Result<(), Error> {
+    crate::access::reaching(b, |unit| {
         let p = &caller.principal(B::view(unit))?;
         let mut m = found("machine", id, b.machine(O, B::view(unit), id)?)?;
         authorize(p, Action::MachineRegister, &Target::none())?;
@@ -392,6 +392,7 @@ pub fn remove_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, me: &Mach
         if m.state != MachineState::Active {
             return Err(Error::Invalid(Why::new("projects.machine_removed", format!("machine {id} is removed")).with("machine", &id)));
         }
+        crate::access::removing(b, unit, id)?;
         m.state = MachineState::Removed;
         b.update_machine(O, unit, &m)?;
         Ok(())
