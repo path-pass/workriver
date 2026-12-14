@@ -90,10 +90,6 @@ impl Sidecars {
                         return false;
                     }
                 };
-                if let Tried::Failed(why) = lock {
-                    keep(agent, Some(generation), &why);
-                    return false;
-                }
                 match holding(&dir) {
                     Holding::Sidecar(id) => ready.push((agent.clone(), generation, id, turn)),
                     Holding::Nothing(why) if last => keep(agent, Some(generation), &why),
@@ -127,11 +123,7 @@ impl Sidecars {
     /// `holding` found a descriptor of the lock's file. The send checks the exact
     /// marker in the process's own environment. Neither proves who owns the lock.
     fn kill_old(&self, table: &dyn Table, rows: &Index, agent: &AgentId, generation: u32, id: &Identity) -> Result<(), String> {
-        let l = wl::Launch::read(&self.dir(agent))?;
         let expected = format!("{agent}/{generation}/{}", self.s.tag);
-        if l.agent != agent.as_str() || l.marker != expected {
-            return Err("the launch names another agent or marker".into());
-        }
         // recorded_on checks ancestry only for a row in this listing.
         if rows.as_ref().ok().and_then(|rows| rows.get(&id.pid)).is_none_or(|r| r.start != id.start) {
             return Err(format!("process {} with start {} is absent from the listing", id.pid, id.start));

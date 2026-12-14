@@ -3317,6 +3317,8 @@ fn g2() {
 struct Held {
     /// A live process omitted from the listing but readable by pid.
     omitted: Mutex<Option<u32>>,
+    other_start: Mutex<Option<u32>>,
+    markers: Mutex<std::collections::HashMap<u32, String>>,
     /// The listing shows this process under the machine service.
     descendant: Mutex<Option<u32>>,
     /// A signal accepted while the process stays alive.
@@ -3378,6 +3380,9 @@ impl workriver_sidecar::process::Table for Held {
         if let Some(pid) = *guard(&self.omitted) {
             rows.retain(|r| r.pid != pid);
         }
+        if let Some(pid) = *guard(&self.other_start) {
+            rows.iter_mut().find(|r| r.pid == pid).unwrap().start += 1;
+        }
         if let Some(pid) = *guard(&self.descendant) {
             rows.iter_mut().find(|r| r.pid == pid).unwrap().parent = std::process::id();
         }
@@ -3387,6 +3392,9 @@ impl workriver_sidecar::process::Table for Held {
         workriver_sidecar::process::System.row(pid)
     }
     fn env(&self, pid: u32, names: &[&str]) -> workriver_sidecar::process::Env {
+        if let Some(marker) = guard(&self.markers).get(&pid) {
+            return workriver_sidecar::process::Env::Values(names.iter().map(|&n| (n == workriver_sidecar::launch::MARKER).then(|| marker.clone())).collect());
+        }
         if let Some((who, read)) = guard(&self.change).as_mut()
             && *who == pid && std::mem::replace(read, true)
         {
@@ -5286,6 +5294,8 @@ const CASES: &[(&str, fn())] = &[
     ("old_no_holder", || old::damaged(old::Damage::NoHolder)),
     ("old_cut_short", || old::damaged(old::Damage::CutShort)),
     ("old_omitted", old::omitted),
+    ("old_changed_mode", old::changed_mode),
+    ("old_other_start", old::other_start),
     ("old_other_machine", old::other_machine),
     ("old_unproved", old::unproved),
     ("old_unlisted", old::unlisted),

@@ -134,6 +134,32 @@ pub fn damaged(damage: Damage) {
     }
 }
 
+pub fn changed_mode() {
+    let r = Restart::three();
+    let a = &r.agents[0];
+    let dir = r.rt.dir(a);
+    let (pid, start) = r.sidecar(a);
+    let mut launch = launch::Launch::read(&dir).unwrap();
+    launch.marker = "wrong".into();
+    std::fs::write(dir.join(launch::LAUNCH_FILE), serde_json::to_vec(&launch).unwrap()).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let left = r.rt.end_old_sidecars();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(left.unwrap(), [r.start(a)]);
+    assert_eq!(r.table.sends_to(pid), [libc::SIGKILL]);
+    exited(pid, start);
+}
+
+pub fn other_start() {
+    let r = Restart::three();
+    let a = &r.agents[0];
+    let (pid, start) = r.sidecar(a);
+    *guard(&r.table.other_start) = Some(pid);
+    assert_eq!(r.rt.end_old_sidecars().unwrap(), [r.start(a)]);
+    assert!(r.table.sends_to(pid).is_empty());
+    assert!(alive(pid, start));
+}
+
 pub fn omitted() {
     let r = Restart::three();
     let a = &r.agents[0];
@@ -251,16 +277,9 @@ pub fn scope() {
     let mut expected: Vec<_> = r.agents.iter().map(|a| r.start(a)).collect();
     expected.sort();
     // The right lock and pid are not enough with a different agent or directory tag.
-    for (i, a) in r.agents[..2].iter().enumerate() {
-        let dir = r.rt.dir(a);
-        let mut l = launch::Launch::read(&dir).unwrap();
-        if i == 0 {
-            l.agent = r.agents[2].to_string();
-        } else {
-            l.marker = format!("{}/{}/{}", a, l.generation, tag);
-        }
-        std::fs::write(dir.join(launch::LAUNCH_FILE), serde_json::to_vec(&l).unwrap()).unwrap();
-    }
+    let [a, b] = &r.agents[..2] else { unreachable!() };
+    guard(&r.table.markers).insert(r.sidecar(a).0, format!("{}/{}/test", r.agents[2], r.generation(a)));
+    guard(&r.table.markers).insert(r.sidecar(b).0, format!("{b}/{}/{tag}", r.generation(b)));
     *guard(&r.table.descendant) = Some(r.sidecar(&r.agents[2]).0);
     let mut left = r.rt.end_old_sidecars().unwrap();
     left.sort();
