@@ -1,4 +1,7 @@
 //! Both services read the settings in their own directory (services.md 10).
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
@@ -26,9 +29,21 @@ struct Fields {
     page_port: Value,
 }
 
+/// The settings may be a link. The directory tag asks for O_NOFOLLOW.
+/// Check the opened file and bound the read even if the file grows.
+pub(crate) fn read_regular(path: &Path, limit: u64, flags: i32) -> anyhow::Result<Vec<u8>> {
+    let why = || format!("{} cannot be read", path.display());
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | flags).open(path).with_context(why)?;
+    ensure!(file.metadata().with_context(why)?.is_file(), "{} is not a regular file", path.display());
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).with_context(why)?;
+    ensure!(bytes.len() as u64 <= limit, "{} is larger than {limit} bytes", path.display());
+    Ok(bytes)
+}
+
 pub fn read(data: &Path) -> anyhow::Result<Settings> {
     let file = data.join(FILE);
-    let bytes = std::fs::read(&file).with_context(|| format!("{} cannot be read", file.display()))?;
+    let bytes = read_regular(&file, 64 * 1024, 0)?;
     parse(&bytes).with_context(|| file.display().to_string())
 }
 

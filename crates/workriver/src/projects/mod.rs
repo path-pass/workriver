@@ -370,7 +370,6 @@ pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Res
         let refuse = |why| Error::Invalid(Why::new("projects.local_machine", why));
         let m = rows.iter().find(|m| &m.id == id)
             .ok_or_else(|| refuse("machine_id is not registered as the local machine"))?;
-        if m.state == MachineState::Removed { return Err(refuse("machine_id names a removed machine")) }
         if !m.local { return Err(refuse("machine_id belongs to another machine")) }
         if m.name != name { return Err(refuse("machine_name differs from the registered local name")) }
         Ok(())

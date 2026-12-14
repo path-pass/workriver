@@ -173,6 +173,22 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
         reject(role, "cannot be read");
         assert!(!path.exists());
     }
+    assert!(Command::new("mkfifo").arg(&path).status().unwrap().success());
+    for role in ["serve", "machine"] { reject(role, "is not a regular file"); }
+    std::fs::remove_file(&path).unwrap();
+    // The path may be a link. At the limit the reader reaches the
+    // missing field, even with a final byte of whitespace.
+    let target = tmp.path().join("settings");
+    let mut text = "{}".to_owned();
+    text.push_str(&" ".repeat(65536 - text.len()));
+    std::fs::write(&target, &text).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    for role in ["serve", "machine"] { reject(role, "machine_id"); }
+    text.push(' ');
+    std::fs::write(&target, &text).unwrap();
+    for role in ["serve", "machine"] { reject(role, "is larger than 65536 bytes"); }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    std::fs::remove_file(&path).unwrap();
     for (key, wrong) in [("machine_id", json!("bad")), ("machine_name", json!("  ")), ("socket", json!("relative/api.sock")),
         ("socket", json!(data.join("x".repeat(120)))), ("page_port", json!(65536)), ("page_port", json!("0"))] {
         let mut file = settings(&data, 0);
@@ -227,7 +243,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
 }
 
 #[test]
-fn a_changed_or_removed_local_machine_and_another_registered_id_are_refused() {
+fn a_changed_local_machine_and_another_id_even_if_removed_are_refused() {
     if crate::alone::in_parent() { return }
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
@@ -249,8 +265,10 @@ fn a_changed_or_removed_local_machine_and_another_registered_id_are_refused() {
     refuse(node::B, "other", "another machine");
     refuse(node::A, "desk", "machine_id");
     refuse(id, "renamed", "machine_name");
-    rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap().execute("UPDATE machine SET state='removed' WHERE id=?1", [id]).unwrap();
-    refuse(id, "desk", "removed");
+    let b = open(&data);
+    projects::remove_machine(&b, &user(&b, &facts), &node::mid(id), &node::mid(node::B)).unwrap();
+    drop(b);
+    refuse(node::B, "other", "belongs to another machine");
 }
 
 #[test]
