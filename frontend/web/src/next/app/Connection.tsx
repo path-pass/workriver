@@ -26,10 +26,11 @@ export function ConnectionBar({ older, stop = STOP, reload = () => window.locati
         </Button>
       </div>
     )
-  if (!older && c.connected !== false) return null
+  const pause = c.connected === false ? null : older
+  if (!pause && c.connected !== false) return null
   return (
-    <div role="status" className="flex flex-none items-center justify-center gap-2 bg-hold-bg px-4 py-1 text-xs wrap-anywhere text-hold-ink" data-connection={older ? 'older' : 'lost'}>
-      {older ? visible(reasonText(older)) : c.lastChange !== null ? t('lostSince', { time: when(c.lastChange) }) : t('lost')}
+    <div role="status" className="flex flex-none items-center justify-center gap-2 bg-hold-bg px-4 py-1 text-xs wrap-anywhere text-hold-ink" data-connection={pause ? 'older' : 'lost'}>
+      {pause ? visible(reasonText(pause)) : c.lastChange !== null ? t('lostSince', { time: when(c.lastChange) }) : t('lost')}
     </div>
   )
 }
