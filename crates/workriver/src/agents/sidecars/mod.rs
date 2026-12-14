@@ -758,6 +758,7 @@ impl Local for Sidecars {
             return Killed::NotNow(format!("the signal failed: {}", std::io::Error::last_os_error()));
         }
         *state = ChildState::Signalled;
+        self.exec.at("signalled", &ActionId::launch(agent, generation));
         Killed::Signalled
     }
 
@@ -1025,10 +1026,15 @@ mod tests {
             }
         }
         assert_eq!(spawned, exited);
+        let record = rt.record().unwrap();
+        assert!(record.launch_outcome(&action.0).unwrap().is_some(), "the whole launch must be recorded before its report");
         rt.start(launch(&agent), &mut Vec::new());
         loop {
             match h.next_report() {
-                Event::Swept(s) if s.action == action && s.superseded => break,
+                Event::Report { report: crate::agents::Report::Spawned(Ok(child), _), .. } => {
+                    assert_eq!(Some(child), spawned);
+                    break;
+                }
                 Event::Look { .. } => {}
                 e => panic!("unexpected report: {e:?}"),
             }

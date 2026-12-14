@@ -9,7 +9,3 @@ license.workspace = true
 [dependencies]
 serde = { workspace = true, optional = true }
 workriver-unit.workspace = true
-
-[features]
-# Only the tests carry the model between services.
-stand-in = ["dep:serde"]

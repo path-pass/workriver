@@ -251,9 +251,8 @@ pub(super) fn oversized(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<Error>(), Some(Error::Capacity(_)))
 }
 
-// Only a launch on the test link carries these fields. Secret itself
+// Only a launch on the machine link carries these fields. Secret itself
 // cannot be serialized by a derived implementation elsewhere.
-#[cfg(feature = "stand-in")]
 pub(crate) mod token {
     use crate::access::Secret;
     use serde::{Deserialize, Deserializer, Serializer};

@@ -48,6 +48,7 @@ pub(super) struct Guard {
     of: Option<(AgentId, u32)>,
     action: ActionId,
     ended: bool,
+    record: Option<Arc<Record>>,
     start: Option<(Launch, &'static dyn Local)>,
     /// A test's tap, told `swept:done` or `swept:failed` as the `Swept` goes.
     #[cfg(feature = "stand-in")]
@@ -81,6 +82,12 @@ impl Guard {
                     tap("swept:done", &self.action);
                 }
                 let report = Report::Spawned(runtime.spawn(&launch), s.as_close());
+                let record = self.record.as_ref().expect("a launch has its record before spawn");
+                let result = serde_json::to_string(&report).map_err(|e| e.to_string())
+                    .and_then(|s| record.finish_launch(&self.action.0, &s));
+                if let Err(why) = result { return self.send(self.swept(CloseOutcome::default(), false, Some(why))); }
+                #[cfg(feature = "stand-in")]
+                if let Some(tap) = &self.tap { tap("launch:done", &self.action); }
                 Event::Report { agent: launch.agent, generation: launch.generation, report }
             }
             _ => Event::Swept(s),
@@ -389,9 +396,8 @@ impl Exec {
         if !guard(&self.running).insert(action.0.clone()) {
             return;
         }
-        self.at("guarded", action);
         let mut g = Guard {
-            start,
+            start, record: None,
             queue: self.queue.clone(),
             running: Arc::clone(&self.running),
             of: None,
@@ -400,12 +406,33 @@ impl Exec {
             #[cfg(feature = "stand-in")]
             tap: guard(&self.gates).sweep_at.clone(),
         };
+        self.at("guarded", action);
         let (rec, target) = match self.accept(action, asked).and_then(|rec| recorded(&rec).map(|t| (rec, t))) {
             Ok(found) => found,
             Err(why) => return g.fail(why),
         };
         if let SweepTarget::Marker { agent, generation } | SweepTarget::Before { agent, generation } = &target {
             g.of = Some((agent.clone(), *generation));
+        }
+        // Read under the same ownership that covers Before and spawn.
+        // A completed Before alone is not proof that the child started.
+        if g.start.is_some() {
+            let record = match self.record() { Ok(r) => r, Err(e) => return g.fail(e) };
+            match record.launch_outcome(&action.0) {
+                Ok(Some(text)) => {
+                    let report = match serde_json::from_str(&text) {
+                        Ok(r @ Report::Spawned(..)) => r,
+                        _ => return g.fail("the recorded launch result cannot be read".into()),
+                    };
+                    let (agent, generation) = g.of.take().expect("a launch has a target");
+                    g.ended = true;
+                    guard(&self.running).remove(&action.0);
+                    self.queue.put(Event::Report { agent, generation, report });
+                    return;
+                }
+                Ok(None) => g.record = Some(record),
+                Err(e) => return g.fail(e),
+            }
         }
         let (me, action) = (Arc::clone(self), action.clone());
         #[cfg(feature = "stand-in")]

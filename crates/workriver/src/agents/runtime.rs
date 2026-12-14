@@ -17,7 +17,7 @@ use crate::ids::{AgentId, IntentId, ProjectId, ThingId};
 /// delivery's ([`crate::delivery::Delivery::action`]) or, for a user's sweep, `order:<id>`;
 /// the sidecar reads it as opaque.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ActionId(pub String);
 
 impl ActionId {
@@ -51,13 +51,13 @@ pub struct Conn(pub u64);
 
 /// A sidecar child the daemon started, as the runtime numbers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ChildId(pub u64);
 
 /// What a launch starts (runtime.md 9; data.md 6.2). Its tokens are secrets: `Debug` shows
 /// none of them.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Launch {
     pub agent: AgentId,
     pub generation: u32,
@@ -74,16 +74,16 @@ pub struct Launch {
     /// The harness's own session to resume, when the agent has one (runtime.md 7).
     pub resume: Option<String>,
     /// For the agent's environment (`WORKRIVER_TOKEN`).
-    #[cfg_attr(feature = "stand-in", serde(with = "crate::link::wire::token"))]
+    #[serde(with = "crate::link::wire::token")]
     pub agent_token: Secret,
     /// For the sidecar's: its connection only.
-    #[cfg_attr(feature = "stand-in", serde(with = "crate::link::wire::token"))]
+    #[serde(with = "crate::link::wire::token")]
     pub sidecar_token: Secret,
 }
 
 /// Why the sidecar child could not be started.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Fail {
     /// The harness is not installed on this machine.
     HarnessMissing,
@@ -105,7 +105,7 @@ impl fmt::Display for Fail {
 /// for one tied without one) and, for one `unverifiable`, why (6.0, A1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, ts_rs::TS)]
 #[ts(export_to = "wire.ts")]
-#[cfg_attr(feature = "stand-in", derive(serde::Deserialize))]
+#[derive(serde::Deserialize)]
 pub struct Process {
     pub pid: u32,
     pub start: String,
@@ -135,7 +135,7 @@ impl Process {
 /// it needed and could not read (6.0, A4: `incomplete`), by name; empty for one that looked
 /// everywhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
-#[cfg_attr(feature = "stand-in", derive(serde::Deserialize))]
+#[derive(serde::Deserialize)]
 #[ts(export_to = "wire.ts")]
 pub struct CloseOutcome {
     /// The processes it ended.
@@ -206,7 +206,7 @@ pub enum ListedAs {
 /// An entry of the list (sidecar.md 6.3; inputs.md 2.4): what a sweep will need of a process,
 /// **read as one fact**. A sweep carries it whole.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub pid: u32,
     pub start: u64,
@@ -280,6 +280,7 @@ pub struct Listing {
 /// What one read of the table showed of an instance directory, read with the processes as
 /// one fact ([`Runtime::processes`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DirSeen {
     pub agent: AgentId,
     /// The fence (6.0, B5): the generation `launch.json` names, 0 with none; why not, when it
@@ -295,6 +296,7 @@ pub struct DirSeen {
 /// How a process of [`Seen`] was found: our marker with this data directory's tag, its
 /// agent, its generation and its value. Nothing else finds a process (sidecar.md 6.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SeenBy {
     pub agent: AgentId,
     pub generation: u32,
@@ -303,6 +305,7 @@ pub struct SeenBy {
 
 /// One read of this machine's processes, before the rows group it ([`Runtime::processes`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Seen {
     pub boot: String,
     /// Each process taken, how, and its command's name.
@@ -313,7 +316,7 @@ pub struct Seen {
 
 /// What a sweep did to one process (inputs.md 1.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ProcessOutcome {
     Ended,
     Alive,
@@ -324,7 +327,7 @@ pub enum ProcessOutcome {
 /// them; what is left with a dead generation's marker, for its close; or what every
 /// generation below one to be started left, before its spawn (sidecar.md 6.4, section 9).
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum SweepTarget {
     Processes(Vec<Entry>),
     Marker { agent: AgentId, generation: u32 },
@@ -337,7 +340,7 @@ pub enum SweepTarget {
 /// one `Swept` (sidecar.md 12.2): `failed` says why it did not run to its end, and then
 /// `outcome` says nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Swept {
     pub of: Option<(AgentId, u32)>,
     pub action: ActionId,
@@ -368,7 +371,7 @@ impl Swept {
 /// What the consumer gives a machine. Start includes Before and the spawn.
 /// At the timer the machine checks how much time remains (sidecar.md 2.7).
 #[derive(Debug)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum MachineOrder {
     Start(Launch),
     Kill(AgentId, u32),
@@ -380,7 +383,7 @@ pub enum MachineOrder {
 /// A local result travels through the same queue as an exit or a Swept.
 /// A launch is ready only when the sidecar says so, never by Spawned.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Report {
     Spawned(Result<ChildId, Fail>, CloseOutcome),
     Killed(Killed, bool),
@@ -524,7 +527,7 @@ pub trait Local: Send + Sync {
 
 /// What [`Local::kill`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Killed {
     /// It holds no child of that generation that has not exited: nothing was sent.
     NoChild,

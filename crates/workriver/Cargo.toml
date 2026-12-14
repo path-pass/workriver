@@ -9,14 +9,14 @@ license.workspace = true
 [dependencies]
 workriver-scan.workspace = true
 # The next model (src/lib.rs): the unit of work its ports name.
-workriver-unit.workspace = true
+workriver-unit = { workspace = true, features = ["serde"] }
 # The next model's store (src/store/, services.md U6): its one SQLite database, with the
 # update hook that notes what each write changed, and its errors.
 rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
 thiserror.workspace = true
 # Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
 # `merges` post their notices through it.
-workriver-chat.workspace = true
+workriver-chat = { workspace = true, features = ["serde"] }
 # The sidecar's protocol and its file's read-only reader (code.md 4.5's crate table: `agents`
 # uses them); the sidecar knows nothing of this crate.
 workriver-sidecar.workspace = true
@@ -89,7 +89,7 @@ fastrand = { version = "2.5.0", optional = true }
 # real core over a real file with the fake harness), which the consumer's tests put in each
 # sidecar's place; and the store's connection and its `rusqlite`, which are the store's alone
 # without it (src/store/mod.rs). The crate's own tests turn it on (below).
-stand-in = ["workriver-sidecar/testing", "workriver-unit/stand-in", "workriver-chat/stand-in"]
+stand-in = ["workriver-sidecar/testing"]
 # The development build (docs/design/next/page.md 21.3, A0): the executable `workriver-next`
 # (`serve` on the fake harness, `seed`) and the source of ids and time a generator sets. Never in the product.
 dev = ["stand-in", "workriver-unit/seeded", "rusqlite/functions", "dep:fastrand"]

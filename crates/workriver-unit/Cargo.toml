@@ -11,8 +11,6 @@ serde = { workspace = true, optional = true }
 uuid = { version = "1.29.3", features = ["v7"] }
 
 [features]
-# Only the tests carry the model between services.
-stand-in = ["dep:serde"]
 # A source of ids and of the time that a generator of the development build sets
 # (docs/design/next/page.md 21.3, A0): the same seed gives the same ids. Never in the product.
 seeded = []
