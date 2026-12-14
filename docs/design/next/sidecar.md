@@ -2725,7 +2725,7 @@ the close has its receipt.
 > only numbers), and so does macOS where the whole table is refused; there is
 > no Linux fast path.
 >
-> **A stated limit, written by the manager's decision of 2026-12-13 on the two reviews of this fix (the security review's text; not measured).**
+> **A stated limit, written by the manager's decision of 2026-12-13 on the two reviews of this fix (the security review's text).**
 > On that row-by-row path a listing that does not finish inside a look's bound
 > gives nothing, so the first look keeps the held leader alone. With what is
 > held signalled first, the leader may exit at TERM before any listing finishes;
@@ -2733,9 +2733,22 @@ the close has its receipt.
 > show no marker are found by nothing. For a listing that takes between 0.5 s
 > and about 1 s this is worse than before this fix (the snapshot had the close's
 > whole time then, and found them); for a slower listing it is better (the
-> leader is ended), for a faster one the same. How long a listing takes on Linux
-> under load is not measured: no Linux machine was at hand, and that
-> measurement is the user's to decide.
+> leader is ended), for a faster one the same.
+>
+> **Measured by the manager on Linux, 2026-12-14** (accept-ec2.md 10.1).
+> On a c7g.xlarge (4 cores), each sample timed one row-by-row listing.
+> Each row below gives 30 samples. Own rows are processes of the build account.
+>
+> | Processes | Own rows | Busy loops | Median (ms) | p95 (ms) | Max (ms) |
+> |---:|---:|---:|---:|---:|---:|
+> | 500 | 325 | 0 | 5.3 | 5.7 | 6.8 |
+> | 500 | 325 | 20 | 30.0 | 36.0 | 41.9 |
+> | 5000 | 4825 | 0 | 60.2 | 60.6 | 70.7 |
+> | 5000 | 4825 | 20 | 321.0 | 338.1 | 349.7 |
+>
+> None of the 120 listings reached the first look's 500 ms bound. The whole
+> look, tables of more than 5000 processes and machines with fewer cores
+> were not measured.
 >
 > **Built.** The listing is indexed by pid and by parent and walked down from
 > the held leader in memory, so a child in the last row comes before the first

@@ -452,7 +452,8 @@ print(json.dumps({"Version": "2012-10-17", "Statement": {"codex": codex, "claude
 # including for tests that listen on arbitrary ports, and a cgroup that ends with the command.
 # Probe and command use the same mounts. Only the checkout survives a run writable.
 BUILD_UNIT="systemd-run -qG --wait --pipe --uid=wrbuild --working-directory=/home/wrbuild/src \
--p PrivateNetwork=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ReadWritePaths=/home/wrbuild/src \
+-p PrivateNetwork=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=read-only \
+-p ReadWritePaths=/home/wrbuild/src \
 -p PrivateTmp=yes -p PrivateDevices=yes -p TasksMax=10000 -p TimeoutStopSec=5"
 # The quoted programs expand on the instance.
 # shellcheck disable=SC2016
