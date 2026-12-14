@@ -9,7 +9,7 @@
 mod node;
 
 use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use node::stream::Stream;
 use node::world::*;
 use node::*;
 use serde_json::{Value, json};
@@ -216,55 +217,6 @@ fn post(port: u16, path: &str, token: &str, body: &Value) -> Answer {
 fn ok(a: Answer) -> Value {
     assert_eq!(a.status, 200, "{}", a.body);
     a.json()
-}
-
-/// A change stream read as the page reads it: its events as they come.
-struct Stream {
-    reader: BufReader<TcpStream>,
-}
-
-impl Stream {
-    fn open(port: u16, token: &str) -> Result<Stream, Answer> {
-        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        write!(s, "GET /api/changes HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nAccept: text/event-stream\r\n\r\n").unwrap();
-        let mut reader = BufReader::new(s);
-        let mut head = Vec::new();
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            if line == "\r\n" {
-                break;
-            }
-            head.push(line);
-        }
-        let status: u16 = head[0].split_whitespace().nth(1).unwrap().parse().unwrap();
-        if status != 200 {
-            let mut rest = Vec::new();
-            let _ = reader.read_to_end(&mut rest);
-            let raw = [head.concat().into_bytes(), b"\r\n".to_vec(), rest].concat();
-            return Err(parse(&raw));
-        }
-        Ok(Stream { reader })
-    }
-
-    /// The next event that is not a keep-alive: its name and data. The body is chunked: the
-    /// size lines are passed over.
-    fn next(&mut self) -> (String, Value) {
-        let (mut name, mut data) = (String::new(), String::new());
-        loop {
-            let mut line = String::new();
-            self.reader.read_line(&mut line).expect("an event in time");
-            let line = line.trim_end_matches(['\r', '\n']);
-            if let Some(n) = line.strip_prefix("event:") {
-                name = n.trim().to_string();
-            } else if let Some(d) = line.strip_prefix("data:") {
-                data.push_str(d.trim());
-            } else if line.is_empty() && !name.is_empty() {
-                return (name, serde_json::from_str(&data).unwrap());
-            }
-        }
-    }
 }
 
 // --- the records ---
@@ -989,7 +941,7 @@ fn a_commit_reaches_the_stream_once_joined() {
 fn the_stream_refuses_an_agent() {
     let (fx, s, _) = served();
     for token in [&fx.manager, &fx.worker, &fx.blind, &fx.teamlead] {
-        let a = Stream::open(s.port, token).err().expect("refused");
+        let a = parse(&Stream::open(s.port, token).err().expect("refused"));
         assert_eq!(a.status, 403, "{}", a.body);
     }
 }

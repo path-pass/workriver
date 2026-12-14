@@ -26,6 +26,7 @@ pub const C: &str = "0193a000-0000-7000-8000-00000000000c";
 #[path = "../store/mod.rs"]
 pub mod store;
 pub mod stand;
+pub mod stream;
 pub mod world;
 pub mod deliver;
 pub mod daemon;
