@@ -3999,16 +3999,28 @@ to run these checks (for example, stopped processes), helpers without a case
 watch and harnesses that ignore EOF can survive without the owner.
 
 On a quiet machine run `cargo test --locked -p workriver --test process -- --ignored`
-for the elapsed-time checks. These include the upper limits on reporting a launch
-deadline in V5, V8 and V10. Y3 and Z3 require the cut within 3 s and 2.6 s respectively.
+for the elapsed-time checks. The manager chose V8's restart with its record
+kept to check the full 120 s on the real clock. V5 and V10 keep their limits
+on reporting expiry after the clock moves. Y3 and Z3 require the cut within
+3 s and 2.6 s respectively.
 On every run Y3 and Z3 wait up to 5 s from `hang_up` for the row to become `lost`.
 That allows the 2 s specified in 3.1 plus 3 s to read back the result. Both cases
 check that the writer's timeout is set to 2 s, that the writer reported the timeout
 for that connection and that the cut was not early. In Z3 the read is still held
 at that point.
-Only a launch whose deadline is under test gets a short deadline. For a worker the test
-advances that action's deadline as the fixture records it, so the final check before
-spawn sees the same time as the consumer. In V8 the ask held after the claim gets
+The manager required each launch to have its full time for preparation.
+For example, W5 first sees two failed sweeps and V10 sees the sweep put
+aside for the lock. Only then may the test advance the boot clock for that
+agent and generation under `stand-in`. It moves the queue's existing timer
+by the same amount and wakes the queue. The timer fires on its own after
+the remaining interval. The consumer, the check before a kill and the
+last check before spawn see the same clock. The record stays unchanged.
+Read back by the recorded time less the advance plus 3 s.
+
+On restart the new daemon first reads the original deadline. When V8
+removes the record, the read must find no time. The test crosses the old
+deadline on the reference clock alone and checks that no timer was set.
+In V8 the ask held after the claim gets
 the full launch time. The recorded deadline less that time must fall between the
 machine clock readings at release and at the first attempt to take the lock, before
 the spawn. The worker must still come up. On restart L3 and V8 compare the original

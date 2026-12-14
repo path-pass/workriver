@@ -235,8 +235,6 @@ fn daemon(args: &[String]) -> i32 {
     let port: u16 = args[1].parse().unwrap();
     let flag = |f: &str| args.iter().any(|a| a == f);
     let hold = data.with_extension("hold");
-    // `--launch-ms`: its `T_launch` (V8).
-    let launch = args.iter().position(|a| a == "--launch-ms").map_or(Bounds::default().launch, |i| Duration::from_millis(args[i + 1].parse().unwrap()));
     let o = Opts { hold: Some(hold.clone()), ..Opts::default() };
     let world = args.iter().position(|a| a == "--world").map(|i| args[i + 1].clone());
     let up = match open(&data, port, &o) {
@@ -356,9 +354,6 @@ fn daemon(args: &[String]) -> i32 {
                     other => panic!("no script {other}"),
                 }
             } else if flag("--starting") {
-                if launch != Bounds::default().launch {
-                    c.expire_worker(1, launch);
-                }
                 std::fs::write(&hold, "").unwrap();
                 let x = c.start_x_held();
                 vec![x.as_str().to_owned()]
@@ -721,15 +716,6 @@ impl Case {
         self.names.x.clone().expect("the worker is started")
     }
 
-    /// The machine has one set of bounds. Keep it intact and advance just
-    /// this worker's deadline at insertion, before any reader (including the
-    /// last check before spawn) can see it. The lead is already up.
-    fn expire_worker(&self, generation: u32, after: Duration) {
-        let db = self.data.join("agents/machine.sqlite");
-        let advance = self.local().bounds().launch - after;
-        *guard(&self.spy.expiry) = Some((db, generation, advance));
-    }
-
     /// The lead starts its worker `x` (T16); it comes up idle.
     fn start_x(&mut self) {
         let x = self.start_x_unwaited();
@@ -775,11 +761,25 @@ impl Case {
         by - self.local().gates().offset(a, g)
     }
 
-    /// The launch must fail at the deadline, with this generation still current.
-    fn expired(&self, a: &AgentId, g: u32) {
-        self.expired_by(a, g, launch_end(&recorded_time(&self.data, a, g)));
+    /// First prove that the new daemon read the original time, while it
+    /// still had time left. Only then move the timer it armed from that read.
+    fn restart_deadline(&self, a: &AgentId, recorded: &(String, u64), tail: Option<Duration>) -> Instant {
+        self.until("the restarted daemon read the launch", End::By(launch_end(recorded)), || {
+            self.start_row(a, 1)?;
+            let reads = guard(&self.spy.deadlines);
+            let read = reads.iter().find(|d| &d.agent == a && d.generation == 1)?;
+            assert!(read.left.as_ref().unwrap().is_some_and(|left| !left.is_zero()), "{read:?}");
+            Some(())
+        });
+        assert_eq!(recorded_time(&self.data, a, 1), *recorded);
+        self.spy.check_restart(a, 1, recorded);
+        match tail {
+            Some(tail) => self.advance_launch(a, 1, tail),
+            None => launch_end(recorded),
+        }
     }
 
+    /// The launch must fail at the deadline, with this generation still current.
     fn expired_by(&self, a: &AgentId, g: u32, by: Instant) {
         self.until("the launch failed at its deadline", End::By(by), || {
             let row = self.agent(a);
@@ -1269,8 +1269,6 @@ struct Spy {
     /// made late or early); each answer asked, true, with when.
     deadline_said: Mutex<Option<Box<dyn Fn(&ActionId, Duration) -> Duration + Send>>>,
     deadlines: Mutex<Vec<DeadlineRead>>,
-    /// Only the named worker generation gets a short launch record.
-    expiry: Mutex<Option<(PathBuf, u32, Duration)>>,
     /// V8: hold the first ask after the claim but before the machine sees it.
     ask_late: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// V8 fails one deadline read. The next sees the real answer, even before the test reads it.
@@ -1384,16 +1382,6 @@ impl Local for Spied {
     fn start(&'static self, launch: Launch, _: &mut Vec<Event>) {
         let action = ActionId::launch(&launch.agent, launch.generation);
         let target = SweepTarget::Before { agent: launch.agent.clone(), generation: launch.generation };
-        if launch.role == Role::Worker && launch.name == "x"
-            && let Some((db, _, advance)) = guard(&self.spy.expiry).take_if(|(_, g, _)| *g == launch.generation)
-        {
-            let db = workriver::store::rusqlite::Connection::open(db).unwrap();
-            db.execute_batch(&format!(
-                "CREATE TRIGGER expire_worker AFTER INSERT ON beside WHEN NEW.id = '{}'
-                 BEGIN UPDATE beside SET deadline = NEW.deadline - {} WHERE id = NEW.id; END;",
-                action.as_str(), advance.as_nanos()
-            )).unwrap();
-        }
         if let Some(late) = guard(&self.spy.ask_late).take() {
             late();
         }
@@ -1439,10 +1427,11 @@ impl Local for Spied {
 
     fn deadline(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
         // Bracket the read on the launch clock so descheduling cannot change the verdict.
-        let before = sidecars::clock().unwrap();
+        let now = || sidecars::clock().unwrap() + self.inner.gates().offset(agent, generation).as_nanos() as u64;
+        let before = now();
         let fail = guard(&self.spy.fail_next_read).take_if(|(a, g)| a == agent && *g == generation);
         let r = if fail.is_some() { Err("the test fails this read".to_string()) } else { self.inner.deadline(agent, generation) };
-        let read = DeadlineRead { agent: agent.clone(), generation, left: r.clone(), read_at: Instant::now(), before, after: sidecars::clock().unwrap() };
+        let read = DeadlineRead { agent: agent.clone(), generation, left: r.clone(), read_at: Instant::now(), before, after: now() };
         guard(&self.spy.deadlines).push(read);
         match (&r, guard(&self.spy.deadline_said).as_ref()) {
             (Ok(Some(left)), Some(said)) => Ok(Some(said(&ActionId::launch(agent, generation), *left))),
@@ -2358,8 +2347,8 @@ fn k3() {
 /// The world of a daemon of its own with its worker `x` started and its harness never up
 /// (`mute`): its sidecar holds its lock and is bound; then that daemon killed. Returns the
 /// worker, its directory, its sidecar and its harness.
-fn starting_left(data: &Path, port: u16, launch: Duration) -> (AgentId, PathBuf, (u32, u64), (u32, u64)) {
-    let mut d = DaemonProcess::spawn(data, port, &["--world", "", "--starting", "--launch-ms", &launch.as_millis().to_string()]);
+fn starting_left(data: &Path, port: u16) -> (AgentId, PathBuf, (u32, u64), (u32, u64)) {
+    let mut d = DaemonProcess::spawn(data, port, &["--world", "", "--starting"]);
     let x = AgentId::parse(&d.ready(data)[0]).unwrap();
     let xdir = data.join("agents").join(x.as_str());
     std::fs::write(xdir.join("mute"), "").unwrap();
@@ -2378,7 +2367,7 @@ fn k4() {
     let owner = Owner::new();
     let data = owner.data.clone();
     let port = free_port();
-    let (x, xdir, sidecar, harness) = starting_left(&data, port, Bounds::default().launch);
+    let (x, xdir, sidecar, harness) = starting_left(&data, port);
     let by = close_deadline();
     std::fs::write(xdir.join("down"), "").unwrap();
     Fixture.until("the harness and its sidecar gone", End::By(by), || (!alive(harness.0, harness.1) && !alive(sidecar.0, sidecar.1)).then_some(()));
@@ -2548,12 +2537,12 @@ fn l3() {
     let data = owner.data.clone();
     let port = free_port();
     // The deadline is the one recorded with the launch (2.7), by the daemon that asked it.
-    let launch = Duration::from_secs(2);
-    let (x, xdir, sidecar, _harness) = starting_left(&data, port, launch);
+    let (x, xdir, sidecar, _harness) = starting_left(&data, port);
     let recorded = recorded_time(&data, &x, 1);
     freeze(&xdir, 1);
     let c = Case::after_restart(&data, port, owner, &x, 1);
-    c.until("its deadline came", End::By(launch_end(&recorded)), || (c.spy.kills_of(&x) > 0).then_some(()));
+    let by = c.restart_deadline(&x, &recorded, Some(Duration::from_secs(2)));
+    c.until("its deadline came", End::By(by), || (c.spy.kills_of(&x) > 0).then_some(()));
     assert_eq!(recorded_time(&data, &x, 1), recorded);
     c.spy.check_restart(&x, 1, &recorded);
     assert!(alive(sidecar.0, sidecar.1));
@@ -5273,9 +5262,6 @@ fn v8() {
     for case in ["swept_late", "spawn_held", "ask_late", "timer_early"] {
         {
             let c = Case::new();
-            if matches!(case, "swept_late" | "spawn_held") {
-                c.expire_worker(2, launch);
-            }
             let x = c.x();
             c.stop_dead(&x, 1);
             let action = ActionId::launch(&x, 2);
@@ -5319,7 +5305,9 @@ fn v8() {
                 c.local().gate(gates);
             }
             assert_eq!(c.resume(&x), 2);
-            let at_gate = c.receive("the intended launch gate", End::TestAction, &held);
+            let gate_by = if case == "ask_late" { End::BeforeLaunch } else { End::By(c.launch_deadline(&x, 2)) };
+            let at_gate = c.receive("the intended launch gate", gate_by, &held);
+            let mut expiry = None;
             match case {
                 "ask_late" => {
                     assert_eq!(c.local().deadline(&x, 2).unwrap(), None);
@@ -5331,10 +5319,10 @@ fn v8() {
                 }),
                 _ => {
                     let recorded = recorded_time(&c.data, &x, 2);
-                    if case == "spawn_held" {
-                        assert!(at_gate < recorded.1, "the spawn must reach the hold before expiry");
-                    }
-                    c.until("the recorded launch expired", End::By(launch_end(&recorded)), || {
+                    assert!(at_gate < recorded.1, "the hold must precede expiry");
+                    let by = c.advance_launch(&x, 2, launch);
+                    expiry = Some(by);
+                    c.until("the recorded launch expired", End::By(by), || {
                         c.local().deadline(&x, 2).unwrap().unwrap().is_zero().then_some(())
                     });
                 }
@@ -5346,7 +5334,7 @@ fn v8() {
                 "swept_late" | "spawn_held" => {
                     let r = c.until("the spawn asked", End::Released, || spawned(&c));
                     assert!(r.as_ref().is_err_and(|e| e.contains("past its deadline")), "{case}: no child: {r:?}");
-                    c.expired(&x, 2);
+                    c.expired_by(&x, 2, expiry.unwrap());
                 }
                 _ => {
                     let r = c.until("the spawn made", End::By(c.launch_deadline(&x, 2)), || spawned(&c));
@@ -5369,14 +5357,15 @@ fn v8() {
     // The restart, its record kept, then lost.
     for lost in [false, true] {
         {
-            let launch = Duration::from_secs(6);
+            let launch = Bounds::default().launch;
             let owner = Owner::new();
             let data = owner.data.clone();
             let port = free_port();
             let before = Instant::now();
-            let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--starting", "--launch-ms", &launch.as_millis().to_string()]);
+            let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--starting"]);
             let x = AgentId::parse(&d.ready(&data)[0]).unwrap();
             let readied = Instant::now();
+            let sidecar = sidecar_of(&data.join("agents").join(x.as_str())).unwrap();
             let recorded = recorded_time(&data, &x, 1);
             d.kill();
             if lost {
@@ -5385,16 +5374,27 @@ fn v8() {
                 }
             }
             let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
-            let by = End::By(launch_end(&recorded));
-            c.until("the deadline met", by, || (guard(&c.spy.deadlines).iter().any(|d| d.agent == x && d.generation == 1)).then_some(()));
+            assert!(alive(sidecar.0, sidecar.1));
             if lost {
-                loop {
-                    assert!(c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1, "lost: the launch is not failed\n{}", c.dump());
-                    assert!(!c.launch_pending(&x, 1), "lost: no launch timer");
-                    if sidecars::clock().unwrap() >= recorded.1 { break }
-                    std::thread::sleep(Duration::from_millis(20));
+                c.until("the restarted daemon found no launch time", End::By(launch_end(&recorded)), || {
+                    c.start_row(&x, 1)?;
+                    let reads = guard(&c.spy.deadlines);
+                    let read = reads.iter().find(|d| d.agent == x && d.generation == 1)?;
+                    assert_eq!(read.left, Ok(None));
+                    Some(())
+                });
+                // Cross the former deadline on this clock only. There must
+                // be no timer for the lost launch to advance or wake.
+                assert!(!c.launch_pending(&x, 1), "lost: no launch timer");
+                let offset = Duration::from_nanos(recorded.1.saturating_sub(sidecars::clock().unwrap()));
+                c.local().gate(sidecars::Gates { advance: Some((x.clone(), 1, offset)), ..c.local().gates() });
+                c.settle();
+                assert!(sidecars::clock().unwrap() + c.local().gates().offset(&x, 1).as_nanos() as u64 >= recorded.1);
+                assert!(c.state(&x) == AgentState::Starting && c.agent(&x).generation == 1, "lost: the launch is not failed");
+                assert!(!c.launch_pending(&x, 1), "lost: no launch timer");
+                for d in guard(&c.spy.deadlines).iter().filter(|d| d.agent == x) {
+                    assert_eq!(d.left, Ok(None), "lost: no time kept: {d:?}");
                 }
-                assert!(guard(&c.spy.deadlines).iter().filter(|d| d.agent == x).all(|d| d.left == Ok(None)), "lost: no time kept: {:?}", guard(&c.spy.deadlines));
                 let launch1 = format!("launch:{}/1", x.as_str());
                 assert!(machine(&data).iter().all(|a| a.id != launch1), "lost: no record made by the read");
                 std::fs::remove_file(data.with_extension("hold")).unwrap();
@@ -5412,10 +5412,12 @@ fn v8() {
                 assert_eq!(rec.state, "done", "lost: {rec:?}");
                 assert!(incomplete_of(rec.outcome.as_ref().unwrap()).is_empty(), "lost: nothing said of generation 1: {rec:?}");
             } else {
-                assert_eq!(recorded_time(&data, &x, 1), recorded, "the original deadline survived restart");
-                let zero = c.until("the deadline passed", by, || {
+                let tail = (!timing()).then_some(Duration::from_secs(6));
+                let by = c.restart_deadline(&x, &recorded, tail);
+                let zero = c.until("the deadline passed", End::By(by), || {
                     guard(&c.spy.deadlines).iter().find(|d| d.agent == x && d.generation == 1 && d.left == Ok(Some(Duration::ZERO))).map(|d| d.read_at)
                 });
+                assert_eq!(recorded_time(&data, &x, 1), recorded, "the original deadline survived restart");
                 c.spy.check_restart(&x, 1, &recorded);
                 if timing() {
                     assert!(zero >= before + launch && zero <= readied + launch + Duration::from_secs(2), "when the record says: {:?}", zero.duration_since(before));
@@ -5431,7 +5433,6 @@ fn v8() {
     {
         let again = Duration::from_secs(1);
         let c = Case::with(Opts { again, ..Opts::default() });
-        c.expire_worker(2, Duration::from_secs(4));
         let x = c.x();
         let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
         let launch = format!("launch:{}/2", x.as_str());
@@ -5451,7 +5452,11 @@ fn v8() {
         let by = Instant::now() + agents::MOST_PAUSE + READ_BACK;
         db.execute_batch("DROP TRIGGER v8_refuse").unwrap();
         c.until("its record written", End::By(by), || (machine(&c.data).iter().any(|a| a.id == launch)).then_some(()));
-        c.expired(&x, 2);
+        c.until("the accepted launch held at the lock", End::By(c.launch_deadline(&x, 2)), || {
+            (taps.at_of("lock", &launch) > 0).then_some(())
+        });
+        let by = c.advance_launch(&x, 2, Duration::from_secs(4));
+        c.expired_by(&x, 2, by);
         assert_eq!(c.spy.spawns_of(&x), 1, "nothing spawned for generation 2");
         drop(go);
         c.until("its sweep ended", End::Released, || (taps.swept_of(&launch).contains(&false)).then_some(()));
