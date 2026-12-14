@@ -327,7 +327,7 @@ fn served() -> (Fx, Serve, String) {
 fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
     let s = Serve::start(&fx.data);
     let user = s.standing();
-    let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id)).collect();
+    let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id, fx.w.n.row_of(id).generation)).collect();
     [fx.manager, fx.teamlead, fx.worker, fx.blind, fx.other_worker, fx.other_teamlead] = [tokens[0].clone(), tokens[1].clone(), tokens[2].clone(), tokens[3].clone(), tokens[4].clone(), tokens[5].clone()];
     (fx, s, user)
 }
@@ -345,24 +345,25 @@ fn served_up() -> (Fx, Serve, String) {
     serve_fx(fx)
 }
 
-/// Workers stop, a closed lead stays closed, and X10 leaves a failed
-/// launch stopped. Only the other leads and manager restart.
-fn settled(s: &Serve, user: &str, id: &AgentId) -> String {
+/// A terminal row needs no work. A restarted agent must have taken
+/// everything the fixture left it before the test reads or writes.
+fn settled(s: &Serve, user: &str, id: &AgentId, recorded: u32) -> String {
     let until = Instant::now() + Duration::from_secs(60);
     loop {
-        let a = ok(get(s.port, &format!("/api/agents/{}", id.as_str()), user));
-        let row = &a["agent"];
+        let row = agent_row(s, user, id.as_str());
         let g = row["generation"].as_u64().unwrap();
         let state = row["state"].as_str().unwrap();
-        // A seeded failure keeps the original token. A failed recovery ends its pair.
-        if g == 2 { assert!(row["start_error"].is_null(), "agent {id} failed to restart: {}", row["start_error"]); }
-        let stopped = state == "stopped" && (row["role"] == "worker" || row["start_error"].is_string());
-        if state == "closed" || stopped || (g == 2 && state != "starting") {
+        let restarted = g > u64::from(recorded);
+        if restarted { assert!(row["start_error"].is_null(), "agent {id} failed to restart: {}", row["start_error"]); }
+        // M1 stops running managers and teamleads before X10 reclaims
+        // them. Only a worker or a failed launch stays stopped then.
+        let ended = state == "closed" || (state == "stopped" && (restarted || row["role"] == "worker" || row["start_error"].is_string()));
+        if ended || (restarted && state == "idle" && row["waits"] == json!({"held": null, "waiting": 0})) {
             let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             return c.query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
                 .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
         }
-        assert!(Instant::now() < until, "agent {id} did not settle: start {g}, {state}");
+        assert!(Instant::now() < until, "agent {id} did not settle: start {g}, {state}, waits {}", row["waits"]);
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -4526,19 +4527,16 @@ fn an_agent_held_at_an_unconfirmed_message_says_since_when_and_how_many_wait_beh
     let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
     let to_lead = |text: &str| ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": text})))["message"]["id"].as_str().unwrap().to_string();
     let until = Instant::now() + Duration::from_secs(60);
-    let wait_for = |ready: fn(&Value) -> bool| loop {
+    // The harness reads a silent prompt without producing evidence.
+    let held = to_lead("say nothing silent");
+    let behind = to_lead("then this reply");
+    let waits = loop {
         let a = agent_row(&s, &user, lead);
         assert!(a["start_error"].is_null() && a["state"] != "stopped" && a["state"] != "closed", "{a}");
-        if ready(&a) { break a["waits"].clone() }
+        if !a["waits"]["held"].is_null() { break a["waits"].clone() }
         assert!(Instant::now() < until, "unexpected queue: {a}");
         std::thread::sleep(Duration::from_millis(100));
     };
-    // Let the teamlead finish the setup messages before adding our pair.
-    wait_for(|a| a["state"] == "idle" && a["waits"] == json!({"held": null, "waiting": 0}));
-    // `silent`: the harness reads the prompt and says nothing of it, so no evidence comes.
-    let held = to_lead("say nothing silent");
-    let behind = to_lead("then this reply");
-    let waits = wait_for(|a| !a["waits"]["held"].is_null());
     assert_eq!((waits["held"]["message"].clone(), waits["waiting"].clone()), (json!(held), json!(1)), "{waits}");
     assert!(waits["held"]["since"].is_string(), "{waits}");
     let list = ok(get(s.port, &format!("/api/agents/{lead}/waiting"), &user))["items"].clone();
