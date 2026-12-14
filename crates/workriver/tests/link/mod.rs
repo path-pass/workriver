@@ -164,7 +164,7 @@ pub fn data_service(args: &[String]) -> i32 {
     if point == "A5" {
         let u = c.users.as_ref().unwrap();
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
-        up(&c, &u.manager);
+        up(&c, &u.manager, 2);
     }
     // Read every committed change, including a stopped row overwritten
     // before the next read, and count settlements of the same delivery.
@@ -186,26 +186,27 @@ pub fn data_service(args: &[String]) -> i32 {
     let x = c.start_x_unwaited();
     let dir = root.join("machine/agents").join(x.as_str());
     if point == "A2" {
-        while !root.join("held").exists() { std::thread::yield_now(); }
+        wait_for_agent(&c, &x, 1, |_| root.join("held").exists());
         c.close(&x, 1);
     } else if !matches!(point, "A1" | "A3" | "A4" | "A6" | "T1" | "T2" | "T3") {
-        up(&c, &x);
+        up(&c, &x, 1);
         if point.starts_with('C') {
             if matches!(point, "C3" | "C4" | "C5") {
                 if point == "C4" {
                     fs::write(dir.join("shapes"), "far").unwrap();
                     let msg = thing(&c.post(&x, "spawn"));
-                    while !dir.join("spawned-1").exists() {
+                    wait_for_agent(&c, &x, 1, |_| {
+                        if dir.join("spawned-1").exists() { return true }
                         assert!(!c.dstate(&msg).0.ended(), "spawn prompt ended before its input");
-                        std::thread::yield_now();
-                    }
+                        false
+                    });
                     let mut shapes = Shapes::new(&dir.join("spawned-1"));
                     shapes.read();
                     assert!(shapes.alive("far"));
                     std::mem::forget(shapes);
                 }
                 crash(&dir, 1);
-                while c.state(&x) != AgentState::Stopped { std::thread::yield_now(); }
+                wait_for_agent(&c, &x, 1, |state| state == AgentState::Stopped);
             }
             c.close(&x, 1);
         } else {
@@ -247,19 +248,49 @@ impl Drop for ShapeGuard {
     }
 }
 
-// Each launch has the product's own deadline. The parent watches both
-// services for the entire run, including all waits inside a service.
-pub fn up(c: &Case, agent: &AgentId) {
-    let by = Instant::now() + Bounds::default().launch + Duration::from_secs(3);
-    loop {
-        let a = c.agent(agent);
-        assert!(a.start_error.is_none(), "launch failed: {:?}", a.start_error);
-        if a.state == AgentState::Idle {
-            return;
-        }
-        assert!(Instant::now() < by, "{agent} did not come up");
-        std::thread::yield_now();
+pub fn wait_failure() {
+    use AgentState::*;
+    for state in [Lost, Closed] {
+        assert!(check_start(state, None).is_err(), "{state:?}");
     }
+    assert!(check_start(Stopped, Some("failed")).is_err());
+    assert!(check_start(Stopped, None).is_ok());
+}
+
+fn check_start(state: AgentState, error: Option<&str>) -> Result<(), &str> {
+    match (state, error) {
+        (_, Some(why)) => Err(why),
+        (AgentState::Lost, _) => Err("lost"),
+        (AgentState::Closed, _) => Err("closed"),
+        _ => Ok(()),
+    }
+}
+
+// Only the fact ends a wait. The parent guards the entire run.
+fn wait(mut fact: impl FnMut() -> bool) {
+    while !fact() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_for_agent(c: &Case, agent: &AgentId, generation: u32, fact: impl Fn(AgentState) -> bool) {
+    wait(|| {
+        let a = c.agent(agent);
+        // X1 and X12 may not have claimed the start yet. The old closed
+        // row says nothing about the requested generation.
+        if a.generation < generation { return false }
+        assert_eq!(a.generation, generation, "{agent} started again");
+        check_start(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{agent}: {e}"));
+        fact(a.state)
+    });
+}
+
+pub fn up(c: &Case, agent: &AgentId, generation: u32) {
+    let by = Instant::now() + Bounds::default().launch + Duration::from_secs(3);
+    wait_for_agent(c, agent, generation, |state| {
+        assert!(Instant::now() < by, "{agent} did not come up");
+        state == AgentState::Idle
+    });
 }
 
 struct Run {
@@ -278,13 +309,10 @@ impl Run {
     }
 
     fn until(&mut self, what: &str, mut fact: impl FnMut() -> bool) {
-        loop {
+        wait(|| {
             self.check(what);
-            if fact() {
-                return;
-            }
-            std::thread::yield_now();
-        }
+            fact()
+        });
     }
 }
 

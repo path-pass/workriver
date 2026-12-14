@@ -628,7 +628,7 @@ impl Case {
         let node = up.opened.start().unwrap();
         let c = Case { data: data.clone(), port, rt: up.rt, spy: up.spy, node: Some(node), n, names: Names { intent, lead: lead.clone(), x: None }, users, _owner: owner };
         if delegated && c.spy.remote.get().is_some() {
-            link::up(&c, &lead);
+            link::up(&c, &lead, 1);
         } else if delegated {
             c.until("the lead is up", || c.state(&lead) == AgentState::Idle);
         }
@@ -5267,6 +5267,7 @@ macro_rules! link_case {
 }
 
 const CASES: &[(&str, fn())] = &[
+    ("link_wait_fails_on_a_failed_start", link::wait_failure),
     ("exited_before_reaping", exited_before_reaping),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("A6"),
     link_case!("D-P1"), link_case!("D-P2"),

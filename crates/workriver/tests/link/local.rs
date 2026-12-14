@@ -45,10 +45,10 @@ impl Remote {
                 if let Some(action) = late {
                     // The next pass after the report was taken proves the
                     // consumer finished applying it, even if it wrote nothing.
-                    while queue.swept_waiting(&action) { std::thread::yield_now(); }
+                    wait(|| !queue.swept_waiting(&action));
                     let pass = queue.passes();
                     queue.changed();
-                    while queue.passes() == pass { std::thread::yield_now(); }
+                    wait(|| queue.passes() != pass);
                     assert_eq!(queue.begun(), 1, "the same consumer handled the late report");
                     fs::write(dir.join("handled"), action.as_str()).unwrap();
                 }
