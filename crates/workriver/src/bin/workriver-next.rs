@@ -50,6 +50,9 @@ enum Cmd {
         /// accept.md). Repeatable, once a harness.
         #[arg(long = "harness", value_name = "NAME=PATH")]
         harness: Vec<String>,
+        /// Seed the in-memory facts of machines.md 7.3 for the page's tests.
+        #[arg(long, hide = true)]
+        seed_older: Option<String>,
     },
     /// Write a profile of made-up records into a new data directory.
     Seed {
@@ -128,7 +131,7 @@ fn main() {
         Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
         // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
         // removed before anything is started (rule 2 point 3).
-        Cmd::Serve { data, port, harness } => match dev::serve::harnesses(&harness).and_then(|given| unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, &given))) {
+        Cmd::Serve { data, port, harness, seed_older } => match dev::serve::harnesses(&harness).and_then(|given| unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, &given, seed_older.as_deref()))) {
             Ok(mut served) => {
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {

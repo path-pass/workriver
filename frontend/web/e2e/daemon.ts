@@ -170,9 +170,11 @@ export interface Served {
  * touched. Its output goes to `log`, line by line, as long as it runs. `stop` ends the daemon,
  * then the hosts it started (`endAgents`), then lets the lock go.
  */
-export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number): Promise<Served> {
+export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string): Promise<Served> {
   const lock = await hold(`${data}.lock`)
-  const child = spawn(binary, ['serve', '--data', data, '--port', String(port)], { env, stdio: ['ignore', 'pipe', log] })
+  const args = ['serve', '--data', data, '--port', String(port)]
+  if (older !== undefined) args.push('--seed-older', older)
+  const child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
   const word = `serving ${data} on 127.0.0.1:${port}`
   try {
     await new Promise<void>((ok, fail) => {
@@ -208,6 +210,8 @@ export interface Options {
   seed?: number
   /** SQL run on the seeded store before it is served: a state the seed has not (W13). */
   edit?: string
+  /** Seed the two in-memory reports of machines.md 7.3 on the small profile's lost worker. */
+  older?: boolean
 }
 
 /** One seeded directory per profile and seed, for this worker; each daemon serves a copy. */
@@ -237,6 +241,10 @@ function copy(from: string, data: string) {
   writeFileSync(seeded, readFileSync(seeded, 'utf8').split(from).join(data))
 }
 
+export function lostWorker(data: string): string {
+  return execFileSync('sqlite3', [join(data, 'workriver.sqlite'), "SELECT agent.id FROM agent JOIN machine ON machine.id=agent.machine_id WHERE machine.name='lab-1' AND agent.role='worker' AND agent.state='lost'"], { encoding: 'utf8' }).trim()
+}
+
 /** Seeds `profile` (none for 'empty') into a new directory and serves it. */
 export async function daemon(profile: Profile = 'demo', o: Options = {}): Promise<Daemon> {
   const seed = o.seed ?? 1
@@ -251,7 +259,8 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
   const origin = `http://127.0.0.1:${port}`
   let run: Served
   try {
-    run = await served(BINARY, data, port, env(home), openSync(join(dir, 'serve.log'), 'a'), 30_000)
+    const older = o.older ? lostWorker(data) : undefined
+    run = await served(BINARY, data, port, env(home), openSync(join(dir, 'serve.log'), 'a'), 30_000, older)
   } catch (e) {
     rmSync(dir, { recursive: true, force: true })
     throw e

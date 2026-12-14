@@ -3,7 +3,7 @@
 // agents are fake-harness scripts with real sidecars; the user's messages to them are posted
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
-import { project, signIn, type Daemon } from './daemon'
+import { lostWorker, project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, placeOf, positioned, rewrite, settled, test } from './fixtures'
 
 interface Agent {
@@ -521,4 +521,29 @@ test('the output holds its bottom when drawn blocks grow, and the next rows come
   await expect(reply.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
   await expect(reply).toBeInViewport()
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+})
+
+test.describe('older data', () => {
+  test.use({ seeded: { profile: 'small', options: { older: true } } })
+
+  test('the pause follows the view until removal, a refused file belongs to one agent', async ({ page, d }) => {
+    const id = lostWorker(d.data)
+    const { agent } = await d.api.get(`/api/agents/${id}`)
+    const paused = page.locator('[data-connection]')
+    const proof = 'this data is older than what machines have applied: lab-1 started an agent this data does not have. Work assignments are paused, but you can still read everything.'
+    const reason = "this agent's file is older than what was stored from it"
+    await openAgents(page, d, { project: agent.project, id: agent.intent })
+    await expect(paused).toHaveText(proof)
+    await expect(page.locator('li[data-agent]').nth(1)).toBeVisible()
+    await expect(line(page, id)).toContainText(reason)
+    await expect(page.locator('li[data-agent]').filter({ hasText: reason })).toHaveCount(1)
+    await page.goto(`${d.origin}/machines`)
+    await expect(page.locator('[data-machines]')).toBeVisible()
+    await expect(paused).toHaveText(proof)
+    await page.getByRole('button', { name: 'Settings of lab-1' }).click()
+    await page.getByRole('button', { name: 'Remove', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    await expect(page.locator(`[data-machine-card="${agent.machine}"]`)).toContainText('removed')
+    await expect(paused).toHaveCount(0)
+  })
 })

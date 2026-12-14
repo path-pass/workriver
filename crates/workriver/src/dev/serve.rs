@@ -122,8 +122,18 @@ pub fn open(data: &Path, port: u16, given: &[(String, std::path::PathBuf)]) -> a
 /// listened; client.md 3: until then `status` says it is starting), with a tag
 /// of this start beside it: 16 random bytes, public, which prove nothing and tell one start
 /// from another on the same port (client.md 3: the sign-in path's limit is per start).
-pub fn start(data: &Path, port: u16, given: &[(String, std::path::PathBuf)]) -> anyhow::Result<Served> {
+pub fn start(data: &Path, port: u16, given: &[(String, std::path::PathBuf)], seed_older: Option<&str>) -> anyhow::Result<Served> {
     let (opened, held) = open(data, port, given)?;
+    if let Some(id) = seed_older {
+        // Two facts a seed cannot leave in SQLite: this start's file went
+        // back and its machine reports a later start the database lacks.
+        let p = opened.parts();
+        let id = crate::ids::AgentId::parse(id)?;
+        let a = p.b.read(|v| agents::agent(p.b, v, &id))?.context("no such seeded agent")?;
+        let machine = a.machine.context("the seeded agent has no machine")?;
+        p.b.write(|u| crate::link::server::ahead(p.b, u, &machine, &id, a.generation + 1))?;
+        p.agents.looks.file_older(&id, a.generation);
+    }
     let node = opened.start()?;
     let mut tag = [0u8; 16];
     crate::ids::random(&mut tag);

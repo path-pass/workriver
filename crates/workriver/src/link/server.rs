@@ -102,7 +102,7 @@ pub struct Refusal {
     pub reason: String,
 }
 
-fn ahead(db: &Sqlite, unit: &mut crate::store::Unit<'_>, machine: &MachineId, id: &crate::ids::AgentId, generation: u32) -> Result<Option<access::Why>, access::Error> {
+pub(crate) fn ahead(db: &Sqlite, unit: &mut crate::store::Unit<'_>, machine: &MachineId, id: &crate::ids::AgentId, generation: u32) -> Result<Option<access::Why>, access::Error> {
     let view = Sqlite::view(unit);
     if crate::agents::agent(db, view, id)?.is_some_and(|a| a.generation >= generation) { return Ok(None) }
     let m = projects::machine(db, view, machine)?.ok_or_else(|| access::Error::Invalid("unknown machine".into()))?;
