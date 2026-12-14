@@ -45,7 +45,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE machine(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            name TEXT NOT NULL, state TEXT NOT NULL, command_table TEXT UNIQUE);
+            name TEXT NOT NULL, state TEXT NOT NULL, command_table TEXT);
          CREATE TABLE project(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             title TEXT NOT NULL, state TEXT NOT NULL,

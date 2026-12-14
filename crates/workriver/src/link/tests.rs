@@ -93,6 +93,7 @@ fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
 #[test]
 fn a_machine_keeps_its_ledger_even_after_removal_and_restart() {
     let d = tempfile::tempdir().unwrap();
+    let used = "refused: this data directory was another machine's: join with an empty one";
     let (a, b, ledger) = (machine(), machine(), new_id());
     {
         let db = Sqlite::open_main(d.path()).unwrap();
@@ -103,14 +104,14 @@ fn a_machine_keeps_its_ledger_even_after_removal_and_restart() {
         projects::add_machine(&db, &who, &b, "b").unwrap();
         projects::open_machine(&db, &a, &ledger).unwrap();
         projects::open_machine(&db, &a, &ledger).unwrap();
-        assert!(projects::open_machine(&db, &b, &ledger).is_err());
+        assert_eq!(projects::open_machine(&db, &b, &ledger).unwrap_err().to_string(), used);
     }
     let db = Sqlite::open_main(d.path()).unwrap();
     assert!(projects::open_machine(&db, &a, &new_id()).is_err());
     let facts = AccessFacts { b: &db };
     projects::remove_machine(&db, &user(&facts), &b, &a).unwrap();
     assert!(projects::open_machine(&db, &a, &ledger).is_err());
-    assert!(projects::open_machine(&db, &b, &ledger).is_err());
+    assert_eq!(projects::open_machine(&db, &b, &ledger).unwrap_err().to_string(), used);
     projects::open_machine(&db, &b, &new_id()).unwrap();
 }
 
