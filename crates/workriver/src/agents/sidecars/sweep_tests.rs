@@ -236,6 +236,7 @@ fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
 /// (the lock's file names the sidecar that is gone), nor that the daemon acts on the agent.
 #[test]
 fn the_list_never_reads_a_look_of_its_own_as_a_stranger() {
+    if crate::alone::in_parent() { return }
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, _h) = rig(data.path(), &table);
@@ -525,6 +526,7 @@ fn an_empty_lists_receipt_is_never_replaced() {
 /// what was not decided yet are "interrupted".
 #[test]
 fn the_mark_keeps_each_entrys_own_decision() {
+    if crate::alone::in_parent() { return }
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, _h) = rig(data.path(), &table);
@@ -580,6 +582,7 @@ fn until(what: &str, ok: impl Fn() -> bool) {
 /// identified".
 #[test]
 fn the_list_never_reads_the_waiter_as_a_stranger() {
+    if crate::alone::in_parent() { return }
     for at in ["aside", "instant"] {
         let data = tempfile::tempdir().unwrap();
         let table = Scripted::new(BOOT);
@@ -633,6 +636,7 @@ fn the_list_never_reads_the_waiter_as_a_stranger() {
 /// reads its lock and its harness.
 #[test]
 fn two_list_reads_at_once_each_read_the_agent() {
+    if crate::alone::in_parent() { return }
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
@@ -720,6 +724,7 @@ fn a_queued_reader_loses_the_turn_to_an_execution() {
 /// nothing, and is served when that holder lets go.
 #[test]
 fn a_lock_taken_between_the_wake_and_the_try_puts_the_execution_aside_again() {
+    if crate::alone::in_parent() { return }
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
@@ -762,6 +767,7 @@ fn a_lock_taken_between_the_wake_and_the_try_puts_the_execution_aside_again() {
 /// keeps no lock and holds no turn.
 #[test]
 fn a_launch_told_off_before_the_keep_keeps_nothing() {
+    if crate::alone::in_parent() { return }
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, _h) = rig(data.path(), &table);
@@ -785,6 +791,7 @@ fn a_launch_told_off_before_the_keep_keeps_nothing() {
 /// no lock kept, and the launch stays told off.
 #[test]
 fn a_launch_told_off_while_aside_is_answered_when_asked_again() {
+    if crate::alone::in_parent() { return }
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, h) = rig(data.path(), &table);
@@ -811,6 +818,7 @@ fn a_launch_told_off_while_aside_is_answered_when_asked_again() {
 /// leaves the launch's state alone: the generation spawned is not "not started" again.
 #[test]
 fn a_done_launch_asked_again_leaves_its_spawn_alone() {
+    if crate::alone::in_parent() { return }
     let data = tempfile::tempdir().unwrap();
     let table = Scripted::new(BOOT);
     let (rt, _h) = rig(data.path(), &table);

@@ -4,6 +4,7 @@
 //! executable on a temporary directory of its own and takes its port from the system; the
 //! seeded source of ids and times is set only inside those processes, never in this one.
 
+mod alone;
 mod node;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -227,6 +228,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
 
 #[test]
 fn a_changed_or_removed_local_machine_and_another_registered_id_are_refused() {
+    if crate::alone::in_parent() { return }
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
     let file: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("workriver.json")).unwrap()).unwrap();
@@ -299,6 +301,7 @@ fn a_start_neither_registers_harnesses_nor_changes_the_machine() {
 
 #[test]
 fn the_machine_and_page_have_independent_lifetimes() {
+    if crate::alone::in_parent() { return }
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
     let mut pair = Serve::start(&data).unwrap();
@@ -463,6 +466,7 @@ fn manager_up(data: &Path, serve: &Serve) -> String {
 
 #[test]
 fn a_fake_agent_starts_and_its_sidecar_connects() {
+    if crate::alone::in_parent() { return }
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
     add_project(&data);
@@ -482,6 +486,7 @@ fn a_fake_agent_starts_and_its_sidecar_connects() {
 /// arguments it was given and exits.
 #[test]
 fn a_harness_given_by_path_is_started_with_its_own_adapter() {
+    if crate::alone::in_parent() { return }
     use std::os::unix::fs::PermissionsExt;
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
@@ -544,6 +549,7 @@ fn a_harness_given_wrongly_is_refused_before_anything_starts() {
 
 #[test]
 fn the_machine_gives_its_sidecars_its_own_port_not_the_page_port() {
+    if crate::alone::in_parent() { return }
     let tmp = TempDir::new().unwrap();
     let data = prepared(tmp.path());
     add_project(&data);
@@ -560,6 +566,7 @@ fn the_machine_gives_its_sidecars_its_own_port_not_the_page_port() {
 
 #[test]
 fn a_start_that_loses_the_directory_changes_nothing_in_it() {
+    if crate::alone::in_parent() { return }
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
     // The directory's lock held, as a daemon holds it, and no machine named yet.
@@ -658,6 +665,7 @@ fn a_serve_that_never_says_it_serves_is_ended_by_its_guard() {
 /// harness record names a process that runs, as a running sidecar and harness leave it.
 #[test]
 fn the_check_sees_a_held_sidecar_and_a_live_harness() {
+    if crate::alone::in_parent() { return }
     use std::os::unix::fs::DirBuilderExt;
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("data");
@@ -1426,6 +1434,7 @@ fn a_scale_that_cannot_keep_the_years_shapes_is_refused() {
 
 #[test]
 fn the_store_opens_what_seed_wrote() {
+    if crate::alone::in_parent() { return }
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("demo");
     seed(&data, "demo", 5);
@@ -1530,6 +1539,7 @@ fn after_serve_on_demo() -> Vec<(bool, String, String, i64, i64)> {
 /// daemon ran with; then nothing changes.
 #[test]
 fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
+    if crate::alone::in_parent() { return }
     for mask in [0o022, 0o077] {
         let tmp = TempDir::new().unwrap();
         let data = tmp.path().join("demo");
@@ -1758,6 +1768,7 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
 #[test]
 #[ignore = "a measurement: run in a release build (see the comment)"]
 fn chats_reads_on_the_longest_channel() {
+    if crate::alone::in_parent() { return }
     use workriver_chat::{Scope, Within};
     let tmp = TempDir::new().unwrap();
     let data = match std::env::var_os("A3A_SEEDED") {

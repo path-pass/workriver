@@ -12,14 +12,7 @@ use workriver::agents::{ActionId, Fail, Handle, Killed, Launch, Observed, Local,
 use workriver::ids::{AgentId, Fresh, ProjectId};
 use workriver::node::login_path_of;
 
-/// Taken by every test here: they fork, and a child forked by one test's thread keeps a copy
-/// of every descriptor until its exec, an instance lock another test just let go among them
-/// (an `flock` is the open file's), which that test's next look would then find held.
-static FORKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    FORKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+mod alone;
 
 fn runtime(data: &Path) -> (Sidecars, Handle) {
     runtime_with(data, "/usr/bin/true")
@@ -87,7 +80,7 @@ fn exited_unreaped() -> (std::process::Child, u32, u64) {
 /// looked at, are not evidence: `NotKnown`.
 #[test]
 fn observe_answers_dead_only_on_evidence() {
-    let _one = one_at_a_time();
+    if crate::alone::in_parent() { return }
     let data = tempfile::tempdir().unwrap();
     let (rt, _) = runtime(data.path());
     let agent = AgentId::new();
@@ -208,7 +201,6 @@ fn within<T: Send + 'static>(bound: Duration, pipe: &Path, f: impl FnOnce() -> T
 /// where it points.
 #[test]
 fn a_linked_instance_directory_is_refused_before_anything_is_changed() {
-    let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     let (rt, _) = runtime(data.path());
     let agent = AgentId::new();
@@ -227,7 +219,6 @@ fn a_linked_instance_directory_is_refused_before_anything_is_changed() {
 /// the spawn (2.2), through its handle.
 #[test]
 fn a_spawn_makes_an_open_instance_directory_private() {
-    let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     let (rt, h) = runtime(data.path());
     let agent = AgentId::new();
@@ -244,7 +235,6 @@ fn a_spawn_makes_an_open_instance_directory_private() {
 /// instance directory.
 #[test]
 fn files_in_the_instance_directory_are_not_followed_through_links() {
-    let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     // A sidecar that writes to its log: `echo` of its instance directory.
     let (rt, h) = runtime_with(data.path(), "/bin/echo");
@@ -284,7 +274,6 @@ const BOTH: &str = r"printf '\n__workriver_path__\n/review/fake\n__workriver_pat
 /// 2.1: both markers, a successful exit, within 5 s for the whole read; else no PATH.
 #[test]
 fn the_login_path_needs_both_markers_a_successful_exit_and_the_bound() {
-    let _one = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let good = shell(dir.path(), "good", BOTH);
     assert_eq!(login_path_of(&good).as_deref(), Ok("/review/fake"));
@@ -312,7 +301,6 @@ fn the_login_path_needs_both_markers_a_successful_exit_and_the_bound() {
 /// of an always-on daemon.
 #[test]
 fn an_exited_childs_entry_goes() {
-    let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     let (rt, h) = runtime(data.path());
     let agent = AgentId::new();
@@ -330,7 +318,6 @@ fn an_exited_childs_entry_goes() {
 /// Y5: a log that is not a regular file refuses the spawn, with no wait.
 #[test]
 fn a_log_that_is_not_a_file_refuses_the_spawn() {
-    let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     let (rt, h) = runtime(data.path());
     let agent = AgentId::new();
@@ -348,7 +335,6 @@ fn a_log_that_is_not_a_file_refuses_the_spawn() {
 /// generation, 2.2), or the held child signalled.
 #[test]
 fn a_kill_says_what_it_did() {
-    let _one = one_at_a_time();
     let data = tempfile::tempdir().unwrap();
     let s = Settings { data: data.path().to_owned(), port: 0, path: String::new(), tag: "test".into(), command: vec!["/bin/sh".into(), "-c".into(), "exec /bin/sleep 30".into(), "sh".into()], bounds: Bounds::default() };
     let h = Handle::new();
