@@ -67,7 +67,7 @@ impl Default for Timings {
     }
 }
 
-struct Queued {
+pub(crate) struct Queued {
     event: Event,
     /// The place it holds in its connection's share, given back when it is taken.
     _share: Option<OwnedSemaphorePermit>,
@@ -118,7 +118,7 @@ impl Queue {
     }
 
     fn push(&mut self, event: Event, share: Option<OwnedSemaphorePermit>) {
-        if let Event::Disconnected { conn } = &event {
+        if let Event::Disconnected { conn } | Event::LinkLost { conn } = &event {
             self.shares.remove(conn);
         }
         self.events.push_back(Queued { event, _share: share });
@@ -273,6 +273,10 @@ impl Shared {
 
     /// The next event, or none when stopping or restarting after a machine panic.
     fn next(&self) -> Option<Event> {
+        self.next_with(|e| e)
+    }
+
+    fn next_with<T>(&self, take: impl FnOnce(Event) -> T) -> Option<T> {
         let mut s = self.lock();
         loop {
             if s.stop || s.machine_panicked {
@@ -280,7 +284,7 @@ impl Shared {
             }
             let now = Instant::now();
             if let Some(e) = s.take(now) {
-                return Some(e);
+                return Some(take(e));
             }
             s = match s.due() {
                 Some(at) => self.ready.wait_timeout(s, at.saturating_duration_since(now)).unwrap_or_else(PoisonError::into_inner).0,
@@ -373,6 +377,27 @@ impl Handle {
         self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Swept(s) if &s.action == action))
     }
 
+    /// Choose the link under the queue lock. A snapshot already taken can
+    /// only go to that link. Drop those still queued before opening another.
+    pub(crate) fn next_machine<T>(&self, take: impl FnOnce(Event) -> T) -> T {
+        self.shared.next_with(take).expect("the machine queue runs for the life of the process")
+    }
+
+    pub(crate) fn observed(&self, event: Event, current: impl FnOnce() -> bool) {
+        let mut q = self.shared.lock();
+        if current() {
+            q.put(event);
+            self.shared.ready.notify_one();
+        }
+    }
+
+    pub(crate) fn open_link(&self, open: impl FnOnce()) {
+        let mut q = self.shared.lock();
+        q.events.retain(|e| !matches!(e.event, Event::Frame { .. } | Event::Disconnected { .. } | Event::ChildExited { .. }
+            | Event::Report { report: super::Report::Observed { .. }, .. }));
+        open();
+    }
+
     /// The process test runs the local runtime in its own process, without a consumer.
     #[cfg(feature = "stand-in")]
     pub fn next_report(&self) -> Event {
@@ -401,14 +426,25 @@ impl Handle {
     /// A frame a connection's reader authenticated (`Connected`, `Frame`): it waits while
     /// that connection has [`SHARE`] events in the queue. Other events go in at once.
     pub async fn tell(&self, event: Event) {
-        match conn_of(&event) {
-            Some(conn) => {
-                // A share is this daemon's own and is never closed.
-                let share = self.shared.share(conn).acquire_owned().await.expect("a connection's share is never closed");
-                self.shared.push(event, Some(share));
-            }
-            None => self.put(event),
+        self.enqueue(self.admit(event).await);
+    }
+
+    /// A machine link may end while a sidecar waits for its share. Take
+    /// the share and enqueue under that link's binding, wait outside it.
+    pub(crate) fn admit(&self, event: Event) -> impl Future<Output = Queued> + use<> {
+        let share = conn_of(&event).map(|c| self.shared.share(c));
+        async move {
+            let permit = match share {
+                Some(s) => Some(s.acquire_owned().await.expect("a connection's share is never closed")),
+                None => None,
+            };
+            Queued { event, _share: permit }
         }
+    }
+
+    pub(crate) fn enqueue(&self, q: Queued) {
+        if q.event == Event::Changed { self.changed() }
+        else { self.shared.push(q.event, q._share) }
     }
 
     /// As [`Handle::tell`], without waiting: the event back when its connection's share is
@@ -558,6 +594,7 @@ fn conn_of(e: &Event) -> Option<Conn> {
     match e {
         Event::Connected { conn, .. } | Event::Frame { conn, .. } => Some(*conn),
         Event::Disconnected { .. }
+        | Event::LinkLost { .. } | Event::LinkOpened { .. }
         | Event::ChildExited { .. }
         | Event::Changed
         | Event::Look { .. }

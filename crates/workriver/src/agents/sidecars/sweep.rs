@@ -172,7 +172,7 @@ pub(super) fn look(s: &Settings, markers: Vec<String>) -> Look {
 }
 
 impl Exec {
-    fn record(&self) -> Result<Arc<Record>, String> {
+    pub(super) fn record(&self) -> Result<Arc<Record>, String> {
         let mut r = guard(&self.record);
         if let Some(r) = &*r {
             return Ok(Arc::clone(r));

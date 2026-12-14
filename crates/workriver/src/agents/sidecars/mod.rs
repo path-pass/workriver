@@ -437,6 +437,10 @@ pub fn holding(dir: &Path) -> Holding {
 
 impl Sidecars {
 
+    pub(crate) fn record(&self) -> Result<Arc<crate::store::machine::Record>, String> {
+        self.exec.record()
+    }
+
     /// The instance directory of `agent`.
     pub fn dir(&self, agent: &AgentId) -> PathBuf {
         self.s.data.join("agents").join(agent.as_str())
@@ -848,7 +852,7 @@ impl Local for Sidecars {
 
 impl Attach for Sidecars {
     fn attach(&self, socket: WebSocket, authenticate: Authenticate) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(self.connection(socket, authenticate))
+        Box::pin(self.connection(self.reserve(), socket, authenticate))
     }
 
     fn bounds(&self) -> Bounds {

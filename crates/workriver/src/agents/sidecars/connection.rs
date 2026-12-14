@@ -32,8 +32,20 @@ impl Line {
     }
 }
 
-/// A connection's one end, whatever ends it, a panic among it (3.1): when it goes, the line
-/// goes, the writer is cut and `Disconnected` is told, once. An ordered write-out runs before.
+/// The number lives from the start of the HTTP check to the end of
+/// the reader. Even a failed upgrade ends the reservation exactly once.
+pub(crate) struct Reserved<'a> {
+    rt: &'a Sidecars,
+    pub conn: Conn,
+}
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        self.rt.queue.put(Event::Disconnected { conn: self.conn });
+    }
+}
+
+/// End the writer and remove the line before giving up the number.
 struct Ended<'a> {
     rt: &'a Sidecars,
     conn: Conn,
@@ -44,7 +56,6 @@ impl Drop for Ended<'_> {
     fn drop(&mut self) {
         lock(&self.rt.conns).remove(&self.conn);
         self.writer.abort();
-        self.rt.queue.put(Event::Disconnected { conn: self.conn });
     }
 }
 
@@ -98,13 +109,17 @@ impl Sidecars {
         }
     }
 
+    pub(crate) fn reserve(&self) -> Reserved<'_> {
+        Reserved { rt: self, conn: Conn(self.next_conn.fetch_add(1, Ordering::Relaxed)) }
+    }
+
     /// One connection, from the upgrade to its end (3.1, 3.6): its number from one counter of
     /// the process; a reader that puts each authenticated frame in the queue against the
     /// connection's share, `hello` first within its bound; a writer of what `publish` gave,
     /// through the buffer, with its pings; the silence bound. Its end is `Disconnected`.
-    pub(super) async fn connection(&self, socket: WebSocket, authenticate: Authenticate) {
+    pub(crate) async fn connection(&self, reserved: Reserved<'_>, socket: WebSocket, authenticate: Authenticate) {
+        let conn = reserved.conn;
         let b = self.s.bounds;
-        let conn = Conn(self.next_conn.fetch_add(1, Ordering::SeqCst));
         let (out, mut rx) = mpsc::channel::<FromDaemon>(b.buffer.max(1));
         let (end, order, write_out) = (Arc::new(Notify::new()), Arc::new(Notify::new()), Arc::new(Notify::new()));
         lock(&self.conns).insert(conn, Line { out, end: Arc::clone(&end), order: Arc::clone(&order), write_out: Arc::clone(&write_out) });

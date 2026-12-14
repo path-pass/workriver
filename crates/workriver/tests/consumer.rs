@@ -250,6 +250,8 @@ fn a_frame_of_a_superseded_connection_changes_nothing() {
     assert_ne!(old, new);
     let m = message(&t, "one");
     let action = t.row(&m).action();
+    t.tell(Event::Disconnected { conn: old });
+    t.tell(Event::LinkLost { conn: old });
     t.tell(Event::Frame { conn: old, frame: ended(action, p::EntryResult::NotDone, Some(reason::REFUSED), None) });
     t.run();
     assert_eq!(t.state(&m).0, State::Begun, "a frame of the old connection is no report");
@@ -2826,4 +2828,18 @@ fn x25_team_stopped_while_x2_cannot_write_its_close() {
     let tokens: i64 = db.query_row("SELECT count(*) FROM token WHERE agent_id=?1 AND generation=?2", (x.as_str(), g), |r| r.get(0)).unwrap();
     let spawned = t.m.out.lock().unwrap().iter().filter(|o| matches!(o, Out::Spawn(a, n, _) if *a == x && *n == g)).count();
     assert_eq!((tokens, spawned), (0, 0), "X25's team check");
+}
+
+#[test]
+fn a_lost_first_look_still_asks_for_the_launch_time_on_reopening() {
+    let (t, x, g) = resuming();
+    t.restart_quiet();
+    let took_time = |e: &Event| matches!(e, Event::Report {
+        agent, generation, report: agents::Report::Observed { left: Some(_), .. }
+    } if *agent == x && *generation == g);
+    assert!(t.queue.borrow().iter().any(took_time));
+    t.queue.borrow_mut().retain(|e| !took_time(e));
+    t.handle(Event::LinkOpened { machine: t.k.w.n.me.clone() });
+    assert!(t.queue.borrow().iter().any(took_time), "the first answer was lost");
+    t.no_failures();
 }

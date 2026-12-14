@@ -138,8 +138,8 @@ pub struct Consumer {
     unsure: HashSet<(AgentId, u32)>,
     /// The agents whose row it could not read when it began.
     unreadable: HashSet<AgentId>,
-    /// The generations met `starting` in this consumer's life, whose launch timer it asked for
-    /// (sidecar.md 2.7: once per generation, when first met).
+    /// Generations whose launch this consumer ordered or whose deadline
+    /// reached it. A look lost with a link supplied no deadline.
     met: HashSet<(AgentId, u32)>,
     /// The sweeps asked whose `Swept` has not come back: not asked again meanwhile (its one
     /// end comes, sidecar.md 6.0 B7).
@@ -266,11 +266,25 @@ impl Consumer {
                 let r = self.apply(ag, &agent, b.generation, &b.file, &frame);
                 self.failed(ag, &agent, r, &mut out);
             }
-            Event::Disconnected { conn } => {
+            Event::LinkOpened { machine } => {
+                // O3 is a fresh look. A report in flight on the old link
+                // cannot arrive on this one.
+                if machine == *ag.me() {
+                    if let Some(ids) = pass_agents(ag, &mut out) {
+                        for id in ids {
+                            self.entry(&id).looking = None;
+                            let r = self.observe(ag, &id, now, &mut out);
+                            self.failed(ag, &id, r, &mut out);
+                        }
+                    }
+                }
+            }
+            Event::LinkLost { conn } | Event::Disconnected { conn } => {
+                let lost = matches!(event, Event::LinkLost { .. });
                 let Some(agent) = self.conns.remove(&conn) else { return out };
                 let Some(e) = self.agents.get_mut(&agent).filter(|e| e.bound.as_ref().map(|b| b.conn) == Some(conn)) else { return out };
-                e.bound = None;
-                let r = self.observe(ag, &agent, now, &mut out);
+                let bound = e.bound.take().unwrap();
+                let r = if lost { ag.lost(&agent, bound.generation) } else { self.observe(ag, &agent, now, &mut out) };
                 self.failed(ag, &agent, r, &mut out);
                 self.retire(ag, &agent);
             }
@@ -728,7 +742,7 @@ impl Consumer {
             return Ok(());
         }
         entry.looking = Some((g, false));
-        let starting = a.state == AgentState::Starting && self.met.insert((id.clone(), g));
+        let starting = a.state == AgentState::Starting && !self.met.contains(&(id.clone(), g));
         self.order(ag, MachineOrder::Observe { agent: id.clone(), generation: g, starting }, out);
         Ok(())
     }
@@ -933,6 +947,7 @@ impl Consumer {
                     }
                 }
                 let Some(left) = left.filter(|_| a.state == AgentState::Starting) else { return Ok(()) };
+                self.met.insert((id.clone(), g));
                 left
             }
             Report::Accepted { left } | Report::Deadline { left } | Report::KillDeferred { left } => {

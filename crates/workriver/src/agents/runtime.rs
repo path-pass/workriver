@@ -406,6 +406,11 @@ pub enum Event {
     Frame { conn: Conn, frame: ToDaemon },
     #[cfg_attr(feature = "stand-in", serde(skip))]
     Disconnected { conn: Conn },
+    /// Only this link ended. No observation of a process was made.
+    #[cfg_attr(feature = "stand-in", serde(skip))]
+    LinkLost { conn: Conn },
+    #[cfg_attr(feature = "stand-in", serde(skip))]
+    LinkOpened { machine: crate::ids::MachineId },
     /// A sidecar child this daemon spawned exited.
     ChildExited { agent: AgentId, child: ChildId, generation: u32, error: Option<String> },
     /// Rows were committed: the store's change notice.
@@ -533,7 +538,7 @@ pub enum Killed {
 /// What a look that cannot say a start is dead saw (sidecar.md 2.6), for the page (page.md
 /// 5.3 rows 1, 2, 8 and 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Unknown {
     /// The instance lock is held (by its sidecar, or by nothing identified).
     Held,
@@ -548,7 +553,7 @@ pub enum Unknown {
 /// What this machine shows of a generation with no connection (runtime.md 12.2). `alive` is
 /// not asked: it is the binding the consumer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "stand-in", derive(serde::Serialize, serde::Deserialize))]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Observed {
     Dead,
     NotKnown(Unknown),
