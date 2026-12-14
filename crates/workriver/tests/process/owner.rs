@@ -1,30 +1,40 @@
 //! The runner owns the directory, including when a killed case cannot run Drop.
 //! A role registers before doing any work. Renaming the register closes admission:
-//! a fixture racing cleanup either left its stop channel or cannot start.
+//! a fixture racing cleanup either left its identity or cannot start.
 use super::*;
 use std::fs;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use workriver_sidecar::process::{self, System};
+use workriver_sidecar::testing::signal_checked;
 
 const REGISTER: &str = "WORKRIVER_CASE_REGISTER";
+const CASE: &str = "WORKRIVER_CASE_ID";
 
-pub fn register(args: &[String]) {
+fn identity(name: &str) -> (u32, u64) {
+    let (pid, start) = name.split_once('-').unwrap();
+    (pid.parse().unwrap(), start.parse().unwrap())
+}
+
+pub fn register(is_case: bool) {
     let Some(register) = std::env::var_os(REGISTER) else { return };
-    let Some(role) = args.get(1) else { return };
-    let stop = match role.as_str() {
-        "--host" => Path::new(args.last().unwrap()).parent().unwrap().parent().unwrap().join("end"),
-        "--fake-harness" => PathBuf::from(std::env::var_os("FAKE_STOP").unwrap()),
-        "--shape" => PathBuf::from(&args[3]),
-        "--linger" => PathBuf::from(&args[2]),
-        "--named" => Path::new(&args[2]).with_extension("stop"),
-        // A daemon may be stopped (B2). It has no stop channel.
-        "--daemon" => PathBuf::from("daemon"),
-        _ => return,
-    };
     let pid = std::process::id();
     let start = process::start(pid).unwrap();
-    let name = PathBuf::from(register).join(format!("{pid}-{start}"));
-    std::os::unix::fs::symlink(stop, name).expect("the runner still owns this case");
+    let name = format!("{pid}-{start}");
+    if is_case {
+        // SAFETY: at the case's entry, before any other thread starts.
+        unsafe { std::env::set_var(CASE, name) };
+    } else {
+        let path = PathBuf::from(register).join(name);
+        fs::File::create_new(&path).expect("the runner still owns this case");
+        // The directory could have been renamed during the create.
+        assert!(path.exists(), "the runner already closed this case");
+    }
+}
+
+/// The case can outlive several daemons. Only its death cancels a hold.
+pub fn case_gone() -> impl Fn() -> bool {
+    let case = std::env::var(CASE).ok().map(|name| identity(&name));
+    move || case.is_some_and(|(pid, start)| process::runs(&System, pid, start) == Ok(false))
 }
 
 /// Keep the owner outside the caller's process group so it can also clean up
@@ -66,40 +76,39 @@ pub fn own(name: &str, parent: u32) -> bool {
     let closed = root.join("closed");
     fs::rename(live, &closed).unwrap();
     let mut left = Vec::new();
+    let mut unread = std::collections::BTreeSet::new();
     for entry in fs::read_dir(&closed).unwrap() {
         let entry = entry.unwrap();
         let file = entry.file_name();
-        let (pid, start) = file.to_str().unwrap().split_once('-').unwrap();
-        let (pid, start) = (pid.parse().unwrap(), start.parse().unwrap());
-        if !process::runs(&System, pid, start).unwrap() {
-            continue;
-        }
-        let stop = fs::read_link(entry.path()).unwrap();
-        if stop == Path::new("daemon") {
-            workriver_sidecar::testing::signal_checked(pid, start, libc::SIGKILL);
-        } else if stop.parent().unwrap().is_dir() {
-            assert!(stop.starts_with(&root));
-            fs::write(stop, "").unwrap();
-        }
-        left.push((pid, start));
-    }
-    // A child still before exec cannot register yet. Removing the marker
-    // cancels it, even if the case had killed the daemon that forked it.
-    for entry in fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path();
-        for marker in ["data.forked", "data.other-forked"] {
-            let file = path.join(marker);
-            if file.is_file() {
-                fs::remove_file(file).unwrap();
+        let (pid, start) = identity(file.to_str().unwrap());
+        match process::runs(&System, pid, start) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(why) => {
+                // The send checks the identity independently. Still fail the case.
+                unread.insert((pid, start, why));
             }
         }
+        signal_checked(pid, start, libc::SIGKILL);
+        left.push((pid, start));
     }
+    let mut survivors = left.clone();
     let end = Instant::now() + READ_BACK;
-    while left.iter().any(|&(p, s)| process::runs(&System, p, s).unwrap()) {
-        assert!(Instant::now() < end, "could not end fixtures of {name}: {left:?}");
+    loop {
+        survivors.retain(|&(p, s)| match process::runs(&System, p, s) {
+            Ok(runs) => runs,
+            Err(why) => {
+                unread.insert((p, s, why));
+                true
+            }
+        });
+        if survivors.is_empty() || Instant::now() >= end {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     dir.close().unwrap();
+    assert!(survivors.is_empty() && unread.is_empty(), "could not end fixtures of {name}: exit unconfirmed {survivors:?}, read failures {unread:?}");
     if name == "killed_while_held" && !cancelled {
         assert_eq!(status.signal(), Some(libc::SIGKILL));
         assert!(!left.is_empty(), "the owner had no held process to end");
@@ -115,8 +124,11 @@ pub fn killed_while_held() {
     let hold = dir.path().join("hold");
     let mut c = Case::lead(Opts { hold: Some(hold.clone()), ..Opts::default() });
     fs::write(hold, "").unwrap();
-    c.start_x_held();
+    let x = c.start_x_held();
+    let (pid, start) = sidecar_of(&c.dir(&x)).unwrap();
+    // This worker cannot notice the case's death. Only the owner can end it.
+    assert!(signal_checked(pid, start, libc::SIGSTOP));
     let me = std::process::id();
-    workriver_sidecar::testing::signal_checked(me, process::start(me).unwrap(), libc::SIGKILL);
+    signal_checked(me, process::start(me).unwrap(), libc::SIGKILL);
     panic!("the case was not killed");
 }

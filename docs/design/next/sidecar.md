@@ -3911,10 +3911,22 @@ Only the guard for the whole case applies while waiting for the test daemon to
 be ready, for a claim or for the launch time to be recorded before start. It
 also applies when W6 asks again after losing the result and when W7 recovers
 an interrupted close. Both read a recorded outcome without running another sweep.
-A hold lasts until release. For the local cases the runner owns the temporary directory
-outside the case process. Even if that process is killed, it cancels holds before exec,
-ends fixtures through their stop files and checks their pid and start time. A daemon
-without a stop file is ended only after its recorded start is checked again.
+A hold lasts until release while the case lives. For each local case a separate
+owner keeps the temporary directory. Before doing any work, each fixture with
+the register in its environment creates a file named by its pid and start time.
+When the case exits, the owner closes registration by renaming the directory,
+sends KILL to each live registered fixture after rechecking its identity and
+waits up to 3 s for their exit. It removes the temporary directory even on
+timeout and reports any survivors. A successful case that left a live fixture
+for its owner to end fails.
+
+If both owner and case die, the temporary directory remains. Hosts and test
+daemons watch the case's pid and start time even during a hold. A host's exit
+closes its pipe to the fake harness. Before exec, N1's worker checks a record
+lock held by the case, so killing the daemon alone leaves the worker held.
+N1's other child checks that the case is still its parent. Fixtures unable
+to run these checks (for example, stopped processes), helpers without a case
+watch and harnesses that ignore EOF can survive without the owner.
 
 On a quiet machine run `cargo test --locked -p workriver --test process -- --ignored`
 for the elapsed-time checks. These include the upper limits on reporting a launch
@@ -4032,12 +4044,12 @@ is the tests' binary in a role that only waits, unless the shape says otherwise.
 reads each shape's relation to the harness (parent, group, session, what its marker read
 gives) before it acts, and fails on a shape that is not what it says.**
 
-Every process of a shape ends through its own stop channel (the stop file, or on macOS
-the FIFO beside it for those that are `/bin/sh`), and each line it writes carries the start
-its creator read while it held the process; **the test's guards end nothing by a number**:
-what the test holds it ends by its handle, the rest through those channels (the fake
-harness and the member of its group watch a stop file of their own), and every recorded
-identity is checked gone after each test by reads that fail the test when they fail.
+Each shape has a stop channel (the stop file, or on macOS the FIFO beside it for
+`/bin/sh`). Each line it writes carries the start its creator read while it held
+the process. **The shapes guard inside the case ends nothing by a number.** It
+uses a handle for processes it holds and the stop channels for the rest. The fake
+harness and the member of its group watch a stop file of their own. The guard
+checks that every recorded identity is gone and fails the test if a read fails.
 
 | Shape | Is |
 |---|---|

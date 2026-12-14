@@ -103,7 +103,7 @@ fn main() {
             .try_init();
     }
     let args: Vec<String> = std::env::args().collect();
-    owner::register(&args);
+    owner::register(args.get(1).is_some_and(|a| a == "--case"));
     let code = match args.get(1).map(String::as_str) {
         Some("--fake-harness") => {
             // A harness that makes a file and a directory in its working directory, as a
@@ -169,11 +169,12 @@ fn host(args: &[String]) -> i32 {
         std::env::set_var("FAKE_LINGER", dir.join("linger"));
     }
     // The case's channel to it: `die-<generation>` ends it as a crash would, `end` (the case's
-    // cleanup) likewise. Never a signal from the case.
+    // cleanup) likewise. Watch the case itself too, including during every hold.
     let (die, end) = (dir.join(format!("die-{generation}")), data.join("end"));
+    let case_gone = owner::case_gone();
     std::thread::spawn(move || {
         loop {
-            if die.exists() || end.exists() {
+            if die.exists() || end.exists() || case_gone() {
                 let _ = std::fs::remove_file(&die);
                 // SAFETY: ends this very process at once, as a crash would.
                 unsafe { libc::_exit(137) };
@@ -205,6 +206,14 @@ fn host(args: &[String]) -> i32 {
 /// with its sidecar held (the file `<data>.hold`) and posts nothing. Then it writes `ready` in
 /// the data directory: the things posted, or the worker's id, a line each.
 fn daemon(args: &[String]) -> i32 {
+    let case_gone = owner::case_gone();
+    std::thread::spawn(move || {
+        while !case_gone() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: end this process even if a daemon thread is held.
+        unsafe { libc::_exit(137) };
+    });
     let data = PathBuf::from(&args[0]);
     let port: u16 = args[1].parse().unwrap();
     let flag = |f: &str| args.iter().any(|a| a == f);
@@ -359,7 +368,12 @@ fn daemon(args: &[String]) -> i32 {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                 });
-                c.local().gate(sidecars::Gates { written: Some(at_written), forked: Some((data.with_extension("forked"), data.with_extension("go2"))), listing: None, ..sidecars::Gates::default() });
+                let case = std::fs::File::open(data.with_extension("case")).unwrap();
+                c.local().gate(sidecars::Gates {
+                    written: Some(at_written),
+                    forked: Some((data.with_extension("forked"), data.with_extension("go2"), Arc::new(case))),
+                    ..sidecars::Gates::default()
+                });
                 vec![c.start_x_unwaited().as_str().to_owned()]
             } else if let Some(shapes) = args.iter().position(|a| a == "--shapes").map(|i| args[i + 1].clone()) {
                 // The worker up with these shapes of its harness; the test's guard reads the
@@ -2640,6 +2654,7 @@ fn linger(stop: &Path) -> i32 {
 /// `stop`. Its handle comes on the channel once it has made its exec.
 fn other_child(at: &Path, go: &Path, stop: &Path) -> std::sync::mpsc::Receiver<Child> {
     use std::os::unix::ffi::OsStrExt;
+    let case = std::process::id() as libc::pid_t;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
     let (a, g, s) = (c(at), c(go), c(stop));
     let stop = stop.to_path_buf();
@@ -2656,7 +2671,7 @@ fn other_child(at: &Path, go: &Path, stop: &Path) -> std::sync::mpsc::Receiver<C
                 }
                 let pause = libc::timespec { tv_sec: 0, tv_nsec: 10_000_000 };
                 loop {
-                    if libc::access(a.as_ptr(), libc::F_OK) != 0 {
+                    if libc::getppid() != case || libc::access(a.as_ptr(), libc::F_OK) != 0 {
                         libc::_exit(1);
                     }
                     if libc::access(g.as_ptr(), libc::F_OK) == 0 || libc::access(s.as_ptr(), libc::F_OK) == 0 {
@@ -2691,6 +2706,15 @@ fn n1() {
         let owner = Owner::new();
         let data = owner.data.clone();
         let port = free_port();
+        // A POSIX record lock ends with the case, even while the forked child
+        // holds copies of the daemon's descriptors and the daemon is gone.
+        let case = std::fs::File::create(data.with_extension("case")).unwrap();
+        // SAFETY: a whole-file write lock on our own open descriptor.
+        unsafe {
+            let mut lock: libc::flock = std::mem::zeroed();
+            lock.l_type = libc::F_WRLCK as _;
+            assert_eq!(libc::fcntl(case.as_raw_fd(), libc::F_SETLK, &lock), 0);
+        }
         let mut d = DaemonProcess::spawn(&data, port, &["--world", "", "--gated"]);
         let x = AgentId::parse(&d.ready(&data)[0]).unwrap();
         let xdir = data.join("agents").join(x.as_str());
