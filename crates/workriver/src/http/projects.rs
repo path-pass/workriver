@@ -53,11 +53,12 @@ pub(super) fn harnesses(link: Arc<Server>) -> Router<Arc<Entry>> {
 }
 
 #[derive(Serialize, TS)]
-#[serde(untagged)]
+#[serde(rename_all = "snake_case")]
 #[ts(export_to = "wire.ts")]
 pub(super) enum HarnessAnswer {
+    Added,
+    #[serde(untagged)]
     Found(Inspection),
-    Added { added: bool },
 }
 
 async fn add_harnesses(axum::Extension(link): axum::Extension<Arc<Server>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<HarnessAnswer> {
@@ -65,7 +66,7 @@ async fn add_harnesses(axum::Extension(link): axum::Extension<Arc<Server>>, call
     let request: HarnessRequest = body(&b)?;
     blocking(move || Ok(axum::Json(match link.harnesses(&called.caller, &id, request)? {
         Some(found) => HarnessAnswer::Found(found),
-        None => HarnessAnswer::Added { added: true },
+        None => HarnessAnswer::Added,
     }))).await
 }
 

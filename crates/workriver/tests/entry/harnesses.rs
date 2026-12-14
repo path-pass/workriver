@@ -191,7 +191,7 @@ echo '2.1.340 (Claude Code)'
     assert_eq!(post(s.port, &route(), &user, &confirm).status, 422);
     assert_eq!(rows(), json!([]));
     let ask = json!({"confirm":changed["request"]});
-    assert_eq!(ok(post(s.port, &route(), &user, &ask))["added"], true);
+    assert_eq!(ok(post(s.port, &route(), &user, &ask)), "added");
     assert_eq!(rows()[0]["version"], "2.1.341");
     assert_eq!(post(s.port, &route(), &user, &ask).status, 422);
 }
@@ -280,7 +280,7 @@ fn w33_a_failed_second_insert_leaves_neither_program() {
     let rows = || ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"].clone();
     assert_eq!(rows(), json!([]));
     db.execute_batch("DROP TRIGGER refuse_second").unwrap();
-    assert_eq!(ok(ask(check()))["added"], true);
+    assert_eq!(ok(ask(check())), "added");
     assert_eq!(rows().as_array().unwrap().len(), 2);
 }
 

@@ -327,7 +327,7 @@ export type Harness = { harness: string, installed: boolean, path: string | null
  */
 models: string | null, seen_at_ms: number, passed_version: string | null, check_result: string | null, check_summary: string | null, checked_at_ms: number | null, quota_seen_at_ms: number | null, };
 
-export type HarnessAnswer = Inspection | { added: boolean, };
+export type HarnessAnswer = "added" | Inspection;
 
 export type HarnessRequest = { "programs": Array<Program> } | { "confirm": string };
 

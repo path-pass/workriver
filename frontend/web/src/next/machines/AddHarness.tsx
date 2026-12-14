@@ -46,10 +46,7 @@ function Programs({ machine, close }: { machine: Machine; close: () => void }) {
       return
     }
     const r = answer.value
-    if ('added' in r) {
-      if (r.added) close()
-      return
-    }
+    if (r === 'added') return close()
     setFound(r)
     setChanged(!!confirm)
   }

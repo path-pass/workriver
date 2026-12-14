@@ -183,6 +183,18 @@ it('checks only the chosen program, draws its version as text and invalidates th
   expect(harnesses).toHaveBeenCalledTimes(1)
 })
 
+it('closes the dialog when the machine answers that the program was added', async () => {
+  const { harnesses } = await import('../api/calls')
+  await show()
+  await act(async () => card('here').querySelector<HTMLButtonElement>('[data-add-harness]')!.click())
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  await act(async () => dialog.querySelector<HTMLInputElement>('input[value="claude"]')!.click())
+  vi.mocked(harnesses).mockResolvedValueOnce('added')
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[data-confirm]')!.click())
+  expect(harnesses).toHaveBeenLastCalledWith('here', { confirm: 'check' })
+  expect(dialog.isConnected).toBe(false)
+})
+
 it('editing a missing path keeps the other program visible without confirming the old result', async () => {
   const { harnesses } = await import('../api/calls')
   vi.mocked(harnesses).mockResolvedValueOnce({ request: 'one', machine: 'here', programs: [
