@@ -5268,6 +5268,9 @@ macro_rules! link_case {
 }
 
 const CASES: &[(&str, fn())] = &[
+    ("link_removed_machine", link::removed_machine),
+    ("link_different_command_table", link::different_command_table),
+    ("link_hello_uses_the_token", link::hello_uses_the_token),
     ("link_disconnect", link::disconnect),
     ("link_wait_fails_on_a_failed_start", link::wait_failure),
     ("exited_before_reaping", exited_before_reaping),

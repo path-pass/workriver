@@ -145,6 +145,74 @@ pub fn host(dir: &Path) {
     }
 }
 
+/// A real machine and a data service with its consumer stopped so the
+/// test can inspect exactly what the entry queued.
+fn with_link(
+    prepare: impl FnOnce(&mut workriver::link::server::Server),
+    check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle),
+) {
+    let owner = Owner::new();
+    let root = owner.data.parent().unwrap();
+    let mut opened = open(&owner.data, 0, &Opts::default()).unwrap().opened;
+    let n = node::Node::over(tempfile::tempdir().unwrap(), node::mid(node::A), opened.parts());
+    let w = World::on(n);
+    let bound = Bound::Sidecar { agent: w.manager.id.clone(), generation: w.manager.generation };
+    let token = w.n.b.write(|u| access::issue(w.n.b, u, &bound)).unwrap();
+    let mut server = opened.machine_server();
+    prepare(&mut server);
+    let server = Arc::new(server);
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let listener = rt.block_on(workriver::link::server::Listener::bind(&owner.data)).unwrap();
+    let service = rt.spawn(listener.serve(server.clone()));
+    let port = free_port();
+    #[cfg(target_os = "macos")]
+    assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
+    let mut machine = Service::start(root, "--link-machine-service", port, "check");
+    until("machine bound", || {
+        machine.check();
+        server.bound(&w.n.me)
+    });
+    check(&server, &w, port, token.expose(), opened.handle());
+    machine.kill();
+    service.abort();
+}
+
+pub fn removed_machine() {
+    with_link(|_| {}, |_, w, port, token, _| {
+        assert_eq!(upgrade_status(port, Some(token)), 101);
+        w.n.raw().execute("UPDATE machine SET state='removed' WHERE id=?1", [w.n.me.as_str()]).unwrap();
+        assert_eq!(upgrade_status(port, Some(token)), 401, "a machine removed after opening");
+    });
+}
+
+pub fn different_command_table() {
+    with_link(|_| {}, |_, w, port, token, _| {
+        assert_eq!(upgrade_status(port, Some(token)), 101);
+        w.n.raw().execute("UPDATE machine SET command_table=?2 WHERE id=?1", [w.n.me.as_str(), &workriver_unit::new_id()]).unwrap();
+        assert_eq!(upgrade_status(port, Some(token)), 401, "another command table after opening");
+    });
+}
+
+pub fn hello_uses_the_token() {
+    use futures_util::StreamExt;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    with_link(|server| {
+        server.notice = Some(Arc::new(move |e| {
+            if let Event::Connected { agent, generation, .. } = e { tx.try_send((agent.clone(), *generation)).unwrap(); }
+        }));
+    }, |_, w, port, token, _| {
+        let mut ws = Ws::connect(port, token);
+        assert!(ws.send(hello(&AgentId::parse(&workriver_unit::new_id()).unwrap(), 9)));
+        ws.rt.block_on(async {
+            tokio::select! {
+                message = rx.recv() => assert_eq!(message.unwrap(), (w.manager.id.clone(), w.manager.generation)),
+                _ = ws.s.next() => panic!("hello refused or connection ended"),
+                _ = tokio::time::sleep(BOUND) => panic!("hello did not reach the queue"),
+            }
+        });
+    });
+}
+
 pub fn data_service(args: &[String]) -> i32 {
     let root = Path::new(&args[0]);
     let data = root.join("data");

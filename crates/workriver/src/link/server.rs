@@ -348,16 +348,8 @@ impl Binding<'_> {
             }
             Up::Frame { conn, frame } => {
                 let Some((conn, c)) = self.current(|b| b.sidecars.get(&conn).filter(|s| !s.closing).map(|s| (s.conn, s.caller.clone()))).flatten() else { return Ok(()) };
-                let judged = tokio::task::spawn_blocking(move || {
-                    let (agent, event) = parts.agents.frame(&c, conn, frame)?;
-                    if let Event::Connected { generation, hello, .. } = &event
-                        && (hello.agent != agent.as_str() || hello.generation != *generation)
-                    {
-                        return Err(access::Error::NotAuthenticated("hello differs from the token".into()));
-                    }
-                    Ok(event)
-                }).await?;
-                let Ok(event) = judged else {
+                let judged = tokio::task::spawn_blocking(move || parts.agents.frame(&c, conn, frame)).await?;
+                let Ok((_, event)) = judged else {
                     self.server.publish(conn, FromDaemon::Refused { reason: "sidecar identity".into() });
                     self.server.hang_up(conn);
                     return Ok(());
