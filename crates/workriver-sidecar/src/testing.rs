@@ -1006,7 +1006,7 @@ pub mod shapes {
     use crate::process::{Row, System, Table, Var};
 
     /// How long the guard waits for one process to go.
-    const WAIT: Duration = Duration::from_secs(10);
+    pub const WAIT: Duration = Duration::from_secs(10);
 
 /// Every process a fixture of the running test recorded (pid and start), as it was recorded:
 /// after the test, each must be gone, whether it is still this process's child or not.
@@ -1167,13 +1167,24 @@ impl Drop for Shapes {
         /// pid and start.
         pub fn read(&mut self) {
             let until = Instant::now() + WAIT;
-            while !self.list.exists() && Instant::now() < until {
+            while self.try_read().is_none() {
+                assert!(Instant::now() < until, "the shapes started");
                 std::thread::sleep(Duration::from_millis(10));
             }
-            for l in std::fs::read_to_string(&self.list).expect("the shapes started").lines() {
+        }
+
+        /// Read the list once, returning None only if it has not been published.
+        pub fn try_read(&mut self) -> Option<()> {
+            let text = match std::fs::read_to_string(&self.list) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+                Err(e) => panic!("cannot read the shapes: {e}"),
+            };
+            for l in text.lines() {
                 let w: Vec<&str> = l.split_whitespace().collect();
                 self.procs.insert(w[1].to_string(), (w[2].parse().unwrap(), w[3].parse().unwrap()));
             }
+            Some(())
         }
     }
 }

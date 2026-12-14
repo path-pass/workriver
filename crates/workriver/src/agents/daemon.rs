@@ -434,6 +434,12 @@ impl Handle {
         self.shared.next().expect("the test machine does not stop its queue")
     }
 
+    /// Take the next event in queue order without waiting for one to arrive.
+    #[cfg(feature = "stand-in")]
+    pub fn try_report(&self) -> Option<Event> {
+        self.shared.lock().take(Instant::now())
+    }
+
     /// Every `Swept` of `action` that waits in the queue (a runtime's test).
     #[cfg(test)]
     pub fn swept(&self, action: &ActionId) -> Vec<crate::agents::runtime::Swept> {

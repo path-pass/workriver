@@ -104,7 +104,9 @@ pub fn machine_service(args: &[String]) -> i32 {
             }
             // Hold the exit on the reporting machine. When that machine
             // dies the report goes with it and the data service sees EOF.
-            "exited" if path.join("wait-exit").exists() => wait(|| !path.join("wait-exit").exists()),
+            "exited" if path.join("wait-exit").exists() => {
+                Fixture.until("release the exit report", End::TestAction, || (!path.join("wait-exit").exists()).then_some(()));
+            }
             "end:done" => {
                 if path.join("T2").exists() {
                     let worker = AgentId::parse(&fs::read_to_string(path.join("worker")).unwrap()).unwrap();

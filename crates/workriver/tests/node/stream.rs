@@ -37,20 +37,31 @@ impl Stream {
     pub fn change(&mut self, kind: &str) -> Value {
         let by = Instant::now() + Duration::from_secs(10);
         loop {
-            let left = by.checked_duration_since(Instant::now()).unwrap_or_else(|| panic!("no {kind} notice"));
-            self.reader.get_ref().set_read_timeout(Some(left)).unwrap();
-            let (event, notice) = self.next();
-            assert_eq!(event, "change");
-            if notice["kinds"].as_array().unwrap().iter().any(|k| k == kind) { return notice }
+            if let Some(notice) = self.next_change(kind, by) { return notice }
         }
+    }
+
+    /// Check one event, leaving the caller to decide whether to read another.
+    pub fn next_change(&mut self, kind: &str, by: Instant) -> Option<Value> {
+        let (event, notice) = self.next_by(Some(by));
+        assert_eq!(event, "change");
+        notice["kinds"].as_array().unwrap().iter().any(|k| k == kind).then_some(notice)
     }
 
     /// The next event that is not a keep-alive: its name and data. The body is chunked: the
     /// size lines are passed over.
     pub fn next(&mut self) -> (String, Value) {
+        self.next_by(None)
+    }
+
+    fn next_by(&mut self, by: Option<Instant>) -> (String, Value) {
         let (mut name, mut data) = (String::new(), String::new());
         loop {
             let mut line = String::new();
+            if let Some(end) = by {
+                let left = end.checked_duration_since(Instant::now()).expect("no change in time");
+                self.reader.get_ref().set_read_timeout(Some(left)).unwrap();
+            }
             assert_ne!(self.reader.read_line(&mut line).expect("an event in time"), 0, "stream ended before its event");
             let line = line.trim_end_matches(['\r', '\n']);
             if let Some(n) = line.strip_prefix("event:") {
