@@ -1,4 +1,4 @@
-//! `workriver-next seed --data <dir> --profile small|year|demo --seed N` (page.md 21.3, A0;
+//! `workriver-next seed --data <dir> --profile empty|small|year|demo --seed N` (page.md 21.3, A0;
 //! perf.md 5): a new data directory holding a profile of made-up records, written through
 //! the owners' functions.
 //!
@@ -51,7 +51,7 @@ use workriver_unit::Backend;
 
 use crate::access::chat::Routed;
 use crate::access::{self, AgentRef, Bound, Caller, Connection, Standing};
-use crate::agents::{self, AccessFacts, Agent, AgentState, AgentThings, By, RoleScope, Start, WorkFacts};
+use crate::agents::{self, AccessFacts, Agent, AgentState, AgentThings, By, Detected, RoleScope, Start, WorkFacts};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId};
 use crate::merges::{self, Merges, Way};
@@ -266,8 +266,47 @@ struct Gen {
     held: bool,
 }
 
+/// The harnesses `seed` was given by path (`--harness NAME=PATH`): each names an adapter of
+/// the table (`codex`, `claude`) once, with an absolute path to a file that can be read. Checked
+/// before anything is touched; a wrong one is refused with one line.
+pub fn harnesses(args: &[String], exe: &Path) -> anyhow::Result<Vec<Detected>> {
+    let mut out: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for g in args {
+        let Some((name, path)) = g.split_once('=') else { anyhow::bail!("--harness {g}: give it as NAME=PATH") };
+        if !["codex", "claude"].contains(&name) {
+            anyhow::bail!("--harness {g}: no adapter for the harness {name:?} (codex, claude)");
+        }
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() {
+            anyhow::bail!("--harness {g}: the path must be absolute");
+        }
+        let meta = std::fs::metadata(&path).with_context(|| format!("--harness {g}: {} cannot be read", path.display()))?;
+        if !meta.is_file() {
+            anyhow::bail!("--harness {g}: {} is not a regular file", path.display());
+        }
+        if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 == 0 {
+            anyhow::bail!("--harness {g}: {} is not executable", path.display());
+        }
+        if out.iter().any(|(n, _)| n == name) {
+            anyhow::bail!("--harness {g}: {name} is given twice");
+        }
+        out.push((name.to_owned(), path));
+    }
+    // The fake harness under both names the agents are started with, but a harness given by
+    // path, whose version is not read (its handshake says it).
+    let path = exe.display().to_string();
+    let detected: Vec<Detected> = ["codex", "claude"]
+        .iter()
+        .map(|h| match out.iter().find(|(n, _)| n == h) {
+            Some((_, p)) => Detected { harness: (*h).into(), path: p.display().to_string(), version: None, models: None },
+            None => Detected { harness: (*h).into(), path: path.clone(), version: Some("fake".into()), models: None },
+        })
+        .collect();
+    Ok(detected)
+}
+
 /// Writes profile `p` with `seed` into the new data directory `data`.
-pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
+pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Result<Report> {
     let began = Instant::now();
     p.check().map_err(|e| anyhow!("{e}"))?;
     // The records name the directory (an agent's place is under it): named whole.
@@ -281,7 +320,7 @@ pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
     // opens it meanwhile.
     let result = super::claim(data).and_then(|claim| {
         claim.seeded(data)?;
-        generate(data, claim.me.clone(), p, seed, at)
+        generate(data, claim.me.clone(), p, seed, at, local)
     });
     workriver_unit::seeded::stop();
     let (p, files, rows, counted, spent) = result?;
@@ -289,7 +328,7 @@ pub fn run(data: &Path, p: Profile, seed: u64) -> anyhow::Result<Report> {
     Ok(Report { profile: p.name, seed, seconds: began.elapsed().as_secs_f64(), rows: counted, bytes, output_files: files, output_rows: rows, spent })
 }
 
-fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
+fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime, local: &[Detected]) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
     let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::store::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
     shared.write(|u| crate::store::clock::install(u))?;
@@ -302,7 +341,11 @@ fn generate(data: &Path, me: MachineId, p: Profile, seed: u64, at: SystemTime) -
     let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
     let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.facts);
     let mut g = Gen { seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
-    g.setup()?;
+    g.setup(local)?;
+    if g.p.projects == 0 {
+        let counted = crate::store::seed::count(g.page().b)?;
+        return Ok((g.p, 0, 0, counted, g.spent));
+    }
     g.intents()?;
     g.top_up()?;
     // The managers have taken in all but their newest message.
@@ -358,7 +401,7 @@ impl Gen {
 
     // ---- the projects -----------------------------------------------------------------
 
-    fn setup(&mut self) -> anyhow::Result<()> {
+    fn setup(&mut self, local: &[Detected]) -> anyhow::Result<()> {
         let names: Vec<(MachineId, &'static str)> = self.machines.iter().map(|x| (x.me.clone(), x.name)).collect();
         let a = &self.machines[0];
         for (id, name) in &names {
@@ -367,26 +410,12 @@ impl Gen {
         // Each machine's harnesses, as X13 finds them: what a teamlead starts a worker with
         // (T6a's blind reviewers below). A kind of its own (`seeded::kind`): its ids and time
         // are its stream's, so the rows of the run's stream do not move for it.
+        let remote = ["claude", "codex"].map(|h| Detected {
+            harness: h.into(), path: format!("/usr/local/bin/{h}"), version: Some("0.9.1".into()), models: None,
+        });
         for mc in &self.machines {
-            workriver_unit::seeded::kind("harness", || {
-                for h in ["claude", "codex"] {
-                    let row = agents::Harness {
-                        machine: mc.me.clone(),
-                        harness: h.into(),
-                        path: Some(format!("/usr/local/bin/{h}")),
-                        version: Some("0.9.1".into()),
-                        models: None,
-                        seen_at: crate::ids::now(),
-                        passed_version: None,
-                        check_result: None,
-                        check_summary: None,
-                        checked_at: None,
-                        quota_seen_at: None,
-                    };
-                    mc.b.write(|u| agents::dev::put_harness(mc.b, u, &row))?;
-                }
-                Ok::<_, workriver_unit::Fault>(())
-            })?;
+            let found = if mc.me == a.me { local } else { &remote };
+            workriver_unit::seeded::kind("harness", || m("harnesses", agents::record_harnesses(mc.b, &mc.me, found)))?;
         }
         for i in 0..self.p.projects {
             self.minutes(5);

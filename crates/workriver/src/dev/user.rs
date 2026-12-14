@@ -69,20 +69,6 @@ pub fn forget_earlier_start(data: &Path) -> anyhow::Result<()> {
     }
 }
 
-/// What `serve` does first under `data`'s lock, before `node` takes the lock for its life and
-/// opens the store: when no daemon holds the lock, it is taken for a moment and the earlier
-/// start's address removed under it ([`forget_earlier_start`]); when one holds it, nothing is
-/// touched (this start will lose, and that daemon's address is its own).
-pub fn earlier_start_forgotten(data: &Path) -> anyhow::Result<()> {
-    let path = data.join("lock");
-    let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&path).with_context(|| format!("{} cannot be opened", path.display()))?;
-    match lock.try_lock() {
-        Ok(()) => forget_earlier_start(data),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(()),
-        Err(std::fs::TryLockError::Error(e)) => Err(e).with_context(|| format!("{} cannot be locked", path.display())),
-    }
-}
-
 /// Writes this start's address file, whole: its port and its tag, put in place at once, so that
 /// `status` reads all of it or none.
 pub fn write_serving(data: &Path, port: u16, tag: &str) -> anyhow::Result<()> {
@@ -121,9 +107,6 @@ fn write_private(file: &Path, secret: &str) -> anyhow::Result<()> {
 /// this start's instance secret written.
 pub fn before_listening(data: PathBuf) -> BeforeListening {
     Box::new(move |b: &'static Sqlite, instance: &Instance| {
-        // Under the lock: an earlier start's address left by a start that won the lock between
-        // `serve`'s own removal and `node`'s lock is no more this one's than the first.
-        forget_earlier_start(&data)?;
         let secret = access::standing(b, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
         access::end_sessions(b).map_err(|e| anyhow!("the sessions of an earlier start cannot be ended: {e}"))?;
         write_private(&token_file(&data), secret.expose())?;

@@ -1,6 +1,6 @@
 //! The development build (page.md 21.3, A0), behind the feature `dev`: what the executable
-//! `workriver-next` runs. `serve` puts `node` together with the real runtime and the fake
-//! harness as its only harness; `seed` writes a profile of made-up data through the owners'
+//! `workriver-next` runs. `serve` and `machine` use the service link. `seed` prepares
+//! this machine, its harnesses and a profile of made-up data through the owners'
 //! functions. Nothing of the product names this module.
 
 pub mod seed;
@@ -28,12 +28,13 @@ const MACHINE: &str = "machine";
 const SEEDED: &str = "seeded";
 
 /// A data directory held: its lock, and its machine and its tag (sidecar.md 6.2), read or
-/// made under it. Dropped, the lock is let go (`serve` lets it go just before `node` takes it).
+/// made under it. Dropped, the lock is let go along with the data service's lock.
 pub struct Claim {
     pub me: MachineId,
     pub tag: String,
     pub held: Held,
     pub lock: File,
+    _serve: File,
 }
 
 /// The data directory marked held, for as long as this lives: an exclusive lock on the
@@ -75,6 +76,7 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
     // Taken as `node` takes it, by the same function: a lock that is no regular file is
     // refused before anything of the directory is written.
     let lock = node::take_lock(data)?;
+    let _serve = node::serve_lock(data)?;
     let held = held(data)?;
     let me = match machine_of(data)? {
         Some(me) => me,
@@ -85,7 +87,7 @@ pub fn claim(data: &Path) -> anyhow::Result<Claim> {
         }
     };
     let tag = sidecars::tag(data).map_err(|e| anyhow::anyhow!("the data directory's tag: {e}"))?;
-    Ok(Claim { me, tag, held, lock })
+    Ok(Claim { me, tag, held, lock, _serve })
 }
 
 /// Refuses a seeded data directory that is not where it was made: its records name places
@@ -163,7 +165,7 @@ pub fn sidecar_settings(data: &Path, port: u16, exe: &Path, tag: String, path: S
 /// The role `host [--lock-fd <n>] <dir>`: a sidecar with the fake adapter, whose harness is
 /// this executable as `--fake-harness`, taking the instance lock it was born holding as every
 /// sidecar does (sidecar.md 2.2). It and its harness end when the data directory's end file
-/// appears. A launch whose harness is another program (`serve --harness`) gets the adapters'
+/// appears. A launch whose harness is another program (`seed --harness`) gets the adapters'
 /// table's adapter for its harness: that program is a real harness, which the end file does
 /// not end (a close does, 6.1).
 pub fn host(dir: &Path, lock_fd: Option<std::os::fd::RawFd>) -> i32 {

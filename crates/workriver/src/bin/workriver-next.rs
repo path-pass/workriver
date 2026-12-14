@@ -1,11 +1,9 @@
 //! `workriver-next`, the development build's executable (docs/design/next/page.md 21.3, A0),
 //! built only with the feature `dev`; the product's entries are not built yet.
 //!
-//! - `serve --data <dir> --port <n> [--harness NAME=PATH]...`: the next model's daemon on
-//!   `<dir>`, its agents on the fake harness, until it is stopped; a harness given by path is
-//!   that program under its own adapter. Creating `<dir>/end` ends its sidecars and the fake
-//!   harnesses.
-//! - `seed --data <dir> --profile small|year|demo --seed <n>`: a new data directory with that
+//! - `serve` on a prepared data directory, and `machine` beside it.
+//!   The fake harness or the program for each adapter is chosen at seed time.
+//! - `seed --data <dir> --profile empty|small|year|demo --seed <n>`: a new data directory with that
 //!   profile of made-up records; prints what it wrote, with its time and size, as JSON.
 //! - `open --data <dir> [--print] [--port N]`: the page's address with a one-time code, as the
 //!   user (page.md 21.2 rule 2); `--port` names a forward's local port.
@@ -37,19 +35,14 @@ enum Cmd {
         #[arg(long)]
         port: u16,
         #[arg(long)]
-        socket: PathBuf,
+        socket: Option<PathBuf>,
     },
-    /// Run the daemon on a data directory, its agents on the fake harness.
+    /// Run the data service on a prepared directory.
     Serve {
         #[arg(long)]
         data: PathBuf,
         #[arg(long)]
         port: u16,
-        /// `NAME=PATH`: the harness NAME (codex, claude) is the program at PATH, run by its
-        /// own adapter, in place of the fake (the real-model acceptance, docs/design/next/
-        /// accept.md). Repeatable, once a harness.
-        #[arg(long = "harness", value_name = "NAME=PATH")]
-        harness: Vec<String>,
         /// Seed the in-memory facts of machines.md 7.3 for the page's tests.
         #[arg(long, hide = true)]
         seed_older: Option<String>,
@@ -62,6 +55,11 @@ enum Cmd {
         profile: String,
         #[arg(long, default_value_t = 1)]
         seed: u64,
+        /// `NAME=PATH`: the harness NAME (codex, claude) is the program at PATH, run by its
+        /// own adapter, in place of the fake (the real-model acceptance, docs/design/next/
+        /// accept.md). Repeatable, once a harness.
+        #[arg(long = "harness", value_name = "NAME=PATH")]
+        harness: Vec<String>,
     },
     /// The page's address with a one-time code in it, as the user.
     Open {
@@ -115,9 +113,18 @@ fn main() {
             let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
-                let dev::Claim { me, tag, held: _held, lock } = dev::claim(&data)?;
+                let lock = workriver::node::take_lock(&data)?;
+                let me = dev::machine_of(&data)?.ok_or_else(|| anyhow::anyhow!("seed the directory before starting its machine"))?;
+                let socket = socket.unwrap_or_else(|| data.join("api.sock"));
+                let tag = workriver::agents::sidecars::tag(&data).map_err(anyhow::Error::msg)?;
                 let settings = dev::sidecar_settings(&data, port, &std::env::current_exe()?, tag, workriver::node::login_path());
                 let machine = workriver::machine::Machine::new(me, socket, settings, lock)?;
+                // Local development tests the data service's agent API.
+                // Forwarding a command through the machine is M6 in L3.
+                machine.sidecars.agent_port.set(|data| match dev::user::daemon(data).map_err(|e| e.to_string())? {
+                    dev::user::Daemon::Serving { port, .. } => Ok(port),
+                    _ => Err("the data service is not serving".into()),
+                }).unwrap();
                 machine.run()
             });
             match start {
@@ -131,7 +138,7 @@ fn main() {
         Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
         // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
         // removed before anything is started (rule 2 point 3).
-        Cmd::Serve { data, port, harness, seed_older } => match dev::serve::harnesses(&harness).and_then(|given| unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, &given, seed_older.as_deref()))) {
+        Cmd::Serve { data, port, seed_older } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, seed_older.as_deref())) {
             Ok(mut served) => {
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {
@@ -186,12 +193,12 @@ fn main() {
                 1
             }
         },
-        Cmd::Seed { data, profile, seed } => {
+        Cmd::Seed { data, profile, seed, harness } => {
             let Some(p) = dev::seed::profile::named(&profile) else {
-                eprintln!("no profile {profile}: small, year or demo");
+                eprintln!("no profile {profile}: empty, small, year or demo");
                 std::process::exit(2);
             };
-            match dev::seed::run(&data, p, seed) {
+            match std::env::current_exe().map_err(anyhow::Error::from).and_then(|exe| dev::seed::harnesses(&harness, &exe)).and_then(|local| dev::seed::run(&data, p, seed, &local)) {
                 Ok(r) => {
                     let rows: serde_json::Map<String, serde_json::Value> = r.rows.iter().map(|(k, v)| (k.clone(), (*v).into())).collect();
                     let out = serde_json::json!({"profile": r.profile, "seed": r.seed, "seconds": r.seconds, "bytes": r.bytes, "output_files": r.output_files, "output_rows": r.output_rows, "rows": rows,

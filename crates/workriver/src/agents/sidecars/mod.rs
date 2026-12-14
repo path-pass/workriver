@@ -219,6 +219,8 @@ fn says(h: &HarnessFile, fence: Result<u32, String>, boot: Result<String, String
 /// The real runtime.
 pub struct Sidecars {
     s: Settings,
+    #[cfg(feature = "dev")]
+    pub agent_port: std::sync::OnceLock<fn(&std::path::Path) -> Result<u16, String>>,
     queue: Handle,
     /// The children it holds, until each one's exit is recorded.
     children: Arc<Mutex<Children>>,
@@ -377,7 +379,10 @@ impl Sidecars {
             #[cfg(feature = "stand-in")]
             gates: Arc::default(),
         });
-        Sidecars { s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), graces: Mutex::default(), exec }
+        Sidecars {
+            #[cfg(feature = "dev")]
+            agent_port: Default::default(),
+            s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), graces: Mutex::default(), exec }
     }
 
     /// The points the next spawns and sweeps are held at, and the table a sweep reads (a

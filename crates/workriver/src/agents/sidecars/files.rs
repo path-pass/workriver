@@ -122,6 +122,12 @@ fn role(r: Role) -> &'static str {
 
 impl Sidecars {
     pub(super) fn launch_file(&self, l: &Launch, harness_path: PathBuf, dir: &File) -> Result<(), String> {
+        let port = self.s.port;
+        #[cfg(feature = "dev")]
+        let port = match self.agent_port.get() {
+            Some(read) => read(&self.s.data)?,
+            None => port,
+        };
         let file = wl::Launch {
             protocol: PROTOCOL,
             agent: l.agent.to_string(),
@@ -135,7 +141,7 @@ impl Sidecars {
             resume: l.resume.clone(),
             daemon: format!("ws://127.0.0.1:{}/api/sidecar", self.s.port),
             home: self.s.data.clone(),
-            port: self.s.port,
+            port,
             path: self.s.path.clone(),
             marker: self.marker(l),
             guide: None,

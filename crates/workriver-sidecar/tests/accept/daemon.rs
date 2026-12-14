@@ -11,18 +11,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The daemon running now (its pid and data folder), for a run that ends broken.
-static RUNNING: std::sync::Mutex<Option<(u32, PathBuf)>> = std::sync::Mutex::new(None);
+// The rig exits directly on a broken run. Keep both child handles here
+// so that path reaps exactly the same processes as a normal stop.
+static RUNNING: std::sync::Mutex<Option<(PathBuf, Vec<Child>)>> = std::sync::Mutex::new(None);
 
-/// What a broken run leaves running is ended: the daemon killed, the end file written, then
-/// every process that names the run's data folder (its sidecars; a harness ends with its
-/// sidecar's pipes), and the instance locks waited for (ten seconds). Said, never judged.
+fn reap() -> Option<PathBuf> {
+    let (data, mut children) = RUNNING.lock().unwrap().take()?;
+    for child in children.iter_mut().rev() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    Some(data)
+}
+
 pub fn end_on_broken() {
-    let Some((pid, data)) = RUNNING.lock().unwrap().take() else { return };
-    // SAFETY: a signal to the daemon this run started.
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    let Some(data) = reap() else { return };
     let _ = std::fs::write(data.join("end"), b"");
-    let _ = std::process::Command::new("pkill").args(["-KILL", "-f"]).arg(data.as_os_str()).status();
     let until = Instant::now() + Duration::from_secs(10);
     while Instant::now() < until && locks(&data).iter().any(|l| held(l)) {
         std::thread::sleep(Duration::from_millis(200));
@@ -34,7 +38,6 @@ pub fn end_on_broken() {
 }
 
 pub struct Daemon {
-    child: Child,
     pub data: PathBuf,
     pub port: u16,
     pub log: PathBuf,
@@ -71,7 +74,7 @@ pub fn free_port() -> u16 {
 /// operation_not_permitted"); the run's environment then points every proxy variable at a
 /// closed port, as the Codex tests start it (`codex/client.rs`). On a Linux machine that
 /// holds the rule (its firewall and proxy, seen once): as it is. Refused anywhere else.
-fn command(next: &Path, codex: bool) -> Command {
+pub(super) fn command(next: &Path, codex: bool) -> Command {
     if cfg!(target_os = "macos") && codex {
         return Command::new(next);
     }
@@ -84,19 +87,22 @@ fn command(next: &Path, codex: bool) -> Command {
 const LOG: &str = "warn,workriver=info,workriver_next=info,workriver_sidecar=info";
 
 impl Daemon {
-    /// `serve` on `data`, with `harnesses` given by path, once it said it serves.
-    pub fn start(next: &Path, data: &Path, env: &[(String, String)], harnesses: &[(String, PathBuf)], log: &Path) -> Daemon {
+    // Setup has only the page. No agent runs before its project settings
+    // are in place. The second start runs both services.
+    pub fn start(next: &Path, data: &Path, env: &[(String, String)], harness: Option<crate::Harness>, log: &Path) -> Daemon {
         let port = free_port();
-        let mut cmd = command(next, harnesses.iter().any(|(name, _)| name == "codex"));
-        cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]);
-        for (name, path) in harnesses {
-            cmd.arg("--harness").arg(format!("{name}={}", path.display()));
-        }
-        cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v))).env("RUST_LOG", LOG);
-        let err = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
-        let mut child = cmd.stdout(Stdio::piped()).stderr(err).spawn().unwrap_or_else(|e| crate::broken(format!("serve: {e}")));
-        *RUNNING.lock().unwrap() = Some((child.id(), data.to_path_buf()));
-        let out = BufReader::new(child.stdout.take().unwrap());
+        let launch = |role: &str, port: u16| {
+            let mut cmd = command(next, harness == Some(crate::Harness::Codex));
+            cmd.args([role, "--data"]).arg(data).args(["--port", &port.to_string()]);
+            cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v))).env("RUST_LOG", LOG);
+            let err = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+            let mut child = cmd.stdout(Stdio::piped()).stderr(err).spawn().unwrap_or_else(|e| crate::broken(format!("{role}: {e}")));
+            let out = child.stdout.take().unwrap();
+            RUNNING.lock().unwrap().get_or_insert_with(|| (data.to_owned(), Vec::new())).1.push(child);
+            out
+        };
+        let daemon = Daemon { data: data.to_path_buf(), port, log: log.to_path_buf() };
+        let out = BufReader::new(launch("serve", port));
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for line in out.lines().map_while(Result::ok) {
@@ -105,16 +111,19 @@ impl Daemon {
         });
         let until = Instant::now() + Duration::from_secs(60);
         loop {
-            if let Ok(line) = rx.recv_timeout(Duration::from_millis(100))
-                && line.starts_with("serving ")
-            {
-                return Daemon { child, data: data.to_path_buf(), port, log: log.to_path_buf() };
+            if let Ok(line) = rx.recv_timeout(Duration::from_millis(100)) {
+                if line.starts_with("serving ") {
+                    if harness.is_none() { return daemon }
+                    drop(launch("machine", free_port()));
+                } else if line.starts_with("bound ") {
+                    return daemon;
+                }
             }
-            if let Some(status) = child.try_wait().unwrap() {
-                crate::broken(format!("serve ended ({status}) before it served: see {}", log.display()));
+            let exited = RUNNING.lock().unwrap().as_mut().unwrap().1.iter_mut().find_map(|c| c.try_wait().unwrap());
+            if let Some(status) = exited {
+                crate::broken(format!("service ended ({status}) before binding: see {}", log.display()));
             }
             if Instant::now() > until {
-                let _ = child.kill();
                 crate::broken("serve did not say it serves within 60 s");
             }
         }
@@ -122,10 +131,8 @@ impl Daemon {
 
     /// Ends the daemon, then the fake hosts (the end file), and waits until every agent's
     /// lock is free; a lock still held after 30 s is a failure of the stop, named.
-    pub fn stop(mut self) -> Result<(), String> {
-        RUNNING.lock().unwrap().take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+    pub fn stop(self) -> Result<(), String> {
+        reap();
         let end = self.data.join("end");
         std::fs::write(&end, b"").map_err(|e| format!("the end file: {e}"))?;
         let until = Instant::now() + Duration::from_secs(30);

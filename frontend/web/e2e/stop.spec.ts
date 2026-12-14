@@ -49,6 +49,24 @@ async function live(data: string): Promise<string[]> {
   return up
 }
 
+test('a refused machine start reaps the page and releases the outer lock', async () => {
+  const { dir, data } = shared()
+  const pin = await hold(join(data, 'lock'))
+  let credited: Awaited<ReturnType<typeof target>> | undefined
+  try {
+    credited = await target(data).catch(() => undefined)
+    expect(credited).toBeUndefined()
+    expect(held(join(data, 'serve.lock'))).toBe(false)
+    expect(held(data + '.lock')).toBe(false)
+    expect(held(join(data, 'lock'))).toBe(true)
+    expect(existsSync(join(data, 'end'))).toBe(false)
+  } finally {
+    await credited?.stop()
+    await pin.release()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('a_directory_served_twice_in_a_row_has_its_agents_both_times', async () => {
   test.setTimeout(120_000)
   const { dir, data } = shared()

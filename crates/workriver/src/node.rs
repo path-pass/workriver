@@ -1,4 +1,6 @@
-//! `node` (code.md 4.3): assembly only, no decision and no recovery logic. In this order
+//! `node` (code.md 4.3): assembly only. The data service holds `serve.lock`,
+//! listens on `api.sock` and gives the consumer the link server as its runtime.
+//! The single-process controls put the two together in this order
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
 //! stops), and the daemon's identity written into it (2.1, 6.0 A2); the store; the
 //! attachments no row names removed (`files`); this start's
@@ -29,6 +31,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow};
 use workriver_chat::{Chat, TeamOf};
 use crate::store::Sqlite;
+use crate::link::server::{Listener, Server};
 
 use crate::agents::sidecars::Attach;
 use crate::agents::{self, AccessFacts, AgentThings, Agents, Daemon, Handle, Runtime, Timings, WorkFacts};
@@ -94,10 +97,10 @@ pub struct Parts {
 /// the queue, and nothing reads the queue yet.
 pub struct Opened {
     shared: Arc<Sqlite>,
-    separate: bool,
     parts: Parts,
     handle: Handle,
-    runtime: &'static Arc<dyn Attach>,
+    local: Option<Arc<dyn Attach>>,
+    link: Option<Arc<Server>>,
     /// Bound at the open, served at the start.
     listener: std::net::TcpListener,
     instance: Instance,
@@ -182,6 +185,16 @@ impl Node {
         workriver_sidecar::host::lock::Holder::me(None)
             .and_then(|h| h.write(&lock, &lock_path))
             .context("the daemon's identity cannot be written into its lock")?;
+        Self::assemble(s, lock, |h, port| Some(runtime(h, port)))
+    }
+
+    /// The data service. The caller has taken serve.lock before reading
+    /// anything of the directory or publishing its status.
+    pub(crate) fn data(s: Settings, lock: File) -> anyhow::Result<Opened> {
+        Self::assemble(s, lock, |_, _| None)
+    }
+
+    fn assemble(s: Settings, lock: File, make: impl FnOnce(&Handle, u16) -> Option<Arc<dyn Attach>>) -> anyhow::Result<Opened> {
         let shared = Arc::new(Sqlite::open_main(&s.data).context("the store cannot be opened")?);
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
@@ -197,7 +210,12 @@ impl Node {
         let port = listener.local_addr().context("the listener's address cannot be read")?.port();
         let team_of: TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|t| t.map(|(project, _)| project));
         let handle = Handle::new();
-        let rt: &'static Arc<dyn Attach> = leak(runtime(&handle, port));
+        let local = make(&handle, port);
+        let link = local.is_none().then(|| Arc::new(Server::new(shared.clone())));
+        let runtime: &'static dyn Runtime = match &local {
+            Some(rt) => &**leak(rt.clone()),
+            None => &**leak(link.as_ref().unwrap().clone()),
+        };
         let me: &'static MachineId = leak(s.me.clone());
         let data: &'static Path = leak(s.data.clone());
         let here: &'static Here = leak(Here { me: s.me.clone() });
@@ -206,7 +224,6 @@ impl Node {
         let chat: &'static Chat<Sqlite> = leak(Chat::<Sqlite>::new(shared.clone(), team_of, delivery::deliverer(b, things, facts)));
         let notices: &'static delivery::ChatNotices<'static, Sqlite> = leak(delivery::ChatNotices { b, chat, facts, things });
         let deliveries: &'static Deliveries<'static, Sqlite> = leak(Deliveries { b, chat, things, notices, facts });
-        let runtime: &'static dyn Runtime = &**rt;
         let looks: &'static agents::looks::Looks = leak(agents::looks::Looks::default());
         let others: &'static WorkFacts<'static, Sqlite> = leak(WorkFacts { b, chat, data });
         let work: &'static Work<'static, Sqlite> = leak(Work { b, here, others, posts: leak(work::ChatPosts { b, chat }) });
@@ -216,7 +233,9 @@ impl Node {
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
-        Ok(Opened { shared, separate: false, parts: Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges }, handle, runtime: rt, listener, instance, timings: s.timings, lock })
+        let parts = Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges };
+        if let Some(server) = &link { server.connect(parts, handle.clone()); }
+        Ok(Opened { shared, parts, handle, local, link, listener, instance, timings: s.timings, lock })
     }
 
 }
@@ -224,8 +243,15 @@ impl Node {
 impl Opened {
     /// Assemble the data service's end of the link before starting the consumer.
     pub fn machine_server(&mut self) -> crate::link::server::Server {
-        self.separate = true;
-        crate::link::server::Server::on(self.shared.clone(), self.parts, self.handle.clone())
+        self.local = None;
+        let server = Server::new(self.shared.clone());
+        server.connect(self.parts, self.handle.clone());
+        server
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn on_bound(&self, ready: fn(&MachineId)) {
+        self.link.as_ref().unwrap().ready.set(ready).unwrap();
     }
 
     /// What was put together: a caller may read and record through it before the start.
@@ -240,24 +266,28 @@ impl Opened {
     /// The listener's runtime, the consumer's thread, this machine's sampling, then `http` on
     /// the bound listener.
     pub fn start(self) -> anyhow::Result<Node> {
-        let Opened { shared: _, separate, parts, handle, runtime: rt, listener, instance, timings, lock } = self;
+        let Opened { shared: _, parts, handle, local, link, listener, instance, timings, lock } = self;
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?
         };
         let addr = listener.local_addr()?;
+        if let Some(link) = link {
+            let socket = server.block_on(Listener::under(parts.data, lock.try_clone()?))?;
+            server.spawn(socket.serve(link));
+        }
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
         let load = Arc::new(crate::metrics::Load::default());
         server.spawn(crate::metrics::sample(Arc::clone(&load)));
-        let entry = Arc::new(crate::http::Entry::new(parts, Arc::clone(rt), instance.0, addr.port(), load));
+        let entry = Arc::new(crate::http::Entry::new(parts, instance.0, addr.port(), load));
         entry.changes.on_consumer(&handle);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        if separate {
+        if let Some(rt) = local {
+            server.spawn(crate::http::serve(listener, entry, rt, rx));
+        } else {
             let app = crate::http::data_router(entry);
             server.spawn(crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS));
-        } else {
-            server.spawn(crate::http::serve(listener, entry, rx));
         }
         Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
     }

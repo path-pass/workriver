@@ -136,7 +136,7 @@ async function endAgents(data: string) {
 
 /** Ends `child` (SIGTERM, then SIGKILL after 10 s) and waits for its exit. */
 export async function endChild(child: ChildProcess | null) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return
+  if (!child || !child.pid || child.exitCode !== null || child.signalCode !== null) return
   await new Promise<void>(ok => {
     const hard = setTimeout(() => child.kill('SIGKILL'), 10_000)
     child.once('exit', () => {
@@ -156,6 +156,7 @@ function env(home: string): NodeJS.ProcessEnv {
 /** A daemon a run started and owns. */
 export interface Served {
   child: ChildProcess
+  machine: ChildProcess
   /** Ends it once: a second call waits for the first and does nothing more. */
   stop(): Promise<void>
 }
@@ -165,40 +166,59 @@ export interface Served {
  * (`<data>.lock`, `hold`) is taken before the daemon starts: held by another run, this throws
  * and starts nothing. The daemon serves when it says so itself, by the line it prints once its
  * port is bound and it can be signed into (`serving <data> on 127.0.0.1:<port>`), never because
- * something answers on the port. A start that fails (the daemon exits first, or says nothing
+ * something answers on the port. Only then is the machine started. The data service names it
+ * once its opening is accepted and bound. A start that fails (the daemon exits first, or says nothing
  * within `ms`) ends its own process, lets the lock go and throws: nothing else of `data` is
- * touched. Its output goes to `log`, line by line, as long as it runs. `stop` ends the daemon,
+ * touched. Its output goes to `log`, line by line, as long as it runs. `stop` ends both services,
  * then the hosts it started (`endAgents`), then lets the lock go.
  */
 export async function served(binary: string, data: string, port: number, env: NodeJS.ProcessEnv, log: number, ms: number, older?: string): Promise<Served> {
   const lock = await hold(`${data}.lock`)
   const args = ['serve', '--data', data, '--port', String(port)]
   if (older !== undefined) args.push('--seed-older', older)
-  const child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
-  const word = `serving ${data} on 127.0.0.1:${port}`
-  try {
-    await new Promise<void>((ok, fail) => {
-      createInterface({ input: child.stdout! }).on('line', line => {
-        writeSync(log, `${line}\n`)
-        if (line === word) ok()
-      })
-      child.once('error', fail)
-      child.once('exit', (code, signal) => fail(new Error(`the daemon did not serve ${data}: it exited (${code ?? signal})`)))
-      setTimeout(() => fail(new Error(`the daemon did not serve ${data} within ${ms / 1000} s`)), ms).unref()
-    })
-  } catch (e) {
-    await endChild(child)
-    await lock.release()
-    throw e
-  }
+  let child: ChildProcess | null = null
+  let machine: ChildProcess | null = null
+  let bound = false
   let stopping: Promise<void> | undefined
   const stop = () =>
     (stopping ??= (async () => {
-      await endChild(child)
-      await endAgents(data)
-      await lock.release()
+      try {
+        await Promise.all([endChild(child), endChild(machine)])
+        if (bound) await endAgents(data)
+      } finally {
+        await lock.release()
+      }
     })())
-  return { child, stop }
+  try {
+    const word = `serving ${data} on 127.0.0.1:${port}`
+    const binding = 'bound ' + readFileSync(join(data, 'machine'), 'utf8').trim()
+    child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', log] })
+    const page = child
+    await new Promise<void>((ok, fail) => {
+      const until = setTimeout(() => fail(new Error(`services did not start within ${ms / 1000} s`)), ms).unref()
+      function watch(role: string, p: ChildProcess) {
+        p.once('error', fail)
+        p.once('exit', (code, signal) => fail(new Error(`${role} exited before binding (${code ?? signal})`)))
+      }
+      watch('serve', page)
+      createInterface({ input: page.stdout! }).on('line', line => {
+        writeSync(log, `${line}\n`)
+        if (stopping) return
+        if (line === word) {
+          machine = spawn(binary, ['machine', '--data', data, '--port', '0'], { env, stdio: ['ignore', log, log] })
+          watch('machine', machine)
+        } else if (machine && line === binding) {
+          clearTimeout(until)
+          bound = true
+          ok()
+        }
+      })
+    })
+    return { child, machine: machine!, stop }
+  } catch (e) {
+    await stop()
+    throw e
+  }
 }
 
 export interface Api {
@@ -220,7 +240,7 @@ process.on('exit', () => {
   for (const dir of templates.values()) rmSync(dir, { recursive: true, force: true })
 })
 
-function template(profile: Exclude<Profile, 'empty'>, seed: number): string {
+function template(profile: Profile, seed: number): string {
   const key = `${profile}/${seed}`
   let dir = templates.get(key)
   if (!dir) {
@@ -245,15 +265,14 @@ export function lostWorker(data: string): string {
   return execFileSync('sqlite3', [join(data, 'workriver.sqlite'), "SELECT agent.id FROM agent JOIN machine ON machine.id=agent.machine_id WHERE machine.name='lab-1' AND agent.role='worker' AND agent.state='lost'"], { encoding: 'utf8' }).trim()
 }
 
-/** Seeds `profile` (none for 'empty') into a new directory and serves it. */
+/** Seeds `profile` (including the machine in 'empty') into a new directory and serves it. */
 export async function daemon(profile: Profile = 'demo', o: Options = {}): Promise<Daemon> {
   const seed = o.seed ?? 1
   const dir = temporary('d-')
   const home = join(dir, 'home')
   const data = join(dir, 'data')
   mkdirSync(home, { mode: 0o700 })
-  if (profile !== 'empty') copy(template(profile, seed), data)
-  else mkdirSync(data, { mode: 0o700 })
+  copy(template(profile, seed), data)
   if (o.edit) execFileSync('sqlite3', [join(data, 'workriver.sqlite'), o.edit], { stdio: 'ignore' })
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`

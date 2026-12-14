@@ -7,10 +7,9 @@
 mod node;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,20 +36,9 @@ fn free_port() -> u16 {
     }
 }
 
-/// A `serve` process, held from its spawn: dropping it ends and reaps it, and never panics;
-/// once it served (or while it still runs) its sidecars and harnesses are ended first (the end
-/// file) and waited for, with its port. One that ended by itself (a refused start) is only
-/// reaped: the end file would end another daemon's agents. [`Serve::end`] is the same, and
-/// fails when anything is left.
-struct Serve {
-    child: Child,
-    data: PathBuf,
-    port: u16,
-    /// What it wrote to stderr, beside the data directory.
-    log: PathBuf,
-    serving: bool,
-    stopped: bool,
-}
+#[path = "node/served.rs"]
+mod served;
+use served::Pair as Serve;
 
 impl Serve {
     fn command(data: &Path, port: u16) -> Command {
@@ -71,97 +59,11 @@ impl Serve {
         let log = data.with_extension(format!("serve-{port}-{}.log", std::process::id()));
         let mut cmd = Serve::command(data, port);
         cmd.envs(env.iter().copied());
-        Serve::spawn(cmd, data, port, &log, Duration::from_secs(60))
+        Serve::spawn(cmd, data, &log, Duration::from_secs(60), None)
     }
 
-    /// `cmd`, which is to say "serving <data> on <addr>" within `deadline`. The guard holds the
-    /// child from its spawn: a deadline missed is a panic that still ends it.
-    fn spawn(mut cmd: Command, data: &Path, port: u16, log: &Path, deadline: Duration) -> Result<Serve, String> {
-        let child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(log).unwrap()).spawn().unwrap();
-        let mut s = Serve { child, data: data.to_path_buf(), port, log: log.to_path_buf(), serving: false, stopped: false };
-        let out = BufReader::new(s.child.stdout.take().unwrap());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in out.lines().map_while(Result::ok) {
-                let _ = tx.send(line);
-            }
-        });
-        let until = Instant::now() + deadline;
-        loop {
-            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50))
-                && line.starts_with("serving ")
-            {
-                s.serving = true;
-                // The port it serves on, the system's when it was given 0.
-                s.port = line.rsplit(':').next().and_then(|p| p.trim().parse().ok()).expect("serving names its address");
-                return Ok(s);
-            }
-            if let Some(status) = s.child.try_wait().unwrap() {
-                return Err(format!("{status}: {}", std::fs::read_to_string(&s.log).unwrap()));
-            }
-            assert!(Instant::now() < until, "serve did not start in time");
-        }
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap()
-    }
-}
-
-impl Serve {
-    /// Ends it, as dropping it does, and fails when a process of its directory is left or its
-    /// port still listens.
     fn end(mut self) {
-        if let Err(e) = self.stop() {
-            panic!("{e}");
-        }
-    }
-
-    /// Ends and reaps the child, whatever else fails; once it served (or while it still runs)
-    /// ends its sidecars and harnesses first (the end file) and waits for them and its port.
-    /// What is left, or a listing that failed, is the error; it never panics. Run again, it
-    /// does nothing.
-    fn stop(&mut self) -> Result<(), String> {
-        if self.stopped {
-            return Ok(());
-        }
-        self.stopped = true;
-        let running = matches!(self.child.try_wait(), Ok(None));
-        let end = workriver::dev::end_file(&self.data);
-        if self.serving || running {
-            // A directory that is not there has no sidecar to end: not an error here.
-            let _ = std::fs::write(&end, b"");
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if !(self.serving || running) {
-            return Ok(());
-        }
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let r = loop {
-            let left = match listing(&self.data) {
-                Ok(left) => left,
-                Err(e) => break Err(e),
-            };
-            let open = self.port != 0 && listens(self.port);
-            if left.is_empty() && !open {
-                break Ok(());
-            }
-            if Instant::now() >= deadline {
-                break Err(format!("left after serve: {left:?}, listening on {}: {open}", self.port));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let _ = std::fs::remove_file(&end);
-        r
-    }
-}
-
-impl Drop for Serve {
-    fn drop(&mut self) {
-        if let Err(e) = self.stop() {
-            eprintln!("serve on {}: {e}", self.data.display());
-        }
+        self.stop().unwrap();
     }
 }
 
@@ -206,7 +108,57 @@ fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
     Caller::new(access::authenticate(b, secret.expose()).unwrap(), Connection::default(), facts)
 }
 
-/// A data directory not made yet: `serve` makes it.
+/// A prepared empty project list still names its machine and local harnesses.
+fn prepared(root: &Path) -> PathBuf {
+    let data = root.join("data");
+    seed(&data, "empty", 1);
+    data
+}
+
+#[test]
+fn a_start_neither_registers_harnesses_nor_changes_the_machine() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let me = workriver::dev::machine_of(&data).unwrap().unwrap();
+    let db = rusqlite::Connection::open(data.join("workriver.sqlite")).unwrap();
+    assert_eq!(one::<String>(&db, "SELECT id FROM machine"), me.to_string());
+    assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine_harness"), 2);
+    db.execute("DELETE FROM machine_harness", []).unwrap();
+    let pair = Serve::start(&data).unwrap();
+    assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine_harness"), 0);
+    assert!(one::<bool>(&db, "SELECT service_start IS NOT NULL FROM machine"));
+    pair.end();
+    std::fs::write(data.join("machine"), node::B).unwrap();
+    let refused = Serve::start(&data).err().expect("an unregistered machine was accepted");
+    assert!(refused.contains("not registered"), "{refused}");
+    assert_eq!(one::<String>(&db, "SELECT id FROM machine"), me.to_string());
+}
+
+#[test]
+fn the_machine_and_page_have_independent_lifetimes() {
+    let tmp = TempDir::new().unwrap();
+    let data = prepared(tmp.path());
+    let mut pair = Serve::start(&data).unwrap();
+    assert!(workriver::node::take_lock(&data).is_err());
+    let lock = std::fs::File::open(data.join("serve.lock")).unwrap();
+    assert!(matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    pair.child.kill().unwrap();
+    pair.child.wait().unwrap();
+    assert_eq!(pair.machine.as_mut().unwrap().try_wait().unwrap(), None);
+    assert!(workriver::node::take_lock(&data).is_err());
+    assert_eq!(workriver::dev::user::daemon(&data).unwrap(), workriver::dev::user::Daemon::None);
+    pair.end();
+    let mut pair = Serve::start(&data).unwrap();
+    let machine = pair.machine.as_mut().unwrap();
+    machine.kill().unwrap();
+    machine.wait().unwrap();
+    assert_eq!(pair.child.try_wait().unwrap(), None);
+    assert!(listens(pair.port));
+    assert!(workriver::node::take_lock(&data).is_ok());
+    pair.end();
+}
+
+/// An unprepared directory.
 fn private(data: &Path) -> PathBuf {
     data.join("data")
 }
@@ -216,7 +168,7 @@ fn private(data: &Path) -> PathBuf {
 #[test]
 fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
+    let data = prepared(tmp.path());
     let first = Serve::start(&data).unwrap();
     // The directory is the daemon's alone: private, and locked against a second daemon.
     use std::os::unix::fs::PermissionsExt;
@@ -235,7 +187,7 @@ fn serve_holds_the_data_directory_and_a_second_serve_is_refused() {
 #[test]
 fn status_tells_one_start_from_the_next() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
+    let data = prepared(tmp.path());
     let port = free_port();
     let tag = || -> String {
         let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
@@ -252,13 +204,13 @@ fn status_tells_one_start_from_the_next() {
 }
 
 /// A start's record is invalid until that start writes it (client.md 3): while a second start
-/// on the same directory and port holds the lock and does not serve yet (here, held in the
-/// login shell it reads PATH from), `status` says it is starting and names no port and no tag,
+/// on the same directory and port holds the lock and does not serve yet (here, opened
+/// before starting its listeners), `status` says it is starting and names no port and no tag,
 /// never the first start's; once it serves, its own tag.
 #[test]
 fn status_names_no_earlier_start_while_the_next_one_starts() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
+    let data = prepared(tmp.path());
     let port = free_port();
     let status = || -> serde_json::Value {
         let out = Command::new(EXE).args(["status", "--data"]).arg(&data).output().unwrap();
@@ -268,24 +220,11 @@ fn status_names_no_earlier_start_while_the_next_one_starts() {
     let first = Serve::on(&data, port, &[]).unwrap();
     let a = status()["instance"].as_str().unwrap().to_string();
     first.end();
-    // A login shell that says it was entered, then waits for the test.
-    let (entered, go) = (tmp.path().join("entered"), tmp.path().join("go"));
-    let shell = node::login_shell(tmp.path(), "touch \"$ENTERED\"\nwhile [ ! -f \"$GO\" ]; do /bin/sleep 0.05; done");
-    let env = [("SHELL", shell.to_str().unwrap().to_string()), ("ENTERED", entered.to_str().unwrap().to_string()), ("GO", go.to_str().unwrap().to_string())];
-    let second = {
-        let (data, env) = (data.clone(), env.clone());
-        std::thread::spawn(move || Serve::on(&data, port, &env.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>()))
-    };
-    let until = std::time::Instant::now() + Duration::from_secs(30);
-    while !entered.exists() {
-        assert!(std::time::Instant::now() < until, "the second start never read its login shell");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let (opening, held) = workriver::dev::serve::open(&data, port).unwrap();
     let early = status();
-    std::fs::write(&go, "").unwrap();
-    let second = second.join().unwrap().unwrap();
+    let second = workriver::dev::serve::listen(opening, held, None).unwrap();
     let late = status();
-    second.end();
+    drop(second);
     assert_eq!((early["serving"].clone(), early["starting"].clone(), early["address"].clone(), early["instance"].clone()), (serde_json::json!(false), serde_json::json!(true), serde_json::Value::Null, serde_json::Value::Null), "{early}");
     let b = late["instance"].as_str().unwrap();
     assert!(late["serving"] == serde_json::json!(true) && late["starting"] == serde_json::json!(false) && b != a, "{late}");
@@ -301,7 +240,7 @@ fn status_in_a_tight_loop_never_makes_a_start_fail() {
     for n in 0..24 {
         let base = tmp.path().join(n.to_string());
         std::fs::create_dir(&base).unwrap();
-        let data = private(&base);
+        let data = prepared(&base);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let askers: Vec<_> = (0..2)
             .map(|_| {
@@ -362,8 +301,7 @@ fn manager_up(data: &Path, serve: &Serve) -> String {
 #[test]
 fn a_fake_agent_starts_and_its_sidecar_connects() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
-    Serve::start(&data).unwrap().end();
+    let data = prepared(tmp.path());
     add_project(&data);
     let serve = Serve::start(&data).unwrap();
     let id = manager_up(&data, &serve);
@@ -375,7 +313,7 @@ fn a_fake_agent_starts_and_its_sidecar_connects() {
     assert!(left(&data).is_empty());
 }
 
-/// `serve --harness claude=<path>`: an agent of that harness is started with the program at
+/// `seed --harness claude=<path>`: an agent of that harness is started with the program at
 /// `path` and the adapters' table's adapter (here Claude's command line, which the fake never
 /// writes), not with the fake. The program stands in for a real harness: it writes the
 /// arguments it was given and exits.
@@ -384,17 +322,15 @@ fn a_harness_given_by_path_is_started_with_its_own_adapter() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = TempDir::new().unwrap();
     let data = private(tmp.path());
-    Serve::start(&data).unwrap().end();
-    add_project(&data);
     let args = tmp.path().join("args");
     let program = tmp.path().join("harness");
     std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}.part' && mv '{0}.part' '{0}'\nexit 1\n", args.display())).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let given = format!("claude={}", program.display());
-    let port = free_port();
-    let mut cmd = Serve::command(&data, port);
-    cmd.args(["--harness", &given]);
-    let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+    let out = Command::new(EXE).args(["seed", "--data"]).arg(&data).args(["--profile", "empty", "--harness", &given]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    add_project(&data);
+    let serve = Serve::start(&data).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     while !args.exists() {
         assert!(Instant::now() < deadline, "the program was not started\n{}", serve.log());
@@ -430,7 +366,8 @@ fn a_harness_given_wrongly_is_refused_before_anything_starts() {
         (vec!["claude"], "NAME=PATH"),
         (vec!["claude=/bin/sh", "claude=/bin/ls"], "twice"),
     ] {
-        let mut cmd = Serve::command(&data, free_port());
+        let mut cmd = Command::new(EXE);
+        cmd.args(["seed", "--data"]).arg(&data).args(["--profile", "empty"]);
         for g in &given {
             cmd.args(["--harness", g]);
         }
@@ -443,17 +380,19 @@ fn a_harness_given_wrongly_is_refused_before_anything_starts() {
 }
 
 #[test]
-fn serve_on_port_0_tells_its_sidecars_the_port_it_took() {
+fn the_machine_gives_its_sidecars_its_own_port_not_the_page_port() {
     let tmp = TempDir::new().unwrap();
-    let data = private(tmp.path());
-    Serve::start(&data).unwrap().end();
+    let data = prepared(tmp.path());
     add_project(&data);
     let serve = Serve::on(&data, 0, &[]).unwrap();
     assert!(serve.port != 0 && listens(serve.port));
     let id = manager_up(&data, &serve);
     // The sidecar connected (the manager is up), to the port in its launch settings.
     let launch = std::fs::read_to_string(data.join("agents").join(&id).join("launch.json")).unwrap();
-    assert!(launch.contains(&format!("127.0.0.1:{}/", serve.port)), "{launch}");
+    let file: serde_json::Value = serde_json::from_str(&launch).unwrap();
+    assert_eq!(file["port"], serve.port);
+    assert!(launch.contains("127.0.0.1:"));
+    assert!(!launch.contains(&format!("127.0.0.1:{}/", serve.port)));
 }
 
 #[test]
@@ -465,6 +404,8 @@ fn a_start_that_loses_the_directory_changes_nothing_in_it() {
     std::fs::DirBuilder::new().mode(0o700).create(&data).unwrap();
     let held = std::fs::File::options().write(true).create(true).truncate(false).open(data.join("lock")).unwrap();
     held.try_lock().unwrap();
+    let page = std::fs::File::create(data.join("serve.lock")).unwrap();
+    page.try_lock().unwrap();
     let names = || -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
@@ -475,9 +416,11 @@ fn a_start_that_loses_the_directory_changes_nothing_in_it() {
     let out = Command::new(EXE).args(["seed", "--data"]).arg(&data).args(["--profile", "demo"]).output().unwrap();
     assert!(!out.status.success());
     // Nothing written: no store, no machine named.
-    assert_eq!(names(), vec!["lock".to_string()]);
+    assert_eq!(names(), vec!["lock".to_string(), "serve.lock".to_string()]);
     // Let go, the directory is served, and its machine named once.
+    drop(page);
     drop(held);
+    seed(&data, "empty", 1);
     Serve::start(&data).unwrap().end();
     let me = workriver::dev::machine_of(&data).unwrap().expect("named");
     Serve::start(&data).unwrap().end();
@@ -540,7 +483,7 @@ fn a_serve_that_never_says_it_serves_is_ended_by_its_guard() {
                 None
             }
         });
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, 0, &log, Duration::from_secs(2)).map(|_| ())));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Serve::spawn(cmd, &data, &log, Duration::from_secs(2), None).map(|_| ())));
         assert!(r.is_err(), "the deadline is a failure");
         let (pid, start) = watched.join().unwrap().expect("the child told its pid while it ran");
         assert!(!node::procs::alive(pid, start), "made {made}: the guard left its child {pid} running");
@@ -1430,7 +1373,7 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         let port = free_port();
         let mut cmd = Serve::command(&data, port);
         masked(&mut cmd, mask);
-        let mut serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+        let mut serve = Serve::spawn(cmd, &data, &tmp.path().join("serve.log"), Duration::from_secs(60), Some(mask)).unwrap();
         // The states it comes to, once the agents started again have taken what waited for
         // them (a second of no change to any row).
         let want = after_serve_on_demo();
@@ -1481,7 +1424,7 @@ fn the_users_marker_reaches_no_process_serve_starts() {
     let port = free_port();
     let mut cmd = Serve::command(&data, port);
     cmd.env("WORKRIVER_STRAY", "1").env(workriver::dev::ENV_NAMES, &names).env("SHELL", &shell);
-    let serve = Serve::spawn(cmd, &data, port, &tmp.path().join("serve.log"), Duration::from_secs(60)).unwrap();
+    let serve = Serve::spawn(cmd, &data, &tmp.path().join("serve.log"), Duration::from_secs(60), None).unwrap();
     // Each role's files, once the four agents the demo starts again have a sidecar and a
     // harness each.
     let told = |role: &str| -> Vec<Vec<String>> {

@@ -54,7 +54,7 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<access::Secret> {
     access::Secret::read(token.trim().to_owned())
 }
 
-async fn sidecar(State(e): State<Arc<Entry>>, headers: HeaderMap, upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
+async fn sidecar(State(e): State<Arc<Entry>>, axum::Extension(runtime): axum::Extension<Arc<dyn Attach>>, headers: HeaderMap, upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
     let Some(token) = bearer(&headers) else {
         return refused("no bearer token");
     };
@@ -72,11 +72,11 @@ async fn sidecar(State(e): State<Arc<Entry>>, headers: HeaderMap, upgrade: Resul
         Ok(u) => u,
         Err(r) => return r.into_response(),
     };
-    let bound = e.runtime.bounds().frame;
+    let bound = runtime.bounds().frame;
     upgrade.max_message_size(bound).max_frame_size(bound).on_upgrade(move |socket| async move {
         let agents = e.parts.agents;
         let authenticate: Authenticate = Box::new(move |conn, frame| agents.frame(&caller, conn, frame).map(|(_, event)| event).map_err(|err| err.to_string()));
-        e.runtime.attach(socket, authenticate).await;
+        runtime.attach(socket, authenticate).await;
     })
 }
 

@@ -40,12 +40,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use crate::agents::sidecars::Attach;
 use crate::node::Parts;
 
-/// What the routes need: the modules `node` put together, the runtime the sidecars attach
-/// to, and what the entry holds itself: the one-time codes, the change stream's subscribers,
+/// What the routes need: the modules `node` put together, and what the entry holds itself: the one-time codes, the change stream's subscribers,
 /// and this start's instance secret with the port it serves on (rule 2's proof).
 pub struct Entry {
     pub parts: Parts,
-    pub runtime: Arc<dyn Attach>,
     pub codes: session::Codes,
     pub changes: Arc<changes::Changes>,
     pub instance: String,
@@ -57,10 +55,10 @@ pub struct Entry {
 impl Entry {
     /// The entry over what `node` put together, made once per daemon; the change stream is
     /// fed by the owners' `watch` from here on.
-    pub fn new(parts: Parts, runtime: Arc<dyn Attach>, instance: String, port: u16, load: Arc<crate::metrics::Load>) -> Entry {
+    pub fn new(parts: Parts, instance: String, port: u16, load: Arc<crate::metrics::Load>) -> Entry {
         let changes = Arc::new(changes::Changes::default());
         changes.connect(&parts);
-        Entry { parts, runtime, codes: session::Codes::default(), changes, instance, port, load }
+        Entry { parts, codes: session::Codes::default(), changes, instance, port, load }
     }
 }
 
@@ -75,8 +73,8 @@ pub const MOST_CONNECTIONS: usize = 512;
 /// Serves `listener` until `stop`: each connection under the budgets of the listener (its
 /// heads within [`HEAD_WITHIN`], at most [`MOST_CONNECTIONS`] at once; [`answer::guard`] bounds
 /// the bodies), then the connections are asked to end after the request they serve.
-pub async fn serve(listener: tokio::net::TcpListener, entry: Arc<Entry>, stop: oneshot::Receiver<()>) {
-    serve_within(listener, router(entry), stop, MOST_CONNECTIONS).await
+pub async fn serve(listener: tokio::net::TcpListener, entry: Arc<Entry>, runtime: Arc<dyn Attach>, stop: oneshot::Receiver<()>) {
+    serve_within(listener, router(entry, runtime), stop, MOST_CONNECTIONS).await
 }
 
 /// The listener's stop covers upgraded machine sockets too. Their initial
@@ -185,8 +183,8 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Admitted<S> {
 }
 
 /// The local listener's routes, one line a file of them.
-pub fn router(entry: Arc<Entry>) -> Router {
-    routes(Router::new().merge(sidecar::routes()), entry)
+pub fn router(entry: Arc<Entry>, runtime: Arc<dyn Attach>) -> Router {
+    routes(sidecar::routes().layer(axum::Extension(runtime)), entry)
 }
 
 pub(crate) fn data_router(entry: Arc<Entry>) -> Router {

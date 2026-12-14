@@ -14,7 +14,7 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use node::world::*;
@@ -57,14 +57,22 @@ impl ListedProcess {
     }
 }
 
-/// A `serve` process, held from its spawn: dropped, its sidecars are ended (the end file),
-/// it is killed and reaped, and nothing of its directory may be left running or listening.
+#[path = "node/served.rs"]
+mod served;
+
 struct Serve {
-    child: Child,
-    data: PathBuf,
-    port: u16,
-    log: PathBuf,
+    pair: served::Pair,
     stopped: Option<(ListedProcess, PathBuf)>,
+}
+
+impl std::ops::Deref for Serve {
+    type Target = served::Pair;
+    fn deref(&self) -> &Self::Target { &self.pair }
+}
+
+fn empty(data: &Path) {
+    let out = Command::new(EXE).args(["seed", "--data"]).arg(data).args(["--profile", "empty"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 impl Serve {
@@ -87,31 +95,8 @@ impl Serve {
         let log = data.with_extension(format!("serve-{}.log", std::process::id()));
         let mut cmd = Serve::command(data);
         cmd.envs(env.iter().copied());
-        let mut child = cmd.stdout(Stdio::piped()).stderr(std::fs::File::create(&log).unwrap()).spawn().unwrap();
-        let out = BufReader::new(child.stdout.take().unwrap());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in out.lines().map_while(Result::ok) {
-                let _ = tx.send(line);
-            }
-        });
-        let until = Instant::now() + Duration::from_secs(60);
-        loop {
-            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50))
-                && line.starts_with("serving ")
-            {
-                let port = line.rsplit(':').next().and_then(|p| p.trim().parse().ok()).expect("serving names its address");
-                return Ok(Serve { child, data: data.to_path_buf(), port, log, stopped: None });
-            }
-            if let Some(status) = child.try_wait().unwrap() {
-                return Err(format!("{status}: {}", std::fs::read_to_string(&log).unwrap_or_default()));
-            }
-            assert!(Instant::now() < until, "serve did not start in time");
-        }
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap_or_default()
+        let pair = served::Pair::spawn(cmd, data, &log, Duration::from_secs(60), None)?;
+        Ok(Serve { pair, stopped: None })
     }
 
     /// The user's standing token, as the daemon wrote it.
@@ -130,30 +115,7 @@ impl Drop for Serve {
                 eprintln!("ending stopped harness {}: {e}", harness.hold.pid);
             }
         }
-        let end = workriver::dev::end_file(&self.data);
-        let _ = std::fs::write(&end, b"");
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            // What a stopped daemon must not leave: its sidecars and harnesses still running.
-            let left = node::procs::left(&self.data);
-            let open = TcpListener::bind(("127.0.0.1", self.port)).is_err();
-            let stopped = self.stopped.as_ref().map(|(h, _)| h.running()).transpose();
-            if left.as_ref().is_ok_and(Vec::is_empty) && !open && matches!(stopped, Ok(None | Some(false))) {
-                break;
-            }
-            if Instant::now() >= deadline {
-                let problem = format!("left after serve on {}: {left:?}, listening: {open}, stopped harness running: {stopped:?}", self.data.display());
-                if std::thread::panicking() {
-                    eprintln!("{problem}");
-                    return;
-                }
-                panic!("{problem}");
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = std::fs::remove_file(&end);
+        // Pair checks the same harness file and waits for its process.
     }
 }
 
@@ -382,6 +344,7 @@ impl Fx {
         w.n.set_life(&ended_manager.id, "closed", true);
         w.n.raw().execute("UPDATE agent SET close_outcome = ?1 WHERE id = ?2", workriver::store::rusqlite::params![CLOSE_OUTCOME, worker_row.id.as_str()]).unwrap();
         let worker = (worker_row, worker_caller);
+        workriver::agents::record_harnesses(w.n.b, &w.n.me, &workriver::dev::seed::harnesses(&[], Path::new(EXE)).unwrap()).unwrap();
         extra(&w, &team, &worker);
         let (worker_row, worker_caller) = worker;
         // A daemon starts the manager and the teamleads again at its start, each with a new
@@ -430,28 +393,22 @@ fn served_up() -> (Fx, Serve, String) {
     serve_fx(fx)
 }
 
-/// The agent's token of `id`'s generation once the daemon's start has left it alone (the
-/// same generation and not `starting`, read as the user, for a second): the one the daemon
-/// issued for that generation, as its sidecar hands it to the harness, read from the store
-/// without writing.
+/// Workers are observed stopped, a closed lead stays closed, and
+/// the other leads and manager restart. A quiet interval cannot
+/// tell the old token from the one after recovery.
 fn settled(s: &Serve, user: &str, id: &AgentId) -> String {
     let until = Instant::now() + Duration::from_secs(60);
-    let mut last: Option<(u64, Instant)> = None;
     loop {
         let a = ok(get(s.port, &format!("/api/agents/{}", id.as_str()), user));
-        let g = a["agent"]["generation"].as_u64().unwrap();
-        let starting = a["agent"]["state"] == json!("starting");
-        match last {
-            Some((was, since)) if was == g && !starting && since.elapsed() >= Duration::from_secs(1) => {
-                let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                return c
-                    .query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
-                    .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
-            }
-            Some((was, _)) if was == g && !starting => {}
-            _ => last = Some((g, Instant::now())),
+        let row = &a["agent"];
+        let g = row["generation"].as_u64().unwrap();
+        let state = row["state"].as_str().unwrap();
+        if state == "closed" || (row["role"] == "worker" && state == "stopped") || (g == 2 && state != "starting") {
+            let c = workriver::store::rusqlite::Connection::open_with_flags(s.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            return c.query_row("SELECT secret FROM token WHERE kind = 'agent' AND agent_id = ?1 AND generation = ?2 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1", workriver::store::rusqlite::params![id.as_str(), g as i64], |r| r.get(0))
+                .unwrap_or_else(|e| panic!("no live token of generation {g} of {}: {e}", id.as_str()));
         }
-        assert!(Instant::now() < until, "agent {} did not settle", id.as_str());
+        assert!(Instant::now() < until, "agent {id} did not settle: start {g}, {state}");
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -522,6 +479,7 @@ fn keys(v: &Value) -> BTreeSet<String> {
 fn the_first_start_makes_the_users_token_and_its_file() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("data");
+    empty(&data);
     let s = Serve::start(&data);
     let file = data.join("user/token");
     let token = s.standing();
@@ -604,10 +562,9 @@ fn the_code_is_in_no_request_line_and_no_log() {
     assert_eq!(before, format!("http://127.0.0.1:{}/", s.port));
     let token = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())))["token"].as_str().unwrap().to_string();
     ok(get(s.port, "/api/session", &token));
-    // A request the daemon logs, carrying the token: the sidecar's route refuses the user's
-    // token and says so in the log. (The daemon's start logs nothing when every agent starts.)
+    // The sidecar's route belongs to the machine listener alone.
     let refused = get(s.port, "/api/sidecar", &token);
-    assert_ne!(refused.status, 200, "{}", refused.body);
+    assert_eq!(refused.status, 404, "{}", refused.body);
     let log = s.log();
     assert!(!log.is_empty(), "the daemon logs at debug");
     for secret in [code, token.as_str(), s.standing().as_str()] {
@@ -619,6 +576,7 @@ fn the_code_is_in_no_request_line_and_no_log() {
 fn a_first_serve_on_a_new_directory_makes_the_token_then_serves() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("new");
+    empty(&data);
     let s = Serve::start(&data);
     // Made, written, and the daemon listens with it.
     let token = s.standing();
@@ -634,6 +592,7 @@ fn a_first_serve_on_a_new_directory_makes_the_token_then_serves() {
 fn on_an_old_one_the_same() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("old");
+    empty(&data);
     let first = Serve::start(&data);
     let token = first.standing();
     drop(first);
@@ -1729,6 +1688,7 @@ fn the_token_goes_only_to_the_listener_that_proved_this_start() {
 fn a_session_lives_no_longer_than_the_daemon_that_issued_it() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("data");
+    empty(&data);
     let first = Serve::start(&data);
     let page = session(&first);
     ok(get(first.port, "/api/session", &page));
@@ -4511,7 +4471,7 @@ fn a_look_that_moves_an_agents_line_reaches_the_reader() {
         assert!(Instant::now() < until, "its sidecar and harness never listed: {got}");
         std::thread::sleep(Duration::from_millis(100));
     };
-    let row = || ok(get(s.port, &format!("/api/agents/{lead}"), &user))["agent"]["situation"]["row"].clone();
+    let row = || ok(get(s.pair.port, &format!("/api/agents/{lead}"), &user))["agent"]["situation"]["row"].clone();
     let mut stream = Stream::open(s.port, &user).ok().unwrap();
     stream.next();
     let (harness, _) = s.stopped.insert((harness, dir.clone()));

@@ -33,9 +33,12 @@ pub struct Listener {
 
 impl Listener {
     pub async fn bind(data: &Path) -> anyhow::Result<Self> {
+        Self::under(data, crate::node::serve_lock(data)?).await
+    }
+
+    pub(crate) async fn under(data: &Path, lock: File) -> anyhow::Result<Self> {
         let path = data.join("api.sock");
         super::check_path(&path)?;
-        let lock = crate::node::serve_lock(data)?;
         match fs::symlink_metadata(&path) {
             Ok(m) => {
                 // SAFETY: geteuid takes no arguments and cannot fail.
@@ -138,7 +141,11 @@ pub struct Server {
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
     bind: tokio::sync::Mutex<()>,
     opening: tokio::sync::Mutex<VecDeque<watch::Sender<()>>>,
-    data: Option<(Parts, Handle)>,
+    // The consumer uses this server as its runtime. Its parts can be
+    // installed only once that runtime exists, before listening.
+    data: std::sync::OnceLock<(Parts, Handle)>,
+    #[cfg(feature = "dev")]
+    pub(crate) ready: std::sync::OnceLock<fn(&MachineId)>,
     next: AtomicU64,
     #[cfg(feature = "stand-in")]
     pub checked: Option<Arc<dyn Fn(Conn) + Send + Sync>>,
@@ -150,7 +157,10 @@ pub struct Server {
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, bind: Default::default(), opening: Default::default(), data: None, next: AtomicU64::new(1),
+        Self { db, bind: Default::default(), opening: Default::default(), data: Default::default(),
+            #[cfg(feature = "dev")]
+            ready: Default::default(),
+            next: AtomicU64::new(1),
             #[cfg(feature = "stand-in")]
             checked: None,
             #[cfg(feature = "stand-in")]
@@ -158,8 +168,8 @@ impl Server {
             bound: Mutex::default(), refused: Mutex::default() }
     }
 
-    pub(crate) fn on(db: Arc<Sqlite>, parts: Parts, handle: Handle) -> Self {
-        Self { data: Some((parts, handle)), ..Self::new(db) }
+    pub(crate) fn connect(&self, parts: Parts, handle: Handle) {
+        assert!(self.data.set((parts, handle)).is_ok());
     }
 
     pub fn bound(&self, id: &MachineId) -> Option<Arc<Opening>> {
@@ -204,7 +214,7 @@ impl Server {
         // holding the table of live connections while waiting for a write.
         let turn = self.bind.lock().await;
         let bound = self.bound(&id);
-        let agents = self.data.as_ref().map(|(p, _)| p.agents);
+        let agents = self.data.get().map(|(p, _)| p.agents);
         let checked = tokio::task::spawn_blocking(move || -> anyhow::Result<Opening> {
             let opening = opening?;
             opening.check(&machine)?;
@@ -257,8 +267,10 @@ impl Server {
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
         }
         let guard = Binding { server: self, id, opening };
-        if let Some((_, queue)) = &self.data {
+        if let Some((_, queue)) = self.data.get() {
             queue.put(Event::LinkOpened { machine: guard.id.clone() });
+            #[cfg(feature = "dev")]
+            if let Some(ready) = self.ready.get() { ready(&guard.id) }
         }
         drop(turn);
         let guard = &guard;
@@ -274,14 +286,14 @@ impl Server {
     }
 
     fn lost(&self, old: Bound) {
-        if let Some((_, queue)) = &self.data {
+        if let Some((_, queue)) = self.data.get() {
             for s in old.sidecars.into_values() { queue.put(Event::LinkLost { conn: s.conn }) }
         }
     }
 
     async fn check(&self, id: MachineId, headers: &HeaderMap) -> StatusCode {
         use StatusCode as S;
-        let Some((parts, _)) = &self.data else { return S::SERVICE_UNAVAILABLE };
+        let Some((parts, _)) = self.data.get() else { return S::SERVICE_UNAVAILABLE };
         let Some(local) = header(headers, "x-workriver-connection").and_then(|s| s.parse::<u64>().ok()) else { return S::BAD_REQUEST };
         let Some(token) = crate::http::sidecar::bearer(headers) else { return S::UNAUTHORIZED };
         let Some(opening) = self.bound(&id) else { return S::SERVICE_UNAVAILABLE };
@@ -313,7 +325,7 @@ impl Server {
     /// The order worker may wait for buffer space. A lost connection
     /// drops this send. The next opening reads what is still owed.
     pub fn order(&self, order: MachineOrder) {
-        let Some((parts, _)) = &self.data else { return };
+        let Some((parts, _)) = self.data.get() else { return };
         let Some(tx) = self.bound.lock().unwrap().get(parts.me).map(|b| b.down.clone()) else { return };
         // The order worker may have been held across a machine restart.
         // Pick the connection first: a later opening cannot take this send.
@@ -369,7 +381,7 @@ impl Runtime for Server {
     /// to the binding: losing it fails all outstanding reads at once.
     fn processes(&self) -> Result<Seen, String> {
         let missing = || "the machine is cut off".to_string();
-        let (parts, _) = self.data.as_ref().ok_or_else(missing)?;
+        let (parts, _) = self.data.get().ok_or_else(missing)?;
         let request = workriver_unit::new_id();
         let (tx, rx) = std::sync::mpsc::channel();
         {
@@ -433,7 +445,7 @@ impl Binding<'_> {
     }
 
     async fn receive(&self, up: Up) -> anyhow::Result<()> {
-        let (parts, queue) = self.server.data.as_ref().context("unexpected machine frame after opening")?;
+        let (parts, queue) = self.server.data.get().context("unexpected machine frame after opening")?;
         let parts = *parts;
         let event = match up {
             Up::Observation { report: Report::Spawned(..) | Report::Killed(..), .. } =>
@@ -496,7 +508,7 @@ impl Drop for Binding<'_> {
 /// Never hold the socket's worker or the machine bindings across the commit.
 async fn outcome(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(answer): axum::Json<Outcome>) -> Response {
     use StatusCode as S;
-    let Some((parts, queue)) = &server.data else { return S::SERVICE_UNAVAILABLE.into_response() };
+    let Some((parts, queue)) = server.data.get() else { return S::SERVICE_UNAVAILABLE.into_response() };
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else { return S::BAD_REQUEST.into_response() };
     if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) { return S::UNAUTHORIZED.into_response() }
     let parts = *parts;
