@@ -27,11 +27,8 @@ use crate::node::{Node, Opened};
 /// No other thread of this process may run: it changes the environment.
 pub unsafe fn the_users_marker_consumed() -> anyhow::Result<()> {
     super::user::here()?;
-    let ours: Vec<std::ffi::OsString> = std::env::vars_os().map(|(k, _)| k).filter(|k| k.as_encoded_bytes().starts_with(b"WORKRIVER_")).collect();
-    for k in ours {
-        // SAFETY: the caller's: one thread.
-        unsafe { std::env::remove_var(k) };
-    }
+    // SAFETY: the caller guarantees this is the only thread.
+    unsafe { crate::node::clear_environment() };
     Ok(())
 }
 

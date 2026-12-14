@@ -508,8 +508,17 @@ GitHub Actions (`.github/workflows/suite.yml`, Linux only: GitHub's macOS runner
 threads a process and run with SIP off, and the suite needs neither); that run replaces the
 manager's own rerun. Two jobs, two results: `suite` (`cargo check --workspace --all-targets
 --features dev`, `cargo test --workspace --no-fail-fast`, the page's typecheck and vitest) and
-`e2e` (the Playwright specs, chromium and webkit). The perf suite (`perf/perf.config.ts`) is not
-in CI.
+`e2e` (the isolated release and the Playwright specs on Chromium and WebKit). The perf
+suite (`perf/perf.config.ts`) is not in CI.
+
+After the page and development build, `bash crates/workriver/tests/product.sh`
+checks the development symbols as a control, checks the product's dependency tree
+and builds `workriver` in its own empty target with no default features. It checks
+the unstripped file's symbols and strings and runs that file by absolute path.
+The internal restart case prepares a user, a scripted Claude program and a worker
+claim through the owners' functions. It uses the page API for project creation,
+delegation and the agents' states. The full browser case in product-path.md
+still needs the password form from C3.
 
 Reading a run with `gh`:
 

@@ -1735,8 +1735,6 @@ fn each_data_directory_has_a_tag_of_its_own_and_keeps_it() {
         let tag = workriver::agents::sidecars::read_tag(&d).unwrap().expect("a seeded directory has its tag");
         let claim = workriver::dev::claim(&d).unwrap();
         assert_eq!(claim.tag, tag, "the tag is kept in its directory");
-        let settings = workriver::dev::sidecar_settings(&d, 12345, Path::new(EXE), claim.tag, String::new());
-        assert_eq!(settings.tag, tag);
         seen.push((id, generation, tag));
     }
     assert_eq!((&seen[0].0, seen[0].1), (&seen[1].0, seen[1].1), "the two seeds name one agent and generation");

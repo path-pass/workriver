@@ -1,6 +1,6 @@
 //! The next model (docs/design/next): its modules at their final paths, built one slice at
-//! a time. The product's entries (`main.rs`) and code.md 4.3's module `cli` are not built
-//! yet; the development build's executable is `src/bin/workriver-next.rs`.
+//! a time. The product's service entries are in `main.rs`, the development build's
+//! executable in `src/bin/workriver-next.rs`.
 //!
 //! Each module that owns tables has the shape of code.md 4.3: `mod.rs` (its outward
 //! functions and rules, generic over the backend) and `store.rs` (its storage port, its
