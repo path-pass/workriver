@@ -213,6 +213,30 @@ pub fn hello_uses_the_token() {
     });
 }
 
+pub fn replaced_during_check() {
+    let (checked, when_checked) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(wait);
+    with_link(|server| {
+        server.checked = Some(Arc::new(move |conn| {
+            checked.send(conn).unwrap();
+            guard(&wait).recv_timeout(BOUND).unwrap();
+        }));
+    }, |server, w, port, token, queue| {
+        std::thread::scope(|scope| {
+            let attempt = scope.spawn(|| upgrade_status(port, Some(token)));
+            let conn = when_checked.recv_timeout(BOUND).unwrap();
+            let old = server.bound(&w.n.me).unwrap();
+            server.hang_up_all();
+            until("replacement bound", || server.bound(&w.n.me).filter(|m| !Arc::ptr_eq(&old, m)));
+            release.send(()).unwrap();
+            assert_eq!(attempt.join().unwrap(), 503, "the earlier check admitted a sidecar");
+            // Only removal of this registration by End queues Disconnected.
+            until("the new link discarded the reservation", || (queue.ends_waiting(conn) == 1).then_some(()));
+        });
+    });
+}
+
 pub fn data_service(args: &[String]) -> i32 {
     let root = Path::new(&args[0]);
     let data = root.join("data");

@@ -69,7 +69,7 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     let Some(id) = ids.next().and_then(|id| MachineId::parse(id.to_str().ok()?).ok()) else { return StatusCode::BAD_REQUEST.into_response() };
     if ids.next().is_some() { return StatusCode::BAD_REQUEST.into_response() }
     let on = hyper::upgrade::on(&mut req);
-    let Ok(mut response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Ok(response) = create_response(&req.map(|_| ())) else { return StatusCode::BAD_REQUEST.into_response() };
     let db = server.db.clone();
     let machine = id.clone();
     match tokio::task::spawn_blocking(move || db.read(|v| projects::machine(db.as_ref(), v, &machine))).await {
@@ -78,14 +78,10 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
         _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
     let place = server.place(&id).await;
-    // A check for an earlier upgrade must never reserve a number on its
-    // replacement, even when both belong to the same machine process.
-    let binding = workriver_unit::new_id();
-    response.headers_mut().insert("x-workriver-link", binding.parse().unwrap());
     tokio::spawn(async move {
         let serve = async {
             let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(on.await?)), Role::Server, Some(wire::config())).await;
-            server.connection(id, binding, Link::new(socket), accepted.at + wire::SILENCE, place).await
+            server.connection(id, Link::new(socket), accepted.at + wire::SILENCE, place).await
         };
         tokio::select! {
             _ = accepted.closed.changed() => {}
@@ -120,7 +116,6 @@ struct Sidecar {
 
 struct Bound {
     opening: Arc<Opening>,
-    binding: String,
     sidecars: HashMap<u64, Sidecar>,
     down: mpsc::Sender<(Down, Option<OwnedSemaphorePermit>)>,
     // Replacing the binding drops the sender and wakes the old connection.
@@ -134,6 +129,8 @@ pub struct Server {
     data: Option<(Parts, Handle)>,
     next: AtomicU64,
     #[cfg(feature = "stand-in")]
+    pub checked: Option<Arc<dyn Fn(Conn) + Send + Sync>>,
+    #[cfg(feature = "stand-in")]
     pub notice: Option<Arc<dyn Fn(&Event) + Send + Sync>>,
     bound: Mutex<HashMap<MachineId, Bound>>,
     refused: Mutex<HashMap<MachineId, Refusal>>,
@@ -142,6 +139,8 @@ pub struct Server {
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
         Self { db, opening: Default::default(), data: None, next: AtomicU64::new(1),
+            #[cfg(feature = "stand-in")]
+            checked: None,
             #[cfg(feature = "stand-in")]
             notice: None,
             bound: Mutex::default(), refused: Mutex::default() }
@@ -175,7 +174,7 @@ impl Server {
         place
     }
 
-    async fn connection(&self, id: MachineId, binding: String, mut link: Link, until: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
+    async fn connection(&self, id: MachineId, mut link: Link, until: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
         // Only a complete M1 (or a frame rejected for size) is an
         // opening. EOF, silence and a failed upgrade are transport ends.
         let frame = tokio::select! {
@@ -217,7 +216,7 @@ impl Server {
         // Each sidecar has its own buffer and room for an ordered end.
         let capacity = crate::agents::sidecars::Bounds::default().buffer + 1;
         let (down, frames) = mpsc::channel(crate::http::MOST_CONNECTIONS * capacity);
-        let new = Bound { opening: opening.clone(), binding, sidecars: HashMap::new(), down, _end: end };
+        let new = Bound { opening: opening.clone(), sidecars: HashMap::new(), down, _end: end };
         {
             let mut bound = self.bound.lock().unwrap();
             if let Some(old) = bound.insert(id.clone(), new) { self.lost(old) }
@@ -247,24 +246,29 @@ impl Server {
     async fn check(&self, id: MachineId, headers: &HeaderMap) -> StatusCode {
         use StatusCode as S;
         let Some((parts, _)) = &self.data else { return S::SERVICE_UNAVAILABLE };
-        let Some(binding) = header(headers, "x-workriver-link") else { return S::BAD_REQUEST };
         let Some(local) = header(headers, "x-workriver-connection").and_then(|s| s.parse::<u64>().ok()) else { return S::BAD_REQUEST };
         let Some(token) = crate::http::sidecar::bearer(headers) else { return S::UNAUTHORIZED };
-        let opening = self.bound.lock().unwrap().get(&id).filter(|b| b.binding == binding).map(|b| b.opening.clone());
-        let Some(opening) = opening else { return S::SERVICE_UNAVAILABLE };
+        let Some(opening) = self.bound(&id) else { return S::SERVICE_UNAVAILABLE };
         let parts = *parts;
-        let check = tokio::task::spawn_blocking(move || caller(parts, &opening, &token)).await;
+        let conn = Conn(self.next.fetch_add(1, Ordering::Relaxed));
+        #[cfg(feature = "stand-in")]
+        let checked = self.checked.clone();
+        let check = tokio::task::spawn_blocking(move || {
+            let c = caller(parts, &opening, &token)?;
+            #[cfg(feature = "stand-in")]
+            if let Some(tap) = checked { tap(conn) }
+            Ok(c)
+        }).await;
         let caller = match check {
             Ok(Ok(t)) => t,
             Ok(Err(access::Error::NotAuthenticated(_))) => return S::UNAUTHORIZED,
             _ => return S::SERVICE_UNAVAILABLE,
         };
         let mut all = self.bound.lock().unwrap();
-        let Some(bound) = all.get_mut(&id).filter(|b| b.binding == binding) else { return S::SERVICE_UNAVAILABLE };
+        let Some(bound) = all.get_mut(&id) else { return S::SERVICE_UNAVAILABLE };
         if bound.sidecars.contains_key(&local) || bound.sidecars.len() >= crate::http::MOST_CONNECTIONS {
             return S::SERVICE_UNAVAILABLE;
         }
-        let conn = Conn(self.next.fetch_add(1, Ordering::Relaxed));
         let room = Arc::new(Semaphore::new(crate::agents::sidecars::Bounds::default().buffer));
         bound.sidecars.insert(local, Sidecar { conn, caller, room, closing: false });
         S::OK

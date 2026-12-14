@@ -14,18 +14,12 @@ use super::wire::{self, Frame, Link, Opening, SILENCE, Socket};
 use crate::ids::{AgentId, MachineId};
 use crate::store::machine::Record;
 
-#[cfg(test)]
 pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socket> {
-    handshake(path, id).await.map(|(socket, _)| socket)
-}
-
-async fn handshake(path: &Path, id: &MachineId) -> anyhow::Result<(Socket, Option<String>)> {
     let mut request = format!("ws://localhost{}", wire::ENDPOINT).into_client_request()?;
     request.headers_mut().insert(wire::MACHINE, id.as_str().parse()?);
     let stream = UnixStream::connect(path).await?;
-    let (socket, response) = client_async_with_config(request, wire::Measured::new(stream), Some(wire::config())).await?;
-    let binding = response.headers().get("x-workriver-link").map(|h| h.to_str().map(str::to_owned)).transpose()?;
-    Ok((socket, binding))
+    let (socket, _) = client_async_with_config(request, wire::Measured::new(stream), Some(wire::config())).await?;
+    Ok(socket)
 }
 
 pub struct Client {
@@ -54,19 +48,17 @@ impl Client {
         Ok(opening)
     }
 
-    async fn open(&self, path: &Path, remaining: &[(AgentId, u32)]) -> anyhow::Result<(Link, Option<String>, Frame)> {
+    async fn open(&self, path: &Path, remaining: &[(AgentId, u32)]) -> anyhow::Result<(Link, Frame)> {
         let frame = Frame::encode(&self.opening(remaining).await?)?;
-        let (socket, binding) = time::timeout(SILENCE, handshake(path, &self.machine)).await??;
+        let socket = time::timeout(SILENCE, connect(path, &self.machine)).await??;
         let link = Link::new(socket);
-        Ok((link, binding, frame))
+        Ok((link, frame))
     }
 
-    async fn exchange(link: &mut Link, opening: Frame, binding: Option<String>, machine: &crate::machine::Machine) -> anyhow::Result<()> {
+    async fn exchange(link: &mut Link, opening: Frame, machine: &crate::machine::Machine) -> anyhow::Result<()> {
         use crate::agents::{Conn, Runtime};
         use wire::Down;
-        let binding = binding.ok_or_else(|| anyhow::anyhow!("missing link identity"))?;
-        crate::ids::canonical_id("link", &binding)?;
-        let reports = machine.connected(binding);
+        let reports = machine.connected();
         link.send(opening).await?;
         link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
@@ -86,10 +78,10 @@ impl Client {
                     tracing::warn!(error = %e, "cannot open the machine link");
                     Duration::ZERO
                 }
-                Ok((mut link, binding, opening)) => {
+                Ok((mut link, opening)) => {
                     let up = Instant::now();
                     let result = if let Some(m) = machine {
-                        let result = Self::exchange(&mut link, opening, binding, m).await;
+                        let result = Self::exchange(&mut link, opening, m).await;
                         m.disconnected();
                         result
                     } else {
@@ -122,10 +114,10 @@ pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode
     }
 }
 
-pub(crate) async fn check(path: &Path, machine: &MachineId, binding: &str, conn: u64, token: &crate::access::Secret) -> StatusCode {
+pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &crate::access::Secret) -> StatusCode {
     let request = format!(
         "POST /api/v1/sidecar HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\
-         x-workriver-machine: {machine}\r\nx-workriver-link: {binding}\r\nx-workriver-connection: {conn}\r\nAuthorization: Bearer {}\r\n\r\n",
+         x-workriver-machine: {machine}\r\nx-workriver-connection: {conn}\r\nAuthorization: Bearer {}\r\n\r\n",
         token.expose()
     );
     let call = async {

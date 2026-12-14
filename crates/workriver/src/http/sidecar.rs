@@ -86,7 +86,7 @@ pub(crate) fn machine(m: Arc<Machine>) -> Router {
 
 async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
     let mut link = m.link.subscribe();
-    let Some((binding, _)) = link.borrow_and_update().clone() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    if link.borrow_and_update().is_none() { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     let Some(token) = bearer(&headers) else { return refused("no bearer token") };
     let upgrade = match upgrade {
         Ok(u) => u,
@@ -94,7 +94,7 @@ async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Res
     };
     let reserved = m.sidecars.reserve();
     let conn = reserved.conn;
-    let status = crate::link::client::check(&m.socket, &m.id, &binding, conn.0, &token).await;
+    let status = crate::link::client::check(&m.socket, &m.id, conn.0, &token).await;
     if link.has_changed().unwrap_or(true) { return StatusCode::SERVICE_UNAVAILABLE.into_response() }
     if status != StatusCode::OK { return status.into_response() }
     let bound = m.sidecars.bounds().frame;

@@ -13,7 +13,7 @@ use crate::link::{client::Client, wire::Up};
 pub struct Machine {
     pub(crate) id: MachineId,
     pub(crate) socket: PathBuf,
-    pub(crate) link: watch::Sender<Option<(String, mpsc::Sender<Up>)>>,
+    pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
     pub(crate) queue: Handle,
     pub sidecars: &'static Sidecars,
     looks: Mutex<HashMap<AgentId, (u32, bool)>>,
@@ -81,16 +81,16 @@ impl Machine {
                 }
                 other => { outcome(other); continue }
             };
-            if let Some((_, tx)) = link {
+            if let Some(tx) = link {
                 // A closed link discards its unsent observations.
                 drop(tx.blocking_send(up));
             }
         }
     }
 
-    pub(crate) fn connected(&self, binding: String) -> mpsc::Receiver<Up> {
+    pub(crate) fn connected(&self) -> mpsc::Receiver<Up> {
         let (send, receive) = mpsc::channel(1);
-        self.queue.open_link(|| { self.link.send_replace(Some((binding, send))); });
+        self.queue.open_link(|| { self.link.send_replace(Some(send)); });
         receive
     }
 
