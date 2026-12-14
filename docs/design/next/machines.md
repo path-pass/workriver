@@ -911,9 +911,9 @@ setting. No checkpoint fell in the sample.
 In review, applying the settings to throwaway files too took the crate's tests from
 653 to 856 s and the small seed from 6.6 to 20.8 s. The manager kept the full flush
 for both services and left it off for the seed and the tests' own fixtures. In a
-separate check before and after that change, the median of three runs of the
-`dev` tests fell from 230 to 38 s and the small seed took 20.06 and 2.19 s.
-The computer was less busy in the second set of runs.
+check with the three made in turn under one load (three runs each), the small
+seed took 4.3 to 6.1 s on `next`, 18.4 to 19.3 s with the flush on every
+opening, and 4.7 to 7.5 s after that change: back to `next`'s time.
 
 Items 4, 6 and 8 were measured on one computer, with made repositories and no model;
 their commands and raw results are in workriver's own record of the measuring task and
