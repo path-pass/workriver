@@ -524,8 +524,7 @@ impl Consumer {
             Ok(Ok(true)) => {}
             Ok(Ok(false)) => {
                 tracing::warn!(agent = %id, generation, "this agent's file is older than what was stored from it");
-                ag.looks.file_older(id, generation);
-                out.agents = true;
+                out.agents |= ag.looks.file_older(id, generation);
                 ag.runtime.hang_up(conn);
                 return Ok(());
             }
@@ -551,7 +550,7 @@ impl Consumer {
         }
         let binding = Binding { conn, generation, file: hello.file.clone(), waiting: hello.state.is_none() };
         self.entry(id).bound = Some(binding.clone());
-        ag.looks.forget(id);
+        out.agents |= ag.looks.forget(id);
         self.conns.insert(conn, id.clone());
         self.batch(ag, id, &binding, false, out)
     }
@@ -842,7 +841,7 @@ impl Consumer {
                 Ok(())
             }
             Observed::Dead => {
-                ag.looks.forget(id);
+                out.agents |= ag.looks.forget(id);
                 // S2's "known dead" is written, from any state but a launch of its own the
                 // consumer settles below (runtime.md 12.2).
                 ag.dead(id, g)?;

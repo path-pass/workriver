@@ -78,13 +78,15 @@ impl Looks {
         self.with(agent, generation, |l| !std::mem::replace(&mut l.cannot_end, true))
     }
 
-    pub(super) fn file_older(&self, agent: &AgentId, generation: u32) {
-        self.with(agent, generation, |l| l.file_older = true);
+    /// Whether the file refusal just appeared on this start's line.
+    pub(crate) fn file_older(&self, agent: &AgentId, generation: u32) -> bool {
+        self.with(agent, generation, |l| !std::mem::replace(&mut l.file_older, true))
     }
 
     /// The agent's start bound, or is known dead: nothing of what was seen holds.
-    pub fn forget(&self, agent: &AgentId) {
-        self.map().remove(agent);
+    /// Say whether a file refusal went away, even if no row changed.
+    pub fn forget(&self, agent: &AgentId) -> bool {
+        self.map().remove(agent).is_some_and(|(_, l)| l.file_older)
     }
 
     /// What `generation` of `agent` showed; nothing for another start.
