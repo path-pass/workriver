@@ -60,9 +60,6 @@ and of `Option` ([docs.rs, the `TS` derive](https://docs.rs/ts-rs/12.0.1/ts_rs/t
    is `Items<T> { items: Vec<T> }`, a paged read `Page<T> { items, next }` (generics are
    ts-rs's). No answer is built with `json!`: the only `json!` left is the position key
    inside `wire::position`, which the page reads as opaque text.
-   A read's refusal codes are listed with its route in [page.md](page.md) 14.1.
-   For example, `diff.git_too_old` uses `Refused.params` for the Git versions
-   `found` and `required`. Both are strings.
 2. **Unit-like states derive in place**, in their own module (`TaskState`, `AgentState`,
    `TeamState`, …): `#[derive(Serialize, TS)] #[serde(rename_all = "snake_case")]`, and the
    wire passes the value, so the one spelling is serde's. `wire::word` spells by serde where

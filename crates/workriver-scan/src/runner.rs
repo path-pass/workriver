@@ -38,7 +38,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
 /// Ask the version only when git rejects the first fixed option (in the C locale).
 /// This also lets a git with the option backported read without an extra call.
 fn failure(dir: &Path, args: &[&str], err: &str) -> Error {
-    if err.lines().next() == Some("unknown option: --no-lazy-fetch")
+    if err.lines().next().is_some_and(|line| line.eq_ignore_ascii_case("unknown option: --no-lazy-fetch"))
         && let Ok(out) = Command::new("git").env("LC_ALL", "C").arg("--version").output()
         && out.status.success()
         && let Ok(version) = std::str::from_utf8(&out.stdout)

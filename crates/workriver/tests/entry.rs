@@ -2980,11 +2980,16 @@ fn nothing_above_the_place_is_read() {
 /// first on this daemon's PATH so the reads from a position reach git too.
 #[test]
 fn every_code_read_names_the_old_git_and_the_version_needed() {
+    check_old_git("2.43.0", "unknown");
+    check_old_git("2.16.0", "Unknown");
+}
+
+fn check_old_git(version: &str, unknown: &str) {
     let fx = Fx::new();
     let r = repo(&fx);
     let home = TempDir::new().unwrap();
     let path = format!("{}:{}", home.path().display(), std::env::var("PATH").unwrap());
-    let s = Serve::with(&fx.data, &[("WORKRIVER_USER", "1"), ("HOME", home.path().to_str().unwrap()), ("PATH", &path)]).unwrap();
+    let s = Serve::with(&fx.data, &[("WORKRIVER_USER", "1"), ("HOME", home.path().to_str().unwrap()), ("PATH", &path), ("LC_ALL", "zh_CN.UTF-8")]).unwrap();
     let user = s.standing();
     let line = format!("/api/lines/{}", fx.line.as_str());
     let first = ok(get(s.port, &format!("{line}/diff?limit=1"), &user));
@@ -2995,14 +3000,17 @@ fn every_code_read_names_the_old_git_and_the_version_needed() {
     let of_one = one["reading"].as_str().unwrap();
 
     let git = home.path().join("git");
-    std::fs::write(&git, r#"#!/bin/sh
-if [ "$1" = --version ]; then echo 'git version 2.43.0'; exit 0; fi
+    std::fs::write(&git, format!(r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'git version {version}'; exit 0; fi
 for arg do
-    if [ "$arg" = --no-lazy-fetch ]; then echo 'unknown option: --no-lazy-fetch' >&2; exit 129; fi
+    if [ "$arg" = --no-lazy-fetch ]; then
+        if [ "$LC_ALL" = C ]; then echo '{unknown} option: --no-lazy-fetch' >&2; else echo '未知选项：--no-lazy-fetch' >&2; fi
+        exit 129
+    fi
 done
 : > "$HOME/unprotected"
 exit 1
-"#).unwrap();
+"#)).unwrap();
     std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
     let reads = [
         "diff".to_string(),
@@ -3013,13 +3021,13 @@ exit 1
     ];
     let answers = reads.map(|read| get(s.port, &format!("{line}/{read}"), &user));
     assert!(!home.path().join("unprotected").exists());
-    assert_eq!(answers.each_ref().map(|a| a.code()), ["diff.git_too_old"; 5]);
+    assert_eq!(answers.each_ref().map(|a| a.code()), ["diff.git_too_old"; 5], "Git {version}");
     for a in answers {
         assert_eq!(a.status, 422, "{}", a.body);
         let why = &a.json()["refused"];
-        assert_eq!(why["params"], json!({"found": "2.43.0", "required": "2.45"}));
+        assert_eq!(why["params"], json!({"found": version, "required": "2.45"}));
         let message = why["message"].as_str().unwrap();
-        assert!(message.contains("2.43.0") && message.contains("2.45"), "{message}");
+        assert!(message.contains(version) && message.contains("2.45"), "{message}");
     }
 }
 
