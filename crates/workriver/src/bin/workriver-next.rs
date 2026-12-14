@@ -113,7 +113,7 @@ fn main() {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
                 let dev::Claim { me, tag, held: _held, .. } = dev::claim(&data)?;
-                let settings = dev::sidecar_settings(&data, port, &std::env::current_exe()?, tag);
+                let settings = dev::sidecar_settings(&data, port, &std::env::current_exe()?, tag, workriver::node::login_path());
                 let machine = workriver::machine::Machine::new(me, socket, settings)?;
                 machine.run()
             });
