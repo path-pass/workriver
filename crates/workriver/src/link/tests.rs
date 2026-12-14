@@ -94,25 +94,28 @@ fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
 fn a_machine_keeps_its_command_table_even_after_removal_and_restart() {
     let d = tempfile::tempdir().unwrap();
     let used = "refused: this data directory was another machine's: join with an empty one";
+    use workriver_unit::Backend;
+    let start = new_id();
+    let open = |db: &Sqlite, id: &MachineId, table: &str| db.write(|u| projects::open_machine(db, u, id, table, &start));
     let (a, b, command_table) = (machine(), machine(), new_id());
     {
         let db = Sqlite::open_main(d.path()).unwrap();
         let facts = AccessFacts { b: &db };
         let who = user(&facts);
-        assert!(projects::open_machine(&db, &a, &command_table).is_err());
+        assert!(open(&db, &a, &command_table).is_err());
         projects::add_machine(&db, &who, &a, "a").unwrap();
         projects::add_machine(&db, &who, &b, "b").unwrap();
-        projects::open_machine(&db, &a, &command_table).unwrap();
-        projects::open_machine(&db, &a, &command_table).unwrap();
-        assert_eq!(projects::open_machine(&db, &b, &command_table).unwrap_err().to_string(), used);
+        open(&db, &a, &command_table).unwrap();
+        open(&db, &a, &command_table).unwrap();
+        assert_eq!(open(&db, &b, &command_table).unwrap_err().to_string(), used);
     }
     let db = Sqlite::open_main(d.path()).unwrap();
-    assert!(projects::open_machine(&db, &a, &new_id()).is_err());
+    assert!(open(&db, &a, &new_id()).is_err());
     let facts = AccessFacts { b: &db };
     projects::remove_machine(&db, &user(&facts), &b, &a).unwrap();
-    assert!(projects::open_machine(&db, &a, &command_table).is_err());
-    assert_eq!(projects::open_machine(&db, &b, &command_table).unwrap_err().to_string(), used);
-    projects::open_machine(&db, &b, &new_id()).unwrap();
+    assert!(open(&db, &a, &command_table).is_err());
+    assert_eq!(open(&db, &b, &command_table).unwrap_err().to_string(), used);
+    open(&db, &b, &new_id()).unwrap();
 }
 
 #[test]

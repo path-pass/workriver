@@ -199,13 +199,23 @@ impl Server {
         // holding the table of live connections while waiting for a write.
         let turn = self.bind.lock().await;
         let bound = self.bound(&id);
+        let agents = self.data.as_ref().map(|(p, _)| p.agents);
         let checked = tokio::task::spawn_blocking(move || -> anyhow::Result<Opening> {
-            let opening = opening?;
+            let mut opening = opening?;
             opening.check(&machine)?;
             if bound.is_some_and(|b| b.start != opening.start) {
                 bail!("this machine is connected from another start");
             }
-            projects::open_machine(db.as_ref(), &machine, &opening.command_table)?;
+            let count = opening.remaining.len();
+            opening.remaining = db.write(|unit| {
+                let restarted = projects::open_machine(db.as_ref(), unit, &machine, &opening.command_table, &opening.start)?;
+                if let Some(agents) = agents {
+                    agents.machine_opened(unit, &machine, restarted, &opening.remaining)
+                } else {
+                    Ok(opening.remaining.clone())
+                }
+            })?;
+            tracing::info!(%machine, count, ignored = count - opening.remaining.len(), "previous sidecars reported at opening");
             Ok(opening)
         }).await?;
         let opening = match checked {
@@ -292,8 +302,30 @@ impl Server {
     /// drops this send. The next opening reads what is still owed.
     pub fn order(&self, order: MachineOrder) {
         let Some((parts, _)) = &self.data else { return };
-        let down = self.bound.lock().unwrap().get(parts.me).map(|b| b.down.clone());
-        if let Some(tx) = down { drop(tx.blocking_send((Down::Order(order), None))); }
+        let Some(tx) = self.bound.lock().unwrap().get(parts.me).map(|b| b.down.clone()) else { return };
+        // The order worker may have been held across a machine restart.
+        // Pick the connection first: a later opening cannot take this send.
+        let target = match &order {
+            MachineOrder::Start(l) => Some((&l.agent, l.generation)),
+            MachineOrder::Kill(a, g) => Some((a, *g)),
+            _ => None,
+        };
+        if let Some((id, generation)) = target {
+            match parts.b.read(|v| crate::agents::agent(parts.b, v, id)) {
+                Ok(Some(a)) if a.machine.as_ref() == Some(parts.me) && a.generation == generation
+                    && a.state == crate::agents::AgentState::Starting => {}
+                Ok(_) => return,
+                Err(e) => {
+                    tracing::warn!(error = %e, "cannot read the launch for this connection");
+                    let mut all = self.bound.lock().unwrap();
+                    if all.get(parts.me).is_some_and(|b| b.down.same_channel(&tx)) {
+                        self.lost(all.remove(parts.me).unwrap());
+                    }
+                    return;
+                }
+            }
+        }
+        drop(tx.blocking_send((Down::Order(order), None)));
     }
 
     /// R19 is checked by the view before this read. The senders belong

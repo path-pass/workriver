@@ -639,6 +639,8 @@ pub enum End {
     NewGeneration(u32),
     /// X11 failed this launch. Only this generation's pair ends.
     LaunchFailed(u32),
+    /// A sidecar of before a machine restart cannot bind again.
+    MachineRestarted(u32),
     /// The agent was closed: every token of it ends.
     Closed,
 }
@@ -648,6 +650,7 @@ impl End {
         match self {
             End::NewGeneration(g) => format!("the agent started generation {g}"),
             End::LaunchFailed(_) => "the launch failed".into(),
+            End::MachineRestarted(_) => "the machine service started again".into(),
             End::Closed => "the agent was closed".into(),
         }
     }

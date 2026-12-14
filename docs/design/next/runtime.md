@@ -164,7 +164,9 @@ operation's own transaction, not at the entry.
   its machine's command table is applied as its agent's, whatever became of the token
   ([services.md](services.md) section 7). A close ends both tokens of its start when its
   outcome is recorded. If a launch fails, both tokens of that start end in the same
-  unit as the failure (X11), with the reason "the launch failed". An ended token is
+  unit as the failure (X11), with the reason "the launch failed". When the machine
+  service starts again, both tokens of a start it could not end are ended in the
+  opening unit (M1), with the reason "the machine service started again". An ended token is
   refused with the reason and never taken for anyone else.
 - A start has at most one live token of each kind, issued in the unit the order to start
   it is owed from ([services.md](services.md) 6.2).

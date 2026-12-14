@@ -115,6 +115,8 @@ impl Machine {
                 Event::Frame { conn, frame } => Up::Frame { conn: conn.0, frame },
                 Event::Disconnected { conn } => Up::End { conn: conn.0 },
                 Event::ChildExited { agent, child, generation, error } => {
+                    #[cfg(feature = "stand-in")]
+                    if let Some(at) = self.sidecars.gates().sweep_at { at("exited", &ActionId::launch(&agent, generation)); }
                     let exited = Up::Exited { agent: agent.clone(), generation, child: child.0, error };
                     self.queue.put(Event::Look { agent });
                     exited

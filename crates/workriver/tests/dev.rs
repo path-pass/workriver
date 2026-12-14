@@ -696,6 +696,7 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).
     ("machine", "command_table"),
+    ("machine", "service_start"),
     // An agent's machine as a column (data.md 2; services.md 11.3 step 1).
     ("agent", "machine_id"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).

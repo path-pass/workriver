@@ -81,6 +81,7 @@ pub struct Machine {
     pub name: String,
     pub state: MachineState,
     pub command_table: Option<String>,
+    pub service_start: Option<String>,
 }
 
 /// The size of a to-do or an intent (decision 130): shown, and read by no rule.

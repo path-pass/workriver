@@ -348,7 +348,7 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
         let p = &caller.principal(B::view(unit))?;
         authorize(p, Action::MachineRegister, &Target::none())?;
         nonempty("the machine's name", name)?;
-        let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active, command_table: None };
+        let machine = Machine { id: id.clone(), name: name.to_string(), state: MachineState::Active, command_table: None, service_start: None };
         // A machine joined again is a new machine, with a new id (services.md 6.5).
         match b.machine(O, B::view(unit), id)? {
             None => b.insert_machine(O, unit, &machine)?,
@@ -360,22 +360,23 @@ pub fn add_machine<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &Machine
 
 /// M1 (machines.md 3.3). A first opening claims its command table for good,
 /// including after removal. A reconnect writes nothing.
-pub(crate) fn open_machine<B: ProjectsStore>(b: &B, id: &MachineId, command_table: &str) -> Result<(), Error> {
-    b.write(|unit| {
-        let mut m = registered(b, B::view(unit), id)?;
-        if let Some(known) = m.command_table {
-            return if known == command_table {
-                Ok(())
-            } else {
-                Err(Error::Invalid(Why::new("projects.other_table", "this id belongs to another data directory")))
-            };
+/// Returns true only when a previously handled machine start changed.
+pub(crate) fn open_machine<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, command_table: &str, start: &str) -> Result<bool, Error> {
+    let mut m = registered(b, B::view(unit), id)?;
+    if let Some(known) = &m.command_table {
+        if known != command_table {
+            return Err(Error::Invalid(Why::new("projects.other_table", "this id belongs to another data directory")));
         }
+    } else {
         if b.machines(O, B::view(unit))?.iter().any(|other| other.command_table.as_deref() == Some(command_table)) {
             return Err(Error::Invalid(Why::new("projects.table_used", "this data directory was another machine's: join with an empty one")));
         }
         m.command_table = Some(command_table.to_owned());
-        Ok(b.update_machine(O, unit, &m)?)
-    })
+    }
+    if m.service_start.as_deref() == Some(start) { return Ok(false) }
+    let restarted = m.service_start.replace(start.to_owned()).is_some();
+    b.update_machine(O, unit, &m)?;
+    Ok(restarted)
 }
 
 /// W7 `machine remove`: the user; the row stays, `removed`. `me` is the machine this service

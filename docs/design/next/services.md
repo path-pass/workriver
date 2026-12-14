@@ -337,8 +337,9 @@ asks for a look only where it has seen nothing: at a connection's opening. There
   within 50 ms, measured). What the harness started in sessions of its own is ended by
   the sweep that every start makes before its spawn, which names the start before it.
 - **One that could not be ended** (no signal may be sent, or it is still there after the
-  KILL) is named on the opening request by its agent and start, at every opening while
-  it is so. Its death is not recorded: its row is `lost`, the page shows "its sidecar
+  KILL) is named on each opening request by its agent and its start number if known.
+  At the change of machine start both tokens of that agent's start end, so the
+  sidecar cannot bind again. Its death is not recorded: its row is `lost`, the page shows "its sidecar
   does not answer", and it is the user's sweep, as now; when it is gone the machine
   service's own observation says so, and it goes on as any sidecar that died. Carrying
   them on the opening adds one value to that request and nothing kept anywhere; the

@@ -1279,22 +1279,72 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// close says what it found).
     fn dead(&self, id: &AgentId, generation: u32) -> Result<(), Error> {
         self.b.write(|unit| {
-            let mut a = self.row(B::view(unit), id)?;
-            if a.generation != generation {
-                return Ok(());
-            }
-            let closed = closes(self.b, B::view(unit), &a)?;
-            let stop = !a.accounted() && (running(&a) || (a.state == AgentState::Starting && closed.closed()));
-            if !stop {
-                return Ok(());
-            }
-            stopped(&mut a);
-            self.b.update_agent(O, unit, &a)?;
-            if closed.owed() {
-                return Ok(());
-            }
-            self.tell_stopped(unit, &a, "its process is gone")
+            let a = self.row(B::view(unit), id)?;
+            if a.generation == generation { self.dead_in(unit, a, false)?; }
+            Ok(())
         })
+    }
+
+    /// M1. Only the data service knows which starts belong to this machine.
+    /// The first opening has no previous service whose starts could have died.
+    pub(crate) fn machine_opened(&self, unit: &mut B::Unit<'_>, machine: &MachineId, restarted: bool,
+        remaining: &[(String, Option<u32>)]) -> Result<Vec<(String, Option<u32>)>, Error> {
+        use AgentState::*;
+        if !restarted && remaining.is_empty() { return Ok(Vec::new()) }
+        let rows = self.b.in_states(O, B::view(unit), machine, &[Starting, Idle, Working, Blocked, Lost])?;
+        let mut kept = HashMap::new();
+        if !remaining.is_empty() {
+            let starts: HashMap<_, _> = rows.iter().map(|a| (a.id.as_str(), a.generation)).collect();
+            for (id, n) in remaining {
+                if starts.get(id.as_str()).is_some_and(|&g| n.is_none_or(|n| g == n)) {
+                    kept.insert(id.clone(), *n);
+                }
+            }
+        }
+        if restarted {
+            for mut a in rows {
+                if kept.contains_key(a.id.as_str()) {
+                    access::end(self.b, unit, &a.id, End::MachineRestarted(a.generation))?;
+                    if a.state != Lost {
+                        a.state = Lost;
+                        a.state_since = crate::ids::now();
+                        self.b.update_agent(O, unit, &a)?;
+                    }
+                } else {
+                    self.dead_in(unit, a, true)?;
+                }
+            }
+        }
+        Ok(kept.into_iter().collect())
+    }
+
+    fn dead_in(&self, unit: &mut B::Unit<'_>, mut a: Agent, restarted: bool) -> Result<(), Error> {
+        let view = B::view(unit);
+        let closed = closes(self.b, view, &a)?;
+        let starting = a.state == AgentState::Starting;
+        if a.accounted() || !(running(&a) || (starting && (closed.closed() || restarted))) {
+            return Ok(());
+        }
+        stopped(&mut a);
+        if restarted && !closed.closed() && a.start_error.is_none()
+            && projects::project(self.b, view, &a.project)?.is_some_and(|p| p.state == ProjectState::Open)
+        {
+            // X10 never picks up a stopped worker. A team's first launch
+            // still in progress also has no working team for X10 yet.
+            let claim = match &a.scope {
+                RoleScope::Worker(i) => work::team(self.b, view, i, self.me())?.is_some_and(|t| t.state == TeamState::Working),
+                RoleScope::Teamlead(i) if starting => work::team(self.b, view, i, self.me())?
+                    .is_some_and(|t| t.state == TeamState::Starting && t.fail_reason.is_none()),
+                _ => false,
+            };
+            if claim {
+                new_generation(self.b, unit, a)?;
+                return Ok(());
+            }
+        }
+        self.b.update_agent(O, unit, &a)?;
+        if closed.owed() { return Ok(()) }
+        self.tell_stopped(unit, &a, "its process is gone")
     }
 
     /// Only stop notices are skipped while their recipient's close is accounted for

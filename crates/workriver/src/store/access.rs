@@ -108,7 +108,7 @@ impl Port for Sqlite {
         use crate::access::End;
         let (before, only) = match why {
             End::NewGeneration(g) => (Some(g), None),
-            End::LaunchFailed(g) => (None, Some(g)),
+            End::LaunchFailed(g) | End::MachineRestarted(g) => (None, Some(g)),
             End::Closed => (None, None),
         };
         unit.conn()

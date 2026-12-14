@@ -1128,15 +1128,15 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
                 if a.state != AgentState::Stopped || !may_claim(self.b, view, &a)? || closes(self.b, view, &a)?.closed() || a.start_error.is_some() {
                     return Ok(());
                 }
+                let Some(project) = projects::project(self.b, view, &a.project)?.filter(|p| p.state == ProjectState::Open) else {
+                    return Ok(());
+                };
                 let launch_try = match &a.scope {
                     RoleScope::Teamlead(i) => match work::team(self.b, view, i, self.me())? {
                         Some(t) if t.state == TeamState::Working && t.fail_reason.is_none() => None,
                         _ => return Ok(()),
                     },
-                    RoleScope::Manager => match projects::project(self.b, view, &a.project)? {
-                        Some(pr) if pr.state == ProjectState::Open => Some(pr.start_try),
-                        _ => return Ok(()),
-                    },
+                    RoleScope::Manager => Some(project.start_try),
                     // Its teamlead starts a worker again (T17), never the recovery.
                     RoleScope::Worker(_) => return Ok(()),
                 };

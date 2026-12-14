@@ -47,14 +47,12 @@ impl Remote {
     pub fn notice(&self, e: &Event) {
         let reopened = self.restarted || self.root.join("restore").exists();
         match e {
-            Event::ChildExited { .. } if self.root.join("wait-exit").exists() => {
-                wait(|| !self.root.join("wait-exit").exists());
-            }
             Event::Connected { agent, conn, .. } => {
                 if reopened {
                     fs::write(self.root.join(agent.as_str()), "").unwrap();
                 }
                 if fs::read_to_string(self.root.join("worker")).ok().as_deref() == Some(agent.as_str()) {
+                    fs::write(self.root.join("worker-bound"), "").unwrap();
                     *guard(&self.worker) = Some(*conn);
                 }
             }
@@ -106,6 +104,9 @@ pub fn machine_service(args: &[String]) -> i32 {
                 writeln!(fs::OpenOptions::new().create(true).append(true).open(path.join("signals")).unwrap(), "{a}").unwrap();
                 hold(&path, "T3");
             }
+            // Hold the exit on the reporting machine. When that machine
+            // dies the report goes with it and the data service sees EOF.
+            "exited" if path.join("wait-exit").exists() => wait(|| !path.join("wait-exit").exists()),
             "end:done" => {
                 hold(&path, "T2");
                 if path.join("wait-exit").exists() { fs::remove_file(path.join("wait-exit")).unwrap(); }

@@ -115,7 +115,8 @@ now. The check at the entry reads the token and the agent's row and knows nothin
 connection; no flag of a connection stands for it.
 
 **An agent's token binds a request made now.** A start's tokens end when its launch
-fails (X11), when its close is accounted for or when a later start is claimed.
+fails (X11), when its close is accounted for, when a later start is claimed or when
+the machine service starts again and names this start as one it could not end (M1).
 
 **A kept command's apply is a binding of its own** ([services.md](services.md) section 7).
 A command that is a row of its machine's command table is authorized as the agent that row

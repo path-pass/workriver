@@ -37,29 +37,17 @@ const ROWS: &[Row] = &[
 ];
 
 /// A point's control and its selected cuts share one test process.
-pub fn isolated(args: &[String]) -> i32 {
-    let mut results = Vec::new();
-    for row in ROWS {
-        let mut names = Vec::new();
-        if args.iter().any(|s| s == "control" || s == row.point) { names.push(row.point); }
-        for name in [row.data, row.machine].into_iter().flatten() {
-            if args.iter().any(|s| s == "all" || s == name) { names.push(name); }
-        }
-        if !names.is_empty() {
-            results.push(Command::new(std::env::current_exe().unwrap())
-                .args(["--case", "--link"]).args(names).stdin(Stdio::null()).status().unwrap().success());
-        }
-    }
-    assert!(!results.is_empty(), "choose control, a point, a cell or all");
-    i32::from(results.contains(&false))
-}
-
-pub fn cases(args: &[String]) -> i32 {
+pub fn cases(args: &[String], isolated: bool) -> i32 {
     let mut results = Vec::new();
     for row in ROWS {
         let selected = |name: &str| args.iter().any(|a| a == name || a == "all");
         let cuts: Vec<_> = [row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
         if cuts.is_empty() && !selected(row.point) && !selected("control") {
+            continue;
+        }
+        if !isolated {
+            results.push(Command::new(std::env::current_exe().unwrap())
+                .args(["--case", "--link", row.point]).args(cuts).stdin(Stdio::null()).status().unwrap().success());
             continue;
         }
         let control = std::panic::catch_unwind(|| run(row.point, None)).is_ok();
@@ -250,6 +238,7 @@ pub fn data_service(args: &[String]) -> i32 {
     let mut opened = open(&data, 0, &Opts::default()).unwrap();
     let remote = Remote::new(root, &opened.spy, &mut opened.opened);
     let server = remote.server.clone();
+    let bound = server.clone();
     assert!(opened.spy.remote.set(remote).is_ok());
     let path = data.clone();
     let gates = root.to_owned();
@@ -356,7 +345,16 @@ pub fn data_service(args: &[String]) -> i32 {
             c.post(&x, if point == "A5" { "released" } else { "reply" });
         }
     }
+    let first = matches!(point, "A6" | "T1" | "T2").then(|| bound.bound(&c.n.me).unwrap());
     fs::write(root.join("prepared"), "").unwrap();
+    if let Some(first) = first {
+        wait(|| {
+            let Some(next) = bound.bound(&c.n.me).filter(|b| b.start != first.start) else { return false };
+            fs::write(root.join("opening"), serde_json::to_vec(&next.remaining).unwrap()).unwrap();
+            fs::rename(root.join("opening"), root.join("remaining")).unwrap();
+            true
+        });
+    }
     loop {
         std::thread::park();
     }
@@ -476,6 +474,10 @@ impl Run {
 /// The three roles lose only their connection, in the middle of a turn.
 pub fn disconnect() {
     run("A5", Some("link"));
+}
+
+pub fn late_holder() {
+    run("A6", Some("M-late"));
 }
 
 fn run(point: &str, cut: Option<&str>) {
@@ -662,9 +664,51 @@ fn run(point: &str, cut: Option<&str>) {
         fs::write(root.join("restore"), "").unwrap();
     } else if machine_kill {
         run.machine.kill();
+        if point == "T2" { fs::remove_file(root.join("wait-exit")).unwrap(); }
+        if point == "A6" {
+            assert!(matches!(sidecars::holding(&dir), sidecars::Holding::Nothing(_)));
+            if cut != Some("M-late") {
+                held.take().unwrap().write_all(&[1]).unwrap();
+                until("the old child wrote its Holder", || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
+            }
+        }
         fs::remove_file(root.join("ready")).unwrap();
         run.machine = Service::start(&root, "--link-machine-service", port, point);
         run.until("machine listening again", || root.join("ready").exists());
+        // The listener opens before M1. Only after the new start has
+        // been handled does the old deadline no longer name this row.
+        if matches!(point, "A6" | "T1" | "T2") {
+            run.until("the new machine opening", || root.join("remaining").exists());
+        }
+        if point == "A6" {
+            let remaining: Vec<(String, Option<u32>)> = serde_json::from_slice(&fs::read(root.join("remaining")).unwrap()).unwrap();
+            if cut == Some("M-late") {
+                assert_eq!(remaining, [(x.to_string(), Some(1))]);
+                assert_eq!(current(), (1, "lost".into()));
+                let token: String = ro(&data).query_row(
+                    "SELECT secret FROM token WHERE agent_id=?1 AND generation=1 AND kind='sidecar'",
+                    [x.as_str()], |r| r.get(0)).unwrap();
+                assert_eq!(upgrade_status(port, Some(&token)), 401);
+                let ended: u32 = ro(&data).query_row(
+                    "SELECT count(*) FROM token WHERE agent_id=?1 AND generation=1 AND ended_at IS NOT NULL AND end_reason='the machine service started again'",
+                    [x.as_str()], |r| r.get(0)).unwrap();
+                assert_eq!(ended, 2);
+                held.take().unwrap().write_all(&[1]).unwrap();
+                let (pid, born) = old[0].unwrap();
+                run.until("the old sidecar exited after refusal", || !alive(pid, born));
+                run.until("the look proved ordinary death", || {
+                    let (n, state) = current();
+                    assert_eq!(n, 1);
+                    assert!(matches!(state.as_str(), "lost" | "stopped"), "{state}");
+                    state == "stopped"
+                });
+                assert_eq!(fs::read_to_string(dir.join("starts")).unwrap().trim(), "1");
+                assert!(!root.join("worker-bound").exists());
+                assert!(harness_of(&dir).is_none());
+                return;
+            }
+            assert!(remaining.is_empty(), "{remaining:?}");
+        }
     } else if cut.is_some() {
         run.data.as_mut().unwrap().kill();
         run.data = Some(Service::start(&root, "--link-data-service", port, point));
@@ -732,6 +776,7 @@ fn run(point: &str, cut: Option<&str>) {
             let (generation, state) = current();
             assert_eq!(generation, g);
             assert_ne!(state, "closed");
+            if machine_kill { assert_ne!(state, "stopped", "the new launch failed"); }
             state == if machine_kill { "idle" } else { "stopped" }
         });
         if !machine_kill {
@@ -837,4 +882,98 @@ fn run(point: &str, cut: Option<&str>) {
         ro_agent(&data, &names.lead) == Some((lead_before + u32::from(machine_kill), "idle".into()))
     });
     run.check("completion");
+}
+
+/// No consumer runs here. The opening must commit the deaths and worker
+/// claims itself, including when no later pass can rescue a stopped worker.
+pub fn restart_rows() {
+    use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};
+    use workriver_unit::new_id;
+    use AgentState::*;
+    let owner = Owner::new();
+    let mut opened = open(&owner.data, 0, &Opts::default()).unwrap().opened;
+    let w = World::on(node::Node::over(tempfile::tempdir().unwrap(), node::mid(node::A), opened.parts()));
+    let team = w.team("working");
+    let model = node::world::model("codex", None);
+    let worker = || w.worker(&team, &model).0.id;
+    let (a, b, c, d, e, f) = (worker(), worker(), worker(), worker(), worker(), worker());
+    let finished = w.team("finished");
+    let off = w.team("stopped");
+    let done = w.worker(&finished, &model).0.id;
+    let stopped = w.worker(&off, &model).0.id;
+    let sql = w.n.raw();
+    for (t, state) in [(&finished, "finished"), (&off, "stopped")] {
+        sql.execute("UPDATE team SET state=?1 WHERE intent_id=?2", [state, t.intent.as_str()]).unwrap();
+    }
+    w.n.set_life(&a, "starting", false);
+    w.n.set_life(&b, "lost", false);
+    w.n.set_life(&c, "starting", false);
+    w.n.set_life(&e, "closed", true);
+    w.n.set_life(&f, "stopped", false);
+    let row = |id: &AgentId| { let r = w.n.row_of(id); (r.generation, r.state) };
+    let server = Arc::new(opened.machine_server());
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let listener = rt.block_on(workriver::link::server::Listener::bind(&owner.data)).unwrap();
+    let _serve = rt.spawn(listener.serve(server.clone()));
+    let table = new_id();
+    let open = |start: &str, remaining: serde_json::Value| {
+        let stream = std::os::unix::net::UnixStream::connect(owner.data.join("api.sock")).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(33))).unwrap();
+        let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
+        req.headers_mut().insert("x-workriver-machine", w.n.me.as_str().parse().unwrap());
+        let (mut ws, _) = tungstenite::client(req, stream).unwrap();
+        ws.send(Message::text(json!({"machine": w.n.me.as_str(), "command_table": table, "start": start,
+            "remaining": remaining, "acted": []}).to_string())).unwrap();
+        ws
+    };
+    let bind = |start: &str, remaining| {
+        let ws = open(start, remaining);
+        let m = until("the opening committed", || server.bound(&w.n.me));
+        assert_eq!(m.start, start);
+        drop(ws);
+        until("the connection ended", || server.bound(&w.n.me).is_none().then_some(()));
+        m
+    };
+    let first = new_id();
+    bind(&first, json!([]));
+    assert_eq!(row(&a), (1, Starting));
+    assert_eq!(row(&b), (1, Lost));
+    let second = new_id();
+    let left = json!([[c.as_str(), null], [d.as_str(), 1], [a.as_str(), 2], [new_id(), 1]]);
+    // Failing the second claim must leave both the earlier claim and
+    // the machine start untouched. The same opening can then succeed.
+    sql.execute_batch("CREATE TRIGGER fail_second BEFORE UPDATE OF generation ON agent
+        WHEN NEW.role='worker' AND NEW.generation=2 AND EXISTS(SELECT 1 FROM agent WHERE role='worker' AND generation=2)
+        BEGIN SELECT RAISE(ABORT,'second claim failed'); END;").unwrap();
+    let mut failed = open(&second, left.clone());
+    assert!(matches!(failed.read().unwrap(), Message::Close(_)));
+    assert_eq!(row(&a), (1, Starting));
+    assert_eq!(row(&b), (1, Lost));
+    let recorded = || sql.query_row("SELECT service_start FROM machine WHERE id=?1", [w.n.me.as_str()], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(recorded(), first);
+    sql.execute_batch("DROP TRIGGER fail_second;").unwrap();
+    let m = bind(&second, left.clone());
+    assert_eq!(recorded(), second);
+    assert_eq!(row(&a), (2, Starting));
+    assert_eq!(row(&b), (2, Starting));
+    assert_eq!(row(&c), (1, Lost));
+    assert_eq!(row(&d), (1, Lost));
+    assert_eq!(m.remaining.len(), 2);
+    assert_eq!(row(&e), (1, Closed));
+    for id in [&f, &done, &stopped, &w.manager.id, &team.lead.id] {
+        assert_eq!(row(id), (1, Stopped), "{id}");
+    }
+    bind(&second, left);
+    assert_eq!(row(&a), (2, Starting));
+    assert_eq!(row(&b), (2, Starting));
+    w.pass();
+    assert_eq!(row(&w.manager.id), (2, Starting));
+    assert_eq!(row(&team.lead.id), (2, Starting));
+    sql.execute("UPDATE project SET state='archived'", []).unwrap();
+    bind(&new_id(), json!([]));
+    assert_eq!(row(&a), (2, Stopped));
+    assert_eq!(row(&w.manager.id), (2, Stopped));
+    w.pass();
+    assert_eq!(row(&team.lead.id), (2, Stopped));
+    assert_eq!(row(&a), (2, Stopped));
 }
