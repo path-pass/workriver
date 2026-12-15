@@ -4,7 +4,7 @@
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, settled, test } from './fixtures'
+import { expect, settled, test, workersStopped } from './fixtures'
 
 interface Task {
   id: string
@@ -139,15 +139,15 @@ test.fixme('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d 
   await settled(page)
   const post = (text: string) => d.api.post('/api/chat', { place: `intent:${i.id}`, recipient: i.lead, text, draft: `e2e-${Date.now()}` })
   expect((await post(`call POST /api/intents/${i.id}/tasks {"kind": "implement", "title": "scripted", "text": "x"}`)).status).toBe(200)
-  await expect.poll(async () => (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items.length, { timeout: 30_000 }).toBe(i.tasks.length + 1)
+  await expect.poll(async () => (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items.length).toBe(i.tasks.length + 1)
   const made = (await d.api.get<{ items: (Task & { title: string })[] }>(`/api/intents/${i.id}/tasks`)).items.find(t => t.title === 'scripted')!
-  await expect(node(page, made.id)).toBeVisible({ timeout: 15_000 })
+  await expect(node(page, made.id)).toBeVisible()
   await settled(page)
   const w = await watchNodes(page)
   const reads: string[] = []
   page.on('request', r => r.url().includes('/api/') && reads.push(new URL(r.url()).pathname))
   expect((await post(`call POST /api/tasks/${made.id}/start {}\ncall POST /api/tasks/${made.id}/deliver {"note": "done"}`)).status).toBe(200)
-  await expect(node(page, made.id)).toHaveAttribute('data-look', 'done', { timeout: 30_000 })
+  await expect(node(page, made.id)).toHaveAttribute('data-look', 'done')
   await settled(page)
   expect(await w.touched(), 'only its node is drawn again').toEqual([made.id])
   expect(await w.places(), 'nothing moved: nothing was laid out again').toEqual(w.before)
@@ -158,6 +158,7 @@ test('a_change_of_the_open_intent_redraws_no_node', async ({ page, d }) => {
   // The change the dev build gives live under an open flow today: the user's own edit of the
   // intent (W9). The graph reads again (an intent's notice) and draws nothing again.
   const i = await busiest(d)
+  await workersStopped(d, i)
   await openFlow(page, d, i.project, i.id)
   await settled(page)
   const w = await watchNodes(page)

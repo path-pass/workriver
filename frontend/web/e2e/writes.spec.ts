@@ -1,7 +1,7 @@
 // The user's actions on the left column, one test per row of page.md 10 (W1 to W17 but W7,
 // which is the machines' view, P7). Each goes through the page to the service and checks
 // what the service recorded or refused, and what the page shows after.
-import { act, choose, enter, expect, pick, rewrite, row, test } from './fixtures'
+import { act, choose, enter, expect, idleManager, launchTest, managersRestarted, pick, rewrite, row, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 test('W1: add a project', async ({ page, d }) => {
@@ -71,11 +71,9 @@ test("W6: start the manager again; the service's refusal is shown in place", asy
         Object.assign(body.manager, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
       }),
   )
-  // The daemon has brought the manager back (idle) before the page asks: the service refuses.
+  // Once the daemon starts a new generation, the service refuses another start.
   const harbor = await project(d, 'harbor')
-  await expect
-    .poll(async () => (await d.api.get(`/api/agents?project=${harbor.id}&state=live`)).items.find((a: { role: string }) => a.role === 'manager')?.state, { timeout: 20_000 })
-    .toBe('idle')
+  await managersRestarted(d, harbor.id)
   await enter(page, d, 'harbor')
   const line = page.locator('[data-level="two"] [data-manager-line]')
   await expect(line).toContainText('stopped: made up')
@@ -239,19 +237,20 @@ test.describe('accepted', () => {
     },
   })
 
-  test('W6: start the manager again; it comes back on its line', async ({ page, d }) => {
+  const restartedTest = launchTest(async ({ page, d }) => {
     await enter(page, d, 'harbor')
     const harbor = await project(d, 'harbor')
     const line = page.locator('[data-level="two"] [data-manager-line]')
     const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
     await line.getByRole('button', { name: 'Start again' }).click()
     expect((await response).status()).toBe(200)
-    // The service's own transition first: the fake harness's launch, within the startup budget
-    // the agents' tests give a started agent (agents.spec.ts). Then the page's part: it shows it
-    // without a reload, in the default expectation.
-    const manager = async () =>
-      (await d.api.get<{ items: { role: string; state: string }[] }>(`/api/agents?project=${harbor.id}&state=live`)).items.find(a => a.role === 'manager')?.state
-    await expect.poll(manager, { timeout: 60_000 }).toBe('idle')
+    return async () => {
+      await idleManager(d, harbor.id)
+      return line
+    }
+  })
+
+  restartedTest('W6: start the manager again; it comes back on its line', async ({ started: line }) => {
     await expect(line).toContainText('idle', { ignoreCase: true })
     await expect(line.getByRole('button', { name: 'Start again' })).toHaveCount(0)
   })

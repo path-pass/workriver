@@ -1,7 +1,7 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
 // open view reads again; offline, what is shown stays and a bar says so.
 import { forward, project, type Forward } from './daemon'
-import { enter, expect, row, settled, test } from './fixtures'
+import { enter, expect, fixedTest, row, settled, test } from './fixtures'
 
 let net: Forward
 test.beforeEach(async ({ d }) => {
@@ -26,7 +26,7 @@ test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page
   await expect(page.locator('[data-level="two"]')).not.toContainText('Made while away')
   net.restore()
   // The stream's first event: every open view reads again.
-  await expect(page.locator('[data-level="two"]')).toContainText('Made while away', { timeout: 15_000 })
+  await expect(page.locator('[data-level="two"]')).toContainText('Made while away')
   await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
 })
 
@@ -43,12 +43,12 @@ test('a_lost_connection_keeps_what_is_shown_and_reads_again_when_back', async ({
   await expect(page.locator('[data-failed]')).toHaveCount(0)
   const before = reads
   net.restore()
-  await expect(page.locator('[data-connection="lost"]')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
   await expect.poll(() => reads).toBeGreaterThan(before)
   await expect(row(page, 'i13')).toBeVisible()
 })
 
-test('the stream is one request while nothing changes', async ({ page, d }) => {
+fixedTest('the stream is one request while nothing changes', async ({ page, d }) => {
   const api: string[] = []
   page.on('request', r => new URL(r.url()).pathname.startsWith('/api/') && api.push(new URL(r.url()).pathname))
   await enter(page, d, 'harbor')

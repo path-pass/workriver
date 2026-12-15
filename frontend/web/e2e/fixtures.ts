@@ -1,5 +1,6 @@
 // The page signed in on a daemon of its own, per test.
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
+import type { Agent, ProjectLine } from '../src/next/api/wire'
 import { daemon, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
 
 export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options: Options } }>({
@@ -11,6 +12,72 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
   },
 })
 export { expect }
+
+// Only the launch poll gets Bounds.launch (120 s) plus 5 s to observe its result.
+const launchBudget = { timeout: 120_000 + 5_000 }
+
+export function launchTest<T>(prepare: (args: { page: Page; d: Daemon }) => Promise<() => Promise<T>>) {
+  return test.extend<{ waitForLaunch: () => Promise<T>; started: T }>({
+    waitForLaunch: async ({ page, d }, use) => {
+      await use(await prepare({ page, d }))
+    },
+    started: [
+      async ({ waitForLaunch }, use) => {
+        await use(await waitForLaunch())
+      },
+      launchBudget,
+    ],
+  })
+}
+
+// No startup notices while a test counts requests. Keep closed agents as seeded, close the
+// remaining workers and leads, and leave managers waiting for a manual restart.
+export const fixedTest = test.extend({
+  seeded: {
+    profile: 'small',
+    options: {
+      edit: `
+    update agent set state='closed', closed_generation=generation, close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role<>'manager' and not (closed_generation is generation and close_outcome is not null);
+    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`,
+    },
+  },
+})
+
+/** Generation one can already say idle in the seed, before the daemon recovers it. */
+function restarted(a: Agent) {
+  if (a.start_error !== null) throw new Error(a.start_error)
+  return a.generation > 1
+}
+
+export function running(a: Agent) {
+  return restarted(a) && (a.situation.row === 'idle' || a.situation.row === 'working')
+}
+
+export async function idleManager(d: Daemon, project: string) {
+  await expect.poll(async () => {
+    const { items } = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${project}&state=live`)
+    const manager = items.find(a => a.role === 'manager' && a.intent === null)
+    return manager !== undefined && running(manager) && manager.state === 'idle'
+  }).toBe(true)
+}
+
+/** The new generation and the manager's last startup message to the user are recorded together. */
+export async function managersRestarted(d: Daemon, project?: string) {
+  await expect.poll(async () => {
+    const { items } = await d.api.get<{ items: ProjectLine[] }>('/api/projects')
+    const selected = project === undefined ? items : items.filter(p => p.id === project)
+    return selected.length > 0 && selected.every(p => restarted(p.manager_agent))
+  }).toBe(true)
+}
+
+/** A worker stops on recovery, changing its tasks' rows and notifying its lead. */
+export async function workersStopped(d: Daemon, i: { project: string; id: string }) {
+  await expect.poll(async () => {
+    const { items } = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${i.project}&intent=${i.id}&state=live`)
+    const workers = items.filter(a => a.role === 'worker')
+    return workers.length > 0 && workers.every(a => a.state === 'stopped')
+  }).toBe(true)
+}
 
 /** Signs in and enters the project `title` (level two). */
 export async function enter(page: Page, d: Daemon, title: string, through?: Forward) {
@@ -46,7 +113,7 @@ export async function settled(page: Page) {
   let last = Date.now()
   const on = () => (last = Date.now())
   page.on('request', on)
-  await expect.poll(() => Date.now() - last, { timeout: 30_000 }).toBeGreaterThan(1500)
+  await expect.poll(() => Date.now() - last).toBeGreaterThan(1500)
   page.off('request', on)
 }
 

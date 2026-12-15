@@ -3,7 +3,7 @@
 // which moves nothing on the page. Each goes through the page to the service and checks what
 // the service recorded and what the page shows after.
 import type { Page } from '@playwright/test'
-import { expect, test } from './fixtures'
+import { expect, managersRestarted, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Todo {
@@ -114,14 +114,13 @@ test("W18a: the user's start makes a draft and picks it", async ({ page, d }) =>
 
 test("W18a: the manager's start does not move the page", async ({ page, d }) => {
   const p = await todos(page, d)
-  const manager = async () => (await d.api.get<{ items: { role: string; intent: string | null; state: string }[] }>(`/api/agents?project=${p}&state=live`)).items.find(a => a.role === 'manager' && a.intent === null)
-  await expect.poll(async () => (await manager())?.state, { timeout: 20_000 }).toBe('idle')
+  await managersRestarted(d, p)
   const first = (await open(d, p))[0]!
   const at = page.url()
   // The scripted manager starts it with its own token, as its command line would.
   const sent = await d.api.post('/api/chat/post', { place: `project:${p}`, to: 'manager', text: `call POST /api/todos/${first.id}/start {}` })
   expect(sent.status).toBe(200)
-  await expect.poll(async () => (await open(d, p)).some(t => t.id === first.id), { timeout: 30_000 }).toBe(false)
+  await expect.poll(async () => (await open(d, p)).some(t => t.id === first.id)).toBe(false)
   await expect(page.locator(`[data-open-todos] [data-todo="${first.id}"]`)).toHaveCount(0)
   expect(page.url()).toBe(at)
   await expect(page.locator(`[data-level="two"] [data-intent]`).filter({ hasText: first.title })).toBeVisible()

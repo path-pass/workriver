@@ -5,12 +5,12 @@
 // (A) every action is one at a time and shows its refusal in place;
 // (N) absent is drawn as nothing (rule 1);
 // (S) the session; (H) history; (C) picked is ink on every switch.
-import { enter, expect, pick, rewrite, row, settled, test } from './fixtures'
+import { enter, expect, fixedTest, pick, rewrite, row, settled, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 // --- (L) the latest answer wins ---
 
-test('go to shows the answer of its present opening, never an older one', async ({ page, d }) => {
+fixedTest('go to shows the answer of its present opening, never an older one', async ({ page, d }) => {
   await signIn(page, d)
   await expect(page.locator('[data-project="harbor"]')).toBeVisible()
   await settled(page)

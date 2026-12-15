@@ -4,7 +4,7 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, placeOf, positioned, test } from './fixtures'
+import { atFirstMeasured, expect, managersRestarted, placeOf, positioned, test } from './fixtures'
 
 interface Agent {
   id: string
@@ -37,7 +37,7 @@ async function busy(d: Daemon) {
       const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
       lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
       return lead !== undefined
-    }, { timeout: 30_000 })
+    })
     .toBe(true)
   return { project: harbor.id, intent: lead!.intent!, lead: lead!.id }
 }
@@ -84,7 +84,7 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   // The box is free at once, and the message is drawn from the draft before the service answers.
   await expect(box(page)).toHaveValue('')
   const held = row(page, 'keep this turn open')
-  await expect(held.locator('[data-state="in_progress"]')).toBeVisible({ timeout: 15_000 })
+  await expect(held.locator('[data-state="in_progress"]')).toBeVisible()
   await box(page).fill('first of two')
   await box(page).press('Enter')
   await box(page).fill('second of two')
@@ -104,7 +104,7 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
   ])
   // Take back: on the user's own waiting message; then "take-back asked" until it ends.
   await second.locator('[data-take-back="offered"]').click()
-  await expect(second.locator('[data-state="taken_back"]')).toBeVisible({ timeout: 15_000 })
+  await expect(second.locator('[data-state="taken_back"]')).toBeVisible()
   await expect(second.locator('[data-state]')).toHaveClass(/line-through/)
   await expect(first.locator('[data-take-back="offered"]')).toBeVisible()
 })
@@ -211,6 +211,7 @@ test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => 
 test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d }) => {
   // The channel of the project with the most unread messages to the user.
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const unread = async () => (await d.api.get<{ items: Message[] }>(`/api/unread?place=project:${harbor.id}`)).items
   const before = await unread()
   test.skip(before.length < 2, `small has ${before.length} unread messages in harbor's channel`)
@@ -232,7 +233,7 @@ test('W24_a_place_is_read_only_up_to_what_has_been_on_screen', async ({ page, d 
       if (b && b.t.y >= b.l.y && b.t.y + b.t.height <= b.l.y + b.l.height) return true
       await page.mouse.wheel(0, -300)
       return false
-    }, { intervals: [100], timeout: 30_000 })
+    }, { intervals: [100] })
     .toBe(true)
   // Every unread one has now been on screen: the place is read up to the newest of them (or
   // past it, when a newer one came to the user meanwhile and was on screen too).
@@ -279,7 +280,7 @@ test.describe('a row taller than the list', () => {
         if (b && b.t.y >= b.l.y && b.t.y < b.l.y + b.l.height) return true
         await page.mouse.wheel(0, -300)
         return false
-      }, { intervals: [100], timeout: 30_000 })
+      }, { intervals: [100] })
       .toBe(true)
     const b = await boxes(list, tall!.id)
     expect(b!.t.height).toBeGreaterThan(4 * b!.l.height)
@@ -335,15 +336,18 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
   await page.locator('[data-completion] [role="option"]', { hasText: name }).first().click()
   await expect(box(page)).toHaveValue(`look at ${name} `)
   await box(page).press('End')
-  await box(page).pressSequentially('and i99999')
-  await expect(page.locator('[data-unresolved="i99999"]')).toBeVisible()
+  // The chip can shift when the hint disappears or a silent turn adds a failure notice. "reply" makes the harness answer.
+  await box(page).pressSequentially('and i99999 reply')
+  const unresolved = page.locator('[data-unresolved="i99999"]')
+  await expect(unresolved).toBeVisible()
   await box(page).press('Enter')
   // Sent once its names are resolved (outbox.ts): read when it is written.
   let sent: Message | undefined
   await expect.poll(async () => (sent = (await newest(d, `intent:${b.intent}`)).find(m => m.text.startsWith('look at'))) !== undefined).toBe(true)
-  expect(sent!.text).toBe(`look at <#task:${task.id}> and i99999`)
+  expect(sent!.text).toBe(`look at <#task:${task.id}> and i99999 reply`)
   const r = page.locator(`[data-message="${sent!.id}"]`)
   await expect(r.locator('[data-chip="task"]')).toHaveText(`${name} ${task.title}`)
+  await expect(unresolved).toHaveCount(0)
   await r.locator('[data-chip="task"]').click()
   await expect(page).toHaveURL(new RegExp(`task=${task.id}`))
 })

@@ -44,7 +44,7 @@ test("this machine's card opens first: its harnesses, an expired sign-in, its lo
   await expect(card.locator('[data-load-now]')).toContainText('CPU')
   // Processes in two groups, the one sentence under them; the output files' total. The read
   // looks at every process of the machine: a loaded machine takes seconds.
-  await expect(card.locator('[data-group="agents"]')).toBeVisible({ timeout: 20_000 })
+  await expect(card.locator('[data-group="agents"]')).toBeVisible()
   await expect(card.locator('[data-group="leftovers"]')).toBeVisible()
   await expect(card.locator('[data-sentence]')).toHaveText(
     'A process whose environment the system does not show is not listed here. Anything else an agent left running can be ended by hand or by restarting the machine.',
@@ -58,11 +58,16 @@ test('the load is read again every 15 s while the card is open, and not once it 
   const m = await machines(d)
   const other = m.items.find(x => x.id !== m.this)!
   const reads: number[] = []
+  const path = `/api/machines/${m.this}/load`
   page.on('request', r => {
-    if (new URL(r.url()).pathname === `/api/machines/${m.this}/load`) reads.push(Date.now())
+    if (new URL(r.url()).pathname === path) reads.push(Date.now())
   })
-  await open(page, d)
-  await expect.poll(() => reads.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(2)
+  await Promise.all([
+    // Card.tsx starts LOAD_EVERY_MS (15 s) after the read finishes. Allow 5 s to see the next request.
+    page.waitForEvent('requestfinished', r => new URL(r.url()).pathname === path)
+      .then(() => expect.poll(() => reads.length, { timeout: 15_000 + 5_000 }).toBeGreaterThanOrEqual(2)),
+    open(page, d),
+  ])
   expect(reads[1] - reads[0]).toBeGreaterThanOrEqual(14_000)
   // Another card opened: this one folds, and its load is read no more.
   await page.locator(`[data-machine-card="${other.id}"] button[aria-expanded]`).first().click()
@@ -132,7 +137,7 @@ test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it
   await expect.poll(async () => {
     const { items } = await d.api.get<{ items: Listed[] }>(path)
     return items.filter(p => p.listed === 'generation').length
-  }, { timeout: 0 }).toBeGreaterThanOrEqual(2)
+  }).toBeGreaterThanOrEqual(2)
   const answered = page.waitForResponse(r => new URL(r.url()).pathname === path)
   await open(page, d)
   const items = ((await (await answered).json()) as { items: Listed[] }).items
@@ -149,13 +154,13 @@ test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it
   expect(((await sent).postDataJSON() as { processes: Listed[] }).processes.map(p => [p.pid, p.start])).toEqual([[one.pid, one.start]])
   await expect(dialog).toHaveCount(0)
   const word = /^(ended|still running|could not be checked: not signalled)$/
-  await expect(card.locator(`[data-group] li[data-pid="${one.pid}"] [data-said]`)).toHaveText(word, { timeout: 30_000 })
+  await expect(card.locator(`[data-group] li[data-pid="${one.pid}"] [data-said]`)).toHaveText(word)
   // A second sweep, of another, gets its own words in turn.
   const two = items.find(p => p.listed === 'generation' && p.pid !== one.pid)!
   await card.getByLabel(`Pick process ${two.pid}`).check()
   await card.locator('[data-act="sweep"]').click()
   await page.getByRole('dialog').getByRole('button', { name: 'End them' }).click()
-  await expect(card.locator(`[data-group] li[data-pid="${two.pid}"] [data-said]`)).toHaveText(word, { timeout: 30_000 })
+  await expect(card.locator(`[data-group] li[data-pid="${two.pid}"] [data-said]`)).toHaveText(word)
 })
 
 test.describe('W33', () => {
@@ -171,10 +176,9 @@ test.describe('W33', () => {
     const dialog = page.getByRole('dialog')
     const confirm = dialog.locator('[data-confirm]')
     const tick = (name: string) => dialog.getByRole('checkbox', { name })
-    // Each look, including a confirmation, has 30 s on the link (wire::SILENCE).
     // Read its own answer before checking the dialog: a previous version can
     // still be visible, and a refusal or unexpected reason is already final.
-    const within = { timeout: 35_000 }
+    const within = { timeout: 30_000 + 5_000 } // wire::SILENCE (30 s) + 5 s to see the response.
     const check = async (act: () => Promise<void>, ...expected: string[]) => {
       const [response] = await Promise.all([
         page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/harnesses'), within),
@@ -187,7 +191,7 @@ test.describe('W33', () => {
     const claude = () => check(() => tick('Claude Code').check(), '2.1.340')
     await add.click()
     await claude()
-    await expect(dialog).toContainText('2.1.340', within)
+    await expect(dialog).toContainText('2.1.340')
     await expect(tick('Codex')).not.toBeChecked()
     await expect(confirm).toBeEnabled()
     await dialog.locator('[data-cancel]').click()
@@ -195,21 +199,21 @@ test.describe('W33', () => {
     expect((await machines(d)).items[0].harnesses).toEqual([])
     await add.click()
     await claude()
-    await expect(dialog).toContainText('2.1.340', within)
+    await expect(dialog).toContainText('2.1.340')
     await check(() => tick('Codex').check(), '2.1.340', 'not_found')
-    await expect(dialog.locator('[data-reason="not_found"]')).toBeVisible(within)
+    await expect(dialog.locator('[data-reason="not_found"]')).toBeVisible()
     await expect(confirm).toBeDisabled()
     const other = join(bin, 'other codex')
     program('other codex', 'codex-cli 0.174.0')
     await dialog.locator('[data-path="codex"]').fill(other)
     await check(() => dialog.locator('[data-check]').click(), '2.1.340', '0.174.0')
-    await expect(dialog).toContainText('0.174.0', within)
+    await expect(dialog).toContainText('0.174.0')
     program('claude', '2.1.341 (Claude Code)')
     await check(() => confirm.click(), '2.1.341', '0.174.0')
-    await expect(dialog).toContainText('2.1.341', within)
+    await expect(dialog).toContainText('2.1.341')
     expect((await machines(d)).items[0].harnesses).toEqual([])
     await check(() => confirm.click(), 'added')
-    await expect(dialog).toHaveCount(0, within)
+    await expect(dialog).toHaveCount(0)
     await expect(card.locator('[data-harness="claude"]')).toContainText('2.1.341')
     await expect(card.locator('[data-harness="codex"] [title]')).toHaveAttribute('title', other)
   })

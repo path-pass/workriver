@@ -3,20 +3,9 @@
 // agents are fake-harness scripts with real sidecars; the user's messages to them are posted
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
+import type { Agent } from '../src/next/api/wire'
 import { lostWorker, project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, placeOf, positioned, rewrite, settled, test } from './fixtures'
-
-interface Agent {
-  id: string
-  name: string
-  role: string
-  state: string
-  turn: number | null
-  generation: number
-  start_error: string | null
-  situation: { row: string }
-  waits?: { held: { message: string } | null; waiting: number }
-}
+import { atFirstMeasured, expect, fixedTest, launchTest, placeOf, positioned, rewrite, running, settled, test, workersStopped } from './fixtures'
 
 /** Harbor's intent `no`, and its live agents as the service lists them now. */
 async function intentOf(d: Daemon, no: number) {
@@ -39,6 +28,8 @@ const line = (page: Page, id: string) => page.locator(`li[data-agent="${id}"]`)
 
 test('the list: the teamlead first, then the workers by name, each with its role, start number and the row the service decided', async ({ page, d }) => {
   const i = await intentOf(d, 13)
+  await workersStopped(d, i)
+  await until(i, 'teamlead', a => a.situation.row === 'working')
   await openAgents(page, d, i)
   await settled(page)
   const agents = await i.live()
@@ -71,23 +62,8 @@ test('what waits under a line: held at an unconfirmed message, "may be stuck" pa
   await expect(line(page, stopped.id).locator('[data-order="stop"]')).toHaveText('your stop of turn 3: not delivered: that turn has ended')
 })
 
-// No agent of this copy runs or starts, so nothing writes to the agents while the case counts
-// reads: every agent but the managers closed, its close accounted for; each manager stopped by a
-// failed launch that waits for "start again". The agents closed in the seed, the reviewer among
-// them, are as seeded; the intent's live ones are closed beside them, and counted as they are.
-test.describe('fixed agents', () => {
-  test.use({
-    seeded: {
-      profile: 'small',
-      options: {
-        edit: `
-    update agent set state='closed', closed_generation=generation, close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role<>'manager' and not (closed_generation is generation and close_outcome is not null);
-    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`,
-      },
-    },
-  })
-
-  test('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
+fixedTest.describe('fixed agents', () => {
+  fixedTest('the closed agents are folded, read with the conversation\'s names and not again on unfolding, each closed by whom; a blind worker with its task', async ({ page, d }) => {
     const p = await project(d, 'harbor')
     const closedOnes = (await d.api.get<{ items: (Agent & { intent: string; blind: string | null })[] }>(`/api/agents?project=${p.id}&state=closed`)).items
     const reviewer = closedOnes.find(a => a.blind !== null)!
@@ -131,9 +107,9 @@ test('a line shows its facts on hover and on focus, and its id is copied', async
 })
 
 /** Waits until the service lists agent `name` of `i` in a state that `ok` takes. */
-async function until(i: Awaited<ReturnType<typeof intentOf>>, name: string, ok: (a: Agent) => boolean, timeout = 30_000) {
+async function until(i: Awaited<ReturnType<typeof intentOf>>, name: string, ok: (a: Agent) => boolean) {
   let got: Agent | undefined
-  await expect.poll(async () => ((got = (await i.live()).find(a => a.name === name)) !== undefined && ok(got)), { timeout }).toBe(true)
+  await expect.poll(async () => ((got = (await i.live()).find(a => a.name === name)) !== undefined && ok(got))).toBe(true)
   return got!
 }
 
@@ -149,7 +125,7 @@ test('W28: stop turn names the turn the line shows, asks nothing, and its stop i
   await stop.click()
   expect((await sent).postDataJSON()).toEqual({ generation: lead.generation, turn: lead.turn })
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(line(page, lead.id).locator('[data-order="stop"]')).toHaveText(`your stop of turn ${lead.turn}: stop sent`, { timeout: 30_000 })
+  await expect(line(page, lead.id).locator('[data-order="stop"]')).toHaveText(`your stop of turn ${lead.turn}: stop sent`)
 })
 
 test('W28: with nothing waiting for the agent, stop turn has no hint', async ({ page, d }) => {
@@ -181,7 +157,7 @@ test("W29: close a worker: asked once in a worker's words, then closed by you", 
   await dialog.getByRole('button', { name: 'Close it' }).click()
   expect((await sent).postDataJSON()).toEqual({ generation: w.generation })
   await expect(dialog).toHaveCount(0)
-  await expect(page.locator(`[data-live] li[data-agent="${w.id}"]`)).toHaveCount(0, { timeout: 30_000 })
+  await expect(page.locator(`[data-live] li[data-agent="${w.id}"]`)).toHaveCount(0)
   await page.locator('[data-closed-fold]').click()
   await expect(line(page, w.id).locator('[data-says]')).toHaveText('closed by you')
   await expect(line(page, w.id).locator('[data-act]')).toHaveCount(0)
@@ -212,10 +188,16 @@ test("W29: a teamlead's close asks in its own words, and cancelling sends nothin
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d }) => {
-  const i = await intentOf(d, 13)
-  // The seeded row may precede recovery. Only a live successor can refuse this request.
-  const lead = await until(i, 'teamlead', running, 0)
+function startedTeamlead(no: number, ready: (agent: Agent) => boolean) {
+  return launchTest(async ({ d }) => {
+    const i = await intentOf(d, no)
+    return async () => ({ i, lead: await until(i, 'teamlead', ready) })
+  })
+}
+
+const runningLeadTest = startedTeamlead(13, running)
+
+runningLeadTest("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d, started: { i, lead } }) => {
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
       for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
@@ -261,15 +243,17 @@ test('the output opens at its end, reads older pages above as it is scrolled up,
   const scroller = output(page).locator('[data-virtuoso-scroller]')
   expect(await scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   // Scrolled up to its start, page by page: the launch row is the first.
-  await expect(async () => {
+  const launch = block(page, all[0]!.seq)
+  await expect.poll(async () => {
     await scroller.evaluate(e => {
       // The reader's own move (a turn of the wheel), then to the top.
       e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
       e.scrollTop = 0
     })
-    await expect(block(page, all[0]!.seq)).toBeVisible({ timeout: 500 })
-  }).toPass({ timeout: 30_000 })
-  await expect(block(page, all[0]!.seq)).toHaveAttribute('data-kind', 'launch')
+    return launch.count()
+  }).toBe(1)
+  await expect(launch).toBeVisible()
+  await expect(launch).toHaveAttribute('data-kind', 'launch')
   expect(before.length).toBeGreaterThan(2)
 })
 
@@ -313,27 +297,36 @@ test("a row's own frame, read when asked and shown as text; a row with none says
   await openAgents(page, d, i, w.id)
   const scroller = output(page).locator('[data-virtuoso-scroller]')
   for (const [x, says] of [[other, other.raw!], [none, 'no frame of its own']] as const) {
-    await expect(async () => {
+    const row = block(page, x.seq)
+    await expect.poll(async () => {
       // Toward the row, half a view at a time, until it is drawn.
-      await scroller.evaluate((e, seq) => {
+      return scroller.evaluate((e, seq) => {
         e.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
         const b = e.querySelector(`[data-seq="${seq}"]`)
-        if (b) return b.scrollIntoView({ block: 'center' })
+        if (b) {
+          b.scrollIntoView({ block: 'center' })
+          return true
+        }
         const first = Number(e.querySelector('[data-seq]')?.getAttribute('data-seq'))
         e.scrollTop += (seq < first ? -1 : 1) * (e.clientHeight / 2)
+        return false
       }, x.seq)
-      await expect(block(page, x.seq)).toBeInViewport({ timeout: 500 })
-    }).toPass({ timeout: 30_000 })
-    await block(page, x.seq).hover()
-    await block(page, x.seq).locator('[data-raw-ask]').click()
-    await expect(block(page, x.seq).locator('[data-raw]')).toHaveText(says)
+    }).toBe(true)
+    await expect(row).toBeInViewport()
+    await row.hover()
+    await row.locator('[data-raw-ask]').click()
+    await expect(row.locator('[data-raw]')).toHaveText(says)
   }
 })
 
-test("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  // The teamlead once it has taken what waited for it and is idle.
-  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
+// A begun message is held separately from the waiting count and can still add output.
+function readyForReply(a: Agent) {
+  return running(a) && a.situation.row === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0
+}
+
+const replyTest = startedTeamlead(14, readyForReply)
+
+replyTest("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d, started: { i, lead } }) => {
   await openAgents(page, d, i, lead.id)
   await expect(output(page)).toBeVisible()
   const last = Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))
@@ -344,7 +337,7 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
   const scroller = output(page).locator('[data-virtuoso-scroller]')
   // The reply's own block, below what was there: each reply of the harness's item `o` is its turn's.
   const hi = output(page).locator('[data-block="text"]').last()
-  await expect(hi.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
+  await expect(hi.locator('[data-prose]')).toHaveText('hi')
   expect(Number(await hi.getAttribute('data-seq'))).toBeGreaterThan(last)
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   // Each read on the notice goes on from where the list stood: none reads the last rows again.
@@ -356,9 +349,7 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
   await expect(hi.locator('[data-raw] [data-plain]')).toContainText('"hi"')
 })
 
-test('a reply that comes while the output puts itself at its end is drawn there, in view', async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
+replyTest('a reply that comes while the output puts itself at its end is drawn there, in view', async ({ page, d, started: { i, lead } }) => {
   // A view lower than the output, so that its end is below its top.
   await page.setViewportSize({ width: 1280, height: 520 })
   // The output's first page is read before the reply is asked for, and given to the page once
@@ -389,7 +380,7 @@ test('a reply that comes while the output puts itself at its end is drawn there,
   const posted = await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })
   expect(posted.status).toBe(200)
   const said = (x: Row) => x.seq > last && (x.kind === 'message' || (x.kind === 'delta' && x.body?.of === 'message'))
-  await expect.poll(async () => (await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output`)).items.some(said), { timeout: 30_000 }).toBe(true)
+  await expect.poll(async () => (await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output`)).items.some(said)).toBe(true)
   await until(i, 'teamlead', a => a.state === 'idle')
   const after = await d.api.get<{ items: Row[] }>(`/api/agents/${lead.id}/output?after=${encodeURIComponent(opened.upto)}`)
   // The reply's block, by its id: the first row of its text.
@@ -412,6 +403,7 @@ test('a reply that comes while the output puts itself at its end is drawn there,
 
 test('the waiting list: "N waiting" opens it unfolded, in the order of handling, no place numbers; take back a waiting message of yours', async ({ page, d }) => {
   const i = await intentOf(d, 13)
+  await workersStopped(d, i)
   // The teamlead in its "hold" turn, which runs until stopped: what is posted to it waits, and its sidecar takes a message back.
   const lead = await until(i, 'teamlead', a => a.situation.row === 'working')
   const before = (await d.api.get<{ items: { first_line: string }[] }>(`/api/agents/${lead.id}/waiting`)).items.length
@@ -429,31 +421,16 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine.nth(1)).toContainText('second of mine')
   await expect(list).not.toContainText(/1st|#1/)
   await mine.nth(0).locator('[data-act="takeBack"]').click()
-  await expect(list.locator('li')).toHaveCount(before + 1, { timeout: 30_000 })
+  await expect(list.locator('li')).toHaveCount(before + 1)
   await expect(mine).toHaveCount(1)
   await expect(mine).toContainText('second of mine')
 })
 
-function running(a: Agent) {
-  if (a.start_error !== null) throw new Error(a.start_error)
-  return a.generation > 1 && (a.situation.row === 'idle' || a.situation.row === 'working')
-}
+const processTest = startedTeamlead(14, running)
 
-const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
-  started: [
-    async ({ d }, use) => {
-      const i = await intentOf(d, 14)
-      // Generation one can already say idle in the seed, before the daemon recovers it.
-      await until(i, 'teamlead', running, 0)
-      await use(i)
-    },
-    { timeout: 120_000 + 5_000 }, // The launch deadline plus time to see its result.
-  ],
-})
-
-processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: i }) => {
+processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i } }) => {
   // The waiting row leaves as the seed's message is taken, moving the end button with it.
-  const lead = await until(i, 'teamlead', a => a.waits?.waiting === 0, 0)
+  const lead = await until(i, 'teamlead', a => a.waits?.waiting === 0)
   // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
   type Listed = { pid: number; start: number }
   const answer = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/agents/${lead.id}/processes`)
@@ -482,7 +459,7 @@ processTest('processes: read when the output opens and by "read again", each lis
   const body = (await sent).postDataJSON() as { processes: Listed[] }
   expect(body.processes.map(p => [p.pid, p.start])).toEqual(shown.map(p => [p.pid, p.start]))
   await expect(dialog).toHaveCount(0)
-  for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/, { timeout: 30_000 })
+  for (const p of shown) await expect(procs.locator(`li[data-pid="${p.pid}"] [data-said]`)).toHaveText(/^(ended|still running|could not be checked: not signalled)$/)
 })
 
 test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where its processes are", async ({ page, d }) => {
@@ -508,9 +485,7 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', a => a.situation.row === 'idle' && (a.waits?.waiting ?? 0) === 0, 60_000)
+replyTest('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d, started: { i, lead } }) => {
   await openAgents(page, d, i, lead.id)
   // An empty scroller also has a zero gap. Grow only rows already drawn.
   await expect(output(page).locator('[data-seq]').last()).toBeInViewport()
@@ -522,7 +497,7 @@ test('the output holds its bottom when drawn blocks grow, and the next rows come
   expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'grow, then reply' })).status).toBe(200)
   // The reply's own block: one not drawn before, with its text.
   const reply = output(page).locator(`[data-block="text"]${seen.map(q => `:not([data-seq="${q}"])`).join('')}`)
-  await expect(reply.locator('[data-prose]')).toHaveText('hi', { timeout: 30_000 })
+  await expect(reply.locator('[data-prose]')).toHaveText('hi')
   await expect(reply).toBeInViewport()
   await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
 })

@@ -3,7 +3,7 @@
 // when shown again (rule 4: page after page, until a page has no `newer`).
 import type { Page, Request } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, settled, test } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, managersRestarted, settled, test } from './fixtures'
 
 interface Message {
   id: string
@@ -402,7 +402,7 @@ test('a_jump_lands_on_its_message_when_a_page_comes_above_while_the_list_puts_it
   await expect(at).toBeInViewport()
 })
 
-test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
+fixedTest('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d }) => {
   test.setTimeout(180_000)
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)
@@ -427,7 +427,7 @@ test('a_tab_hidden_over_three_pages_catches_up_to_the_newest', async ({ page, d 
   expect(reads, 'a hidden tab reads nothing').toEqual([])
   await visibility(page, 'visible')
   // Shown again: the newest drawn at the bottom, in view.
-  await expect(list(page)).toHaveAttribute('data-last', cards[cards.length - 1]!, { timeout: 30_000 })
+  await expect(list(page)).toHaveAttribute('data-last', cards[cards.length - 1]!)
   await expect(page.locator(`[data-message="${cards[cards.length - 1]}"]`)).toBeInViewport()
   await settled(page)
   // Page after page from where it stood, each once: three of 50, then the rest.
@@ -619,6 +619,7 @@ test('a_page_put_above_is_drawn_once_where_it_stays_and_moves_nothing', async ({
 
 test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   expect((await whole(d, `project:${harbor.id}`)).length, 'more than a page: one comes above').toBeGreaterThan(50)
   // The new message's to-do, made beforehand: its start posts its card in the project's channel.
   const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
@@ -649,6 +650,7 @@ test('a_list_the_reader_brought_back_to_its_bottom_follows_a_new_message', async
 
 test('a_list_opens_at_its_newest', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const all = await whole(d, `project:${harbor.id}`)
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
@@ -663,6 +665,7 @@ test('a_list_opens_at_its_newest', async ({ page, d }) => {
 test('a_list_at_its_bottom_follows_a_new_message_measured_late', async ({ page, d }) => {
   await measuredLate(page)
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
@@ -739,7 +742,7 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
         told = await page.evaluate(() => (window as unknown as { late?: number }).late ?? 0)
         return told > 0 && told === was
       },
-      { intervals: [1000], timeout: 30_000 },
+      { intervals: [1000] },
     )
     .toBe(true)
   const gaps = await page.evaluate(() => (window as unknown as { gaps: [number, boolean][] }).gaps)
@@ -752,6 +755,7 @@ test('a_reader_scrolling_up_by_the_wheel_is_let_go_at_once_while_rows_are_measur
 
 test('a_reader_paging_up_by_a_key_is_let_go_and_a_new_message_does_not_move_the_view', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'Made-up to-do at the bottom' })
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
@@ -1034,7 +1038,7 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   const written = ((await (await posted).json()) as { message: { id: string } }).message.id
   // Once written, the message's row is the same element: the reader's row held across the
   // change is not lost with it.
-  await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:'), { timeout: 15_000 }).toBe(false)
+  await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:')).toBe(false)
   expect(await drawn!.evaluate(r => r.isConnected)).toBe(true)
   expect(await drawn!.getAttribute('data-row')).toBe(written)
 })
@@ -1062,6 +1066,7 @@ test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
 
 test('a_list_away_from_the_newest_goes_back_to_it_and_a_message_sent_there_is_drawn_there', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
+  await managersRestarted(d, harbor.id)
   const place = `project:${harbor.id}`
   const first = (await whole(d, place))[0]!.id
   await signedIn(page, d)
@@ -1120,7 +1125,7 @@ test('a_list_with_a_message_pending_still_reads_its_older_pages', async ({ page,
   release()
 })
 
-test('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
+fixedTest('a_list_at_rest_asks_nothing_after_messages_came_one_at_a_time', async ({ page, d }) => {
   const harbor = await project(d, 'harbor')
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
@@ -1143,12 +1148,13 @@ test('a_list_whose_pages_are_shorter_than_its_view_comes_to_rest_wherever_it_sta
   // opens, so that what it reads at rest is its own doing alone.
   const place = `project:${harbor.id}`
   const answers = async () => (await whole(d, place)).filter(m => m.author.kind === 'system').length
+  await managersRestarted(d, harbor.id)
   const had = await answers()
   for (let k = 1; k <= 160; k++) {
     const posted = await d.api.post(`/api/chat/post`, { place, text: `Line ${k}` })
     expect(posted.status).toBe(200)
   }
-  await expect.poll(answers, { timeout: 60_000 }).toBeGreaterThanOrEqual(had + 160)
+  await expect.poll(answers).toBeGreaterThanOrEqual(had + 160)
   await signedIn(page, d)
   await page.goto(`${new URL(page.url()).origin}/p/${harbor.id}`)
   await expect(list(page)).toHaveAttribute('data-end', '')

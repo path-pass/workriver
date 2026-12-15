@@ -38,7 +38,7 @@ async function live(data: string): Promise<string[]> {
         up = now
         return same
       },
-      { timeout: 30_000, intervals: [1000] },
+      { intervals: [1000] },
     )
     .toBe(true)
   const end = Date.now() + 2000
