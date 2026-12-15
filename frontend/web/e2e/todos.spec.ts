@@ -3,7 +3,7 @@
 // which moves nothing on the page. Each goes through the page to the service and checks what
 // the service recorded and what the page shows after.
 import type { Page } from '@playwright/test'
-import { expect, idleManager, test } from './fixtures'
+import { expect, managersRestarted, test } from './fixtures'
 import { project, signIn, type Daemon } from './daemon'
 
 interface Todo {
@@ -114,7 +114,7 @@ test("W18a: the user's start makes a draft and picks it", async ({ page, d }) =>
 
 test("W18a: the manager's start does not move the page", async ({ page, d }) => {
   const p = await todos(page, d)
-  await idleManager(d, p)
+  await managersRestarted(d, p)
   const first = (await open(d, p))[0]!
   const at = page.url()
   // The scripted manager starts it with its own token, as its command line would.

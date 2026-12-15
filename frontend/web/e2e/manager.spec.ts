@@ -4,7 +4,7 @@
 // says how one starts.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from './fixtures'
+import { expect, idleManager, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 interface Project {
@@ -36,9 +36,7 @@ test.describe('closed', () => {
     const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
     await view.locator('[data-act="startAgain"]').click()
     expect((await answered).status()).toBe(200)
-    const state = async () =>
-      (await d.api.get<{ items: { role: string; intent: string | null; state: string }[] }>(`/api/agents?project=${harbor.id}&state=live`)).items.find(a => a.role === 'manager' && a.intent === null)?.state
-    await expect.poll(state).toBe('idle')
+    await idleManager(d, harbor.id)
     await expect(view.locator('[data-act="startAgain"]')).toHaveCount(0)
   })
 })
