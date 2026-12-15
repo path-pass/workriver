@@ -13,6 +13,10 @@
 //! and the store hands it on after the commit (`agents::tell_on_commits`).
 #![deny(unused_must_use, unused_variables)]
 
+#[cfg(test)]
+#[path = "../tests/alone/mod.rs"]
+mod alone;
+
 pub mod access;
 pub mod agents;
 pub mod delivery;

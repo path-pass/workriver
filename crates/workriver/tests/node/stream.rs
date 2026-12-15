@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 /// A change stream read as the page reads it: its events as they come.
 pub struct Stream {
     pub reader: BufReader<TcpStream>,
+    // A short read can split even a UTF-8 character within a line.
+    line: Vec<u8>,
+    name: String,
+    data: String,
 }
 
 impl Stream {
@@ -30,36 +34,64 @@ impl Stream {
             let raw = [head.concat().into_bytes(), b"\r\n".to_vec(), rest].concat();
             return Err(raw);
         }
-        Ok(Stream { reader })
+        Ok(Stream { reader, line: Vec::new(), name: String::new(), data: String::new() })
     }
 
     /// Other writes, including startup deliveries, can reach the stream first.
     pub fn change(&mut self, kind: &str) -> Value {
         let by = Instant::now() + Duration::from_secs(10);
         loop {
-            let left = by.checked_duration_since(Instant::now()).unwrap_or_else(|| panic!("no {kind} notice"));
-            self.reader.get_ref().set_read_timeout(Some(left)).unwrap();
-            let (event, notice) = self.next();
-            assert_eq!(event, "change");
-            if notice["kinds"].as_array().unwrap().iter().any(|k| k == kind) { return notice }
+            let event = self.next_by(Some(by)).expect("an event in time");
+            if let Some(notice) = Self::changed(event, kind) { return notice }
         }
+    }
+
+    fn changed((event, notice): (String, Value), kind: &str) -> Option<Value> {
+        assert_eq!(event, "change");
+        notice["kinds"].as_array().unwrap().iter().any(|k| k == kind).then_some(notice)
+    }
+
+    pub fn try_next_change(&mut self, kind: &str) -> Option<Value> {
+        Self::changed(self.try_next()?, kind)
+    }
+
+    pub fn try_next(&mut self) -> Option<(String, Value)> {
+        self.next_by(Some(Instant::now() + Duration::from_millis(20)))
     }
 
     /// The next event that is not a keep-alive: its name and data. The body is chunked: the
     /// size lines are passed over.
     pub fn next(&mut self) -> (String, Value) {
-        let (mut name, mut data) = (String::new(), String::new());
+        self.next_by(None).expect("an event in time")
+    }
+
+    fn next_by(&mut self, by: Option<Instant>) -> Option<(String, Value)> {
+        use std::io::ErrorKind;
+        if by.is_none() { self.reader.get_ref().set_read_timeout(Some(Duration::from_secs(20))).unwrap(); }
         loop {
-            let mut line = String::new();
-            assert_ne!(self.reader.read_line(&mut line).expect("an event in time"), 0, "stream ended before its event");
-            let line = line.trim_end_matches(['\r', '\n']);
-            if let Some(n) = line.strip_prefix("event:") {
-                name = n.trim().to_string();
-            } else if let Some(d) = line.strip_prefix("data:") {
-                data.push_str(d.trim());
-            } else if line.is_empty() && !name.is_empty() {
-                return (name, serde_json::from_str(&data).unwrap());
+            if let Some(end) = by {
+                let left = end.checked_duration_since(Instant::now())?;
+                if left.is_zero() { return None }
+                self.reader.get_ref().set_read_timeout(Some(left)).unwrap();
             }
+            match self.reader.read_until(b'\n', &mut self.line) {
+                Ok(0) => panic!("stream ended before its event"),
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return None,
+                Err(e) => panic!("reading the stream: {e}"),
+            }
+            let line = std::str::from_utf8(&self.line).unwrap().trim_end_matches(['\r', '\n']);
+            if let Some(n) = line.strip_prefix("event:") {
+                self.name = n.trim().to_string();
+            } else if let Some(d) = line.strip_prefix("data:") {
+                self.data.push_str(d.trim());
+            } else if line.is_empty() && !self.name.is_empty() {
+                self.line.clear();
+                let data = serde_json::from_str(&self.data).unwrap();
+                self.data.clear();
+                return Some((std::mem::take(&mut self.name), data));
+            }
+            self.line.clear();
         }
     }
 }

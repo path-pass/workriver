@@ -21,7 +21,7 @@ impl Restart {
         };
         let port = free_port();
         let mut d = DaemonProcess::spawn(data, port, args);
-        let agents = ready(data).iter().map(|a| AgentId::parse(a).unwrap()).collect();
+        let agents = d.ready(data).iter().map(|a| AgentId::parse(a).unwrap()).collect();
         d.kill();
         let file = daemon_node::take_lock(data).unwrap();
         lock::Holder::me(None).unwrap().write(&file, &data.join("lock")).unwrap();
@@ -113,28 +113,28 @@ pub fn three() {
     let first = Instant::now();
     assert_eq!(r.rt.observe(worker, r.generation(worker)), Observed::NotKnown(Unknown::Runs));
     let bounds = Bounds::default();
-    let end = first + bounds.harness_term + bounds.harness_kill + 3 * bounds.look_most + Duration::from_secs(3);
-    loop {
-        assert!(Instant::now() < end && r.queue.look_pending(worker), "a look is owed until the harness exits");
-        let Event::Look { agent } = r.queue.next_report() else { panic!("expected a look") };
+    let end = first + bounds.harness_term + bounds.harness_kill + 3 * bounds.look_most + READ_BACK;
+    Fixture.until("the harness dead at a look", End::By(end), || {
+        assert!(r.queue.look_pending(worker), "a look is owed until the harness exits");
+        let Event::Look { agent } = r.queue.try_report()? else { panic!("expected a look") };
         assert_eq!(&agent, worker);
-        let answer = r.rt.observe(worker, r.generation(worker));
-        if answer == Observed::Dead {
-            break;
+        match r.rt.observe(worker, r.generation(worker)) {
+            Observed::Dead => Some(()),
+            Observed::NotKnown(Unknown::Runs) => None,
+            other => panic!("unexpected look: {other:?}"),
         }
-        assert_eq!(answer, Observed::NotKnown(Unknown::Runs));
-    }
+    });
     assert!(!process::runs(&process::System, hp, hs).unwrap());
     let sends = guard(&r.table.sent_at);
     assert_eq!(sends[3..].iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), [(hp, libc::SIGTERM), (hp, libc::SIGKILL)]);
-    assert!(sends[3].2 - first >= Duration::from_secs(1));
-    assert!(sends[4].2 - sends[3].2 >= Duration::from_secs(5));
+    assert!(sends[3].2 - first >= bounds.harness_term);
+    assert!(sends[4].2 - sends[3].2 >= bounds.harness_kill);
     assert!(alive(marked.0, marked.1) && alive(same.0, same.1));
 }
 
 // The lock can come free before the process table shows the exit.
 fn exited(pid: u32, start: u64) {
-    until("the previous sidecar's exit", || (!process::runs(&process::System, pid, start).unwrap()).then_some(()));
+    Fixture.until("the previous sidecar's exit", End::Event, || (!process::runs(&process::System, pid, start).unwrap()).then_some(()));
 }
 
 pub enum Damage { BadMode, NoHolder, CutShort }
@@ -254,7 +254,7 @@ pub fn held() {
     *guard(&r.table.before) = Some(Box::new(move |who, _| {
         if who != pid {
             std::fs::remove_file(&hold).unwrap();
-            until("the worker's Holder", || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
+            Fixture.until("the worker's Holder", End::Event, || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
         }
     }));
     let left = r.rt.end_old_sidecars().unwrap();
@@ -288,7 +288,8 @@ pub fn surviving() {
     assert_eq!(r.rt.observe(lead, r.generation(lead)), Observed::NotKnown(Unknown::Held));
     crash(&r.rt.dir(lead), r.generation(lead));
     r.queue.look_after(&r.agents[0], BOUND);
-    assert!(matches!(r.queue.next_report(), Event::Look { agent } if agent == *lead), "no look when the lock came free");
+    let report = Fixture.until("the look when the lock came free", End::after(BOUND), || r.queue.try_report());
+    assert!(matches!(report, Event::Look { agent } if agent == *lead), "no look when the lock came free");
 }
 
 pub fn scope() {
@@ -299,7 +300,7 @@ pub fn scope() {
         sidecars::tag(&other.data).unwrap()
     };
     let mut d = DaemonProcess::spawn(&other.data, free_port(), &["--world", ""]);
-    ready(&other.data);
+    d.ready(&other.data);
     d.kill();
     let dir = other.data.join("agents").join(Names::read(&other.data).lead.as_str());
     let foreign = sidecar_of(&dir).unwrap();

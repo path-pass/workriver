@@ -6,6 +6,7 @@ use std::fs;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::ExitStatusExt;
 use workriver_sidecar::process::start;
+use workriver::link::SILENCE;
 
 mod local;
 pub use local::machine_service;
@@ -100,9 +101,12 @@ impl Service {
         service
     }
 
-    fn check(&mut self) {
-        assert_eq!(self.child.try_wait().unwrap(), None, "a service exited");
-        assert_eq!(start(self.child.id()), self.born);
+    fn running(&self) -> bool {
+        workriver_sidecar::process::runs(&workriver_sidecar::process::System, self.child.id(), self.born.unwrap()).unwrap()
+    }
+
+    fn check(&self) {
+        assert!(self.running(), "service {} exited", self.child.id());
     }
 
     fn kill(&mut self) {
@@ -179,7 +183,7 @@ fn with_link(
         machine: Service::start(root, "--link-machine-service", port, "check"),
         data: None,
     };
-    run.until("machine bound", || server.bound(&w.n.me).is_some());
+    run.until("machine bound", End::Input, || server.bound(&w.n.me));
     check(server, &w, port, token.expose(), opened.handle(), root, &mut run);
     run.machine.kill();
     service.abort();
@@ -224,20 +228,19 @@ pub fn hello_uses_the_token() {
         })).is_ok());
     }, |_, w, port, token, _, _, run| {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        rt.block_on(async {
-            let mut ws = upgrade(port, token).await.unwrap();
-            ws.send(Message::text(hello(&AgentId::parse(&workriver_unit::new_id()).unwrap(), 9))).await.unwrap();
-            loop {
-                tokio::select! {
-                    message = rx.recv() => break assert_eq!(message.unwrap(), (w.manager.id.clone(), w.manager.generation)),
-                    frame = ws.next() => match frame {
-                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => ws.flush().await.unwrap(),
-                        _ => panic!("hello refused or connection ended"),
-                    },
-                    _ = tokio::time::sleep_until(run.by.into()) => panic!("run hung waiting for hello"),
-                }
+        let mut ws = rt.block_on(upgrade(port, token)).unwrap();
+        rt.block_on(ws.send(Message::text(hello(&AgentId::parse(&workriver_unit::new_id()).unwrap(), 9)))).unwrap();
+        let connected = run.until("hello queued", End::Input, || rt.block_on(async {
+            tokio::select! {
+                message = rx.recv() => Some(message.expect("channel disconnected before hello queued")),
+                frame = tokio::time::timeout(Duration::from_millis(20), ws.next()) => match frame {
+                    Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => { ws.flush().await.unwrap(); None }
+                    Ok(_) => panic!("hello refused or connection ended"),
+                    Err(_) => None,
+                },
             }
-        });
+        }));
+        assert_eq!(connected, (w.manager.id.clone(), w.manager.generation));
     });
 }
 
@@ -251,21 +254,23 @@ pub fn replaced_during_check() {
         fs::write(root.join("checking"), "").unwrap();
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let attempt = rt.spawn(upgrade(port, token));
-        run.until("machine took the link", || {
+        run.until("machine took the link", End::TestAction, || {
             assert!(!attempt.is_finished(), "upgrade ended before the check");
-            root.join("held").exists()
+            root.join("held").exists().then_some(())
         });
-        let mut held = gate.accept().unwrap().0;
+        gate.set_nonblocking(true).unwrap();
+        let mut held = run.until("the check held", End::TestAction, || incoming(&gate));
         let old = server.bound(&w.n.me).unwrap();
+        let by = End::after(SILENCE + READ_BACK);
         server.hang_up_all();
-        run.until("replacement bound", || server.bound(&w.n.me).is_some_and(|m| !Arc::ptr_eq(&old, &m)));
+        run.until("replacement bound", by, || server.bound(&w.n.me).filter(|m| !Arc::ptr_eq(&old, m)));
         held.write_all(&[1]).unwrap();
-        run.until("upgrade answered", || attempt.is_finished());
+        run.until("upgrade answered", End::Input, || attempt.is_finished().then_some(()));
         assert_eq!(fs::read_to_string(root.join("checked")).unwrap(), "200");
         assert_eq!(rt.block_on(attempt).unwrap().err(), Some(503));
         let conn = when_checked.try_recv().unwrap();
         // Only removal of this registration by End queues Disconnected.
-        run.until("the new link discarded the reservation", || queue.ends_waiting(conn) == 1);
+        run.until("the new link discarded the reservation", End::Event, || (queue.ends_waiting(conn) == 1).then_some(()));
     });
 }
 
@@ -281,9 +286,9 @@ pub fn data_service(args: &[String]) -> i32 {
         let cut = bound.gates.cut.clone();
         let gates = root.to_owned();
         std::thread::spawn(move || {
-            wait(|| gates.join("cut").exists());
+            Fixture.until("cut the link", End::TestAction, || gates.join("cut").exists().then_some(()));
             cut.send_replace(true);
-            wait(|| gates.join("restore").exists());
+            Fixture.until("restore the link", End::TestAction, || gates.join("restore").exists().then_some(()));
             cut.send_replace(false);
         });
     }
@@ -315,7 +320,7 @@ pub fn data_service(args: &[String]) -> i32 {
         let pid = selected.entry.pid;
         let order = workriver::inputs::sweep(c.b(), &u.user, c.parts().me, vec![selected]).unwrap();
         let id = workriver::inputs::order(&order.id);
-        wait_for_agent(&c, &u.manager, 2, |_| root.join("sweep-confirmed").exists());
+        wait_for_agent(&c, &u.manager, 2, "sweep confirmed", End::Input, |_| root.join("sweep-confirmed").exists());
         let result: String = c.n.raw().query_row("SELECT result FROM sweep WHERE id=?1 AND progress='confirmed'",
             [order.id.as_str()], |row| row.get(0)).unwrap();
         assert_eq!(pids(&serde_json::from_str(&result).unwrap(), "unverifiable"), vec![pid]);
@@ -348,30 +353,33 @@ pub fn data_service(args: &[String]) -> i32 {
     let x = c.start_x_unwaited();
     let dir = root.join("machine/agents").join(x.as_str());
     if point == "A2" {
-        wait_for_agent(&c, &x, 1, |_| root.join("held").exists());
+        wait_for_agent(&c, &x, 1, "launch held", End::TestAction, |_| root.join("held").exists());
         c.close(&x, 1);
-    } else if !matches!(point, "A1" | "A3" | "A4" | "A6" | "T1" | "T2" | "T3") {
+    } else if point.starts_with('T') {
+        // The owner can read the recorded end once we publish "prepared".
+        c.launch_deadline(&root.join("machine"), &x, 1);
+    } else if !matches!(point, "A1" | "A3" | "A4" | "A6") {
         up(&c, &x, 1);
         if point.starts_with('C') {
             if matches!(point, "C3" | "C4" | "C5") {
                 if point == "C4" {
                     fs::write(dir.join("shapes"), "far").unwrap();
                     let msg = thing(&c.post(&x, "spawn"));
-                    wait_for_agent(&c, &x, 1, |_| {
+                    wait_for_agent(&c, &x, 1, "the harness spawned its children", End::TestAction, |_| {
                         if dir.join("spawned-1").exists() { return true }
                         assert!(!c.dstate(&msg).0.ended(), "spawn prompt ended before its input");
                         false
                     });
                     let mut shapes = Shapes::new(&dir.join("spawned-1"));
-                    shapes.read();
+                    shapes.try_read().expect("the published list of shapes");
                     assert!(shapes.alive("far"));
                     std::mem::forget(shapes);
                 }
                 crash(&dir, 1);
-                wait(|| {
+                c.until("worker stopped after crash", End::Event, || {
                     let a = c.agent(&x);
                     assert_eq!(a.generation, 1);
-                    after_crash(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{x}: {e}"))
+                    after_crash(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{x}: {e}")).then_some(())
                 });
             }
             c.close(&x, 1);
@@ -382,11 +390,11 @@ pub fn data_service(args: &[String]) -> i32 {
     let first = matches!(point, "A6" | "T1" | "T2").then(|| bound.bound(&c.n.me).unwrap());
     fs::write(root.join("prepared"), "").unwrap();
     if let Some(first) = first {
-        wait(|| {
-            let Some(next) = bound.bound(&c.n.me).filter(|b| b.start != first.start) else { return false };
+        c.until("new machine bound", End::Input, || {
+            let next = bound.bound(&c.n.me).filter(|b| b.start != first.start)?;
             fs::write(root.join("opening"), serde_json::to_vec(&next.remaining).unwrap()).unwrap();
             fs::rename(root.join("opening"), root.join("remaining")).unwrap();
-            true
+            Some(())
         });
     }
     loop {
@@ -455,31 +463,21 @@ fn check_start(state: AgentState, error: Option<&str>) -> Result<(), &str> {
     }
 }
 
-// Only the fact ends a wait. The parent guards the entire run.
-fn wait(mut fact: impl FnMut() -> bool) {
-    while !fact() {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn wait_for_agent(c: &Case, agent: &AgentId, generation: u32, fact: impl Fn(AgentState) -> bool) {
-    wait(|| {
+fn wait_for_agent(c: &Case, agent: &AgentId, generation: u32, what: &str, by: End, fact: impl Fn(AgentState) -> bool) {
+    c.until(what, by, || {
         let a = c.agent(agent);
         // X1 and X12 may not have claimed the start yet. The old closed
         // row says nothing about the requested generation.
-        if a.generation < generation { return false }
+        if a.generation < generation { return None }
         assert_eq!(a.generation, generation, "{agent} started again");
         check_start(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{agent}: {e}"));
-        fact(a.state)
+        fact(a.state).then_some(())
     });
 }
 
 pub fn up(c: &Case, agent: &AgentId, generation: u32) {
-    let by = Instant::now() + Bounds::default().launch + Duration::from_secs(3);
-    wait_for_agent(c, agent, generation, |state| {
-        assert!(Instant::now() < by, "{agent} did not come up");
-        state == AgentState::Idle
-    });
+    let by = End::By(c.launch_deadline(&c.data.with_file_name("machine"), agent, generation));
+    wait_for_agent(c, agent, generation, &format!("{agent} start {generation}"), by, |state| state == AgentState::Idle);
 }
 
 struct Run {
@@ -488,20 +486,29 @@ struct Run {
     by: Instant,
 }
 
-impl Run {
-    fn check(&mut self, what: &str) {
+impl Wait for Run {
+    // A control and its cuts share a process, each with its own guard.
+    fn guard_end(&self) -> Instant { self.by }
+
+    fn check(&self) {
         self.machine.check();
-        if let Some(data) = &mut self.data {
-            data.check();
-        }
-        assert!(Instant::now() < self.by, "run hung waiting for {what}");
+        if let Some(data) = &self.data { data.check(); }
     }
 
-    fn until(&mut self, what: &str, mut fact: impl FnMut() -> bool) {
-        wait(|| {
-            self.check(what);
-            fact()
-        });
+    fn dump(&self) -> String {
+        let state = |s: &Service| (s.child.id(), s.running());
+        format!("service (pid, running): machine {:?}, data {:?}", state(&self.machine), self.data.as_ref().map(state))
+    }
+}
+
+fn incoming(listener: &UnixListener) -> Option<std::os::unix::net::UnixStream> {
+    match listener.accept() {
+        Ok((s, _)) => {
+            s.set_nonblocking(false).unwrap();
+            Some(s)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
+        Err(e) => panic!("{e}"),
     }
 }
 
@@ -535,9 +542,9 @@ fn run(point: &str, cut: Option<&str>) {
         machine: Service::start(&root, "--link-machine-service", port, point),
         data: None,
     };
-    run.until("machine listening", || root.join("ready").exists());
+    run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
-    run.until("worker named", || root.join("prepared").exists());
+    run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
     let names = Names::read(&data);
     let manager = || {
         let id: String = ro(&data).query_row("SELECT id FROM agent WHERE role='manager'", [], |r| r.get(0)).unwrap();
@@ -572,28 +579,20 @@ fn run(point: &str, cut: Option<&str>) {
     let current = || ro_agent(&data, &x).unwrap();
     let mut held = None;
     if point == "C1" {
-        run.until("close begun", || entry(&dir, "close", "begun"));
+        run.until("close begun", End::Input, || entry(&dir, "close", "begun").then_some(()));
     } else if point == "A5" {
-        run.until("one actual input before output", || {
-            prompts(&dir, prompt.as_ref().unwrap()) == 1 && ro_state(&data, thing.as_ref().unwrap()).as_deref() == Some("begun")
+        run.until("one actual input before output", End::Input, || {
+            (prompts(&dir, prompt.as_ref().unwrap()) == 1 && ro_state(&data, thing.as_ref().unwrap()).as_deref() == Some("begun")).then_some(())
         });
     } else {
-        let mut fd = libc::pollfd { fd: gate.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let end = Instant::now() + Bounds::default().launch + Duration::from_secs(3);
-        loop {
-            run.check(point);
+        gate.set_nonblocking(true).unwrap();
+        let by = if point.starts_with('T') { End::By(launch_end(&recorded_time(machine_dir, &x, 1))) } else { End::TestAction };
+        held = Some(run.until(point, by, || {
             if point.starts_with('T') {
                 assert_eq!(current().1, "starting", "the launch settled before {point}");
-                assert!(Instant::now() < end, "{point}: no gate");
             }
-            // SAFETY: one descriptor, borrowed from gate until poll returns.
-            match unsafe { libc::poll(&mut fd, 1, 100) } {
-                1 => break,
-                0 => continue,
-                _ => panic!("gate: {}", std::io::Error::last_os_error()),
-            }
-        }
-        held = Some(gate.accept().unwrap().0);
+            incoming(&gate)
+        }));
     }
     let mut old = [sidecar_of(&dir), harness_of(&dir)];
     let old_lead = sidecar_of(&machine_dir.join("agents").join(names.lead.as_str())).unwrap();
@@ -622,18 +621,18 @@ fn run(point: &str, cut: Option<&str>) {
             ).unwrap();
             let kept: Option<String> = conn.query_row("SELECT launch_outcome FROM beside WHERE id=?1", [&action.0], |r| r.get(0)).unwrap();
             assert!(kept.is_some(), "no durable launch result before M8");
-            run.until("ready before M8", || {
+            run.until("ready before M8", End::Input, || {
                 let (g, state) = current();
                 assert_eq!(g, 1);
                 assert!(matches!(state.as_str(), "starting" | "idle"), "{state}");
-                state == "idle"
+                (state == "idle").then_some(())
             });
             assert_eq!(current(), (1, "idle".into()));
             old = [sidecar_of(&dir), harness_of(&dir)];
         }
         "A4" | "A6" => assert_eq!(current(), (1, "starting".into())),
         "A5" => {
-            run.until("the turn in progress", || current().1 == "working");
+            run.until("the turn in progress", End::Input, || (current().1 == "working").then_some(()));
             assert!(previous_session.is_some());
         }
         "P1" => {
@@ -682,22 +681,24 @@ fn run(point: &str, cut: Option<&str>) {
     println!("{point} reached");
     let machine_kill = cut.is_some_and(|n| n.starts_with('M'));
     let late = cut == Some("M-late");
+    let mut reconnect = None;
     if cut == Some("link") {
         assert!(data.join("api.sock").exists(), "the data service must be listening on the socket file");
         let wrong = access::Secret::sample();
         assert_eq!(upgrade_status(port, Some(wrong.expose())), 401);
         fs::write(root.join("cut"), "").unwrap();
-        run.until("only the bindings are lost", || {
+        run.until("only the bindings are lost", End::Event, || {
             assert_eq!(state(), "begun");
             [&x, &names.lead, &manager].into_iter().all(|id| {
                 let (_, state) = ro_agent(&data, id).unwrap();
                 assert!(!matches!(state.as_str(), "closed" | "stopped" | "starting"), "{state}");
                 state == "lost"
-            })
+            }).then_some(())
         });
         assert_eq!(upgrade_status(port, Some(wrong.expose())), 503);
         assert_eq!([sidecar_of(&dir), harness_of(&dir)], old);
         assert_eq!(count(), 1);
+        reconnect = Some(End::By(reconnect_deadline() + SILENCE));
         fs::write(root.join("restore"), "").unwrap();
     } else if machine_kill {
         run.machine.kill();
@@ -706,16 +707,16 @@ fn run(point: &str, cut: Option<&str>) {
             assert!(matches!(sidecars::holding(&dir), sidecars::Holding::Nothing(_)));
             if !late {
                 held.take().unwrap().write_all(&[1]).unwrap();
-                until("the old child wrote its Holder", || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
+                Fixture.until("the old child wrote its Holder", End::Event, || matches!(sidecars::holding(&dir), sidecars::Holding::Sidecar(_)).then_some(()));
             }
         }
         fs::remove_file(root.join("ready")).unwrap();
         run.machine = Service::start(&root, "--link-machine-service", port, point);
-        run.until("machine listening again", || root.join("ready").exists());
+        run.until("machine listening again", End::TestAction, || root.join("ready").exists().then_some(()));
         // The listener opens before M1. Only after the new start has
         // been handled does the old deadline no longer name this row.
         if matches!(point, "A6" | "T1" | "T2") {
-            run.until("the new machine opening", || root.join("remaining").exists());
+            run.until("the new machine opening", End::Input, || root.join("remaining").exists().then_some(()));
         }
         if point == "A6" {
             let remaining: Vec<(String, Option<u32>)> = serde_json::from_slice(&fs::read(root.join("remaining")).unwrap()).unwrap();
@@ -732,12 +733,12 @@ fn run(point: &str, cut: Option<&str>) {
                 assert_eq!(ended, 2);
                 held.take().unwrap().write_all(&[1]).unwrap();
                 let (pid, born) = old[0].unwrap();
-                run.until("the old sidecar exited after refusal", || !alive(pid, born));
-                run.until("the look proved ordinary death", || {
+                run.until("the old sidecar exited after refusal", End::Event, || (!alive(pid, born)).then_some(()));
+                run.until("the look proved ordinary death", End::Event, || {
                     let (n, state) = current();
                     assert_eq!(n, 1);
                     assert!(matches!(state.as_str(), "lost" | "stopped"), "{state}");
-                    state == "stopped"
+                    (state == "stopped").then_some(())
                 });
             } else {
                 assert!(remaining.is_empty(), "{remaining:?}");
@@ -746,25 +747,37 @@ fn run(point: &str, cut: Option<&str>) {
     } else if cut.is_some() {
         run.data.as_mut().unwrap().kill();
         run.data = Some(Service::start(&root, "--link-data-service", port, point));
-        run.until("data reopened", || root.join("reopened").exists());
+        run.until("data reopened", End::TestAction, || root.join("reopened").exists().then_some(()));
+        reconnect = Some(End::By(reconnect_deadline() + SILENCE));
     }
-    // In D-C5 first let the new service apply the recorded result. The
-    // original report is still held on the machine and will arrive late.
-    if cut == Some("D-C5") {
-        let id = workriver::delivery::close_id(thing.as_ref().unwrap());
-        run.until("the close applied from the record", || fs::read_to_string(root.join("first-close")).ok().as_ref() == Some(&id));
-        assert_eq!(state(), "effect");
-        fs::write(root.join("late"), "").unwrap();
-    }
-    if let Some(mut s) = held {
+    let release = |mut s: std::os::unix::net::UnixStream| {
         // A gate in the killed process has no reader.
         if let Err(e) = s.write_all(&[1]) {
             assert!(cut.is_some() && e.kind() == std::io::ErrorKind::BrokenPipe, "{e}");
         }
+    };
+    // D-C5 holds only the old report, until the new service applies the record.
+    if cut != Some("D-C5") && let Some(s) = held.take() {
+        release(s);
+    }
+    if let Some(by) = reconnect {
+        // Only surviving sidecars reconnect. A4's harness starts after its first give.
+        let bound = |id: &AgentId| root.join(id.as_str()).exists().then_some(());
+        run.until("teamlead reconnected", by, || bound(&names.lead));
+        if point == "A5" {
+            run.until("manager reconnected", by, || bound(&manager));
+        }
+        if matches!(point, "A3" | "A4" | "A5" | "P1" | "P2") {
+            run.until("worker reconnected", by, || bound(&x));
+        }
     }
     if cut == Some("D-C5") {
         let id = workriver::delivery::close_id(thing.as_ref().unwrap());
-        run.until("the late report handled", || fs::read_to_string(root.join("handled")).ok().as_ref() == Some(&id));
+        run.until("the close applied from the record", End::Recorded, || (fs::read_to_string(root.join("first-close")).ok().as_ref() == Some(&id)).then_some(()));
+        assert_eq!(state(), "effect");
+        fs::write(root.join("late"), "").unwrap();
+        release(held.take().unwrap());
+        run.until("the late report handled", End::Released, || (fs::read_to_string(root.join("handled")).ok().as_ref() == Some(&id)).then_some(()));
     }
     if point == "C1" {
         fs::write(dir.join("resume"), "").unwrap();
@@ -775,16 +788,16 @@ fn run(point: &str, cut: Option<&str>) {
             assert!(!alive(pid, born));
         }
         for (pid, born) in old.into_iter().flatten() {
-            run.until("old worker gone", || !alive(pid, born));
+            run.until("old worker gone", End::Event, || (!alive(pid, born)).then_some(()));
         }
     } else {
         assert!(alive(old_lead.0, old_lead.1));
     }
     let g = if machine_kill && !close && !late { 2 } else { 1 };
     if close {
-        run.until("close accounted", || {
+        run.until("close accounted", End::Input, || {
             assert!(matches!(state().as_str(), "waiting" | "begun" | "effect"));
-            current() == (1, "closed".into()) && state() == "effect"
+            (current() == (1, "closed".into()) && state() == "effect").then_some(())
         });
         let outcome: String =
             ro(&data).query_row("SELECT close_outcome FROM agent WHERE id=?1 AND closed_generation=1", [x.as_str()], |r| r.get(0)).unwrap();
@@ -806,15 +819,15 @@ fn run(point: &str, cut: Option<&str>) {
             assert!(outcome.contains("interrupted"));
         }
     } else if point.starts_with('T') {
-        run.until("launch settled with exit evidence", || {
+        run.until("launch settled with exit evidence", End::Input, || {
             let (generation, state) = current();
             assert_eq!(generation, g);
             assert_ne!(state, "closed");
             if machine_kill { assert_ne!(state, "stopped", "the new launch failed"); }
-            state == if machine_kill { "idle" } else { "stopped" }
+            (state == if machine_kill { "idle" } else { "stopped" }).then_some(())
         });
         if !machine_kill {
-            run.until("the end was confirmed", || root.join("confirmed-end").exists());
+            run.until("the end was confirmed", End::Input, || root.join("confirmed-end").exists().then_some(()));
             let end = machine(machine_dir).into_iter().find(|a| a.id == format!("end:{x}/1")).unwrap();
             assert_eq!(end.state, "done");
             assert!(end.outcome.unwrap().to_string().contains("Signalled"));
@@ -825,11 +838,11 @@ fn run(point: &str, cut: Option<&str>) {
             assert!(!alive(pid, born));
         }
     } else if !late {
-        run.until("worker bound and up", || {
+        run.until("worker bound and up", End::Input, || {
             let (generation, state) = current();
             assert!(!matches!(state.as_str(), "closed" | "stopped"), "{state}");
             assert!(generation <= g, "worker passed start {g} and reached {generation}");
-            generation == g && matches!(state.as_str(), "idle" | "working")
+            (generation == g && matches!(state.as_str(), "idle" | "working")).then_some(())
         });
         if !machine_kill {
             if point == "A1" {
@@ -846,18 +859,18 @@ fn run(point: &str, cut: Option<&str>) {
             if point == "A5" && !machine_kill {
                 assert_eq!(state(), "begun");
                 if matches!(cut, Some("D-A5" | "link")) {
-                    run.until("the worker answered the new service's give", || {
-                        fs::read_to_string(root.join("regiven")).ok().as_ref() == prompt.as_ref()
+                    run.until("the worker answered the new service's give", End::Input, || {
+                        (fs::read_to_string(root.join("regiven")).ok().as_ref() == prompt.as_ref()).then_some(())
                     });
                 }
                 assert_eq!(state(), "begun");
                 fs::write(dir.join("release"), "").unwrap();
             }
             let expected = if point == "A5" && machine_kill { "unknown" } else { "effect" };
-            run.until("the message settled", || {
+            run.until("the message settled", End::Input, || {
                 let s = state();
                 assert!(s == expected || matches!(s.as_str(), "waiting" | "begun"), "{s}");
-                s == expected
+                (s == expected).then_some(())
             });
             assert_eq!(count(), 1);
         }
@@ -886,18 +899,11 @@ fn run(point: &str, cut: Option<&str>) {
         assert!(machine(machine_dir).iter().any(|a| a.id == action.0));
     }
     if !machine_kill && point == "A3" {
-        run.until("original M8 confirmed", || fs::read_to_string(root.join(format!("confirmed-{x}"))).ok().as_deref() == Some(action.as_str()));
+        run.until("original M8 confirmed", End::Input, || (fs::read_to_string(root.join(format!("confirmed-{x}"))).ok().as_deref() == Some(action.as_str())).then_some(()));
         assert_eq!(current(), (1, "idle".into()));
     }
     if !machine_kill && let Some(at) = at {
         assert_eq!(deadline(), at);
-    }
-    // A row already idle before the restart cannot prove a new hello.
-    if cut.is_some() && !machine_kill {
-        run.until("teamlead hello", || root.join(names.lead.as_str()).exists());
-        if point == "A5" {
-            run.until("manager hello", || root.join(manager.as_str()).exists());
-        }
     }
     if point == "A5" {
         assert_eq!(session(), previous_session);
@@ -905,20 +911,20 @@ fn run(point: &str, cut: Option<&str>) {
         if !machine_kill {
             assert!(alive(pid, born));
         }
-        run.until("manager resumed once", || {
-            ro_agent(&data, &manager) == Some((manager_before.0 + u32::from(machine_kill), "idle".into()))
+        run.until("manager resumed once", End::Input, || {
+            (ro_agent(&data, &manager) == Some((manager_before.0 + u32::from(machine_kill), "idle".into()))).then_some(())
         });
     } else {
         assert_eq!(ro_agent(&data, &manager), Some(manager_before));
         assert!(sidecar_of(&manager_dir).is_none());
     }
-    run.until("teamlead reconnected", || {
+    run.until("teamlead idle", End::Input, || {
         let (generation, state) = ro_agent(&data, &names.lead).unwrap();
         let expected = lead_before + u32::from(machine_kill);
-        if generation < expected { return false }
+        if generation < expected { return None }
         assert_eq!(generation, expected, "the teamlead started again");
         assert!(!matches!(state.as_str(), "stopped" | "closed"), "teamlead {generation} {state}");
-        state == "idle"
+        (state == "idle").then_some(())
     });
     if late {
         // The worker's death can precede the teamlead's second launch.
@@ -928,7 +934,8 @@ fn run(point: &str, cut: Option<&str>) {
         assert!(!root.join("worker-bound").exists());
         assert!(harness_of(&dir).is_none());
     }
-    run.check("completion");
+    run.check();
+    assert!(Instant::now() < run.by, "run hung at completion");
 }
 
 /// No consumer runs here. The opening must commit the deaths and worker
@@ -974,7 +981,7 @@ pub fn restart_rows() {
     let table = new_id();
     let opening = |data: &Path, start: &str, remaining: &serde_json::Value, acted: &serde_json::Value| {
         let stream = std::os::unix::net::UnixStream::connect(data.join("api.sock")).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(33))).unwrap();
+        stream.set_read_timeout(Some(SILENCE + READ_BACK)).unwrap();
         let mut req = "ws://localhost/api/v1/machine".into_client_request().unwrap();
         req.headers_mut().insert("x-workriver-machine", w.n.me.as_str().parse().unwrap());
         let (mut ws, _) = tungstenite::client(req, stream).unwrap();
@@ -984,11 +991,11 @@ pub fn restart_rows() {
     };
     let bind = |start: &str, remaining, acted: &serde_json::Value| {
         let ws = opening(&owner.data, start, &remaining, acted);
-        let m = until("the opening committed", || server.bound(&w.n.me));
+        let m = Fixture.until("the opening committed", End::Input, || server.bound(&w.n.me));
         assert_eq!(m.start, start);
         assert_eq!(json!(m.remaining), remaining);
         drop(ws);
-        until("the connection ended", || server.bound(&w.n.me).is_none().then_some(()));
+        Fixture.until("the connection ended", End::Event, || server.bound(&w.n.me).is_none().then_some(()));
     };
     let first = new_id();
     bind(&first, json!([]), &json!([]));
@@ -1008,7 +1015,7 @@ pub fn restart_rows() {
         let old_server = old.link();
         let serving = old.listen(&rt).unwrap();
         let _ws = opening(copy.path(), &second, &left, &acted);
-        let m = until("the changed start bound", || {
+        let m = Fixture.until("the changed start bound", End::Input, || {
             assert!(old_server.refused(&w.n.me).is_none(), "opening refused");
             old_server.bound(&w.n.me)
         });
@@ -1028,8 +1035,9 @@ pub fn restart_rows() {
     sql.execute_batch("CREATE TRIGGER fail_second BEFORE UPDATE OF generation ON agent
         WHEN NEW.role='worker' AND NEW.generation=2 AND EXISTS(SELECT 1 FROM agent WHERE role='worker' AND generation=2)
         BEGIN SELECT RAISE(ABORT,'second claim failed'); END;").unwrap();
+    let by = End::after(SILENCE + READ_BACK);
     let mut failed = opening(&owner.data, &second, &left, &acted);
-    assert!(matches!(failed.read().unwrap(), Message::Close(_)));
+    assert!(matches!(frame(&Fixture, "failed opening closed", by, &mut failed), Message::Close(_)));
     assert_eq!(row(&a), (1, Starting));
     assert_eq!(row(&b), (1, Lost));
     let recorded = || sql.query_row("SELECT service_start FROM machine WHERE id=?1", [w.n.me.as_str()], |r| r.get::<_, String>(0)).unwrap();
@@ -1084,15 +1092,23 @@ fn api() -> (Case, Arc<workriver::link::server::Server>) {
 
 type MachineSocket = tokio_tungstenite::tungstenite::WebSocket<std::os::unix::net::UnixStream>;
 
-fn down(ws: &mut MachineSocket) -> serde_json::Value {
-    use tokio_tungstenite::tungstenite::Message;
-    loop {
-        match ws.read().unwrap() {
-            Message::Text(text) => return serde_json::from_str(&text).unwrap(),
-            Message::Ping(_) | Message::Pong(_) => continue,
-            _ => panic!("the link ended or sent an invalid frame"),
-        }
-    }
+fn frame(wait: &impl Wait, what: &str, by: End, ws: &mut MachineSocket) -> tokio_tungstenite::tungstenite::Message {
+    use std::io::ErrorKind;
+    use tokio_tungstenite::tungstenite::{Error, Message};
+    ws.get_mut().set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+    wait.until(what, by, || match ws.read() {
+        Ok(Message::Ping(_) | Message::Pong(_)) => None,
+        Ok(message) => Some(message),
+        Err(Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => None,
+        Err(e) => panic!("{what}: {e}"),
+    })
+}
+
+fn down(c: &Case, what: &str, by: End, ws: &mut MachineSocket) -> serde_json::Value {
+    let tokio_tungstenite::tungstenite::Message::Text(text) = frame(c, what, by, ws) else {
+        panic!("expected {what}, the link ended or sent an invalid frame");
+    };
+    serde_json::from_str(&text).unwrap()
 }
 
 fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table: &str, start: &str, acted: serde_json::Value) -> MachineSocket {
@@ -1103,11 +1119,9 @@ fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table
     let (mut ws, _) = tungstenite::client(req, socket).unwrap();
     ws.send(Message::text(json!({"machine":machine,"start":start,"command_table":table,"remaining":[],"acted":acted}).to_string())).unwrap();
     let id = node::mid(machine);
-    let by = Instant::now() + Duration::from_secs(33);
-    wait(|| {
-        assert!(Instant::now() < by, "no binding by the opening deadline");
+    c.until("binding by the opening deadline", End::after(SILENCE + READ_BACK), || {
         assert!(server.refused(&id).is_none(), "opening refused");
-        server.bound(&id).is_some_and(|m| m.start == start)
+        server.bound(&id).filter(|m| m.start == start)
     });
     ws
 }
@@ -1117,6 +1131,7 @@ fn post(c: &Case, method: &str, machine: &str, table: &str, value: serde_json::V
     let body = value.to_string();
     write!(s, "POST /api/v1/{method} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n{body}", body.len()).unwrap();
     let mut answer = String::new();
+    s.set_read_timeout(Some(BOUND)).unwrap();
     s.read_to_string(&mut answer).unwrap();
     answer
 }
@@ -1146,20 +1161,20 @@ pub fn older() {
     let (remote_table, remote_start) = (new_id(), new_id());
     let connect = || bind(node::B, &remote_table, &remote_start, json!([[worker.id, 1]]));
     drop(connect());
-    until("remote connection ended", || server.bound(&b).is_none().then_some(()));
+    Fixture.until("remote connection ended", End::Event, || server.bound(&b).is_none().then_some(()));
     assert!(access::older(c.b()).is_none());
     db.execute("ATTACH ?1 AS previous", [copy.to_str().unwrap()]).unwrap();
     assert_eq!(db.execute("DELETE FROM agent WHERE id NOT IN (SELECT id FROM previous.agent)", []).unwrap(), 1);
     let subscribe = || {
         let mut stream = node::stream::Stream::open(c.port, &user).unwrap();
-        assert_eq!(stream.next().0, "stream");
+        assert_eq!(c.until("change stream opened", End::Input, || stream.try_next()).0, "stream");
         stream
     };
     let mut raised = subscribe();
     let away = connect();
     let why = access::older(c.b()).unwrap();
     assert!(why.contains("b started an agent"));
-    raised.change("projects");
+    c.until("projects changed", End::Input, || raised.try_next_change("projects"));
     let projects = || c.http("GET", "/api/projects", &user, None).1;
     assert_eq!(projects()["older"], json!({"code":"older.start","params":{"machine":"b"}}));
     assert_eq!(c.http("GET", "/api/machines", &user, None).0, 200);
@@ -1173,27 +1188,28 @@ pub fn older() {
     server.order(agents::MachineOrder::Sweep(agents::ActionId(new_id()), agents::SweepTarget::Processes(Vec::new())));
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
-        let frame = down(&mut here);
+        let frame = down(&c, "processes request", End::Input, &mut here);
         assert!(frame["Processes"]["request"].is_string(), "{frame}");
         drop(here);
+        c.until("the read returned after disconnect", End::Event, || read.is_finished().then_some(()));
         assert!(read.join().unwrap().is_err());
     });
-    until("first connection ended", || server.bound(&c.n.me).is_none().then_some(()));
+    Fixture.until("first connection ended", End::Event, || server.bound(&c.n.me).is_none().then_some(()));
     let second = new_id();
     let here = bind(node::A, &table, &second, json!([[manager, 1]]));
     drop(here);
-    until("second connection ended", || server.bound(&c.n.me).is_none().then_some(()));
+    Fixture.until("second connection ended", End::Event, || server.bound(&c.n.me).is_none().then_some(()));
     let held = recorded();
     assert_ne!(status(node::A), 200);
     drop(away);
-    until("machine cut off", || server.bound(&node::mid(node::B)).is_none().then_some(()));
+    Fixture.until("machine cut off", End::Event, || server.bound(&node::mid(node::B)).is_none().then_some(()));
     assert_eq!(access::older(c.b()).as_ref(), Some(&why));
     let mut removed = subscribe();
     assert_eq!(status(node::B), 200);
     assert!(access::older(c.b()).is_none());
-    removed.change("projects");
+    c.until("projects changed", End::Input, || removed.try_next_change("projects"));
     assert!(projects()["older"].is_null());
-    until("second start handled even while cut off", || (recorded() == second).then_some(()));
+    Fixture.until("second start handled even while cut off", End::Input, || (recorded() == second).then_some(()));
     let _here = bind(node::A, &table, &second, json!([[manager, 1]]));
     let ahead = report(2, &table);
     assert_eq!(held, first);
@@ -1237,7 +1253,7 @@ fn sweep_report(first: Refusal) {
     let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
     let sweep = inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap();
     let order = inputs::order(&sweep.id);
-    let frame = down(&mut ws);
+    let frame = down(&c, "sweep order", End::Input, &mut ws);
     assert_eq!(frame["Order"]["Sweep"][0], json!(order));
     let report = agents::Swept { action: order, of: None, outcome: vec![], incomplete: vec![], superseded: false, failed: None };
     let send = |machine: &str, table: &str| post(&c, "outcome", machine, table, json!({"Sweep":report}));
@@ -1267,13 +1283,14 @@ pub fn processes_other_table() {
     let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
-        let frame = down(&mut ws);
+        let frame = down(&c, "processes request", End::Input, &mut ws);
         let request = frame["Processes"]["request"].as_str().unwrap();
         let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![] };
         let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":seen}}));
         assert!(answer(&new_id()).starts_with("HTTP/1.1 401"));
         assert!(answer(&table).starts_with("HTTP/1.1 200"));
         drop(ws);
+        c.until("the process list returned", End::Input, || read.is_finished().then_some(()));
         assert_eq!(read.join().unwrap(), Ok(seen));
     });
 }
@@ -1292,22 +1309,22 @@ pub fn processes_retry(lost: bool) {
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     node::here(&root.join("machine"), &owner.data, 0);
     let mut machine = Service::start(root, "--link-machine-service", port, "processes");
-    let mut ws = accept(api.accept().unwrap().0).unwrap();
-    let opening = down(&mut ws);
+    api.set_nonblocking(true).unwrap();
+    let stream = Fixture.until("the machine connected", End::Input, || {
+        machine.check();
+        incoming(&api)
+    });
+    let by = End::after(SILENCE + READ_BACK);
+    let mut ws = accept(stream).unwrap();
+    let opening = down(&c, "machine opening", by, &mut ws);
     assert_eq!(opening["machine"], node::A);
     let table = opening["command_table"].as_str().unwrap();
     let bound = bind(&c, &server, node::A, table, opening["start"].as_str().unwrap(), json!([]));
-    api.set_nonblocking(true).unwrap();
     let answer = |machine: &mut Service| {
-        let stream = until("the machine's process answer", || {
+        let stream = Fixture.until("the machine's process answer", End::Input, || {
             machine.check();
-            match api.accept() {
-                Ok((s, _)) => Some(s),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
-                Err(e) => panic!("{e}"),
-            }
+            incoming(&api)
         });
-        stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(BOUND)).unwrap();
         let mut s = BufReader::new(stream);
         let mut head = String::new();
@@ -1322,7 +1339,7 @@ pub fn processes_retry(lost: bool) {
     std::thread::scope(|scope| {
         let read = scope.spawn(|| server.processes());
         let mut bound = bound;
-        let frame = down(&mut bound);
+        let frame = down(&c, "processes request", End::Input, &mut bound);
         let request = frame["Processes"]["request"].as_str().unwrap();
         ws.send(Message::text(frame.to_string())).unwrap();
         let (mut first, body) = answer(&mut machine);
@@ -1342,8 +1359,9 @@ pub fn processes_retry(lost: bool) {
         assert_eq!(repeated, body);
         again.write_all(accept().as_bytes()).unwrap();
         drop(again);
+        c.until("the process list returned", End::Input, || read.is_finished().then_some(()));
         assert_eq!(json!(read.join().unwrap()), body["result"]);
-        until("the machine finished posting the answer", || {
+        Fixture.until("the machine finished posting the answer", End::Input, || {
             machine.check();
             (fs::read_to_string(root.join("processes-confirmed")).ok().as_deref() == Some(request)).then_some(())
         });

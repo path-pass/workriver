@@ -51,6 +51,10 @@ mod processes;
 mod sweep_tests;
 mod sweep;
 
+#[cfg(feature = "stand-in")]
+pub use connection::WRITE_OUT;
+#[cfg(feature = "stand-in")]
+pub use sweep::{AFTER_KILL, AFTER_TERM, LOCK_GRACE, clock};
 pub use files::{read_tag, tag};
 #[cfg(feature = "dev")]
 pub(crate) use files::project_places;
@@ -245,9 +249,8 @@ pub struct Sidecars {
 pub struct Gates {
     /// Called in the daemon after `launch.json` is written, before the fork.
     pub written: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// In the child between its fork and its exec: the file `.0` is made, then the child
-    /// waits while `.1` is missing (at most 60 s).
-    pub forked: Option<(PathBuf, PathBuf)>,
+    /// After fork, make `.0` and wait for `.1`. Cancel if the case loses its lock on `.2`.
+    pub forked: Option<(PathBuf, PathBuf, Arc<std::fs::File>)>,
     /// Called by the list's read after its first read of the fences, before the table (G2).
     pub listing: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The table a sweep reads and signals by, in place of the machine's (14.1.2: one that
@@ -263,6 +266,15 @@ pub struct Gates {
     pub sweep_at: Option<Arc<dyn Fn(&str, &ActionId) + Send + Sync>>,
     /// A sweep's worker cannot be started.
     pub no_thread: bool,
+    /// Advance only this launch's boot clock, leaving its record intact.
+    pub advance: Option<(AgentId, u32, Duration)>,
+}
+
+#[cfg(feature = "stand-in")]
+impl Gates {
+    pub fn offset(&self, agent: &AgentId, generation: u32) -> Duration {
+        self.advance.as_ref().filter(|(a, g, _)| a == agent && *g == generation).map_or(Duration::ZERO, |t| t.2)
+    }
 }
 
 /// Whether the lock's file names a live sidecar of the generation `launch.json` names (2.6;
@@ -347,15 +359,21 @@ fn parent_of(pid: u32) -> Option<u32> {
 
 /// A test's gate in a child between fork and exec: system calls only, no allocation.
 #[cfg(feature = "stand-in")]
-fn held_at(at: &std::ffi::CString, go: &std::ffi::CString) {
-    // SAFETY: system calls on NUL-terminated names made before the fork.
+fn held_at(at: &std::ffi::CString, go: &std::ffi::CString, case: std::os::fd::RawFd) {
+    // SAFETY: system calls on names and a descriptor prepared before the fork.
     unsafe {
         let f = libc::open(at.as_ptr(), libc::O_CREAT | libc::O_WRONLY | libc::O_CLOEXEC, 0o600 as libc::c_uint);
         if f >= 0 {
             libc::close(f);
         }
         let pause = libc::timespec { tv_sec: 0, tv_nsec: 10_000_000 };
-        for _ in 0..6000 {
+        let mut lock: libc::flock = std::mem::zeroed();
+        loop {
+            // Only the case's write lock can prevent a read lock on this file.
+            lock.l_type = libc::F_RDLCK as _;
+            if libc::fcntl(case, libc::F_GETLK, &mut lock) < 0 || lock.l_type == libc::F_UNLCK as libc::c_short || libc::access(at.as_ptr(), libc::F_OK) != 0 {
+                libc::_exit(1);
+            }
             if libc::access(go.as_ptr(), libc::F_OK) == 0 {
                 break;
             }
@@ -639,10 +657,11 @@ impl Sidecars {
             .stderr(errors);
         let mut streams = process::StandardStreams::new().map_err(|e| Fail::Failed(format!("the descriptors a sidecar must not inherit cannot be listed: {e}")))?;
         #[cfg(feature = "stand-in")]
-        let forked = gates.forked.as_ref().map(|(at, go)| {
+        let forked = gates.forked.as_ref().map(|(at, go, case)| {
+            use std::os::fd::AsRawFd;
             use std::os::unix::ffi::OsStrExt;
             let c = |p: &PathBuf| std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
-            (c(at), c(go))
+            (c(at), c(go), case.as_raw_fd())
         });
         // SAFETY: `setsid`, `proc_pidinfo` and `fcntl` are system calls and nothing is
         // allocated between fork and exec (the list's room was made above); the child leads a
@@ -659,8 +678,8 @@ impl Sidecars {
                     return Err(std::io::Error::last_os_error());
                 }
                 #[cfg(feature = "stand-in")]
-                if let Some((at, go)) = &forked {
-                    held_at(at, go);
+                if let Some((at, go, case)) = &forked {
+                    held_at(at, go, *case);
                 }
                 Ok(())
             });

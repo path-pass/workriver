@@ -46,7 +46,7 @@ pub const SHARE: usize = 64;
 
 /// The longest pause before a consumer that keeps failing to begin, or keeps panicking, is
 /// begun again.
-const MOST_PAUSE: Duration = Duration::from_secs(30);
+pub const MOST_PAUSE: Duration = Duration::from_secs(30);
 
 /// The shell's timings: N2's to set; the tests shorten them.
 #[derive(Clone, Copy, Debug)]
@@ -366,10 +366,34 @@ impl Handle {
         q.launches.contains_key(&(agent.clone(), generation)) || q.events.iter().any(|e| matches!(&e.event, Event::LaunchDue { agent: a, generation: g } if a == agent && *g == generation))
     }
 
-    /// Has the reader already queued this agent's hello?
+    /// Move an existing timer and its machine clock together. Never supply a missing timer.
     #[cfg(feature = "stand-in")]
-    pub fn hello_waiting(&self, id: &AgentId) -> bool {
-        self.shared.lock().events.iter().any(|q| matches!(&q.event, Event::Connected { agent, .. } if agent == id))
+    pub fn advance_launch(&self, agent: &AgentId, generation: u32, advance: impl FnOnce() -> Duration) -> Option<()> {
+        let mut q = self.shared.lock();
+        let at = q.launches.get_mut(&(agent.clone(), generation))?;
+        *at -= advance();
+        drop(q);
+        self.shared.ready.notify_one();
+        Some(())
+    }
+
+    /// The batch's hellos in one snapshot, before the consumer takes them.
+    #[cfg(feature = "stand-in")]
+    pub fn waiting_hellos(&self, batch: &[AgentId], generation: u32) -> Vec<(AgentId, Conn)> {
+        let q = self.shared.lock();
+        q.events.iter().filter_map(|item| {
+            let Event::Connected { agent, generation: g, conn, .. } = &item.event else { return None };
+            if *g != generation || !batch.contains(agent) || q.events.iter().any(|e| e.event == Event::Disconnected { conn: *conn }) {
+                return None;
+            }
+            Some((agent.clone(), *conn))
+        }).collect()
+    }
+
+    /// Slots occupied by this connection's queued events, excluding its end.
+    #[cfg(feature = "stand-in")]
+    pub fn queued_share(&self, conn: Conn) -> usize {
+        self.shared.lock().events.iter().filter(|e| e._share.is_some() && conn_of(&e.event) == Some(conn)).count()
     }
 
     /// How many times "connection `conn` ended" waits in the queue now (one at most, when the
@@ -419,6 +443,12 @@ impl Handle {
     #[cfg(feature = "stand-in")]
     pub fn next_report(&self) -> Event {
         self.shared.next().expect("the test machine does not stop its queue")
+    }
+
+    /// Take the next event in queue order without waiting for one to arrive.
+    #[cfg(feature = "stand-in")]
+    pub fn try_report(&self) -> Option<Event> {
+        self.shared.lock().take(Instant::now())
     }
 
     /// Every `Swept` of `action` that waits in the queue (a runtime's test).

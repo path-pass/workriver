@@ -17,7 +17,7 @@ pub fn alive(pid: u32, start: u64) -> bool {
 /// instance lock is held (or cannot be tried); its harness while its record names a process
 /// that runs. Where a fake harness logged that it ran (`harness.log`, the process tests'
 /// fixtures), a record that names no process whole is not shown ended either.
-pub fn unended(dir: &Path) -> Vec<String> {
+pub fn unended(dir: &Path, unknown: &mut Vec<String>) -> Vec<String> {
     let mut left = Vec::new();
     if workriver_sidecar::host::lock::try_once(dir).is_err() {
         left.push(format!("the sidecar of {}: its lock is held or cannot be tried", dir.display()));
@@ -28,7 +28,7 @@ pub fn unended(dir: &Path) -> Vec<String> {
                 left.push(format!("the harness {pid} of {}", dir.display()));
             }
         }
-        other if dir.join("harness.log").exists() => left.push(format!("the harness of {}: its identity cannot be read ({other:?})", dir.display())),
+        other if dir.join("harness.log").exists() => unknown.push(format!("the harness of {}: its identity cannot be read ({other:?})", dir.display())),
         _ => {}
     }
     left
@@ -48,7 +48,8 @@ pub fn left(data: &Path) -> Result<Vec<String>, String> {
     for entry in entries {
         let entry = entry.map_err(|e| format!("{} cannot be read: {e}", agents.display()))?;
         if instance(&entry.path()) {
-            left.extend(unended(&entry.path()));
+            let running = unended(&entry.path(), &mut left);
+            left.extend(running);
         }
     }
     Ok(left)

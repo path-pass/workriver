@@ -172,7 +172,10 @@ fn posts(b: &'static Sqlite, chat: &'static Chat<Sqlite>) -> Posts {
 
 impl Node {
     pub fn new(machine: &str) -> Node {
-        let dir = TempDir::new().unwrap();
+        Self::in_dir(machine, TempDir::new().unwrap())
+    }
+
+    fn in_dir(machine: &str, dir: TempDir) -> Node {
         let me = mid(machine);
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));

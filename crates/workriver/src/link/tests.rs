@@ -19,6 +19,7 @@ use workriver_unit::new_id;
 
 #[tokio::test]
 async fn the_two_services_lock_independently_in_private_directories() {
+    if crate::alone::in_parent() { return }
     let root = tempfile::tempdir().unwrap();
     let d = root.path().join("shared");
     let server = Listener::bind(&d).await.unwrap();
@@ -42,6 +43,7 @@ async fn the_two_services_lock_independently_in_private_directories() {
 
 #[tokio::test]
 async fn only_a_stale_socket_under_the_lock_is_replaced() {
+    if crate::alone::in_parent() { return }
     let d = tempfile::tempdir().unwrap();
     fs::set_permissions(d.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let path = d.path().join("api.sock");
@@ -92,6 +94,7 @@ pub(super) fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite>
 
 #[test]
 fn a_machine_keeps_its_command_table_even_after_removal_and_restart() {
+    if crate::alone::in_parent() { return }
     let d = tempfile::tempdir().unwrap();
     let used = "refused: this data directory was another machine's: join with an empty one";
     use workriver_unit::Backend;
@@ -547,13 +550,8 @@ async fn socket_records_only_a_known_machines_rejected_opening() {
 
 #[test]
 fn socket_survives_a_failed_accept() {
-    // The soft limit belongs to the process, so run the case alone.
-    if std::env::var_os("TEST_ONE_ACCEPT").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "link::tests::socket_survives_a_failed_accept"]).env("TEST_ONE_ACCEPT", "1").status().unwrap();
-        assert!(status.success());
-        return;
-    }
+    // The soft limit belongs to the process.
+    if crate::alone::in_parent() { return }
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");

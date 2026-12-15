@@ -131,6 +131,7 @@ pub(super) fn assert_flush_settings(c: &Connection, fullfsync: bool) {
 
 #[test]
 fn main_flush_settings() {
+    if crate::alone::in_parent() { return }
     use workriver_unit::{Backend, Fault};
 
     let dir = tempfile::tempdir().unwrap();

@@ -73,7 +73,7 @@ enum How {
 
 /// A connection's writer is given this long to write what was published before its end, and
 /// the close, before it is cut (3.1).
-const WRITE_OUT: Duration = Duration::from_secs(2);
+pub const WRITE_OUT: Duration = Duration::from_secs(2);
 
 impl Sidecars {
     pub(super) fn publish(&self, to: Conn, frame: FromDaemon) -> bool {

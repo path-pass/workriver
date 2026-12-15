@@ -232,7 +232,11 @@ pub struct T {
 
 impl T {
     pub fn new() -> T {
-        let kept = Keeper::new();
+        // The consumer borrows the keeper for the life of the process. Keep its
+        // files under the directory owned by this test, which does get dropped.
+        let dir = tempfile::tempdir().unwrap();
+        let node = super::Node::in_dir(super::A, tempfile::tempdir_in(&dir).unwrap());
+        let kept = Keeper::over(super::world::World::on(node));
         let n = &kept.w.n;
         let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, things: kept.things, notices: kept.notices, facts: n.access }));
         let k: &'static Keeper = Box::leak(Box::new(kept));
@@ -260,7 +264,7 @@ impl T {
             owners: RefCell::default(),
             changed,
             told,
-            dir: tempfile::tempdir().unwrap(),
+            dir,
             failures: RefCell::default(),
             agents_told: Cell::new(0),
             looks_asked: RefCell::default(),

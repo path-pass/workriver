@@ -7,12 +7,16 @@ pub struct Remote {
     root: PathBuf,
     worker: Mutex<Option<Conn>>,
     restarted: bool,
+    pending: Mutex<std::collections::HashMap<AgentId, Conn>>,
 }
 
 impl Remote {
     pub fn observe(root: &Path, opened: &Opened) {
         let gates = &opened.link().gates;
-        let remote = Arc::new(Remote { root: root.to_owned(), worker: Mutex::default(), restarted: root.join("prepared").exists() });
+        let remote = Arc::new(Remote {
+            root: root.to_owned(), worker: Mutex::default(),
+            restarted: root.join("prepared").exists(), pending: Mutex::default(),
+        });
         let orders = remote.clone();
         let frames = remote.clone();
         assert!(gates.before_order.set(Box::new(move |order| orders.before_order(order))).is_ok());
@@ -33,9 +37,14 @@ impl Remote {
     }
 
     fn frame(&self, conn: Conn, frame: &FromDaemon) {
-        if *guard(&self.worker) == Some(conn)
-            && let FromDaemon::Give { deliveries } = frame
-        {
+        let FromDaemon::Give { deliveries } = frame else { return };
+        // Only the first give on the latest connection proves the consumer bound it.
+        guard(&self.pending).retain(|agent, latest| {
+            if *latest != conn { return true }
+            fs::write(self.root.join(agent.as_str()), "").unwrap();
+            false
+        });
+        if *guard(&self.worker) == Some(conn) {
             hold(&self.root, "A4");
             if deliveries.iter().any(|g| g.id.starts_with("prompt:")) {
                 hold(&self.root, "P1");
@@ -48,7 +57,10 @@ impl Remote {
         match e {
             Event::Connected { agent, conn, .. } => {
                 if reopened {
-                    fs::write(self.root.join(agent.as_str()), "").unwrap();
+                    let mut pending = guard(&self.pending);
+                    let marker = self.root.join(agent.as_str());
+                    if marker.try_exists().unwrap() { fs::remove_file(marker).unwrap(); }
+                    pending.insert(agent.clone(), *conn);
                 }
                 if fs::read_to_string(self.root.join("worker")).ok().as_deref() == Some(agent.as_str()) {
                     fs::write(self.root.join("worker-bound"), "").unwrap();
@@ -104,7 +116,9 @@ pub fn machine_service(args: &[String]) -> i32 {
             }
             // Hold the exit on the reporting machine. When that machine
             // dies the report goes with it and the data service sees EOF.
-            "exited" if path.join("wait-exit").exists() => wait(|| !path.join("wait-exit").exists()),
+            "exited" if path.join("wait-exit").exists() => {
+                Fixture.until("release the exit report", End::TestAction, || (!path.join("wait-exit").exists()).then_some(()));
+            }
             "end:done" => {
                 if path.join("T2").exists() {
                     let worker = AgentId::parse(&fs::read_to_string(path.join("worker")).unwrap()).unwrap();

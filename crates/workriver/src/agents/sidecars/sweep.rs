@@ -29,9 +29,11 @@ use crate::agents::runtime::{ActionId, Entry, Event, Found, Launch, Local, Repor
 use crate::ids::AgentId;
 
 /// TERM, then this long for the set to go, then KILL (6.4).
-const AFTER_TERM: Duration = Duration::from_secs(2);
+pub const AFTER_TERM: Duration = Duration::from_secs(2);
 /// After KILL, this long before what is left is `alive`.
-pub(super) const AFTER_KILL: Duration = Duration::from_secs(3);
+pub const AFTER_KILL: Duration = Duration::from_secs(3);
+/// Extra time after the young harness period for the sidecar to free its lock.
+pub const LOCK_GRACE: Duration = Duration::from_secs(1);
 /// How often the set is read while it is waited for.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -147,7 +149,7 @@ pub(super) struct Exec {
 /// The boot's own clock now, in nanoseconds (2.7: Linux `CLOCK_BOOTTIME`, macOS
 /// `CLOCK_MONOTONIC`: it goes on while the machine sleeps, and no setting of the calendar
 /// moves it).
-pub(super) fn clock() -> Result<u64, String> {
+pub fn clock() -> Result<u64, String> {
     #[cfg(target_os = "linux")]
     let id = libc::CLOCK_BOOTTIME;
     #[cfg(not(target_os = "linux"))]
@@ -716,7 +718,7 @@ impl Exec {
                     m.later.extend(bound.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)));
                     self.issue(m, now)?;
                     set.signal(table, libc::SIGTERM);
-                    if !self.free_within(&mut turn, &dir, self.s.bounds.young + Duration::from_secs(1)) {
+                    if !self.free_within(&mut turn, &dir, self.s.bounds.young + LOCK_GRACE) {
                         if agrees(marked).is_ok() {
                             set.signal(table, libc::SIGKILL);
                         }
@@ -781,7 +783,11 @@ impl Exec {
     /// What is left of the launch's deadline of `agent`'s `generation` (2.7), read from its
     /// record; none when no time is kept (no launch record: only the launch's ask makes one).
     pub fn launch_left(&self, agent: &AgentId, generation: u32) -> Result<Option<Duration>, String> {
-        self.record()?.deadline(agent, generation)?.map(|d| left(&d)).transpose()
+        self.record()?.deadline(agent, generation)?.map(|d| {
+            #[cfg(feature = "stand-in")]
+            let d = Deadline { at: d.at.saturating_sub(guard(&self.gates).offset(agent, generation).as_nanos() as u64), ..d };
+            left(&d)
+        }).transpose()
     }
 
     /// The launch of `agent`'s `generation` may have run (2.2).
