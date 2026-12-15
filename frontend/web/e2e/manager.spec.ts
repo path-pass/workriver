@@ -4,7 +4,7 @@
 // says how one starts.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, idleManager, test } from './fixtures'
+import { expect, idleManager, launchTest, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 interface Project {
@@ -27,7 +27,7 @@ test.describe('closed', () => {
     },
   })
 
-  test("the closed manager's line, which the project's read carries, has W6; started, it shows idle and no W6", async ({ page, d }) => {
+  const restartedTest = launchTest(async ({ page, d }) => {
     const harbor = await project(d, 'harbor')
     await signIn(page, d)
     await page.goto(`${d.origin}/p/${harbor.id}?view=manager`)
@@ -36,7 +36,13 @@ test.describe('closed', () => {
     const answered = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
     await view.locator('[data-act="startAgain"]').click()
     expect((await answered).status()).toBe(200)
-    await idleManager(d, harbor.id)
+    return async () => {
+      await idleManager(d, harbor.id)
+      return view
+    }
+  })
+
+  restartedTest("the closed manager's line, which the project's read carries, has W6; started, it shows idle and no W6", async ({ started: view }) => {
     await expect(view.locator('[data-act="startAgain"]')).toHaveCount(0)
   })
 })

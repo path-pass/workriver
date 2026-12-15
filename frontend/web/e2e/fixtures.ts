@@ -13,6 +13,23 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
 })
 export { expect }
 
+// Only the launch poll gets Bounds.launch (120 s) plus 5 s to observe its result.
+const launchBudget = { timeout: 120_000 + 5_000 }
+
+export function launchTest<T>(prepare: (args: { page: Page; d: Daemon }) => Promise<() => Promise<T>>) {
+  return test.extend<{ waitForLaunch: () => Promise<T>; started: T }>({
+    waitForLaunch: async ({ page, d }, use) => {
+      await use(await prepare({ page, d }))
+    },
+    started: [
+      async ({ waitForLaunch }, use) => {
+        await use(await waitForLaunch())
+      },
+      launchBudget,
+    ],
+  })
+}
+
 // No startup notices while a test counts requests. Keep closed agents as seeded, close the
 // remaining workers and leads, and leave managers waiting for a manual restart.
 export const fixedTest = test.extend({

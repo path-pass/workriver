@@ -5,7 +5,7 @@
 import type { Page } from '@playwright/test'
 import type { Agent } from '../src/next/api/wire'
 import { lostWorker, project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, fixedTest, placeOf, positioned, rewrite, running, settled, test, workersStopped } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, launchTest, placeOf, positioned, rewrite, running, settled, test, workersStopped } from './fixtures'
 
 /** Harbor's intent `no`, and its live agents as the service lists them now. */
 async function intentOf(d: Daemon, no: number) {
@@ -188,10 +188,16 @@ test("W29: a teamlead's close asks in its own words, and cancelling sends nothin
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d }) => {
-  const i = await intentOf(d, 13)
-  // The seeded row may precede recovery. Only a live successor can refuse this request.
-  const lead = await until(i, 'teamlead', running)
+function startedTeamlead(no: number, ready: (agent: Agent) => boolean) {
+  return launchTest(async ({ d }) => {
+    const i = await intentOf(d, no)
+    return async () => ({ i, lead: await until(i, 'teamlead', ready) })
+  })
+}
+
+const runningLeadTest = startedTeamlead(13, running)
+
+runningLeadTest("W13 on a teamlead's line: start again where its row offers it; the service's refusal in place", async ({ page, d, started: { i, lead } }) => {
   await page.route('**/api/agents?*', r =>
     rewrite(r, body => {
       for (const a of body.items) if (a.id === lead.id) Object.assign(a, { state: 'stopped', start_error: 'made up', situation: { row: 'stopped' } })
@@ -318,9 +324,9 @@ function readyForReply(a: Agent) {
   return running(a) && a.situation.row === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0
 }
 
-test("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', readyForReply)
+const replyTest = startedTeamlead(14, readyForReply)
+
+replyTest("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d, started: { i, lead } }) => {
   await openAgents(page, d, i, lead.id)
   await expect(output(page)).toBeVisible()
   const last = Number(await output(page).locator('[data-seq]').last().getAttribute('data-seq'))
@@ -343,9 +349,7 @@ test("a reply comes into the open output on its notice, followed at the bottom, 
   await expect(hi.locator('[data-raw] [data-plain]')).toContainText('"hi"')
 })
 
-test('a reply that comes while the output puts itself at its end is drawn there, in view', async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', readyForReply)
+replyTest('a reply that comes while the output puts itself at its end is drawn there, in view', async ({ page, d, started: { i, lead } }) => {
   // A view lower than the output, so that its end is below its top.
   await page.setViewportSize({ width: 1280, height: 520 })
   // The output's first page is read before the reply is asked for, and given to the page once
@@ -422,18 +426,9 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
-const processTest = test.extend<{ started: Awaited<ReturnType<typeof intentOf>> }>({
-  started: [
-    async ({ d }, use) => {
-      const i = await intentOf(d, 14)
-      await until(i, 'teamlead', running)
-      await use(i)
-    },
-    { timeout: 120_000 + 5_000 }, // Bounds.launch (120 s) + 5 s to see the result.
-  ],
-})
+const processTest = startedTeamlead(14, running)
 
-processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: i }) => {
+processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i } }) => {
   // The waiting row leaves as the seed's message is taken, moving the end button with it.
   const lead = await until(i, 'teamlead', a => a.waits?.waiting === 0)
   // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
@@ -490,9 +485,7 @@ test("rows 1 to 3 and 5 and a previous run's leftovers open the output, where it
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d }) => {
-  const i = await intentOf(d, 14)
-  const lead = await until(i, 'teamlead', readyForReply)
+replyTest('the output holds its bottom when drawn blocks grow, and the next rows come into view', async ({ page, d, started: { i, lead } }) => {
   await openAgents(page, d, i, lead.id)
   // An empty scroller also has a zero gap. Grow only rows already drawn.
   await expect(output(page).locator('[data-seq]').last()).toBeInViewport()

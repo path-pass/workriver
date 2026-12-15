@@ -1,7 +1,7 @@
 // The user's actions on the left column, one test per row of page.md 10 (W1 to W17 but W7,
 // which is the machines' view, P7). Each goes through the page to the service and checks
 // what the service recorded or refused, and what the page shows after.
-import { act, choose, enter, expect, idleManager, managersRestarted, pick, rewrite, row, test } from './fixtures'
+import { act, choose, enter, expect, idleManager, launchTest, managersRestarted, pick, rewrite, row, test } from './fixtures'
 import { project, signIn } from './daemon'
 
 test('W1: add a project', async ({ page, d }) => {
@@ -237,15 +237,20 @@ test.describe('accepted', () => {
     },
   })
 
-  test('W6: start the manager again; it comes back on its line', async ({ page, d }) => {
+  const restartedTest = launchTest(async ({ page, d }) => {
     await enter(page, d, 'harbor')
     const harbor = await project(d, 'harbor')
     const line = page.locator('[data-level="two"] [data-manager-line]')
     const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/start-again'))
     await line.getByRole('button', { name: 'Start again' }).click()
     expect((await response).status()).toBe(200)
-    // Wait for the service to report the manager idle, then check the page updates without a reload.
-    await idleManager(d, harbor.id)
+    return async () => {
+      await idleManager(d, harbor.id)
+      return line
+    }
+  })
+
+  restartedTest('W6: start the manager again; it comes back on its line', async ({ started: line }) => {
     await expect(line).toContainText('idle', { ignoreCase: true })
     await expect(line.getByRole('button', { name: 'Start again' })).toHaveCount(0)
   })
