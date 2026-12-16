@@ -88,6 +88,12 @@ pub fn machine_service(args: &[String]) -> i32 {
     let data = root.join("machine");
     let command = vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()];
     let machine = workriver::machine::Machine::open_with(&data, args[1].parse().unwrap(), command).unwrap();
+    // Check before a replacement can take the same lock. A dying sidecar
+    // can still appear to be running after the kernel freed its lock.
+    for agent in &args[3..] {
+        workriver_sidecar::host::lock::try_once(&data.join("agents").join(agent))
+            .unwrap_or_else(|e| panic!("machine reopened without a free instance lock for {agent}: {e:?}"));
+    }
     if args[2] == "check" {
         let dir = root.clone();
         assert!(machine.checking.set(Arc::new(move |status| match status {

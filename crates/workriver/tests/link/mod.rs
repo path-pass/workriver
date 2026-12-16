@@ -103,7 +103,12 @@ struct Service {
 
 impl Service {
     fn start(root: &Path, role: &str, port: u16, point: &str) -> Self {
-        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
+        Self::start_with(root, role, port, point, &[])
+    }
+
+    fn start_with(root: &Path, role: &str, port: u16, point: &str, old: &[&str]) -> Self {
+        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point)
+            .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let service = Self { born: start(child.id()), child };
         assert!(service.born.is_some(), "the new child's start time");
         service
@@ -750,7 +755,9 @@ fn run(point: &str, cut: Option<&str>) {
             }
         }
         fs::remove_file(root.join("ready")).unwrap();
-        run.machine = Service::start(&root, "--link-machine-service", port, point);
+        let mut old_roles = vec![names.lead.as_str()];
+        if manager_pid.is_some() { old_roles.push(manager.as_str()); }
+        run.machine = Service::start_with(&root, "--link-machine-service", port, point, &old_roles);
         run.until("machine listening again", End::TestAction, || root.join("ready").exists().then_some(()));
         // The listener opens before M1. Only after the new start has
         // been handled does the old deadline no longer name this row.
@@ -822,12 +829,6 @@ fn run(point: &str, cut: Option<&str>) {
         fs::write(dir.join("resume"), "").unwrap();
     }
     if machine_kill {
-        // The old sidecars must have exited by the time the machine opens.
-        // Their pid and start can still be present until they are reaped.
-        assert!(!running_at_spawn(old_lead.0, old_lead.1), "machine reopened with the old teamlead sidecar still alive");
-        if let Some((pid, born)) = manager_pid {
-            assert!(!running_at_spawn(pid, born));
-        }
         for (pid, born) in old.into_iter().flatten() {
             run.until("old worker gone", End::Event, || (!alive(pid, born)).then_some(()));
         }
