@@ -288,6 +288,8 @@ JSON integer. The sender reads the answer to EOF. A 4xx answer refuses the
 request. A 5xx answer (including 503) means the service is unavailable. The
 sender keeps the reason and, as after a broken exchange, asks for the position
 again on reconnection. There is no separate retry loop.
+The service refuses a malformed page with a 4xx answer and the reason before
+checking for a replay or a gap.
 
 As for an outcome here, `x-workriver-machine` names this machine. In one read
 of the main database the service checks the active machine, its

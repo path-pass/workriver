@@ -481,7 +481,9 @@ read follow separately (services.md 8.1, 8.2).
 `no` INTEGER counts from one per agent, in the order the data service first received
 a page from each file. Later pages keep that number. `seq` INTEGER is the last source
 row passed (`through`), even on a page of frames with no content to store. A new
-file starts at zero. A page must start after the stored position. On a replay
+file starts at zero. A page must start after the stored position.
+A malformed page (backwards bounds, a row outside them or a misplaced piece)
+is rejected without changing the rows or position. On a replay
 or a gap the writer returns the current position without inserting anything.
 Otherwise it commits the page and its position together before returning the
 new position. A failed read or write returns an error.
@@ -499,8 +501,7 @@ row or its first piece for file approvals. In version 1 the index
 A piece may already be stored above the file's position. When piece 1
 arrives, the writer removes any earlier pieces of that row in the same
 transaction before storing it, so a restart can split the row differently.
-Only rows at or
-below that position are complete. There is no size column. The byte
+Only rows at or below that position are complete. There is no size column. The byte
 lengths of the pieces give the total. On 2026-12-16 the user deferred opening
 a large row in pieces from the list. All pieces are still kept.
 
