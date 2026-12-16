@@ -11,7 +11,7 @@ use workriver::link::SILENCE;
 mod local;
 pub mod day;
 mod output;
-pub use output::{approval_output, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns};
+pub use output::{approval_output, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
@@ -331,9 +331,19 @@ pub fn data_service(args: &[String]) -> i32 {
         }
     }
     if point.starts_with('O') {
-        let case = Case::build(opened, data, port, None, false, false);
+        let mut case = Case::build(opened, data, port, None, false, false);
         case.until("machine registered", End::Input, || bound.bound(&case.n.me));
         fs::write(root.join("prepared"), "").unwrap();
+        if point == "OSource" {
+            let agent = &case.users.as_ref().unwrap().manager;
+            case.until("machine reported an unreadable file", End::Event, || {
+                output::trace(root).contains(&format!("failed {agent} cannot read output")).then_some(())
+            });
+            case.port = case.node.as_ref().unwrap().addr().port();
+            let page = case.ok("GET", &format!("/api/agents/{agent}/output"), &case.user_token(), None);
+            assert_eq!(page["stopped"], "source");
+            fs::write(root.join("reported"), "").unwrap();
+        }
         loop { std::thread::park(); }
     }
     let mut c = Case::build(opened, data, port, None, false, true);
@@ -588,6 +598,7 @@ fn run(point: &str, cut: Option<&str>) {
     run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
+    if point == "OSource" { return output::unreadable(&mut run, &root, &gate) }
     if point.starts_with('O') {
         return output::interrupt(&mut run, &root, port, gate, point, cut)
     }

@@ -518,10 +518,17 @@ was given each start's tokens with the order to start it; the token itself is no
    piece one above the count stored. This works even if the cut changes.
    A piece with a different starting offset gets the current position and
    prefix back without a write, just like a replayed page.
-4. Only after committing a later `seq` does the data service publish `output`.
+4. Committing a later `seq` clears any stop for the agent and publishes `output`.
    The page reads after the position it has. A hello or head starts sending
    but announces nothing to the page. Neither does a rollback, replay, gap
    or unfinished row. An entire page of skipped frames advances the position.
+5. On 2026-12-16 the user chose one line at the end of that agent's output
+   when the data service refuses a page or the machine cannot read the file.
+   The data service keeps the last reason and time per agent in memory and
+   publishes the same `output` notice when it records the stop. R13 reads
+   carry the reason even when no new row arrived. A restart forgets it and
+   the walk on reconnect reports the problem again if it remains. A temporary
+   failure or a machine being offline adds no line.
 
 - **A row of output is named by its agent, its file and its `seq`** (S8). A file made
   again has another identity and a `seq` that starts over; the data service notes each

@@ -140,7 +140,7 @@ impl Changes {
         workriver_chat::watch(b, Box::new(move |_| f()));
         parts.deliveries.watch(Box::new(to("deliveries")));
         projects::watch(b, Box::new(to("projects")));
-        assert!(parts.output.advanced.set(Box::new(to("output"))).is_ok());
+        assert!(parts.output.changed.set(Box::new(to("output"))).is_ok());
     }
 
     /// A look moved an agent’s line without changing a record.

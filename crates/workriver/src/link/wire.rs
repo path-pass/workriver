@@ -309,14 +309,24 @@ pub(super) struct Processes {
     pub result: Result<Seen, String>,
 }
 
-/// M7. Omitting the page asks where to start.
+/// M7. A file without a page asks where to start. A machine that cannot
+/// read the file may not even know its identity.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Output {
     pub agent: AgentId,
-    pub file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<Batch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Stop>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) enum Stop {
+    #[serde(rename = "source")]
+    Source,
 }
 
 use crate::store::output::{Page, Row};

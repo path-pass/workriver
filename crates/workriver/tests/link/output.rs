@@ -34,7 +34,32 @@ pub fn output_boundary() {
     let mut wrong = page.clone();
     wrong["agent"] = json!(other.id);
     refused(send(wrong), "agent");
+    let report = json!({"agent":manager,"stopped":"source"});
+    refused(post(&c, "output", node::A, &workriver_unit::new_id(), report), "table");
+    refused(send(json!({"agent":manager,"file":FILE,"stopped":"source"})), "file");
+    refused(send(json!({"agent":manager,"stopped":"arbitrary text"})), "source");
+    let path = format!("/api/agents/{manager}/output");
+    let user = c.user_token();
+    let read = || c.ok("GET", &path, &user, None);
+    assert!(read().get("stopped").is_none());
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(c.node.as_ref().unwrap().output_notice.set(Box::new(move || tx.send(()).unwrap())).is_ok());
     refused(send(rows(4,json!([]))), "through");
+    let reason = "output page goes backwards (after 5, through 4)";
+    assert_eq!(read()["stopped"], reason);
+    rx.try_recv().expect("notice before the refusal's answer");
+    let worker = c.n.put_agent(Role::Worker, &c.users.as_ref().unwrap().project, Some(&c.names.intent),
+        &c.n.me, &node::world::model("codex", None));
+    let (status, denied) = c.http("GET", &path, &c.n.agent_token(&worker), None);
+    assert_eq!(status, 403, "{denied}");
+    assert_eq!(denied["refused"]["params"]["row"], "R13");
+    assert!(!denied.to_string().contains(reason));
+    assert!(c.ok("GET", &format!("/api/agents/{}/output",worker.id), &user, None).get("stopped").is_none());
+    for same in [query, rows(5,json!([])), json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":4,"through":5,"rows":[]}}})] {
+        assert!(send(same).starts_with("HTTP/1.1 200"));
+        assert_eq!(read()["stopped"], reason);
+    }
+    assert!(rx.try_recv().is_err());
     refused(send(rows(6,json!([row(7,0,"{}")]))), "7");
     refused(send(rows(506,json!((6..=506).map(|n| row(n,0,"{}")).collect::<Vec<_>>()))), "500");
     refused(send(rows(7,json!([row(6,0,&"a".repeat(PAGE_BYTES)), row(7,0,"b")]))), "4 MiB");
@@ -52,13 +77,18 @@ pub fn output_boundary() {
     }
     refused(send(json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":5,"through":6,
         "offset":1,"rows":[row(6,0,"{}")]}}})), "offset");
+    rx.try_iter().for_each(drop);
     let mut wrong_file = page.clone();
     wrong_file["file"] = json!("../other");
     refused(send(wrong_file), "file");
+    assert_eq!(read()["stopped"], "invalid output file identity");
+    rx.try_recv().expect("notice on a new reason");
     let mut exact = page;
     exact["page"]["Rows"]["rows"][0]["Event"]["item"] = json!("x".repeat(1024));
     let answer = send(exact);
     assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(r#"{"seq":6,"bytes":0,"parts":0}"#), "{answer}");
+    rx.try_recv().expect("notice on advance");
+    assert!(read().get("stopped").is_none());
 }
 
 fn copy(data: &Path) -> Connection {
@@ -224,6 +254,7 @@ pub fn output_pages() {
         let (failed, _) = capture(&socket, &listener, sender.send(), "").await;
         assert!(matches!(&failed, Err(OutputError::Unavailable(e)) if e.to_string().contains("append interrupted")), "{failed:?}");
         assert!(guard(&log).is_empty(), "rolled back");
+        assert!(read("").get("stopped").is_none(), "a 500 will be retried");
         writer.execute_batch("DROP TRIGGER fail_append").unwrap();
         sender = start().await.unwrap();
         assert_eq!(sender.position(), 0);
@@ -382,7 +413,7 @@ pub(super) fn observe(root: PathBuf) -> sidecars::OutputTap {
     })
 }
 
-fn trace(root: &Path) -> String {
+pub(super) fn trace(root: &Path) -> String {
     let text = fs::read_to_string(root.join("trace")).unwrap_or_default();
     text[..text.rfind('\n').map_or(0, |i| i+1)].to_owned()
 }
@@ -700,6 +731,55 @@ pub fn stopped_machine() {
         assert!(caught_up(run,root,&x,&path) > last);
         compare(&c.data,&path,x.as_str());
     });
+}
+
+pub fn unreadable_output() {
+    run("OSource", None);
+}
+
+pub(super) fn unreadable(run: &mut Run, root: &Path, gate: &UnixListener) {
+    use std::os::unix::fs::PermissionsExt;
+    use workriver_sidecar::file::{Row, Tx, Writer};
+
+    let data = root.join("data");
+    let id: String = ro(&data).query_row("SELECT id FROM agent WHERE role='manager'", [], |r| r.get(0)).unwrap();
+    let agent = AgentId::parse(&id).unwrap();
+    let path = workriver::dev::instance(&root.join("machine"), &agent).unwrap().join("output.sqlite");
+    let (mut writer, _) = Writer::open(&path, 1).unwrap();
+    writer.commit(&Tx { rows: vec![Row { seq: 1, generation: 1, turn: 1, kind: "delta".into(),
+        at: "then".into(), body: json!({"text":"here"}), raw: None }], entries: vec![] }).unwrap();
+    drop(writer);
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap();
+
+    release(held(run, gate));
+    run.until("read the source error on the first service", End::Event, || root.join("reported").exists().then_some(()));
+
+    // The machine stays up. Before it walks, the new service knows nothing.
+    arm(root, "walk");
+    run.data.take().unwrap().kill();
+    let opened = data_up(&data);
+    let link = opened.opened.link().clone();
+    let mut c = Case::from_up(opened, &data, 0);
+    c.port = c.node.as_ref().unwrap().addr().port();
+    let url = format!("/api/agents/{agent}/output");
+    let read = || c.ok("GET", &url, &c.user_token(), None);
+    let walk = held(run, gate);
+    assert!(read().get("stopped").is_none());
+    arm(root, "failed");
+    release(walk);
+    release(held(run, gate));
+    assert_eq!(read()["stopped"], "source");
+
+    link.gates.cut.send_replace(true);
+    run.until("link down", End::Event, || link.bound(&c.n.me).is_none().then_some(()));
+    fs::set_permissions(&path, permissions).unwrap();
+    arm(root, "idle");
+    link.gates.cut.send_replace(false);
+    release(held(run, gate));
+    let page = read();
+    assert_eq!(page["items"][0]["body"]["text"], "here");
+    assert!(page.get("stopped").is_none());
 }
 
 pub fn turns() {

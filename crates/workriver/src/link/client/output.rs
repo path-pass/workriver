@@ -5,7 +5,7 @@ use workriver_sidecar::file::{Item, PAGE_BYTES, PAGE_ROWS, Page, Part, Reader};
 
 use super::{exchange_post, json_post};
 use crate::ids::{AgentId, MachineId};
-use crate::link::wire::{Batch, FIELD_BYTES, Output};
+use crate::link::wire::{Batch, CONFIRMED, FIELD_BYTES, Output, Stop};
 use crate::store::output::{Position, Row};
 
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +36,20 @@ struct Cursor {
     at: Position,
 }
 
+impl Output {
+    async fn exchange(&self, socket: &Path, machine: &MachineId, table: &str,
+        #[cfg(feature = "stand-in")] tap: Option<&crate::agents::sidecars::OutputTap>) -> Result<Vec<u8>, OutputError> {
+        let body = serde_json::to_vec(self).expect("an output request encodes");
+        let head = json_post("output", machine, table, body.len());
+        let (status, answer) = exchange_post(socket, &head, &body, #[cfg(feature = "stand-in")] tap).await.map_err(OutputError::Unavailable)?;
+        match status {
+            200 => Ok(answer),
+            400..=499 => Err(OutputError::Refused(format!("{status}: {}", String::from_utf8_lossy(&answer)))),
+            _ => Err(OutputError::Unavailable(anyhow::anyhow!("{status}: {}", String::from_utf8_lossy(&answer)))),
+        }
+    }
+}
+
 impl<'a> OutputSender<'a> {
     /// Start here again after a lost answer, including between pieces.
     pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Self, OutputError> {
@@ -58,16 +72,17 @@ impl<'a> OutputSender<'a> {
 
     pub fn position(&self) -> u64 { self.cursor.at.seq }
 
-    async fn request(&mut self, page: Option<Batch>) -> Result<Position, OutputError> {
-        let body = serde_json::to_vec(&Output { agent: self.agent.clone(), file: self.file.clone(), page })
-            .expect("an output page encodes");
-        let head = json_post("output", self.machine, self.table, body.len());
-        let (status, answer) = exchange_post(self.socket, &head, &body, #[cfg(feature = "stand-in")] self.tap.as_ref()).await.map_err(OutputError::Unavailable)?;
-        match status {
-            200 => serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into())),
-            400..=499 => Err(OutputError::Refused(format!("{status}: {}", String::from_utf8_lossy(&answer)))),
-            _ => Err(OutputError::Unavailable(anyhow::anyhow!("{status}: {}", String::from_utf8_lossy(&answer)))),
-        }
+    pub(crate) async fn unreadable(socket: &Path, machine: &MachineId, table: &str, agent: &AgentId) -> Result<(), OutputError> {
+        let report = Output { agent: agent.clone(), file: None, page: None, stopped: Some(Stop::Source) };
+        let answer = report.exchange(socket, machine, table, #[cfg(feature = "stand-in")] None).await?;
+        if answer == CONFIRMED.as_bytes() { Ok(()) }
+        else { Err(OutputError::Unavailable(anyhow::anyhow!("source error not confirmed"))) }
+    }
+
+    async fn request(&self, page: Option<Batch>) -> Result<Position, OutputError> {
+        let request = Output { agent: self.agent.clone(), file: Some(self.file.clone()), page, stopped: None };
+        let answer = request.exchange(self.socket, self.machine, self.table, #[cfg(feature = "stand-in")] self.tap.as_ref()).await?;
+        serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into()))
     }
 
     /// False when the read found nothing left, including skipped frames.

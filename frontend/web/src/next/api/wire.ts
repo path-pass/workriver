@@ -618,12 +618,14 @@ export type OutputItem = { seq: number, generation: number, turn: number, kind: 
 /**
  * A page of an agent's output (R13): its rows, where it was read up to forward, the
  * positions of more each way while more remains, and whether its file was replaced.
+ * When stopped, "source" means the machine could not read the file.
+ * Otherwise the reason is the data service's refusal verbatim.
  */
 export type OutputPage = { items: Array<OutputItem>, upto: string, older?: string, newer?: string, 
 /**
  * There only when it was.
  */
-file_changed?: boolean, };
+file_changed?: boolean, stopped?: string, };
 
 /**
  * One row of the output with its frame.

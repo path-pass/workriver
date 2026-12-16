@@ -1,7 +1,9 @@
 //! The data service's copy of the agents' output (data.md 6.2).
 //! Its writer and readers are independent of the main database.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::SystemTime;
 use std::sync::{Mutex, PoisonError};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -42,7 +44,8 @@ fn schema() -> Result<Schema> {
 pub struct Output {
     writer: Mutex<Store>,
     read: ReadHandle,
-    pub(crate) advanced: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    stopped: Mutex<HashMap<String, (SystemTime, String)>>,
+    pub(crate) changed: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     #[cfg(feature = "stand-in")]
     pub at_commit: std::sync::OnceLock<Box<dyn Fn(bool, &str, u64) + Send + Sync>>,
 }
@@ -235,10 +238,19 @@ impl Output {
 
     fn at(data: &Path, durable: bool) -> Result<Self> {
         let store = Store::open(&data.join("output.sqlite"), &schema()?, durable)?;
-        Ok(Self { read: store.read_handle(), writer: Mutex::new(store), advanced: Default::default(),
+        Ok(Self { read: store.read_handle(), writer: Mutex::new(store), stopped: Default::default(), changed: Default::default(),
             #[cfg(feature = "stand-in")]
             at_commit: Default::default(),
         })
+    }
+
+    pub(crate) fn stop(&self, agent: &AgentId, reason: String) {
+        self.stopped.lock().unwrap().insert(agent.to_string(), (SystemTime::now(), reason));
+        if let Some(notify) = self.changed.get() { notify() }
+    }
+
+    pub(crate) fn stopped(&self, agent: &AgentId) -> Option<String> {
+        self.stopped.lock().unwrap().get(agent.as_str()).map(|(_, reason)| reason.clone())
     }
 
     pub fn position(&self, agent: &AgentId, file: &str) -> Result<Position> {
@@ -281,10 +293,11 @@ impl Output {
             self.held_at(false, agent, through);
             Ok((stored, through > after))
         })?;
+        if advanced { self.stopped.lock().unwrap().remove(agent); }
         drop(writer);
         #[cfg(feature = "stand-in")]
         self.held_at(true, agent, stored.seq);
-        if advanced && let Some(notify) = self.advanced.get() { notify() }
+        if advanced && let Some(notify) = self.changed.get() { notify() }
         Ok(stored)
     }
 }

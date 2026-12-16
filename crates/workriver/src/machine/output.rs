@@ -166,6 +166,13 @@ impl Machine {
             }.await;
             if let Err(e) = turn {
                 tracing::warn!(%agent, error = %e, "cannot send agent output");
+                // Report on this turn so a later page cannot overtake the report.
+                let e = if matches!(e, OutputError::Source(_))
+                    && let Err(report) = OutputSender::unreadable(&self.socket, &self.id, table, &agent).await
+                {
+                    tracing::warn!(%agent, error = %report, "cannot report unreadable output");
+                    report
+                } else { e };
                 #[cfg(feature = "stand-in")]
                 {
                     // A service cut can reach the HTTP request before the link.

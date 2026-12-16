@@ -622,14 +622,7 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Jso
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else {
         return (S::BAD_REQUEST, "missing command table").into_response()
     };
-    let wire::Output { agent, file, page } = request;
-    if file.len() != 32 || !file.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
-        return (S::BAD_REQUEST, "invalid output file identity").into_response()
-    }
-    let page = match page.map(wire::Batch::checked).transpose() {
-        Ok(page) => page,
-        Err(reason) => return (S::BAD_REQUEST, reason).into_response(),
-    };
+    let wire::Output { agent, file, page, stopped } = request;
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
         let (machine, owner) = parts.b.read(|v| {
             Ok::<_, workriver_unit::Fault>((projects::machine(parts.b, v, parts.me)?,
@@ -643,6 +636,25 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Jso
         };
         if known != table { return Ok((S::UNAUTHORIZED, "wrong command table").into_response()) }
         if owner.as_ref() != Some(parts.me) { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
+        let file = match (file, stopped) {
+            (None, Some(wire::Stop::Source)) if page.is_none() => {
+                parts.output.stop(&agent, "source".into());
+                return Ok(wire::confirmed())
+            }
+            (Some(file), None) => file,
+            _ => return Ok((S::BAD_REQUEST, "expected a file or a source error").into_response()),
+        };
+        let refuse = |reason: String| {
+            parts.output.stop(&agent, reason.clone());
+            (S::BAD_REQUEST, reason).into_response()
+        };
+        if file.len() != 32 || !file.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            return Ok(refuse("invalid output file identity".into()))
+        }
+        let page = match page.map(wire::Batch::checked).transpose() {
+            Ok(page) => page,
+            Err(reason) => return Ok(refuse(reason)),
+        };
         let stored = match page {
             Some(page) => parts.output.append(&agent, &file, &page)?,
             None => parts.output.position(&agent, &file)?,
