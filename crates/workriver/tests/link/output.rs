@@ -688,11 +688,11 @@ pub fn retry_output() {
         rt.block_on(ws.send(Message::text(hello(agent, 1)))).unwrap();
         let conn = run.receive("sidecar bound", End::Input, &rx);
         let send = held(run, &gate);
-        arm(root, "failed");
+        arm(root, "retry");
         release(send);
         let failed = run.until("append refused by the trigger", End::Event, || {
             let log = trace(root);
-            assert!(!log.contains("left\n"), "output ended the link: {log}");
+            assert!(!log.contains("left\n") && !log.contains("failed "), "{log}");
             incoming(&gate)
         });
         let log = trace(root);
@@ -700,25 +700,28 @@ pub fn retry_output() {
         writer.execute_batch("DROP TRIGGER fail_append").unwrap();
         let pause = Duration::from_secs(1);
         let from = Instant::now();
+        let until = from + pause + READ_BACK;
         release(failed);
-        run.until("the same row arrived without another head", End::By(from + pause + READ_BACK), || {
+        run.until("the same row arrived without another head", End::By(until), || {
             assert!(Arc::ptr_eq(&binding, &server.bound(&w.n.me).expect("machine disconnected")));
             let next = trace(root);
             let tail = &next[log.len()..];
-            assert!(!tail.contains("failed ") && !tail.lines().any(|l| l.starts_with("end ")), "{next}");
+            assert!(!tail.contains("failed ") && !tail.contains("retry "), "{next}");
             tail.contains(&format!("idle {agent} 1\n")).then_some(())
         });
         assert!(from.elapsed() >= pause);
-        compare(&root.join("data"), &path, agent.as_str());
         let give = FromDaemon::Give { deliveries: vec![] };
         assert!(server.publish(conn, give.clone()));
         rt.block_on(async {
-            loop {
-                match ws.next().await.unwrap().unwrap() {
-                    Message::Ping(_) => ws.flush().await.unwrap(),
-                    reply => break assert_eq!(reply, Message::text(give.encode())),
+            tokio::time::timeout_at(until.into(), async {
+                loop {
+                    match ws.next().await.unwrap().unwrap() {
+                        Message::Ping(_) => ws.flush().await.unwrap(),
+                        reply => break assert_eq!(reply, Message::text(give.encode())),
+                    }
                 }
-            }
+            }).await.expect("give on the original sidecar connection");
         });
+        compare(&root.join("data"), &path, agent.as_str());
     });
 }

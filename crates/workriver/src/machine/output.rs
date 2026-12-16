@@ -167,7 +167,11 @@ impl Machine {
             if let Err(e) = turn {
                 tracing::warn!(%agent, error = %e, "cannot send agent output");
                 #[cfg(feature = "stand-in")]
-                self.tap(&format!("failed {agent} {e}"));
+                {
+                    // A service cut can reach the HTTP request before the link.
+                    let event = if matches!(e, OutputError::Unavailable(_)) { "retry" } else { "failed" };
+                    self.tap(&format!("{event} {agent} {e}"));
+                }
                 match e {
                     OutputError::Unavailable(_) => {
                         let mut wait = retry.map_or_else(backoff, |(_, wait)| wait);
