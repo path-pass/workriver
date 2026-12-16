@@ -44,6 +44,15 @@ pub fn output_boundary() {
     assert!(read().get("stopped").is_none());
     let (tx, rx) = std::sync::mpsc::channel();
     assert!(c.node.as_ref().unwrap().output_notice.set(Box::new(move || tx.send(()).unwrap())).is_ok());
+    let mut backwards = rows(4, json!([]));
+    backwards["agent"] = json!(other.id);
+    for request in [json!({"agent":other.id,"stopped":"source"}), backwards] {
+        let answer = send(request);
+        assert!(answer.starts_with("HTTP/1.1 401") && answer.contains("not this machine's agent"), "{answer}");
+        // Even the user's page read returns machine.elsewhere for B before it reads the stop.
+        assert_eq!(c.parts().output.stopped(&other.id), None);
+        assert!(rx.try_recv().is_err(), "a different machine set a stop");
+    }
     refused(send(rows(4,json!([]))), "through");
     let reason = "output page goes backwards (after 5, through 4)";
     assert_eq!(read()["stopped"], reason);
@@ -88,6 +97,18 @@ pub fn output_boundary() {
     let answer = send(exact);
     assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(r#"{"seq":6,"bytes":0,"parts":0}"#), "{answer}");
     rx.try_recv().expect("notice on advance");
+    assert!(read().get("stopped").is_none());
+
+    let answer = send(rows(4, json!([])));
+    assert!(answer.starts_with("HTTP/1.1 400") && answer.contains(reason), "{answer}");
+    rx.try_recv().expect("new stop");
+    let first = send(json!({"agent":manager,"file":FILE,"page":{"Piece":{"after":6,"offset":0,"row":row(7,1,"{")}}}));
+    assert!(first.starts_with("HTTP/1.1 200") && first.ends_with(r#"{"seq":6,"bytes":1,"parts":1}"#), "{first}");
+    assert_eq!(read()["stopped"], reason, "an unfinished piece cleared the stop");
+    assert!(rx.try_recv().is_err());
+    let last = send(json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":6,"through":7,"offset":1,"rows":[row(7,2,"}")]}}}));
+    assert!(last.starts_with("HTTP/1.1 200") && last.ends_with(r#"{"seq":7,"bytes":0,"parts":0}"#), "{last}");
+    rx.try_recv().expect("notice on the last piece");
     assert!(read().get("stopped").is_none());
 }
 

@@ -249,7 +249,7 @@ impl Output {
         if let Some(notify) = self.changed.get() { notify() }
     }
 
-    pub(crate) fn stopped(&self, agent: &AgentId) -> Option<String> {
+    pub fn stopped(&self, agent: &AgentId) -> Option<String> {
         self.stopped.lock().unwrap().get(agent.as_str()).map(|(_, reason)| reason.clone())
     }
 
