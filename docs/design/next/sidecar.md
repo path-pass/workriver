@@ -2345,10 +2345,10 @@ so it passes to a child with the descriptor and lives as long as any holder of t
 descriptor does.
 
 1. **A sidecar is born holding it.** The machine service takes the lock before it writes
-   `launch.json` and starts the sidecar with that descriptor (2.2); the sidecar holds it
-   for its whole life. So there is no moment at which a sidecar exists and the lock is
-   free, whether the machine service lives or not: **a free lock is proof that no sidecar of that
-   agent runs or is about to.** A held one that the machine service does not hold itself is a
+   `launch.json` and starts the sidecar with that descriptor (2.2). The sidecar holds it
+   through its last act, whether the machine service lives or not. **A free lock proves
+   that no sidecar can still act for that agent.** Its process may still be exiting
+   when the lock comes free (6.4). A held one that the machine service does not hold itself is a
    live sidecar **when the lock's file names it and that process holds the lock's
    file**: the sidecar's identity, written by itself (rule A, item 1), a live process,
    of the start `launch.json` names, with a descriptor of that file open (the
@@ -3034,6 +3034,10 @@ sequenceDiagram
      before, KILL to the sidecar, which cannot
      then act as the hand; the lock comes free with it. Still held 3 s later: the
      entries not yet settled are `unverifiable` ("its sidecar still holds the agent").
+     **The lock can come free before the sidecar exits.** Once the machine service
+     takes it, it sends no further signal to the sidecar. For the receipt it checks
+     for that process's exit in what remains of the same TERM or KILL interval.
+     If the interval runs out and the final check still finds it running, it is `alive`.
   4. **With the lock, the fence is read, then each entry left is checked again**: gone,
      `ended` (the sidecar's own close ended it); otherwise TERM, 2 s, KILL, 3 s.
 

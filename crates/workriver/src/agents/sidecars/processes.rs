@@ -113,7 +113,7 @@ impl Sidecars {
         let by = Instant::now() + sweep::AFTER_KILL;
         for (agent, generation) in sent {
             let mut turn = self.exec.hands.turn(&agent);
-            if !self.exec.free_within(&mut turn, &self.dir(&agent), by.saturating_duration_since(Instant::now())) {
+            if !self.exec.free_within(&mut turn, &self.dir(&agent), by.saturating_duration_since(Instant::now()), || true) {
                 keep(&agent, Some(generation), "the instance lock could not be taken after KILL");
             }
         }

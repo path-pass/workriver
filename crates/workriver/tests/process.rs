@@ -228,7 +228,11 @@ fn host(args: &[String]) -> i32 {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    program::host(&dir, program::lock_fd(args))
+    let code = program::host(&dir, program::lock_fd(args));
+    // U2: the host has dropped the instance lock, but this process has not exited.
+    let hold = dir.join("hold-after-unlock");
+    Fixture.until("release after unlock", End::Released, || (!hold.try_exists().unwrap()).then_some(()));
+    code
 }
 
 /// A daemon until it is killed. With `--world <texts>`: it makes the world first, then
@@ -3698,6 +3702,8 @@ fn g2() {
 /// the list made unreadable; every send it carried kept.
 #[derive(Default)]
 struct Held {
+    /// U2: let the sidecar exit once its sweep reads it after TERM.
+    release_on_read: Mutex<Option<(u32, PathBuf)>>,
     /// A live process omitted from the listing but readable by pid.
     omitted: Mutex<Option<u32>>,
     other_start: Mutex<Option<u32>>,
@@ -3772,7 +3778,14 @@ impl workriver_sidecar::process::Table for Held {
         Ok(rows)
     }
     fn row(&self, pid: u32) -> std::io::Result<Option<workriver_sidecar::process::Row>> {
-        workriver_sidecar::process::System.row(pid)
+        let row = workriver_sidecar::process::System.row(pid)?;
+        if let Some((_, hold)) = guard(&self.release_on_read).take_if(|(p, _)| {
+            *p == pid && guard(&self.sent_on).contains(&(std::thread::current().id(), pid, libc::SIGTERM))
+        }) {
+            assert!(row.as_ref().is_some_and(|r| !r.exited), "held after unlock: {row:?}");
+            std::fs::remove_file(hold)?;
+        }
+        Ok(row)
     }
     fn env(&self, pid: u32, names: &[&str]) -> workriver_sidecar::process::Env {
         if let Some(marker) = guard(&self.markers).get(&pid) {
@@ -4101,8 +4114,8 @@ fn w5() {
     assert_eq!(c.spy.spawns_of(&x), 1, "no spawn of generation 2");
 }
 
-/// At spawn the sweep has seen the exit. The parent may still be reaping.
-fn running_at_spawn(pid: u32, start: u64) -> bool {
+/// A sweep can see the exit before the parent reaps the process.
+fn still_running(pid: u32, start: u64) -> bool {
     workriver_sidecar::process::runs(&workriver_sidecar::process::System, pid, start).unwrap()
 }
 
@@ -4111,10 +4124,10 @@ fn exited_before_reaping() {
     let mut child = Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
     let pid = child.id();
     let start = process::start(pid).unwrap();
-    let running = running_at_spawn(pid, start);
+    let running = still_running(pid, start);
     drop(child.stdin.take());
     let exit = process::wait_exit(pid, || ()).unwrap();
-    let after = running_at_spawn(pid, start);
+    let after = still_running(pid, start);
     child.wait().unwrap();
     assert!(matches!(exit, process::Waited::Held(_)));
     assert!(running);
@@ -4140,7 +4153,7 @@ fn v1() {
         {
             let (gone, procs) = (Arc::clone(&gone), s.procs.clone());
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                let alive = |r: &str| procs.get(r).is_some_and(|(p, st)| running_at_spawn(*p, *st));
+                let alive = |r: &str| procs.get(r).is_some_and(|(p, st)| still_running(*p, *st));
                 *guard(&gone) = Some(["far", "second", "command"].map(|r| (r, alive(r))));
             }));
         }
@@ -4196,7 +4209,7 @@ fn v6() {
         {
             let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                guard(&a).get_or_insert(running_at_spawn(far.0, far.1));
+                guard(&a).get_or_insert(still_running(far.0, far.1));
             }));
         }
         c.stop_dead(&x, 1);
@@ -4693,7 +4706,8 @@ fn u1() {
 
 /// U2: a sidecar that cannot connect (the daemon started again on another port); a close
 /// accepted; the user's sweep of its entries. The daemon's sends: one TERM, to the sidecar.
-/// The sidecar's: its harness (and what is its); the daemon's step 4 finds every entry gone.
+/// The sidecar's: its harness (and what is its). Hold the sidecar after it drops the lock
+/// until the sweep sees it still running. Step 4 finds every entry gone.
 /// The `closed` row the dead sidecar wrote is not read (delivery.md row 17). **A process the
 /// harness starts after the list was read** (the `spawner`'s, at the sidecar's TERM) is ended
 /// by the sidecar and is not in the receipt.
@@ -4710,20 +4724,26 @@ fn u2() {
         let l = c.list();
         let mine: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x).map(|e| e.entry.clone()).collect();
         let action = ActionId("order:u2".into());
+        let hold = xdir.join("hold-after-unlock");
+        std::fs::write(&hold, "").unwrap();
+        *guard(&held.release_on_read) = Some((sidecar.0, hold));
         let sweep_by = carry_deadline(Instant::now(), c.local().bounds());
         c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
         c.until("the sweep's Swept", End::By(sweep_by), || (!taps.swept_of(&action.0).is_empty()).then_some(()));
         let by = marker_deadline(Instant::now());
         assert_eq!(*guard(&held.sends), vec![(sidecar.0, libc::SIGTERM)], "one TERM, to the sidecar");
         let late = late_of(&xdir, 1).expect("the spawner wrote both children before the sweep ended");
-        assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
         assert!(file_rows(&xdir).iter().any(|r| r.kind == "closed"), "the sidecar's closed row");
         let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
         let outcome = rec.outcome.unwrap();
         assert!(pids(&outcome, "unverifiable").is_empty() && pids(&outcome, "alive").is_empty(), "every entry gone: {outcome}");
+        assert!(guard(&held.release_on_read).is_none());
+        let ended = pids(&outcome, "ended");
+        assert!(mine.iter().all(|e| ended.contains(&e.pid)), "{outcome}");
+        assert!(!still_running(sidecar.0, sidecar.1) && !s.alive("far"));
         c.closed(&x, 1, End::By(by));
         let marked = late["late-marked"];
-        assert!(!alive(marked.0, marked.1), "ended by the sidecar");
+        assert!(!still_running(marked.0, marked.1), "ended by the sidecar");
         assert!(!outcome.to_string().contains(&format!("\"pid\":{}", marked.0)), "not in the receipt: {outcome}");
         drop(s);
     }
@@ -5045,7 +5065,7 @@ fn v9() {
             {
                 let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
                 guard(&c.spy.at_spawn).replace(Box::new(move || {
-                    guard(&a).get_or_insert(running_at_spawn(far.0, far.1));
+                    guard(&a).get_or_insert(still_running(far.0, far.1));
                 }));
             }
             let (g2, _s2) = c.start_manager(&[]);
