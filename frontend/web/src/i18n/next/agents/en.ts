@@ -152,6 +152,8 @@ const en = {
     noEnd: 'its end was not reported',
     large: 'too large to show here: {{kind}}, {{body}}, its frame {{raw}}',
     unreadable: 'a row that cannot be read',
+    unsent: 'Further output was not sent: {{reason}}',
+    source: 'the output file could not be read',
     raw: 'the harness’s own frame',
     noRaw: 'no frame of its own',
   },

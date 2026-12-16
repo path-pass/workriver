@@ -146,6 +146,8 @@ const ja: OneForm<typeof en> = {
     noEnd: '終了は報告されていません',
     large: '大きすぎて表示できません：{{kind}}、{{body}}、フレーム {{raw}}',
     unreadable: '読めない行',
+    unsent: 'これ以降の出力は届いていません：{{reason}}',
+    source: '出力ファイルを読み取れません',
     raw: 'harness のフレーム',
     noRaw: '固有のフレームなし',
   },

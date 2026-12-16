@@ -3,6 +3,10 @@
 // agents are fake-harness scripts with real sidecars; the user's messages to them are posted
 // through the API, the user's own acts are clicks and keys on the page.
 import type { Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, statSync } from 'node:fs'
+import { request } from 'node:http'
+import { join } from 'node:path'
 import type { Agent } from '../src/next/api/wire'
 import { lostWorker, project, signIn, type Daemon } from './daemon'
 import { atFirstMeasured, expect, fixedTest, launchTest, placeOf, positioned, rewrite, running, settled, test, workersStopped } from './fixtures'
@@ -349,6 +353,79 @@ function readyForReply(a: Agent) {
 }
 
 const replyTest = startedTeamlead(14, readyForReply)
+
+/** Send a backwards page on this fixture's machine socket. Nothing in either store is edited. */
+async function refusedPage(d: Daemon, lead: Agent) {
+  const read = (path: string, sql: string) => execFileSync('sqlite3', ['-readonly', path, sql], { encoding: 'utf8' }).trim()
+  const table = read(join(d.data, 'workriver.sqlite'), 'SELECT command_table FROM machine WHERE local=1')
+  const file = read(join(d.data, 'agents', lead.id, 'output.sqlite'), "SELECT value FROM meta WHERE key='file'")
+  const headers = { 'content-type': 'application/json', 'x-workriver-machine': lead.machine!, 'x-workriver-command-table': table }
+  return new Promise<{ status: number | undefined; reason: string }>((resolve, reject) => {
+    const req = request({ socketPath: join(d.data, 'api.sock'), path: '/api/v1/output', method: 'POST', headers }, res => {
+      let reason = ''
+      res.setEncoding('utf8').on('data', chunk => (reason += chunk))
+      res.on('error', reject).on('end', () => resolve({ status: res.statusCode, reason }))
+    })
+    req.on('error', reject).end(JSON.stringify({ agent: lead.id, file, page: { Rows: { after: 1, through: 0, rows: [] } } }))
+  })
+}
+
+replyTest('stopped output: a refused page adds its reason on notice, the next reply removes it', async ({ page, d, started: { i, lead } }) => {
+  await page.setViewportSize({ width: 1280, height: 520 })
+  await openAgents(page, d, i, lead.id)
+  const list = output(page)
+  const stopped = list.locator('[data-output-stopped]')
+  await expect(list.locator('[data-seq]').last()).toBeInViewport()
+  await expect(stopped).toHaveCount(0)
+  const path = `/api/agents/${lead.id}/output`
+  const reads: string[] = []
+  page.on('request', r => new URL(r.url()).pathname === path && reads.push(new URL(r.url()).search))
+  const refused = await refusedPage(d, lead)
+  expect(refused).toEqual({ status: 400, reason: 'output page goes backwards (after 1, through 0)' })
+  expect((await d.api.get(path)).stopped).toBe(refused.reason)
+  await expect(stopped).toHaveText(`Further output was not sent: ${refused.reason}`)
+  // The whole sentence, even when it wraps. The scroller rounds its height to pixels,
+  // so a fraction of the paragraph's padding can lie just outside it at its bottom.
+  await expect.poll(async () => {
+    const { above, below, left, right, gap } = await stopped.evaluate(e => {
+      const s = e.closest<HTMLElement>('[data-virtuoso-scroller]')!
+      const view = s.getBoundingClientRect()
+      const text = document.createRange()
+      text.selectNodeContents(e)
+      const r = text.getBoundingClientRect()
+      return {
+        above: r.top - Math.max(0, view.top), below: Math.min(innerHeight, view.bottom) - r.bottom,
+        left: r.left - Math.max(0, view.left), right: Math.min(innerWidth, view.right) - r.right,
+        gap: s.scrollHeight - s.clientHeight - s.scrollTop,
+      }
+    })
+    return Math.min(above, below, left, right) >= 0 && gap === 0
+  }).toBe(true)
+  expect(await stopped.evaluate(e => e.closest('[data-index]')?.nextElementSibling === null)).toBe(true)
+  expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })).status).toBe(200)
+  await expect(list.locator('[data-block="text"]').last().locator('[data-prose]')).toHaveText('hi')
+  await expect(stopped).toHaveCount(0)
+  expect((await d.api.get(path)).stopped).toBeUndefined()
+  expect(reads.length).toBeGreaterThan(0)
+  for (const q of reads) expect(q).toContain('after=')
+})
+
+replyTest('stopped output: the machine cannot read the output file when a reply arrives', async ({ page, d, started: { i, lead } }) => {
+  await openAgents(page, d, i, lead.id)
+  await expect(output(page).locator('[data-seq]').last()).toBeInViewport()
+  // The sidecar has its writer open. The sender must open the file to read the reply.
+  const source = join(d.data, 'agents', lead.id, 'output.sqlite')
+  const mode = statSync(source).mode
+  chmodSync(source, 0)
+  try {
+    expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'another reply' })).status).toBe(200)
+    await expect(output(page).locator('[data-output-stopped]')).toHaveText('Further output was not sent: the output file could not be read')
+    expect((await d.api.get(`/api/agents/${lead.id}/output`)).stopped).toBe('source')
+  } finally {
+    // On a timeout the fixture may already have removed its copy.
+    if (existsSync(source)) chmodSync(source, mode)
+  }
+})
 
 replyTest("a reply comes into the open output on its notice, followed at the bottom, without reading the output again; its row's own frame read when asked", async ({ page, d, started: { i, lead } }) => {
   await openAgents(page, d, i, lead.id)

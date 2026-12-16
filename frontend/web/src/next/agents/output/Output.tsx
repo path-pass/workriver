@@ -91,11 +91,17 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
   // It holds its bottom while the reader has not moved it away (lib/place.ts): an output reaches its newest.
   const place = useRef<Place>({ at: 'bottom', reaches: true })
   usePlace(scroller, place)
+  // Keep the reason inside the last measured block so it scrolls with the output.
+  const stopped = held.stopped !== undefined && held.newer === undefined && (
+    <p data-output-stopped="" className="px-4 py-1.5 text-xs wrap-anywhere text-ink-2">
+      {t('out.unsent', { reason: held.stopped === 'source' ? t('out.source') : visible(held.stopped) })}
+    </p>
+  )
   if (drawn.length === 0)
     return (
-      <p className="px-4 py-6 text-sm text-ink-2" data-output-list="" data-count={0}>
-        {t('out.empty')}
-      </p>
+      <div data-output-list="" data-count={0}>
+        {stopped || <p className="px-4 py-6 text-sm text-ink-2">{t('out.empty')}</p>}
+      </div>
     )
   return (
     <div className="min-h-0 flex-1" data-output-list="" data-count={drawn.length} role="log" aria-label={t('out.list', { name: visible(agent.name) })}>
@@ -112,7 +118,12 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         rangeChanged={r => {
           if (r.startIndex - first < NEAR) older(held.items[0]!.seq)
         }}
-        itemContent={(_, b) => <BlockRow b={b} opened={opened} agent={agent.id} onMessage={onMessage} />}
+        itemContent={(_, b) => (
+          <>
+            <BlockRow b={b} opened={opened} agent={agent.id} onMessage={onMessage} />
+            {b === drawn.at(-1) && stopped}
+          </>
+        )}
       />
     </div>
   )

@@ -146,6 +146,8 @@ const zhCN: OneForm<typeof en> = {
     noEnd: '没有报告它的结束',
     large: '太大，这里不显示：{{kind}}，{{body}}，原始帧 {{raw}}',
     unreadable: '一行读不出来',
+    unsent: '之后的输出没有送到：{{reason}}',
+    source: '读不出输出文件',
     raw: 'harness 的原始帧',
     noRaw: '没有自己的帧',
   },
