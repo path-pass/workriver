@@ -3036,7 +3036,10 @@ sequenceDiagram
      then act as the hand; the lock comes free with it. Still held 3 s later: the
      entries not yet settled are `unverifiable` ("its sidecar still holds the agent").
      **The lock can come free before the sidecar exits.** Once the machine service
-     holds it, the sidecar's entry is one more entry of step 4.
+     holds it, step 4 checks the sidecar's listed fence along with the other entries.
+     An unreadable fence or a different start number means no further signal and the
+     same refusal as for the other entries. When the fence agrees, the sidecar's
+     entry keeps the signals already sent to it.
   4. **With the lock, the fence is read, then each entry left is checked again**: gone,
      `ended` (the sidecar's own close ended it); otherwise TERM, 2 s, KILL, 3 s.
 

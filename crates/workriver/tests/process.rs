@@ -4716,6 +4716,50 @@ fn sidecar_held_after_unlock() {
     sweep_after_unlock(false);
 }
 
+/// The machine takes the lock while the sidecar is still running, but it can no longer
+/// read the fence. The sidecar and the other entries get the same refusal.
+fn sidecar_unreadable_fence_after_unlock() {
+    {
+        let owner = Owner::new();
+        let data = owner.data.clone();
+        let (x, dir, shapes) = world_left(&data, free_port(), "far");
+        let sidecar = sidecar_of(&dir).unwrap();
+        let peer = shapes.pid("far");
+        let c = Case::again(&data, free_port(), Some(owner), &Opts::default(), false);
+        let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
+        let action = ActionId("order:unreadable-fence".into());
+        let launch = dir.join("launch.json");
+        let permissions = std::fs::metadata(&launch).unwrap().permissions();
+        let (target, file) = (action.clone(), launch.clone());
+        c.sweeps(&held, &taps, move |point, asked| {
+            if point == "issued" && asked == &target {
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+            }
+        });
+        c.close(&x, 1);
+        let entries = c.list().entries.into_iter().map(|e| e.entry).filter(|e| e.agent == x).collect();
+        let hold = dir.join("hold-after-unlock");
+        std::fs::write(&hold, "").unwrap();
+        let by = carry_deadline(Instant::now(), c.local().bounds());
+        c.local().sweep(&action, &SweepTarget::Processes(entries));
+        c.until("the sweep's receipt", End::By(by), || (!taps.swept_of(&action.0).is_empty()).then_some(()));
+        let running = alive(sidecar.0, sidecar.1);
+        let sends = held.sends_of(&taps, &action.0, sidecar.0);
+        std::fs::remove_file(hold).unwrap();
+        c.until("the released sidecar exited", End::Released, || (!alive(sidecar.0, sidecar.1)).then_some(()));
+        std::fs::set_permissions(launch, permissions).unwrap();
+        let outcome = machine(&data).into_iter().find(|a| a.id == action.0).unwrap().outcome.unwrap();
+        let refused = outcome["unverifiable"].as_array().unwrap();
+        let why = |pid: u32| refused.iter().find(|p| p["pid"] == pid).and_then(|p| p["why"].as_str());
+        let peer_reason = why(peer).expect("the listed peer's refusal");
+        assert!(peer_reason.contains("the fence cannot be read"), "{outcome}");
+        assert_eq!(sends, vec![libc::SIGTERM], "{outcome}");
+        assert!(running, "the sidecar must live until released: {outcome}");
+        assert_eq!(why(sidecar.0), Some(peer_reason), "{outcome}");
+    }
+    none_left();
+}
+
 fn sweep_after_unlock(release_on_read: bool) {
     {
         let owner = Owner::new();
@@ -5846,6 +5890,7 @@ const CASES: &[(&str, fn())] = &[
     ("old_surviving", old::surviving),
     ("exited_before_reaping", exited_before_reaping),
     ("sidecar_held_after_unlock", sidecar_held_after_unlock),
+    ("sidecar_unreadable_fence_after_unlock", sidecar_unreadable_fence_after_unlock),
     ("killed_while_held", owner::killed_while_held),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("D-A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("M-A6"),
     link_case!("M-A1"), link_case!("M-A2"), link_case!("M-A3"), link_case!("M-A4"), link_case!("M-A5"),
