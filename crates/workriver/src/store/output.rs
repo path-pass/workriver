@@ -493,6 +493,7 @@ mod tests {
 
     #[test]
     fn a_changed_split_resumes_from_stored_bytes() {
+        if crate::alone::in_parent() { return }
         let dir = tempfile::tempdir().unwrap();
         let a = AgentId::new();
         let out = Output::fixture(dir.path()).unwrap();
