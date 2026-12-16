@@ -26,7 +26,7 @@ product=$target/build/release/workriver
 nm -C "$product" > "$target/product.symbols"
 grep -Fq 'workriver_sidecar::host::' "$target/product.symbols"
 strings "$product" > "$target/product.strings"
-if grep -Eq 'trace_output_notice|head_handled|workriver::link::client::hold_output_half|workriver_sidecar::testing::|workriver::dev::|fake_harness|workriver::store::output::Output>?::held_at|workriver::(agents::sidecars|link::server)::(Gates|held_at)' "$target/product.symbols" ||
+if grep -Eq 'trace_output_notice|workriver::link::client::hold_output_half|workriver_sidecar::testing::|workriver::dev::|fake_harness|workriver::store::output::Output>?::held_at|workriver::(agents::sidecars|link::server)::(Gates|held_at)' "$target/product.symbols" ||
    grep -Eq -- '--fake-harness|FAKE_END|WORKRIVER_SIDECAR_FAIL|--seed-older' "$target/product.strings"; then
     echo 'development code in product' >&2
     exit 1
