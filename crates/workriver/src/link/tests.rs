@@ -159,7 +159,7 @@ async fn expect_confirmation_error(link: &mut Link, reason: &str) {
     let subscriber = tracing_subscriber::fmt().without_time().with_target(false).with_ansi(false)
         .with_max_level(tracing::Level::WARN).with_writer(log.try_clone().unwrap()).finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    assert_eq!(client::opening_confirmation(link).await.unwrap_err().to_string(), reason);
+    assert_eq!(client::opening_confirmation(link, None).await.unwrap_err().to_string(), reason);
     log.rewind().unwrap();
     let mut text = String::new();
     log.read_to_string(&mut text).unwrap();

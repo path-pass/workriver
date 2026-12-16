@@ -23,10 +23,15 @@ pub(crate) fn backoff() -> Backoff {
     Backoff::new(super::RETRY_FIRST, SILENCE)
 }
 
-pub(super) async fn opening_confirmation(link: &mut Link) -> anyhow::Result<()> {
+pub(super) async fn opening_confirmation(link: &mut Link,
+    #[cfg(feature = "stand-in")] tap: Option<crate::agents::sidecars::OutputTap>) -> anyhow::Result<()> {
     let reason = match time::timeout(SILENCE, link.read()).await {
         Ok(frame) => {
-            if frame?.decode::<String>().is_ok_and(|text| text == wire::OPENED) { return Ok(()) }
+            if frame?.decode::<String>().is_ok_and(|text| text == wire::OPENED) {
+                #[cfg(feature = "stand-in")]
+                if let Some(at) = tap { at("confirmed") }
+                return Ok(())
+            }
             "expected the opening confirmation"
         }
         Err(_) => "no opening confirmation within 30 seconds",
@@ -81,7 +86,7 @@ impl Client {
         use crate::agents::{Conn, Runtime};
         use wire::Down;
         link.send(opening).await?;
-        opening_confirmation(link).await?;
+        opening_confirmation(link, #[cfg(feature = "stand-in")] machine.sidecars.gates().output).await?;
         #[cfg(feature = "stand-in")]
         if let Some(at) = machine.sidecars.gates().connected { at(); }
         let reports = machine.connected();

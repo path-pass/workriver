@@ -202,6 +202,8 @@ impl Machine {
     }
 
     pub(crate) fn connected(&self) -> mpsc::Receiver<Up> {
+        #[cfg(feature = "stand-in")]
+        self.tap("connected");
         let (send, receive) = mpsc::channel(1);
         self.queue.open_link(|| { self.link.send_replace(Some(send)); });
         receive

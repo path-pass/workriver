@@ -11,7 +11,7 @@ use workriver::link::SILENCE;
 mod local;
 pub mod day;
 mod output;
-pub use output::{output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns};
+pub use output::{opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns};
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
@@ -175,12 +175,12 @@ fn with_link(
     prepare: impl FnOnce(&workriver::link::server::Server),
     check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
 ) {
-    with_pair("check", |opened| prepare(opened.link()), check)
+    with_pair("check", |opened, _| prepare(opened.link()), check)
 }
 
 fn with_pair(
     mode: &str,
-    prepare: impl FnOnce(&Opened),
+    prepare: impl FnOnce(&Opened, &World),
     check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
 ) {
     let owner = Owner::new();
@@ -193,7 +193,7 @@ fn with_pair(
     let token = w.n.b.write(|u| access::issue(w.n.b, u, &bound)).unwrap();
     node::here(&root.join("machine"), &owner.data, 0);
     let server = opened.link();
-    prepare(&opened);
+    prepare(&opened, &w);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let service = opened.listen(&rt).unwrap();
     let port = free_port();

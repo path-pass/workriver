@@ -168,6 +168,7 @@ struct Bound {
 #[cfg(feature = "stand-in")]
 #[derive(Default)]
 pub struct Gates {
+    pub output_requested: OnceLock<()>,
     pub checked: OnceLock<Arc<dyn Fn(Conn) + Send + Sync>>,
     pub notice: OnceLock<Arc<dyn Fn(&Event) + Send + Sync>>,
     pub before_order: OnceLock<Box<dyn Fn(&MachineOrder) + Send + Sync>>,
@@ -611,6 +612,8 @@ impl Drop for Binding<'_> {
 
 /// M7 is history, including output from a start that has already ended.
 async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(request): axum::Json<wire::Output>) -> Response {
+    #[cfg(feature = "stand-in")]
+    let _ = server.gates.output_requested.set(());
     use StatusCode as S;
     let Some(&(parts, _)) = server.data.get() else { return (S::SERVICE_UNAVAILABLE, "service not ready").into_response() };
     if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) {

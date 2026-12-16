@@ -667,6 +667,37 @@ pub fn turns() {
     });
 }
 
+pub fn opening_output() {
+    use std::sync::OnceLock;
+    // The opening reporter is a function pointer. Each case has its own process.
+    static ROOT: OnceLock<&Path> = OnceLock::new();
+    let gate = OnceLock::new();
+    with_pair("Opening", |opened, w| {
+        let root = opened.parts().data.parent().unwrap();
+        ROOT.set(root).unwrap();
+        gate.set(UnixListener::bind(root.join("gate")).unwrap()).unwrap();
+        arm(root, "opening");
+        let dir = workriver::dev::instance(&root.join("machine"), &w.manager.id).unwrap();
+        source(&dir.join("output.sqlite"), &[("delta", "{}")]);
+        opened.on_opening(|_, result| {
+            result.unwrap();
+            hold(ROOT.get().unwrap(), "opening");
+        });
+    }, |server, w, _, _, _, root, run| {
+        let opening = held(run, gate.get().unwrap());
+        let log = trace(root);
+        let requested = server.gates.output_requested.get().is_some();
+        release(opening);
+        assert!(!log.contains("walk\n") && !requested, "output before confirmation: {log}, request={requested}");
+        // The output thread may be scheduled late. Check the synchronous
+        // publication that wakes it against receipt of the confirmation too.
+        let log = reached(run, root, "walked\n");
+        assert!(log.starts_with("confirmed\nconnected\nwalk\n"), "{log}");
+        reached(run, root, &format!("idle {} 1\n", w.manager.id));
+        assert!(server.gates.output_requested.get().is_some());
+    });
+}
+
 pub fn retry_output() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;

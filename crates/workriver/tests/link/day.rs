@@ -48,7 +48,7 @@ pub fn measure(count: usize) -> i32 {
     let (tx, rx) = std::sync::mpsc::channel();
     with_pair(
         "day",
-        |opened| {
+        |opened, _| {
             let out = opened.parts().output;
             out.check_flush();
             assert!(

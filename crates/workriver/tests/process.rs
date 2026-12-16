@@ -5778,6 +5778,7 @@ const CASES: &[(&str, fn())] = &[
     ("link_output_live", link::live_rows),
     ("link_output_stopped", link::stopped_machine),
     ("link_output_pages", link::output_pages),
+    ("link_output_opening", link::opening_output),
     ("link_output_retry", link::retry_output),
     ("link_outcome_other_machine", link::outcome_other_machine),
     ("link_outcome_other_table", link::outcome_other_table),

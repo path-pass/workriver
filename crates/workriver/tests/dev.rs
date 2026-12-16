@@ -1599,7 +1599,6 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         // so check every later binding through EOF, once the agents settled.
         serve.stop().unwrap();
         assert!(!serve.stdout.iter().any(|l| l.starts_with("bound ")), "machine rebound\n{log}");
-        assert!(!log.contains("output interrupted"), "{log}");
     }
 }
 

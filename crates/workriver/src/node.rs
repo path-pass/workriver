@@ -295,7 +295,7 @@ impl Opened {
     }
 
     #[cfg(feature = "dev")]
-    pub(crate) fn on_opening(&self, report: fn(&MachineId, Result<(), &str>)) {
+    pub fn on_opening(&self, report: fn(&MachineId, Result<(), &str>)) {
         self.link().opening_result.set(report).unwrap();
     }
 
