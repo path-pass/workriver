@@ -496,7 +496,10 @@ For all other rows it is 0. The user's decision U22 keeps `delta` rows.
 The manager chose to store the tool identifier (`item` TEXT) on the whole
 row or its first piece for file approvals. In version 1 the index
 `output_item` covers `agent_id, file, generation, item, seq` for non-null items.
-A piece may already be stored above the file's position. Only rows at or
+A piece may already be stored above the file's position. When piece 1
+arrives, the writer removes any earlier pieces of that row in the same
+transaction before storing it, so a restart can split the row differently.
+Only rows at or
 below that position are complete. There is no size column. The byte
 lengths of the pieces give the total. On 2026-12-16 the user deferred opening
 a large row in pieces from the list. All pieces are still kept.

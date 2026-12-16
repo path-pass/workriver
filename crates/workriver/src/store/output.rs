@@ -150,6 +150,11 @@ impl Output {
             for row in rows {
                 match row {
                     Row::Event { seq, part, generation, turn, kind, at, body, item } => {
+                        // A restart may split the same body at different byte offsets.
+                        if *part == 1 {
+                            c.execute("DELETE FROM output WHERE agent_id=?1 AND file=?2 AND seq=?3 AND part>0",
+                                params![agent, file, seq])?;
+                        }
                         insert.execute(params![agent, file, seq, part, generation, turn, kind, at, body, item])?;
                     }
                     Row::Unreadable { seq } => {
@@ -315,6 +320,19 @@ mod tests {
         assert_eq!(out.position(&a, "f").unwrap(), 1);
         let c = out.read.reader().unwrap();
         assert_eq!(c.query_row("SELECT group_concat(body, '' ORDER BY part) FROM output", [], |r| r.get::<_, String>(0)).unwrap(), "ab");
+    }
+
+    #[test]
+    fn restarting_a_row_replaces_its_old_pieces_even_when_the_split_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = Output::fixture(dir.path()).unwrap();
+        let a = AgentId::new();
+        for body in ["ab", "a"] {
+            assert_eq!(out.append(&a, "f", &Page::piece(0, event(1, 1, body)).unwrap()).unwrap(), 0);
+        }
+        assert_eq!(out.append(&a, "f", &rows(0, 1, vec![event(1, 2, "bc")])).unwrap(), 1);
+        let c = out.read.reader().unwrap();
+        assert_eq!(c.query_row("SELECT group_concat(body, '' ORDER BY part) FROM output", [], |r| r.get::<_, String>(0)).unwrap(), "abc");
     }
 
     #[test]
