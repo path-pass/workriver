@@ -243,10 +243,10 @@ def main():
             if any(not (m.name + "/").startswith("accept-claude-signin/") for m in t.getmembers()):
                 fail("an archive member outside accept-claude-signin/")
         dst = os.path.join(d, "scanned.tar.gz")
-        sc = subprocess.run([sys.executable, "-I", os.path.join(HERE, "scan.py"), "archive", arc, dst, "accept-claude-signin/"],
-                            capture_output=True, text=True, env={"KNOWN": "", "PATH": "/usr/bin:/bin"})
-        if sc.returncode != 0:
-            fail(f"root's scan refused the archive: {sc.stderr}")
+        scan = subprocess.run([sys.executable, "-I", os.path.join(HERE, "scan.py"), "archive", arc, dst, "accept-claude-signin/"],
+                              capture_output=True, text=True, env={"KNOWN": "", "PATH": "/usr/bin:/bin"})
+        if scan.returncode != 0:
+            fail(f"root's scan refused the archive: {scan.stderr}")
         ok("the report: a case's files, every frame timed, the table, nothing of a token or a path, root's scan passes")
 
         # 2. A CLI that reads its login once, at its start: not in place, after a resume.
