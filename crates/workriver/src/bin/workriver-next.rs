@@ -112,6 +112,14 @@ fn main() {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
                 let machine = workriver::machine::Machine::open(&data, port)?;
+                if tracing::enabled!(tracing::Level::DEBUG) {
+                    machine.sidecars.gate(workriver::agents::sidecars::Gates {
+                        output: Some(std::sync::Arc::new(|event| {
+                            if event.starts_with("round ") { tracing::debug!("output {event}"); }
+                        })),
+                        ..Default::default()
+                    });
+                }
                 // Local development tests the data service's agent API.
                 // Forwarding a command through the machine is M6 in L3.
                 machine.sidecars.agent_port.set(|data| match dev::user::daemon(data).map_err(|e| e.to_string())? {
@@ -133,6 +141,14 @@ fn main() {
         // removed before anything is started (rule 2 point 3).
         Cmd::Serve { data, port, seed_older } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, seed_older.as_deref())) {
             Ok(mut served) => {
+                if tracing::enabled!(tracing::Level::DEBUG) {
+                    let parts = served.node.parts();
+                    assert!(parts.output.at_commit.set(Box::new(|committed, agent, seq| {
+                        if committed { tracing::debug!("output committed {agent} {seq}"); }
+                    })).is_ok());
+                    assert!(served.node.output_notice.set(Box::new(|| tracing::debug!("output published"))).is_ok());
+                    workriver::inputs::watch(parts.b, Box::new(|| tracing::debug!("inputs handled")));
+                }
                 println!("serving {} on {}", data.display(), served.node.addr());
                 match served.node.run() {
                     Ok(()) => 0,

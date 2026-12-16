@@ -4352,6 +4352,40 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
     }
 }
 
+/// The machine sends one page at a time. Its round ends after the answer,
+/// so the first round through this row must already have published its commit.
+fn published(s: &Serve, agent: &str, seq: u64) {
+    let commit = format!("output committed {agent} ");
+    loop {
+        let log = s.log();
+        let mut lines = log.lines();
+        if let Some(through) = lines.find_map(|l| l.split_once(&commit)?.1.parse::<u64>().ok().filter(|n| *n >= seq)) {
+            let end = format!("output round {agent} {through} ");
+            let mut notice = false;
+            for line in lines {
+                if line.contains("output published") { notice = true; }
+                if line.contains(&end) {
+                    assert!(notice, "no output notice for {agent} through {through} (row {seq})");
+                    return
+                }
+            }
+        }
+        std::thread::yield_now();
+    }
+}
+
+/// A subsequent change on the same subscription bounds the read. A pending
+/// notice can be joined with that change, but cannot arrive after it.
+fn delivered(fx: &Fx, s: &Serve, user: &str, mut stream: Stream, expected: &[&str]) {
+    ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), user, &json!({"title": "after the marker"})));
+    let mut seen = BTreeSet::new();
+    while !seen.contains("projects") && !expected.iter().all(|kind| seen.contains(*kind)) {
+        let (_, change) = stream.next();
+        seen.extend(change["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_owned()));
+    }
+    for &kind in expected { assert!(seen.contains(kind), "missing {kind} before the project edit: {seen:?}"); }
+}
+
 /// An agent's output that grew is a notice of its own kind (page.md 14.3), and a read after
 /// the position the page held gives the new rows.
 #[test]
@@ -4364,17 +4398,23 @@ fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_
     let mut held = ok(get(s.port, &url, &user))["upto"].as_str().unwrap().to_owned();
     let marker = "one prompt after subscribing";
     ok(post(s.port, "/api/chat/post", &user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":marker})));
+    let db = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("output.sqlite"),
+        workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let seq = loop {
+        let row = db.query_row("SELECT max(seq) FROM output WHERE agent_id=?1 AND kind='prompt' AND instr(body, ?2)>0",
+            [lead, marker], |r| r.get::<_,Option<u64>>(0)).unwrap();
+        if let Some(seq) = row { break seq }
+        std::thread::yield_now();
+    };
+    published(&s, lead, seq);
+    delivered(&fx, &s, &user, stream, &["output"]);
     loop {
-        let (_, change) = stream.next();
-        if !change["kinds"].as_array().unwrap().contains(&json!("output")) { continue }
-        loop {
-            let page = ok(get(s.port, &format!("{url}?after={held}"), &user));
-            if page["items"].as_array().unwrap().iter().any(|r| r["kind"] == "prompt" && r["body"]["text"].as_str().unwrap().contains(marker)) {
-                return
-            }
-            held = page["upto"].as_str().unwrap().to_owned();
-            if page.get("newer").is_none() { break }
+        let page = ok(get(s.port, &format!("{url}?after={held}"), &user));
+        if page["items"].as_array().unwrap().iter().any(|r| r["kind"] == "prompt" && r["body"]["text"].as_str().unwrap().contains(marker)) {
+            return
         }
+        assert!(page.get("newer").is_some(), "missing the committed prompt: {page}");
+        held = page["upto"].as_str().unwrap().to_owned();
     }
 }
 
@@ -4676,24 +4716,21 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
 
 /// Subscribe before asking: the approval and its output may arrive in either order.
 fn ask_and_read(fx: &Fx, s: &Serve, user: &str, text: &str) -> (String, u32, i64, Value) {
-    use workriver::store::rusqlite::OptionalExtension;
     let mut stream = Stream::open(s.port, user).unwrap();
     stream.next();
+    let start = s.log().len();
     ok(post(s.port, "/api/chat/post", user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":text})));
-    let db = store(fx);
-    let (id, generation, seq) = loop {
-        if let Some(row) = db.query_row("SELECT id, generation, request FROM approval WHERE agent_id = ?1",
-            [fx.team.lead.id.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))).optional().unwrap() {
-            break row
-        }
-        while !stream.next().1["kinds"].as_array().unwrap().contains(&json!("inputs")) {}
-    };
-    let path = format!("/api/approvals/{id}/request");
-    loop {
-        let r = get(s.port, &path, user);
-        if r.status != 404 || r.code() != "inputs.request_not_here" { return (id, generation, seq, ok(r)) }
-        while !stream.next().1["kinds"].as_array().unwrap().contains(&json!("output")) {}
-    }
+    // In this fixture the approval is the only inputs write after the post.
+    // The observer is registered after the stream's own inputs listener.
+    while !s.log()[start..].contains("inputs handled") { std::thread::yield_now(); }
+    let lead = fx.team.lead.id.as_str();
+    let (id, generation, seq): (String, u32, i64) = store(fx).query_row(
+        "SELECT id, generation, request FROM approval WHERE agent_id = ?1", [lead],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    published(s, lead, seq.try_into().unwrap());
+    delivered(fx, s, user, stream, &["inputs", "output"]);
+    let whole = ok(get(s.port, &format!("/api/approvals/{id}/request"), user));
+    (id, generation, seq, whole)
 }
 
 #[test]
