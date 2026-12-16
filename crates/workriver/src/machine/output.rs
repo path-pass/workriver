@@ -21,6 +21,7 @@ struct Turns {
 pub(super) struct Output {
     turns: Mutex<Turns>,
     pub drained: Notify,
+    ready: Notify,
 }
 
 impl Output {
@@ -28,7 +29,7 @@ impl Output {
         let mut turns = self.turns.lock().unwrap();
         if turns.waiting.insert(agent.clone()) {
             turns.order.push_back(agent.clone());
-            self.drained.notify_one();
+            if turns.order.len() == 1 { self.ready.notify_waiters(); }
         }
     }
 
@@ -108,16 +109,20 @@ impl Machine {
         loop {
             #[cfg(feature = "stand-in")]
             self.tap("schedule");
+            // Listen before looking. Only an empty queue wakes a yield,
+            // and a signal from an earlier turn cannot survive into this one.
+            let drained = self.output.drained.notified();
             if !self.queue.machine_empty() {
                 #[cfg(feature = "stand-in")]
                 self.tap("yield");
-                self.output.drained.notified().await;
+                drained.await;
                 continue
             }
+            let ready = self.output.ready.notified();
             let Some(agent) = self.output.take() else {
                 #[cfg(feature = "stand-in")]
                 self.tap("empty");
-                self.output.drained.notified().await;
+                ready.await;
                 continue
             };
             if stopped.contains(&agent) { continue }

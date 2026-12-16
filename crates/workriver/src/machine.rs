@@ -137,11 +137,11 @@ impl Machine {
         let mut connections = HashMap::new();
         let mut current = self.link.subscribe();
         loop {
-            let (event, link) = self.queue.next_machine(|e| {
+            let (event, link) = self.queue.next_machine(|e, empty| {
+                if empty { self.output.drained.notify_waiters(); }
                 if current.has_changed().unwrap() { connections.clear(); }
                 (e, current.borrow_and_update().clone())
             });
-            self.output.drained.notify_one();
             self.notice(&mut connections, &event);
             let up = match event {
                 Event::Frame { conn, frame } => Up::Frame { conn: conn.0, frame },

@@ -441,8 +441,9 @@ pub fn live_rows() {
         let before = head(&path);
         c.post(&x, "reply");
         let after = run.until("second marked reply ended", End::Input, || {
+            if c.agent(&x).ended_turn != Some(2) { return None }
             let n = head(&path);
-            (n>before && c.agent(&x).ended_turn == Some(2)).then_some(n)
+            (n > before).then_some(n)
         });
         reached(run, root, &format!("head {x} {after}\n"));
         let checkpoint = trace(root).len();
@@ -591,7 +592,9 @@ pub fn turns() {
         for a in &agents { reached(run,root,&format!("idle {a} 1001")); }
         let log = reached(run,root,&format!("idle {manager} 4"));
         let tail = &log[before..];
-        assert!(tail.find("close close:test ").unwrap()<tail.find("send ").unwrap());
+        let (waiting, _) = tail.split_once("send ").unwrap();
+        assert!(waiting.contains("close close:test "));
+        assert_eq!(waiting.lines().filter(|s| *s == "yield").count(), 1, "{waiting}");
         let order: Vec<_> = log.lines().filter_map(|s| s.strip_prefix("send ")).map(|s| s.split_whitespace().next().unwrap()).filter(|a| *a!=manager.as_str()).collect();
         assert_eq!(order,agents.iter().map(AgentId::as_str).cycle().take(6).collect::<Vec<_>>());
         for a in [&agents[0],&agents[1],manager] { compare(&root.join("data"),&file(a),a.as_str()); }

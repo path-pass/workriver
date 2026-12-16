@@ -280,10 +280,10 @@ impl Shared {
     /// The next event, or none when stopping or restarting after a machine panic.
     #[cfg(any(test, feature = "stand-in"))]
     fn next(&self) -> Option<Event> {
-        self.next_with(|q| q.event)
+        self.next_with(|q, _| q.event)
     }
 
-    fn next_with<T>(&self, take: impl FnOnce(Queued) -> T) -> Option<T> {
+    fn next_with<T>(&self, take: impl FnOnce(Queued, bool) -> T) -> Option<T> {
         let mut s = self.lock();
         loop {
             if s.stop || s.machine_panicked {
@@ -291,7 +291,7 @@ impl Shared {
             }
             let now = Instant::now();
             if let Some(e) = s.take_queued(now) {
-                return Some(take(e));
+                return Some(take(e, s.is_empty()));
             }
             s = match s.due() {
                 Some(at) => self.ready.wait_timeout(s, at.saturating_duration_since(now)).unwrap_or_else(PoisonError::into_inner).0,
@@ -419,8 +419,8 @@ impl Handle {
 
     /// Choose the link under the queue lock. A snapshot already taken can
     /// only go to that link. Drop those still queued before opening another.
-    pub(crate) fn next_machine<T>(&self, take: impl FnOnce(Event) -> T) -> T {
-        self.shared.next_with(|q| take(q.event)).expect("the machine queue runs for the life of the process")
+    pub(crate) fn next_machine<T>(&self, take: impl FnOnce(Event, bool) -> T) -> T {
+        self.shared.next_with(|q, empty| take(q.event, empty)).expect("the machine queue runs for the life of the process")
     }
 
     pub(crate) fn machine_empty(&self) -> bool { self.shared.lock().is_empty() }
@@ -713,7 +713,7 @@ where
                 }
             }
         }
-        if let Some(Queued { event, confirmed, .. }) = shared.next_with(|q| q) {
+        if let Some(Queued { event, confirmed, .. }) = shared.next_with(|q, _| q) {
             let pass = matches!(event, Event::Changed);
             let c = consumer.as_mut().expect("a consumer has begun");
             if let Ok(h) = catch_unwind(AssertUnwindSafe(|| c.handle(&agents, event, Instant::now()))) {
