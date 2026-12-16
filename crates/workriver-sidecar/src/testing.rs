@@ -3,6 +3,9 @@
 //! adapter, a rig that drives the real core one input at a time over a real output file,
 //! and requests as the daemon writes them. Built only with the `testing` feature.
 
+/// For a walk that meets the writer just before it gives the file its identity.
+pub const OUTPUT_SCHEMA: &str = crate::file::SCHEMA;
+
 pub mod fake {
     //! The fake harness's protocol and its test adapter (sidecar.md 14.1: "a test program that
     //! speaks a ten-line protocol through a test adapter, so the core is tested with no Codex at

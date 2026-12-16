@@ -5775,6 +5775,8 @@ const CASES: &[(&str, fn())] = &[
     ("link_older", link::older),
     ("link_output_boundary", link::output_boundary),
     ("link_output_unreadable", link::unreadable_output),
+    ("link_output_empty", link::empty_output),
+    ("link_output_without_identity", link::output_without_identity),
     ("link_output_turns", link::turns),
     ("link_output_live", link::live_rows),
     ("link_output_stopped", link::stopped_machine),

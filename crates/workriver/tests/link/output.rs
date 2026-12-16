@@ -193,7 +193,7 @@ pub fn approval_output() {
     fs::rename(&dir,&machine).unwrap();
     let socket = c.data.join("api.sock");
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-        let mut sender = OutputSender::open(&machine.join("output.sqlite"),agent,&socket,&c.n.me,&table).await.unwrap();
+        let mut sender = OutputSender::open(&machine.join("output.sqlite"),agent,&socket,&c.n.me,&table).await.unwrap().expect("the writer made the file");
         for (position, expected) in [(0,None),(1,None),(2,Some("old")),(2,Some("old")),(3,Some(text.as_str())),(4,Some(text.as_str()))] {
             assert!(sender.send().await.unwrap());
             assert_eq!(sender.position(),position);
@@ -275,7 +275,7 @@ pub fn output_pages() {
         assert!(matches!(refused, Err(OutputError::Refused(why)) if why.contains("table")));
         let missing = OutputSender::open(&c.data.join("missing"), manager, &socket, &c.n.me, &table).await;
         assert!(matches!(missing, Err(OutputError::Source(_))));
-        let mut sender = start().await.unwrap();
+        let mut sender = start().await.unwrap().expect("the writer made the file");
         let writer = Connection::open(c.data.join("output.sqlite")).unwrap();
         writer.execute_batch("CREATE TRIGGER fail_append BEFORE INSERT ON output
             BEGIN SELECT RAISE(ABORT, 'append interrupted'); END").unwrap();
@@ -284,7 +284,7 @@ pub fn output_pages() {
         assert!(guard(&log).is_empty(), "rolled back");
         assert!(read("").get("stopped").is_none(), "a 500 will be retried");
         writer.execute_batch("DROP TRIGGER fail_append").unwrap();
-        sender = start().await.unwrap();
+        sender = start().await.unwrap().expect("the writer made the file");
         assert_eq!(sender.position(), 0);
         let mut sent: Vec<(u64, String)> = Vec::new();
         for (after, through, count, part, tail) in [
@@ -296,7 +296,7 @@ pub fn output_pages() {
             let (result, request) = capture(&socket, &listener, sender.send(), tail).await;
             if !tail.is_empty() {
                 assert!(matches!(result, Err(OutputError::Unavailable(_))), "{result:?}");
-                sender = start().await.unwrap();
+                sender = start().await.unwrap().expect("the writer made the file");
             } else {
                 assert!(result.unwrap());
             }
@@ -392,7 +392,7 @@ pub fn output_pages() {
         assert!(answer.ends_with(r#"{"seq":0,"bytes":4,"parts":1}"#), "{answer}");
         let open = OutputSender::open(&path, manager, &proxy, &c.n.me, &table);
         let (sender, _) = capture(&socket, &listener, open, "").await;
-        let mut sender = sender.unwrap();
+        let mut sender = sender.unwrap().expect("the writer made the file");
         let (result, request) = capture(&socket,&listener,sender.send(),"").await;
         assert!(result.unwrap());
         let page = &request["page"]["Rows"];
@@ -414,7 +414,7 @@ pub fn output_pages() {
         ] {
             let path = c.data.join(name);
             let file = source(&path, &[("tool", body)]);
-            let mut sender = OutputSender::open(&path, manager, &socket, &c.n.me, &table).await.unwrap();
+            let mut sender = OutputSender::open(&path, manager, &socket, &c.n.me, &table).await.unwrap().expect("the writer made the file");
             for _ in 0..parts {
                 assert!(sender.send().await.unwrap_or_else(|e| panic!("{name}: {e}")));
             }
@@ -810,37 +810,54 @@ pub(super) fn unreadable(run: &mut Run, root: &Path, gate: &UnixListener) {
     assert!(page.get("stopped").is_none());
 }
 
+pub fn empty_output() { making_output(false); }
+pub fn output_without_identity() { making_output(true); }
+
+fn making_output(schema: bool) {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    use workriver_sidecar::file::{FORMAT, Row, Tx, Writer};
+
+    let output = std::sync::OnceLock::new();
+    with_pair("Output", |opened, w| {
+        output.set(opened.parts().output).ok().unwrap();
+        let machine = opened.parts().data.parent().unwrap().join("machine");
+        let file = workriver::dev::instance(&machine, &w.manager.id).unwrap().join("output.sqlite");
+        // The writer has opened the file, or has just committed the format.
+        let conn = Connection::open(file).unwrap();
+        if schema {
+            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            tx.execute_batch(workriver_sidecar::testing::OUTPUT_SCHEMA).unwrap();
+            tx.execute("INSERT INTO meta VALUES ('format', ?1)", [FORMAT]).unwrap();
+            tx.commit().unwrap();
+        }
+    }, |server,w,port,token,_,root,run| {
+        let agent = &w.manager.id;
+        let log = run.until("the walk drained", End::Event, || {
+            let log = trace(root);
+            log.contains("empty\n").then_some(log)
+        });
+        assert!(log.contains(&format!("scanned {agent}\n")), "{log}");
+        assert_eq!(output.get().unwrap().stopped(agent), None, "{log}");
+        assert!(server.gates.output_requested.get().is_none(), "{log}");
+
+        let file = root.join("machine/agents").join(agent.as_str()).join("output.sqlite");
+        let (mut writer, _) = Writer::open(&file, 1).unwrap();
+        writer.commit(&Tx { rows: vec![Row { seq: 1, generation: 1, turn: 1, kind: "delta".into(),
+            at: "then".into(), body: json!({"text":"here"}), raw: None }], entries: vec![] }).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut ws = rt.block_on(upgrade(port, token)).unwrap();
+        rt.block_on(ws.send(Message::text(hello(agent, 1)))).unwrap();
+        reached(run, root, &format!("idle {agent} 1\n"));
+        compare(&root.join("data"), &file, agent.as_str());
+    });
+}
+
 pub fn turns() {
     use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::Message;
     use workriver_sidecar::protocol::Given;
-    // A file predating identities gets one on its next start, on the same link.
-    with_link(|_| {}, |server,w,port,token,_,root,run| {
-        let agent = &w.manager.id;
-        server.gates.cut.send_replace(true);
-        run.until("link down", End::Event, || server.bound(&w.n.me).is_none().then_some(()));
-        let file = workriver::dev::instance(&root.join("machine"), agent).unwrap().join("output.sqlite");
-        workriver_sidecar::file::Writer::open(&file, 1).unwrap();
-        Connection::open(&file).unwrap().execute_batch("
-            DELETE FROM meta WHERE key='file';
-            INSERT INTO event(generation,turn,kind,at,body) VALUES(1,1,'delta','then','{}');
-        ").unwrap();
-        server.gates.cut.send_replace(false);
-        run.until("missing identity reported on the agent", End::Event, || {
-            let log = trace(root);
-            let failure = log.lines().find(|s| s.starts_with(&format!("failed {agent} ")))?;
-            assert!(failure.contains("cannot read output") && failure.contains("identity"), "{failure}");
-            server.bound(&w.n.me)
-        });
-        workriver_sidecar::file::Writer::open(&file, 1).unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let mut ws = rt.block_on(upgrade(port,token)).unwrap();
-        rt.block_on(ws.send(Message::text(hello(agent, 1)))).unwrap();
-        run.until("hello sent the history", End::Event, || {
-            trace(root).contains(&format!("idle {agent} 1\n")).then_some(())
-        });
-        compare(&root.join("data"), &file, agent.as_str());
-    });
     let (tx,rx) = std::sync::mpsc::channel();
     with_link(|server| {
         assert!(server.gates.notice.set(Arc::new(move |e| {

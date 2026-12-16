@@ -282,7 +282,7 @@ the end of the stream confirms a report.
 
 The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 takes the agent id and, for a query or page, the file identity (32 lower-case hex digits), never a path.
-Without a page it asks for the position. With a page it offers rows or one piece
+A file without a page asks for the position. With a page it offers rows or one piece
 (services.md 8.1). On 2026-12-16 the manager chose the same rule for pieces
 as for pages. For either and for a query a complete 200 answer is a JSON object. `seq` is the committed
 position. `bytes` and `parts` count the bytes and pieces stored for the next
@@ -311,11 +311,10 @@ history is still accepted.
 On 2026-12-16 the user chose to see the reason at the end of the agent's
 output (services.md 8.1). After the machine, table and ownership checks,
 the data service keeps its own reason for refusing a file identity or page.
-If the machine cannot read the source, it sends `{agent, stopped: "source"}`
-on that same request instead of a file and page. It may have no identity
-to give. The same checks apply. The machine waits for 200 and `ok` on that
-turn so the next page cannot pass the report. The local error details
-stay in the machine log.
+If the machine cannot read the source, it sends one M7 request of its own
+in that turn, `{agent, stopped: "source"}`, with no file or page. The same
+checks apply. The machine waits for 200 and `ok` on that turn so the next
+page cannot pass the report. The local error details stay in the machine log.
 
 On 2026-12-16 the manager decided that output never ends the machine link.
 The machine logs the agent and the reason. On unavailability it puts that
@@ -325,10 +324,11 @@ keep their turns. A new notice cannot shorten the pause, and none is needed
 to send again. A successful turn clears the wait. A refusal skips that agent
 for the rest of the connection. If listing the directories fails, the machine
 logs the error and works from notices until the next connection's walk.
-A missing file identity is a local read error. The machine reports it
-against the agent without asking for a position. The next notice can find
-the identity the writer has since given the file. No timer retries a local
-read error.
+A walk may find a file before the writer has committed its format or given
+it an identity. As with a missing file there is nothing to send yet. The
+machine waits for the writer's hello. On 2026-12-16 the user chose no line
+for a temporary state. An unknown format or a failed read is a source error.
+No timer retries a local read error.
 
 ### 3.5 An agent's command under its harness's sandbox
 

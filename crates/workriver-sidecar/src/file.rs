@@ -35,7 +35,7 @@ pub const PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// The kind of a row that only holds a frame the adapter made no event of (4.3).
 pub const FRAME: &str = "frame";
 
-const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
     generation INTEGER NOT NULL, turn INTEGER NOT NULL,
@@ -289,9 +289,11 @@ pub struct Loaded {
     pub fresh: bool,
 }
 
-/// Why the file could not be opened for writing.
+/// Why the file could not be opened.
 #[derive(Debug)]
 pub enum OpenError {
+    /// The writer has not yet committed the schema and format.
+    NotReady,
     /// A `format` this version does not know: not opened for writing, and not written to.
     Format(String),
     Sqlite(rusqlite::Error),
@@ -300,11 +302,14 @@ pub enum OpenError {
 impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            OpenError::NotReady => f.write_str("the output file has no format yet"),
             OpenError::Format(v) => write!(f, "the output file has format {v}, which this version does not know"),
             OpenError::Sqlite(e) => write!(f, "the output file cannot be opened: {e}"),
         }
     }
 }
+
+impl std::error::Error for OpenError {}
 
 impl From<rusqlite::Error> for OpenError {
     fn from(e: rusqlite::Error) -> Self {
@@ -689,12 +694,13 @@ impl Reader {
     /// missing file, a link, one this version cannot read, or a `format` it does not know: no
     /// writer changes a file's format, so a reader that opened a file reads it in that format
     /// to its end.
-    pub fn open(path: &Path) -> rusqlite::Result<Reader> {
+    pub fn open(path: &Path) -> Result<Reader, OpenError> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
             Some(f) if f == FORMAT => Ok(Reader { conn }),
-            other => Err(rusqlite::Error::InvalidColumnType(0, format!("format {other:?}"), rusqlite::types::Type::Text)),
+            Some(f) => Err(OpenError::Format(f)),
+            None => Err(OpenError::NotReady),
         }
     }
 

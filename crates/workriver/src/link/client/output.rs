@@ -1,7 +1,7 @@
 //! One source file, one query and then one page or piece per call (M7).
 use std::path::Path;
 
-use workriver_sidecar::file::{Item, PAGE_BYTES, PAGE_ROWS, Page, Part, Reader};
+use workriver_sidecar::file::{Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Reader};
 
 use super::{exchange_post, json_post};
 use crate::ids::{AgentId, MachineId};
@@ -52,20 +52,22 @@ impl Output {
 
 impl<'a> OutputSender<'a> {
     /// Start here again after a lost answer, including between pieces.
-    pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Self, OutputError> {
-        let reader = Reader::open(path).map_err(anyhow::Error::from)?;
+    /// A walk can meet the writer before the format or identity is committed.
+    /// Its hello gives us the next turn.
+    pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Option<Self>, OutputError> {
+        let reader = match Reader::open(path) {
+            Ok(reader) => reader,
+            Err(OpenError::NotReady) => return Ok(None),
+            Err(error) => return Err(OutputError::Source(error.into())),
+        };
         let file = reader.file().map_err(anyhow::Error::from)?;
-        // The next writer gives a pre-identity file its name. Its hello
-        // will start a fresh read on this same machine link.
-        if file.is_empty() {
-            return Err(OutputError::Source(anyhow::anyhow!("output file has no identity")));
-        }
+        if file.is_empty() { return Ok(None) }
         let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::default(),
             #[cfg(feature = "stand-in")]
             tap: None,
         };
         sender.cursor.at = sender.request(None).await?;
-        Ok(sender)
+        Ok(Some(sender))
     }
 
     pub(crate) fn more(&self) -> bool { self.cursor.at.seq < self.cursor.head }
