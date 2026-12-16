@@ -42,9 +42,50 @@ pub struct Output {
 }
 
 /// One whole event (part zero), a piece of its body, or just the number of an unreadable row.
+#[derive(Debug)]
 pub enum Row {
     Event { seq: u64, part: u32, generation: u32, turn: u32, kind: String, at: String, body: String, item: Option<String> },
     Unreadable { seq: u64 },
+}
+
+/// A page checked at the boundary, before replay or gap handling.
+#[derive(Debug)]
+pub struct Page {
+    after: u64,
+    through: u64,
+    rows: Vec<Row>,
+}
+
+impl Page {
+    /// Whole rows (frames may be absent), or the last piece of the next row.
+    pub fn rows(after: u64, through: u64, rows: Vec<Row>) -> std::result::Result<Self, String> {
+        if through < after {
+            return Err(format!("output page goes backwards (after {after}, through {through})"));
+        }
+        for row in &rows {
+            match *row {
+                Row::Event { seq, part: 0, .. } | Row::Unreadable { seq } => {
+                    if seq <= after || seq > through {
+                        return Err(format!("output row {seq} outside page (after {after}, through {through})"));
+                    }
+                }
+                Row::Event { seq, .. } => {
+                    if rows.len() != 1 || Some(seq) != after.checked_add(1) || through != seq {
+                        return Err("last piece must be alone on its page with seq = through = after + 1".into());
+                    }
+                }
+            }
+        }
+        Ok(Self { after, through, rows })
+    }
+
+    /// A non-final piece leaves the position before its row.
+    pub fn piece(after: u64, row: Row) -> std::result::Result<Self, String> {
+        if !matches!(row, Row::Event { seq, part: 1.., .. } if Some(seq) == after.checked_add(1)) {
+            return Err("output piece must be an event with part >= 1 and seq = after + 1".into());
+        }
+        Ok(Self { after, through: after, rows: vec![row] })
+    }
 }
 
 fn position(c: &Connection, agent: &str, file: &str) -> Result<u64> {
@@ -73,19 +114,26 @@ impl Output {
 
     /// Return the committed position even on a replay or a gap. The source may
     /// have passed rows that are never sent, including a whole page of frames.
-    pub fn append(&self, agent: &AgentId, file: &str, after: u64, through: u64, rows: &[Row]) -> Result<u64> {
+    pub fn append(&self, agent: &AgentId, file: &str, page: &Page) -> Result<u64> {
+        let Page { after, through, ref rows } = *page;
         let agent = agent.as_str();
         let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let (stored, _) = writer.write(|c| -> Result<_> {
             let current = position(c, agent, file)?;
-            if after != current || through < current {
+            if after != current {
                 return Ok(current);
             }
             c.execute("INSERT INTO output_file(agent_id, file, no, seq)
                 VALUES (?1, ?2, (SELECT coalesce(max(no), 0)+1 FROM output_file WHERE agent_id=?1), ?3)
                 ON CONFLICT(agent_id, file) DO UPDATE SET seq=excluded.seq", params![agent, file, through])?;
-            let mut insert = c.prepare("INSERT INTO output(agent_id, file, seq, part, generation, turn, kind, at, body, item)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")?;
+            const INSERT: &str = "INSERT INTO output(agent_id, file, seq, part, generation, turn, kind, at, body, item)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+            // A non-final piece can arrive again before the position moves.
+            let mut insert = if after == through {
+                c.prepare(&format!("{INSERT} ON CONFLICT(agent_id, file, seq, part) DO NOTHING"))?
+            } else {
+                c.prepare(INSERT)?
+            };
             for row in rows {
                 match row {
                     Row::Event { seq, part, generation, turn, kind, at, body, item } => {
@@ -111,7 +159,15 @@ mod tests {
     use crate::store::database::assert_flush_settings;
 
     fn delta(seq: u64) -> Row {
-        Row::Event { seq, part: 0, generation: 2, turn: 3, kind: "delta".into(), at: "now".into(), body: r#"{"text":"字"}"#.into(), item: None }
+        event(seq, 0, r#"{"text":"字"}"#)
+    }
+
+    fn event(seq: u64, part: u32, body: &str) -> Row {
+        Row::Event { seq, part, generation: 2, turn: 3, kind: "delta".into(), at: "now".into(), body: body.into(), item: None }
+    }
+
+    fn rows(after: u64, through: u64, rows: Vec<Row>) -> Page {
+        Page::rows(after, through, rows).unwrap()
     }
 
     fn count(out: &Output) -> u64 {
@@ -131,9 +187,9 @@ mod tests {
         assert_eq!(out.position(&a, "f").unwrap(), 0);
         let tool = Row::Event { seq: 1, part: 1, generation: 5, turn: 6, kind: "tool".into(),
             at: "then".into(), body: r#"{"item":"x"}"#.into(), item: Some("x".into()) };
-        out.append(&a, "f", 0, 1, &[tool]).unwrap();
-        out.append(&a, "g", 0, 1, &[delta(1)]).unwrap();
-        out.append(&a, "f", 1, 3, &[delta(2)]).unwrap();
+        out.append(&a, "f", &rows(0, 1, vec![tool])).unwrap();
+        out.append(&a, "g", &rows(0, 1, vec![delta(1)])).unwrap();
+        out.append(&a, "f", &rows(1, 3, vec![delta(2)])).unwrap();
         drop(out);
 
         let out = Output::open(dir.path()).unwrap();
@@ -161,7 +217,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = AgentId::new();
         let out = Output::fixture(dir.path()).unwrap();
-        out.append(&a, "f", 0, 1, &[delta(1)]).unwrap();
+        out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap();
         // Only this writer sees the trigger. Fail after the first insert of the new page.
         out.writer.lock().unwrap().write(|c| {
             c.execute_batch("CREATE TEMP TRIGGER stop BEFORE INSERT ON output
@@ -169,7 +225,7 @@ mod tests {
                 BEGIN SELECT RAISE(ABORT, 'page interrupted'); END")?;
             Ok::<_, Error>(())
         }).unwrap();
-        let err = out.append(&a, "f", 1, 3, &[delta(2), delta(3)]).unwrap_err();
+        let err = out.append(&a, "f", &rows(1, 3, vec![delta(2), delta(3)])).unwrap_err();
         assert!(err.to_string().contains("page interrupted"), "{err}");
         drop(out);
         let out = Output::fixture(dir.path()).unwrap();
@@ -184,10 +240,64 @@ mod tests {
         let out = Output::fixture(dir.path()).unwrap();
         let mut c = out.read.reader().unwrap();
         let a = AgentId::new();
-        out.append(&a, "f", 0, 1, &[delta(1)]).unwrap();
+        out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap();
         assert_eq!(position(&c, a.as_str(), "f").unwrap(), 1);
         c.authorizer(Some(|_: AuthContext<'_>| Authorization::Deny)).unwrap();
         assert!(matches!(position(&c, a.as_str(), "f"), Err(Error::Sql(_))));
+    }
+
+    #[test]
+    fn a_backwards_page_names_its_bounds_instead_of_answering_as_a_replay() {
+        let err = Page::rows(17, 12, vec![]).unwrap_err();
+        assert!(err.contains("page") && err.contains("17") && err.contains("12"), "{err}");
+    }
+
+    #[test]
+    fn rows_must_follow_the_start_and_stay_within_the_page() {
+        for row in [delta(3), Row::Unreadable { seq: 5 }] {
+            let err = Page::rows(3, 4, vec![row]).unwrap_err();
+            assert!(err.contains("outside page"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_piece_must_be_part_of_the_next_event() {
+        for row in [delta(1), Row::Unreadable { seq: 1 }, event(2, 1, "a")] {
+            let err = Page::piece(0, row).unwrap_err();
+            assert!(err.contains("piece"), "{err}");
+        }
+    }
+
+    #[test]
+    fn only_the_last_piece_can_pass_its_row_and_it_travels_alone() {
+        for (through, rows) in [
+            (2, vec![event(1, 2, "b")]),
+            (2, vec![event(2, 2, "b")]),
+            (1, vec![event(1, 1, "a"), event(1, 2, "b")]),
+        ] {
+            let err = Page::rows(0, through, rows).unwrap_err();
+            assert!(err.contains("last piece"), "{err}");
+        }
+    }
+
+    #[test]
+    fn resending_a_piece_keeps_one_copy_and_only_the_last_advances() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = Output::fixture(dir.path()).unwrap();
+        let a = AgentId::new();
+        let first = Page::piece(0, event(1, 1, "a")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(out.append(&a, "f", &first).unwrap(), 0);
+        }
+        assert_eq!(out.position(&a, "f").unwrap(), 0);
+        assert_eq!(count(&out), 1);
+        let last = rows(0, 1, vec![event(1, 2, "b")]);
+        for _ in 0..2 {
+            assert_eq!(out.append(&a, "f", &last).unwrap(), 1);
+        }
+        assert_eq!(out.position(&a, "f").unwrap(), 1);
+        let c = out.read.reader().unwrap();
+        assert_eq!(c.query_row("SELECT group_concat(body, '' ORDER BY part) FROM output", [], |r| r.get::<_, String>(0)).unwrap(), "ab");
     }
 
     #[test]
@@ -195,13 +305,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = Output::fixture(dir.path()).unwrap();
         let a = AgentId::new();
-        assert_eq!(out.append(&a, "f", 0, 1, &[delta(1)]).unwrap(), 1);
-        assert_eq!(out.append(&a, "f", 0, 1, &[delta(1)]).unwrap(), 1);
-        assert_eq!(out.append(&a, "f", 2, 3, &[delta(3)]).unwrap(), 1);
+        assert_eq!(out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap(), 1);
+        assert_eq!(out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap(), 1);
+        assert_eq!(out.append(&a, "f", &rows(2, 3, vec![delta(3)])).unwrap(), 1);
         assert_eq!(out.position(&a, "f").unwrap(), 1);
         assert_eq!(count(&out), 1);
-        assert_eq!(out.append(&a, "f", 1, 2, &[delta(2)]).unwrap(), 2);
-        assert_eq!(out.append(&a, "f", 0, 1, &[delta(1)]).unwrap(), 2);
+        assert_eq!(out.append(&a, "f", &rows(1, 2, vec![delta(2)])).unwrap(), 2);
+        assert_eq!(out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap(), 2);
         assert_eq!(count(&out), 2);
     }
 
@@ -210,10 +320,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = Output::fixture(dir.path()).unwrap();
         let a = AgentId::new();
-        assert_eq!(out.append(&a, "f", 0, 10, &[]).unwrap(), 10);
+        assert_eq!(out.append(&a, "f", &rows(0, 0, vec![])).unwrap(), 0);
+        assert_eq!(out.append(&a, "f", &rows(0, 10, vec![])).unwrap(), 10);
         assert_eq!(count(&out), 0);
-        assert_eq!(out.append(&a, "f", 10, 12, &[Row::Unreadable { seq: 11 }, delta(12)]).unwrap(), 12);
-        assert_eq!(out.append(&a, "f", 12, 13, &[delta(13)]).unwrap(), 13);
+        assert_eq!(out.append(&a, "f", &rows(10, 12, vec![Row::Unreadable { seq: 11 }, delta(12)])).unwrap(), 12);
+        assert_eq!(out.append(&a, "f", &rows(12, 13, vec![delta(13)])).unwrap(), 13);
         assert_eq!(out.position(&a, "f").unwrap(), 13);
         assert_eq!(count(&out), 3);
         let c = out.read.reader().unwrap();

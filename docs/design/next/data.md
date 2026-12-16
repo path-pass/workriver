@@ -478,8 +478,8 @@ The store below is in place. Sending pages and serving them to the page follow
 separately (services.md 8.1, 8.2).
 
 **`output_file`** — key: `agent_id`, `file` (the identity of a file of the agent).
-`no` INTEGER counts from one per agent, in the order the data service first stored
-from each file. Later pages keep that number. `seq` INTEGER is the last source
+`no` INTEGER counts from one per agent, in the order the data service first received
+a page from each file. Later pages keep that number. `seq` INTEGER is the last source
 row passed (`through`), even on a page of frames with no content to store. A new
 file starts at zero. A page must start after the stored position. On a replay
 or a gap the writer returns the current position without inserting anything.
