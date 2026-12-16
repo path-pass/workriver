@@ -15,6 +15,8 @@ use crate::ids::{AgentId, MachineId};
 use crate::store::machine::Record;
 
 mod output;
+#[cfg(feature = "dev")]
+pub(crate) use output::seed;
 pub use output::{OutputError, OutputSender};
 
 pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socket> {

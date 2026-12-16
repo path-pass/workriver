@@ -49,6 +49,10 @@ Shapes built into it:
 | Many at once | 60 intents under way on 4 machines, 200 live agent rows, 30 intents "needing you" |
 | A large intent | 120 lines, 1,500 tasks, 4,000 findings |
 
+The development seed copies the first machine's histories with the sender's page
+reader and the output store's writer, leaving its first file unsent for the walk
+on connection. Generating the copy uses the fixture's flush settings.
+
 A "small" set (today's two weeks) is the control: it tells "slow because of volume" from
 "slow anyway".
 

@@ -25,6 +25,10 @@ pub struct OutputSender<'a> {
     agent: &'a AgentId,
     file: String,
     reader: Reader,
+    cursor: Cursor,
+}
+
+struct Cursor {
     after: u64,
     part: u32,
     offset: usize,
@@ -35,12 +39,12 @@ impl<'a> OutputSender<'a> {
     pub async fn open(path: &Path, agent: &'a AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Self, OutputError> {
         let reader = Reader::open(path).map_err(anyhow::Error::from)?;
         let file = reader.file().map_err(anyhow::Error::from)?;
-        let mut sender = Self { socket, machine, table, agent, file, reader, after: 0, part: 1, offset: 0 };
-        sender.after = sender.request(None).await?;
+        let mut sender = Self { socket, machine, table, agent, file, reader, cursor: Cursor::new(0) };
+        sender.cursor.after = sender.request(None).await?;
         Ok(sender)
     }
 
-    pub fn position(&self) -> u64 { self.after }
+    pub fn position(&self) -> u64 { self.cursor.after }
 
     async fn request(&mut self, page: Option<Batch>) -> Result<u64, OutputError> {
         let body = serde_json::to_vec(&Output { agent: self.agent.clone(), file: self.file.clone(), page })
@@ -56,12 +60,38 @@ impl<'a> OutputSender<'a> {
 
     /// False when the read found nothing left, including skipped frames.
     pub async fn send(&mut self) -> Result<bool, OutputError> {
-        let Some(page) = self.page()? else { return Ok(false) };
-        let next = match &page {
+        let Some(page) = self.cursor.page(&self.reader)? else { return Ok(false) };
+        let next = self.cursor.next(&page);
+        let stored = self.request(Some(page)).await?;
+        self.cursor.advance(stored, next);
+        Ok(true)
+    }
+}
+
+#[cfg(feature = "dev")]
+pub(crate) fn seed(path: &Path, agent: &AgentId, out: &crate::store::output::Output) -> anyhow::Result<()> {
+    let reader = Reader::open(path)?;
+    let file = reader.file()?;
+    let mut cursor = Cursor::new(out.position(agent, &file)?);
+    while let Some(page) = cursor.page(&reader)? {
+        let next = cursor.next(&page);
+        let stored = out.append(agent, &file, &page.checked().map_err(anyhow::Error::msg)?)?;
+        cursor.advance(stored, next);
+    }
+    Ok(())
+}
+
+impl Cursor {
+    fn new(after: u64) -> Self { Self { after, part: 1, offset: 0 } }
+
+    fn next(&self, page: &Batch) -> Option<usize> {
+        match page {
             Batch::Piece { row: Row::Event { body, .. }, .. } => Some(self.offset + body.len()),
             _ => None,
-        };
-        let stored = self.request(Some(page)).await?;
+        }
+    }
+
+    fn advance(&mut self, stored: u64, next: Option<usize>) {
         if let Some(offset) = next.filter(|_| stored == self.after) {
             self.part += 1;
             self.offset = offset;
@@ -70,12 +100,11 @@ impl<'a> OutputSender<'a> {
             self.offset = 0;
         }
         self.after = stored;
-        Ok(true)
     }
 
-    fn page(&self) -> anyhow::Result<Option<Batch>> {
+    fn page(&self, reader: &Reader) -> anyhow::Result<Option<Batch>> {
         let after = self.after;
-        let page = self.reader.page(Page::After(after), PAGE_ROWS)?;
+        let page = reader.page(Page::After(after), PAGE_ROWS)?;
         if page.through == after { return Ok(None) }
         let mut rows = Vec::new();
         let mut through = page.through;
@@ -94,8 +123,8 @@ impl<'a> OutputSender<'a> {
                         break
                     }
                     let part = self.part;
-                    let item = if kind == "tool" && part == 1 { self.reader.tool_item(seq)? } else { None };
-                    let mut bytes = self.reader.part(seq, Part::Body, self.offset, PAGE_BYTES)?;
+                    let item = if kind == "tool" && part == 1 { reader.tool_item(seq)? } else { None };
+                    let mut bytes = reader.part(seq, Part::Body, self.offset, PAGE_BYTES)?;
                     if let Err(e) = std::str::from_utf8(&bytes) {
                         if e.error_len().is_some() { return Err(e.into()) }
                         bytes.truncate(e.valid_up_to());
