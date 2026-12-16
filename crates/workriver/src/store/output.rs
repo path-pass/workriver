@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::SystemTime;
 use std::sync::{Mutex, PoisonError};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -44,7 +43,7 @@ fn schema() -> Result<Schema> {
 pub struct Output {
     writer: Mutex<Store>,
     read: ReadHandle,
-    stopped: Mutex<HashMap<String, (SystemTime, String)>>,
+    stopped: Mutex<HashMap<String, String>>,
     pub(crate) changed: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     #[cfg(feature = "stand-in")]
     pub at_commit: std::sync::OnceLock<Box<dyn Fn(bool, &str, u64) + Send + Sync>>,
@@ -245,12 +244,12 @@ impl Output {
     }
 
     pub(crate) fn stop(&self, agent: &AgentId, reason: String) {
-        self.stopped.lock().unwrap().insert(agent.to_string(), (SystemTime::now(), reason));
-        if let Some(notify) = self.changed.get() { notify() }
+        let previous = self.stopped.lock().unwrap().insert(agent.to_string(), reason.clone());
+        if previous.as_ref() != Some(&reason) && let Some(notify) = self.changed.get() { notify() }
     }
 
     pub fn stopped(&self, agent: &AgentId) -> Option<String> {
-        self.stopped.lock().unwrap().get(agent.as_str()).map(|(_, reason)| reason.clone())
+        self.stopped.lock().unwrap().get(agent.as_str()).cloned()
     }
 
     pub fn position(&self, agent: &AgentId, file: &str) -> Result<Position> {

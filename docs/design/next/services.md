@@ -524,8 +524,8 @@ was given each start's tokens with the order to start it; the token itself is no
    or unfinished row. An entire page of skipped frames advances the position.
 5. On 2026-12-16 the user chose one line at the end of that agent's output
    when the data service refuses a page or the machine cannot read the file.
-   The data service keeps the last reason and time per agent in memory and
-   publishes the same `output` notice when it records the stop. R13 reads
+   The data service keeps the last reason per agent in memory and
+   publishes the same `output` notice on the first report or a change of reason. R13 reads
    carry the reason even when no new row arrived. A restart forgets it and
    the walk on reconnect reports the problem again if it remains. A temporary
    failure or a machine being offline adds no line.

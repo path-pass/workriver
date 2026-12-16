@@ -480,7 +480,7 @@ For a split row the list sums the byte lengths of the parts. It fetches no
 body above the page limit.
 
 For the line the user chose on 2026-12-16, the data service keeps only
-the latest stop per agent (reason and time) in memory. Nothing is written
+the last reason per agent in memory. Nothing is written
 to either file for a refusal or a source read failure (services.md 8.1).
 
 **`output_file`** — key: `agent_id`, `file` (the identity of a file of the agent).

@@ -110,6 +110,13 @@ pub fn output_boundary() {
     assert!(last.starts_with("HTTP/1.1 200") && last.ends_with(r#"{"seq":7,"bytes":0,"parts":0}"#), "{last}");
     rx.try_recv().expect("notice on the last piece");
     assert!(read().get("stopped").is_none());
+
+    let source = json!({"agent":manager,"stopped":"source"});
+    assert!(send(source.clone()).starts_with("HTTP/1.1 200"));
+    rx.try_recv().expect("first source report");
+    assert!(send(source).starts_with("HTTP/1.1 200"));
+    assert_eq!(read()["stopped"], "source");
+    assert!(rx.try_recv().is_err(), "the same reason was published twice");
 }
 
 fn copy(data: &Path) -> Connection {
