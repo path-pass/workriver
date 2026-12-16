@@ -4115,19 +4115,15 @@ fn w5() {
 }
 
 /// A sweep can see the exit before the parent reaps the process.
-fn still_running(pid: u32, start: u64) -> bool {
-    workriver_sidecar::process::runs(&workriver_sidecar::process::System, pid, start).unwrap()
-}
-
 fn exited_before_reaping() {
     use workriver_sidecar::process;
     let mut child = Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
     let pid = child.id();
     let start = process::start(pid).unwrap();
-    let running = still_running(pid, start);
+    let running = alive(pid, start);
     drop(child.stdin.take());
     let exit = process::wait_exit(pid, || ()).unwrap();
-    let after = still_running(pid, start);
+    let after = alive(pid, start);
     child.wait().unwrap();
     assert!(matches!(exit, process::Waited::Held(_)));
     assert!(running);
@@ -4153,8 +4149,8 @@ fn v1() {
         {
             let (gone, procs) = (Arc::clone(&gone), s.procs.clone());
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                let alive = |r: &str| procs.get(r).is_some_and(|(p, st)| still_running(*p, *st));
-                *guard(&gone) = Some(["far", "second", "command"].map(|r| (r, alive(r))));
+                let role_alive = |r: &str| procs.get(r).is_some_and(|(p, st)| alive(*p, *st));
+                *guard(&gone) = Some(["far", "second", "command"].map(|r| (r, role_alive(r))));
             }));
         }
         c.crash_gone(&lead, g);
@@ -4209,7 +4205,7 @@ fn v6() {
         {
             let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                guard(&a).get_or_insert(still_running(far.0, far.1));
+                guard(&a).get_or_insert(alive(far.0, far.1));
             }));
         }
         c.stop_dead(&x, 1);
@@ -4740,10 +4736,10 @@ fn u2() {
         assert!(guard(&held.release_on_read).is_none());
         let ended = pids(&outcome, "ended");
         assert!(mine.iter().all(|e| ended.contains(&e.pid)), "{outcome}");
-        assert!(!still_running(sidecar.0, sidecar.1) && !s.alive("far"));
+        assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
         c.closed(&x, 1, End::By(by));
         let marked = late["late-marked"];
-        assert!(!still_running(marked.0, marked.1), "ended by the sidecar");
+        assert!(!alive(marked.0, marked.1), "ended by the sidecar");
         assert!(!outcome.to_string().contains(&format!("\"pid\":{}", marked.0)), "not in the receipt: {outcome}");
         drop(s);
     }
@@ -5065,7 +5061,7 @@ fn v9() {
             {
                 let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
                 guard(&c.spy.at_spawn).replace(Box::new(move || {
-                    guard(&a).get_or_insert(still_running(far.0, far.1));
+                    guard(&a).get_or_insert(alive(far.0, far.1));
                 }));
             }
             let (g2, _s2) = c.start_manager(&[]);
