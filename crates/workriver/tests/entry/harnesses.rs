@@ -24,10 +24,14 @@ fn fifo(path: &Path) -> fs::File {
 fn forked(wait: bool) {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
-    // Even a failing test releases the child by closing the writer.
-    let _release = fifo(&root.join("hold"));
+    // Open both ends in the program before it forks. Even a child first
+    // scheduled after the answer inherits the read end and can report.
+    let release = fifo(&root.join("hold"));
+    let writer = fifo(&root.join("report"));
+    let mut report = fs::File::open(root.join("report")).unwrap();
     program(&root.join("claude"), &format!(r#"
-(read line < "$PATH/hold") &
+exec 3>"$PATH/report" 4<"$PATH/hold"
+(read line <&4; echo survived >&3) &
 echo "$$ $!" > "$PATH/pids"
 echo '2.1.340 (Claude Code)'
 {}
@@ -36,9 +40,13 @@ echo '2.1.340 (Claude Code)'
     let result = ok(post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"}]})));
     let pids = fs::read_to_string(root.join("pids")).unwrap();
     let [parent, child]: [u32; 2] = pids.split_whitespace().map(|p| p.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap();
-    for pid in [parent, child] {
-        assert!(System.row(pid).unwrap().is_none_or(|r| r.exited), "{pid} still running at {result}");
-    }
+    // The machine waits for the program. Its group kill stops the child
+    // from doing any more work before the kernel necessarily shows an exit.
+    assert!(System.row(parent).unwrap().is_none_or(|r| r.exited), "program {parent} still running at {result}");
+    drop(release);
+    drop(writer);
+    let mut byte = [0];
+    assert_eq!(report.read(&mut byte).unwrap(), 0, "child {child} survived at {result}");
     if wait { assert_eq!(result["programs"][0]["reason"], "timeout") }
     else { assert_eq!(result["programs"][0]["version"], "2.1.340") }
 }
