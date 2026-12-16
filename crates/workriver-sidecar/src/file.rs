@@ -828,7 +828,8 @@ impl Reader {
     /// The item can fall after the first piece of a tool body. Select it by
     /// row number without bringing the whole body into the sender.
     pub fn tool_item(&self, seq: u64) -> rusqlite::Result<Option<String>> {
-        self.conn.query_row("SELECT iif(json_valid(body), json_extract(body, '$.item'), NULL)
+        self.conn.query_row("SELECT CASE WHEN json_valid(body) THEN
+            CASE WHEN json_type(body, '$.item')='text' THEN json_extract(body, '$.item') END END
             FROM event WHERE seq=?1 AND kind='tool'", [seq as i64], |r| r.get(0))
     }
 

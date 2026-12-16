@@ -83,7 +83,7 @@ impl<'a> OutputSender<'a> {
             rows.push(match entry {
                 Item::Unreadable { seq } => Row::Unreadable { seq },
                 Item::Row(r) => {
-                    let item = if r.kind == "tool" { self.reader.tool_item(r.seq)? } else { None };
+                    let item = if r.kind == "tool" { r.body["item"].as_str().map(str::to_owned) } else { None };
                     Row::Event { seq: r.seq, part: 0, generation: r.generation, turn: r.turn, kind: r.kind,
                         at: r.at, body: r.body.to_string(), item }
                 }

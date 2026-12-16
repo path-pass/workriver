@@ -176,6 +176,18 @@ pub fn output_pages() {
         }
         assert!(!sender.send().await.unwrap());
         assert_eq!(sent.iter().map(|s| s.0).collect::<Vec<_>>(), (1..=507).filter(|n| *n != 502).collect::<Vec<_>>());
+        let large = format!(r#"{{"data":"{}","item":42}}"#, "x".repeat(PAGE_BYTES));
+        for (name, body, parts) in [("whole", r#"{"item":42}"#, 1), ("large", large.as_str(), 2)] {
+            let path = c.data.join(name);
+            let file = source(&path, &[("tool", body)]);
+            let mut sender = OutputSender::open(&path, manager, &socket, &c.n.me, &table).await.unwrap();
+            for _ in 0..parts {
+                assert!(sender.send().await.unwrap());
+            }
+            assert_eq!(sender.position(), 1);
+            assert_eq!(db.query_row("SELECT count(*), count(item) FROM output WHERE file=?1",
+                [&file], |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?))).unwrap(), (parts, 0));
+        }
     });
 }
 
