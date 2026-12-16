@@ -224,6 +224,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
                 cmd.args(["serve", "--data"]).arg(&data).env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
                 let s = Serve::start_pair(cmd, &data, &tmp.path().join("log"), Duration::from_secs(10), None, &machine, first && start == 1).unwrap();
                 assert_eq!(s.port, port);
+                assert!(data.join("output.sqlite").is_file());
                 let db = peek(&data);
                 assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine"), 1);
                 assert_eq!(one::<String>(&db, "SELECT id FROM machine"), CASE_ID);
@@ -234,6 +235,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
                 assert_eq!(std::fs::read(data.join("workriver.json")).unwrap(), bytes);
                 assert_eq!(std::fs::read(machine.join("workriver.json")).unwrap(), bytes);
                 if separate {
+                    assert!(!machine.join("output.sqlite").exists());
                     assert!(!machine.join("workriver.sqlite").exists());
                     assert!(!data.join("agents/machine.sqlite").exists());
                 }

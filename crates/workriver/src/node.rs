@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow};
 use workriver_chat::{Chat, TeamOf};
 use crate::store::Sqlite;
+use crate::store::output::Output;
 use crate::link::server::{Listener, Server};
 
 #[cfg(feature = "stand-in")]
@@ -81,6 +82,7 @@ impl Instance {
 #[derive(Clone, Copy)]
 pub struct Parts {
     pub b: &'static Sqlite,
+    pub output: &'static Output,
     pub me: &'static MachineId,
     pub data: &'static Path,
     pub here: &'static Here,
@@ -201,7 +203,8 @@ impl Node {
         // no process-wide mask is set, which the harness would inherit in the user's project.
         let lock = machine_lock(&s.data)?;
         let db = Self::store(&s.data)?;
-        Self::assemble(s, lock, db, |h, port, _| Service::Local(runtime(h, port)))
+        let output = Output::fixture(&s.data)?;
+        Self::assemble(s, lock, db, output, |h, port, _| Service::Local(runtime(h, port)))
     }
 
     /// The data service. The caller has taken serve.lock before reading
@@ -209,20 +212,21 @@ impl Node {
     pub fn data(data: &Path, lock: File, port: Option<u16>, before_listening: Option<BeforeListening>) -> anyhow::Result<Opened> {
         let file = crate::settings::for_serve(data)?;
         let db = Self::store(data)?;
+        let output = Output::open(data).context("the output store cannot be opened")?;
         crate::projects::local_machine(db.as_ref(), &file.machine_id, &file.machine_name)
             .with_context(|| data.join(crate::settings::FILE).display().to_string())?;
         let s = Settings {
             data: data.to_owned(), port: port.unwrap_or(file.page_port), me: file.machine_id,
             timings: Timings::default(), before_listening,
         };
-        Self::assemble(s, lock, db, |_, _, db| Service::Data(Arc::new(Server::new(db))))
+        Self::assemble(s, lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
     }
 
     fn store(data: &Path) -> anyhow::Result<Arc<Sqlite>> {
         Ok(Arc::new(Sqlite::open_main(data).context("the store cannot be opened")?))
     }
 
-    fn assemble(s: Settings, lock: File, shared: Arc<Sqlite>, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
+    fn assemble(s: Settings, lock: File, shared: Arc<Sqlite>, output: Output, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
         crate::files::remove_unnamed(b, &crate::files::dir(&s.data)).context("the attachments no row names cannot be removed")?;
@@ -260,7 +264,7 @@ impl Node {
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
-        let parts = Parts { b, me, data, here, chat, agents, deliveries, facts, work, merges };
+        let parts = Parts { b, output: leak(output), me, data, here, chat, agents, deliveries, facts, work, merges };
         match &service {
             Service::Data(server) => server.connect(parts, handle.clone()),
             #[cfg(feature = "stand-in")]
