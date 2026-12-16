@@ -246,8 +246,7 @@ status: string, add: number, del: number, omitted: boolean, patch?: string, };
 export type FileRefusal = "older";
 
 /**
- * `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
- * read on the agent's machine; a file request's `item` too (R13), null while not recorded.
+ * `GET /api/approvals/{id}/request` (R11): the request whole at the data service; a file request's `item` too (R13), null while not recorded.
  * A row of an agent's file: its place and its body as the file holds it.
  */
 export type FileRow = { seq: number, generation: number, turn: number, at: string, body: unknown, };
