@@ -412,8 +412,10 @@ fn release(mut s: std::os::unix::net::UnixStream) {
 // including the cut between pieces, and reassemble only committed rows.
 fn compare(data: &Path, path: &Path, agent: &str) {
     let db = copy(data);
-    let file = workriver_sidecar::file::Reader::open(path).unwrap().file().unwrap();
-    let source = Connection::open_with_flags(path, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut conn = Connection::open_with_flags(path, workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    // The file identity, head and original bodies must describe the same instant.
+    let source = conn.transaction().unwrap();
+    let file: String = source.query_row("SELECT value FROM meta WHERE key='file'", [], |r| r.get(0)).unwrap();
     let last: u64 = source.query_row("SELECT max(seq) FROM event", [], |r| r.get(0)).unwrap();
     let stored: u64 = db.query_row("SELECT seq FROM output_file WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();
     assert_eq!(stored, last);
@@ -432,6 +434,7 @@ fn compare(data: &Path, path: &Path, agent: &str) {
             part += 1;
         }
     }
+    let bodies: String = source.query_row("SELECT group_concat(body,'' ORDER BY seq) FROM event WHERE kind!='frame'", [], |r| r.get(0)).unwrap();
     for (cmp, order, mut key) in [(">", "ASC", (0,0)), ("<", "DESC", (last+1,0))] {
         let mut q = db.prepare(&format!("SELECT seq,generation,turn,kind,at,part,body FROM output
             WHERE agent_id=?1 AND file=?2 AND seq<=?3 AND (seq,part) {cmp} (?4,?5)
@@ -451,7 +454,6 @@ fn compare(data: &Path, path: &Path, agent: &str) {
         assert_eq!(got.len(), expected.len());
         for (n, (a,b)) in got.iter().zip(&expected).enumerate() { assert!(a == b, "{order} key or bytes at {n}"); }
         let whole = got.iter().map(|r| r.2.as_str()).collect::<String>();
-        let bodies: String = source.query_row("SELECT group_concat(body,'' ORDER BY seq) FROM event WHERE kind!='frame'", [], |r| r.get(0)).unwrap();
         assert!(whole == bodies);
     }
 }
@@ -668,21 +670,34 @@ pub fn stopped_machine() {
             let n = head(&path);
             (n > from+1000 && db.query_row("SELECT kind='state' AND json_extract(body,'$.state')='idle' FROM event WHERE seq=?1",[n],|r| r.get::<_,bool>(0)).unwrap()).then_some(n)
         });
-        arm(root,"scanned");
-        run.machine = Service::start(root,"--link-machine-service",c.port,"Output");
-        let scan = held(run,gate);
-        let log = trace(root);
-        assert!(log.contains("scanned "));
-        release(scan);
-        let log = run.until("walk and remaining sends ended", End::Event, || {
-            let t = trace(root);
-            let (_,restart) = t.rsplit_once("walk\n")?;
-            let (_,walk) = restart.split_once("walked\n")?;
-            assert!(!walk.contains("failed "),"{t}");
-            walk.contains("empty\n").then_some(t)
+        // Reopening takes the old writer's instance lock before accepting
+        // orders. Keep its replacement out of the file until the opening
+        // walk alone has copied the first start's entire backlog.
+        let restart = trace(root).len();
+        arm(root, &format!("start-{x}"));
+        run.machine = Service::start_with(root,"--link-machine-service",c.port,"Output",&[x.as_str()]);
+        let by = End::By(c.launch_deadline(&root.join("machine"), &x, 2));
+        gate.set_nonblocking(true).unwrap();
+        let writer = run.until("replacement before opening its file", by, || {
+            c.start_row(&x, 2)?;
+            incoming(gate)
         });
-        let walk = log.rsplit_once("walked\n").unwrap().1;
-        assert!(walk.contains(&format!("position {x} {from}\n")) && walk.contains(&format!("idle {x} {last}\n")), "{walk}");
+        run.until("the opening walk drained before releasing the start", by, || {
+            c.start_row(&x, 2)?;
+            let log = trace(root);
+            let first = log[restart..].split_once("empty\n");
+            let events = first.map_or(&log[restart..], |(events, _)| events);
+            assert!(!events.contains("failed ") && !events.contains("left\n"), "{log}");
+            first?;
+            let (scan, walk) = events.split_once("walked\n").expect("drained before the walk ended");
+            assert!(scan.contains(&format!("scanned {x}\n")), "{log}");
+            assert!(walk.contains(&format!("position {x} {from}\n")) && walk.contains(&format!("idle {x} {last}\n")), "{log}");
+            Some(())
+        });
+        compare(&c.data,&path,x.as_str());
+        release(writer);
+        up(c,&x,2);
+        assert!(caught_up(run,root,&x,&path) > last);
         compare(&c.data,&path,x.as_str());
     });
 }
