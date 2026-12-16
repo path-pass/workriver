@@ -200,6 +200,8 @@ fn with_pair(
         data: None,
     };
     run.until("machine bound", End::Input, || server.bound(&w.n.me));
+    // Sidecar upgrades need the machine to have received the confirmation.
+    if mode == "check" { output::reached(&run, root, "walked\n"); }
     check(server, &w, port, token.expose(), opened.handle(), root, &mut run);
     run.machine.kill();
     service.abort();
@@ -1151,10 +1153,8 @@ fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table
     let (mut ws, _) = tungstenite::client(req, socket).unwrap();
     ws.send(Message::text(json!({"machine":machine,"start":start,"command_table":table,"remaining":[],"acted":acted}).to_string())).unwrap();
     let id = node::mid(machine);
-    c.until("binding by the opening deadline", End::after(SILENCE + READ_BACK), || {
-        assert!(server.refused(&id).is_none(), "opening refused");
-        server.bound(&id).filter(|m| m.start == start)
-    });
+    assert_eq!(down(c, "opening committed", End::after(SILENCE + READ_BACK), &mut ws), "opened");
+    assert_eq!(server.bound(&id).unwrap().start, start);
     ws
 }
 
@@ -1352,6 +1352,7 @@ pub fn processes_retry(lost: bool) {
     assert_eq!(opening["machine"], node::A);
     let table = opening["command_table"].as_str().unwrap();
     let bound = bind(&c, &server, node::A, table, opening["start"].as_str().unwrap(), json!([]));
+    ws.send(Message::text(r#""opened""#)).unwrap();
     let answer = |machine: &mut Service| {
         let stream = Fixture.until("the machine's process answer", End::Input, || {
             machine.check();

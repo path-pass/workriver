@@ -185,7 +185,8 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   act. At M1 and on a launch report the data service checks for a missing agent
   or a higher start number (machines.md 7.3). Either pauses writes of work and
   leaves the connection in place. Only a whole opening that passes the checks
-  replaces a bound connection.
+  replaces a bound connection. Once the opening has committed and the
+  connection is bound, the first text frame back is `"opened"` (machines.md 3.4).
   A machine id absent from the records is refused at upgrade. At most four
   upgrades wait for M1. To make room, the data service ends the oldest opening
   still waiting, whatever machine it names. M1 must arrive
@@ -210,8 +211,8 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   a field that is not known is ignored; a deprecated API is kept for a time; backward
   compatible from the cutover to main. A machine and the data service of different
   program versions work together, and each machine is upgraded when the user chooses.
-  There is no frame of the connection's own, nothing is negotiated, and no version is
-  refused.
+  M1 and its confirmation are part of that first version. Nothing is
+  negotiated and no version is refused.
 - **Heartbeat and reconnect** **(manager: first values)**: a ping every 10 s; the
   connection is lost after 30 s of silence, on either side. A byte received counts
   even before its frame is complete. A write ends the link if no byte of it goes

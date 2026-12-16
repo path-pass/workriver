@@ -1595,7 +1595,11 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         // The daemon runs, with a sidecar and a harness for each of the four agents it started.
         assert!(matches!(serve.child.try_wait(), Ok(None)), "the daemon runs");
         assert_eq!(left(&data).len(), 8, "{:?}", left(&data));
-        serve.end();
+        // Spawn consumed the first binding. A reconnect has the same start,
+        // so check every later binding through EOF, once the agents settled.
+        serve.stop().unwrap();
+        assert!(!serve.stdout.iter().any(|l| l.starts_with("bound ")), "machine rebound\n{log}");
+        assert!(!log.contains("output interrupted"), "{log}");
     }
 }
 

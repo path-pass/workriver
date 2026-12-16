@@ -300,7 +300,10 @@ As for an outcome here, `x-workriver-machine` names this machine. In one read
 of the main database the service checks the active machine, its
 `x-workriver-command-table` and the agent's machine. A first M1 sent does not
 mean registration has committed. Until it has, the answer is 503, even to a
-query. Wrong ownership or identity refuses the request. A closed start's
+query. On 2026-12-16 the manager chose to begin the walk only after that
+commit. The data service sends `"opened"` as its first text frame after
+binding the connection. The machine waits for it before starting the walk.
+Wrong ownership or identity refuses the request. A closed start's
 history is still accepted. A refusal or read failure gives the reason.
 
 An unavailable answer ends this link. Its usual reopening starts another

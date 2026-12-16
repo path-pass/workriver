@@ -314,6 +314,8 @@ impl Server {
             if let Some(report) = self.opening_result.get() { report(&guard.id, Ok(())) }
         }
         drop(turn);
+        // The first reply to M1 precedes every order, even on an idle machine.
+        link.send(Frame::encode(&wire::OPENED)?).await?;
         let guard = &guard;
         tokio::select! {
             biased;

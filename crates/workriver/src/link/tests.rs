@@ -221,6 +221,17 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
     tokio::join!(send, read);
 }
 
+async fn opened(socket: &mut wire::Socket) {
+    tokio::time::timeout(wire::SILENCE, async {
+        loop {
+            match socket.next().await.unwrap().unwrap() {
+                Message::Ping(_) => socket.flush().await.unwrap(),
+                reply => break assert_eq!(reply, Message::text(r#""opened""#)),
+            }
+        }
+    }).await.unwrap();
+}
+
 async fn answers(socket: &mut wire::Socket) {
     socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
     match socket.next().await.unwrap().unwrap() {
@@ -257,10 +268,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
         peer
     };
     let mut first = open(&client, &old).await;
-    // The reader can answer a ping while the opening is still being checked.
-    tokio::time::timeout(wire::SILENCE, async {
-        while server.bound(&id).is_none() { tokio::time::sleep(Duration::from_millis(20)).await }
-    }).await.unwrap();
+    opened(&mut first).await;
     answers(&mut first).await;
     let bound = server.bound(&id).unwrap();
     assert_eq!(serde_json::to_value(bound.as_ref()).unwrap()["command_table"], record.identity().unwrap());
@@ -318,6 +326,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     record.accept(&launch, "launch", 5, a.as_str(), Some(&a), None).unwrap();
     record.mark(&a, 5).unwrap();
     let mut next = open(&client, &old).await;
+    opened(&mut next).await;
     answers(&mut next).await;
     closed_with(&mut first, CloseCode::Normal).await;
     drop(first);
@@ -338,9 +347,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     assert!(access::sign_out(db.as_ref(), session.expose()).unwrap());
     let restarted = Client::new(id.clone(), record);
     let mut third = open(&restarted, &[]).await;
-    tokio::time::timeout(wire::SILENCE, async {
-        while server.bound(&id).is_none() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    opened(&mut third).await;
     assert_ne!(server.bound(&id).unwrap().start, current.start);
     answers(&mut third).await;
     service.abort();
@@ -471,9 +478,7 @@ async fn the_oldest_unopened_link_goes_regardless_of_machine() {
         _ = held[0].next() => panic!("a younger connection of the same machine was displaced"),
     }
     for peer in &mut held { answers(peer).await }
-    tokio::time::timeout(wire::SILENCE, async {
-        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    opened(&mut next).await;
     assert_eq!(r.server.bound(&r.id).unwrap().start, opening.start);
     answers(&mut next).await;
 }
@@ -764,9 +769,7 @@ async fn a_copy_of_the_directory_cannot_replace_a_live_machine_start() {
         (peer, opening.start)
     };
     let (mut first, start) = open(&source).await;
-    tokio::time::timeout(wire::SILENCE, async {
-        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    opened(&mut first).await;
     let (mut second, other) = open(&copy).await;
     assert_ne!(start, other);
     tokio::select! {

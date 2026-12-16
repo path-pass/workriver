@@ -84,7 +84,7 @@ impl Machine {
                     biased;
                     _ = link.changed() => {},
                     result = self.walk(&table) => if let Err(error) = result {
-                        tracing::info!(error = %format_args!("{error:#}"), "output interrupted, reopening the machine link");
+                        tracing::warn!(error = %format_args!("{error:#}"), "output interrupted, reopening the machine link");
                         self.link.send_if_modified(|l| {
                             if l.as_ref().is_none_or(|s| !s.same_channel(&up)) { return false }
                             *l = None;

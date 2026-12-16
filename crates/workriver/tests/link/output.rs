@@ -260,7 +260,7 @@ fn trace(root: &Path) -> String {
     text[..text.rfind('\n').map_or(0, |i| i+1)].to_owned()
 }
 
-fn reached(wait: &impl Wait, root: &Path, marker: &str) -> String {
+pub(super) fn reached(wait: &impl Wait, root: &Path, marker: &str) -> String {
     wait.until(marker, End::Event, || {
         let log = trace(root);
         assert!(!log.contains("failed "), "{log}");

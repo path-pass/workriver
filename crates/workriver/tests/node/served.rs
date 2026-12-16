@@ -12,6 +12,7 @@ pub struct Pair {
     pub data: PathBuf,
     pub port: u16,
     log: PathBuf,
+    pub stdout: std::sync::mpsc::Receiver<String>,
     bound: bool,
     stopped: bool,
 }
@@ -56,16 +57,16 @@ impl Pair {
             if let Some(child) = &mut early { let _ = child.kill(); let _ = child.wait(); }
             e.to_string()
         })?;
-        let mut s = Pair { child, machine: early, data: data.to_owned(), port: 0, log: log.to_owned(), bound: false, stopped: false };
-        let out = BufReader::new(s.child.stdout.take().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
+        let mut s = Pair { child, machine: early, data: data.to_owned(), port: 0, log: log.to_owned(), stdout: rx, bound: false, stopped: false };
+        let out = BufReader::new(s.child.stdout.take().unwrap());
         std::thread::spawn(move || {
             for line in out.lines().map_while(Result::ok) {
                 if tx.send(line).is_err() { break }
             }
         });
         loop {
-            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50)) {
+            if let Ok(line) = s.stdout.recv_timeout(Duration::from_millis(50)) {
                 if line.starts_with("serving ") {
                     s.port = line.rsplit(':').next().unwrap().parse().expect("serving names its address");
                     if s.machine.is_none() { s.machine = Some(machine.spawn().map_err(|e| e.to_string())?); }
