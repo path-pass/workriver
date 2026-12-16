@@ -119,8 +119,7 @@ class Proc:
     def __init__(self, case, name, argv, env, cwd):
         self.case, self.name = case, name
         self.cond = threading.Condition()
-        self.frames = []  # (t_ms, text, parsed or None)
-        self.us = []  # each frame's time on the fixture's clock (Fixture.us), for ordering
+        self.frames = []  # (fixture microseconds, text, parsed or None)
         self.err = []
         self.eof = False
         self.exit = None
@@ -139,8 +138,7 @@ class Proc:
             except ValueError:
                 v = None
             with self.cond:
-                self.frames.append((self.case.ms(), line, v if isinstance(v, dict) else None))
-                self.us.append(self.case.fixture.us())
+                self.frames.append((self.case.fixture.us(), line, v if isinstance(v, dict) else None))
                 self.cond.notify_all()
         with self.cond:
             self.eof = True
@@ -217,7 +215,6 @@ class Proc:
         u = str(uuid.uuid4())
         since = len(self.frames)
         fix_since = self.case.fixture.mark()
-        sent = self.case.ms()
         sent_us = self.case.fixture.us()
         limit = self.case.drv.a.turn_s
         end = time.monotonic() + limit
@@ -262,9 +259,11 @@ class Proc:
                 outcome = "timeout"
         last = res if res is not None else (unmatched if unmatched is not None else len(self.frames) - 1)
         span = [f[2] for f in self.frames[since:last + 1] if f[2] is not None]
-        t = {"mark": mark, "uuid": u, "proc": self.name, "pid": self.pid, "sent_ms": sent, "outcome": outcome,
-             "started_ms": self.frames[start][0] if start is not None else None,
-             "ended_ms": self.frames[res][0] if res is not None else None,
+        start_us = self.frames[start][0] if start is not None else None
+        end_us = self.frames[res][0] if res is not None else None
+        t = {"mark": mark, "uuid": u, "proc": self.name, "pid": self.pid, "sent_ms": self.case.ms(sent_us), "outcome": outcome,
+             "started_ms": self.case.ms(start_us) if start_us is not None else None,
+             "ended_ms": self.case.ms(end_us) if end_us is not None else None,
              "stray_results": [self.frames[i][2].get("subtype") for i in stray if i != unmatched],
              "stray_raw": [self.frames[i][1] for i in stray if i != unmatched]}
         fields = ("subtype", "is_error", "result", "errors", "api_error_status", "stop_reason")
@@ -280,11 +279,10 @@ class Proc:
         t["system"] = sorted({v.get("subtype") for v in span if v.get("type") == "system" and v.get("subtype")})
         # On the fixture's clock in microseconds: the fixture logs a request before it answers it,
         # and the CLI's result follows the answer, so a request of this turn is never after it.
-        upto = self.us[res] if res is not None else self.case.fixture.us()
-        start_us = self.us[start] if start is not None else None
+        upto = end_us if end_us is not None else self.case.fixture.us()
         t["requests"] = []
         for e in self.case.fixture.entries(fix_since):
-            if "t_us" in e and sent_us <= e["t_us"] <= upto:
+            if e["route"] != "connection-error" and sent_us <= e["t_us"] <= upto:
                 q = self.case.req(e)
                 q["after_start"] = start_us is not None and e["t_us"] >= start_us
                 t["requests"].append(q)
@@ -353,11 +351,9 @@ class Case:
     def __init__(self, drv, group, name):
         self.drv, self.group, self.name = drv, group, name
         self.fixture = drv.fixture
-        self.t0 = time.monotonic()
+        self.start_us = self.fixture.us()
         self.wall0 = now_ms()
         self.fix0 = self.fixture.mark()
-        # The fixture's clock to the case's: a request's t_ms minus this is the case's time.
-        self.offset = int((self.t0 - self.fixture.t0) * 1000)
         self.cut = False
         self.sent, self.events, self.procs, self.creds = [], [], [], []
         self.root = os.path.join(drv.tmp, f"{group['id']}-{name}")
@@ -371,8 +367,9 @@ class Case:
         self.session = str(uuid.uuid4())
         self.tokens = {}
 
-    def ms(self):
-        return int((time.monotonic() - self.t0) * 1000)
+    def ms(self, us=None):
+        """Display elapsed milliseconds. Order events on the fixture's microsecond clock."""
+        return ((self.fixture.us() if us is None else us) - self.start_us) // 1000
 
     def event(self, what):
         self.events.append({"t_ms": self.ms(), "what": what})
@@ -397,7 +394,7 @@ class Case:
 
     def req(self, e):
         """A request of the fixture's log on the case's clock, as a case reads it."""
-        return {"t_ms": e["t_ms"] - self.offset} | {k: e.get(k) for k in (
+        return {"t_ms": self.ms(e["t_us"])} | {k: e.get(k) for k in (
             "t_us", "route", "status", "token", "refresh", "grant_type", "issued", "marks", "limit") if k in e}
 
     def requests(self):
@@ -857,10 +854,10 @@ class Driver:
         d = f"cases/{group['id']}/{name}"
         self.write(f"{d}/case.json", json.dumps(r, indent=1))
         self.write(f"{d}/stdin.jsonl", "".join(json.dumps(s) + "\n" for s in c.sent))
-        self.write(f"{d}/stdout.jsonl", "".join(json.dumps({"t_ms": t, "proc": p.name, "pid": p.pid, "line": line}) + "\n"
+        self.write(f"{d}/stdout.jsonl", "".join(json.dumps({"t_us": t, "t_ms": c.ms(t), "proc": p.name, "pid": p.pid, "line": line}) + "\n"
                                                 for p in c.procs for (t, line, _) in p.frames))
         self.write(f"{d}/stderr.txt", "".join(f"[{p.name} {t} ms] {line}\n" for p in c.procs for (t, line) in p.err))
-        self.write(f"{d}/fixture.jsonl", "".join(json.dumps({"case_t_ms": e["t_ms"] - c.offset} | e) + "\n"
+        self.write(f"{d}/fixture.jsonl", "".join(json.dumps({"case_t_ms": c.ms(e["t_us"])} | e) + "\n"
                                                  for e in self.fixture.entries(c.fix0)))
         row = row_of(r)
         self.say(f"{group['id']} {name}: {row['class'][:80]}; alive after failure: {row['alive']}; next: {row['next']}")

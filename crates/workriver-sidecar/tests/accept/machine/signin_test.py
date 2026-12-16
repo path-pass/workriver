@@ -134,9 +134,32 @@ def deadline(d, fb, name, variant, seconds):
     ok(f"{name}: deadline {seconds} s, ended in {took:.2f} s, exit 2")
 
 
+def refreshed_by(token, answer):
+    return token["t_us"] <= answer["t_us"]
+
+
+def refresh_order(d, sc):
+    # Fixed fixture times. Rounding start and request apart gives 60 - 35 = 25,
+    # even though the later answer is still only 24 ms into this case.
+    fixture = SimpleNamespace(us=lambda: 35_900, mark=lambda: 0)
+    c = sc.Case(SimpleNamespace(fixture=fixture, tmp=d), {"id": "fixed"}, "refresh")
+    req = c.req({"t_us": 60_027, "t_ms": 60, "route": "token"})
+    token = {"t_us": req["t_us"], "case_t_ms": req["t_ms"]}
+    answer = {"t_us": 60_028, "t_ms": c.ms(60_028)}
+    if not refreshed_by(token, answer) or token["case_t_ms"] != 24 or answer["t_ms"] != 24:
+        fail(f"earlier refresh rejected: {token}, {answer}")
+    if refreshed_by(token, {"t_us": 60_026, "t_ms": 24}):
+        fail("a later refresh passed within the same displayed millisecond")
+    ok("a refresh and an answer one microsecond apart are ordered both ways")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="signin_test-") as d:
         d = os.path.realpath(d)
+        sys.path.insert(0, HERE)
+        sys.dont_write_bytecode = True
+        import signin_cases as sc
+        refresh_order(d, sc)
         certificates(d)
         fb = fake(d)
 
@@ -288,10 +311,10 @@ def main():
         cr = case(out, g, "control_refresh") if s else {}
         fx_lines = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", g, "control_refresh", "fixture.jsonl"))]
         frames = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", g, "control_refresh", "stdout.jsonl"))]
-        answered = next(f["t_ms"] for f in frames if '"control_response"' in f["line"])
+        answer = next(f for f in frames if '"control_response"' in f["line"])
         tok = [e for e in fx_lines if e["route"] == "token"]
-        if r.returncode != 0 or not cr.get("passed") or not tok or tok[0]["case_t_ms"] > answered:
-            fail(f"a refresh before initialize: exit {r.returncode}, {cr.get('why')}, {tok}, answered at {answered} ms")
+        if r.returncode != 0 or not cr.get("passed") or not tok or not refreshed_by(tok[0], answer):
+            fail(f"a refresh before initialize: exit {r.returncode}, {cr.get('why')}, {tok}, answered at {answer['t_us']} us")
         ok("a refresh before initialize counts: the control reads the whole case's requests, in order")
 
         # A CLI that answers nothing: initialize fails, the turn times out; no control passes.
@@ -333,9 +356,6 @@ def main():
 
         # 7. The deadline bounds every wait (P2-5): a turn that never ends is cut, the run ends in
         # time and says it is incomplete (exit 2).
-        sys.path.insert(0, HERE)
-        sys.dont_write_bytecode = True
-        import signin_cases as sc
         startup(d, sc)
         deadline(d, fb, "deadline", "SILENT_FAIL", 15)
         deadline(d, fb, "stuck", "STUCK", 4)

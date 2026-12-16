@@ -705,6 +705,9 @@ controls said.
   send and the turn's own result (ordered on the fixture's clock in microseconds), each marked
   before or after the start was read; a check of a turn reads only its own (the refresh
   control's refresh alone is read from the whole case, and must come before `MARK-1`'s request).
+  Requests and stdout frames carry the same fixture clock in microseconds, including a
+  refresh before the `initialize` answer. The report shows elapsed milliseconds by subtracting
+  the case start before rounding. Only microseconds decide the order.
 - **The deadline** (3000 s) bounds each turn, `initialize`, the watch, the limit's reset, the
   exit check after stdout closes and the grace periods after closing stdin and sending TERM.
   The reserve (150 s) is for reaping after KILL, draining stdout, the report and the archive.
