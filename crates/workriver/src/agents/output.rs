@@ -93,50 +93,6 @@ pub fn row(data: &Path, agent: &AgentId, seq: u64) -> Result<Option<Item>, Error
     Ok(got.items.into_iter().next().filter(|i| i.seq() == seq))
 }
 
-/// R11's read: the row `seq` of `agent`'s output file, when it is the `request` of its start
-/// `generation` (sidecar.md 5.5; an approval names no file, so the row's kind and start are
-/// what tie it): its body whole, one too large for a page read in pieces. None when the file
-/// holds no such row.
-pub fn request(data: &Path, agent: &AgentId, generation: u32, seq: u64) -> Result<Option<file::Row>, Error> {
-    let Some(r) = open(data, agent)? else { return Ok(None) };
-    whole(&r, agent, seq, |g, kind| g == generation && kind == "request")
-}
-
-/// The change a file request asks for (sidecar.md 5.5; page.md 8.3): the latest `tool` row of
-/// its `item` in its start `generation`, one row by the file's index, whole. None when the file
-/// holds none yet.
-pub fn item(data: &Path, agent: &AgentId, generation: u32, item: &str) -> Result<Option<file::Row>, Error> {
-    let Some(r) = open(data, agent)? else { return Ok(None) };
-    let Some(seq) = r.item(generation, item).map_err(|e| unreadable(agent, e))? else { return Ok(None) };
-    whole(&r, agent, seq, |g, kind| g == generation && kind == "tool")
-}
-
-/// The one row at `seq`, whatever it is, when `asked` takes its start and kind: compared here,
-/// so that a row that is not the one asked answers at once, never by a scan of the rows after
-/// it. Its body whole, one too large for a page read in pieces.
-fn whole(r: &Reader, agent: &AgentId, seq: u64, asked: impl Fn(u32, &str) -> bool) -> Result<Option<file::Row>, Error> {
-    let Some(before) = seq.checked_sub(1) else { return Ok(None) };
-    let got = r.page(file::Page::After(before), 1).map_err(|e| unreadable(agent, e))?;
-    Ok(match got.items.into_iter().next().filter(|i| i.seq() == seq) {
-        None => None,
-        Some(Item::Row(row)) => asked(row.generation, &row.kind).then_some(row),
-        Some(Item::Large { generation: g, kind, .. }) if !asked(g, &kind) => None,
-        Some(Item::Large { seq, generation, turn, kind, at, body, .. }) => {
-            let mut bytes = Vec::with_capacity(body);
-            while bytes.len() < body {
-                let piece = r.part(seq, file::Part::Body, bytes.len(), body - bytes.len()).map_err(|e| unreadable(agent, e))?;
-                if piece.is_empty() {
-                    return Err(unreadable(agent, format!("row {seq} ended before its size")));
-                }
-                bytes.extend(piece);
-            }
-            let body = serde_json::from_slice(&bytes).map_err(|e| unreadable(agent, format!("row {seq}: {e}")))?;
-            Some(file::Row { seq, generation, turn, kind, at, body, raw: None })
-        }
-        Some(Item::Unreadable { seq }) => return Err(unreadable(agent, format!("row {seq} is not of its columns' types"))),
-    })
-}
-
 /// `a` is read on this machine: its machine is this one, or it has none (a role's row never
 /// started, which nothing ran for).
 pub fn here(a: &super::Agent, me: &MachineId) -> Result<(), Error> {
@@ -207,31 +163,11 @@ mod tests {
     use serde_json::json;
     use workriver_sidecar::file::{Row, Tx, Writer};
 
-    use super::{file_of, request};
+    use super::{file_of, row as frame};
     use crate::ids::{AgentId, Fresh};
 
     fn row(seq: u64, generation: u32, kind: &str, body: serde_json::Value) -> Row {
         Row { seq, generation, turn: 1, kind: kind.into(), at: "t".into(), body, raw: None }
-    }
-
-    /// The request is the row at its `seq` of its kind and start, a large one read whole; the
-    /// row at `seq` of another kind or start is none.
-    #[test]
-    fn a_request_is_its_row_of_its_kind_and_start_a_large_one_read_whole() {
-        let data = tempfile::tempdir().unwrap();
-        let agent = AgentId::new();
-        assert_eq!(request(data.path(), &agent, 1, 1).unwrap(), None, "no file yet");
-        let path = file_of(data.path(), &agent);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let (mut w, _) = Writer::open(&path, 1).unwrap();
-        let text = "z".repeat(5 * 1024 * 1024);
-        let rows = vec![row(1, 1, "message", json!({"text": "small"})), row(2, 1, "request", json!({"text": text})), row(3, 1, "request", json!({"kind": "command"})), row(4, 1, "message", json!({"text": text}))];
-        w.commit(&Tx { entries: vec![], rows: rows.clone() }).unwrap();
-        assert_eq!(request(data.path(), &agent, 1, 3).unwrap(), Some(rows[2].clone()));
-        assert_eq!(request(data.path(), &agent, 1, 2).unwrap(), Some(rows[1].clone()), "larger than a page, read whole");
-        for (what, generation, seq) in [("a row of another kind", 1, 1), ("a large row of another kind", 1, 4), ("another start", 2, 3), ("past every row", 1, 5), ("no seq", 1, 0)] {
-            assert_eq!(request(data.path(), &agent, generation, seq).unwrap(), None, "{what}");
-        }
     }
 
     /// A position in another file than the agent's present one reads the present file from
@@ -260,7 +196,7 @@ mod tests {
     /// A file that is a link (to another agent's file) or a pipe is not read: it is refused
     /// as no regular file, at once.
     #[test]
-    fn a_request_in_a_link_or_a_pipe_is_refused_at_once() {
+    fn a_frame_in_a_link_or_a_pipe_is_refused_at_once() {
         use std::os::unix::ffi::OsStrExt;
         let data = tempfile::tempdir().unwrap();
         let (agent, other) = (AgentId::new(), AgentId::new());
@@ -271,7 +207,7 @@ mod tests {
         let path = file_of(data.path(), &agent);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&theirs, &path).unwrap();
-        let e = request(data.path(), &agent, 1, 1).unwrap_err();
+        let e = frame(data.path(), &agent, 1).unwrap_err();
         assert!(e.to_string().contains("not a regular file"), "a link: {e}");
         std::fs::remove_file(&path).unwrap();
         let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
@@ -279,7 +215,7 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         let (tx, rx) = std::sync::mpsc::channel();
         let d = data.path().to_path_buf();
-        std::thread::spawn(move || tx.send(request(&d, &agent, 1, 1).map_err(|e| e.to_string())).unwrap());
+        std::thread::spawn(move || tx.send(frame(&d, &agent, 1).map_err(|e| e.to_string())).unwrap());
         let e = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("a pipe: no answer").unwrap_err();
         assert!(e.contains("not a regular file"), "a pipe: {e}");
     }

@@ -106,6 +106,60 @@ async fn capture<T>(socket: &Path, proxy: &tokio::net::UnixListener, call: impl 
     }
 }
 
+pub fn approval_output() {
+    use workriver::inputs::{self, Choice, Offer};
+    use workriver::link::client::OutputSender;
+    let (c, server) = api();
+    let table = workriver_unit::new_id();
+    let agent = &c.users.as_ref().unwrap().manager;
+    let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
+    let request = inputs::Request { request: 1, turn: 2, kind: "file".into(), source: None, summary: "a change".into(),
+        cwd: None, why: None, why_kind: None, offer: Offer::Options(vec![Choice { id: "decline".into(), label: None }]) };
+    c.b().write(|u| inputs::raise(c.b(),u,agent,1,request.clone(),|u,id,text| agents::card(c.b(),c.n.chat,u,agent,id,text))).unwrap();
+    let url = format!("/api/approvals/{}/request", c.n.approval_id(agent,1,1));
+    let user = c.user_token();
+    let get = || c.http("GET",&url,&user,None);
+    let text = "字".repeat(PAGE_BYTES / 3 + 1);
+    let ask = json!({"kind":"file","item":"x","text":text}).to_string();
+    let change = json!({"item":"x","diff":text}).to_string();
+    let dir = c.data.join("agents").join(agent.as_str());
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    let path = dir.join("output.sqlite");
+    source(&path, &[("request",&ask), ("tool",r#"{"item":"x","diff":"old"}"#), ("tool",&change),
+        ("tool",r#"{"item":"x","diff":"another start"}"#)]);
+    Connection::open(&path).unwrap().execute("UPDATE event SET generation=2 WHERE seq=4", []).unwrap();
+    assert_eq!(c.ok("GET",&format!("/api/agents/{agent}/output?row=1"),&user,None)["item"]["large"]["body"],ask.len());
+    assert_eq!(get().0,404,"no fallback to the request on this machine");
+    let machine = c.data.join("machine");
+    fs::rename(&dir,&machine).unwrap();
+    let socket = c.data.join("api.sock");
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let mut sender = OutputSender::open(&machine.join("output.sqlite"),agent,&socket,&c.n.me,&table).await.unwrap();
+        for (position, expected) in [(0,None),(1,None),(2,Some("old")),(2,Some("old")),(3,Some(text.as_str())),(4,Some(text.as_str()))] {
+            assert!(sender.send().await.unwrap());
+            assert_eq!(sender.position(),position);
+            let (status, got) = get();
+            if position == 0 {
+                assert_eq!(status,404);
+                continue
+            }
+            assert_eq!(status,200);
+            assert!(got["request"]["body"].to_string()==ask);
+            assert!(got.get("item").is_some());
+            assert!(got["item"]["body"]["diff"].as_str()==expected,"position {position}");
+        }
+        assert!(!sender.send().await.unwrap());
+    });
+    for (generation,seq) in [(1,2),(2,1)] {
+        c.n.ask_at(agent,generation,seq);
+        let id = c.n.approval_id(agent,generation,seq);
+        let (status, got) = c.http("GET",&format!("/api/approvals/{id}/request"),&user,None);
+        assert_eq!(status,404);
+        assert_eq!(got["refused"]["code"], "inputs.request_not_here");
+    }
+}
+
 pub fn output_pages() {
     use workriver::link::client::{OutputSender, OutputError};
     let (c, server) = api();

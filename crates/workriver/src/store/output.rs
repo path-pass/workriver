@@ -179,6 +179,34 @@ impl Output {
         Ok(OutputPage::of(file, page, changed, Got { items, through, head }))
     }
 
+    /// R11 and, only for an authorized file change, R13. Select the
+    /// matching headers first, then assemble just those bodies.
+    pub(crate) fn request(&self, agent: &AgentId, generation: u32, seq: u64, change: bool)
+        -> Result<Option<(file::Row, Option<file::Row>)>>
+    {
+        let agent = agent.as_str();
+        let c = self.read.reader()?;
+        let tx = c.unchecked_transaction()?;
+        let Some((file, head)) = current(&tx, agent)? else { return Ok(None) };
+        if seq > head { return Ok(None) }
+        let header = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
+        let whole = |(seq, turn, at), kind: &str| -> Result<_> {
+            Ok(file::Row { seq, generation, turn, at, kind: kind.into(), body: body(&tx, agent, &file, seq)?, raw: None })
+        };
+        let found = tx.query_row("SELECT seq, turn, at FROM output
+            WHERE agent_id=?1 AND file=?2 AND seq=?3 AND generation=?4 AND kind='request' ORDER BY part LIMIT 1",
+            params![agent, file, seq, generation], header).optional()?;
+        let Some(row) = found else { return Ok(None) };
+        let request = whole(row, "request")?;
+        let tool = if change && let Some(item) = request.body["item"].as_str() {
+            tx.query_row("SELECT seq, turn, at FROM output
+                WHERE agent_id=?1 AND file=?2 AND generation=?3 AND item=?4 AND kind='tool' AND seq<=?5
+                ORDER BY seq DESC LIMIT 1", params![agent, file, generation, item, head], header)
+                .optional()?.map(|row| whole(row, "tool")).transpose()?
+        } else { None };
+        Ok(Some((request, tool)))
+    }
+
     #[cfg(feature = "stand-in")]
     #[inline(never)]
     fn held_at(&self, committed: bool, agent: &str, through: u64) {

@@ -4671,8 +4671,16 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
 
 // --- A4: an approval's whole request (R11) ---
 
+fn arrived(s: &Serve, path: &str, user: &str) -> Value {
+    loop {
+        let r = get(s.port, path, user);
+        if r.status != 404 || r.code() != "inputs.request_not_here" { return ok(r) }
+        std::thread::yield_now();
+    }
+}
+
 #[test]
-fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
+fn an_approvals_whole_request_is_read_from_the_copy_by_the_user_alone() {
     let (fx, s, user) = served_up();
     let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
     ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "may I ask"})));
@@ -4686,7 +4694,7 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
         std::thread::sleep(Duration::from_millis(100));
     };
     let path = format!("/api/approvals/{id}/request");
-    let whole = ok(get(s.port, &path, &user));
+    let whole = arrived(&s, &path, &user);
     let got = whole["request"].clone();
     assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
     assert!(got["body"].is_object() && got["at"].is_string(), "the row's body whole: {got}");
@@ -4725,7 +4733,7 @@ fn a_file_request_is_read_with_the_change_it_asks_for() {
         std::thread::sleep(Duration::from_millis(100));
     };
     let path = format!("/api/approvals/{id}/request");
-    let got = ok(get(s.port, &path, &user));
+    let got = arrived(&s, &path, &user);
     let (request, item) = (&got["request"], &got["item"]);
     assert_eq!((request["body"]["kind"].as_str(), request["body"]["item"].as_str()), (Some("file"), Some("call_file")), "{got}");
     assert_eq!((item["body"]["item"].as_str(), item["body"]["tool"].as_str(), item["generation"].clone()), (Some("call_file"), Some("file"), request["generation"].clone()), "{got}");
@@ -4735,14 +4743,6 @@ fn a_file_request_is_read_with_the_change_it_asks_for() {
     for (who, token) in [("the manager", &fx.manager), ("the teamlead that raised it", &fx.teamlead)] {
         assert_eq!(get(s.port, &path, token).status, 403, "{who}");
     }
-    // The item's row not (yet) in the file: null, never another row.
-    let file = fx.data.join("agents").join(lead).join(workriver_sidecar::launch::OUTPUT_FILE);
-    let out = rusqlite::Connection::open(&file).unwrap();
-    out.busy_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(out.execute("UPDATE event SET body = json_set(body, '$.item', 'call_other') WHERE kind = 'tool' AND json_extract(body, '$.item') = 'call_file'", []).unwrap(), 1);
-    let got = ok(get(s.port, &path, &user));
-    assert_eq!((got["item"].clone(), got["request"]["body"]["item"].as_str()), (Value::Null, Some("call_file")), "{got}");
-    assert!(got.as_object().unwrap().contains_key("item"), "{got}");
 }
 
 /// A request says where what it asks for runs when its harness's frame says it: the adapter's
