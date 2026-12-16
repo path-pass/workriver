@@ -406,11 +406,7 @@ pub fn data_service(args: &[String]) -> i32 {
                     std::mem::forget(shapes);
                 }
                 crash(&dir, 1);
-                c.until("worker stopped after crash", End::Event, || {
-                    let a = c.agent(&x);
-                    assert_eq!(a.generation, 1);
-                    after_crash(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{x}: {e}")).then_some(())
-                });
+                wait_after_crash(&c, &x, 1, "worker stopped after crash");
             }
             c.close(&x, 1);
         } else {
@@ -471,6 +467,8 @@ pub fn wait_failure() {
     assert_eq!(after_crash(Lost, None), Ok(false));
     assert_eq!(after_crash(Stopped, None), Ok(true));
     assert!(after_crash(Closed, None).is_err());
+    assert!(after_crash(Starting, None).is_err());
+    assert!(after_crash(Lost, Some("failed")).is_err());
     assert!(after_crash(Stopped, Some("failed")).is_err());
 }
 
@@ -482,6 +480,14 @@ fn after_crash(state: AgentState, error: Option<&str>) -> Result<bool, &str> {
         AgentState::Starting => Err("the worker started again"),
         _ => Ok(state == AgentState::Stopped),
     }
+}
+
+fn wait_after_crash(c: &Case, agent: &AgentId, generation: u32, what: &str) {
+    c.until(what, End::Event, || {
+        let a = c.agent(agent);
+        assert_eq!(a.generation, generation, "{what}: {agent} changed generation");
+        after_crash(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{what}: {agent}: {e}")).then_some(())
+    });
 }
 
 fn check_start(state: AgentState, error: Option<&str>) -> Result<(), &str> {
@@ -500,7 +506,7 @@ fn wait_for_agent(c: &Case, agent: &AgentId, generation: u32, what: &str, by: En
         // row says nothing about the requested generation.
         if a.generation < generation { return None }
         assert_eq!(a.generation, generation, "{agent} started again");
-        check_start(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{agent}: {e}"));
+        check_start(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{what}: {agent}: {e}"));
         fact(a.state).then_some(())
     });
 }

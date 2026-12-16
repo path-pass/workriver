@@ -426,7 +426,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
 }
 
 // One real machine process and the real data service in this process.
-fn live(f: impl FnOnce(&mut Case, &mut Run, &Path, u16, &UnixListener)) {
+fn live(f: impl FnOnce(&mut Case, &mut Run, &Path, &workriver::link::server::Server, &UnixListener)) {
     let mut owner = Owner::new();
     let data = owner.data.clone();
     let root = data.parent().unwrap();
@@ -438,6 +438,7 @@ fn live(f: impl FnOnce(&mut Case, &mut Run, &Path, u16, &UnixListener)) {
     assert_eq!(Command::new("lsof").args(["-nP",&format!("-iTCP:{port}"),"-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let gate = UnixListener::bind(root.join("gate")).unwrap();
     let opened = data_up(&data);
+    let server = opened.opened.link().clone();
     let path = root.to_owned();
     assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed,agent,_| {
         if committed { hold(&path, &format!("commit-{agent}")); }
@@ -445,7 +446,7 @@ fn live(f: impl FnOnce(&mut Case, &mut Run, &Path, u16, &UnixListener)) {
     let mut run = Run { by: *CASE_END, machine: Service::start(root, "--link-machine-service", port, "Output"), data: None };
     run.until("machine listening",End::TestAction,||root.join("ready").exists().then_some(()));
     let mut c = Case::build(opened, data.clone(), port, None, false, true);
-    f(&mut c, &mut run, root, port, &gate);
+    f(&mut c, &mut run, root, &server, &gate);
 }
 
 fn head(path: &Path) -> u64 {
@@ -462,7 +463,8 @@ fn caught_up(run: &Run, root: &Path, agent: &AgentId, path: &Path) -> u64 {
 }
 
 pub fn live_rows() {
-    live(|c,run,root,_,gate| {
+    live(|c,run,root,server,gate| {
+        let opening = server.bound(&c.n.me).expect("the machine is bound");
         let x = c.start_x_unwaited();
         up(c, &x, 1);
         let dir = root.join("machine/agents").join(x.as_str());
@@ -494,7 +496,7 @@ pub fn live_rows() {
         // A real sidecar killed just after it commits, before it can send head.
         arm(root, "fail-begun");
         crash(&dir, 1);
-        wait_for_agent(c,&x,1,"first exit",End::Event,|s| s == AgentState::Stopped);
+        wait_after_crash(c, &x, 1, "first exit");
         let resume = trace(root).len();
         assert_eq!(c.resume(&x),2);
         up(c,&x,2);
@@ -504,7 +506,7 @@ pub fn live_rows() {
         let first = log[resume..].lines().find(|l| l.starts_with(&format!("send {x} "))).unwrap();
         assert!(first.starts_with(&format!("send {x} {after} 0 ")), "{first}");
         c.post(&x,"reply");
-        wait_for_agent(c,&x,2,"exit before head",End::Event,|s| s==AgentState::Stopped);
+        wait_after_crash(c, &x, 2, "exit before head");
         let last = head(&path);
         assert!(last > prior);
         for event in ["exit", "end"] {
@@ -518,11 +520,13 @@ pub fn live_rows() {
             Some(())
         });
         compare(&c.data,&path,x.as_str());
+        // A new opening's walk could have copied the tail instead of the exit notices.
+        assert!(server.bound(&c.n.me).is_some_and(|b| Arc::ptr_eq(&opening, &b)), "the machine link changed");
     });
 }
 
 pub fn stopped_machine() {
-    live(|c,run,root,port,gate| {
+    live(|c,run,root,_,gate| {
         let x = c.start_x_unwaited();
         up(c,&x,1);
         let dir = root.join("machine/agents").join(x.as_str());
@@ -538,7 +542,7 @@ pub fn stopped_machine() {
             (n > from+1000 && db.query_row("SELECT kind='state' AND json_extract(body,'$.state')='idle' FROM event WHERE seq=?1",[n],|r| r.get::<_,bool>(0)).unwrap()).then_some(n)
         });
         arm(root,"scanned");
-        run.machine = Service::start(root,"--link-machine-service",port,"Output");
+        run.machine = Service::start(root,"--link-machine-service",c.port,"Output");
         let scan = held(run,gate);
         let log = trace(root);
         assert!(log.contains("scanned "));
