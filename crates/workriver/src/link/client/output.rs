@@ -6,7 +6,7 @@ use workriver_sidecar::file::{Item, PAGE_BYTES, PAGE_ROWS, Page, Part, Reader};
 use super::{exchange_post, json_post};
 use crate::ids::{AgentId, MachineId};
 use crate::link::wire::{Batch, Output};
-use crate::store::output::Row;
+use crate::store::output::{Position, Row};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {
@@ -30,11 +30,10 @@ pub struct OutputSender<'a> {
     cursor: Cursor,
 }
 
+#[derive(Default)]
 struct Cursor {
     head: u64,
-    after: u64,
-    part: u32,
-    offset: usize,
+    at: Position,
 }
 
 impl<'a> OutputSender<'a> {
@@ -42,19 +41,19 @@ impl<'a> OutputSender<'a> {
     pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Self, OutputError> {
         let reader = Reader::open(path).map_err(anyhow::Error::from)?;
         let file = reader.file().map_err(anyhow::Error::from)?;
-        let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::new(0),
+        let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::default(),
             #[cfg(feature = "stand-in")]
             tap: None,
         };
-        sender.cursor.after = sender.request(None).await?;
+        sender.cursor.at = sender.request(None).await?;
         Ok(sender)
     }
 
-    pub(crate) fn more(&self) -> bool { self.cursor.after < self.cursor.head }
+    pub(crate) fn more(&self) -> bool { self.cursor.at.seq < self.cursor.head }
 
-    pub fn position(&self) -> u64 { self.cursor.after }
+    pub fn position(&self) -> u64 { self.cursor.at.seq }
 
-    async fn request(&mut self, page: Option<Batch>) -> Result<u64, OutputError> {
+    async fn request(&mut self, page: Option<Batch>) -> Result<Position, OutputError> {
         let body = serde_json::to_vec(&Output { agent: self.agent.clone(), file: self.file.clone(), page })
             .expect("an output page encodes");
         let head = json_post("output", self.machine, self.table, body.len());
@@ -80,9 +79,7 @@ impl<'a> OutputSender<'a> {
             };
             at(&format!("send {} {} {part} {}", self.agent, self.position(), self.file));
         }
-        let next = self.cursor.next(&page);
-        let stored = self.request(Some(page)).await?;
-        self.cursor.advance(stored, next);
+        self.cursor.at = self.request(Some(page)).await?;
         Ok(true)
     }
 }
@@ -91,38 +88,16 @@ impl<'a> OutputSender<'a> {
 pub(crate) fn seed(path: &Path, agent: &AgentId, out: &crate::store::output::Output) -> anyhow::Result<()> {
     let reader = Reader::open(path)?;
     let file = reader.file()?;
-    let mut cursor = Cursor::new(out.position(agent, &file)?);
+    let mut cursor = Cursor { head: 0, at: out.position(agent, &file)? };
     while let Some(page) = cursor.page(&reader)? {
-        let next = cursor.next(&page);
-        let stored = out.append(agent, &file, &page.checked().map_err(anyhow::Error::msg)?)?;
-        cursor.advance(stored, next);
+        cursor.at = out.append(agent, &file, &page.checked().map_err(anyhow::Error::msg)?)?;
     }
     Ok(())
 }
 
 impl Cursor {
-    fn new(after: u64) -> Self { Self { head: after, after, part: 1, offset: 0 } }
-
-    fn next(&self, page: &Batch) -> Option<usize> {
-        match page {
-            Batch::Piece { row: Row::Event { body, .. }, .. } => Some(self.offset + body.len()),
-            _ => None,
-        }
-    }
-
-    fn advance(&mut self, stored: u64, next: Option<usize>) {
-        if let Some(offset) = next.filter(|_| stored == self.after) {
-            self.part += 1;
-            self.offset = offset;
-        } else {
-            self.part = 1;
-            self.offset = 0;
-        }
-        self.after = stored;
-    }
-
     fn page(&mut self, reader: &Reader) -> anyhow::Result<Option<Batch>> {
-        let after = self.after;
+        let Position { seq: after, bytes: offset, parts } = self.at;
         let page = reader.page(Page::After(after), PAGE_ROWS)?;
         self.head = page.head;
         if page.through == after { return Ok(None) }
@@ -131,6 +106,14 @@ impl Cursor {
         for entry in page.items {
             rows.push(match entry {
                 Item::Unreadable { seq } => Row::Unreadable { seq },
+                // A row begun under a smaller page limit may now fit whole.
+                // Keep the stored prefix and read the original bytes after it.
+                Item::Row(r) if parts > 0 => {
+                    let bytes = reader.part(r.seq, Part::Body, offset, PAGE_BYTES)?;
+                    let row = Row::Event { seq: r.seq, part: parts + 1, generation: r.generation, turn: r.turn,
+                        kind: r.kind, at: r.at, body: String::from_utf8(bytes)?, item: None };
+                    return Ok(Some(Batch::Rows { after, through: r.seq, offset, rows: vec![row] }))
+                }
                 Item::Row(r) => {
                     let item = if r.kind == "tool" { r.body["item"].as_str().map(str::to_owned) } else { None };
                     Row::Event { seq: r.seq, part: 0, generation: r.generation, turn: r.turn, kind: r.kind,
@@ -142,21 +125,21 @@ impl Cursor {
                         through = seq - 1;
                         break
                     }
-                    let part = self.part;
+                    let part = parts + 1;
                     let item = if kind == "tool" && part == 1 { reader.tool_item(seq)? } else { None };
-                    let mut bytes = reader.part(seq, Part::Body, self.offset, PAGE_BYTES)?;
+                    let mut bytes = reader.part(seq, Part::Body, offset, PAGE_BYTES)?;
                     if let Err(e) = std::str::from_utf8(&bytes) {
                         if e.error_len().is_some() { return Err(e.into()) }
                         bytes.truncate(e.valid_up_to());
                     }
                     anyhow::ensure!(!bytes.is_empty(), "row {seq} ended before its size");
-                    let last = self.offset + bytes.len() == body;
+                    let last = offset + bytes.len() == body;
                     let row = Row::Event { seq, part, generation, turn, kind, at, body: String::from_utf8(bytes)?, item };
-                    if !last { return Ok(Some(Batch::Piece { after, row })) }
-                    return Ok(Some(Batch::Rows { after, through: seq, rows: vec![row] }))
+                    if !last { return Ok(Some(Batch::Piece { after, offset, row })) }
+                    return Ok(Some(Batch::Rows { after, through: seq, offset, rows: vec![row] }))
                 }
             });
         }
-        Ok(Some(Batch::Rows { after, through, rows }))
+        Ok(Some(Batch::Rows { after, through, offset: 0, rows }))
     }
 }

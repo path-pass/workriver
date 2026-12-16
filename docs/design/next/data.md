@@ -474,8 +474,8 @@ The data service opens `output.sqlite` beside `workriver.sqlite`, with its own
 writer, readers and schema version. Both use WAL and `synchronous = FULL`. On
 macOS both use `fullfsync` and `checkpoint_fullfsync` in service and for latency
 measurements. Test fixtures and seed writes omit the two flushes (machines.md 3.3).
-The store and the machine interface are in place. Scheduling and the page
-read follow separately (services.md 8.1, 8.2).
+The machine schedules sending as in services.md 8.1. Reading this copy on
+the page follows separately (8.2).
 
 **`output_file`** — key: `agent_id`, `file` (the identity of a file of the agent).
 `no` INTEGER counts from one per agent, in the order the data service first received
@@ -498,11 +498,13 @@ For all other rows it is 0. The user's decision U22 keeps `delta` rows.
 The manager chose to store the tool identifier (`item` TEXT) on the whole
 row or its first piece for file approvals. In version 1 the index
 `output_item` covers `agent_id, file, generation, item, seq` for non-null items.
-A piece may already be stored above the file's position. When piece 1
-arrives, the writer removes any earlier pieces of that row in the same
-transaction before storing it, so a restart can split the row differently.
-Only rows at or below that position are complete. There is no size column. The byte
-lengths of the pieces give the total. On 2026-12-16 the user deferred opening
+Only rows at or below the file's position are complete. For the next row,
+the writer counts the pieces already stored and sums their body lengths in
+bytes in the same read as the position. There is no size column. The manager
+kept section 1's rule on 2026-12-16. Pieces stay. Each piece names its
+starting byte offset. The writer compares it with that sum in the write
+transaction, returning the stored position and prefix on a mismatch. It
+inserts a matching piece once, advancing the position with the last piece. On 2026-12-16 the user deferred opening
 a large row in pieces from the list. All pieces are still kept.
 
 ### 6.3 On a machine

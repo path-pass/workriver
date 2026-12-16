@@ -511,8 +511,12 @@ was given each start's tokens with the order to start it; the token itself is no
    UTF-8 characters and travels alone. A non-final piece names `after` and the
    row at `after + 1`. Only the last travels as a page through that row.
    The data service commits each page or piece before answering. Only a complete
-   row advances the position past it. After interruption the sender queries again
-   and may start the row at piece one. A repeated piece is kept once.
+   row advances the position past it. On 2026-12-16 the manager chose to
+   resume by bytes. After interruption the sender queries again, reads from
+   the number of bytes already stored for the next row and numbers its next
+   piece one above the count stored. This works even if the cut changes.
+   A piece with a different starting offset gets the current position and
+   prefix back without a write, just like a replayed page.
 4. The page is told that output changed, and reads after the last position it has.
 
 - **A row of output is named by its agent, its file and its `seq`** (S8). A file made

@@ -17,7 +17,7 @@ pub fn output_boundary() {
     assert!(early.starts_with("HTTP/1.1 503") && early.contains("registered"), "{early}");
     let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
     let ready = send(query.clone());
-    assert!(ready.starts_with("HTTP/1.1 200") && ready.ends_with("\r\n\r\n5"), "{ready}");
+    assert!(ready.starts_with("HTTP/1.1 200") && ready.ends_with(r#"{"seq":5,"bytes":0,"parts":0}"#), "{ready}");
     let row = |seq, part, body: &str| json!({"Event":{"seq":seq,"part":part,"generation":1,"turn":2,"kind":"delta","at":"then","body":body}});
     let rows = |through, rows| json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":5,"through":through,"rows":rows}}});
     let page = rows(6, json!([row(6,0,"{}")]));
@@ -38,7 +38,7 @@ pub fn output_boundary() {
     refused(send(rows(6,json!([row(7,0,"{}")]))), "7");
     refused(send(rows(506,json!((6..=506).map(|n| row(n,0,"{}")).collect::<Vec<_>>()))), "500");
     refused(send(rows(7,json!([row(6,0,&"a".repeat(PAGE_BYTES)), row(7,0,"b")]))), "4 MiB");
-    refused(send(json!({"agent":manager,"file":FILE,"page":{"Piece":{"after":5,"row":row(6,0,"a")}}})), "piece");
+    refused(send(json!({"agent":manager,"file":FILE,"page":{"Piece":{"after":5,"offset":0,"row":row(6,0,"a")}}})), "piece");
     refused(send(json!({"agent":manager,"file":FILE,"path":"elsewhere"})), "path");
     let mut frame = page.clone();
     frame["page"]["Rows"]["rows"][0]["Event"]["kind"] = json!("frame");
@@ -50,13 +50,15 @@ pub fn output_boundary() {
         assert!(answer.contains("1024 bytes"), "{answer}");
         refused(answer, field);
     }
+    refused(send(json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":5,"through":6,
+        "offset":1,"rows":[row(6,0,"{}")]}}})), "offset");
     let mut wrong_file = page.clone();
     wrong_file["file"] = json!("../other");
     refused(send(wrong_file), "file");
     let mut exact = page;
     exact["page"]["Rows"]["rows"][0]["Event"]["item"] = json!("x".repeat(1024));
     let answer = send(exact);
-    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("\r\n\r\n6"), "{answer}");
+    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(r#"{"seq":6,"bytes":0,"parts":0}"#), "{answer}");
 }
 
 fn copy(data: &Path) -> Connection {
@@ -147,10 +149,10 @@ pub fn output_pages() {
         writer.execute_batch("DROP TRIGGER fail_append").unwrap();
         sender = start().await.unwrap();
         assert_eq!(sender.position(), 0);
-        let mut sent = Vec::new();
+        let mut sent: Vec<(u64, String)> = Vec::new();
         for (after, through, count, part, tail) in [
             (0,500,500,0,"short"), (500,501,1,0,"!"), (501,503,1,0,""), (503,504,1,0,""),
-            (504,504,1,1,""), (504,505,1,2,""), (505,506,1,0,""), (506,506,1,1,""),
+            (504,504,1,1,"short"), (504,505,1,2,""), (505,506,1,0,""), (506,506,1,1,""),
             (506,507,1,2,""), (507,508,0,0,""),
         ] {
             assert_eq!(sender.position(), after);
@@ -163,8 +165,12 @@ pub fn output_pages() {
             }
             assert_eq!(sender.position(), through);
             let page = &request["page"];
+            if part == 2 {
+                assert_eq!(page["Rows"]["offset"], sent.last().unwrap().1.len());
+            }
             let rows = if after == through {
                 assert_eq!(page["Piece"]["after"], after);
+                assert_eq!(page["Piece"]["offset"], 0);
                 vec![page["Piece"]["row"].clone()]
             } else {
                 assert_eq!(page["Rows"]["after"], after);
@@ -193,6 +199,25 @@ pub fn output_pages() {
         }
         assert!(!sender.send().await.unwrap());
         assert_eq!(sent.iter().map(|s| s.0).collect::<Vec<_>>(), (1..=507).filter(|n| *n != 502).collect::<Vec<_>>());
+        // The new sender would fit this entire row in one page. Resume
+        // the old sender's shorter first piece at its byte boundary.
+        let path = c.data.join("split");
+        let file = source(&path, &[("delta", r#""字bc""#)]);
+        let prefix = json!({"agent":manager,"file":file,"page":{"Piece":{"after":0,"offset":0,
+            "row":{"Event":{"seq":1,"part":1,"generation":1,"turn":2,"kind":"delta","at":"then","body":r#""字"#}}}}});
+        let answer = post(&c,"output",node::A,&table,prefix);
+        assert!(answer.ends_with(r#"{"seq":0,"bytes":4,"parts":1}"#), "{answer}");
+        let open = OutputSender::open(&path, manager, &proxy, &c.n.me, &table);
+        let (sender, _) = capture(&socket, &listener, open, "").await;
+        let mut sender = sender.unwrap();
+        let (result, request) = capture(&socket,&listener,sender.send(),"").await;
+        assert!(result.unwrap());
+        let page = &request["page"]["Rows"];
+        assert_eq!(page["offset"], 4);
+        assert_eq!(page["rows"][0]["Event"]["part"], 2);
+        assert_eq!(page["rows"][0]["Event"]["body"], r#"bc""#);
+        assert_eq!(sender.position(), 1);
+
         let large = format!(r#"{{"data":"{}","item":42}}"#, "x".repeat(PAGE_BYTES));
         for (name, body, parts) in [("whole", r#"{"item":42}"#, 1), ("large", large.as_str(), 2)] {
             let path = c.data.join(name);
@@ -345,7 +370,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
             Err(e) => panic!("{e}"),
         });
         if cut.is_some() { assert!(answer.is_empty()); }
-        else { assert!(String::from_utf8(answer).unwrap().ends_with("\r\n\r\n501")); }
+        else { assert!(String::from_utf8(answer).unwrap().ends_with(r#"{"seq":501,"bytes":0,"parts":0}"#)); }
     }
     if cut.is_some() {
         arm(root, "position");
@@ -383,7 +408,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
     if cut.is_some() {
         let tail = log.rsplit_once("position ").unwrap().1;
         let sends: Vec<_> = tail.lines().filter(|s| s.starts_with("send ")).collect();
-        let parts: &[u32] = match point { "O3" => &[], "O4" => &[1,2], _ => &[0] };
+        let parts: &[u32] = match point { "O3" => &[], "O4" => &[2], _ => &[0] };
         assert_eq!(sends, parts.iter().map(|part| format!("send {id} 500 {part} {file}")).collect::<Vec<_>>());
     }
     compare(&data, &path, &id);

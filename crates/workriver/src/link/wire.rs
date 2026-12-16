@@ -323,8 +323,8 @@ use crate::store::output::{Page, Row};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Batch {
-    Rows { after: u64, through: u64, rows: Vec<Row> },
-    Piece { after: u64, row: Row },
+    Rows { after: u64, through: u64, #[serde(default)] offset: usize, rows: Vec<Row> },
+    Piece { after: u64, offset: usize, row: Row },
 }
 
 impl Batch {
@@ -350,8 +350,8 @@ impl Batch {
         }
         if bytes > PAGE_BYTES { return Err("output bodies exceed 4 MiB".into()) }
         match self {
-            Self::Rows { after, through, rows } => Page::rows(after, through, rows),
-            Self::Piece { after, row } => Page::piece(after, row),
+            Self::Rows { after, through, offset, rows } => Page::rows(after, through, offset, rows),
+            Self::Piece { after, offset, row } => Page::piece(after, offset, row),
         }
     }
 }

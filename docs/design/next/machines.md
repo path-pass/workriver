@@ -283,8 +283,13 @@ the end of the stream confirms a report.
 The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 takes the agent id and the file identity (32 lower-case hex digits), never a path.
 Without a page it asks for the position. With a page it offers rows or one piece
-(services.md 8.1). A complete 200 answer contains the committed position as a
-JSON integer. The sender reads the answer to EOF. A 4xx answer refuses the
+(services.md 8.1). On 2026-12-16 the manager chose the same rule for pieces
+as for pages. A complete 200 answer is a JSON object. `seq` is the committed
+position. `bytes` and `parts` count the bytes and pieces stored for the next
+row. The next piece, including a last piece sent alone in a page, gives
+`offset` equal to `bytes` and part number `parts + 1`. If the start differs
+the answer gives the current state without storing the piece.
+The sender reads the answer to EOF. A 4xx answer refuses the
 request. A 5xx answer (including 503) means the service is unavailable. The
 sender keeps the reason and, as after a broken exchange, asks for the position
 again on reconnection. There is no separate retry loop.
