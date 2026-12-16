@@ -4391,7 +4391,7 @@ fn an_output_file_that_is_a_link_or_a_pipe_is_unreadable_and_answered_at_once() 
     let row = workriver_sidecar::file::Row { seq: 1, generation: 1, turn: 1, kind: "message".into(), at: "t".into(), body: json!({"text": "not the worker's"}), raw: None };
     w.commit(&workriver_sidecar::file::Tx { entries: vec![], rows: vec![row] }).unwrap();
     drop(w);
-    let path = format!("/api/agents/{worker}/output");
+    let path = format!("/api/agents/{worker}/output?raw=1");
     let asked = |what: &str| {
         let (port, path, user) = (s.port, path.clone(), user.clone());
         let (tx, rx) = std::sync::mpsc::channel();

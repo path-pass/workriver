@@ -123,7 +123,19 @@ pub fn output_pages() {
     let mut input: Vec<_> = bodies.iter().map(|s| ("delta", s.as_str())).collect();
     input.extend([("frame","{}"),("tool",exact.as_str()),("delta","{}"),("delta",large.as_str()),
         ("delta","{}"),("tool",tool.as_str()),("frame","{}")]);
-    let file = source(&path, &input);
+    let dir = c.data.join("agents").join(manager.as_str());
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    let same = dir.join("output.sqlite");
+    let file = source(&same, &input);
+    let user = c.user_token();
+    let read = |query: &str| c.ok("GET", &format!("/api/agents/{manager}/output?{query}"), &user, None);
+    // The sender has not been called. Even here, where the raw read
+    // reaches the source, ordinary reads must stop at the copy.
+    assert_eq!(read("row=1")["item"]["body"]["text"], "delta-1");
+    let empty = read("");
+    assert_eq!(empty["items"].as_array().unwrap().len(), 0, "source leaked before send");
+    fs::rename(same, &path).unwrap();
     let db = copy(&c.data);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
@@ -164,6 +176,9 @@ pub fn output_pages() {
                 assert!(result.unwrap());
             }
             assert_eq!(sender.position(), through);
+            if part == 1 {
+                assert_eq!(read("limit=1")["items"][0]["seq"], after, "unfinished row");
+            }
             let page = &request["page"];
             if part == 2 {
                 assert_eq!(page["Rows"]["offset"], sent.last().unwrap().1.len());
@@ -199,6 +214,37 @@ pub fn output_pages() {
         }
         assert!(!sender.send().await.unwrap());
         assert_eq!(sent.iter().map(|s| s.0).collect::<Vec<_>>(), (1..=507).filter(|n| *n != 502).collect::<Vec<_>>());
+        let expected = (1..=507).filter(|n| *n != 502).collect::<Vec<u64>>();
+        for (direction, start, next) in [("after", Some(&empty["upto"]), "newer"), ("before", None, "older")] {
+            let mut cursor = start.cloned();
+            let mut seen = Vec::new();
+            loop {
+                let mut query = "limit=120".to_owned();
+                if let Some(at) = cursor { query.push_str(&format!("&{direction}={}", at.as_str().unwrap())); }
+                let page = read(&query);
+                assert_eq!(page["file_changed"] == true, seen.is_empty() && direction == "after");
+                let items = page["items"].as_array().unwrap();
+                assert!(!items.is_empty());
+                for r in items {
+                    let seq = r["seq"].as_u64().unwrap();
+                    let (kind, body) = input[seq as usize-1];
+                    assert_eq!(r["kind"], kind);
+                    assert!(r.get("raw").is_none());
+                    if body.len() > PAGE_BYTES {
+                        assert_eq!(r["large"], json!({"body":body.len(),"raw":0}));
+                        assert!(r.get("body").is_none());
+                    } else {
+                        assert!(r["body"].to_string() == body, "body {seq}");
+                    }
+                }
+                let seqs = items.iter().map(|r| r["seq"].as_u64().unwrap());
+                if direction == "after" { seen.extend(seqs); } else { seen.splice(0..0, seqs); }
+                assert!(seen.len() <= expected.len());
+                cursor = page.get(next).cloned();
+                if cursor.is_none() { break }
+            }
+            assert_eq!(seen, expected);
+        }
         // The new sender would fit this entire row in one page. Resume
         // the old sender's shorter first piece at its byte boundary.
         let path = c.data.join("split");
@@ -217,6 +263,9 @@ pub fn output_pages() {
         assert_eq!(page["rows"][0]["Event"]["part"], 2);
         assert_eq!(page["rows"][0]["Event"]["body"], r#"bc""#);
         assert_eq!(sender.position(), 1);
+        let changed = read(&format!("after={}", empty["upto"].as_str().unwrap()));
+        assert_eq!(changed["items"][0]["body"], "字bc");
+        assert_eq!(changed["file_changed"], true);
 
         let large = format!(r#"{{"data":"{}","item":42}}"#, "x".repeat(PAGE_BYTES));
         let item = format!("{}ab", "字".repeat(341)); // 1025 bytes

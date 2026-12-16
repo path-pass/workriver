@@ -9,6 +9,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::database::Store;
 use super::{ReadHandle, Result, Schema, Table, Version};
 use crate::ids::AgentId;
+use crate::agents::output::{OutputPage, Where};
+use workriver_sidecar::file::{self, Got, Item, PAGE_BYTES, PAGE_ROWS};
 
 fn schema() -> Result<Schema> {
     Schema::new(vec![Version {
@@ -115,7 +117,68 @@ fn position(c: &Connection, agent: &str, file: &str) -> Result<Position> {
     Ok(stored.unwrap_or_default())
 }
 
+fn current(c: &Connection, agent: &str) -> Result<Option<(String, u64)>> {
+    Ok(c.query_row("SELECT file, seq FROM output_file WHERE agent_id=?1 ORDER BY no DESC LIMIT 1",
+        [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+}
+
+fn body(c: &Connection, agent: &str, file: &str, seq: u64) -> Result<serde_json::Value> {
+    let mut stmt = c.prepare_cached("SELECT body FROM output WHERE agent_id=?1 AND file=?2 AND seq=?3 ORDER BY part")?;
+    let mut rows = stmt.query(params![agent, file, seq])?;
+    let mut text = String::new();
+    while let Some(r) = rows.next()? {
+        text.push_str(&r.get::<_, String>(0)?);
+    }
+    Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
+}
+
 impl Output {
+    /// One snapshot. Walk just the headers in index order. Sum bytes of a
+    /// split row before deciding whether to fetch any of its body.
+    pub(crate) fn page(&self, agent: &AgentId, from: &Where, limit: usize) -> Result<OutputPage> {
+        let agent = agent.as_str();
+        let c = self.read.reader()?;
+        let tx = c.unchecked_transaction()?;
+        let Some((file, head)) = current(&tx, agent)? else { return Ok(OutputPage::empty()) };
+        let (page, changed) = from.in_file(&file);
+        let (cmp, order, bound) = match page {
+            file::Page::After(s) => (">", "ASC", s),
+            file::Page::Before(s) => ("<", "DESC", s),
+            file::Page::End => ("<=", "DESC", head),
+        };
+        let mut stmt = tx.prepare(&format!(
+            "SELECT seq, generation, turn, kind, at, unreadable, sum(length(CAST(body AS BLOB)))
+             FROM output WHERE agent_id=?1 AND file=?2 AND seq<=?3 AND seq {cmp} ?4
+             GROUP BY seq ORDER BY seq {order}"))?;
+        let mut rows = stmt.query(params![agent, file, head, bound])?;
+        let mut items = Vec::new();
+        let mut bytes = 0;
+        let mut through = match page { file::Page::After(s) => head.max(s), _ => 0 };
+        let limit = limit.clamp(1, PAGE_ROWS);
+        while let Some(r) = rows.next()? {
+            let size = r.get::<_, Option<usize>>(6)?.unwrap_or(0);
+            if items.len() == limit || (size <= PAGE_BYTES && bytes + size > PAGE_BYTES) {
+                through = items.last().map(Item::seq).unwrap();
+                break
+            }
+            let seq = r.get(0)?;
+            if r.get(5)? {
+                items.push(Item::Unreadable { seq });
+                continue
+            }
+            let (generation, turn, kind, at) = (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+            if size > PAGE_BYTES {
+                bytes += 64;
+                items.push(Item::Large { seq, generation, turn, kind, at, body: size, raw: 0 });
+            } else {
+                bytes += size;
+                items.push(Item::Row(file::Row { seq, generation, turn, kind, at, body: body(&tx, agent, &file, seq)?, raw: None }));
+            }
+        }
+        if !matches!(page, file::Page::After(_)) { items.reverse() }
+        Ok(OutputPage::of(file, page, changed, Got { items, through, head }))
+    }
+
     #[cfg(feature = "stand-in")]
     #[inline(never)]
     fn held_at(&self, committed: bool, agent: &str, through: u64) {

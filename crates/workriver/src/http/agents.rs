@@ -102,7 +102,8 @@ async fn output(State(e): State<Arc<Entry>>, called: Called, Path(agent): Path<S
         let (b, p) = (e.parts.b, &e.parts);
         b.read(|v| output::readable(b, v, &called.caller, p.me, &agent))?;
         Ok(axum::Json(match read {
-            Read::Page(from) => Output::Page(page(&output::page(p.data, &agent, &from, limit, raw)?, &of)),
+            Read::Page(from) if raw => Output::Page(page(&output::raw(p.data, &agent, &from, limit)?, &of)),
+            Read::Page(from) => Output::Page(page(&p.output.page(&agent, &from, limit).map_err(workriver_unit::Fault::from).map_err(Error::from)?, &of)),
             Read::Row(seq) => {
                 let item = output::row(p.data, &agent, seq)?.ok_or_else(|| Refusal::from(Error::Missing(Why::new("output.no_row", format!("agent {agent}'s output has no row {seq}")).with("seq", &seq))))?;
                 Output::Row(OutputRow { item: (&item).into() })

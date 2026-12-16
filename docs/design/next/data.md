@@ -474,8 +474,10 @@ The data service opens `output.sqlite` beside `workriver.sqlite`, with its own
 writer, readers and schema version. Both use WAL and `synchronous = FULL`. On
 macOS both use `fullfsync` and `checkpoint_fullfsync` in service and for latency
 measurements. Test fixtures and seed writes omit the two flushes (machines.md 3.3).
-The machine schedules sending as in services.md 8.1. Reading this copy on
-the page follows separately (8.2).
+The machine schedules sending as in services.md 8.1. The page reads the file
+with the highest `no` and only through its committed `seq`, in one snapshot.
+For a split row the list sums the byte lengths of the parts. It fetches no
+body above the page limit.
 
 **`output_file`** — key: `agent_id`, `file` (the identity of a file of the agent).
 `no` INTEGER counts from one per agent, in the order the data service first received
