@@ -40,6 +40,8 @@ fn schema() -> Result<Schema> {
 pub struct Output {
     writer: Mutex<Store>,
     read: ReadHandle,
+    #[cfg(feature = "stand-in")]
+    pub at_commit: std::sync::OnceLock<Box<dyn Fn(bool) + Send + Sync>>,
 }
 
 /// One whole event (part zero), a piece of its body, or just the number of an unreadable row.
@@ -96,6 +98,12 @@ fn position(c: &Connection, agent: &str, file: &str) -> Result<u64> {
 }
 
 impl Output {
+    #[cfg(feature = "stand-in")]
+    #[inline(never)]
+    fn held_at(&self, committed: bool) {
+        if let Some(at) = self.at_commit.get() { at(committed) }
+    }
+
     pub(crate) fn open(data: &Path) -> Result<Self> {
         Self::at(data, true)
     }
@@ -107,7 +115,10 @@ impl Output {
 
     fn at(data: &Path, durable: bool) -> Result<Self> {
         let store = Store::open(&data.join("output.sqlite"), &schema()?, durable)?;
-        Ok(Self { read: store.read_handle(), writer: Mutex::new(store) })
+        Ok(Self { read: store.read_handle(), writer: Mutex::new(store),
+            #[cfg(feature = "stand-in")]
+            at_commit: Default::default(),
+        })
     }
 
     pub fn position(&self, agent: &AgentId, file: &str) -> Result<u64> {
@@ -147,8 +158,12 @@ impl Output {
                     }
                 }
             }
+            #[cfg(feature = "stand-in")]
+            self.held_at(false);
             Ok(through)
         })?;
+        #[cfg(feature = "stand-in")]
+        self.held_at(true);
         Ok(stored)
     }
 }

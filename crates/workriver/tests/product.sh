@@ -11,8 +11,8 @@ target=$(mktemp -d "$base/product.XXXXXXXX")
 trap 'rm -rf -- "$target"' EXIT
 
 nm -C "$dev" > "$target/dev.symbols"
-for symbol in workriver_sidecar::testing:: workriver::dev::fake_harness workriver::agents::sidecars::held_at; do
-    grep -Fq "$symbol" "$target/dev.symbols" || { echo "invalid control: missing $symbol" >&2; exit 1; }
+for symbol in workriver_sidecar::testing:: workriver::dev::fake_harness workriver::agents::sidecars::held_at 'workriver::store::output::Output>?::held_at'; do
+    grep -Eq "$symbol" "$target/dev.symbols" || { echo "invalid control: missing $symbol" >&2; exit 1; }
     echo "development control found $symbol"
 done
 
@@ -26,7 +26,7 @@ product=$target/build/release/workriver
 nm -C "$product" > "$target/product.symbols"
 grep -Fq 'workriver_sidecar::host::' "$target/product.symbols"
 strings "$product" > "$target/product.strings"
-if grep -Eq 'workriver_sidecar::testing::|workriver::dev::|fake_harness|workriver::(agents::sidecars|link::server)::(Gates|held_at)' "$target/product.symbols" ||
+if grep -Eq 'workriver_sidecar::testing::|workriver::dev::|fake_harness|workriver::store::output::Output>?::held_at|workriver::(agents::sidecars|link::server)::(Gates|held_at)' "$target/product.symbols" ||
    grep -Eq -- '--fake-harness|FAKE_END|WORKRIVER_SIDECAR_FAIL|--seed-older' "$target/product.strings"; then
     echo 'development code in product' >&2
     exit 1

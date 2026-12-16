@@ -35,6 +35,10 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "O1", step: 2, data: Some("D-O1"), machine: None },
+    Row { point: "O2", step: 2, data: Some("D-O2"), machine: None },
+    Row { point: "O3", step: 2, data: Some("D-O3"), machine: None },
+    Row { point: "O4", step: 2, data: Some("D-O4"), machine: None },
     Row { point: "A1", step: 3, data: Some("D-A1"), machine: Some("M-A1") },
     Row { point: "A2", step: 3, data: Some("D-A2"), machine: Some("M-A2") },
     Row { point: "A3", step: 7, data: Some("D-A3"), machine: Some("M-A3") },
@@ -284,6 +288,12 @@ pub fn data_service(args: &[String]) -> i32 {
     let opened = data_up(&data);
     local::Remote::observe(root, &opened.opened);
     let bound = opened.opened.link().clone();
+    if point.starts_with('O') {
+        let dir = root.to_owned();
+        assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed| {
+            hold(&dir, if committed { "O3" } else { "O2" });
+        })).is_ok());
+    }
     if point == "A5" {
         let cut = bound.gates.cut.clone();
         let gates = root.to_owned();
@@ -300,6 +310,12 @@ pub fn data_service(args: &[String]) -> i32 {
         loop {
             std::thread::park();
         }
+    }
+    if point.starts_with('O') {
+        let case = Case::build(opened, data, port, None, false, false);
+        case.until("machine registered", End::Input, || bound.bound(&case.n.me));
+        fs::write(root.join("prepared"), "").unwrap();
+        loop { std::thread::park(); }
     }
     let mut c = Case::build(opened, data, port, None, false, true);
     if point == "A5" {
@@ -547,6 +563,9 @@ fn run(point: &str, cut: Option<&str>) {
     run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
+    if point.starts_with('O') {
+        return output::interrupt(&mut run, &root, port, gate, point, cut.is_some())
+    }
     let names = Names::read(&data);
     let manager = || {
         let id: String = ro(&data).query_row("SELECT id FROM agent WHERE role='manager'", [], |r| r.get(0)).unwrap();

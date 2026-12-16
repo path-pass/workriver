@@ -178,3 +178,108 @@ pub fn output_pages() {
         assert_eq!(sent.iter().map(|s| s.0).collect::<Vec<_>>(), (1..=507).filter(|n| *n != 502).collect::<Vec<_>>());
     });
 }
+
+/// Drive M7 one page at a time. The live machine registers and stays up
+/// throughout. There is no scheduled sender yet.
+pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListener, point: &str, cut: bool) {
+    use workriver::link::client::OutputSender;
+    use std::os::unix::net::UnixStream;
+    let data = root.join("data");
+    let socket = data.join("api.sock");
+    let machine = node::mid(node::A);
+    let (id, table): (String, String) = ro(&data).query_row(
+        "SELECT agent.id,machine.command_table FROM agent JOIN machine ON agent.machine_id=machine.id WHERE agent.role='manager' AND agent.state='closed'",
+        [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+    let agent = AgentId::parse(&id).unwrap();
+    let path = root.join("machine/source");
+    let file = source(&path, &[("delta","\"one\"")]);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let open = || rt.block_on(OutputSender::open(&path, &agent, &socket, &machine, &table)).unwrap();
+    let mut sender = open();
+    assert!(rt.block_on(sender.send()).unwrap());
+    assert_eq!(sender.position(), 1);
+    let piece = point == "O4";
+    let text = if piece { format!("\"{}字\"", "b".repeat(PAGE_BYTES)) } else { "\"two\"".to_string() };
+    Connection::open(&path).unwrap().execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,2,'delta','then',?1)", [&text]).unwrap();
+    let mut pending = None;
+    let mut held = None;
+    if piece {
+        assert!(rt.block_on(sender.send()).unwrap());
+        assert_eq!(sender.position(), 1);
+    } else {
+        let body = json!({"agent":id,"file":file,"page":{"Rows":{"after":1,"through":2,"rows":[
+            {"Event":{"seq":2,"part":0,"generation":1,"turn":2,"kind":"delta","at":"then","body":text}}]}}}).to_string();
+        let mut s = UnixStream::connect(&socket).unwrap();
+        write!(s, "POST /api/v1/output HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-workriver-machine: {machine}\r\nx-workriver-command-table: {table}\r\n\r\n", body.len()).unwrap();
+        let at = if point == "O1" { body.len()/2 } else { body.len() };
+        if point != "O1" { fs::write(root.join(point), "").unwrap(); }
+        s.write_all(&body.as_bytes()[..at]).unwrap();
+        if point != "O1" {
+            gate.set_nonblocking(true).unwrap();
+            s.set_nonblocking(true).unwrap();
+            held = Some(run.until(point, End::TestAction, || {
+                let mut buf = [0;4096];
+                match s.read(&mut buf) {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => incoming(&gate),
+                    Ok(n) => panic!("answer before {point}: {}", String::from_utf8_lossy(&buf[..n])),
+                    Err(e) => panic!("{e}"),
+                }
+            }));
+        }
+        pending = Some((s, body[at..].to_owned()));
+    }
+    println!("{point} reached");
+    if cut {
+        let mut service = run.data.take().unwrap();
+        service.kill();
+        println!("{point} data {} exited", service.child.id());
+    } else if let Some(mut held) = held {
+        held.write_all(&[1]).unwrap();
+    }
+    if let Some((mut s, rest)) = pending {
+        if !cut { s.write_all(rest.as_bytes()).unwrap(); }
+        s.set_nonblocking(true).unwrap();
+        let mut answer = Vec::new();
+        run.until("end of output answer", End::Event, || {
+            match s.read_to_end(&mut answer) {
+                Ok(_) => Some(()),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
+                Err(e) if cut && e.kind() == std::io::ErrorKind::ConnectionReset => Some(()),
+                Err(e) => panic!("{e}"),
+            }
+        });
+        let answer = String::from_utf8(answer).unwrap();
+        if cut { assert!(answer.is_empty()); }
+        else { assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("\r\n\r\n2"), "{answer}"); }
+    }
+    if cut {
+        run.data = Some(Service::start(root, "--link-data-service", port, point));
+        run.until("data service reopened", End::TestAction, || root.join("reopened").exists().then_some(()));
+    }
+    let mut resumed = open();
+    let at = if piece || cut && point != "O3" { 1 } else { 2 };
+    assert_eq!(resumed.position(), at);
+    let db = copy(&data);
+    let rows = || db.query_row("SELECT count(*), group_concat(body, '' ORDER BY seq,part) FROM output",
+        [], |r| Ok((r.get::<_,u64>(0)?, r.get::<_,String>(1)?))).unwrap();
+    let (count, prefix) = rows();
+    assert_eq!(count, at + u64::from(piece));
+    assert_eq!(db.query_row("SELECT count(*) FROM output o JOIN output_file f USING(agent_id,file) WHERE o.seq<=f.seq",
+        [], |r| r.get::<_,u64>(0)).unwrap(), at);
+    let complete = format!("\"one\"{text}");
+    let visible = if at == 1 { "\"one\"" } else { &complete };
+    let len = visible.len() + if piece { PAGE_BYTES } else { 0 };
+    assert!(prefix == complete[..len]);
+    println!("{point} queried {at}, stored {count}");
+    if !cut && piece { resumed = sender; }
+    if cut && piece { assert!(rt.block_on(resumed.send()).unwrap()); assert_eq!(resumed.position(), 1); }
+    if at == 1 { assert!(rt.block_on(resumed.send()).unwrap()); }
+    assert_eq!(resumed.position(), 2);
+    assert!(!rt.block_on(resumed.send()).unwrap());
+    let (count, actual) = rows();
+    assert_eq!(count, 2 + u64::from(piece));
+    assert!(actual == complete);
+    assert_eq!(open().position(), 2);
+    println!("{point} committed 2, stored {count}");
+    run.check();
+}
