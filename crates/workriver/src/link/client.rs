@@ -19,6 +19,10 @@ mod output;
 pub(crate) use output::seed;
 pub use output::{OutputError, OutputSender};
 
+pub(crate) fn backoff() -> Backoff {
+    Backoff::new(Duration::from_secs(1), SILENCE)
+}
+
 pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socket> {
     let mut request = format!("ws://localhost{}", wire::ENDPOINT).into_client_request()?;
     request.headers_mut().insert(wire::MACHINE, id.as_str().parse()?);
@@ -125,7 +129,7 @@ impl Client {
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
-        let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
+        let mut retry = backoff();
         loop {
             let lived = match self.open(path, remaining).await {
                 Err(e) => {
@@ -225,7 +229,7 @@ pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcom
 }
 
 async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
-    let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
+    let mut retry = backoff();
     while post(path, request, body).await != StatusCode::OK {
         time::sleep(retry.after(Duration::ZERO)).await;
     }

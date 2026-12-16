@@ -2,14 +2,17 @@
 //! queues another turn, even when that page turns out to have been empty.
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tokio::sync::{Notify, mpsc, watch};
+use tokio::time::{Instant, timeout_at};
+use workriver_sidecar::backoff::Backoff;
 use workriver_sidecar::protocol::ToDaemon;
 
 use super::{Machine, Up};
 use crate::agents::{Conn, Event};
 use crate::ids::AgentId;
-use crate::link::client::{OutputError, OutputSender};
+use crate::link::client::{OutputError, OutputSender, backoff};
 
 #[derive(Default)]
 struct Turns {
@@ -31,7 +34,8 @@ impl Machine {
         let mut turns = self.output.turns.lock().unwrap();
         if turns.waiting.insert(agent.clone()) {
             turns.order.push_back(agent.clone());
-            if turns.order.len() == 1 { self.output.ready.notify_waiters(); }
+            // The other agents in the queue may all be waiting to retry.
+            self.output.ready.notify_waiters();
         }
         #[cfg(feature = "stand-in")]
         if let Some((kind, n)) = _notice {
@@ -39,13 +43,13 @@ impl Machine {
         }
     }
 
-    fn next_output(&self) -> Option<AgentId> {
+    fn next_output(&self, retries: &HashMap<AgentId, (Instant, Backoff)>) -> Option<AgentId> {
         let mut turns = self.output.turns.lock().unwrap();
-        let Some(agent) = turns.order.pop_front() else {
-            #[cfg(feature = "stand-in")]
-            self.tap("empty");
-            return None
-        };
+        #[cfg(feature = "stand-in")]
+        if turns.order.is_empty() { self.tap("empty"); }
+        let now = Instant::now();
+        let next = turns.order.iter().position(|a| retries.get(a).is_none_or(|(at, _)| *at <= now))?;
+        let agent = turns.order.remove(next)?;
         turns.waiting.remove(&agent);
         Some(agent)
     }
@@ -78,19 +82,11 @@ impl Machine {
 
     pub(super) async fn output(self: std::sync::Arc<Self>, table: String, mut link: watch::Receiver<Option<mpsc::Sender<Up>>>) {
         loop {
-            let current = link.borrow_and_update().clone();
-            if let Some(up) = current {
+            if link.borrow_and_update().is_some() {
                 tokio::select! {
                     biased;
                     _ = link.changed() => {},
-                    result = self.walk(&table) => if let Err(error) = result {
-                        tracing::warn!(error = %format_args!("{error:#}"), "output interrupted, reopening the machine link");
-                        self.link.send_if_modified(|l| {
-                            if l.as_ref().is_none_or(|s| !s.same_channel(&up)) { return false }
-                            *l = None;
-                            true
-                        });
-                    }
+                    _ = self.walk(&table) => {},
                 }
                 #[cfg(feature = "stand-in")]
                 self.tap("left");
@@ -100,18 +96,22 @@ impl Machine {
         }
     }
 
-    async fn walk(&self, table: &str) -> anyhow::Result<()> {
+    async fn walk(&self, table: &str) {
         #[cfg(feature = "stand-in")]
         self.tap("walk");
-        for agent in self.sidecars.instance_dirs().map_err(anyhow::Error::msg)? {
-            self.queue_output(&agent, None);
-            #[cfg(feature = "stand-in")]
-            self.tap(&format!("scanned {agent}"));
+        match self.sidecars.instance_dirs() {
+            Ok(agents) => for agent in agents {
+                self.queue_output(&agent, None);
+                #[cfg(feature = "stand-in")]
+                self.tap(&format!("scanned {agent}"));
+            },
+            Err(error) => tracing::warn!(%error, "cannot list agent output, continuing with notices"),
         }
         #[cfg(feature = "stand-in")]
         self.tap("walked");
         let mut sending = HashMap::new();
         let mut stopped = HashSet::new();
+        let mut retries = HashMap::new();
         loop {
             #[cfg(feature = "stand-in")]
             self.tap("schedule");
@@ -125,11 +125,16 @@ impl Machine {
                 continue
             }
             let ready = self.output.ready.notified();
-            let Some(agent) = self.next_output() else {
-                ready.await;
+            let Some(agent) = self.next_output(&retries) else {
+                if let Some(at) = retries.values().map(|(at, _)| *at).min() {
+                    let _ = timeout_at(at, ready).await;
+                } else {
+                    ready.await;
+                }
                 continue
             };
             if stopped.contains(&agent) { continue }
+            let retry = retries.remove(&agent);
             let turn = async {
                 let mut sender = match sending.remove(&agent) {
                     Some(sender) => sender,
@@ -160,11 +165,19 @@ impl Machine {
                 Ok::<_,OutputError>(())
             }.await;
             if let Err(e) = turn {
-                if let OutputError::Unavailable(why) = e { return Err(why.context(format!("agent {agent}"))) }
                 tracing::warn!(%agent, error = %e, "cannot send agent output");
                 #[cfg(feature = "stand-in")]
                 self.tap(&format!("failed {agent} {e}"));
-                if matches!(e, OutputError::Refused(_)) { stopped.insert(agent); }
+                match e {
+                    OutputError::Unavailable(_) => {
+                        let mut wait = retry.map_or_else(backoff, |(_, wait)| wait);
+                        let at = Instant::now() + wait.after(Duration::ZERO);
+                        self.queue_output(&agent, None);
+                        retries.insert(agent, (at, wait));
+                    }
+                    OutputError::Refused(_) => { stopped.insert(agent); }
+                    OutputError::Source(_) => {}
+                }
             }
         }
     }

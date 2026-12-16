@@ -529,7 +529,10 @@ was given each start's tokens with the order to start it; the token itself is no
   whose sidecars never come back. The hello names the agent, the file gives
   its identity. A hello, a head, a disconnect or a child exit puts the agent
   in the queue once. Taking its turn clears its place, so another head during
-  the read or the answer can put it back. There is no periodic walk.
+  the read or the answer can put it back. There is no periodic walk. On
+  2026-12-16 the manager chose to retry an unavailable exchange for that
+  agent alone (machines.md 3.4). An approval may be waiting in the very
+  page that failed, with no new row to announce it again.
 - **Output yields to everything else**. Before starting the next page or
   piece the sender waits for the machine's report queue to be empty. It
   takes one page or piece per agent in turn. This does not interrupt a page

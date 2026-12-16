@@ -290,9 +290,8 @@ row. The next piece, including a last piece sent alone in a page, gives
 `offset` equal to `bytes` and part number `parts + 1`. If the start differs
 the answer gives the current state without storing the piece.
 The sender reads the answer to EOF. A 4xx answer refuses the
-request. A 5xx answer (including 503) means the service is unavailable. The
-sender keeps the reason and, as after a broken exchange, asks for the position
-again on reconnection. There is no separate retry loop.
+request. A 5xx answer (including 503), a broken exchange or an unreadable
+answer means the service is unavailable.
 The service refuses a malformed page with a 4xx answer and the reason before
 checking for a replay or a gap.
 
@@ -306,13 +305,18 @@ binding the connection. The machine waits for it before starting the walk.
 Wrong ownership or identity refuses the request. A closed start's
 history is still accepted. A refusal or read failure gives the reason.
 
-An unavailable answer ends this link. Its usual reopening starts another
-walk and asks the position again. On a refusal the machine logs the agent
-and the reason and skips that agent for the rest of the connection.
+On 2026-12-16 the manager decided that output never ends the machine link.
+The machine logs the agent and the reason. On unavailability it puts that
+agent back in the queue and asks for the position again after the link's
+usual backoff (1 s, doubling to 30 s on consecutive failures). Other agents
+keep their turns. A new notice cannot shorten the pause, and none is needed
+to send again. A successful turn clears the wait. A refusal skips that agent
+for the rest of the connection. If listing the directories fails, the machine
+logs the error and works from notices until the next connection's walk.
 A missing file identity is a local read error. The machine reports it
 against the agent without querying the service. The next notice can find
-the identity the writer has since given the file. There is no timer for
-either failure.
+the identity the writer has since given the file. No timer retries a local
+read error.
 
 ### 3.5 An agent's command under its harness's sandbox
 

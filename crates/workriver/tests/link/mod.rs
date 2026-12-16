@@ -11,7 +11,7 @@ use workriver::link::SILENCE;
 mod local;
 pub mod day;
 mod output;
-pub use output::{output_boundary, output_pages, live_rows, stopped_machine, turns};
+pub use output::{output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns};
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
