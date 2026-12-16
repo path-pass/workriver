@@ -225,6 +225,30 @@ async function smallPages(page: Page, limit: number) {
   })
 }
 
+test.describe('a split output row', () => {
+  // Extend just the sidecar fixture before startup. The real sender brings the rows across.
+  test.use({ seeded: { profile: 'small', options: { edit: `
+    ATTACH (SELECT substr(file, 1, length(file)-length('workriver.sqlite')) || 'agents/' || a.id || '/output.sqlite'
+            FROM pragma_database_list, agent a JOIN intent i ON a.intent_id=i.id JOIN project p ON i.project_id=p.id
+            WHERE pragma_database_list.name='main' AND p.title='harbor' AND i.no=13 AND a.name='worker-1') AS source;
+    INSERT INTO source.event(generation,turn,kind,at,body) VALUES
+      (1,1,'notice','2026-01-01T00:00:00Z','{"text":"before split","show":true}'),
+      (1,1,'notice','2026-01-01T00:00:01Z',json_object('text',hex(zeroblob(3*1024*1024)),'show',json('true'))),
+      (1,1,'notice','2026-01-01T00:00:02Z','{"text":"after split","show":true}');` } } })
+
+  test('the whole size between its two neighbours', async ({ page, d }) => {
+    const i = await intentOf(d, 13)
+    const w = (await i.live()).find(a => a.name === 'worker-1')!
+    await openAgents(page, d, i, w.id)
+    const rows = output(page).locator('[data-seq][data-kind="notice"]').filter({ hasText: /before split|too large to show here|after split/ })
+    await expect(rows.last()).toContainText('after split')
+    await expect(rows).toHaveCount(3)
+    expect(await rows.allTextContents()).toEqual([
+      expect.stringContaining('before split'), expect.stringMatching(/notice, 6\s*MB,/), expect.stringContaining('after split'),
+    ])
+  })
+})
+
 test('the output opens at its end, reads older pages above as it is scrolled up, and names its task', async ({ page, d }) => {
   const i = await intentOf(d, 13)
   const w = (await i.live()).find(a => a.name === 'worker-1')!
