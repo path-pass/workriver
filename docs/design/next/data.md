@@ -474,8 +474,8 @@ The data service opens `output.sqlite` beside `workriver.sqlite`, with its own
 writer, readers and schema version. Both use WAL and `synchronous = FULL`. On
 macOS both use `fullfsync` and `checkpoint_fullfsync` in service and for latency
 measurements. Test fixtures and seed writes omit the two flushes (machines.md 3.3).
-The store below is in place. Sending pages and serving them to the page follow
-separately (services.md 8.1, 8.2).
+The store and the machine interface are in place. Scheduling and the page
+read follow separately (services.md 8.1, 8.2).
 
 **`output_file`** — key: `agent_id`, `file` (the identity of a file of the agent).
 `no` INTEGER counts from one per agent, in the order the data service first received
@@ -494,7 +494,10 @@ could not be read has only its key (part 0) and `unreadable` INTEGER set to 1.
 For all other rows it is 0. The user's decision U22 keeps `delta` rows.
 
 The manager chose to store the tool identifier (`item` TEXT) on the whole
-row or its first piece for file approvals. There is no size column. The byte
+row or its first piece for file approvals. In version 1 the index
+`output_item` covers `agent_id, file, generation, item, seq` for non-null items.
+A piece may already be stored above the file's position. Only rows at or
+below that position are complete. There is no size column. The byte
 lengths of the pieces give the total. On 2026-12-16 the user deferred opening
 a large row in pieces from the list. All pieces are still kept.
 

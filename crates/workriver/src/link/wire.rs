@@ -307,3 +307,45 @@ pub(super) struct Processes {
     pub request: String,
     pub result: Result<Seen, String>,
 }
+
+/// M7. Omitting the page asks where to start.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Output {
+    pub agent: AgentId,
+    pub file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<Batch>,
+}
+
+use crate::store::output::{Page, Row};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) enum Batch {
+    Rows { after: u64, through: u64, rows: Vec<Row> },
+    Piece { after: u64, row: Row },
+}
+
+impl Batch {
+    pub fn checked(self) -> Result<Page, String> {
+        use workriver_sidecar::file::{FRAME, PAGE_BYTES, PAGE_ROWS};
+        let rows = match &self {
+            Self::Rows { rows, .. } => rows.as_slice(),
+            Self::Piece { row, .. } => std::slice::from_ref(row),
+        };
+        if rows.len() > PAGE_ROWS { return Err(format!("more than {PAGE_ROWS} rows")) }
+        let mut bytes = 0;
+        for row in rows {
+            if let Row::Event { kind, body, .. } = row {
+                if kind == FRAME { return Err("a frame stays on its machine".into()) }
+                bytes += body.len();
+            }
+        }
+        if bytes > PAGE_BYTES { return Err("output bodies exceed 4 MiB".into()) }
+        match self {
+            Self::Rows { after, through, rows } => Page::rows(after, through, rows),
+            Self::Piece { after, row } => Page::piece(after, row),
+        }
+    }
+}

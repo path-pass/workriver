@@ -9,6 +9,8 @@ use workriver_sidecar::process::start;
 use workriver::link::SILENCE;
 
 mod local;
+mod output;
+pub use output::output_boundary;
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {

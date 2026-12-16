@@ -32,6 +32,7 @@ fn schema() -> Result<Schema> {
                 agent_id TEXT NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL, part INTEGER NOT NULL,
                 generation INTEGER, turn INTEGER, kind TEXT, at TEXT, body TEXT, item TEXT,
                 unreadable INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(agent_id, file, seq, part));
+            CREATE INDEX output_item ON output(agent_id, file, generation, item, seq) WHERE item IS NOT NULL;
         "),
     }])
 }
@@ -42,7 +43,8 @@ pub struct Output {
 }
 
 /// One whole event (part zero), a piece of its body, or just the number of an unreadable row.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Row {
     Event { seq: u64, part: u32, generation: u32, turn: u32, kind: String, at: String, body: String, item: Option<String> },
     Unreadable { seq: u64 },

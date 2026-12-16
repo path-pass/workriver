@@ -61,6 +61,7 @@ impl Listener {
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
         let app = Router::new().route(wire::ENDPOINT, get(upgrade))
             .route("/api/v1/sidecar", post(sidecar))
+            .route("/api/v1/output", post(output))
             .route("/api/v1/outcome", post(outcome))
             .route("/api/v1/processes", post(processes))
             .route("/api/v1/harnesses", post(harnesses))
@@ -603,6 +604,50 @@ impl Drop for Binding<'_> {
         if bound.get(&self.id).is_some_and(|b| Arc::ptr_eq(&b.opening, &self.opening)) {
             self.server.lost(bound.remove(&self.id).unwrap());
         }
+    }
+}
+
+/// M7 is history, including output from a start that has already ended.
+async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(request): axum::Json<wire::Output>) -> Response {
+    use StatusCode as S;
+    let Some(&(parts, _)) = server.data.get() else { return (S::SERVICE_UNAVAILABLE, "service not ready").into_response() };
+    if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) {
+        return (S::UNAUTHORIZED, "wrong machine").into_response()
+    }
+    let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else {
+        return (S::BAD_REQUEST, "missing command table").into_response()
+    };
+    let wire::Output { agent, file, page } = request;
+    if file.len() != 32 || !file.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return (S::BAD_REQUEST, "invalid output file identity").into_response()
+    }
+    let page = match page.map(wire::Batch::checked).transpose() {
+        Ok(page) => page,
+        Err(reason) => return (S::BAD_REQUEST, reason).into_response(),
+    };
+    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
+        let (machine, owner) = parts.b.read(|v| {
+            Ok::<_, workriver_unit::Fault>((projects::machine(parts.b, v, parts.me)?,
+                crate::agents::agent(parts.b, v, &agent)?.and_then(|a| a.machine)))
+        })?;
+        let Some(m) = machine.filter(|m| m.state == projects::MachineState::Active) else {
+            return Ok((S::UNAUTHORIZED, "unknown or removed machine").into_response())
+        };
+        let Some(known) = m.command_table else {
+            return Ok((S::SERVICE_UNAVAILABLE, "machine not registered yet").into_response())
+        };
+        if known != table { return Ok((S::UNAUTHORIZED, "wrong command table").into_response()) }
+        if owner.as_ref() != Some(parts.me) { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
+        let stored = match page {
+            Some(page) => parts.output.append(&agent, &file, &page)?,
+            None => parts.output.position(&agent, &file)?,
+        };
+        Ok(axum::Json(stored).into_response())
+    }).await;
+    match result {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(e)) => (S::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => (S::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
 

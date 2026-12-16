@@ -504,14 +504,21 @@ was given each start's tokens with the order to start it; the token itself is no
    `raw`. A row larger than a page is sent in pieces by the reader's `part`; a row that
    cannot be read is sent as that; a page with no rows moves the position to the `seq`
    the read looked up to.
-3. The data service appends to the output file in one transaction per page and moves the
-   position with it.
+3. M7 (machines.md 3.4) asks for the committed position first. A page names
+   `after` and `through`. Every whole row lies in `(after, through]`. The limit
+   counts body bytes, excluding the envelope. Before a large row, the sender
+   finishes the preceding rows and any skipped frames. Each piece ends between
+   UTF-8 characters and travels alone. A non-final piece names `after` and the
+   row at `after + 1`. Only the last travels as a page through that row.
+   The data service commits each page or piece before answering. Only a complete
+   row advances the position past it. After interruption the sender queries again
+   and may start the row at piece one. A repeated piece is kept once.
 4. The page is told that output changed, and reads after the last position it has.
 
 - **A row of output is named by its agent, its file and its `seq`** (S8). A file made
   again has another identity and a `seq` that starts over; the data service notes each
-  file of an agent in the order it first stores from it. A reader's position is the
-  file's order and a `seq`, so every row is reached once, in order, across files. A row sent in pieces is stored as its pieces, the piece's number in the key (a whole row is piece 0); a row that cannot be read is stored as one marked row without a body **(designer)**.
+  file in the order it first receives a page from it. The manager left history
+  across files to L4. For now a reader sees the current file only. A row sent in pieces is stored as its pieces, the piece's number in the key (a whole row is piece 0); a row that cannot be read is stored as one marked row without a body **(designer)**.
 - **Output yields to everything else**: a page of it is sent only when nothing else
   waits. So it has no bound on how far behind it can be, and a row the main file already
   names (an approval's whole request) shows "not arrived yet" until it comes.
@@ -525,6 +532,7 @@ was given each start's tokens with the order to start it; the token itself is no
 | The mapped rows | Kept | Kept |
 | `raw` | Kept, whole | Not there in this version. Shown only while the machine can be reached |
 | `delta` rows | Kept | Kept. Removing them is considered only if their measured share is large |
+| Delivery entries and frame rows | Kept | Never sent as output |
 | Attachments | — | Their bytes, in a directory beside the two files |
 
 Nothing is deleted anywhere in this version. The always-on machine's disk holds the
