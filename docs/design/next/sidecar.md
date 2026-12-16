@@ -126,9 +126,10 @@ flowchart LR
   on the socket file. This replaces the single process order in 14.1.1.
 - **It ends the previous sidecars** before it opens its WebSocket to the data service.
   It lists the processes and the instance directories under `agents/` before any send.
-  Failure to list either stops the start. A free instance lock proves the sidecar gone
-  (6.0, B1). For a held lock whose file does not yet identify a live sidecar of the
-  recorded start, it looks again every `look_first` (250 ms), for at most `look_most`
+  Failure to list either stops the start. A free instance lock proves that no sidecar
+  can still act for that agent (6.0, B1). Its process may still be exiting.
+  For a held lock whose file does not yet identify a live sidecar of the recorded
+  start, it looks again every `look_first` (250 ms), for at most `look_most`
   (5 s) across all such locks. The process named by the file must have a descriptor
   of that file open. This does not prove which process holds the lock. The send checks
   the exact marker in the process's own environment (6.2). It sends only KILL, once.
@@ -3014,8 +3015,8 @@ sequenceDiagram
   | The same | The fence is the entry's; the lock is held | Its sidecar is the hand: the sequence below, only when the order names the sidecar (the entry the list marked as it) and it agrees now. Otherwise nothing is sent: `unverifiable`, "sidecar not identified" (step 2), with "its sidecar holds the agent" when the order names none |
 
 - **Ending a start that does not answer is one sequence, and at each step one hand.**
-  1. The lock is tried, once. **Free** (the sidecar is gone and something it left lives: 2.6
-     case 2): the machine service holds it and is the hand; step 4.
+  1. The lock is tried, once. **Free** (6.0, B1): the machine service holds it and
+     is the hand; step 4.
   2. **Held: the sidecar is the hand, and the machine service's whole part is one signal to it.**
      **"The sidecar" is believed only when three things agree** (2.3; 6.0, rule A item 1
      and B1), compared field by field before each of the two signals to it: **the entry
@@ -3035,9 +3036,7 @@ sequenceDiagram
      then act as the hand; the lock comes free with it. Still held 3 s later: the
      entries not yet settled are `unverifiable` ("its sidecar still holds the agent").
      **The lock can come free before the sidecar exits.** Once the machine service
-     takes it, it sends no further signal to the sidecar. For the receipt it checks
-     for that process's exit in what remains of the same TERM or KILL interval.
-     If the interval runs out and the final check still finds it running, it is `alive`.
+     holds it, the sidecar's entry is one more entry of step 4.
   4. **With the lock, the fence is read, then each entry left is checked again**: gone,
      `ended` (the sidecar's own close ended it); otherwise TERM, 2 s, KILL, 3 s.
 
@@ -3108,13 +3107,14 @@ sequenceDiagram
 ### 6.5 What the machine service ends by itself (decision 88)
 
 The user's rule stands: ending a leftover process is the user's. The one exception the
-user decided is **the harness our own sidecar recorded, when that sidecar is certainly
-gone** (2.6, case 2). Both rules hold it as they hold everything else. The tie is rule
+user decided is **the harness our own sidecar recorded, when that sidecar can no longer act
+for the agent** (2.6, case 2). Both rules hold it as they hold everything else. The tie is rule
 A's first: `harness.json` is the maker's own record of the process it made, written
 under the agent's lock with the start number and the boot. The hand is rule B's: the
-look takes the agent's lock, without a wait, and holds it through any signal; a lock
-that is free proves the sidecar gone (6.0, B1); the fence is that `harness.json` names
-the start number `launch.json` names.
+look takes the agent's lock, without a wait, and holds it through any signal. A free
+lock proves that no sidecar can still act for that agent (6.0, B1). Its process may
+still be exiting. The fence is that `harness.json` names the start number `launch.json`
+names.
 Only `harness.json` names the harness left behind, with no independent check of who started it.
 
 1. When the lock is taken and `harness.json` names this start and a live process

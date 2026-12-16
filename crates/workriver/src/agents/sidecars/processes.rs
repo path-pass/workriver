@@ -64,7 +64,8 @@ impl Sidecars {
         };
 
         // A child inherits the lock at fork and writes its Holder after exec.
-        // Check those locks together. A free lock proves the sidecar gone (B1).
+        // Check those locks together. A free lock proves that no sidecar can
+        // still act for that agent (B1). Its process may still be exiting.
         let mut sent = Vec::new();
         let by = Instant::now() + self.s.bounds.look_most;
         loop {
@@ -109,11 +110,12 @@ impl Sidecars {
             std::thread::sleep(self.s.bounds.look_first.min(by.saturating_duration_since(Instant::now())));
         }
 
-        // One deadline for all the sends. Only the lock proves the sidecar gone.
+        // One deadline for all the locks. Once free, each proves that the
+        // sidecar can no longer act for its agent, even if it is still exiting (B1).
         let by = Instant::now() + sweep::AFTER_KILL;
         for (agent, generation) in sent {
             let mut turn = self.exec.hands.turn(&agent);
-            if !self.exec.free_within(&mut turn, &self.dir(&agent), by.saturating_duration_since(Instant::now()), || true) {
+            if !self.exec.free_within(&mut turn, &self.dir(&agent), by.saturating_duration_since(Instant::now())) {
                 keep(&agent, Some(generation), "the instance lock could not be taken after KILL");
             }
         }

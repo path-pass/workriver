@@ -72,7 +72,7 @@ fn sidecar_deadline(from: Instant, bounds: Bounds) -> Instant {
     from + bounds.young + sidecars::LOCK_GRACE + sidecars::AFTER_KILL + READ_BACK
 }
 
-// sweep.rs:742–749, carry: end the other entries after the lock, with one read-back in all.
+// Step 4 ends all remaining entries together, with one read-back in all.
 fn carry_deadline(from: Instant, bounds: Bounds) -> Instant {
     sidecar_deadline(from, bounds) + sidecars::AFTER_TERM + sidecars::AFTER_KILL
 }
@@ -4708,6 +4708,15 @@ fn u1() {
 /// harness starts after the list was read** (the `spawner`'s, at the sidecar's TERM) is ended
 /// by the sidecar and is not in the receipt.
 fn u2() {
+    sweep_after_unlock(true);
+}
+
+/// The sidecar remains running after unlocking until the sweep ends it.
+fn sidecar_held_after_unlock() {
+    sweep_after_unlock(false);
+}
+
+fn sweep_after_unlock(release_on_read: bool) {
     {
         let owner = Owner::new();
         let data = owner.data.clone();
@@ -4722,21 +4731,29 @@ fn u2() {
         let action = ActionId("order:u2".into());
         let hold = xdir.join("hold-after-unlock");
         std::fs::write(&hold, "").unwrap();
-        *guard(&held.release_on_read) = Some((sidecar.0, hold));
+        if release_on_read {
+            *guard(&held.release_on_read) = Some((sidecar.0, hold));
+        }
         let sweep_by = carry_deadline(Instant::now(), c.local().bounds());
         c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
         c.until("the sweep's Swept", End::By(sweep_by), || (!taps.swept_of(&action.0).is_empty()).then_some(()));
         let by = marker_deadline(Instant::now());
-        assert_eq!(*guard(&held.sends), vec![(sidecar.0, libc::SIGTERM)], "one TERM, to the sidecar");
         let late = late_of(&xdir, 1).expect("the spawner wrote both children before the sweep ended");
         assert!(file_rows(&xdir).iter().any(|r| r.kind == "closed"), "the sidecar's closed row");
         let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
         let outcome = rec.outcome.unwrap();
+        let running = alive(sidecar.0, sidecar.1);
+        let mut expected = vec![(sidecar.0, libc::SIGTERM)];
+        if !release_on_read {
+            expected.push((sidecar.0, libc::SIGKILL));
+        }
+        assert_eq!(*guard(&held.sends), expected, "receipt: {outcome}, sidecar still running: {running}");
+        assert!(!running, "receipt: {outcome}, sidecar still running: {running}");
         assert!(pids(&outcome, "unverifiable").is_empty() && pids(&outcome, "alive").is_empty(), "every entry gone: {outcome}");
         assert!(guard(&held.release_on_read).is_none());
         let ended = pids(&outcome, "ended");
         assert!(mine.iter().all(|e| ended.contains(&e.pid)), "{outcome}");
-        assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
+        assert!(!s.alive("far"));
         c.closed(&x, 1, End::By(by));
         let marked = late["late-marked"];
         assert!(!alive(marked.0, marked.1), "ended by the sidecar");
@@ -5828,6 +5845,7 @@ const CASES: &[(&str, fn())] = &[
     ("old_held", old::held),
     ("old_surviving", old::surviving),
     ("exited_before_reaping", exited_before_reaping),
+    ("sidecar_held_after_unlock", sidecar_held_after_unlock),
     ("killed_while_held", owner::killed_while_held),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("D-A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("M-A6"),
     link_case!("M-A1"), link_case!("M-A2"), link_case!("M-A3"), link_case!("M-A4"), link_case!("M-A5"),

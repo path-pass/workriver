@@ -718,13 +718,17 @@ impl Exec {
                     m.later.extend(bound.iter().map(|e| unverifiable(e, INTERRUPTED_ENTRY)));
                     self.issue(m, now)?;
                     set.signal(table, libc::SIGTERM);
-                    if !self.free_within(&mut turn, &dir, self.s.bounds.young + LOCK_GRACE, || set.gone(table)) {
+                    if !self.free_within(&mut turn, &dir, self.s.bounds.young + LOCK_GRACE) {
                         if agrees(marked).is_ok() {
                             set.signal(table, libc::SIGKILL);
                         }
-                        self.free_within(&mut turn, &dir, AFTER_KILL, || set.gone(table));
+                        self.free_within(&mut turn, &dir, AFTER_KILL);
                     }
-                    add(&mut out, set.outcome(table));
+                    if turn.locked() {
+                        sets.push(set);
+                    } else {
+                        add(&mut out, set.outcome(table));
+                    }
                     None
                 }
             },
@@ -763,17 +767,15 @@ impl Exec {
             .is_some_and(|id| id.pid == e.pid && id.start == e.start && id.boot == e.boot)
     }
 
-    /// Return whether we took the lock. The sidecar can drop it before it exits.
-    /// A sweep needs both facts for its receipt, within the same signal deadline.
-    /// Only a lock still held by the sidecar can call for KILL (6.4).
-    pub(super) fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration, mut settled: impl FnMut() -> bool) -> bool {
+    /// Return whether we took the lock. The sidecar can drop it before it exits (6.4).
+    pub(super) fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration) -> bool {
         let by = Instant::now() + d;
         loop {
-            if (turn.locked() || matches!(turn.try_lock(dir), Tried::Taken)) && settled() {
+            if matches!(turn.try_lock(dir), Tried::Taken) {
                 return true;
             }
             if Instant::now() >= by {
-                return turn.locked();
+                return false;
             }
             std::thread::sleep(POLL);
         }
