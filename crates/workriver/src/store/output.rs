@@ -495,10 +495,18 @@ mod tests {
         assert_eq!(out.append(&a, "f", &rows(0, 0, vec![])).unwrap().seq, 0);
         assert_eq!(out.append(&a, "f", &rows(0, 10, vec![])).unwrap().seq, 10);
         assert_eq!(count(&out), 0);
+        let empty = out.page(&a, &Where::End, 1).unwrap();
+        assert!(empty.items.is_empty() && empty.upto.seq == 10);
         assert_eq!(out.append(&a, "f", &rows(10, 12, vec![Row::Unreadable { seq: 11 }, delta(12)])).unwrap().seq, 12);
         assert_eq!(out.append(&a, "f", &rows(12, 13, vec![delta(13)])).unwrap().seq, 13);
         assert_eq!(out.position(&a, "f").unwrap().seq, 13);
         assert_eq!(count(&out), 3);
+        // A trailing frame advances the cursor without leaving a page of nothing.
+        out.append(&a, "f", &rows(13, 14, vec![])).unwrap();
+        let page = out.page(&a, &Where::After(empty.upto), 3).unwrap();
+        assert!(matches!(page.items[0], Item::Unreadable { seq: 11 }));
+        assert_eq!((page.items.len(), page.newer, page.upto.seq), (3, None, 14));
+        assert_eq!(out.page(&a, &Where::End, 3).unwrap().older, None);
         let c = out.read.reader().unwrap();
         assert!(c.query_row("SELECT unreadable=1 AND body IS NULL AND kind IS NULL FROM output WHERE seq=11 AND part=0",
             [], |r| r.get::<_, bool>(0)).unwrap());

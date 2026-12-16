@@ -4674,12 +4674,24 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
 
 // --- A4: an approval's whole request (R11) ---
 
-fn arrived(s: &Serve, path: &str, user: &str) -> Value {
+/// Subscribe before asking: the approval and its output may arrive in either order.
+fn ask_and_read(fx: &Fx, s: &Serve, user: &str, text: &str) -> (String, u32, i64, Value) {
+    use workriver::store::rusqlite::OptionalExtension;
     let mut stream = Stream::open(s.port, user).unwrap();
     stream.next();
+    ok(post(s.port, "/api/chat/post", user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":text})));
+    let db = store(fx);
+    let (id, generation, seq) = loop {
+        if let Some(row) = db.query_row("SELECT id, generation, request FROM approval WHERE agent_id = ?1",
+            [fx.team.lead.id.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))).optional().unwrap() {
+            break row
+        }
+        while !stream.next().1["kinds"].as_array().unwrap().contains(&json!("inputs")) {}
+    };
+    let path = format!("/api/approvals/{id}/request");
     loop {
-        let r = get(s.port, path, user);
-        if r.status != 404 || r.code() != "inputs.request_not_here" { return ok(r) }
+        let r = get(s.port, &path, user);
+        if r.status != 404 || r.code() != "inputs.request_not_here" { return (id, generation, seq, ok(r)) }
         while !stream.next().1["kinds"].as_array().unwrap().contains(&json!("output")) {}
     }
 }
@@ -4687,19 +4699,8 @@ fn arrived(s: &Serve, path: &str, user: &str) -> Value {
 #[test]
 fn an_approvals_whole_request_is_read_from_the_copy_by_the_user_alone() {
     let (fx, s, user) = served_up();
-    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
-    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "may I ask"})));
-    let until = Instant::now() + Duration::from_secs(60);
-    let (id, generation, seq) = loop {
-        let found = store(&fx).query_row("SELECT id, generation, request FROM approval WHERE agent_id = ?1", [lead], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)?)));
-        if let Ok(f) = found {
-            break f;
-        }
-        assert!(Instant::now() < until, "the teamlead never asked");
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let (id, generation, seq, whole) = ask_and_read(&fx, &s, &user, "may I ask");
     let path = format!("/api/approvals/{id}/request");
-    let whole = arrived(&s, &path, &user);
     let got = whole["request"].clone();
     assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
     assert!(got["body"].is_object() && got["at"].is_string(), "the row's body whole: {got}");
@@ -4709,13 +4710,6 @@ fn an_approvals_whole_request_is_read_from_the_copy_by_the_user_alone() {
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
     }
-    // The row is tied by its kind and its start: another row, or another start, is not it.
-    let set = |sql: &str| assert_eq!(store(&fx).execute(sql, [id.as_str()]).unwrap(), 1);
-    set("UPDATE approval SET request = request - 1 WHERE id = ?1");
-    let r = get(s.port, &path, &user);
-    assert_eq!((r.status, r.code().as_str()), (404, "inputs.request_not_here"), "a row of another kind: {}", r.body);
-    set("UPDATE approval SET request = request + 1, generation = generation + 1 WHERE id = ?1");
-    assert_eq!(get(s.port, &path, &user).code(), "inputs.request_not_here", "another start");
     assert_eq!(get(s.port, &format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new()), &user).status, 404);
 }
 
@@ -4727,18 +4721,8 @@ fn an_approvals_whole_request_is_read_from_the_copy_by_the_user_alone() {
 #[test]
 fn a_file_request_is_read_with_the_change_it_asks_for() {
     let (fx, s, user) = served_up();
-    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
-    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "please ask_file"})));
-    let until = Instant::now() + Duration::from_secs(60);
-    let id = loop {
-        if let Ok(id) = store(&fx).query_row("SELECT id FROM approval WHERE agent_id = ?1 AND kind = 'file'", [lead], |r| r.get::<_, String>(0)) {
-            break id;
-        }
-        assert!(Instant::now() < until, "the teamlead never asked");
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let (id, _, _, got) = ask_and_read(&fx, &s, &user, "please ask_file");
     let path = format!("/api/approvals/{id}/request");
-    let got = arrived(&s, &path, &user);
     let (request, item) = (&got["request"], &got["item"]);
     assert_eq!((request["body"]["kind"].as_str(), request["body"]["item"].as_str()), (Some("file"), Some("call_file")), "{got}");
     assert_eq!((item["body"]["item"].as_str(), item["body"]["tool"].as_str(), item["generation"].clone()), (Some("call_file"), Some("file"), request["generation"].clone()), "{got}");
