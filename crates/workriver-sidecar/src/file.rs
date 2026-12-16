@@ -369,6 +369,8 @@ impl Writer {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
+        #[cfg(target_os = "macos")]
+        conn.pragma_update(None, "checkpoint_fullfsync", true)?;
         match format_of(&conn)? {
             Some(f) if f != FORMAT => return Err(OpenError::Format(f)),
             Some(_) => {}
@@ -910,6 +912,17 @@ pub struct Ran {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn writer_flushes_at_checkpoints_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (writer, _) = Writer::open(&dir.path().join("output.sqlite"), 1).unwrap();
+        let get = |key| writer.conn.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(get("checkpoint_fullfsync"), 1);
+        assert_eq!(get("fullfsync"), 0);
+        assert_eq!(get("synchronous"), 2);
+    }
 
     #[test]
     fn every_reason_reads_back_as_it_is_spelled() {

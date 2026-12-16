@@ -753,10 +753,17 @@ sidecar's package**: it is the one place outside the store package that holds an
 ([services.md](services.md) U6).
 
 **What "durable" means here, and its limit.** A committed transaction survives the
-sidecar being killed, which is what section 4.2 rests on. Known and accepted (the
-user's decision 123): a loss of power can lose the last committed mark, and then one
-message that was written is written a second time by the next start; nothing is
-damaged and nothing is lost. It is not handled.
+sidecar being killed, which is what section 4.2 rests on. The user accepted that a
+power loss can lose the last committed mark and the next start can then write one
+message a second time (decision 123). On macOS `fullfsync` stays off for commits.
+
+The manager chose `checkpoint_fullfsync = ON` on macOS. When both databases are
+on the same disk, the data service's full flush at commit also flushes the rows
+already written to the sidecar's WAL. A checkpoint flushes the pages it writes
+back before SQLite reuses that WAL. Together these keep the rows the data service
+has stored in the source file across a power loss. The tail it has yet to store
+can still be lost and its row numbers reused. The same-disk guarantee does not
+extend to a second machine. Killing a process does not test a power loss.
 
 ```sql
 meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 3; file = its identity (3.5)
