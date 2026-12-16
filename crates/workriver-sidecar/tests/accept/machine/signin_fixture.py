@@ -29,6 +29,7 @@ case is read.
 import http.server
 import json
 import re
+import socketserver
 import ssl
 import sys
 import threading
@@ -93,7 +94,8 @@ class Fixture:
                     return lambda: fixture.handle(self)
                 raise AttributeError(name)
 
-        class Server(http.server.ThreadingHTTPServer):
+        # HTTPServer binds with a reverse lookup. The handler needs only the loopback socket.
+        class Server(socketserver.ThreadingTCPServer):
             daemon_threads = True
             allow_reuse_address = True
 

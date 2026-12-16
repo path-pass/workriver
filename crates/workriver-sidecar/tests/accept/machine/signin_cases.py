@@ -188,10 +188,11 @@ class Proc:
         """After the output ended: exited (its code), or its output closed while it still runs.
         The end of the output alone proves no exit."""
         try:
-            self.p.wait(2)
+            self.p.wait(self.case.bound(2))
             return "exited"
         except subprocess.TimeoutExpired:
-            return "output-closed"
+            self.case.waited_out()
+            return "cut-by-deadline" if self.case.cut else "output-closed"
 
     def initialize(self):
         rid = f"wr-{self.name}-1"
@@ -298,24 +299,46 @@ class Proc:
 
     def close(self):
         """Its input closed; its end waited for, then made (TERM, KILL) and recorded."""
-        how = "had exited by itself" if self.p.poll() is not None else "exited after its input closed"
-        try:
-            self.p.stdin.close()
-        except OSError:
-            pass
-        try:
-            self.p.wait(CLOSE_S)
-        except subprocess.TimeoutExpired:
-            how = "ended by TERM"
-            os.killpg(self.pid, signal.SIGTERM)
+        def remaining():
+            return max(0.0, self.case.drv.deadline - time.monotonic())
+
+        def grace(seconds):
             try:
-                self.p.wait(5)
+                self.p.wait(self.case.bound(seconds))
             except subprocess.TimeoutExpired:
-                how = "ended by KILL"
-                os.killpg(self.pid, signal.SIGKILL)
-                self.p.wait()
+                self.case.waited_out()
+
+        def close_input():
+            try:
+                self.p.stdin.close()
+            except OSError:
+                pass
+
+        # After a cut go straight to KILL. Closing stdin or sending TERM with no grace
+        # period would race the resulting exit against the next signal.
+        how = "had exited by itself"
+        if self.case.drv.left() > 0 and self.alive():
+            how = "exited after its input closed"
+            close_input()
+            grace(CLOSE_S)
+            if self.case.drv.left() > 0 and self.alive():
+                how = "ended by TERM"
+                os.killpg(self.pid, signal.SIGTERM)
+                grace(5)
+        if self.alive():
+            self.case.waited_out()
+            how = "ended by KILL"
+            os.killpg(self.pid, signal.SIGKILL)
+            try:
+                self.p.wait(remaining())
+            except subprocess.TimeoutExpired:
+                how = "sent KILL, no exit seen"
+                self.case.waited_out()
+        if not self.p.stdin.closed:
+            close_input()
         with self.cond:
-            self.cond.wait_for(lambda: self.eof, 5)
+            if not self.cond.wait_for(lambda: self.eof, min(5, remaining())):
+                self.case.waited_out()
         self.exit = {"how": how, "code": self.p.returncode}
         self.case.event(f"{self.name} {how}, code {self.p.returncode}")
         # Anything it left behind in its group.
@@ -768,7 +791,8 @@ class Driver:
         self.extra_path = [p for p in a.extra_path if p]
         for p in (self.tmp, os.path.realpath(self.tmp)):
             self.scrub.add(p, "<run>")
-        for h in {socket.gethostname(), socket.getfqdn()}:
+        # Root already has the FQDN for the scan. Looking it up again can block before the probe.
+        for h in {socket.gethostname(), os.environ.get("SIGNIN_HOST_FQDN")}:
             if h and h not in ("localhost",):
                 self.scrub.add(h, "<host>")
         self.report = os.path.join(self.out, TOP)

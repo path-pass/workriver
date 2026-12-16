@@ -17,6 +17,7 @@ it.
 import http.client
 import json
 import os
+import signal
 import socket
 import ssl
 import subprocess
@@ -24,6 +25,8 @@ import sys
 import tarfile
 import tempfile
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -94,6 +97,41 @@ def case(out, group, name):
 
 def rows(s):
     return {(r["group"], r["case"]): r for r in s["rows"]}
+
+
+def startup(d, sc):
+    # Neither the driver's scrub nor binding the fixture may wait on a reverse lookup.
+    a = SimpleNamespace(out=d, tmp=d, ca=os.path.join(d, "ca.pem"), cert=os.path.join(d, "leaf.pem"),
+                        key=os.path.join(d, "leaf.key"), listen=0, extra_env=[], extra_path=[], deadline_s=15,
+                        cases="")
+    with patch.dict(os.environ, SIGNIN_HOST_FQDN="rig.example.invalid"), \
+            patch.object(socket, "gethostname", return_value="rig-host"), \
+            patch.object(socket, "gethostbyaddr", side_effect=AssertionError("offline startup tried a reverse lookup")):
+        driver = sc.Driver(a)
+        try:
+            if driver.scrub("rig-host rig.example.invalid") != "<host> <host>":
+                fail("the host's names were not both scrubbed")
+        finally:
+            driver.fixture.stop()
+
+
+def deadline(d, fb, name, variant, seconds):
+    # One second of observation slack for interpreter startup, scheduling and reading the report.
+    t0 = time.monotonic()
+    r, s, out, _ = drive(d, name, fb, [f"FAKE_CLAUDE_{variant}=1"],
+                         ["--envs", "quiet", "--turn-s", "120", "--cases", "running_refused,return_resume",
+                          "--deadline-s", str(seconds), "--reserve-s", "1"])
+    took = time.monotonic() - t0
+    if r.returncode != 2 or not s or not s["deadline_hit"] or s["incomplete"] != ["9.9.1-quiet running_refused"] \
+            or ("9.9.1-quiet", "return_resume") in rows(s):
+        fail(f"{name}: exit {r.returncode} after {took:.2f} s, {s and s['incomplete']}\n{r.stdout}\n{r.stderr}")
+    c = case(out, "9.9.1-quiet", "running_refused")
+    if c["failed_turn"]["outcome"] != "cut-by-deadline" or took > seconds + 1 \
+            or (variant == "STUCK" and c["procs"][0]["exit"]["code"] != -signal.SIGKILL):
+        fail(f"{name}: {took:.2f} s, case {c['duration_ms']} ms, {c['events']}")
+    if "CUT by the deadline" not in open(os.path.join(out, "accept-claude-signin", "summary.md")).read():
+        fail("the table does not say a case was cut")
+    ok(f"{name}: deadline {seconds} s, ended in {took:.2f} s, exit 2")
 
 
 def main():
@@ -295,22 +333,16 @@ def main():
 
         # 7. The deadline bounds every wait (P2-5): a turn that never ends is cut, the run ends in
         # time and says it is incomplete (exit 2).
-        t0 = time.monotonic()
-        r, s, out, _ = drive(d, "deadline", fb, ["FAKE_CLAUDE_SILENT_FAIL=1"],
-                             ["--envs", "quiet", "--turn-s", "120", "--cases", "running_refused,return_resume",
-                              "--deadline-s", "15", "--reserve-s", "1"])
-        took = time.monotonic() - t0
-        if r.returncode != 2 or not s or not s["deadline_hit"] or not s["incomplete"] or took > 45:
-            fail(f"the deadline: exit {r.returncode} after {took:.0f} s, {s and (s['deadline_hit'], s['incomplete'])}")
-        if "CUT by the deadline" not in open(os.path.join(out, "accept-claude-signin", "summary.md")).read():
-            fail("the table does not say a case was cut")
         sys.path.insert(0, HERE)
         sys.dont_write_bytecode = True
         import signin_cases as sc
+        startup(d, sc)
+        deadline(d, fb, "deadline", "SILENT_FAIL", 15)
+        deadline(d, fb, "stuck", "STUCK", 4)
         if sc.exit_code("PASS", [{"broken": True}], False) != 2 or sc.exit_code("PASS", [{}], False) != 0 \
                 or sc.exit_code("FAIL", [{"cut": True}], False) != 2 or sc.exit_code("STOPPED", [], True) != 3:
             fail("the exit code of a broken or cut case")
-        ok(f"the deadline cut a turn that never ended; the run ended in {took:.0f} s, exit 2; a broken case is exit 2")
+        ok("a broken case is exit 2")
 
         # 8. Any method reaches the fixture's handling (P3-2): PATCH and OPTIONS refused, logged,
         # counted.

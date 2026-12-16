@@ -12,6 +12,7 @@ sees it); FAKE_CLAUDE_BROKEN=1 never sends its token (so no control can pass); F
 answers nothing at all; FAKE_CLAUDE_EARLY_REFRESH=1 refreshes an expired login at its start,
 before it reads its input; FAKE_CLAUDE_SILENT_FAIL=1 gives no result for a failed sign-in (the
 turn never ends); FAKE_CLAUDE_STRAY=1 writes a stray OK result before each turn's start;
+FAKE_CLAUDE_STUCK=1 blocks at a refusal even after stdin closes and ignores TERM;
 FAKE_CLAUDE_CLOSE_STDOUT=1 closes its output at a failed sign-in and goes on running;
 FAKE_CLAUDE_WAIT_RESET=1 waits out a unified limit's reset and asks again by itself;
 FAKE_CLAUDE_UNOWNED_ERROR=1 answers each prompt with an error result and no start of its turn;
@@ -25,6 +26,7 @@ with its `result` (as the real CLI does, sidecar.md 5B.1).
 import http.client
 import json
 import os
+import signal
 import socket
 import ssl
 import sys
@@ -97,6 +99,9 @@ def refresh(o):
 
 def fail(session, kind, words, refused=True):
     # The variants touch a refused sign-in alone, not a missing one.
+    if refused and V("STUCK"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.pause()
     if refused and SILENT:
         return
     if refused and CLOSE:
