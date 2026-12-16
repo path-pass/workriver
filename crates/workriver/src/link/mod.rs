@@ -6,6 +6,7 @@ pub mod wire;
 
 #[cfg(feature = "stand-in")]
 pub const SILENCE: std::time::Duration = wire::SILENCE;
+pub const RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// On macOS and Linux sun_path occupies the rest of sockaddr_un.
 pub(crate) fn check_path(path: &std::path::Path) -> anyhow::Result<()> {

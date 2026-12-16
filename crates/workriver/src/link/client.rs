@@ -20,7 +20,7 @@ pub(crate) use output::seed;
 pub use output::{OutputError, OutputSender};
 
 pub(crate) fn backoff() -> Backoff {
-    Backoff::new(Duration::from_secs(1), SILENCE)
+    Backoff::new(super::RETRY_FIRST, SILENCE)
 }
 
 pub(super) async fn opening_confirmation(link: &mut Link) -> anyhow::Result<()> {

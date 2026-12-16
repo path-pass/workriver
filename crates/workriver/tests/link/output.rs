@@ -702,7 +702,7 @@ pub fn retry_output() {
         let log = trace(root);
         assert!(log.contains("500:") && log.contains("append interrupted"), "{log}");
         writer.execute_batch("DROP TRIGGER fail_append").unwrap();
-        let pause = Duration::from_secs(1);
+        let pause = workriver::link::RETRY_FIRST;
         let from = Instant::now();
         let until = from + pause + READ_BACK;
         release(failed);
