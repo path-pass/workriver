@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
+import { Refused } from '../../api/client'
 import { Live, READ_EVERY_MS } from '../../api/live'
 import type { Approval, Message, RequestWhole } from '../../api/wire'
 import { fieldsOf, formOf } from '../../api/harness'
@@ -60,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.useRealTimers()
 })
 
 const draw = (m: Message) =>
@@ -290,38 +292,61 @@ describe('an approval (8.3)', () => {
     expect(svc.answers).toEqual([[approvalOf(m).id, { option: 'decline' }]])
   })
 
-  it('a file whose change is not recorded yet says so, never a guess, and reads again on the output notice', async () => {
-    const m = cardOf('file')
-    const whole = f.asks.file.request
-    svc.request = () => ({ ...whole, item: null })
-    await draw(m)
-    await vi.waitFor(() => expect(card().querySelector('[data-change="not_recorded"]')).not.toBeNull())
-    expect(text()).toContain('The change is not recorded yet.')
-    svc.request = () => whole
-    await act(async () => live.notice({ kinds: ['output'] }))
-    await vi.waitFor(() => expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt'))
-    expect(svc.requests.length).toBe(2)
-    // Recorded now: an output notice reads it no more.
-    await act(async () => live.notice({ kinds: ['output'] }))
-    await act(() => new Promise(r => setTimeout(r, READ_EVERY_MS + 50)))
-    expect(svc.requests.length).toBe(2)
+  // Deliver the notice and run the reader's throttled callback to completion.
+  const outputNotice = () => act(async () => {
+    live.notice({ kinds: ['output'] })
+    await vi.advanceTimersByTimeAsync(READ_EVERY_MS)
   })
 
-  it('a pending card reads its request once: an output notice of any agent reads nothing more (14.3, P2-3)', async () => {
-    // A file whose change is recorded, a command with an amendment, and "show the whole request".
-    for (const [k, open] of [['file', false], ['command', false], ['permissions', true]] as const) {
-      svc.requests.splice(0)
-      await draw(cardOf(k))
-      if (open) await press('show the whole request')
-      await vi.waitFor(() => expect(svc.requests).toHaveLength(1))
-      for (let n = 0; n < 3; n++) {
-        await act(async () => live.notice({ kinds: ['output'] }))
-        // Longer than the time between a view's reads (READ_EVERY_MS): a read owed would be made.
-        await act(() => new Promise(r => setTimeout(r, READ_EVERY_MS + 50)))
-      }
-      expect(svc.requests, k).toHaveLength(1)
-      await act(async () => root.render(<></>))
+  it.each(['file', 'tool', 'command'] as const)('%s waits for the requested material, then stops reading on output', async kind => {
+    vi.useFakeTimers()
+    const m = cardOf(kind)
+    const whole = f.asks[kind].request
+    const refuse = kind === 'command' ? 'cancel' : 'decline'
+    svc.request = () => { throw new Refused(404, { kind: 'missing', code: 'inputs.request_not_here', params: {}, message: 'waiting' }) }
+    await draw(m)
+    expect([enabled('accept'), enabled(refuse)]).toEqual([false, true])
+    expect(text()).toContain('not arrived yet')
+    expect(svc.requests).toEqual([approvalOf(m).id])
+    if (kind === 'file') {
+      svc.request = () => ({ ...whole, item: null })
+      await outputNotice()
+      expect(svc.requests).toHaveLength(2)
+      expect(text()).toContain('The change is not recorded yet.')
+      expect([enabled('accept'), enabled(refuse)]).toEqual([false, true])
     }
+    svc.request = () => whole
+    await outputNotice()
+    expect(svc.requests).toHaveLength(kind === 'file' ? 3 : 2)
+    expect(text()).not.toContain('not arrived yet')
+    expect(enabled('accept')).toBe(true)
+    if (kind === 'file') expect(card().querySelector('[data-change]')!.textContent).toContain('approved.txt')
+    await outputNotice()
+    expect(svc.requests).toHaveLength(kind === 'file' ? 3 : 2)
+  })
+
+  it('a refusal is shown and an output notice does not retry it', async () => {
+    vi.useFakeTimers()
+    svc.request = () => { throw new Refused(403, { kind: 'not_allowed', code: 'not_allowed', params: {}, message: 'no' }) }
+    await draw(cardOf('tool'))
+    expect(card().querySelector('[data-failed]')).not.toBeNull()
+    expect([enabled('accept'), enabled('decline')]).toEqual([false, true])
+    await outputNotice()
+    expect(svc.requests).toHaveLength(1)
+    svc.request = () => f.asks.tool.request
+    await press('Try again')
+    await act(async () => { await vi.advanceTimersByTimeAsync(READ_EVERY_MS) })
+    expect(enabled('accept')).toBe(true)
+  })
+
+  it('opening the whole request of a question reads once, only on demand', async () => {
+    vi.useFakeTimers()
+    await draw(cardOf('question'))
+    await outputNotice()
+    expect(svc.requests).toEqual([])
+    await press('show the whole request')
+    await outputNotice()
+    expect(svc.requests).toEqual([approvalOf(cardOf('question')).id])
   })
 
   /** The file card drawn with its item's patch as `diff`. */

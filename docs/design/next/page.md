@@ -1273,9 +1273,11 @@ still answerable.
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
   guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
   own rule); while no complete row of that item has arrived for this start, `item` is null and the card
-  says the change is not recorded yet, and reads R11 again at an `output` notice, only
-  while it is not; once recorded, and for every other card, R11 is read once (14.3: never
-  polled; the manager, 2026-12-10, from the review of P6).
+  says the change is not recorded yet. Once the card has asked for R11, it reads again
+  on an `output` notice while the request itself (any kind) or the file's change has yet
+  to arrive. When both are there it stops. Other refusals show their error (section 11).
+  No polling (14.3). The user chose to read the copy on 2026-12-16; the manager kept
+  the file card's wait on notices and extended it to a missing request.
   Which of the item and the request a harness reports first is not measured.
 - **Options**: exactly those the harness offered, in its order, with the page's words for
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
