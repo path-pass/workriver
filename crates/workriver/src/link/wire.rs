@@ -320,6 +320,8 @@ pub(super) struct Output {
 
 use crate::store::output::{Page, Row};
 
+pub(super) const FIELD_BYTES: usize = 1024;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Batch {
@@ -335,7 +337,6 @@ impl Batch {
             Self::Piece { row, .. } => std::slice::from_ref(row),
         };
         if rows.len() > PAGE_ROWS { return Err(format!("more than {PAGE_ROWS} rows")) }
-        const FIELD_BYTES: usize = 1024;
         let mut bytes = 0;
         for row in rows {
             if let Row::Event { seq, kind, at, item, body, .. } = row {

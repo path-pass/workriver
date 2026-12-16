@@ -496,7 +496,10 @@ could not be read has only its key (part 0) and `unreadable` INTEGER set to 1.
 For all other rows it is 0. The user's decision U22 keeps `delta` rows.
 
 The manager chose to store the tool identifier (`item` TEXT) on the whole
-row or its first piece for file approvals. In version 1 the index
+row or its first piece for file approvals. On 2026-12-16 the manager chose
+to leave this column null unless the identifier is text of at most 1,024
+bytes. The body is kept in full and the position advances as usual.
+In version 1 the index
 `output_item` covers `agent_id, file, generation, item, seq` for non-null items.
 Only rows at or below the file's position are complete. For the next row,
 the writer counts the pieces already stored and sums their body lengths in

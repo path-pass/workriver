@@ -5,7 +5,7 @@ use workriver_sidecar::file::{Item, PAGE_BYTES, PAGE_ROWS, Page, Part, Reader};
 
 use super::{exchange_post, json_post};
 use crate::ids::{AgentId, MachineId};
-use crate::link::wire::{Batch, Output};
+use crate::link::wire::{Batch, FIELD_BYTES, Output};
 use crate::store::output::{Position, Row};
 
 #[derive(Debug, thiserror::Error)]
@@ -120,7 +120,9 @@ impl Cursor {
                     return Ok(Some(Batch::Rows { after, through: r.seq, offset, rows: vec![row] }))
                 }
                 Item::Row(r) => {
-                    let item = if r.kind == "tool" { r.body["item"].as_str().map(str::to_owned) } else { None };
+                    let item = if r.kind == "tool" {
+                        r.body["item"].as_str().filter(|s| s.len() <= FIELD_BYTES).map(str::to_owned)
+                    } else { None };
                     Row::Event { seq: r.seq, part: 0, generation: r.generation, turn: r.turn, kind: r.kind,
                         at: r.at, body: r.body.to_string(), item }
                 }
@@ -131,7 +133,7 @@ impl Cursor {
                         break
                     }
                     let part = parts + 1;
-                    let item = if kind == "tool" && part == 1 { reader.tool_item(seq)? } else { None };
+                    let item = if kind == "tool" && part == 1 { reader.tool_item(seq, FIELD_BYTES)? } else { None };
                     let mut bytes = reader.part(seq, Part::Body, offset, PAGE_BYTES)?;
                     if let Err(e) = std::str::from_utf8(&bytes) {
                         if e.error_len().is_some() { return Err(e.into()) }

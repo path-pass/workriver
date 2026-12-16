@@ -826,11 +826,13 @@ impl Reader {
     }
 
     /// The item can fall after the first piece of a tool body. Select it by
-    /// row number without bringing the whole body into the sender.
-    pub fn tool_item(&self, seq: u64) -> rusqlite::Result<Option<String>> {
+    /// row number without bringing the whole body or an oversized item into the sender.
+    pub fn tool_item(&self, seq: u64, max_bytes: usize) -> rusqlite::Result<Option<String>> {
         self.conn.query_row("SELECT CASE WHEN json_valid(body) THEN
-            CASE WHEN json_type(body, '$.item')='text' THEN json_extract(body, '$.item') END END
-            FROM event WHERE seq=?1 AND kind='tool'", [seq as i64], |r| r.get(0))
+            CASE WHEN json_type(body, '$.item')='text'
+                AND length(CAST(json_extract(body, '$.item') AS BLOB)) <= ?2
+                THEN json_extract(body, '$.item') END END
+            FROM event WHERE seq=?1 AND kind='tool'", (seq as i64, max_bytes), |r| r.get(0))
     }
 
     /// The `seq` of the latest `tool` row of `item` in `generation`: one row by `event_item`

@@ -219,16 +219,24 @@ pub fn output_pages() {
         assert_eq!(sender.position(), 1);
 
         let large = format!(r#"{{"data":"{}","item":42}}"#, "x".repeat(PAGE_BYTES));
-        for (name, body, parts) in [("whole", r#"{"item":42}"#, 1), ("large", large.as_str(), 2)] {
+        let item = format!("{}ab", "字".repeat(341)); // 1025 bytes
+        let over = format!(r#"{{"item":"{item}"}}"#);
+        let large_over = format!(r#"{{"data":"{}","item":"{item}"}}"#, "x".repeat(PAGE_BYTES));
+        for (name, body, parts) in [
+            ("whole", r#"{"item":42}"#, 1), ("large", large.as_str(), 2),
+            ("over", over.as_str(), 1), ("large-over", large_over.as_str(), 2),
+        ] {
             let path = c.data.join(name);
             let file = source(&path, &[("tool", body)]);
             let mut sender = OutputSender::open(&path, manager, &socket, &c.n.me, &table).await.unwrap();
             for _ in 0..parts {
-                assert!(sender.send().await.unwrap());
+                assert!(sender.send().await.unwrap_or_else(|e| panic!("{name}: {e}")));
             }
             assert_eq!(sender.position(), 1);
-            assert_eq!(db.query_row("SELECT count(*), count(item) FROM output WHERE file=?1",
-                [&file], |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?))).unwrap(), (parts, 0));
+            let stored = db.query_row("SELECT count(*), count(item), group_concat(body, '' ORDER BY part) FROM output WHERE file=?1",
+                [&file], |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?, r.get::<_, String>(2)?))).unwrap();
+            assert_eq!((stored.0, stored.1), (parts, 0), "{name}");
+            assert!(stored.2 == body, "{name}");
         }
     });
 }
