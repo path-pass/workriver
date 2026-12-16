@@ -22,7 +22,12 @@ impl Pair {
         Self::start_pair(cmd, data, log, deadline, mask, data, false)
     }
 
-    pub fn start_pair(mut cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>, directory: &Path, first: bool) -> Result<Pair, String> {
+    pub fn start_pair(cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>, directory: &Path, first: bool) -> Result<Pair, String> {
+        Self::with_log(cmd, data, log, deadline, mask, directory, first, None)
+    }
+
+    pub fn with_log(mut cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>,
+        directory: &Path, first: bool, lines: Option<std::sync::mpsc::Sender<String>>) -> Result<Pair, String> {
         let mut machine = Command::new(EXE);
         machine.args(["machine", "--data"]).arg(directory);
         for (key, value) in cmd.get_envs() {
@@ -33,7 +38,21 @@ impl Pair {
             // SAFETY: umask is async-signal-safe and runs in the child only.
             unsafe { machine.pre_exec(move || { libc::umask(mask); Ok(()) }); }
         }
-        let err = std::fs::File::create(log).unwrap();
+        let mut err = std::fs::File::create(log).unwrap();
+        // One pipe preserves the order between both services. Drain it even while
+        // the test is making a request, so neither service waits on the test.
+        if let Some(lines) = lines {
+            use std::io::Write;
+            let (reader, writer) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                for line in BufReader::new(reader).lines() {
+                    let line = line.unwrap();
+                    writeln!(err, "{line}").unwrap();
+                    let _ = lines.send(line);
+                }
+            });
+            err = std::os::fd::OwnedFd::from(writer).into();
+        }
         machine.stderr(err.try_clone().unwrap());
         let until = Instant::now() + deadline;
         let mut early = first.then(|| machine.spawn()).transpose().map_err(|e| e.to_string())?;

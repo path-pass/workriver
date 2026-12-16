@@ -97,10 +97,18 @@ impl Serve {
     /// `serve` on `data` with `env` (and none of this process's markers), or what it said
     /// when it ended first.
     fn with(data: &Path, env: &[(&str, &str)]) -> Result<Serve, String> {
+        Self::with_log(data, env, None)
+    }
+
+    fn with_log(data: &Path, env: &[(&str, &str)], lines: Option<std::sync::mpsc::Sender<String>>) -> Result<Serve, String> {
         let log = data.with_extension(format!("serve-{}.log", std::process::id()));
         let mut cmd = Serve::command(data);
         cmd.envs(env.iter().copied());
-        let pair = served::Pair::spawn(cmd, data, &log, Duration::from_secs(60), None)?;
+        let deadline = Duration::from_secs(60);
+        let pair = match lines {
+            None => served::Pair::spawn(cmd, data, &log, deadline, None),
+            Some(lines) => served::Pair::with_log(cmd, data, &log, deadline, None, data, false, Some(lines)),
+        }?;
         Ok(Serve { pair, stopped: None })
     }
 
@@ -331,8 +339,12 @@ fn served() -> (Fx, Serve, String) {
 }
 
 /// `fx`'s directory served, each agent's token taken once it settled.
-fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
+fn serve_fx(fx: Fx) -> (Fx, Serve, String) {
     let s = Serve::start(&fx.data);
+    settled_fx(fx, s)
+}
+
+fn settled_fx(mut fx: Fx, s: Serve) -> (Fx, Serve, String) {
     let user = s.standing();
     let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id, fx.w.n.row_of(id).generation)).collect();
     [fx.manager, fx.teamlead, fx.worker, fx.blind, fx.other_worker, fx.other_teamlead] = [tokens[0].clone(), tokens[1].clone(), tokens[2].clone(), tokens[3].clone(), tokens[4].clone(), tokens[5].clone()];
@@ -342,6 +354,10 @@ fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
 /// [`served`], with each recorded working directory made first. The machine also creates
 /// the project folders it uses when it starts managers and teamleads again.
 fn served_up() -> (Fx, Serve, String) {
+    serve_fx(with_dirs())
+}
+
+fn with_dirs() -> Fx {
     let fx = Fx::new();
     let copy = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let dirs: Vec<String> = copy.prepare("SELECT dir FROM agent").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
@@ -349,7 +365,7 @@ fn served_up() -> (Fx, Serve, String) {
         assert!(Path::new(&d).starts_with(std::env::temp_dir()) || Path::new(&d).starts_with(fx.w.n.dir.path()), "an agent's folder outside the test's own: {d}");
         std::fs::create_dir_all(d).unwrap();
     }
-    serve_fx(fx)
+    fx
 }
 
 /// A terminal row needs no work. A restarted agent must have taken
@@ -4352,26 +4368,32 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
     }
 }
 
+/// Read each new line once, starting where the fixture settled.
+fn observed() -> (Fx, Serve, String, std::sync::mpsc::Receiver<String>) {
+    let fx = with_dirs();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let s = Serve::with_log(&fx.data, &[("WORKRIVER_USER", "1")], Some(tx)).unwrap();
+    let (fx, s, user) = settled_fx(fx, s);
+    rx.try_iter().for_each(drop);
+    (fx, s, user, rx)
+}
+
 /// The machine sends one page at a time. Its round ends after the answer,
 /// so the first round through this row must already have published its commit.
-fn published(s: &Serve, agent: &str, seq: u64) {
+fn published(mut lines: impl Iterator<Item=String>, agent: &str, mut includes: impl FnMut(u64) -> bool) {
     let commit = format!("output committed {agent} ");
-    loop {
-        let log = s.log();
-        let mut lines = log.lines();
-        if let Some(through) = lines.find_map(|l| l.split_once(&commit)?.1.parse::<u64>().ok().filter(|n| *n >= seq)) {
-            let end = format!("output round {agent} {through} ");
-            let mut notice = false;
-            for line in lines {
-                if line.contains("output published") { notice = true; }
-                if line.contains(&end) {
-                    assert!(notice, "no output notice for {agent} through {through} (row {seq})");
-                    return
-                }
-            }
+    let through = lines.find_map(|l| l.split_once(&commit)?.1.parse::<u64>().ok().filter(|n| includes(*n)))
+        .expect("service ended before the commit");
+    let end = format!("output round {agent} {through} ");
+    let mut notice = false;
+    for line in lines {
+        if line.contains("output published") { notice = true; }
+        if line.contains(&end) {
+            assert!(notice, "no output notice for {agent} through {through}");
+            return
         }
-        std::thread::yield_now();
     }
+    panic!("service ended before {end}");
 }
 
 /// A subsequent change on the same subscription bounds the read. A pending
@@ -4390,7 +4412,7 @@ fn delivered(fx: &Fx, s: &Serve, user: &str, mut stream: Stream, expected: &[&st
 /// the position the page held gives the new rows.
 #[test]
 fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_held() {
-    let (fx, s, user) = served_up();
+    let (fx, s, user, lines) = observed();
     let lead = fx.team.lead.id.as_str();
     let mut stream = Stream::open(s.port, &user).unwrap();
     stream.next();
@@ -4398,15 +4420,14 @@ fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_
     let mut held = ok(get(s.port, &url, &user))["upto"].as_str().unwrap().to_owned();
     let marker = "one prompt after subscribing";
     ok(post(s.port, "/api/chat/post", &user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":marker})));
-    let db = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("output.sqlite"),
+    // Identify the prompt in the source on each commit. Only read the copy
+    // through the page after its notice, even if the sender has got ahead.
+    let source = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("agents").join(lead).join("output.sqlite"),
         workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    let seq = loop {
-        let row = db.query_row("SELECT max(seq) FROM output WHERE agent_id=?1 AND kind='prompt' AND instr(body, ?2)>0",
-            [lead, marker], |r| r.get::<_,Option<u64>>(0)).unwrap();
-        if let Some(seq) = row { break seq }
-        std::thread::yield_now();
-    };
-    published(&s, lead, seq);
+    published(lines.iter(), lead, |through| {
+        source.query_row("SELECT EXISTS(SELECT 1 FROM event WHERE kind='prompt' AND seq<=?1 AND instr(body, ?2)>0)",
+            (through, marker), |r| r.get(0)).unwrap()
+    });
     delivered(&fx, &s, &user, stream, &["output"]);
     loop {
         let page = ok(get(s.port, &format!("{url}?after={held}"), &user));
@@ -4715,19 +4736,25 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
 // --- A4: an approval's whole request (R11) ---
 
 /// Subscribe before asking: the approval and its output may arrive in either order.
-fn ask_and_read(fx: &Fx, s: &Serve, user: &str, text: &str) -> (String, u32, i64, Value) {
+fn ask_and_read(fx: &Fx, s: &Serve, user: &str, lines: std::sync::mpsc::Receiver<String>, text: &str) -> (String, u32, i64, Value) {
     let mut stream = Stream::open(s.port, user).unwrap();
     stream.next();
-    let start = s.log().len();
     ok(post(s.port, "/api/chat/post", user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":text})));
     // In this fixture the approval is the only inputs write after the post.
     // The observer is registered after the stream's own inputs listener.
-    while !s.log()[start..].contains("inputs handled") { std::thread::yield_now(); }
+    let mut lines = lines.into_iter();
+    let mut earlier = Vec::new();
+    loop {
+        let line = lines.next().expect("services ended before the approval");
+        if line.contains("inputs handled") { break }
+        if line.contains("output ") { earlier.push(line); }
+    }
     let lead = fx.team.lead.id.as_str();
     let (id, generation, seq): (String, u32, i64) = store(fx).query_row(
         "SELECT id, generation, request FROM approval WHERE agent_id = ?1", [lead],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
-    published(s, lead, seq.try_into().unwrap());
+    let row = u64::try_from(seq).unwrap();
+    published(earlier.into_iter().chain(lines), lead, |through| through >= row);
     delivered(fx, s, user, stream, &["inputs", "output"]);
     let whole = ok(get(s.port, &format!("/api/approvals/{id}/request"), user));
     (id, generation, seq, whole)
@@ -4735,8 +4762,8 @@ fn ask_and_read(fx: &Fx, s: &Serve, user: &str, text: &str) -> (String, u32, i64
 
 #[test]
 fn an_approvals_whole_request_is_read_from_the_copy_by_the_user_alone() {
-    let (fx, s, user) = served_up();
-    let (id, generation, seq, whole) = ask_and_read(&fx, &s, &user, "may I ask");
+    let (fx, s, user, lines) = observed();
+    let (id, generation, seq, whole) = ask_and_read(&fx, &s, &user, lines, "may I ask");
     let path = format!("/api/approvals/{id}/request");
     let got = whole["request"].clone();
     assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
@@ -4757,8 +4784,8 @@ fn an_approvals_whole_request_is_read_from_the_copy_by_the_user_alone() {
 /// Red: no item part; another row; a guess when the row is not there.
 #[test]
 fn a_file_request_is_read_with_the_change_it_asks_for() {
-    let (fx, s, user) = served_up();
-    let (id, _, _, got) = ask_and_read(&fx, &s, &user, "please ask_file");
+    let (fx, s, user, lines) = observed();
+    let (id, _, _, got) = ask_and_read(&fx, &s, &user, lines, "please ask_file");
     let path = format!("/api/approvals/{id}/request");
     let (request, item) = (&got["request"], &got["item"]);
     assert_eq!((request["body"]["kind"].as_str(), request["body"]["item"].as_str()), (Some("file"), Some("call_file")), "{got}");
