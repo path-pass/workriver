@@ -43,10 +43,19 @@ pub fn output_boundary() {
     let mut frame = page.clone();
     frame["page"]["Rows"]["rows"][0]["Event"]["kind"] = json!("frame");
     refused(send(frame), "frame");
+    for field in ["kind", "at", "item"] {
+        let mut oversized = page.clone();
+        oversized["page"]["Rows"]["rows"][0]["Event"][field] = json!("字".repeat(342));
+        let answer = send(oversized);
+        assert!(answer.contains("1024 bytes"), "{answer}");
+        refused(answer, field);
+    }
     let mut wrong_file = page.clone();
     wrong_file["file"] = json!("../other");
     refused(send(wrong_file), "file");
-    let answer = send(page);
+    let mut exact = page;
+    exact["page"]["Rows"]["rows"][0]["Event"]["item"] = json!("x".repeat(1024));
+    let answer = send(exact);
     assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("\r\n\r\n6"), "{answer}");
 }
 

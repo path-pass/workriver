@@ -335,10 +335,16 @@ impl Batch {
             Self::Piece { row, .. } => std::slice::from_ref(row),
         };
         if rows.len() > PAGE_ROWS { return Err(format!("more than {PAGE_ROWS} rows")) }
+        const FIELD_BYTES: usize = 1024;
         let mut bytes = 0;
         for row in rows {
-            if let Row::Event { kind, body, .. } = row {
+            if let Row::Event { seq, kind, at, item, body, .. } = row {
                 if kind == FRAME { return Err("a frame stays on its machine".into()) }
+                for (name, value) in [("kind", kind.as_str()), ("at", at.as_str()), ("item", item.as_deref().unwrap_or(""))] {
+                    if value.len() > FIELD_BYTES {
+                        return Err(format!("output row {seq} {name} exceeds {FIELD_BYTES} bytes"))
+                    }
+                }
                 bytes += body.len();
             }
         }

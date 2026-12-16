@@ -267,7 +267,7 @@ start a sidecar a second time for a start it had already made.
 | | Bound | By |
 |---|---|---|
 | A frame of the WebSocket | 64 MiB, refused above: the connection ends | It is the bound a sidecar's frame already has (sidecar.md 3.1), and these frames travel as they are |
-| A page of output | 500 rows or 4 MiB | services.md 8.1 |
+| A page of output | Up to 500 rows and 4 MiB of bodies, with at most 1,024 bytes each for `kind`, `at` and `item` per row | services.md 8.1 |
 | A file | Streamed to disk on both ends; never whole in memory | Section 6 |
 | A `give` after `hello` | All of an agent's deliveries that are not ended, in one frame: no bound of its own below 64 MiB. **A stated limit**, the same on one computer | delivery.md section 6 |
 | Code | Never on this link | C1 |
