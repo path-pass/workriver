@@ -109,7 +109,7 @@ impl Page {
 
 fn position(c: &Connection, agent: &str, file: &str) -> Result<Position> {
     let stored = c.query_row(
-        "SELECT f.seq, coalesce(sum(length(CAST(o.body AS BLOB))), 0), count(o.part)
+        "SELECT f.seq, coalesce(sum(octet_length(o.body)), 0), count(o.part)
          FROM output_file f LEFT JOIN output o
            ON o.agent_id=f.agent_id AND o.file=f.file AND o.seq=f.seq+1 AND o.part>0
          WHERE f.agent_id=?1 AND f.file=?2 GROUP BY f.seq",
@@ -137,8 +137,10 @@ impl Output {
     /// One snapshot. Walk just the headers in index order. Sum bytes of a
     /// split row before deciding whether to fetch any of its body.
     pub(crate) fn page(&self, agent: &AgentId, from: &Where, limit: usize) -> Result<OutputPage> {
-        let agent = agent.as_str();
-        let c = self.read.reader()?;
+        Self::page_on(&self.read.reader()?, agent.as_str(), from, limit)
+    }
+
+    fn page_on(c: &Connection, agent: &str, from: &Where, limit: usize) -> Result<OutputPage> {
         let tx = c.unchecked_transaction()?;
         let Some((file, head)) = current(&tx, agent)? else { return Ok(OutputPage::empty()) };
         let (page, changed) = from.in_file(&file);
@@ -148,7 +150,7 @@ impl Output {
             file::Page::End => ("<=", "DESC", head),
         };
         let mut stmt = tx.prepare(&format!(
-            "SELECT seq, generation, turn, kind, at, unreadable, sum(length(CAST(body AS BLOB)))
+            "SELECT seq, generation, turn, kind, at, unreadable, sum(octet_length(body))
              FROM output WHERE agent_id=?1 AND file=?2 AND seq<=?3 AND seq {cmp} ?4
              GROUP BY seq ORDER BY seq {order}"))?;
         let mut rows = stmt.query(params![agent, file, head, bound])?;
@@ -308,6 +310,47 @@ mod tests {
 
     fn count(out: &Output) -> u64 {
         out.read.reader().unwrap().query_row("SELECT count(*) FROM output", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn sizing_large_rows_and_an_unfinished_piece_skips_overflow_pages() {
+        use rusqlite::ffi;
+        let dir = tempfile::tempdir().unwrap();
+        let out = Output::fixture(dir.path()).unwrap();
+        let a = AgentId::new();
+        // Keep overflow pages in the WAL. A direct read from the main file can bypass the cache.
+        out.writer.lock().unwrap().write(|c| {
+            c.execute_batch("PRAGMA wal_autocheckpoint=0")?;
+            Ok::<_, Error>(())
+        }).unwrap();
+        let piece = "x".repeat(PAGE_BYTES);
+        for seq in 1..=3 {
+            out.append(&a, "f", &Page::piece(seq - 1, 0, event(seq, 1, &piece)).unwrap()).unwrap();
+            if seq < 3 {
+                out.append(&a, "f", &Page::rows(seq - 1, seq, piece.len(), vec![event(seq, 2, "字")]).unwrap()).unwrap();
+            }
+        }
+        // A fresh reader needs only the headers and indexes. Even one 4 MiB
+        // piece needs more than 32 pages at SQLite's largest page size (64 KiB).
+        let c = out.read.reader().unwrap();
+        c.execute_batch("PRAGMA mmap_size=0; PRAGMA cache_size=32").unwrap();
+        let misses = || {
+            let mut n = 0;
+            // SAFETY: this thread owns the connection and both counter outputs.
+            let rc = unsafe { ffi::sqlite3_db_status(c.handle(), ffi::SQLITE_DBSTATUS_CACHE_MISS, &mut n, &mut 0, 1) };
+            assert_eq!(rc, ffi::SQLITE_OK);
+            n
+        };
+        let page = Output::page_on(&c, a.as_str(), &Where::End, 3).unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert!(page.items.iter().all(|i| matches!(i, Item::Large { body, .. } if *body == PAGE_BYTES + 3)));
+        let listing = misses();
+        assert_eq!(position(&c, a.as_str(), "f").unwrap(), Position { seq: 2, bytes: PAGE_BYTES, parts: 1 });
+        let resume = misses();
+        // Check that the counter sees a real body read on this connection.
+        c.query_row("SELECT body FROM output WHERE seq=1 AND part=1", [], |r| r.get::<_, String>(0)).unwrap();
+        let full = misses();
+        assert!(listing < 32 && resume < 32 && full > 32, "page misses: listing {listing}, resume {resume}, body {full}");
     }
 
     #[test]

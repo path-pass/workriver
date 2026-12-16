@@ -725,11 +725,11 @@ impl Reader {
             Page::Before(s) => ("<", "DESC", s as i64),
             Page::End => ("<=", "DESC", i64::MAX),
         };
-        let (raw_len, raw_col) = if q.raw { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
+        let (raw_len, raw_col) = if q.raw { ("COALESCE(octet_length(raw), 0)", "raw") } else { ("0", "NULL") };
         let sql = format!(
-            "SELECT seq, generation, turn, kind, at, length(CAST(body AS BLOB)), {raw_len},
-                    CASE WHEN length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN body END,
-                    CASE WHEN ?4 AND length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN {raw_col} END
+            "SELECT seq, generation, turn, kind, at, octet_length(body), {raw_len},
+                    CASE WHEN octet_length(body) + {raw_len} <= ?3 THEN body END,
+                    CASE WHEN ?4 AND octet_length(body) + {raw_len} <= ?3 THEN {raw_col} END
              FROM event
              WHERE seq {cmp} ?1 AND (?5 IS NULL OR turn = ?5) AND (?6 IS NULL OR kind = ?6) AND (?7 IS NULL OR generation = ?7) AND (?4 OR kind <> '{FRAME}')
              ORDER BY seq {order} LIMIT ?2"
@@ -922,6 +922,35 @@ pub struct Ran {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizing_large_bodies_and_frames_skips_overflow_pages() {
+        use rusqlite::ffi;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        let (writer, _) = Writer::open(&path, 1).unwrap();
+        // Keep overflow pages in the WAL. A direct read from the main file can bypass the cache.
+        writer.conn.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
+        let text = "字".repeat(PAGE_BYTES / 3 + 1);
+        writer.conn.execute("INSERT INTO event(generation, turn, kind, at, body, raw)
+            VALUES (1, 1, 'message', 't', ?1, ?1)", [&text]).unwrap();
+        let reader = Reader::open(&path).unwrap();
+        reader.conn.execute_batch("PRAGMA mmap_size=0; PRAGMA cache_size=32").unwrap();
+        let page = reader.read(&Read { raw: true, ..Read::page(Page::End, 1) }).unwrap();
+        assert!(matches!(page.items.as_slice(), [Item::Large { body, raw, .. }] if (*body, *raw) == (text.len(), text.len())));
+        // Either value alone spans more than 32 pages even at 64 KiB per page.
+        let misses = || {
+            let mut n = 0;
+            // SAFETY: this thread owns the connection and both counter outputs.
+            let rc = unsafe { ffi::sqlite3_db_status(reader.conn.handle(), ffi::SQLITE_DBSTATUS_CACHE_MISS, &mut n, &mut 0, 1) };
+            assert_eq!(rc, ffi::SQLITE_OK);
+            n
+        };
+        let listing = misses();
+        reader.conn.query_row("SELECT raw FROM event", [], |r| r.get::<_, String>(0)).unwrap();
+        let full = misses();
+        assert!(listing < 32 && full > 32, "page misses: listing {listing}, frame {full}");
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
