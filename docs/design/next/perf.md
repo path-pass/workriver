@@ -145,6 +145,24 @@ through ssh ([services.md](services.md) 4.1).
 only. It writes through the owners' functions into the data service's two files. The same
 seed gives the same content.
 
+**Catching up after a disconnect**. The manager chose a made-up day of
+continuous output, not a measured average. Neither set in section 1 says how
+many rows one agent writes per day. Use the development sample's 400 ms
+spacing for 24 hours, one delta in eight and one large message just before
+the last row. That makes 216,000 rows, 27,000 deltas and 31,842,177 bytes of
+JSON bodies per agent (128 bytes each except one of 4 MiB plus one byte).
+
+Run `bash crates/workriver/tests/output-day.sh` with the locked crates cached.
+It measures one machine with one agent and then with twenty at once, in
+release mode with the output writer's usual flush settings checked. On the
+same boot clock, time from the machine sending its opening on reconnection
+to the output writer returning from the commit of the preselected agent's
+marked last row. Count ordinary pages, pieces, commits and body bytes across
+all agents up to and including that commit. Each piece takes a commit of
+its own. Check the agents' order in every round and give the times of the
+first and last to finish too. Report the numbers without a pass mark.
+The user wants to see both machines' results before the page changes.
+
 **The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium, a fixed
 window, a fixed 60 Hz frame clock.
 

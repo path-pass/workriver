@@ -9,6 +9,7 @@ use workriver_sidecar::process::start;
 use workriver::link::SILENCE;
 
 mod local;
+pub mod day;
 mod output;
 pub use output::{output_boundary, output_pages, live_rows, stopped_machine, turns};
 pub use local::machine_service;
@@ -169,6 +170,14 @@ fn with_link(
     prepare: impl FnOnce(&workriver::link::server::Server),
     check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
 ) {
+    with_pair("check", |opened| prepare(opened.link()), check)
+}
+
+fn with_pair(
+    mode: &str,
+    prepare: impl FnOnce(&Opened),
+    check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
+) {
     let owner = Owner::new();
     let root = owner.data.parent().unwrap();
     node::here(&owner.data, &owner.data, 0);
@@ -179,7 +188,7 @@ fn with_link(
     let token = w.n.b.write(|u| access::issue(w.n.b, u, &bound)).unwrap();
     node::here(&root.join("machine"), &owner.data, 0);
     let server = opened.link();
-    prepare(server);
+    prepare(&opened);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let service = opened.listen(&rt).unwrap();
     let port = free_port();
@@ -187,7 +196,7 @@ fn with_link(
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let mut run = Run {
         by: Instant::now() + 4 * Bounds::default().launch,
-        machine: Service::start(root, "--link-machine-service", port, "check"),
+        machine: Service::start(root, "--link-machine-service", port, mode),
         data: None,
     };
     run.until("machine bound", End::Input, || server.bound(&w.n.me));

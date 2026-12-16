@@ -122,7 +122,7 @@ fn claim(path: &Path) -> Result<File> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "stand-in"))]
 pub(super) fn assert_flush_settings(c: &Connection, fullfsync: bool) {
     let get = |key| c.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
     let on = i64::from(fullfsync);

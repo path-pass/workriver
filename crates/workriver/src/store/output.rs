@@ -104,6 +104,14 @@ impl Output {
         if let Some(at) = self.at_commit.get() { at(committed,agent,through) }
     }
 
+    #[cfg(feature = "stand-in")]
+    pub fn check_flush(&self) {
+        self.writer.lock().unwrap().write(|c| {
+            super::database::assert_flush_settings(c, cfg!(target_os = "macos"));
+            Ok::<_, super::Error>(())
+        }).unwrap();
+    }
+
     pub(crate) fn open(data: &Path) -> Result<Self> {
         Self::at(data, true)
     }

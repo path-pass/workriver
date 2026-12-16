@@ -100,6 +100,15 @@ pub fn machine_service(args: &[String]) -> i32 {
     let read = root.clone();
     let table = Arc::new(Held::default());
     rt.gate(sidecars::Gates {
+        connected: (args[2]=="day").then(|| {
+            let dir = root.clone();
+            Arc::new(move || {
+                let now = sidecars::clock().unwrap();
+                if dir.join("measure").exists() {
+                    fs::File::create_new(dir.join("connected")).unwrap().write_all(now.to_string().as_bytes()).unwrap();
+                }
+            }) as Arc<dyn Fn() + Send + Sync>
+        }),
         output: (args[2].starts_with('O') || args[2]=="check").then(|| output::observe(root.clone())),
         table: Some(table.clone()),
         listing: Some(Arc::new(move || {

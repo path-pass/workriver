@@ -251,6 +251,7 @@ pub type OutputTap = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct Gates {
     pub output: Option<OutputTap>,
+    pub connected: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Called in the daemon after `launch.json` is written, before the fork.
     pub written: Option<Arc<dyn Fn() + Send + Sync>>,
     /// After fork, make `.0` and wait for `.1`. Cancel if the case loses its lock on `.2`.
