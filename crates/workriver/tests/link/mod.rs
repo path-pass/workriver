@@ -418,8 +418,7 @@ pub fn data_service(args: &[String]) -> i32 {
     if let Some(first) = first {
         c.until("new machine bound", End::Input, || {
             let next = bound.bound(&c.n.me).filter(|b| b.start != first.start)?;
-            fs::write(root.join("opening"), serde_json::to_vec(&next.remaining).unwrap()).unwrap();
-            fs::rename(root.join("opening"), root.join("remaining")).unwrap();
+            publish_marker(root.join("remaining"), serde_json::to_vec(&next.remaining).unwrap()).unwrap();
             Some(())
         });
     }

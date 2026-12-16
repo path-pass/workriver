@@ -154,13 +154,26 @@ fn main() {
 
 // ---- the roles ---------------------------------------------------------------------------
 
+// A case may read a marker as soon as it appears. Give each writer its own
+// temporary name beside the marker, so even concurrent reports publish whole.
+fn written_marker(marker: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut file = tempfile::NamedTempFile::new_in(marker.parent().unwrap())?;
+    file.write_all(contents.as_ref())?;
+    Ok(file)
+}
+
+fn publish_marker(marker: PathBuf, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    written_marker(&marker, contents)?.persist(marker)?;
+    Ok(())
+}
+
 /// A sidecar: its pid and start time in its directory first (for the guard), the fake
 /// harness's log and release file in its directory, then, while the hold file exists, nothing: a sidecar that has not yet connected.
 fn host(args: &[String]) -> i32 {
     let dir = PathBuf::from(args.last().expect("the instance directory"));
     let me = std::process::id();
     if let Some(start) = workriver_sidecar::process::start(me) {
-        let _ = std::fs::write(dir.join("sidecar.pid"), format!("{me} {start}"));
+        let _ = publish_marker(dir.join("sidecar.pid"), format!("{me} {start}"));
     }
     let data = dir.parent().and_then(Path::parent).expect("the data directory").to_path_buf();
     let generation = serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("launch.json")).unwrap_or_default()).ok().and_then(|v| v["generation"].as_u64()).unwrap_or(0);
@@ -301,9 +314,7 @@ fn daemon(args: &[String]) -> i32 {
                         let prefix = if script == "w7" { "close:" } else { "launch:" };
                         let hold = Arc::new(move |p: &str, a: &ActionId| {
                             if p == "termed" && a.0.starts_with(prefix) {
-                                let tmp = reached.with_extension("at.tmp");
-                                std::fs::write(&tmp, sidecars::clock().unwrap().to_string()).unwrap();
-                                std::fs::rename(tmp, &reached).unwrap();
+                                publish_marker(reached.clone(), sidecars::clock().unwrap().to_string()).unwrap();
                                 loop {
                                     std::thread::sleep(Duration::from_secs(60));
                                 }
@@ -398,9 +409,7 @@ fn daemon(args: &[String]) -> i32 {
                     })
                     .collect()
             };
-            let tmp = data.join("ready.tmp");
-            std::fs::write(&tmp, ready.join("\n")).unwrap();
-            std::fs::rename(&tmp, data.join("ready")).unwrap();
+            publish_marker(data.join("ready"), ready.join("\n")).unwrap();
             std::mem::forget(c);
         }
         None if flag("--sweep-held") => {
@@ -420,7 +429,7 @@ fn daemon(args: &[String]) -> i32 {
             c.close(&x, 1);
             let e = entries_of(&c.list(), harness_of(&c.dir(&x)).unwrap()).remove(0).entry;
             let line = entry_line(&e);
-            std::fs::write(data.with_extension("entry"), &line).unwrap();
+            publish_marker(data.with_extension("entry"), &line).unwrap();
             let (want, reached) = (action.to_string(), data.with_extension("at"));
             let hold: Arc<dyn Fn(&str, &ActionId) + Send + Sync> = Arc::new(move |p: &str, a: &ActionId| {
                 if p == "issued" && a.0 == want {
@@ -543,7 +552,7 @@ struct Names {
 impl Names {
     fn write(&self, data: &Path) {
         let v = json!({"intent": self.intent.as_str(), "lead": self.lead.as_str(), "x": self.x.as_ref().map(|x| x.as_str().to_owned())});
-        std::fs::write(data.join("names.json"), v.to_string()).unwrap();
+        publish_marker(data.join("names.json"), v.to_string()).unwrap();
     }
 
     fn read(data: &Path) -> Names {
@@ -2796,7 +2805,7 @@ fn named(args: &[String]) -> i32 {
         }
     };
     let path = daemon_node::login_path();
-    std::fs::write(data.with_extension("path"), path).unwrap();
+    publish_marker(data.with_extension("path"), path).unwrap();
     let stop = data.with_extension("stop");
     while !stop.try_exists().unwrap() && stop.parent().unwrap().try_exists().unwrap() {
         std::thread::sleep(Duration::from_millis(10));
@@ -5189,7 +5198,7 @@ fn u4() {
             if case == "interrupted" {
                 // The close, the entry as the list gives it and the order held, in a daemon of
                 // its own.
-                std::fs::write(data.with_extension("order"), format!("{}\n{}", order.0, x.as_str())).unwrap();
+                publish_marker(data.with_extension("order"), format!("{}\n{}", order.0, x.as_str())).unwrap();
                 let mut d = DaemonProcess::spawn(&data, port, &["--sweep-held"]);
                 d.wait(&data, "the order held at possibly_issued", End::TestAction, || data.with_extension("at").exists().then_some(()));
                 d.kill();

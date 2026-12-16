@@ -27,7 +27,7 @@ impl Remote {
     fn before_order(&self, order: &MachineOrder) {
         match order {
             MachineOrder::Start(l) if l.role == Role::Worker => {
-                fs::write(self.root.join("worker"), l.agent.as_str()).unwrap();
+                publish_marker(self.root.join("worker"), l.agent.as_str()).unwrap();
                 hold(&self.root, "A1");
             }
             MachineOrder::Kill(..) => hold(&self.root, "T1"),
@@ -71,7 +71,7 @@ impl Remote {
                 // Only a give on this new worker binding can elicit the
                 // existing prompt's entry while the harness is held.
                 ToDaemon::Entry(e) if reopened && e.id.starts_with("prompt:") && !matches!(e.state, EntryState::Ended { .. }) => {
-                    fs::write(self.root.join("regiven"), &e.id).unwrap();
+                    publish_marker(self.root.join("regiven"), &e.id).unwrap();
                 }
                 ToDaemon::Entry(e) if matches!(e.state, EntryState::Ended { .. }) && e.id.starts_with("prompt:") => hold(&self.root, "P2"),
                 ToDaemon::Entry(e) if matches!(e.state, EntryState::Ended { .. }) && e.id.starts_with("close:") => hold(&self.root, "C2"),
@@ -92,7 +92,7 @@ pub fn machine_service(args: &[String]) -> i32 {
         let dir = root.clone();
         assert!(machine.checking.set(Arc::new(move |status| match status {
             None => hold(&dir, "checking"),
-            Some(code) => fs::write(dir.join("checked"), code.to_string()).unwrap(),
+            Some(code) => publish_marker(dir.join("checked"), code.to_string()).unwrap(),
         })).is_ok());
     }
     let rt = machine.sidecars;
@@ -105,7 +105,8 @@ pub fn machine_service(args: &[String]) -> i32 {
             Arc::new(move || {
                 let now = sidecars::clock().unwrap();
                 if dir.join("measure").exists() {
-                    fs::File::create_new(dir.join("connected")).unwrap().write_all(now.to_string().as_bytes()).unwrap();
+                    let marker = dir.join("connected");
+                    written_marker(&marker, now.to_string()).unwrap().persist_noclobber(marker).unwrap();
                 }
             }) as Arc<dyn Fn() + Send + Sync>
         }),
@@ -137,20 +138,20 @@ pub fn machine_service(args: &[String]) -> i32 {
                 hold(&path, "T2");
                 if path.join("wait-exit").exists() { fs::remove_file(path.join("wait-exit")).unwrap(); }
             }
-            "processes:confirmed" => fs::write(path.join("processes-confirmed"), a.as_str()).unwrap(),
+            "processes:confirmed" => publish_marker(path.join("processes-confirmed"), a.as_str()).unwrap(),
             "confirmed" if a.0.starts_with("order:") => {
-                fs::write(path.join("sweep-confirmed"), a.as_str()).unwrap();
+                publish_marker(path.join("sweep-confirmed"), a.as_str()).unwrap();
             }
             "confirmed" if a.0.starts_with("end:") => {
-                fs::write(path.join("confirmed-end"), a.as_str()).unwrap();
+                publish_marker(path.join("confirmed-end"), a.as_str()).unwrap();
             }
             "confirmed" if a.0.starts_with("close:") => {
                 let name = if path.join("late").exists() { "handled" } else { "first-close" };
-                fs::write(path.join(name), a.as_str()).unwrap();
+                publish_marker(path.join(name), a.as_str()).unwrap();
             }
             "confirmed" if a.launch_of().is_some() => {
                 let (agent, _) = a.launch_of().unwrap();
-                fs::write(path.join(format!("confirmed-{agent}")), a.as_str()).unwrap();
+                publish_marker(path.join(format!("confirmed-{agent}")), a.as_str()).unwrap();
             }
             "termed" if a.0.starts_with("close:") => hold(&path, "C4"),
             "swept:done" if a.0.starts_with("close:") => hold(&path, "C5"),
