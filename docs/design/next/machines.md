@@ -305,9 +305,11 @@ history is still accepted. A refusal or read failure gives the reason.
 
 An unavailable answer ends this link. Its usual reopening starts another
 walk and asks the position again. On a refusal the machine logs the agent
-and the reason and skips that agent for the rest of the connection. This
-includes a file with no identity. A source read error is logged against the
-agent. There is no timer for either failure.
+and the reason and skips that agent for the rest of the connection.
+A missing file identity is a local read error. The machine reports it
+against the agent without querying the service. The next notice can find
+the identity the writer has since given the file. There is no timer for
+either failure.
 
 ### 3.5 An agent's command under its harness's sandbox
 

@@ -240,6 +240,8 @@ pub(super) fn observe(root: PathBuf) -> sidecars::OutputTap {
     Arc::new(move |event| {
         let point = event.split_whitespace().next().unwrap();
         guard(&log).write_all(format!("{event}\n").as_bytes()).unwrap();
+        // Queue transitions are recorded under the queue lock. Never hold them.
+        if matches!(point, "hello" | "head" | "end" | "exit" | "empty") { return }
         if let Some(a) = event.strip_prefix("scanned ") { hold(&root,&format!("scanned-{a}")); }
         hold(&root, point);
     })
@@ -550,6 +552,33 @@ pub fn turns() {
     use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::Message;
     use workriver_sidecar::protocol::Given;
+    // A file predating identities gets one on its next start, on the same link.
+    with_link(|_| {}, |server,w,port,token,_,root,run| {
+        let agent = &w.manager.id;
+        server.gates.cut.send_replace(true);
+        run.until("link down", End::Event, || server.bound(&w.n.me).is_none().then_some(()));
+        let file = workriver::dev::instance(&root.join("machine"), agent).unwrap().join("output.sqlite");
+        workriver_sidecar::file::Writer::open(&file, 1).unwrap();
+        Connection::open(&file).unwrap().execute_batch("
+            DELETE FROM meta WHERE key='file';
+            INSERT INTO event(generation,turn,kind,at,body) VALUES(1,1,'delta','then','{}');
+        ").unwrap();
+        server.gates.cut.send_replace(false);
+        run.until("missing identity reported on the agent", End::Event, || {
+            let log = trace(root);
+            let failure = log.lines().find(|s| s.starts_with(&format!("failed {agent} ")))?;
+            assert!(failure.contains("cannot read output") && failure.contains("identity"), "{failure}");
+            server.bound(&w.n.me)
+        });
+        workriver_sidecar::file::Writer::open(&file, 1).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut ws = rt.block_on(upgrade(port,token)).unwrap();
+        rt.block_on(ws.send(Message::text(hello(agent, 1)))).unwrap();
+        run.until("hello sent the history", End::Event, || {
+            trace(root).contains(&format!("idle {agent} 1\n")).then_some(())
+        });
+        compare(&root.join("data"), &file, agent.as_str());
+    });
     let (tx,rx) = std::sync::mpsc::channel();
     with_link(|server| {
         assert!(server.gates.notice.set(Arc::new(move |e| {

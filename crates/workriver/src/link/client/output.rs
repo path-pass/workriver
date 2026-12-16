@@ -41,6 +41,11 @@ impl<'a> OutputSender<'a> {
     pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Self, OutputError> {
         let reader = Reader::open(path).map_err(anyhow::Error::from)?;
         let file = reader.file().map_err(anyhow::Error::from)?;
+        // The next writer gives a pre-identity file its name. Its hello
+        // will start a fresh read on this same machine link.
+        if file.is_empty() {
+            return Err(OutputError::Source(anyhow::anyhow!("output file has no identity")));
+        }
         let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::default(),
             #[cfg(feature = "stand-in")]
             tap: None,
