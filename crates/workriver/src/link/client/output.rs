@@ -49,8 +49,8 @@ impl<'a> OutputSender<'a> {
         let (status, answer) = exchange_post(self.socket, &head, &body).await.map_err(OutputError::Unavailable)?;
         match status {
             200 => serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into())),
-            503 => Err(OutputError::Unavailable(anyhow::anyhow!("{}", String::from_utf8_lossy(&answer)))),
-            _ => Err(OutputError::Refused(format!("{status}: {}", String::from_utf8_lossy(&answer)))),
+            400..=499 => Err(OutputError::Refused(format!("{status}: {}", String::from_utf8_lossy(&answer)))),
+            _ => Err(OutputError::Unavailable(anyhow::anyhow!("{status}: {}", String::from_utf8_lossy(&answer)))),
         }
     }
 

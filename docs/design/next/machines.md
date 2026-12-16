@@ -284,8 +284,10 @@ The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 takes the agent id and the file identity (32 lower-case hex digits), never a path.
 Without a page it asks for the position. With a page it offers rows or one piece
 (services.md 8.1). A complete 200 answer contains the committed position as a
-JSON integer. The sender reads the answer to EOF. A broken exchange calls for a
-fresh query on reconnection. There is no separate retry loop.
+JSON integer. The sender reads the answer to EOF. A 4xx answer refuses the
+request. A 5xx answer (including 503) means the service is unavailable. The
+sender keeps the reason and, as after a broken exchange, asks for the position
+again on reconnection. There is no separate retry loop.
 
 As for an outcome here, `x-workriver-machine` names this machine. In one read
 of the main database the service checks the active machine, its

@@ -123,13 +123,21 @@ pub fn output_pages() {
             assert_eq!(query, json!({"agent":manager,"file":file}));
             sender
         };
-        assert!(matches!(start().await, Err(OutputError::Unavailable(_))));
+        assert!(matches!(start().await, Err(OutputError::Unavailable(e)) if e.to_string().contains("registered")));
         let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
         let refused = OutputSender::open(&path, manager, &socket, &c.n.me, "unknown").await;
         assert!(matches!(refused, Err(OutputError::Refused(why)) if why.contains("table")));
         let missing = OutputSender::open(&c.data.join("missing"), manager, &socket, &c.n.me, &table).await;
         assert!(matches!(missing, Err(OutputError::Source(_))));
         let mut sender = start().await.unwrap();
+        let writer = Connection::open(c.data.join("output.sqlite")).unwrap();
+        writer.execute_batch("CREATE TRIGGER fail_append BEFORE INSERT ON output
+            BEGIN SELECT RAISE(ABORT, 'append interrupted'); END").unwrap();
+        let (failed, _) = capture(&socket, &listener, sender.send(), "").await;
+        assert!(matches!(&failed, Err(OutputError::Unavailable(e)) if e.to_string().contains("append interrupted")), "{failed:?}");
+        writer.execute_batch("DROP TRIGGER fail_append").unwrap();
+        sender = start().await.unwrap();
+        assert_eq!(sender.position(), 0);
         let mut sent = Vec::new();
         for (after, through, count, part, tail) in [
             (0,500,500,0,"short"), (500,501,1,0,"!"), (501,503,1,0,""), (503,504,1,0,""),
