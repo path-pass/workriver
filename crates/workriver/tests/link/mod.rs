@@ -817,9 +817,11 @@ fn run(point: &str, cut: Option<&str>) {
         fs::write(dir.join("resume"), "").unwrap();
     }
     if machine_kill {
-        assert!(!alive(old_lead.0, old_lead.1), "machine reopened with the old teamlead sidecar still alive");
+        // The old sidecars must have exited by the time the machine opens.
+        // Their pid and start can still be present until they are reaped.
+        assert!(!running_at_spawn(old_lead.0, old_lead.1), "machine reopened with the old teamlead sidecar still alive");
         if let Some((pid, born)) = manager_pid {
-            assert!(!alive(pid, born));
+            assert!(!running_at_spawn(pid, born));
         }
         for (pid, born) in old.into_iter().flatten() {
             run.until("old worker gone", End::Event, || (!alive(pid, born)).then_some(()));
