@@ -825,6 +825,13 @@ impl Reader {
         Ok(Some(Launched { harness: text("harness").unwrap_or_default(), version: text("version"), session: text("session").unwrap_or_default(), boot: text("boot") }))
     }
 
+    /// The item can fall after the first piece of a tool body. Select it by
+    /// row number without bringing the whole body into the sender.
+    pub fn tool_item(&self, seq: u64) -> rusqlite::Result<Option<String>> {
+        self.conn.query_row("SELECT iif(json_valid(body), json_extract(body, '$.item'), NULL)
+            FROM event WHERE seq=?1 AND kind='tool'", [seq as i64], |r| r.get(0))
+    }
+
     /// The `seq` of the latest `tool` row of `item` in `generation`: one row by `event_item`
     /// (a file request names its item, whose row holds the change, 5.5; page.md 8.3). None
     /// when it has none. A body that is not JSON names no item (it is still stored: the index

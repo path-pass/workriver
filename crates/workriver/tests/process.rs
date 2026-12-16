@@ -5764,6 +5764,7 @@ const CASES: &[(&str, fn())] = &[
     ("link_restart_rows", link::restart_rows),
     ("link_older", link::older),
     ("link_output_boundary", link::output_boundary),
+    ("link_output_pages", link::output_pages),
     ("link_outcome_other_machine", link::outcome_other_machine),
     ("link_outcome_other_table", link::outcome_other_table),
     ("link_outcome_failed_commit", link::outcome_failed_commit),

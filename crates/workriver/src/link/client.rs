@@ -14,6 +14,9 @@ use super::wire::{self, Frame, Link, Opening, SILENCE, Socket};
 use crate::ids::{AgentId, MachineId};
 use crate::store::machine::Record;
 
+mod output;
+pub use output::{OutputError, OutputSender};
+
 pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socket> {
     let mut request = format!("ws://localhost{}", wire::ENDPOINT).into_client_request()?;
     request.headers_mut().insert(wire::MACHINE, id.as_str().parse()?);
@@ -144,20 +147,29 @@ impl Client {
     }
 }
 
-pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
+async fn response(stream: &mut UnixStream) -> anyhow::Result<(u16, Vec<u8>)> {
     let mut reader = crate::http::response::Reader::default();
     let mut buf = [0; 4096];
     loop {
         let n = stream.read(&mut buf).await?;
         if let Some((status, body)) = reader.push(&buf[..n])? {
             anyhow::ensure!(stream.read(&mut buf).await? == 0, "unexpected bytes after the answer");
-            return Ok(match (status, body.as_slice()) {
-                (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
-                (401, b"") => StatusCode::UNAUTHORIZED,
-                _ => StatusCode::SERVICE_UNAVAILABLE,
-            });
+            return Ok((status, body));
         }
     }
+}
+
+fn confirmation((status, body): (u16, Vec<u8>)) -> StatusCode {
+    match (status, body.as_slice()) {
+        (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
+        (401, b"") => StatusCode::UNAUTHORIZED,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
+    response(stream).await.map(confirmation)
 }
 
 pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &crate::access::Secret) -> StatusCode {
@@ -170,13 +182,17 @@ pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &c
 }
 
 async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {
+    exchange_post(path, request, body).await.map(confirmation).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+
+async fn exchange_post(path: &Path, request: &str, body: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
     let call = async {
         let mut stream = UnixStream::connect(path).await?;
         stream.write_all(request.as_bytes()).await?;
         stream.write_all(body).await?;
-        answer(&mut stream).await
+        response(&mut stream).await
     };
-    time::timeout(crate::http::HEAD_WITHIN, call).await.ok().and_then(Result::ok).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    time::timeout(crate::http::HEAD_WITHIN, call).await?
 }
 
 fn json_post(resource: &str, machine: &MachineId, table: &str, bytes: usize) -> String {

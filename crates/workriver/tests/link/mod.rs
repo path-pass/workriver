@@ -10,7 +10,7 @@ use workriver::link::SILENCE;
 
 mod local;
 mod output;
-pub use output::output_boundary;
+pub use output::{output_boundary, output_pages};
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
