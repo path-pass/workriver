@@ -153,6 +153,44 @@ async fn pair() -> (wire::Socket, wire::Socket) {
     (socket(a, Role::Server).await, socket(b, Role::Client).await)
 }
 
+async fn expect_confirmation_error(link: &mut Link, reason: &str) {
+    use std::io::{Read, Seek};
+    let mut log = tempfile::tempfile().unwrap();
+    let subscriber = tracing_subscriber::fmt().without_time().with_target(false).with_ansi(false)
+        .with_max_level(tracing::Level::WARN).with_writer(log.try_clone().unwrap()).finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    assert_eq!(client::opening_confirmation(link).await.unwrap_err().to_string(), reason);
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    assert!(text.lines().any(|line| line.contains("WARN") && line.contains(reason)), "{text:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_confirmation_deadline_with_peer_pings() {
+    let (peer, ours) = pair().await;
+    let _peer = Link::new(peer);
+    let mut link = Link::new(ours);
+    let began = Instant::now();
+    let waiting = expect_confirmation_error(&mut link, "no opening confirmation within 30 seconds");
+    tokio::time::timeout(wire::SILENCE + Duration::from_secs(1), waiting).await
+        .expect("peer pings kept the opening confirmation pending past its deadline");
+    assert_eq!(began.elapsed(), wire::SILENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_confirmation_rejects_an_early_order() {
+    let (mut peer, ours) = pair().await;
+    let mut link = Link::new(ours);
+    let order = wire::Down::Order(crate::agents::MachineOrder::Deadline {
+        agent: AgentId::parse(&new_id()).unwrap(), generation: 1,
+    });
+    peer.send(Message::text(serde_json::to_string(&order).unwrap())).await.unwrap();
+    let began = Instant::now();
+    expect_confirmation_error(&mut link, "expected the opening confirmation").await;
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
 #[tokio::test(start_paused = true)]
 async fn each_end_pings_at_ten_and_loses_a_silent_peer_at_thirty() {
     for server in [true, false] {

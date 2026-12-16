@@ -302,6 +302,9 @@ mean registration has committed. Until it has, the answer is 503, even to a
 query. On 2026-12-16 the manager chose to begin the walk only after that
 commit. The data service sends `"opened"` as its first text frame after
 binding the connection. The machine waits for it before starting the walk.
+If the machine is still waiting 30 seconds after sending M1, even while pings
+arrive, or if another text frame arrives first, the machine logs a warning with
+the reason and reconnects after its usual backoff.
 Wrong ownership or identity refuses the request. A closed start's
 history is still accepted. A refusal or read failure gives the reason.
 

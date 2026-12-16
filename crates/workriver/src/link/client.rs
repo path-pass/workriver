@@ -23,6 +23,18 @@ pub(crate) fn backoff() -> Backoff {
     Backoff::new(Duration::from_secs(1), SILENCE)
 }
 
+pub(super) async fn opening_confirmation(link: &mut Link) -> anyhow::Result<()> {
+    let reason = match time::timeout(SILENCE, link.read()).await {
+        Ok(frame) => {
+            if frame?.decode::<String>().is_ok_and(|text| text == wire::OPENED) { return Ok(()) }
+            "expected the opening confirmation"
+        }
+        Err(_) => "no opening confirmation within 30 seconds",
+    };
+    tracing::warn!(reason, "machine link opening failed");
+    anyhow::bail!(reason)
+}
+
 pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socket> {
     let mut request = format!("ws://localhost{}", wire::ENDPOINT).into_client_request()?;
     request.headers_mut().insert(wire::MACHINE, id.as_str().parse()?);
@@ -69,7 +81,7 @@ impl Client {
         use crate::agents::{Conn, Runtime};
         use wire::Down;
         link.send(opening).await?;
-        anyhow::ensure!(link.read().await?.decode::<String>()? == wire::OPENED, "expected the opening confirmation");
+        opening_confirmation(link).await?;
         #[cfg(feature = "stand-in")]
         if let Some(at) = machine.sidecars.gates().connected { at(); }
         let reports = machine.connected();
