@@ -399,7 +399,8 @@ replyTest('stopped output: a refused page adds its reason on notice, the next re
         gap: s.scrollHeight - s.clientHeight - s.scrollTop,
       }
     })
-    return Math.min(above, below, left, right) >= 0 && gap === 0
+    // usePlace in src/next/lib/place.ts counts a gap of at most one pixel as the bottom.
+    return Math.min(above, below, left, right) >= 0 && gap <= 1
   }).toBe(true)
   expect(await stopped.evaluate(e => e.closest('[data-index]')?.nextElementSibling === null)).toBe(true)
   expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text: 'say hi, then reply' })).status).toBe(200)
