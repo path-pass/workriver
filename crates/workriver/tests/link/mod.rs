@@ -10,7 +10,7 @@ use workriver::link::SILENCE;
 
 mod local;
 mod output;
-pub use output::{output_boundary, output_pages};
+pub use output::{output_boundary, output_pages, live_rows, stopped_machine, turns};
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
@@ -36,9 +36,10 @@ struct Row {
 
 const ROWS: &[Row] = &[
     Row { point: "O1", step: 2, data: Some("D-O1"), machine: None },
+    Row { point: "O1M", step: 2, data: None, machine: Some("M-O1") },
     Row { point: "O2", step: 2, data: Some("D-O2"), machine: None },
-    Row { point: "O3", step: 2, data: Some("D-O3"), machine: None },
-    Row { point: "O4", step: 2, data: Some("D-O4"), machine: None },
+    Row { point: "O3", step: 2, data: Some("D-O3"), machine: Some("M-O3") },
+    Row { point: "O4", step: 2, data: Some("D-O4"), machine: Some("M-O4") },
     Row { point: "A1", step: 3, data: Some("D-A1"), machine: Some("M-A1") },
     Row { point: "A2", step: 3, data: Some("D-A2"), machine: Some("M-A2") },
     Row { point: "A3", step: 7, data: Some("D-A3"), machine: Some("M-A3") },
@@ -75,7 +76,7 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
         println!("control {} ... {}", row.point, if control { "ok" } else { "FAILED" });
         results.push(control);
         for name in cuts {
-            let step = if name.starts_with('M') { row.step.max(8) } else { row.step };
+            let step = if row.point.starts_with('O') { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
             let ok = control && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
             println!(
                 "test {name} (step {step}) ... {}",
@@ -290,7 +291,7 @@ pub fn data_service(args: &[String]) -> i32 {
     let bound = opened.opened.link().clone();
     if point.starts_with('O') {
         let dir = root.to_owned();
-        assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed| {
+        assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed,_,_| {
             hold(&dir, if committed { "O3" } else { "O2" });
         })).is_ok());
     }
@@ -552,6 +553,7 @@ fn run(point: &str, cut: Option<&str>) {
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let gate = UnixListener::bind(root.join("gate")).unwrap();
 
+    if point.starts_with('O') { fs::write(root.join("walk"), "").unwrap(); }
     let _shapes = (point == "C4").then(|| ShapeGuard(machine_dir.clone()));
     let mut run = Run {
         // One failure guard for the whole scenario, including setup,
@@ -564,7 +566,7 @@ fn run(point: &str, cut: Option<&str>) {
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
     if point.starts_with('O') {
-        return output::interrupt(&mut run, &root, port, gate, point, cut.is_some())
+        return output::interrupt(&mut run, &root, port, gate, point, cut)
     }
     let names = Names::read(&data);
     let manager = || {

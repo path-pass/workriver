@@ -22,13 +22,16 @@ pub struct OutputSender<'a> {
     socket: &'a Path,
     machine: &'a MachineId,
     table: &'a str,
-    agent: &'a AgentId,
+    agent: AgentId,
     file: String,
-    reader: Reader,
+    path: std::path::PathBuf,
+    #[cfg(feature = "stand-in")]
+    pub(crate) tap: Option<crate::agents::sidecars::OutputTap>,
     cursor: Cursor,
 }
 
 struct Cursor {
+    head: u64,
     after: u64,
     part: u32,
     offset: usize,
@@ -36,13 +39,18 @@ struct Cursor {
 
 impl<'a> OutputSender<'a> {
     /// Start here again after a lost answer, including between pieces.
-    pub async fn open(path: &Path, agent: &'a AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Self, OutputError> {
+    pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Self, OutputError> {
         let reader = Reader::open(path).map_err(anyhow::Error::from)?;
         let file = reader.file().map_err(anyhow::Error::from)?;
-        let mut sender = Self { socket, machine, table, agent, file, reader, cursor: Cursor::new(0) };
+        let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::new(0),
+            #[cfg(feature = "stand-in")]
+            tap: None,
+        };
         sender.cursor.after = sender.request(None).await?;
         Ok(sender)
     }
+
+    pub(crate) fn more(&self) -> bool { self.cursor.after < self.cursor.head }
 
     pub fn position(&self) -> u64 { self.cursor.after }
 
@@ -50,7 +58,7 @@ impl<'a> OutputSender<'a> {
         let body = serde_json::to_vec(&Output { agent: self.agent.clone(), file: self.file.clone(), page })
             .expect("an output page encodes");
         let head = json_post("output", self.machine, self.table, body.len());
-        let (status, answer) = exchange_post(self.socket, &head, &body).await.map_err(OutputError::Unavailable)?;
+        let (status, answer) = exchange_post(self.socket, &head, &body, #[cfg(feature = "stand-in")] self.tap.as_ref()).await.map_err(OutputError::Unavailable)?;
         match status {
             200 => serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into())),
             400..=499 => Err(OutputError::Refused(format!("{status}: {}", String::from_utf8_lossy(&answer)))),
@@ -60,7 +68,18 @@ impl<'a> OutputSender<'a> {
 
     /// False when the read found nothing left, including skipped frames.
     pub async fn send(&mut self) -> Result<bool, OutputError> {
-        let Some(page) = self.cursor.page(&self.reader)? else { return Ok(false) };
+        // No open database per history waiting for its next turn.
+        let reader = Reader::open(&self.path).map_err(anyhow::Error::from)?;
+        let Some(page) = self.cursor.page(&reader)? else { return Ok(false) };
+        #[cfg(feature = "stand-in")]
+        if let Some(at) = &self.tap {
+            let part = match &page {
+                Batch::Piece { row: Row::Event { part, .. }, .. } => *part,
+                Batch::Rows { rows, .. } => match rows.first() { Some(Row::Event {part,..}) => *part, _ => 0 },
+                _ => 0,
+            };
+            at(&format!("send {} {} {part} {}", self.agent, self.position(), self.file));
+        }
         let next = self.cursor.next(&page);
         let stored = self.request(Some(page)).await?;
         self.cursor.advance(stored, next);
@@ -82,7 +101,7 @@ pub(crate) fn seed(path: &Path, agent: &AgentId, out: &crate::store::output::Out
 }
 
 impl Cursor {
-    fn new(after: u64) -> Self { Self { after, part: 1, offset: 0 } }
+    fn new(after: u64) -> Self { Self { head: after, after, part: 1, offset: 0 } }
 
     fn next(&self, page: &Batch) -> Option<usize> {
         match page {
@@ -102,9 +121,10 @@ impl Cursor {
         self.after = stored;
     }
 
-    fn page(&self, reader: &Reader) -> anyhow::Result<Option<Batch>> {
+    fn page(&mut self, reader: &Reader) -> anyhow::Result<Option<Batch>> {
         let after = self.after;
         let page = reader.page(Page::After(after), PAGE_ROWS)?;
+        self.head = page.head;
         if page.through == after { return Ok(None) }
         let mut rows = Vec::new();
         let mut through = page.through;

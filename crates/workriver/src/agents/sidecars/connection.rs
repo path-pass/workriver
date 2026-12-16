@@ -129,6 +129,8 @@ impl Sidecars {
         // from the moment the end is ordered it has [`WRITE_OUT`] for that, then it stops,
         // whatever the reader is doing.
         let bound = Arc::clone(&write_out);
+        #[cfg(feature = "stand-in")]
+        let tap = self.gates().output;
         let mut writer = tokio::spawn(async move {
             let write = async move {
                 let mut ping = tokio::time::interval(b.ping);
@@ -136,7 +138,15 @@ impl Sidecars {
                 loop {
                     tokio::select! {
                         f = rx.recv() => match f {
-                            Some(f) => if sink.send(Message::Text(f.encode().into())).await.is_err() { return },
+                            Some(f) => {
+                                if sink.send(Message::Text(f.encode().into())).await.is_err() { return }
+                                #[cfg(feature = "stand-in")]
+                                if let (Some(at), FromDaemon::Give { deliveries }) = (&tap, f) {
+                                    for d in deliveries.iter().filter(|d| d.kind == "close") {
+                                        at(&format!("close {} {} {:?}", d.id, conn.0, Instant::now()));
+                                    }
+                                }
+                            }
                             None => break,
                         },
                         _ = ping.tick() => if sink.send(Message::Ping(Default::default())).await.is_err() { return },
@@ -235,6 +245,11 @@ impl Sidecars {
                         // Bound: its next repeated look starts again at the first pause (2.6).
                         lock(&self.pauses).remove(&(agent.clone(), *generation));
                     }
+                    #[cfg(feature = "stand-in")]
+                    let head = match &event {
+                        Event::Frame { frame: ToDaemon::Head { head }, .. } => Some(*head),
+                        _ => None,
+                    };
                     hello = true;
                     // Waiting for room in the queue does not hold the connection's end up.
                     tokio::select! {
@@ -242,7 +257,10 @@ impl Sidecars {
                         () = end.notified() => break How::Cut,
                         () = order.notified() => break How::WriteOut,
                         _ = &mut writer => break How::Written,
-                        () = self.queue.tell(event) => {}
+                        () = self.queue.tell(event) => {
+                            #[cfg(feature = "stand-in")]
+                            if let (Some(at), Some(n)) = (self.gates().output, head) { at(&format!("queued {n}")); }
+                        }
                     }
                 }
                 Err(why) => {

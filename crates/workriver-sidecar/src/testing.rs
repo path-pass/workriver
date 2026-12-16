@@ -1611,7 +1611,8 @@ pub mod program {
                                 let _ = o.flush();
                             });
                         }
-                        "released" => {
+                        "backlog" | "released" => {
+                            let backlog = text.ends_with("backlog");
                             say(json!({"t": "started", "turn": t}));
                             say(json!({"t": "echo", "id": id, "turn": t}));
                             let release = std::env::var("FAKE_RELEASE").unwrap();
@@ -1621,6 +1622,11 @@ pub mod program {
                                     std::thread::sleep(Duration::from_millis(10));
                                 }
                                 let mut o = out.lock().unwrap();
+                                if backlog {
+                                    for n in 0..1001 {
+                                        writeln!(o, "{}", json!({"t":"output","turn":t,"text":format!("mark-{n}")})).unwrap();
+                                    }
+                                }
                                 let _ = writeln!(o, "{}", json!({"t": "output", "turn": t, "text": "hi"}));
                                 let _ = writeln!(o, "{}", json!({"t": "ended", "turn": t, "how": "completed"}));
                                 let _ = o.flush();

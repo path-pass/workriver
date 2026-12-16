@@ -152,7 +152,7 @@ impl Sidecars {
     /// The instance directories under `<data>/agents/`, by agent: none when there is no such
     /// directory yet; why, when it cannot be read. A name that is not an agent's id is not an
     /// instance directory.
-    fn instance_dirs(&self) -> Result<Vec<AgentId>, String> {
+    pub(crate) fn instance_dirs(&self) -> Result<Vec<AgentId>, String> {
         let agents = self.s.data.join("agents");
         let entries = match std::fs::read_dir(&agents) {
             Ok(e) => e,

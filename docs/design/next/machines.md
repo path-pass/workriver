@@ -298,6 +298,12 @@ mean registration has committed. Until it has, the answer is 503, even to a
 query. Wrong ownership or identity refuses the request. A closed start's
 history is still accepted. A refusal or read failure gives the reason.
 
+An unavailable answer ends this link. Its usual reopening starts another
+walk and asks the position again. On a refusal the machine logs the agent
+and the reason and skips that agent for the rest of the connection. This
+includes a file with no identity. A source read error is logged against the
+agent. There is no timer for either failure.
+
 ### 3.5 An agent's command under its harness's sandbox
 
 **Measured (section 11 item 6): a command run inside a harness's sandbox cannot connect

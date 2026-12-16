@@ -64,8 +64,8 @@ impl Client {
     async fn exchange(link: &mut Link, opening: Frame, table: String, machine: &crate::machine::Machine) -> anyhow::Result<()> {
         use crate::agents::{Conn, Runtime};
         use wire::Down;
-        let reports = machine.connected();
         link.send(opening).await?;
+        let reports = machine.connected();
         link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
                 Down::Order(order) => machine.submit(order).await?,
@@ -184,13 +184,25 @@ pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &c
 }
 
 async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {
-    exchange_post(path, request, body).await.map(confirmation).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    exchange_post(path, request, body, #[cfg(feature = "stand-in")] None).await.map(confirmation).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
-async fn exchange_post(path: &Path, request: &str, body: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
+#[cfg(feature = "stand-in")]
+#[inline(never)]
+fn hold_output_half(tap: &crate::agents::sidecars::OutputTap) { tap("half"); }
+
+async fn exchange_post(path: &Path, request: &str, body: &[u8],
+    #[cfg(feature = "stand-in")] tap: Option<&crate::agents::sidecars::OutputTap>) -> anyhow::Result<(u16, Vec<u8>)> {
     let call = async {
         let mut stream = UnixStream::connect(path).await?;
         stream.write_all(request.as_bytes()).await?;
+        #[cfg(feature = "stand-in")]
+        let body = if let Some(tap) = tap {
+            let (first, rest) = body.split_at(body.len()/2);
+            stream.write_all(first).await?;
+            hold_output_half(tap);
+            rest
+        } else { body };
         stream.write_all(body).await?;
         response(&mut stream).await
     };

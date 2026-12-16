@@ -12,7 +12,10 @@ use crate::agents::ActionId;
 use crate::ids::{AgentId, MachineId};
 use crate::link::{client::Client, wire::{Outcome, Up}};
 
+mod output;
+
 pub struct Machine {
+    output: output::Output,
     pub(crate) id: MachineId,
     pub(crate) socket: PathBuf,
     pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
@@ -59,6 +62,7 @@ impl Machine {
         sidecars.set_port(listener.local_addr()?.port());
         let sidecars = Box::leak(Box::new(sidecars));
         Ok(Arc::new(Self {
+            output: Default::default(),
             id, socket, link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]
             checking: Default::default(),
@@ -130,8 +134,15 @@ impl Machine {
     }
 
     fn reports(self: Arc<Self>, runtime: tokio::runtime::Handle, table: String) {
+        let mut connections = HashMap::new();
+        let mut current = self.link.subscribe();
         loop {
-            let (event, link) = self.queue.next_machine(|e| (e, self.link.borrow().clone()));
+            let (event, link) = self.queue.next_machine(|e| {
+                if current.has_changed().unwrap() { connections.clear(); }
+                (e, current.borrow_and_update().clone())
+            });
+            self.output.drained.notify_one();
+            self.notice(&mut connections, &event);
             let up = match event {
                 Event::Frame { conn, frame } => Up::Frame { conn: conn.0, frame },
                 Event::Disconnected { conn } => Up::End { conn: conn.0 },
@@ -179,6 +190,10 @@ impl Machine {
                     continue;
                 }
             };
+            #[cfg(feature = "stand-in")]
+            if let Up::Frame { frame: workriver_sidecar::protocol::ToDaemon::Head { head }, .. } = &up {
+                self.tap(&format!("take {head}"));
+            }
             if let Some(tx) = link {
                 // A closed link discards its unsent observations.
                 drop(tx.blocking_send(up));
@@ -210,6 +225,9 @@ impl Machine {
         })?;
         let machine = self.clone();
         let handle = runtime.handle().clone();
+        let output = self.clone().output(table.clone(), self.link.subscribe());
+        let reader = handle.clone();
+        std::thread::Builder::new().name("machine-output".into()).spawn(move || reader.block_on(output))?;
         std::thread::Builder::new().name("machine-reports".into()).spawn(move || machine.reports(handle, table))?;
         runtime.block_on(async {
             let listener = tokio::net::TcpListener::from_std(self.listener.try_clone()?)?;

@@ -423,6 +423,8 @@ impl Handle {
         self.shared.next_with(|q| take(q.event)).expect("the machine queue runs for the life of the process")
     }
 
+    pub(crate) fn machine_empty(&self) -> bool { self.shared.lock().is_empty() }
+
     pub(crate) fn observed(&self, event: Event, current: impl FnOnce() -> bool) {
         let mut q = self.shared.lock();
         if current() {

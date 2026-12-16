@@ -174,7 +174,7 @@ fn host(args: &[String]) -> i32 {
             std::env::set_var("FAKE_OTHER_AGENT", other.trim());
         }
         // Its loop holds while `freeze-<generation>` exists (the case's `freeze`).
-        std::env::set_var(workriver_sidecar::host::FAIL, if data.join("pause-close").exists() { "pause:close" } else { "files" });
+        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
         std::env::set_var("FAKE_END", data.join("end"));
         std::env::set_var("FAKE_LOG", dir.join("harness.log"));
         std::env::set_var("FAKE_RELEASE", dir.join("release"));
@@ -5764,6 +5764,9 @@ const CASES: &[(&str, fn())] = &[
     ("link_restart_rows", link::restart_rows),
     ("link_older", link::older),
     ("link_output_boundary", link::output_boundary),
+    ("link_output_turns", link::turns),
+    ("link_output_live", link::live_rows),
+    ("link_output_stopped", link::stopped_machine),
     ("link_output_pages", link::output_pages),
     ("link_outcome_other_machine", link::outcome_other_machine),
     ("link_outcome_other_table", link::outcome_other_table),
