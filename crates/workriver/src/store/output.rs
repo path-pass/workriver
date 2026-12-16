@@ -42,6 +42,7 @@ fn schema() -> Result<Schema> {
 pub struct Output {
     writer: Mutex<Store>,
     read: ReadHandle,
+    pub(crate) advanced: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     #[cfg(feature = "stand-in")]
     pub at_commit: std::sync::OnceLock<Box<dyn Fn(bool, &str, u64) + Send + Sync>>,
 }
@@ -232,7 +233,7 @@ impl Output {
 
     fn at(data: &Path, durable: bool) -> Result<Self> {
         let store = Store::open(&data.join("output.sqlite"), &schema()?, durable)?;
-        Ok(Self { read: store.read_handle(), writer: Mutex::new(store),
+        Ok(Self { read: store.read_handle(), writer: Mutex::new(store), advanced: Default::default(),
             #[cfg(feature = "stand-in")]
             at_commit: Default::default(),
         })
@@ -248,10 +249,10 @@ impl Output {
         let Page { after, through, offset, ref rows } = *page;
         let agent = agent.as_str();
         let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
-        let (stored, _) = writer.write(|c| -> Result<_> {
+        let ((stored, advanced), _) = writer.write(|c| -> Result<_> {
             let current = position(c, agent, file)?;
             if after != current.seq || offset != current.bytes {
-                return Ok(current);
+                return Ok((current, false));
             }
             c.execute("INSERT INTO output_file(agent_id, file, no, seq)
                 VALUES (?1, ?2, (SELECT coalesce(max(no), 0)+1 FROM output_file WHERE agent_id=?1), ?3)
@@ -276,10 +277,12 @@ impl Output {
             }
             #[cfg(feature = "stand-in")]
             self.held_at(false, agent, through);
-            Ok(stored)
+            Ok((stored, through > after))
         })?;
+        drop(writer);
         #[cfg(feature = "stand-in")]
         self.held_at(true, agent, stored.seq);
+        if advanced && let Some(notify) = self.advanced.get() { notify() }
         Ok(stored)
     }
 }

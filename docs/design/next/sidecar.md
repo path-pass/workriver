@@ -3166,7 +3166,7 @@ Only `harness.json` names the harness left behind, with no independent check of 
   on a row, and shows it as text. `agent read` and the page use the same read.
 - Live: the `head` notice says the file grew; the machine service sends the rows above
   the output's position (a file and a `seq`, no start number: not `agent_position` of
-  3.5; so rows a dead start wrote and that were not yet sent are sent as any other), the page is told that output changed, and it reads after the
+  3.5; so rows a dead start wrote and that were not yet sent are sent as any other), the data service tells the page only when it commits a later position, and the page reads after the
   last position it has ([services.md](services.md) 8.1; [perf.md](perf.md) item 14).
 - An approval's whole request is its `request` event, read by `seq` at the data service,
   "not arrived yet" until it has come (services.md 8.1).

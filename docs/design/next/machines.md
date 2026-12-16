@@ -931,7 +931,7 @@ meet, the thing is built once, in the slice named here:
 | `http/sidecar.rs` | `/api/sidecar` is the machine service's route. The token is turned into a principal by a request to the data service before the upgrade | L1 |
 | `store/machine.rs` | The file's identity, named at the opening (L1). The `command` table (data.md 6.3), the `seq` rule at M6 and the last acknowledged `seq` named at the opening (L3) | L1, L3 |
 | The data service's write path (`http/`, the units), `agents/consumer.rs`, and the page | The stop of 7.3: one state in memory, asked by the writer before every write but those of "What stays" (`access::reaching`), and before each `give` and machine order is sent; the three proofs set it; the page's line. A well-formed `entry` naming a missing delivery is a proof and leaves the connection in place | L1 (a start, an entry), L3 (a `seq`) |
-| `agents/output.rs`, `store/` | The read opens the agent's file today ("until the output is copied to the data service"). It reads the output file's two tables instead; the machine service's sender is new | L2 |
+| `agents/output.rs`, `store/` | The page reads the two output tables for history and approvals. Only explicit frame reads and file sizes use local files | L2 |
 | `cli/client.rs` | An agent's command goes to its machine's service, which keeps it | L3 |
 | The guide handed to a start | The one sentence of 3.5 | The command line's own unit, after L3 |
 | `projects/` | A machine's row: `heard_at` by 7.1; `machine add` and `machine remove`. A refusal's reason is no column (3.3) | L4 |

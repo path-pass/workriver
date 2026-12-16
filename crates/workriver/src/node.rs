@@ -115,6 +115,8 @@ pub struct Opened {
 
 /// A daemon put together and running.
 pub struct Node {
+    #[cfg(feature = "stand-in")]
+    pub output_notice: Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>,
     parts: Parts,
     handle: Handle,
     daemon: Daemon,
@@ -324,6 +326,8 @@ impl Opened {
         server.spawn(crate::metrics::sample(Arc::clone(&load)));
         let entry = Arc::new(crate::http::Entry::new(parts, instance.0, addr.port(), load));
         entry.changes.on_consumer(&handle);
+        #[cfg(feature = "stand-in")]
+        let output_notice = entry.changes.output_notice.clone();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         match service {
             #[cfg(feature = "stand-in")]
@@ -333,7 +337,10 @@ impl Opened {
                 server.spawn(crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS));
             }
         }
-        Ok(Node { parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
+        Ok(Node {
+            #[cfg(feature = "stand-in")]
+            output_notice,
+            parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
     }
 }
 

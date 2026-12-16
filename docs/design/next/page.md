@@ -1616,8 +1616,7 @@ in a page carries `attachments`, each `{id, name, mime, size}`, in the order pos
   them: the consumer asks a look at it), `chat`
   (messages, read positions), `deliveries` (every delivery row: messages, answers, stops,
   closes), `inputs` (approvals, gate answers, sweeps) and `projects` (projects,
-  repositories, machines, to-dos) and `output` (an agent's output grew: a sidecar's `head`
-  moved). **A view names every kind of what
+  repositories, machines, to-dos) and `output` (the data service committed a later output position). **A view names every kind of what
   it draws and reads again on a notice of one**: what only grows (a conversation, an output)
   after the last position it has, a conversation its rows drawn by id as well (7.1); a
   bounded list whole. **A view reads at most once per

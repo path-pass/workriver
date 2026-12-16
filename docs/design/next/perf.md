@@ -73,7 +73,7 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 11 | Paging up one page of history (50 messages) | Trigger → drawn, the anchor holding | 300 ms | 1 s |
 | 12 | Scrolling (a long channel, a long thread, the sidebar) | 10 s of scrolling | No dropped frame | Never under 30 frames a second over any 1 s window; no single frame over 100 ms |
 | 13 | First open to usable (cold, signed in) | Navigation start → the sidebar and the current view usable | 2.5 s | 5 s |
-| 14 | An agent's live output, produced → shown (one machine, and across) | The sidecar's write → drawn | 500 ms | 2 s |
+| 14 | An agent's live output, produced → shown (one machine, and across) | The sidecar's write → copied and committed → drawn | 500 ms | 2 s |
 | 15 | **Partial refresh**: a task's state changes → that node changes on the page | The commit → drawn | As 9 and 10 | As 9 and 10 |
 | 16 | **The workflow graph's first layout** of the large intent; a placeholder shows until then | The data arrives → laid out | 1 s | 1.5 s |
 

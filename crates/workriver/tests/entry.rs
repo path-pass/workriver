@@ -4358,21 +4358,24 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
 fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_held() {
     let (fx, s, user) = served_up();
     let lead = fx.team.lead.id.as_str();
-    let held = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user))["upto"].as_str().unwrap().to_string();
-    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    let mut stream = Stream::open(s.port, &user).unwrap();
     stream.next();
-    drain(&mut stream, Duration::from_millis(1500));
-    tell_the_teamlead(&fx, &s, &[]);
-    let until = Instant::now() + Duration::from_secs(60);
+    let url = format!("/api/agents/{lead}/output");
+    let mut held = ok(get(s.port, &url, &user))["upto"].as_str().unwrap().to_owned();
+    let marker = "one prompt after subscribing";
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":marker})));
     loop {
-        let got = drain(&mut stream, Duration::from_millis(500));
-        if got.iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("output"))) {
-            break;
+        let (_, change) = stream.next();
+        if !change["kinds"].as_array().unwrap().contains(&json!("output")) { continue }
+        loop {
+            let page = ok(get(s.port, &format!("{url}?after={held}"), &user));
+            if page["items"].as_array().unwrap().iter().any(|r| r["kind"] == "prompt" && r["body"]["text"].as_str().unwrap().contains(marker)) {
+                return
+            }
+            held = page["upto"].as_str().unwrap().to_owned();
+            if page.get("newer").is_none() { break }
         }
-        assert!(Instant::now() < until, "no output notice: {got:?}");
     }
-    let after = ok(get(s.port, &format!("/api/agents/{lead}/output?after={held}"), &user));
-    assert!(after["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("prompt")), "{after}");
 }
 
 /// An agent's output file is read only as a regular file of its own directory, as every
@@ -4672,10 +4675,12 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
 // --- A4: an approval's whole request (R11) ---
 
 fn arrived(s: &Serve, path: &str, user: &str) -> Value {
+    let mut stream = Stream::open(s.port, user).unwrap();
+    stream.next();
     loop {
         let r = get(s.port, path, user);
         if r.status != 404 || r.code() != "inputs.request_not_here" { return ok(r) }
-        std::thread::yield_now();
+        while !stream.next().1["kinds"].as_array().unwrap().contains(&json!("output")) {}
     }
 }
 

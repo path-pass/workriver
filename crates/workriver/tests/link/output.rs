@@ -167,6 +167,17 @@ pub fn output_pages() {
     let manager = &c.users.as_ref().unwrap().manager;
     let socket = c.data.join("api.sock");
     let proxy = c.data.join("capture");
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let events = log.clone();
+    assert!(c.parts().output.at_commit.set(Box::new(move |committed,_,seq| {
+        if committed { guard(&events).push(("commit",seq)); }
+    })).is_ok());
+    let events = log.clone();
+    let data = c.data.clone();
+    assert!(c.node.as_ref().unwrap().output_notice.set(Box::new(move || {
+        let seq: u64 = copy(&data).query_row("SELECT seq FROM output_file ORDER BY no DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+        guard(&events).push(("notice",seq));
+    })).is_ok());
     let path = c.data.join("source");
     let bodies: Vec<_> = (1..=501).map(|n| format!(r#"{{"text":"delta-{n}"}}"#)).collect();
     let exact = format!(r#"{{"item":"early","x":"{}"}}"#, "x".repeat(PAGE_BYTES-23));
@@ -212,6 +223,7 @@ pub fn output_pages() {
             BEGIN SELECT RAISE(ABORT, 'append interrupted'); END").unwrap();
         let (failed, _) = capture(&socket, &listener, sender.send(), "").await;
         assert!(matches!(&failed, Err(OutputError::Unavailable(e)) if e.to_string().contains("append interrupted")), "{failed:?}");
+        assert!(guard(&log).is_empty(), "rolled back");
         writer.execute_batch("DROP TRIGGER fail_append").unwrap();
         sender = start().await.unwrap();
         assert_eq!(sender.position(), 0);
@@ -230,6 +242,18 @@ pub fn output_pages() {
                 assert!(result.unwrap());
             }
             assert_eq!(sender.position(), through);
+            // The answer ended, including the publication step.
+            let events = std::mem::take(&mut *guard(&log));
+            if after == through {
+                assert_eq!(events, [("commit",through)], "unfinished row");
+            } else {
+                assert_eq!(events, [("commit",through),("notice",through)], "through {through}");
+            }
+            if after == 0 {
+                let replay = post(&c, "output", node::A, &table, request.clone());
+                assert!(replay.starts_with("HTTP/1.1 200"));
+                assert_eq!(std::mem::take(&mut *guard(&log)), [("commit",through)], "replay");
+            }
             if part == 1 {
                 assert_eq!(read("limit=1")["items"][0]["seq"], after, "unfinished row");
             }

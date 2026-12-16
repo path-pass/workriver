@@ -518,7 +518,10 @@ was given each start's tokens with the order to start it; the token itself is no
    piece one above the count stored. This works even if the cut changes.
    A piece with a different starting offset gets the current position and
    prefix back without a write, just like a replayed page.
-4. The page is told that output changed, and reads after the last position it has.
+4. Only after committing a later `seq` does the data service publish `output`.
+   The page reads after the position it has. A hello or head starts sending
+   but announces nothing to the page. Neither does a rollback, replay, gap
+   or unfinished row. An entire page of skipped frames advances the position.
 
 - **A row of output is named by its agent, its file and its `seq`** (S8). A file made
   again has another identity and a `seq` that starts over; the data service notes each

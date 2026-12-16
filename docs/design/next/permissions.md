@@ -285,7 +285,7 @@ in one transaction.
 | S5 | `entry` | A delivery of its agent | X7 records what is stated for a delivery that is not ended. A missing delivery gives the proof of machines.md 7.3 (delivery.md R6) |
 | S6 | `turn_ended` | A turn of its agent | X18: `agent.turn`; nothing of another agent and nothing of a delivery |
 | S7 | `closed` | Its agent | X18: `agent.closed`, `close_outcome`, once per start (an earlier start's outcome in the row does not count); **its tokens end**; X16. Nothing of a delivery: the close's own `entry`, stated before `closed`, ends it |
-| S8 | `notice`, `head` | Its agent | Nothing is written: a `notice` is a row of the agent's output and is shown there; at `head` the page is told the output grew. **A message for a classifier's refusal (X9, [chat.md](chat.md) section 7) is not built**: no harness measured so far sends one that needs it ([sidecar.md](sidecar.md) 5A.3) |
+| S8 | `notice`, `head` | Its agent | Nothing is written: a `notice` is a row of the agent's output and is shown there; a `head` tells the machine to send output. Only M7 advancing the committed position notifies the page. **A message for a classifier's refusal (X9, [chat.md](chat.md) section 7) is not built**: no harness measured so far sends one that needs it ([sidecar.md](sidecar.md) 5A.3) |
 
 ### 7.2 A machine ([services.md](services.md) 4.1)
 

@@ -259,7 +259,7 @@ struct Shared {
     begun: AtomicU64,
     /// Every pause rested before a consumer was begun again, in order.
     pauses: Mutex<Vec<Duration>>,
-    /// Told the kind of each notice a handling raised ([`Handled::output`], [`Handled::agents`]).
+    /// Told the kind of each notice a handling raised ([`Handled::agents`]).
     notice: Mutex<Option<Box<dyn Fn(&'static str) + Send + Sync>>>,
 }
 
@@ -304,12 +304,8 @@ impl Shared {
     fn after(&self, h: Handled, t: &Timings, pass: bool) {
         self.lock().after(&h, t, pass, Instant::now());
         self.ready.notify_one();
-        if let Some(f) = &*self.notice.lock().unwrap_or_else(PoisonError::into_inner) {
-            for (kind, raised) in [("output", h.output), ("agents", h.agents)] {
-                if raised {
-                    f(kind);
-                }
-            }
+        if h.agents && let Some(f) = &*self.notice.lock().unwrap_or_else(PoisonError::into_inner) {
+            f("agents");
         }
     }
 
@@ -337,10 +333,15 @@ impl Handle {
         Handle { shared: Arc::new(Shared { state: Mutex::new(Queue::default()), ready: Condvar::new(), passes: AtomicU64::new(0), begun: AtomicU64::new(0), pauses: Mutex::default(), notice: Mutex::new(None) }) }
     }
 
-    /// Calls `f` with the kind of each notice a handling raises (a sidecar's output grew, a
-    /// look moved an agent's line): `node` connects the change stream once.
+    /// Calls `f` with the kind of each notice a handling raises (a look moved an agent's line): `node` connects the change stream once.
     pub fn on_notice(&self, f: Box<dyn Fn(&'static str) + Send + Sync>) {
         *self.shared.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
+    }
+
+    /// Return after the consumer handled this head and published its notices.
+    #[cfg(feature = "stand-in")]
+    pub async fn head_handled(&self, conn: Conn, head: u64) -> bool {
+        self.settle(Event::Frame { conn, frame: workriver_sidecar::protocol::ToDaemon::Head { head } }).await
     }
 
     /// The runtime owes a look at `agent` after `after` (sidecar.md 2.6): a timer of the
@@ -825,7 +826,7 @@ mod tests {
     }
 
     /// A look a handling asked comes at its wait, the earliest of those asked; a look that
-    /// moved a line and an output that grew are each told by their kind.
+    /// moved a line is told by its kind.
     #[test]
     fn a_look_asked_comes_at_its_wait_and_the_notices_are_told_by_kind() {
         let mut q = Queue::default();
@@ -842,7 +843,6 @@ mod tests {
         *shared.notice.lock().unwrap() = Some(Box::new(move |kind| kept.lock().unwrap().push(kind)));
         shared.after(Handled { agents: true, ..Handled::default() }, &t, false);
         shared.after(Handled::default(), &t, false);
-        shared.after(Handled { output: true, agents: true, ..Handled::default() }, &t, false);
-        assert_eq!(*told.lock().unwrap(), vec!["agents", "output", "agents"]);
+        assert_eq!(*told.lock().unwrap(), vec!["agents"]);
     }
 }
