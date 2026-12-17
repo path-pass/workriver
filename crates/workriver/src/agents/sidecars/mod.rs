@@ -478,8 +478,9 @@ impl Sidecars {
         self.exec.record()
     }
 
-    /// Give up the static runtime's copy when its machine ends. A sweep
-    /// already using the record keeps its own Arc until it finishes.
+    /// Only an owner within the process releases the record. The standing
+    /// machine service keeps it until its process exits. A sweep already
+    /// using the record keeps its own Arc until it finishes.
     pub fn release_record(&self) {
         *lock(&self.exec.record) = sweep::RecordState::Closed;
     }

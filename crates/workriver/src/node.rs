@@ -340,7 +340,7 @@ impl Opened {
     pub fn start(self) -> anyhow::Result<Node> {
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
         if matches!(&self.service, Service::Data(_)) { self.listen(&server)?; }
-        let Opened { writers, parts, handle, service, listener, instance, timings, lock } = self;
+        let Opened { parts, handle, service, listener, instance, timings, lock, writers } = self;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?

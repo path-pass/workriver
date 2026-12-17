@@ -146,8 +146,10 @@ pub(super) struct Exec {
     pub s: Settings,
     pub queue: Handle,
     pub hands: Arc<Hands>,
-    /// Opened at its first use; one that cannot be is said by every execution that needs it
-    /// (each fails, B7), never taken for empty, and opened again at the next.
+    /// Opened on first use. An open error ends the execution in failure
+    /// (B7) and never counts as an empty record. The next use tries again.
+    /// Once the owner releases the record (`Closed`), every execution that
+    /// needs it fails and the record is never reopened.
     pub record: Mutex<RecordState>,
     pub running: Arc<Mutex<HashSet<String>>>,
     #[cfg(feature = "stand-in")]

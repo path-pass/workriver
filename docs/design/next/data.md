@@ -91,6 +91,9 @@ a unit of work ([code.md](code.md) section 4.5), never through the connection.
 1. **One write connection per file.** Every other connection is opened read-only; a write
    on one fails in SQLite. The output file is written in units of its own: a page of
    output and its position ([services.md](services.md) 8.1). **[one-way]**
+   On stop, after shutting down the HTTP runtime and joining the consumer's thread,
+   the node closes each write connection and releases its `.writer` claim. Later
+   writes fail with `Closed`. The connection never reopens.
 2. **No write transaction is held across an external wait.** Accept in one transaction, act
    outside, record in another ([inputs.md](inputs.md) section 1).
 3. **Chat joins the caller's transaction** ([chat.md](chat.md) section 4): the caller passes
@@ -522,6 +525,10 @@ a large row in pieces from the list. All pieces are still kept.
 
 The data service opens none of these. The machine service sends up what they hold and
 answers from them ([services.md](services.md) 5.2).
+
+`machine.sqlite` opens on first use. If the open fails, the next use tries again.
+Once its owner releases the record, it never reopens. The standing machine service
+keeps it open until its process exits.
 
 **`command`** — the machine's command table ([services.md](services.md) section 7), in
 `machine.sqlite`. The table has an identity, made with it. `seq` INTEGER, its key: the
