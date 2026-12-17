@@ -478,15 +478,16 @@ async function load(start: number, seconds: number, source: ReturnType<typeof wr
     waitMs: writer(3), heldMs: writer(4), commitMs: writer(5),
   }
   console.log('writer', JSON.stringify(result))
-  expect(errors).toEqual({})
-  expect(ids.size).toBe(rate * seconds)
+  expect.soft(errors, 'load request errors').toEqual({})
   return result
 }
 
 function checkThroughput(w: Awaited<ReturnType<typeof load>>, window = 1) {
-  if (w.rate !== 200) return
   const before = test.info().errors.length
-  expect.soft(w.submitted, 'posts started in the window').toBe(w.actual)
+  const scheduled = w.rate * w.seconds
+  expect.soft(w.actual, 'posts written').toBe(scheduled)
+  if (w.rate !== 200) return
+  expect.soft(w.submitted, 'posts started in the window').toBe(scheduled)
   for (const part of w.thirds) {
     expect.soft(Math.abs(part.sent - w.rate * w.seconds / 3), 'sent per third').toBeLessThanOrEqual(1)
   }
