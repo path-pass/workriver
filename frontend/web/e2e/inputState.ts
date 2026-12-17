@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { BrowserContext, Page, TestInfo } from '@playwright/test'
 
 // Capture before the first teardown that could change the page. A test
@@ -27,20 +28,10 @@ export async function attachInputs(info: TestInfo) {
 // A stuck page must not hold up the daemon's stop. This limits only the diagnostic.
 async function readInputs(page: Page) {
   const missing = { unavailable: 'no answer' }
-  let giveUp!: () => void
-  const unavailable = new Promise<void>(resolve => { giveUp = () => resolve() })
-  page.once('crash', giveUp)
-  page.once('close', giveUp)
-  const timer = setTimeout(giveUp, 3000)
-  try {
-    return (await Promise.race([page.evaluate(() => window.inputState()), unavailable])) ?? missing
-  } catch {
-    return missing
-  } finally {
-    clearTimeout(timer)
-    page.off('crash', giveUp)
-    page.off('close', giveUp)
-  }
+  return Promise.race([
+    page.evaluate(() => window.inputState()).catch(() => missing),
+    sleep(3000, missing, { ref: false }),
+  ])
 }
 
 // The trace samples the DOM on either side of a fill. Keep the events in
