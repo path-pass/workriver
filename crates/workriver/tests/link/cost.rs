@@ -72,6 +72,8 @@ pub fn run(args: &[String]) -> i32 {
         let last = ids.last().unwrap();
         assert!(Command::new(std::env::current_exe().unwrap()).arg("--output-files").arg(machine.join("agents"))
             .arg(rows.to_string()).arg(last).status().unwrap().success());
+        workriver::store::machine::sample_launches(&machine,
+            &ids.iter().map(|a|(AgentId::parse(a).unwrap(),1)).collect::<Vec<_>>()).unwrap();
         let rss = || [memory(std::process::id()), memory(run.machine.child.id())];
         let before = rss();
         fs::write(root.join("measure"), "").unwrap();
@@ -120,7 +122,7 @@ pub fn run(args: &[String]) -> i32 {
 pub(super) fn count(root: PathBuf) -> sidecars::OutputTap {
     #[derive(Default)]
     struct Walk {
-        opening: u64, connected: u64, opens: usize, queries: usize, pages: usize, items: usize,
+        opening: u64, connected: u64, scans: usize, opens: usize, queries: usize, pages: usize, items: usize,
     }
     let walk = Mutex::new(Walk::default());
     Arc::new(move |event| {
@@ -128,12 +130,15 @@ pub(super) fn count(root: PathBuf) -> sidecars::OutputTap {
         match event.split_whitespace().next().unwrap() {
             "opening" => *w = Walk { opening: sidecars::clock().unwrap(), ..Walk::default() },
             "connected" => w.connected = sidecars::clock().unwrap(),
+            "scanned" => w.scans += 1,
             "read" => w.opens += 1,
             "position" => w.items += 1,
-            "single" | "compare" => w.queries += 1,
+            "single" => { w.queries += 1; w.opens += 1; }
+            "compare" => w.queries += 1,
             "send" => w.pages += 1,
             "failed" | "retry" => publish_marker(root.join("error"), event).unwrap(),
             "empty" if w.items != 0 => {
+                assert_eq!(w.scans,w.items,"scanned a file outside the compare");
                 let times = [w.opening,w.connected,w.opens as u64,w.queries as u64,w.pages as u64,w.items as u64];
                 publish_marker(root.join("positions"), serde_json::to_vec(&times).unwrap()).unwrap();
                 w.items = 0;
@@ -150,11 +155,25 @@ pub(super) fn writer(dir: &Path, root: &Path) {
     let path = dir.join("output.sqlite");
     workriver_sidecar::file::Writer::open(&path,1).unwrap();
     let db = workriver::store::rusqlite::Connection::open(path).unwrap();
-    while wire.read_exact(&mut [0]).is_ok() {
-        db.execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,1,'message','then','\"marked\"')",[]).unwrap();
+    let mut rows = [0;4];
+    while wire.read_exact(&mut rows).is_ok() {
+        db.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+            INSERT INTO event(generation,turn,kind,at,body) SELECT 1,1,'message','then','\"marked\"' FROM n",
+            [u32::from_le_bytes(rows)]).unwrap();
         wire.write_all(&[1]).unwrap();
     }
 }
+
+pub(super) fn start(server: &workriver::link::server::Server, w: &World, last: &AgentId, intent: IntentId, machine: &Path) {
+    server.order(agents::MachineOrder::Start(Launch {
+        agent: last.clone(), generation: 1, project: w.project.clone(), intent: Some(intent), role: Role::Worker,
+        name: "last".into(), harness: "codex".into(), harness_path: Some(std::env::current_exe().unwrap().display().to_string()),
+        dir: machine.display().to_string(), resume: None, model: None,
+        agent_token: access::Secret::sample(), sidecar_token: access::Secret::sample(),
+    }));
+}
+
+pub fn backlog() { directories(502,"backlog"); }
 
 fn directories(count: usize, sample: &str) -> i32 {
     use workriver::store::rusqlite::Connection;
@@ -183,12 +202,7 @@ fn directories(count: usize, sample: &str) -> i32 {
         let listener = UnixListener::bind(root.join("writer")).unwrap();
         listener.set_nonblocking(true).unwrap();
         fs::write(root.join("directories"), "").unwrap();
-        server.order(agents::MachineOrder::Start(Launch {
-            agent: last.clone(), generation: 1, project: w.project.clone(), intent: Some(intent), role: Role::Worker,
-            name: "last".into(), harness: "codex".into(), harness_path: Some(std::env::current_exe().unwrap().display().to_string()),
-            dir: machine.display().to_string(), resume: None, model: None,
-            agent_token: access::Secret::sample(), sidecar_token: access::Secret::sample(),
-        }));
+        start(server,w,&last,intent,&machine);
         let mut child = run.until("tracked writer",End::TestAction,||incoming(&listener));
         let mut db = Connection::open(root.join("data/output.sqlite")).unwrap();
         let tx = db.transaction().unwrap();
@@ -196,6 +210,10 @@ fn directories(count: usize, sample: &str) -> i32 {
             let dir = workriver::dev::instance(&machine,a).unwrap();
             let path = dir.join("output.sqlite");
             let (_, loaded) = workriver_sidecar::file::Writer::open(&path,1).unwrap();
+            if sample=="backlog" && a==&ids[0] {
+                Connection::open(&path).unwrap().execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001)
+                    INSERT INTO event(generation,turn,kind,at,body) SELECT 1,1,'delta','then','{}' FROM n").unwrap();
+            }
             if sample == "ended" {
                 Connection::open(path).unwrap().execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,1,'message','then','{}')",[]).unwrap();
                 tx.prepare_cached("INSERT INTO output_file VALUES(?1,?2,1,1)").unwrap().execute([a.as_str(),&loaded.file]).unwrap();
@@ -203,23 +221,41 @@ fn directories(count: usize, sample: &str) -> i32 {
             }
         }
         tx.commit().unwrap();
-        if sample!="empty" { workriver::store::machine::sample_launches(&machine,&ids.iter().map(|a|(a.clone(),1)).collect::<Vec<_>>()).unwrap(); }
+        if sample!="empty" {
+            workriver::store::machine::sample_launches(&machine,&ids.iter().map(|a|(a.clone(),1)).collect::<Vec<_>>()).unwrap();
+        }
         for pass in 1..=2 {
             server.gates.cut.send_replace(true);
             run.until("machine offline",End::Event,||server.bound(&w.n.me).is_none().then_some(()));
-            child.write_all(&[1]).unwrap();
+            let backlog = sample=="backlog" && pass==1;
+            child.write_all(&u32::to_le_bytes(if backlog {2501} else {1})).unwrap();
             child.read_exact(&mut [0]).unwrap();
             server.gates.cut.send_replace(false);
             let (at,id,seq) = run.receive("marked row committed",End::Event,&rx);
-            assert_eq!((id.as_str(),seq),(last.as_str(),pass));
+            let first = if backlog { 500 } else if sample=="backlog" { 2502 } else { pass };
+            assert_eq!((id.as_str(),seq),(last.as_str(),first));
             let [opening,start,opens,queries,pages,items]: [u64;6] = run.until("walk drained", End::Event, || {
                 assert!(!root.join("error").exists());
                 fs::read(root.join("positions")).ok().map(|s|serde_json::from_slice(&s).unwrap())
             });
             fs::remove_file(root.join("positions")).unwrap();
-            assert_eq!(pages,1);
+            let old = if pass==1 && sample!="empty" { count as u64-1 } else { 0 };
+            if backlog {
+                // Two old batches, then one page of the long file between
+                // successive pages of the child, until the old file ends.
+                let old = &ids[0];
+                for (a,seq) in [(&last,1000),(&last,1500),(old,500),(&last,2000),
+                                (old,1000),(&last,2500),(old,1001),(&last,2501)] {
+                    let (_,id,n) = rx.try_recv().expect("commits before the walk drained");
+                    assert_eq!((id.as_str(),n),(a.as_str(),seq));
+                }
+            }
+            assert_eq!(pages,if backlog {9} else {1});
+            assert_eq!(opens,items+pages);
+            assert_eq!(items,1+old);
+            assert_eq!(queries,1+old.div_ceil(500));
             println!("{}",json!({"agents":count,"sample":sample,"pass":pass,"m1_us":(start-opening)/1000,
-                "live_us":(at-start)/1000,"queries":queries,"pages":pages,"opens":opens+items,"items":items}));
+                "live_us":(at-start)/1000,"queries":queries,"pages":pages,"opens":opens,"items":items}));
         }
     });
     0

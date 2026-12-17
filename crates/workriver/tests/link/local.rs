@@ -125,6 +125,7 @@ pub fn machine_service(args: &[String]) -> i32 {
             fs::write(read.join("listed"), "").unwrap();
         })),
         sweep_at: Some(Arc::new(move |p, a| match p {
+            "keep" | "launch_written" | "marked" if a.launch_of().is_some() => hold(&path,p),
             "guarded" if a.launch_of().is_some() => hold(&path, "A2"),
             "launch:done" if a.launch_of().is_some_and(|(agent, _)| {
                 fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str())

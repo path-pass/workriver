@@ -540,18 +540,23 @@ was given each start's tokens with the order to start it; the token itself is no
   file in the order it first receives a page from it. The manager left history
   across files to L4. For now a reader sees the current file only. A row sent in pieces is stored as its pieces, the piece's number in the key (a whole row is piece 0); a row that cannot be read is stored as one marked row without a body **(designer)**.
 - The manager chose one background sender. On each connection it listens for
-  new output before walking the local instance directories, including those
-  whose sidecars never come back. The hello names the agent, the file gives
+  new output before asking which launches may owe rows, including those
+  whose sidecars never come back (data.md 6.3). It compares their heads
+  in batches (machines.md 3.4). The hello names the agent, the file gives
   its identity. A hello, a head, a disconnect or a child exit puts the agent
   in the queue once. Taking its turn clears its place, so another head during
   the read or the answer can put it back. There is no periodic walk. On
   2026-12-16 the manager chose to retry an unavailable exchange for that
   agent alone (machines.md 3.4). An approval may be waiting in the very
   page that failed, with no new row to announce it again.
-- **Output yields to everything else**. Before starting the next page or
-  piece the sender waits for the machine's report queue to be empty. It
-  takes one page or piece per agent in turn. This does not interrupt a page
-  in flight or say when a close in the other direction was written. There
+- **Output yields to everything else**. Before each turn the sender waits for
+  the machine's report queue to be empty. It compares the sidecar children
+  the machine tracks first. Then each agent at work gets one page or piece
+  and the old queue gets one entry, either a compare batch or a page or
+  piece of an old file. Repeat even if the agents at work keep writing.
+  Commands, closes and notices go first between turns. A compare already
+  in flight costs at most one batch before that check, including up to
+  500 local reads, one request and a commit. This gives no time bound. There
   is no bound on how far output can fall behind. An approval waits its turn
   with the rest of the file.
 - While an agent's machine is cut off, its output is shown up to the last row that

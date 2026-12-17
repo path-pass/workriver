@@ -550,6 +550,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
         [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
     let dir = workriver::dev::instance(&root.join("machine"), &AgentId::parse(&id).unwrap()).unwrap();
     let path = dir.join("output.sqlite");
+    workriver::store::machine::sample_launches(&root.join("machine"),&[(AgentId::parse(&id).unwrap(),1)]).unwrap();
     let first = held(run, &gate);
     let piece = point == "O4";
     let text = if piece { format!("\"{}字\"", "b".repeat(PAGE_BYTES)) } else { "\"two\"".to_owned() };
@@ -557,6 +558,22 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
     let mut rows: Vec<_> = values.iter().map(|s| ("delta",s.as_str())).collect();
     rows.push(("delta", &text));
     let file = source(&path, &rows);
+    if point=="O5" {
+        arm(root,"answering");
+        release(first);
+        let answer = held(run,&gate);
+        let log = trace(root);
+        assert!(log.contains("compare\n") && !log.contains("position "),"{log}");
+        if cut.is_some() {
+            run.data.take().unwrap().kill();
+            reached(run,root,"left\n");
+            assert_eq!(marks(&root.join("machine")),0);
+            run.data = Some(Service::start(root, "--link-data-service", port, point));
+        } else { release(answer); }
+        reached(run,root,&format!("idle {id} 501"));
+        compare(&data,&path,&id);
+        return
+    }
     arm(root, "round");
     release(first);
     let prev = held(run, &gate);
@@ -629,6 +646,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, port: u16, gate: UnixListene
     } else { release(at); }
     let log = reached(run, root, &format!("idle {id} 501"));
     if cut.is_some() {
+        assert!(!log.contains("single\n"),"a reconnect asked for the same file twice: {log}");
         let tail = log.rsplit_once("position ").unwrap().1;
         let sends: Vec<_> = tail.lines().filter(|s| s.starts_with("send ")).collect();
         let parts: &[u32] = match point { "O3" => &[], "O4" => &[2], _ => &[0] };
@@ -798,6 +816,7 @@ pub(super) fn unreadable(run: &mut Run, root: &Path, gate: &UnixListener) {
     let id: String = ro(&data).query_row("SELECT id FROM agent WHERE role='manager'", [], |r| r.get(0)).unwrap();
     let agent = AgentId::parse(&id).unwrap();
     let path = workriver::dev::instance(&root.join("machine"), &agent).unwrap().join("output.sqlite");
+    workriver::store::machine::sample_launches(&root.join("machine"),&[(agent.clone(),1)]).unwrap();
     let (mut writer, _) = Writer::open(&path, 1).unwrap();
     writer.commit(&Tx { rows: vec![Row { seq: 1, generation: 1, turn: 1, kind: "delta".into(),
         at: "then".into(), body: json!({"text":"here"}), raw: None }], entries: vec![] }).unwrap();
@@ -848,6 +867,7 @@ fn making_output(schema: bool) {
         output.set(opened.parts().output).ok().unwrap();
         let machine = opened.parts().data.parent().unwrap().join("machine");
         let file = workriver::dev::instance(&machine, &w.manager.id).unwrap().join("output.sqlite");
+        workriver::store::machine::sample_launches(&machine,&[(w.manager.id.clone(),1)]).unwrap();
         // The writer has opened the file, or has just committed the format.
         let conn = Connection::open(file).unwrap();
         if schema {
@@ -879,6 +899,176 @@ fn making_output(schema: bool) {
     });
 }
 
+fn marks(machine: &Path) -> usize {
+    let db = Connection::open(machine.join("agents/machine.sqlite")).unwrap();
+    db.query_row("SELECT count(*) FROM stored",[],|r|r.get(0)).unwrap()
+}
+
+pub fn interrupted_start(point: &str) {
+    with_link(|_|{}, |server,w,port,_,_,root,run| {
+        let machine = root.join("machine");
+        let gate = UnixListener::bind(root.join("gate")).unwrap();
+        let listener = UnixListener::bind(root.join("writer")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        arm(root,"directories");
+        let intent = w.intent("cut");
+        w.work().delegate(&w.mc,&intent,&w.n.me,None,None).unwrap();
+        let a = w.n.put_agent(Role::Worker,&w.project,Some(&intent),&w.n.me,&node::world::model("codex",None)).id;
+        w.n.raw().execute("UPDATE agent SET state='starting' WHERE id=?1",[a.as_str()]).unwrap();
+        let dir = machine.join("agents").join(a.as_str());
+        let early = matches!(point,"keep"|"launch_written"|"marked");
+        if early { arm(root,point); }
+        cost::start(server,w,&a,intent,&machine);
+        let has_row = matches!(point,"row"|"round"|"stored");
+        if early {
+            let _before = held(run,&gate);
+            assert_eq!(dir.join("launch.json").exists(),point!="keep");
+            run.machine.kill();
+        } else {
+            let mut child = run.until("child created",End::TestAction,||incoming(&listener));
+            let (pid,born) = sidecar_of(&dir).unwrap();
+            if has_row {
+                child.write_all(&1u32.to_le_bytes()).unwrap();
+                child.read_exact(&mut [0]).unwrap();
+            }
+            if matches!(point,"round"|"stored") {
+                arm(root,point);
+                let before = trace(root).len();
+                drop(child);
+                gate.set_nonblocking(true).unwrap();
+                let _after = run.until("last confirmation or mark",End::Event,|| {
+                    let log = trace(root);
+                    if let Some((_,tail)) = log[before..].split_once("exit ") {
+                        assert!(!tail.contains("empty\n"),"drained without {point}: {tail}");
+                    }
+                    incoming(&gate)
+                });
+                assert_eq!(marks(&machine),usize::from(point=="stored"));
+                run.machine.kill();
+            } else {
+                run.machine.kill();
+                drop(child);
+            }
+            Fixture.until("writer exited",End::Event,||(!workriver_sidecar::process::runs(
+                &workriver_sidecar::process::System,pid,born).unwrap()).then_some(()));
+        }
+        let before = trace(root).len();
+        run.machine = Service::start(root,"--link-machine-service",port,"check");
+        let events = run.until("opening walk drained",End::Event,|| {
+            let t = trace(root);
+            if let Some(r) = server.refused(&w.n.me) { panic!("opening refused: {}",r.reason); }
+            let events = &t[before..];
+            assert!(!events.contains("failed "),"{events}");
+            events.contains("empty\n").then(||events.to_owned())
+        });
+        let possible = !matches!(point,"keep"|"launch_written");
+        assert_eq!(events.contains("scanned "),possible && point!="stored","{events}");
+        assert_eq!(events.contains("send "),point=="row","{events}");
+        if has_row { compare(&root.join("data"),&dir.join("output.sqlite"),a.as_str()); }
+        assert_eq!(marks(&machine),usize::from(possible));
+    });
+}
+
+pub fn batch_failure(status: u16) {
+    with_link(|server| {
+        let first = AtomicBool::new(true);
+        assert!(server.gates.answering_output.set(Box::new(move ||
+            first.swap(false,Ordering::SeqCst).then_some(status))).is_ok());
+    },|server,w,_,_,_,root,run| {
+        server.gates.cut.send_replace(true);
+        run.until("offline",End::Event,||server.bound(&w.n.me).is_none().then_some(()));
+        let machine = root.join("machine");
+        let intent = w.intent("batch");
+        let worker = w.n.put_agent(Role::Worker,&w.project,Some(&intent),&w.n.me,&node::world::model("codex",None));
+        let starts = [(w.manager.id.clone(),1),(worker.id.clone(),1)];
+        for (a,_) in &starts {
+            source(&workriver::dev::instance(&machine,a).unwrap().join("output.sqlite"),&[("delta","{}")]);
+        }
+        workriver::store::machine::sample_launches(&machine,&starts).unwrap();
+        let before = trace(root).len();
+        server.gates.cut.send_replace(false);
+        let events = run.until("batch handled",End::Event,|| {
+            let log = trace(root);
+            let events = log[before..].split_once("connected\n")?.1;
+            events.contains("empty\n").then(||events.to_owned())
+        });
+        let count = |event: &str| events.lines().filter(|s| s.starts_with(event)).count();
+        assert_eq!(count("compare"),1,"{events}");
+        if status==400 {
+            assert_eq!((count("failed "),count("single"),count("send ")),(2,0,0),"{events}");
+            assert_eq!(marks(&machine),0);
+        } else {
+            assert_eq!((count("retry "),count("single"),count("idle ")),(2,2,2),"{events}");
+            for (a,_) in &starts {
+                compare(&root.join("data"),&machine.join("agents").join(a.as_str()).join("output.sqlite"),a.as_str());
+            }
+        }
+    });
+}
+
+pub fn ended() {
+    with_link(|_|{}, |server,w,_,_,_,root,run| {
+        let machine = root.join("machine");
+        let intent = w.intent("offline");
+        let worker = || w.n.put_agent(Role::Worker,&w.project,Some(&intent),&w.n.me,&node::world::model("codex",None)).id;
+        let a = worker();
+        let b = worker();
+        let c = worker();
+        let d = worker();
+        let dir = |a| workriver::dev::instance(&machine,a).unwrap();
+        let file = dir(&a).join("output.sqlite");
+        let down = || {
+            server.gates.cut.send_replace(true);
+            run.until("machine offline", End::Event, || server.bound(&w.n.me).is_none().then_some(()));
+        };
+        let walk = || {
+            let before = trace(root).len();
+            server.gates.cut.send_replace(false);
+            run.until("walk drained", End::Event, || {
+                let log = trace(root);
+                let events = log[before..].split_once("connected\n")?.1;
+                assert!(!events.contains("failed ") && !events.contains("retry "),"{log}");
+                events.contains("empty\n").then(||events.to_owned())
+            })
+        };
+        down();
+        let held = workriver_sidecar::host::lock::try_once(file.parent().unwrap()).unwrap();
+        source(&file,&[("delta","{}")]);
+        dir(&b);
+        fs::write(dir(&c).join("output.sqlite"),"").unwrap();
+        let ended = dir(&d).join("output.sqlite");
+        source(&ended,&vec![("delta","{}");1001]);
+        let starts = [a.clone(),b,c,d.clone()].map(|a|(a,1));
+        workriver::store::machine::sample_launches(&machine,&starts).unwrap();
+        let first = walk();
+        compare(&root.join("data"),&file,a.as_str());
+        compare(&root.join("data"),&ended,d.as_str());
+        assert_eq!(first.lines().filter(|s|*s=="compare").count(),1,"{first}");
+        assert_eq!(marks(&machine),3,"lost writer still holds the lock");
+        down();
+        let add = |n| {
+            Connection::open(&file).unwrap().execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(?1,1,'delta','then','{}')",[n]).unwrap();
+        };
+        add(1);
+        drop(held);
+        let second = walk();
+        assert_eq!(marks(&machine),4);
+        assert!(!second.contains(d.as_str()),"{second}");
+        compare(&root.join("data"),&file,a.as_str());
+        down();
+        let third = walk();
+        for event in ["scanned ","compare","single","send "] { assert!(!third.contains(event),"{third}"); }
+        down();
+        w.n.raw().execute("UPDATE agent SET generation=2 WHERE id=?1",[a.as_str()]).unwrap();
+        workriver::store::machine::sample_launches(&machine,&[(a.clone(),2)]).unwrap();
+        add(2);
+        let last = walk();
+        assert!(last.contains(&format!("position {a} 2")),"{last}");
+        compare(&root.join("data"),&file,a.as_str());
+        assert_eq!(marks(&machine),5);
+    });
+}
+
 pub fn turns() {
     use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::Message;
@@ -903,6 +1093,8 @@ pub fn turns() {
             workriver::dev::instance(&root.join("machine"),a).unwrap();
             source(&path,&vec![("delta","{}");if a==manager {1} else {1001}]);
         }
+        workriver::store::machine::sample_launches(&root.join("machine"),
+            &[(manager.clone(),1),(agents[0].clone(),1),(agents[1].clone(),1)]).unwrap();
         arm(root,&format!("scanned-{manager}"));
         server.gates.cut.send_replace(false);
         let scan = held(run,&gate);
@@ -971,6 +1163,7 @@ pub fn opening_output() {
         arm(root, "opening");
         let dir = workriver::dev::instance(&root.join("machine"), &w.manager.id).unwrap();
         source(&dir.join("output.sqlite"), &[("delta", "{}")]);
+        workriver::store::machine::sample_launches(&root.join("machine"),&[(w.manager.id.clone(),1)]).unwrap();
         opened.on_opening(|_, result| {
             result.unwrap();
             hold(ROOT.get().unwrap(), "opening");

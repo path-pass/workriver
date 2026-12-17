@@ -232,10 +232,8 @@ with the figures below and answered in the manager's terminal.
   wrote all 12,000 and none was lost. The tier, the flush settings and
   one flush per message stay.
 - The reconnect with many instance directories (17 s at 12,000, one
-  position query for each, ended agents included): changed in the item
-  that follows this one, before the commands across a cut («可以»): one
-  request returns every position of the machine, and an agent that has
-  ended and is stored to its end is not opened or asked again. Across
+  position query for each, ended agents included) led to comparing
+  heads in batches and skipping ended agents stored to their end. Across
   machines each query is a round trip through ssh, so it is done before
   a second machine exists.
 
@@ -412,8 +410,14 @@ commit to the write on the sidecar connection.
 with a further marked row on the last file. The writer is a separate
 process. Record each service's resident size and high-water mark, longest
 wait for and hold of the output writer and time to the last commit.
-`directories` checks the last file in scan order with one new row among
-20, 1,000 and 12,000 directories. Count actual position queries.
+`directories` measures two successive reconnects at 20, 1,000 and
+12,000 directories. The last agent by id is a tracked child. It writes one
+new row while offline each time. The others have either empty files without
+launch records (the original sample) or recorded launches with one row
+already copied per file. Begin with no local marks. Count position
+requests, items, page requests and source opens through an empty queue.
+Time the first commit from confirmation of M1, and M1 separately from
+the start of the successful attempt. Report times without a pass limit.
 Run `output year` once for both disk and HTTP. The shell makes the
 sample before Playwright starts and owns its lifetime. The disk check
 finishes the first history left for the walk, checks every local file's
@@ -441,7 +445,7 @@ the complete HTTP read.
 | Tool | 20 | 5 | 72.255, 72.492, 72.228, 72.109, 72.221 |
 | File | 20 | 5 | 75.517, 75.073, 72.625, 72.947, 72.522 |
 
-On Linux at 20 / 1,000 / 12,000 directories, the last
+Before the change, on Linux at 20 / 1,000 / 12,000 directories, the last
 file's live row committed 33 / 1,397 / 17,052 ms after reconnect, one
 position query per directory. `pairs` repeats the output commits
 of machines.md 11. None of these estimates the cost of a remote link.

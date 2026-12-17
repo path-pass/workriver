@@ -93,12 +93,20 @@ impl<'a> OutputSender<'a> {
         };
         let file = reader.file().map_err(anyhow::Error::from)?;
         if file.is_empty() { return Ok(None) }
-        let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::default(),
-            #[cfg(feature = "stand-in")]
-            tap: None,
-        };
+        let mut sender = Self::at(path,agent,socket,machine,table,file,Position::default());
         sender.cursor.at = sender.request(None).await?;
         Ok(Some(sender))
+    }
+
+    pub(crate) fn at(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str, file: String, at: Position) -> Self {
+        Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor { head: 0, at },
+            #[cfg(feature = "stand-in")]
+            tap: None,
+        }
+    }
+
+    pub(crate) fn confirmed(&self) -> Option<(String,u64)> {
+        (self.cursor.at.parts==0).then(||(self.file.clone(),self.position()))
     }
 
     pub(crate) fn more(&self) -> bool { self.cursor.at.seq < self.cursor.head }

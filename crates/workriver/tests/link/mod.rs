@@ -12,7 +12,7 @@ mod local;
 pub mod day;
 pub mod cost;
 mod output;
-pub use output::{approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
+pub use output::{batch_failure, interrupted_start, ended, approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
@@ -37,6 +37,7 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "O5", step: 2, data: Some("D-O5"), machine: None },
     Row { point: "O1", step: 2, data: Some("D-O1"), machine: None },
     Row { point: "O1M", step: 2, data: None, machine: Some("M-O1") },
     Row { point: "O2", step: 2, data: Some("D-O2"), machine: None },
@@ -326,6 +327,10 @@ pub fn data_service(args: &[String]) -> i32 {
         assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed,_,_| {
             hold(&dir, if committed { "O3" } else { "O2" });
         })).is_ok());
+    }
+    if point == "O5" {
+        let dir = root.to_owned();
+        assert!(bound.gates.answering_output.set(Box::new(move || { hold(&dir,"answering"); None })).is_ok());
     }
     if point == "A5" {
         let cut = bound.gates.cut.clone();
