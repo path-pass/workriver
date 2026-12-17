@@ -174,44 +174,67 @@ counts when the item is visible at its point on screen.
 - For 14, pair a unique reply with its source file, sequence and body in
   the copy and its displayed block. Mark the successful sidecar commit,
   the output writer's commit and the first frame. Hold the send once to
-  check the added time and try a wrong sequence as a negative control.
+  check the added time. Time the same frame from the previous reply's
+  actual commit too. The body check must reject that pairing.
 - For a tool approval and separately a file change, start a request behind
   zero, one or twenty agents' histories. Restart after the test writer has
-  appended the histories. Match the pending card, its request and the material
-  needed to answer. Measure from the first visible card until the enabled
-  accept button can be hit. Count pages of this agent ahead of the request
-  and actual senders, and keep the row and byte counts. A missing card,
+  appended the histories. The manager requires a full backlog when the
+  card commits. Hold the first send of any of these histories, post the
+  request, see the commit of its card and release the sender. Record the
+  time from reconnect to that commit each round. Count this agent's page
+  commits after it and before the page with the request, the agents that
+  actually sent pages, and the rows and bytes ahead. Match the pending
+  card and its request. Measure from the first visible card until the
+  button with option id `accept` can be hit and the material needed to
+  answer has arrived. A missing card,
   a stopped output or an incomplete copy invalidates the run.
 - For 6 and 7, time Enter to the visible message and to the actual in-progress
   state. For 9 start at the main file's commit of the other session's message.
   Run with no backlog, during verified progress of a backlog, and during 20.
-  For 20 the manager added a separate minute on the Mac for each browser.
-  Count the 12,000 distinct messages in the main file, the commits within
-  the minute and each item's samples completed in it.
+  The manager requested one API minute at 200/s and a separate page
+  comparison at 100/s. Count the distinct messages in the main file,
+  commits within the minute and samples completed in it. At 100/s repeat
+  whole windows with fresh data as needed. For each item take its first 50
+  completed samples. Hold the simulated turn through both observations,
+  then stop that turn. A finished turn cannot stand in for seeing it work.
 - The manager chose five rounds per browser and card kind for a round
   taking over a minute (twenty histories). List each value. Give no p95
   for those or for fewer than 50 samples in the minute. For 12 record the
   old top row's displacement after allowing for the actual scroll and
-  count older pages. Report misses without changing the product.
+  count older pages. Write the figures first. A missed blocking tier fails
+  the script, including for the extended scroll. Fewer than 50 samples
+  for 6, 7, 9, 12 or 14 fails as unmeasured.
 
 **One Mac, one disk.** These are headless page measurements with the
-development harness, without a real model or another machine. Times in
-the next table are seconds, from the pending approval's first frame to
-the enabled button. The manager chose the five-round exception above.
-One day here means the made-up 216,000 rows per agent defined above.
-There were 434 earlier page commits of the requesting agent in each
-backlog round. All twenty senders participated in each twenty-agent run.
+development harness, without a real model or another machine. In the
+calibration the hold added 1,150 ms in Chromium and 1,160 ms in WebKit
+for measured holds of 1,144 and 1,143 ms. Both rejected the previous
+reply's mark. The earlier check only incremented the sequence number.
 
-| Browser and card | No backlog, median / p95 | One day, median / p95 | Twenty agents one day behind each, all five values, no p95 |
-|---|---|---|---|
-| Chromium tool | 0.201 / 0.217 | 2.816 / 3.748 | 71.230, 72.396, 76.813, 77.898, 74.165 |
-| Chromium file | 0.201 / 0.217 | 2.628 / 3.647 | 73.314, 73.796, 73.605, 75.259, 75.564 |
-| WebKit tool | 0.247 / 0.250 | 2.648 / 3.738 | 74.968, 74.179, 75.461, 71.598, 75.681 |
-| WebKit file | 0.212 / 0.217 | 2.814 / 3.243 | 74.215, 72.342, 73.757, 73.607, 77.011 |
+The earlier method let histories drain before posting and counted even
+pages sent before the card existed. It could understate the wait on
+both the page and the Linux HTTP run. The two Mac runs were separate,
+so the difference also includes variation in copy speed. Each simulated
+day had 216,000 rows. With sending held, 434 page commits of the asking
+agent preceded its request after the card committed. All twenty agents
+sent pages in every twenty-agent round. Figures for one agent are median
+and p95. For twenty, the five values in each column are in run order.
 
-In those twenty-agent runs the button was usable 11 to 238 ms after
-the request row reached the output store. The user waited mostly for
-the request's turn behind the older output.
+| Browser and card | Agents | Earlier method (s) | Held until commit (s) | Reconnect to card (ms) |
+|---|---|---|---|---|
+| Chromium tool | 1 | 2.816 / 3.748 | 3.415 / 3.633 | 1122 / 1152 |
+| Chromium file | 1 | 2.628 / 3.647 | 3.018 / 4.030 | 1113 / 1140 |
+| WebKit tool | 1 | 2.648 / 3.738 | 3.679 / 3.697 | 1144 / 1166 |
+| WebKit file | 1 | 2.814 / 3.243 | 3.647 / 3.850 | 1147 / 1172 |
+| Chromium tool | 20 | 71.230, 72.396, 76.813, 77.898, 74.165 | 63.513, 70.579, 63.146, 68.061, 63.126 | 1137, 1103, 1118, 1881, 1105 |
+| Chromium file | 20 | 73.314, 73.796, 73.605, 75.259, 75.564 | 70.579, 62.533, 63.375, 63.030, 62.409 | 1259, 1116, 1108, 1105, 1100 |
+| WebKit tool | 20 | 74.968, 74.179, 75.461, 71.598, 75.681 | 74.724, 72.487, 58.360, 68.972, 81.981 | 1231, 1089, 1118, 1155, 1114 |
+| WebKit file | 20 | 74.215, 72.342, 73.757, 73.607, 77.011 | 68.972, 80.108, 83.719, 72.171, 63.096 | 1177, 1142, 1149, 1129, 1133 |
+
+With twenty histories the button was usable 10 to 225 ms after the
+request reached the output store. With no history the original median
+and p95 in seconds were 0.201 / 0.217 for both Chromium cards, 0.247 /
+0.250 for WebKit tool and 0.212 / 0.217 for WebKit file.
 
 | Condition | Chromium p95 in ms | WebKit p95 in ms |
 |---|---|---|
@@ -227,27 +250,69 @@ only 112 rows. For item 12 the test writer added 3,000 messages in a
 separate seed. All 50 ten-second scrolls per browser at 120 pixels a
 frame read an older page and kept the old top row within one pixel.
 
-**Item 20.** With unrestricted connections, two Chromium runs with
-open-file limits of 1,024 and 8,192 committed 11,081 and 11,071 messages
-in the minute. Respectively 249 and 271 requests timed out. The main
-writer's median hold was 5.1 ms including 4.1 ms in COMMIT. Median
-waiting for the writer exceeded one second in both. This Mac did not
-sustain 200 per second with the service's flush settings.
+**Item 20.** The manager chose writes without deliveries. Each is a
+separate `POST /api/chat/post` with a unique short text, no addressee,
+draft or attachments. A user would address the channel owner by default.
+Use the other teamlead of the small seed, on its held turn, in its own
+intent channel. Check the author, absent recipient and absence of a
+delivery for every post. Use 32 keep-alive sockets, one start every 5 ms,
+no retries. Count starts, requests handed to the OS, answers and commits
+per second. Drain all requests and verify distinct messages in the main
+file. Only commits before the end count towards the 12,000 required.
 
-The manager chose a second measurement using Node's keep-alive pool
-with 32 sockets (160 ms of requests at one start every 5 ms). Give
-each message its own POST, with no retry. Count starts, requests handed
-to the OS, complete answers and commits per second. Report time waiting
-for a client connection apart from time waiting for the main writer.
-Keep the service alive until every request ends, then count the distinct
-messages in the main database.
+On the Mac the API run committed 4,000 / 4,000 / 3,999 in successive 20 s
+intervals, with the last at 60,001 ms. It missed by one. Median writer
+wait / hold / COMMIT were 0 / 3.5 / 3.4 ms. The load held the writer for
+72.58% of the window, counting holds of load messages committed within
+it. The page at 200/s remains unmeasured.
 
-In the two runs all 12,000 messages were present. Chromium's run had
-11,194 commits at 60 s and the last at 65.047 s. WebKit's had 10,986
-and the last at 66.788 s. The counts of completed page samples within
-the minute for 6 / 7 / 9 were 2 / 1 / 1 and 1 / 1 / 1. No p95 can be
-given and the tiers under this load remain unmet. The user decides
-what to change after the Linux comparison. No product setting changed.
+| Separate 100/s comparison | 60 s windows | Load commits in time | Load share of writer | 6 / 7 / 9 p95 in ms |
+|---|---|---|---|---|
+| Chromium | 1 | 6,000 | 38.42% | 15 / 297 / 208 |
+| WebKit | 1 | 6,000 | 38.65% | 17 / **302** / 210 |
+
+WebKit missed item 7. Its 48th sample committed at 10 ms, appeared as
+written at 100 ms and showed progress at 302 ms.
+
+**Earlier load, one manager receiving faster than it can take messages.**
+These runs include a delivery per post in the project channel. They are
+kept separately from item 20. Two unrestricted Chromium runs (open-file
+limits 1,024 and 8,192) committed 11,081 and 11,071 within the minute,
+with 249 and 271 timeouts. With 32 sockets all 12,000 eventually committed.
+
+| Earlier 200/s load | In 60 s | Last commit in s | Samples of 6 / 7 / 9 |
+|---|---|---|---|
+| Chromium | 11,194 | 65.047 | 2 / 1 / 1 |
+| WebKit | 10,986 | 66.788 | 1 / 1 / 1 |
+| Mac API diagnostic | 11,980 | 60.103 | — |
+| Mac API with both main forced flushes off | 12,000 | 59.997 | — |
+| Linux API | 10,437 | 71.363 | — |
+
+The Mac API diagnostic had a median hold of about 4 ms across all ten
+groups of 1,200. Median COMMIT was 3.9 ms overall, 0.1 ms in the single
+control with both forced flush settings read back off and synchronous
+still FULL. No product setting changed. At queue positions within 50 of
+100 / 1,000 / 10,000, median time from commit to reply was 1 / 2 / 7 ms.
+Each waiting receipt constructs the agent's line from its unfinished
+deliveries. After all replies 182 had taken effect and 11,818 waited.
+Linux committed 199.05 / 177.95 / 144.85 per second in successive thirds.
+Its median hold / COMMIT were 4.8 / 4.0 ms. Its log lacks individual
+write times. The Mac diagnostic did not reproduce that steady fall.
+
+At 100/s the first trials missed the working frame before the simulated
+turn ended. With held turns, five windows per browser gave p95 for
+6 / 7 / 9 of 17 / 3,761 / 197 ms in Chromium and 16 / 4,443 / 207 ms in
+WebKit. The measured post addresses a free teamlead in another channel.
+One further Chromium window traced ten completed samples. Median times
+from send in ms follow. The consumer handles both outgoing deliveries
+and incoming statements. The longest delay in this trace came after the
+sidecar had begun and before the main file recorded that fact.
+
+| Created by the load | Consumer takes delivery | Sidecar begins | Main file records begun | Page shows progress |
+|---|---|---|---|---|
+| 100 deliveries/s, Chromium | 655.5 | 656.5 | 2,824 | 2,946.5 |
+| 100 writes/s without deliveries, Chromium | 31 | 34 | 82.5 | 280.5 |
+| 100 writes/s without deliveries, WebKit | 69 | 72 | 93 | 278 |
 
 **Linux, one computer.** The build rig has no browser. Use
 `bash crates/workriver/tests/output-cost.sh` with one case at a time.
@@ -267,9 +332,20 @@ process. Record each service's resident size and high-water mark, longest
 wait for and hold of the output writer and time to the last commit.
 `directories` checks the last file in scan order with one new row among
 20, 1,000 and 12,000 directories. Count actual position queries.
-`disk` finishes the first history left for the walk, checks every local
-file's position and reports both databases, their WALs, table and index
-sizes and the share of delta bodies. `pairs` repeats the output commits
+Run `output year` once for both disk and HTTP. The shell makes the
+sample before Playwright starts and owns its lifetime. The disk check
+finishes the first history left for the walk, checks every local file's
+position and reports both databases, WALs, table and index sizes and the
+share of delta bodies. The HTTP run opens that same directory. Use
+`disk` alone only for a disk-only run. The earlier Linux run spent
+16 min 27 s on disk including setup. A second setup hit the 15-minute
+hook limit before any HTTP sample, leaving year unmeasured. The small
+sample gave 202 ms p95. On the Mac the combined command checked 405
+files and reached 50 HTTP samples with the year data, p95 215 ms.
+
+On Linux at 20 / 1,000 / 12,000 directories, the last
+file's live row committed 33 / 1,397 / 17,052 ms after reconnect, one
+position query per directory. `pairs` repeats the output commits
 of machines.md 11. None of these estimates the cost of a remote link.
 
 **The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium

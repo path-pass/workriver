@@ -766,8 +766,8 @@ has stored in the source file across a power loss. The tail it has yet to store
 can still be lost and its row numbers reused. The same-disk guarantee does not
 extend to a second machine. Killing a process does not test a power loss.
 For the measured cost on one Mac see machines.md 11, item 12. For output
-latency the test writer marks the return of a successful commit. The row's
-`at` was set earlier.
+latency the sidecar, in a testing build, marks the return of its successful
+commit. The row's `at` was set earlier.
 
 ```sql
 meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 3; file = its identity (3.5)
