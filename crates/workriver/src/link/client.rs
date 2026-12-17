@@ -148,6 +148,12 @@ impl Client {
         super::check_path(path)?;
         let mut retry = backoff();
         loop {
+            #[cfg(feature = "stand-in")]
+            if let Some(m) = machine
+                && let Some(at) = m.sidecars.gates().output
+            {
+                at("opening");
+            }
             let lived = match self.open(path, remaining).await {
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot open the machine link");

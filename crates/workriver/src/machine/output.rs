@@ -141,6 +141,8 @@ impl Machine {
                     None => {
                         let path = self.sidecars.dir(&agent).join("output.sqlite");
                         if !path.try_exists().map_err(anyhow::Error::from)? { return Ok(()) }
+                        #[cfg(feature = "stand-in")]
+                        self.tap("single");
                         let Some(sender) = OutputSender::open(&path,&agent,&self.socket,&self.id,table).await? else { return Ok(()) };
                         #[cfg(feature = "stand-in")]
                         self.tap(&format!("position {agent} {}",sender.position()));

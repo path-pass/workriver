@@ -330,6 +330,23 @@ mod tests {
     }
 }
 
+/// Make the launches behind the sample files without starting any processes.
+#[cfg(feature = "stand-in")]
+pub fn sample_launches(data: &Path, launches: &[(AgentId, u32)]) -> Result<(), String> {
+    Record::open(data)?.with(|c| {
+        let tx = c.transaction()?;
+        for (agent, g) in launches {
+            let id = ActionId::launch(agent, *g);
+            let target = serde_json::json!({"before":{"agent":agent,"generation":g}}).to_string();
+            tx.prepare_cached("INSERT INTO action(id,generation,kind,target,state,at) VALUES(?1,?2,'launch',?3,'done',?4)")?
+                .execute(params![id.as_str(),g,target,now()])?;
+            tx.prepare_cached("INSERT INTO beside(id,agent,may_have_run) VALUES(?1,?2,1)")?
+                .execute([id.as_str(),agent.as_str()])?;
+        }
+        tx.commit()
+    })
+}
+
 /// How many rows `machine.sqlite` keeps of the action `id`, in its table and beside it: the
 /// sweep's tests' look behind the record.
 #[cfg(test)]

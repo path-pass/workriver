@@ -49,7 +49,14 @@ case "${1:-}" in
         else for rows in 0 9000 216000; do cost 20 "$rows"; done; fi ;;
     directories)
         if [[ -n ${PERF_SMOKE:-} ]]; then cost 10 0
-        else for n in 20 1000 12000; do cost "$n" 0; done; fi ;;
+        else
+            for n in 20 1000 12000; do
+                for sample in empty ended; do
+                    ready
+                    cargo test --offline --locked --release -p workriver --test process -- --output-cost "$n" 0 "$sample"
+                done
+            done
+        fi ;;
     disk) measure output_disk ;;
     pairs) measure output_commit_pairs ;;
     output)

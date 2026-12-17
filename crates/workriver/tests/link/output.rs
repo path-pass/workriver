@@ -432,6 +432,7 @@ pub fn output_pages() {
 pub(super) fn observe(root: PathBuf) -> sidecars::OutputTap {
     let log = Mutex::new(fs::OpenOptions::new().create(true).append(true).open(root.join("trace")).unwrap());
     Arc::new(move |event| {
+        if event == "opening" { return }
         let point = event.split_whitespace().next().unwrap();
         guard(&log).write_all(format!("{event}\n").as_bytes()).unwrap();
         // Queue transitions are recorded under the queue lock. Never hold them.

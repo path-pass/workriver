@@ -164,6 +164,10 @@ fn hold(root: &Path, point: &str) {
 
 pub fn host(dir: &Path) {
     let root = dir.parent().unwrap().parent().unwrap().parent().unwrap();
+    if root.join("directories").exists() {
+        cost::writer(dir,root);
+        std::process::exit(0);
+    }
     let launch = launch_of(dir);
     let generation = launch["generation"].as_u64().unwrap();
     writeln!(fs::OpenOptions::new().append(true).create(true).open(dir.join("starts")).unwrap(), "{generation}").unwrap();

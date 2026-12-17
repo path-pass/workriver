@@ -90,6 +90,8 @@ impl<'a> OutputSender<'a> {
     /// False when the read found nothing left, including skipped frames.
     pub async fn send(&mut self) -> Result<bool, OutputError> {
         // No open database per history waiting for its next turn.
+        #[cfg(feature = "stand-in")]
+        if let Some(at) = &self.tap { at("read"); }
         let reader = Reader::open(&self.path).map_err(anyhow::Error::from)?;
         let Some(page) = self.cursor.page(&reader)? else { return Ok(false) };
         #[cfg(feature = "stand-in")]

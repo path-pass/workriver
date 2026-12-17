@@ -46,6 +46,7 @@ fn memory(_: u32) -> Option<()> { None }
 pub fn run(args: &[String]) -> i32 {
     let count: usize = args[0].parse().unwrap();
     let rows: u64 = args[1].parse().unwrap();
+    if args.len() == 3 { return directories(count, &args[2]); }
     assert!(rows == 0 || rows >= 8 && rows <= 216_000 && rows % 8 == 0);
     let (tx, rx) = std::sync::mpsc::channel();
     let meter = std::sync::OnceLock::new();
@@ -110,6 +111,116 @@ pub fn run(args: &[String]) -> i32 {
         println!("{}", json!({"item":"reconnect","agents":count,"positions":positions,"rows_each":rows,"body_bytes":bytes,
             "large_bytes":large,"live_rank":count,"live_us":(mark.unwrap()-start)/1000,"last_us":(until-start)/1000,
             "longest_wait_ns":wait,"longest_hold_ns":hold,"commits":commits,"start_rss_hwm_kib":before,"end_rss_hwm_kib":after}));
+    });
+    0
+}
+
+// Measure from the successful M1 attempt, and separately from its confirmation.
+// A walk is complete only once the sender itself reports an empty queue.
+pub(super) fn count(root: PathBuf) -> sidecars::OutputTap {
+    #[derive(Default)]
+    struct Walk {
+        opening: u64, connected: u64, opens: usize, queries: usize, pages: usize, items: usize,
+    }
+    let walk = Mutex::new(Walk::default());
+    Arc::new(move |event| {
+        let mut w = guard(&walk);
+        match event.split_whitespace().next().unwrap() {
+            "opening" => *w = Walk { opening: sidecars::clock().unwrap(), ..Walk::default() },
+            "connected" => w.connected = sidecars::clock().unwrap(),
+            "read" => w.opens += 1,
+            "position" => w.items += 1,
+            "single" | "compare" => w.queries += 1,
+            "send" => w.pages += 1,
+            "failed" | "retry" => publish_marker(root.join("error"), event).unwrap(),
+            "empty" if w.items != 0 => {
+                let times = [w.opening,w.connected,w.opens as u64,w.queries as u64,w.pages as u64,w.items as u64];
+                publish_marker(root.join("positions"), serde_json::to_vec(&times).unwrap()).unwrap();
+                w.items = 0;
+            }
+            _ => {}
+        }
+    })
+}
+
+// A tracked child with the inherited instance lock. Write while offline;
+// no hello or head can race the measurement of the walk.
+pub(super) fn writer(dir: &Path, root: &Path) {
+    let mut wire = std::os::unix::net::UnixStream::connect(root.join("writer")).unwrap();
+    let path = dir.join("output.sqlite");
+    workriver_sidecar::file::Writer::open(&path,1).unwrap();
+    let db = workriver::store::rusqlite::Connection::open(path).unwrap();
+    while wire.read_exact(&mut [0]).is_ok() {
+        db.execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,1,'message','then','\"marked\"')",[]).unwrap();
+        wire.write_all(&[1]).unwrap();
+    }
+}
+
+fn directories(count: usize, sample: &str) -> i32 {
+    use workriver::store::rusqlite::Connection;
+    let (tx, rx) = std::sync::mpsc::channel();
+    with_pair("directories", |opened,_| {
+        let out = opened.parts().output;
+        out.check_flush();
+        assert!(out.at_commit.set(Box::new(move |ok, agent, seq| {
+            if ok { tx.send((sidecars::clock().unwrap(), agent.to_owned(), seq)).unwrap(); }
+        })).is_ok());
+    }, |server,w,_,_,_,root,run| {
+        let machine = root.join("machine");
+        let intent = w.intent("directories");
+        let mut ids: Vec<_> = (0..count).map(|_| {
+            w.n.put_agent(Role::Worker,&w.project,Some(&intent),&w.n.me,&node::world::model("codex",None)).id
+        }).collect();
+        ids.sort();
+        let last = ids.pop().unwrap();
+        let mut main = w.n.raw();
+        let tx = main.transaction().unwrap();
+        for a in &ids {
+            tx.prepare_cached("UPDATE agent SET state='stopped' WHERE id=?1").unwrap().execute([a.as_str()]).unwrap();
+        }
+        tx.execute("UPDATE agent SET state='starting' WHERE id=?1",[last.as_str()]).unwrap();
+        tx.commit().unwrap();
+        let listener = UnixListener::bind(root.join("writer")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        fs::write(root.join("directories"), "").unwrap();
+        server.order(agents::MachineOrder::Start(Launch {
+            agent: last.clone(), generation: 1, project: w.project.clone(), intent: Some(intent), role: Role::Worker,
+            name: "last".into(), harness: "codex".into(), harness_path: Some(std::env::current_exe().unwrap().display().to_string()),
+            dir: machine.display().to_string(), resume: None, model: None,
+            agent_token: access::Secret::sample(), sidecar_token: access::Secret::sample(),
+        }));
+        let mut child = run.until("tracked writer",End::TestAction,||incoming(&listener));
+        let mut db = Connection::open(root.join("data/output.sqlite")).unwrap();
+        let tx = db.transaction().unwrap();
+        for a in &ids {
+            let dir = workriver::dev::instance(&machine,a).unwrap();
+            let path = dir.join("output.sqlite");
+            let (_, loaded) = workriver_sidecar::file::Writer::open(&path,1).unwrap();
+            if sample == "ended" {
+                Connection::open(path).unwrap().execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,1,'message','then','{}')",[]).unwrap();
+                tx.prepare_cached("INSERT INTO output_file VALUES(?1,?2,1,1)").unwrap().execute([a.as_str(),&loaded.file]).unwrap();
+                tx.prepare_cached("INSERT INTO output(agent_id,file,seq,part,generation,turn,kind,at,body) VALUES(?1,?2,1,0,1,1,'message','then','{}')").unwrap().execute([a.as_str(),&loaded.file]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        if sample!="empty" { workriver::store::machine::sample_launches(&machine,&ids.iter().map(|a|(a.clone(),1)).collect::<Vec<_>>()).unwrap(); }
+        for pass in 1..=2 {
+            server.gates.cut.send_replace(true);
+            run.until("machine offline",End::Event,||server.bound(&w.n.me).is_none().then_some(()));
+            child.write_all(&[1]).unwrap();
+            child.read_exact(&mut [0]).unwrap();
+            server.gates.cut.send_replace(false);
+            let (at,id,seq) = run.receive("marked row committed",End::Event,&rx);
+            assert_eq!((id.as_str(),seq),(last.as_str(),pass));
+            let [opening,start,opens,queries,pages,items]: [u64;6] = run.until("walk drained", End::Event, || {
+                assert!(!root.join("error").exists());
+                fs::read(root.join("positions")).ok().map(|s|serde_json::from_slice(&s).unwrap())
+            });
+            fs::remove_file(root.join("positions")).unwrap();
+            assert_eq!(pages,1);
+            println!("{}",json!({"agents":count,"sample":sample,"pass":pass,"m1_us":(start-opening)/1000,
+                "live_us":(at-start)/1000,"queries":queries,"pages":pages,"opens":opens+items,"items":items}));
+        }
     });
     0
 }

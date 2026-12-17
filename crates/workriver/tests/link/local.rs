@@ -116,7 +116,8 @@ pub fn machine_service(args: &[String]) -> i32 {
                 }
             }) as Arc<dyn Fn() + Send + Sync>
         }),
-        output: if args[2]=="cost" { Some(cost::positions(root.clone())) }
+        output: if args[2]=="directories" { Some(cost::count(root.clone())) }
+                else if args[2]=="cost" { Some(cost::positions(root.clone())) }
                 else { (args[2].starts_with('O') || args[2]=="check").then(|| output::observe(root.clone())) },
         table: Some(table.clone()),
         listing: Some(Arc::new(move || {
