@@ -252,7 +252,7 @@ struct Gen {
     projects: Vec<(ProjectId, Vec<RepositoryId>, Member)>,
     now: SystemTime,
     output: crate::store::output::Output,
-    output_files: usize,
+    launches: Vec<(AgentId,u32)>,
     output_rows: usize,
     /// Where the run's time went, beside the owners' commands.
     spent: Spent,
@@ -324,12 +324,17 @@ pub fn run(data: &Path, p: Profile, seed: u64, local: &[Detected]) -> anyhow::Re
         generate(data, claim.settings, p, seed, at, local)
     });
     workriver_unit::seeded::stop();
-    let (p, files, rows, counted, spent) = result?;
+    let (p, launches, rows, counted, spent) = result?;
+    // The machine record gets its own identity outside the seeded id stream.
+    let files = launches.len();
+    if files != 0 {
+        crate::store::machine::sample_launches(data,&launches).map_err(anyhow::Error::msg)?;
+    }
     let bytes = ["workriver.sqlite", "workriver.sqlite-wal"].iter().filter_map(|f| std::fs::metadata(data.join(f)).ok()).map(|m| m.len()).sum();
     Ok(Report { profile: p.name, seed, seconds: began.elapsed().as_secs_f64(), rows: counted, bytes, output_files: files, output_rows: rows, spent })
 }
 
-fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: u64, at: SystemTime, local: &[Detected]) -> anyhow::Result<(Profile, usize, usize, Vec<(String, i64)>, Spent)> {
+fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: u64, at: SystemTime, local: &[Detected]) -> anyhow::Result<(Profile, Vec<(AgentId,u32)>, usize, Vec<(String, i64)>, Spent)> {
     let shared = std::sync::Arc::new(Sqlite::open(&data.join("workriver.sqlite"), &crate::store::schema()).context("the store cannot be opened")?);
     // The seeded clock on the store's one write connection.
     shared.write(|u| crate::store::clock::install(u))?;
@@ -343,11 +348,11 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
     let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.facts);
     let output = crate::store::output::Output::fixture(data)?;
-    let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
+    let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, launches: Vec::new(), output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup(local)?;
     if g.p.projects == 0 {
         let counted = crate::store::seed::count(g.page().b)?;
-        return Ok((g.p, 0, 0, counted, g.spent));
+        return Ok((g.p, Vec::new(), 0, counted, g.spent));
     }
     g.intents()?;
     g.top_up()?;
@@ -365,7 +370,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     g.attachments()?;
     crate::store::seed::met(g.page().b, &g.p)?;
     let counted = crate::store::seed::count(g.page().b)?;
-    Ok((g.p, g.output_files, g.output_rows, counted, g.spent))
+    Ok((g.p, g.launches, g.output_rows, counted, g.spent))
 }
 
 /// The ends the receipts' kind gives a message, one message each: what the kinds before it
@@ -557,12 +562,25 @@ impl Gen {
             let began = Instant::now();
             let dir = super::instance(&self.machines[0].data, id)?;
             let n = output::write(&dir, &mut self.r, self.now, &life)?;
+            // B5 checks the previous launch's fence before a replacement starts.
+            // No child runs from this historical file.
+            let role = match a.scope {
+                RoleScope::Manager => "manager", RoleScope::Teamlead(_) => "teamlead", RoleScope::Worker(_) => "worker",
+            };
+            let launch = workriver_sidecar::launch::Launch {
+                protocol: workriver_sidecar::protocol::PROTOCOL, agent: id.to_string(), generation: a.generation,
+                name: a.name.clone(), role: role.into(), harness: harness.clone(), harness_path: harness.into(),
+                dir: a.start.as_ref().unwrap().dir.clone().into(), model: None, resume: None, guide: None,
+                home: self.machines[0].data.clone(), marker: format!("{id}/{}/seed",a.generation),
+                port: 0, daemon: String::new(), path: String::new(),
+            };
+            std::fs::write(dir.join(workriver_sidecar::launch::LAUNCH_FILE),serde_json::to_vec(&launch)?)?;
             // Leave the first history for the machine's initial walk.
-            if self.output_files != 0 {
+            if !self.launches.is_empty() {
                 crate::link::client::seed(&dir.join("output.sqlite"), id, &self.output)?;
             }
             self.spent.output += began.elapsed();
-            self.output_files += 1;
+            self.launches.push((id.clone(),a.generation));
             self.output_rows += n;
         }
         self.machines[mi].put_agent(&a)
