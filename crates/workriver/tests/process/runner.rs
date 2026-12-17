@@ -34,19 +34,19 @@ pub fn run(name: &str, cmd: &mut Command, jobs: usize, started: Option<std::time
 }
 
 pub fn failures<T: Sync>(items: &[T], jobs: usize, run: impl Fn(&T) -> bool + Sync) -> Vec<&T> {
-    let pending = Mutex::new(items.iter());
-    let failed = Mutex::new(Vec::new());
+    let mut results = vec![None; items.len()];
+    let pending = Mutex::new(items.iter().zip(&mut results));
     std::thread::scope(|scope| {
         for _ in 0..jobs.min(items.len()) {
             scope.spawn(|| loop {
-                let Some(item) = pending.lock().unwrap().next() else { break };
-                if !run(item) {
-                    failed.lock().unwrap().push(item);
-                }
+                let Some((item, result)) = pending.lock().unwrap().next() else { break };
+                *result = Some(run(item));
             });
         }
     });
-    failed.into_inner().unwrap()
+    items.iter().zip(results)
+        .filter_map(|(item, ok)| (!ok.expect("every item ran")).then_some(item))
+        .collect()
 }
 
 pub fn two_lanes_take_each_item_once_and_keep_all_failures() {
@@ -55,9 +55,9 @@ pub fn two_lanes_take_each_item_once_and_keep_all_failures() {
     let parent = std::thread::current().id();
     let items = [1, 2, 3, 4, 5, 6];
     assert_eq!(failures(&items, 1, |&i| i % 2 == 0), [&1, &3, &5]);
-    let mut failed = failures(&items, 2, |&i| {
+    let failed = failures(&items, 2, |&i| {
         let lane = std::thread::current().id();
-        assert_ne!(parent, lane, "still on the serial runner");
+        assert_ne!(parent, lane, "ran on the parent thread");
         calls.lock().unwrap().push((i, lane));
         if i <= 2 {
             rendezvous.wait();
@@ -68,7 +68,6 @@ pub fn two_lanes_take_each_item_once_and_keep_all_failures() {
     calls.sort_by_key(|v| v.0);
     assert_eq!(calls.iter().map(|x| x.0).collect::<Vec<_>>(), items);
     assert_eq!(calls.iter().map(|x| x.1).collect::<std::collections::HashSet<_>>().len(), 2);
-    failed.sort();
     assert_eq!(failed, [&1, &3, &5]);
 
     for jobs in [1, 2] {
