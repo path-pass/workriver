@@ -491,9 +491,16 @@ function checkThroughput(w: Awaited<ReturnType<typeof load>>, window = 1) {
   for (const part of w.thirds) {
     expect.soft(Math.abs(part.sent - w.rate * w.seconds / 3), 'sent per third').toBeLessThanOrEqual(1)
   }
-  // Only sends and commits after the first boundary change its outstanding count.
-  const growth = w.thirds.slice(1).reduce((n, part) => n + part.sent - part.committed, 0)
-  expect.soft(growth, 'growth in outstanding posts from first to last boundary').toBeLessThanOrEqual(1)
+  let pending = 0
+  const outstanding = w.sent.map((sent, i) => (pending += sent - w.committed[i]))
+  const third = Math.ceil(w.seconds / 3)
+  const median = (counts: number[]) => {
+    counts.sort((a, b) => a - b)
+    const middle = (counts.length - 1) / 2
+    return (counts[Math.floor(middle)] + counts[Math.ceil(middle)]) / 2
+  }
+  const growth = median(outstanding.slice(-third)) - median(outstanding.slice(0, third))
+  expect.soft(growth, 'growth in median outstanding posts from first to last third').toBeLessThanOrEqual(1)
   console.log('item 20 writes, window', window, test.info().errors.length === before ? 'met' : 'missed', { growth })
 }
 

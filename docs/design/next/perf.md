@@ -142,10 +142,11 @@ through ssh ([services.md](services.md) 4.1).
 **Item 20, manager's decision, 2026-12-17.** The manager corrected the
 earlier wording. The writer keeps up when all 12,000 posts start in the
 minute and are written, each 20-second third sends 4,000 posts give or
-take one, and the number outstanding at the last boundary is at most
-one above the number at the first. Outstanding means cumulative sends
-minus cumulative commits. Report the last post's start-to-commit time,
-the waits by third and the holds as measurements.
+take one, and the median outstanding count over the last third is at most
+one above that over the first. At the end of each second the outstanding
+count is cumulative sends minus cumulative commits. Report the last
+post's start-to-commit time, the waits by third and the holds as
+measurements.
 
 ## 5. How it is measured (direction; scripted and repeatable)
 
@@ -277,7 +278,8 @@ minute divided by 60 seconds. Other writes also use the writer.
 | Linux | 3,999 / 4,000 / 4,000 | 60,003 | 71.12% | 0 / 3.5 / 3.0 | 4.1 |
 
 Both API runs met the write rule. Each started and wrote all 12,000
-posts and sent 4,000 per third. Outstanding at the first and last
+posts and sent 4,000 per third. The median outstanding count had zero
+growth on both machines. Outstanding at the first and last
 boundaries went from zero to one on the Mac and stayed at one on Linux.
 The original script failed both because only 11,999 committed within
 the minute. Neither log recorded the last actual start or waits by third.
@@ -300,11 +302,14 @@ timings were taken at 200 writes per second.
 | WebKit 2 | 3,999 / 4,000 / 4,000 | 7.4 / 1.1 / 1.0 | 14 | 5.9 | 83.55% |
 
 Each minute sent 4,000 per third, started the last post at 59,995 ms
-and wrote 12,000. Chromium met the write rule (three outstanding at the
-first boundary, two at the last), as did the second WebKit minute (one
-at both). The first WebKit minute missed it. The number outstanding
-rose from two to three to twelve, a growth of ten. The old logs give
-the last start and the final commit, which may belong to different posts.
+and wrote 12,000. The median outstanding count fell by 1.5 in Chromium
+and by two in the second WebKit minute. Both met the write rule. In
+the first WebKit minute the median rose from three to six, missing the
+rule. At the first and last boundaries Chromium had three and two
+outstanding, and the second WebKit minute had one at both. In the first
+WebKit minute the three boundaries had two, three and twelve. The old
+logs give the last start and the final commit, which may belong to
+different posts.
 
 | Separate 100/s comparison | 60 s windows | Load commits in time | Load share of writer | 6 / 7 / 9 p95 in ms |
 |---|---|---|---|---|
