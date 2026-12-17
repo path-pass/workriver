@@ -568,3 +568,98 @@ mod tests {
             [], |r| r.get::<_, bool>(0)).unwrap());
     }
 }
+
+#[cfg(test)]
+pub(super) mod cost {
+    //! Explicit measurements only. Columns are microseconds, WAL pages and pages checkpointed.
+    use super::*;
+    use crate::ids::Fresh;
+    use std::time::Instant;
+
+    thread_local! {
+        pub(in crate::store) static COMMIT: std::cell::Cell<Option<u128>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn wal(c: &Connection, mode: &str) -> (usize, usize) {
+        c.query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |r| {
+            assert_eq!(r.get::<_, i32>(0)?, 0);
+            Ok((r.get(1)?, r.get(2)?))
+        }).unwrap()
+    }
+
+    fn pairs(name: &str, bytes: usize, mut measure: impl FnMut(bool) -> (u128, usize, usize)) {
+        let count = if std::env::var_os("PERF_SMOKE").is_some() { 2 } else { 201 };
+        let mut pairs = Vec::new();
+        for i in 0..=count {
+            let mut pair = [(0,0,0); 2];
+            for on in [i % 2 == 0, i % 2 != 0] {
+                pair[on as usize] = measure(on);
+            }
+            if i > 0 { pairs.push(pair); }
+        }
+        println!("{}", serde_json::json!({"item":name,"bytes":bytes,"os":std::env::consts::OS,"off_on":pairs}));
+    }
+
+    #[test]
+    #[ignore = "measure on an idle disk"]
+    fn output_commit_pairs() {
+        for (name, count, bytes, part) in [("ordinary",500,128,0), ("near",1,PAGE_BYTES-128,0), ("piece",1,PAGE_BYTES,1)] {
+            let dir = tempfile::tempdir().unwrap();
+            let out = Output::open(dir.path()).unwrap();
+            let body = format!("\"{}\"", "x".repeat(bytes-2));
+            pairs(name, count * bytes, |on| {
+                {
+                    let writer = out.writer.lock().unwrap();
+                    let c = writer.measured_connection();
+                    c.pragma_update(None, "fullfsync", on).unwrap();
+                    c.pragma_update(None, "checkpoint_fullfsync", on).unwrap();
+                    crate::store::database::assert_flush_settings(c, on);
+                }
+                let mut rows = (1..=count as u64).map(|seq| Row::Event {
+                    seq, part, generation: 1, turn: 1, kind: "message".into(),
+                    at: "2026-01-01T00:00:00Z".into(), body: body.clone(), item: None,
+                }).collect::<Vec<_>>();
+                let page = if part == 0 { Page::rows(0, count as u64, 0, rows) } else { Page::piece(0, 0, rows.pop().unwrap()) }.unwrap();
+                COMMIT.set(None);
+                let pos = out.append(&AgentId::new(), "0123456789abcdef0123456789abcdef", &page).unwrap();
+                assert_eq!((pos.seq, pos.bytes), if part == 0 { (count as u64, 0) } else { (0, bytes) });
+                let us = COMMIT.take().expect("missing commit timing");
+                let (log, done) = wal(out.writer.lock().unwrap().measured_connection(), "NOOP");
+                assert!(log > 0);
+                (us, log, done)
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "measure on an idle disk"]
+    fn agent_checkpoint_pairs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        workriver_sidecar::file::Writer::open(&path, 1).unwrap();
+        let c = Connection::open(path).unwrap();
+        c.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=OFF; PRAGMA wal_autocheckpoint=0").unwrap();
+        assert_eq!(c.pragma_query_value(None, "journal_mode", |r| r.get::<_,String>(0)).unwrap(), "wal");
+        let bytes = 4_096_000;
+        c.execute("INSERT INTO event(generation,turn,kind,at,body) VALUES (1,1,'message','now',?1)", ["x".repeat(bytes)]).unwrap();
+        wal(&c, "TRUNCATE");
+        let mut flip = false;
+        let mut expected = None;
+        pairs("checkpoint", bytes, |on| {
+            c.pragma_update(None, "checkpoint_fullfsync", on).unwrap();
+            for (key, value) in [("synchronous",2), ("fullfsync",0), ("checkpoint_fullfsync",i32::from(on))] {
+                assert_eq!(c.pragma_query_value(None, key, |r| r.get::<_,i32>(0)).unwrap(), value);
+            }
+            flip = !flip;
+            assert_eq!(c.execute("UPDATE event SET body=?1 WHERE seq=1", [if flip {"y"} else {"x"}.repeat(bytes)]).unwrap(), 1);
+            let (log, done) = wal(&c, "NOOP");
+            assert!(log > 0 && done == 0);
+            assert_eq!(*expected.get_or_insert(log), log);
+            let start = Instant::now();
+            let result = wal(&c, "FULL");
+            let us = start.elapsed().as_micros();
+            assert_eq!(result, (log,log));
+            (us, log, log)
+        });
+    }
+}

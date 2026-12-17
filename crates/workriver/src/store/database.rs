@@ -34,6 +34,9 @@ pub(crate) struct Store {
 }
 
 impl Store {
+    #[cfg(test)]
+    pub(super) fn measured_connection(&self) -> &Connection { &self.conn }
+
     /// Opens (creating it if new) the database at `path`, migrates it to the newest version
     /// of `schema`, and refuses it when its real tables are not the registered ones: before a
     /// migration, after each step, and at the newest version.
@@ -91,7 +94,11 @@ impl Store {
             return Err(Error::TransactionLost.into());
         }
         let changed = self.guard.take_changed();
+        #[cfg(test)]
+        let start = std::time::Instant::now();
         tx.commit().map_err(Error::from)?;
+        #[cfg(test)]
+        super::output::cost::COMMIT.set(Some(start.elapsed().as_micros()));
         Ok((out, changed))
     }
 }
