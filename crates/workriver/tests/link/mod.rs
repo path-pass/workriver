@@ -63,6 +63,7 @@ const ROWS: &[Row] = &[
 /// A point's control and its selected cuts share one test process.
 pub fn cases(args: &[String], isolated: bool) -> i32 {
     let mut results = Vec::new();
+    let mut points = Vec::new();
     for row in ROWS {
         let selected = |name: &str| args.iter().any(|a| a == name || a == "all");
         let cuts: Vec<_> = [row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
@@ -70,8 +71,7 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
             continue;
         }
         if !isolated {
-            results.push(Command::new(std::env::current_exe().unwrap())
-                .args(["--case", "--link", row.point]).args(cuts).stdin(Stdio::null()).status().unwrap().success());
+            points.push((row.point, cuts));
             continue;
         }
         let control = std::panic::catch_unwind(|| run(row.point, None)).is_ok();
@@ -92,6 +92,15 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
             );
             results.push(ok);
         }
+    }
+    if !isolated {
+        let jobs = runner::jobs();
+        assert!(!points.is_empty(), "choose control, a point, a cell or all");
+        let exe = std::env::current_exe().unwrap();
+        let failed = runner::failures(&points, jobs, |(point, cuts)| {
+            Command::new(&exe).args(["--case", "--link", point]).args(cuts).stdin(Stdio::null()).status().unwrap().success()
+        });
+        return i32::from(!failed.is_empty());
     }
     assert!(!results.is_empty(), "choose control, a point, a cell or all");
     i32::from(results.contains(&false))
