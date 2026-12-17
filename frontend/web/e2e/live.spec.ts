@@ -1,5 +1,6 @@
 // The page kept live (page.md 21.2 items 2 and 4): one stream; on every (re)connection every
 // open view reads again; offline, what is shown stays and a bar says so.
+import { attachInputs } from './inputState'
 import { forward, project, type Forward } from './daemon'
 import { enter, expect, fixedTest, row, settled, test } from './fixtures'
 
@@ -7,7 +8,13 @@ let net: Forward
 test.beforeEach(async ({ d }) => {
   net = await forward(d)
 })
-test.afterEach(async () => net.close())
+test.afterEach(async ({}, info) => {
+  try {
+    await attachInputs(info)
+  } finally {
+    await net.close()
+  }
+})
 
 
 test('a_change_while_disconnected_is_read_after_the_reconnection', async ({ page, d }) => {

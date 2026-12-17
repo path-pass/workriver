@@ -2,13 +2,23 @@
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
 import type { Agent, ProjectLine } from '../src/next/api/wire'
 import { daemon, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
+import { attachInputs, watchInputs } from './inputState'
 
 export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options: Options } }>({
+  context: async ({ context }, use, info) => {
+    await watchInputs(context, info)
+    await use(context)
+    await attachInputs(info)
+  },
   seeded: [{ profile: 'small', options: {} }, { option: true }],
-  d: async ({ seeded }, use) => {
+  d: async ({ seeded }, use, info) => {
     const d = await daemon(seeded.profile, seeded.options)
     await use(d)
-    await d.stop()
+    try {
+      await attachInputs(info)
+    } finally {
+      await d.stop()
+    }
   },
 })
 export { expect }
