@@ -251,7 +251,8 @@ fn directories(count: usize, sample: &str) -> i32 {
                 }
             }
             assert_eq!(pages,if backlog {9} else {1});
-            assert_eq!(opens,items+pages);
+            // One ended file in the backlog needs a final read after its last page.
+            assert_eq!(opens,items+pages+u64::from(backlog));
             assert_eq!(items,1+old);
             assert_eq!(queries,1+old.div_ceil(500));
             println!("{}",json!({"agents":count,"sample":sample,"pass":pass,"m1_us":(start-opening)/1000,

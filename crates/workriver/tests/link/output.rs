@@ -974,6 +974,10 @@ pub fn interrupted_start(point: &str) {
         let possible = !matches!(point,"keep"|"launch_written");
         assert_eq!(events.contains("scanned "),possible && point!="stored","{events}");
         assert_eq!(events.contains("send "),point=="row","{events}");
+        if point=="row" {
+            let (_,after) = events.split_once(&format!("round {a} 501 ")).unwrap();
+            assert!(after.split_once("stored\n").unwrap().0.contains("read\n"),"{events}");
+        }
         if has_row { compare(&root.join("data"),&dir.join("output.sqlite"),a.as_str()); }
         assert_eq!(marks(&machine),usize::from(possible));
     });

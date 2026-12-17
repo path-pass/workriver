@@ -544,11 +544,17 @@ The sender reads this in one query, without listing directories.
 
 Read the start number before trying the instance lock. In a reader's
 turn try once without waiting, read the file identity and head and let
-go before sending. With the lock free this same read also proves the end.
-A missing or not yet ready file then owes nothing. Otherwise the copy
-must cover this file through that head with no partial row. A busy lock
-allows copying but gives no proof, even for a lost writer. For a child
-at work check again after exit and the last confirmation.
+go before sending. A busy lock allows copying but gives no proof, even
+for a lost writer. With the lock free a missing or not yet ready file
+owes nothing. For a file already level the walk's read suffices.
+
+After sending pages, whether for a file behind at the walk or for a
+child that exited, take the same locked read after the last confirmation.
+The copy must cover that file through the head just read with no partial
+row. On the exit path the child has been reaped. No writer of that start
+remains, so no order of product events can make it write past this
+confirmation. The check stays common to both paths. The tests add no
+stand-in writer to force that order.
 
 Write only the id read before the proof. Even if a new launch has since
 written, its own `may_have_run` committed before it could do so. A crash

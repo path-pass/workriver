@@ -8,8 +8,6 @@ pub(crate) type Head = (String,u64);
 
 pub(crate) struct Last {
     pub start: Start,
-    // Present if the walk already read this end under the lock.
-    pub read: Option<Head>,
     pub confirmed: Option<Head>,
 }
 
@@ -44,14 +42,11 @@ impl Sidecars {
         Ok((free,Some((file,reader.head()?))))
     }
 
-    /// The walk brings its free-lock reads already confirmed. On exit,
-    /// take the proof here, after the last complete confirmation.
+    /// A level file needs only the walk's locked read. After sending
+    /// pages, check the end under the lock after the last confirmation.
     pub(crate) fn store_ends(&self, mut proved: Vec<Start>, last: Option<Last>) -> anyhow::Result<()> {
-        if let Some(Last { start, read, confirmed }) = last {
-            let (free, head) = match read {
-                Some(head) => (true,Some(head)),
-                None => self.output_head(&start.0)?,
-            };
+        if let Some(Last { start, confirmed }) = last {
+            let (free, head) = self.output_head(&start.0)?;
             if free && head.is_none_or(|(file,n)| confirmed.is_some_and(|(f,s)| f==file && s>=n)) {
                 proved.push(start);
             }

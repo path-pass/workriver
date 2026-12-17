@@ -12,7 +12,7 @@ use workriver_sidecar::protocol::ToDaemon;
 use super::{Machine, Up};
 use crate::agents::{Conn, Event};
 use crate::ids::AgentId;
-use crate::agents::sidecars::output::{Head, Last, Start};
+use crate::agents::sidecars::output::{Last, Start};
 use crate::link::client::{Comparison, OutputError, OutputSender, backoff};
 use crate::link::wire::COMPARE;
 
@@ -27,7 +27,7 @@ struct Walk<'a> {
     old: VecDeque<Turn>,
     left: Option<usize>,
     sending: HashMap<AgentId,OutputSender<'a>>,
-    finishing: HashMap<AgentId,(u32,Option<Head>)>,
+    finishing: HashMap<AgentId,u32>,
     retries: HashMap<AgentId,(Instant,Backoff)>,
     stopped: HashSet<AgentId>,
 }
@@ -82,7 +82,7 @@ impl Machine {
             *left = left.saturating_sub(1);
             let agent = turns.order.remove(i)?;
             turns.waiting.remove(&agent);
-            if let Some(g) = turns.exited.remove(&agent) { walk.finishing.insert(agent.clone(),(g,None)); }
+            if let Some(g) = turns.exited.remove(&agent) { walk.finishing.insert(agent.clone(),g); }
             return Some(Turn::Page { agent, live: true })
         }
         walk.left = None;
@@ -210,7 +210,7 @@ impl Machine {
             let answer = OutputSender::compare(&self.socket,&self.id,table,items).await;
             match answer {
                 Ok(diff) => {
-                    for ((a,g,file,head,free),state) in heads.into_iter().zip(diff) {
+                    for ((a,g,file,_head,free),state) in heads.into_iter().zip(diff) {
                         let at = match state {
                             Comparison::Refused => {
                                 self.output_error(table,walk,a,OutputError::Refused("401: not this machine's agent".into())).await;
@@ -220,8 +220,8 @@ impl Machine {
                             Comparison::Level => {
                                 #[cfg(feature = "stand-in")]
                                 {
-                                    self.tap(&format!("position {a} {head}"));
-                                    self.tap(&format!("idle {a} {head}"));
+                                    self.tap(&format!("position {a} {_head}"));
+                                    self.tap(&format!("idle {a} {_head}"));
                                 }
                                 if free { proved.push((a,g)); }
                                 continue
@@ -230,15 +230,15 @@ impl Machine {
                         #[cfg(feature = "stand-in")]
                         self.tap(&format!("position {a} {}",at.seq));
                         let path = sidecars.dir(&a).join("output.sqlite");
-                        if free { walk.finishing.insert(a.clone(),(g,Some((file.clone(),head)))); }
+                        if free { walk.finishing.insert(a.clone(),g); }
                         let sender = OutputSender::at(&path,&a,&self.socket,&self.id,table,file,at);
                         walk.sending.insert(a.clone(),sender);
                         if live { self.queue_output(&a,None); }
                         else { walk.old.push_back(Turn::Page { agent: a, live: false }); }
                     }
                 }
-                Err(e) => for (a,g,file,head,free) in heads {
-                    if free { walk.finishing.insert(a.clone(),(g,Some((file,head)))); }
+                Err(e) => for (a,g,_,_,free) in heads {
+                    if free { walk.finishing.insert(a.clone(),g); }
                     let error = match &e {
                         OutputError::Refused(reason) => OutputError::Refused(reason.clone()),
                         _ => OutputError::Unavailable(anyhow::anyhow!("{e}")),
@@ -294,8 +294,8 @@ impl Machine {
             #[cfg(feature = "stand-in")]
             self.tap(&format!("idle {agent} {}",sender.position()));
         }
-        if let Some((g,read)) = walk.finishing.remove(agent) {
-            self.store_ends(Vec::new(),Some(Last { start: (agent.clone(),g), read, confirmed })).await;
+        if let Some(g) = walk.finishing.remove(agent) {
+            self.store_ends(Vec::new(),Some(Last { start: (agent.clone(),g), confirmed })).await;
         }
         Ok(())
     }
