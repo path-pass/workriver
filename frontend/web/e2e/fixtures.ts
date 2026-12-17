@@ -1,4 +1,7 @@
 // The page signed in on a daemon of its own, per test.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
 import type { Agent, ProjectLine } from '../src/next/api/wire'
 import { daemon, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
@@ -15,6 +18,17 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
     const d = await daemon(seeded.profile, seeded.options)
     await use(d)
     try {
+      if (info.status === 'failed' || info.status === 'timedOut') {
+        // Both services write here. Keep paths relative to the test's directory in the
+        // public log. Hide lines with credentials, including 64-hex-digit codes and tokens.
+        const log = stripVTControlCharacters(readFileSync(join(d.dir, 'serve.log'), 'utf8'))
+          .replaceAll(d.dir, '<dir>')
+          .split('\n')
+          .map(line => /[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
+        const path = info.outputPath('serve.log')
+        writeFileSync(path, log.join('\n'))
+        await info.attach('serve.log', { path, contentType: 'text/plain' })
+      }
       await attachInputs(info)
     } finally {
       await d.stop()
@@ -40,6 +54,26 @@ export function launchTest<T>(prepare: (args: { page: Page; d: Daemon }) => Prom
   })
 }
 
+const stopManagers = `update agent set state='stopped', start_error='fixture',
+  launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`
+
+// Both endpoints scan this machine's processes. Only two of this machine's teamleads start.
+// Each changes the grouping key at most twice, from stopped to starting and, on failure,
+// back to stopped with start_error, which X10 does not retry. Each fence can change twice
+// in its existing directory, first to an error if launch.json is missing beside a marked
+// record, then to the new generation. At most four changes of each kind fall short of the
+// five tries in Agents::processes and read_processes respectively.
+// Stopped workers still show their expired sign-ins on the machine card.
+export const processSeed = {
+  profile: 'small',
+  options: {
+    edit: `${stopManagers}
+    update agent set state='stopped' where role<>'manager' and state<>'closed';
+    update agent set start_error='fixture' where role='teamlead' and state='stopped'
+      and intent_id not in (select id from intent where no in (13,14) and project_id=(select id from project where title='harbor'));`,
+  },
+} as const
+
 // No startup notices while a test counts requests. Keep closed agents as seeded, close the
 // remaining workers and leads, and leave managers waiting for a manual restart.
 export const fixedTest = test.extend({
@@ -48,7 +82,7 @@ export const fixedTest = test.extend({
     options: {
       edit: `
     update agent set state='closed', closed_generation=generation, close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role<>'manager' and not (closed_generation is generation and close_outcome is not null);
-    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`,
+    ${stopManagers}`,
     },
   },
 })

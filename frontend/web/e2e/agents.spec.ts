@@ -9,7 +9,7 @@ import { request } from 'node:http'
 import { join } from 'node:path'
 import type { Agent } from '../src/next/api/wire'
 import { lostWorker, project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, fixedTest, launchTest, placeOf, positioned, rewrite, running, settled, test, workersStopped } from './fixtures'
+import { atFirstMeasured, expect, fixedTest, launchTest, placeOf, positioned, processSeed, rewrite, running, settled, test, workersStopped } from './fixtures'
 
 /** Harbor's intent `no`, and its live agents as the service lists them now. */
 async function intentOf(d: Daemon, no: number) {
@@ -528,7 +528,7 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
   await expect(mine).toContainText('second of mine')
 })
 
-const processTest = startedTeamlead(14, running)
+const processTest = startedTeamlead(14, running).extend({ seeded: processSeed })
 
 processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i } }) => {
   // The waiting row leaves as the seed's message is taken, moving the end button with it.
