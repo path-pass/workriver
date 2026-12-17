@@ -214,6 +214,31 @@ counts when the item is visible at its point on screen.
   the script, including for the extended scroll. Fewer than 50 samples
   for 6, 7, 9, 12 or 14 fails as unmeasured.
 
+**The user's decisions on these figures (2026-12-17).** Each was asked
+with the figures below and answered in the manager's terminal.
+
+- The wait for an approval behind a backlog (0.25 s with none, about 4 s
+  with one agent a day behind, 58 to 84 s with twenty): no rule that
+  sends first for an agent with an open approval («可以»). While the
+  data service is away an agent that needs an approval stops there, so
+  only an agent that met none all day gathers such a backlog.
+- Item 7's misses of the 300 ms blocking tier under load (314 ms beside
+  a catch-up, 302 ms at 100 messages a second, 505 and 887 ms at 200):
+  accepted as they stand («第二件接受现状»); this segment is accepted
+  with them. The improvement, a notice that names the conversation that
+  changed, is a later item of its own and not scheduled.
+- Item 20: nothing changes («可以 保持现状»). 200 messages a second is
+  this machine's edge with a forced flush for each message; every run
+  wrote all 12,000 and none was lost. The tier, the flush settings and
+  one flush per message stay.
+- The reconnect with many instance directories (17 s at 12,000, one
+  position query for each, ended agents included): changed in the item
+  that follows this one, before the commands across a cut («可以»): one
+  request returns every position of the machine, and an agent that has
+  ended and is stored to its end is not opened or asked again. Across
+  machines each query is a round trip through ssh, so it is done before
+  a second machine exists.
+
 **One Mac, one disk.** These are headless page measurements with the
 development harness, without a real model or another machine. In the
 calibration the hold added 1,150 ms in Chromium and 1,160 ms in WebKit
@@ -253,7 +278,7 @@ and p95 in seconds were 0.201 / 0.217 for both Chromium cards, 0.247 /
 
 WebKit missed item 7's 300 ms limit during catch-up. At the 48th
 sample in order the message committed 77 ms after Enter, appeared as
-written at 110 ms and showed progress at 314 ms. Not accepted; open for the user's decision.
+written at 110 ms and showed progress at 314 ms. The user accepted it as it stands (2026-12-17, below).
 
 The year had 504,132 messages and a longest channel of 61,844.
 Its longest local file had
@@ -289,7 +314,7 @@ the minute. Neither log recorded the last actual start or waits by third.
 | Chromium | 1 | 50 | 15 / **505** / 192 |
 | WebKit | 2 | 43 + 7 | 16 / **887** / 183 |
 
-Both missed item 7's blocking tier. Not accepted; open for the user's decision.
+Both missed item 7's blocking tier. The user accepted it as it stands (2026-12-17, below).
 In the 48th sample in sorted order, Chromium committed at 12 ms
 and showed “written” at 73 ms after Enter.
 WebKit committed at 45 ms and showed “written” at 253 ms. No stage
@@ -317,7 +342,7 @@ different posts.
 | WebKit | 1 | 6,000 | 38.65% | 17 / **302** / 210 |
 
 WebKit missed item 7. Its 48th sample committed at 10 ms, appeared as
-written at 100 ms and showed progress at 302 ms. Not accepted; open for the user's decision.
+written at 100 ms and showed progress at 302 ms. The user accepted it as it stands (2026-12-17, below).
 
 The page reads a view at most once every 200 ms (`READ_EVERY_MS` in
 `frontend/web/src/next/api/live.ts`). Notices carry only record kinds,
