@@ -33,11 +33,6 @@ pub(crate) struct Store {
     _writer: File,
 }
 
-#[cfg(any(test, feature = "stand-in"))]
-thread_local! {
-    pub(super) static COMMIT: std::cell::Cell<Option<u128>> = const { std::cell::Cell::new(None) };
-}
-
 impl Store {
     #[cfg(any(test, feature = "stand-in"))]
     pub(super) fn measured_connection(&self) -> &Connection { &self.conn }
@@ -91,7 +86,11 @@ impl Store {
     /// Runs `f` in one write transaction and commits it when `f` succeeds, returning beside
     /// `f`'s value the tables whose rows it changed. A failure anywhere, a panic included,
     /// rolls back everything.
-    pub(crate) fn write<T, E: From<Error>>(&self, f: impl FnOnce(&Connection) -> Result<T, E>) -> Result<(T, Vec<String>), E> {
+    pub(crate) fn write<T, E: From<Error>>(
+        &self,
+        #[cfg(feature = "stand-in")] commit_us: Option<&mut u128>,
+        f: impl FnOnce(&Connection) -> Result<T, E>,
+    ) -> Result<(T, Vec<String>), E> {
         let conn = &self.conn;
         let tx = local::begin(conn)?;
         let out = self.guard.around(|| f(conn))?;
@@ -99,11 +98,11 @@ impl Store {
             return Err(Error::TransactionLost.into());
         }
         let changed = self.guard.take_changed();
-        #[cfg(any(test, feature = "stand-in"))]
-        let start = std::time::Instant::now();
+        #[cfg(feature = "stand-in")]
+        let timing = commit_us.map(|us| (us, std::time::Instant::now()));
         tx.commit().map_err(Error::from)?;
-        #[cfg(any(test, feature = "stand-in"))]
-        COMMIT.set(Some(start.elapsed().as_micros()));
+        #[cfg(feature = "stand-in")]
+        if let Some((us, start)) = timing { *us = start.elapsed().as_micros(); }
         Ok((out, changed))
     }
 }

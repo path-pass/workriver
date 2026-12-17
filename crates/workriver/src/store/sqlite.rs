@@ -35,9 +35,9 @@ pub struct Raised(
 impl Raised {
     #[cfg(feature = "stand-in")]
     #[inline(never)]
-    fn measure_main_write(&mut self, waiting: std::time::Instant, acquired: std::time::Instant) {
+    fn measure_main_write(&mut self, waiting: std::time::Instant, acquired: std::time::Instant, commit: u128) {
         let held = acquired.elapsed();
-        self.1 = [(acquired - waiting).as_micros(), held.as_micros(), super::database::COMMIT.take().unwrap()];
+        self.1 = [(acquired - waiting).as_micros(), held.as_micros(), commit];
     }
 
     /// The values raised as `T`, in the order raised.
@@ -82,6 +82,8 @@ pub struct Sqlite {
     pub(super) pause: Mutex<super::access::Pause>,
     read: ReadHandle,
     version: i64,
+    #[cfg(feature = "stand-in")]
+    writer_times: std::sync::OnceLock<()>,
     listeners: RwLock<Vec<Arc<Listener>>>,
 }
 
@@ -181,14 +183,14 @@ impl Sqlite {
         let mut raised = Raised::default();
         let (out, tables) = {
             #[cfg(feature = "stand-in")]
-            let waiting = std::time::Instant::now();
+            let waiting = self.writer_times.get().map(|_| std::time::Instant::now());
             let store = self.store();
             #[cfg(feature = "stand-in")]
-            let acquired = std::time::Instant::now();
+            let mut timing = waiting.map(|start| (start, std::time::Instant::now(), 0));
             if work && let Some(why) = self.pause.lock().unwrap().older(None) {
                 return Err(Fault::unavailable(why).into())
             }
-            let done = match store.write(|conn| {
+            let done = match store.write(#[cfg(feature = "stand-in")] timing.as_mut().map(|t| &mut t.2), |conn| {
                 let _callback = Callback::enter();
                 let mut unit = Unit { view: View { conn }, raised: Raised::default() };
                 let out = f(&mut unit).map_err(Carried::Caller)?;
@@ -201,7 +203,9 @@ impl Sqlite {
             };
             self.pause.lock().unwrap().committed(&raised);
             #[cfg(feature = "stand-in")]
-            raised.measure_main_write(waiting, acquired);
+            if let Some((start, acquired, commit)) = timing {
+                raised.measure_main_write(start, acquired, commit);
+            }
             done
         };
         self.tell(&tables, &raised);
@@ -221,7 +225,11 @@ impl Sqlite {
 
     fn from_store(store: Store) -> Sqlite {
         let (read, version) = (store.read_handle(), store.schema_version());
-        Sqlite { pause: Default::default(), store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()) }
+        Sqlite {
+            #[cfg(feature = "stand-in")]
+            writer_times: Default::default(),
+            pause: Default::default(), store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()),
+        }
     }
 
     /// Calls `f` after each commit, outside the lock and on the committing thread, with the
@@ -232,8 +240,15 @@ impl Sqlite {
     }
 
     #[cfg(feature = "stand-in")]
-    pub fn check_flush(&self) {
-        super::database::assert_flush_settings(self.store().measured_connection(), cfg!(target_os = "macos"));
+    pub(crate) fn measure_writes(&self, without_flush: bool) {
+        let store = self.store();
+        let c = store.measured_connection();
+        if without_flush {
+            c.pragma_update(None, "fullfsync", false).unwrap();
+            c.pragma_update(None, "checkpoint_fullfsync", false).unwrap();
+        }
+        super::database::assert_flush_settings(c, cfg!(target_os = "macos") && !without_flush);
+        self.writer_times.set(()).unwrap();
     }
 
     pub fn schema_version(&self) -> i64 {

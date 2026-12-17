@@ -231,7 +231,7 @@ impl Output {
 
     #[cfg(feature = "stand-in")]
     pub fn check_flush(&self) {
-        self.writer.lock().unwrap().write(|c| {
+        self.writer.lock().unwrap().write(None, |c| {
             super::database::assert_flush_settings(c, cfg!(target_os = "macos"));
             Ok::<_, super::Error>(())
         }).unwrap();
@@ -272,6 +272,10 @@ impl Output {
     /// Return the committed position even on a replay or a gap. The source may
     /// have passed rows that are never sent, including a whole page of frames.
     pub fn append(&self, agent: &AgentId, file: &str, page: &Page) -> Result<Position> {
+        self.append_page(agent, file, page, #[cfg(feature = "stand-in")] None)
+    }
+
+    fn append_page(&self, agent: &AgentId, file: &str, page: &Page, #[cfg(feature = "stand-in")] commit_us: Option<&mut u128>) -> Result<Position> {
         let Page { after, through, offset, ref rows } = *page;
         let agent = agent.as_str();
         #[cfg(feature = "stand-in")]
@@ -279,7 +283,7 @@ impl Output {
         let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         #[cfg(feature = "stand-in")]
         let times = waiting.map(|start| (start, std::time::Instant::now()));
-        let ((stored, advanced), _) = writer.write(|c| -> Result<_> {
+        let ((stored, advanced), _) = writer.write(#[cfg(feature = "stand-in")] commit_us, |c| -> Result<_> {
             let current = position(c, agent, file)?;
             if after != current.seq || offset != current.bytes {
                 return Ok((current, false));
@@ -350,7 +354,7 @@ mod tests {
         let out = Output::fixture(dir.path()).unwrap();
         let a = AgentId::new();
         // Keep overflow pages in the WAL. A direct read from the main file can bypass the cache.
-        out.writer.lock().unwrap().write(|c| {
+        out.writer.lock().unwrap().write(None, |c| {
             c.execute_batch("PRAGMA wal_autocheckpoint=0")?;
             Ok::<_, Error>(())
         }).unwrap();
@@ -390,7 +394,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = AgentId::new();
         let out = Output::fixture(dir.path()).unwrap();
-        out.writer.lock().unwrap().write(|c| {
+        out.writer.lock().unwrap().write(None, |c| {
             assert_flush_settings(c, false);
             Ok::<_, Error>(())
         }).unwrap();
@@ -403,7 +407,7 @@ mod tests {
         drop(out);
 
         let out = Output::open(dir.path()).unwrap();
-        out.writer.lock().unwrap().write(|c| {
+        out.writer.lock().unwrap().write(None, |c| {
             assert_flush_settings(c, cfg!(target_os = "macos"));
             assert_eq!(c.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))?, "wal");
             Ok::<_, Error>(())
@@ -429,7 +433,7 @@ mod tests {
         let out = Output::fixture(dir.path()).unwrap();
         out.append(&a, "f", &rows(0, 1, vec![delta(1)])).unwrap();
         // Only this writer sees the trigger. Fail after the first insert of the new page.
-        out.writer.lock().unwrap().write(|c| {
+        out.writer.lock().unwrap().write(None, |c| {
             c.execute_batch("CREATE TEMP TRIGGER stop BEFORE INSERT ON output
                 WHEN NEW.seq=3 AND EXISTS(SELECT 1 FROM output WHERE seq=2)
                 BEGIN SELECT RAISE(ABORT, 'page interrupted'); END")?;
@@ -595,8 +599,6 @@ mod cost {
     use crate::ids::Fresh;
     use std::time::Instant;
 
-    use crate::store::database::COMMIT;
-
     fn wal(c: &Connection, mode: &str) -> (usize, usize) {
         c.query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |r| {
             assert_eq!(r.get::<_, i32>(0)?, 0);
@@ -637,10 +639,10 @@ mod cost {
                     at: "2026-01-01T00:00:00Z".into(), body: body.clone(), item: None,
                 }).collect::<Vec<_>>();
                 let page = if part == 0 { Page::rows(0, count as u64, 0, rows) } else { Page::piece(0, 0, rows.pop().unwrap()) }.unwrap();
-                COMMIT.set(None);
-                let pos = out.append(&AgentId::new(), "0123456789abcdef0123456789abcdef", &page).unwrap();
+                let mut us = u128::MAX;
+                let pos = out.append_page(&AgentId::new(), "0123456789abcdef0123456789abcdef", &page, Some(&mut us)).unwrap();
                 assert_eq!((pos.seq, pos.bytes), if part == 0 { (count as u64, 0) } else { (0, bytes) });
-                let us = COMMIT.take().expect("missing commit timing");
+                assert_ne!(us, u128::MAX, "missing commit timing");
                 let (log, done) = wal(out.writer.lock().unwrap().measured_connection(), "NOOP");
                 assert!(log > 0);
                 (us, log, done)
