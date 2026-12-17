@@ -7,6 +7,11 @@
 //! (`--case NAME`), free to change its signal actions and descriptor limit. Arguments that
 //! are not flags choose cases by a part of their name.
 //!
+//! Runs are serial by default. Set PROCESS_JOBS to a positive integer to run that many
+//! cases or link points at once. Each point keeps its control and cuts together.
+//! The elapsed-time checks (--ignored) always run serially. On a Mac on 2026-12-17
+//! the default set and --link all together took 29 min 20 s serially and 9 min 11 s with four.
+//!
 //! Link cases watch both services with one guard for a hung run. Every process a
 //! case started (sidecars, harnesses, daemons) is ended by its guard, by pid and start time,
 //! also when the case fails; ports are chosen by the system and never 47820.
@@ -17,6 +22,8 @@ mod link;
 mod old;
 #[path = "process/owner.rs"]
 mod owner;
+#[path = "process/runner.rs"]
+mod runner;
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd;
@@ -5894,6 +5901,7 @@ const CASES: &[(&str, fn())] = &[
     ("sidecar_held_after_unlock", sidecar_held_after_unlock),
     ("sidecar_unreadable_fence_after_unlock", sidecar_unreadable_fence_after_unlock),
     ("killed_while_held", owner::killed_while_held),
+    ("two_lanes_take_each_item_once_and_keep_all_failures", runner::two_lanes_take_each_item_once_and_keep_all_failures),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("D-A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("M-A6"),
     link_case!("M-A1"), link_case!("M-A2"), link_case!("M-A3"), link_case!("M-A4"), link_case!("M-A5"),
     link_case!("M-P1"), link_case!("M-P2"),
@@ -5923,26 +5931,25 @@ fn output_notices() {
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     let ignored = args.iter().any(|a| a == "--ignored");
-    let chosen: Vec<_> = CASES.iter().filter(|(n, _)| {
+    let chosen: Vec<_> = CASES.iter().map(|&(name, _)| name).filter(|n| {
         (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
     }).collect();
     println!("running {} cases", chosen.len());
-    let mut failed = Vec::new();
     // Node keeps the daemon's stores for the life of its process. End that process with
     // the case so later cases never inherit its open databases.
     let exe = std::env::current_exe().unwrap();
-    for (name, _) in chosen {
+    let jobs = runner::jobs();
+    let failed = runner::failures(&chosen, jobs, |&name| {
         let t = Instant::now();
-        let ok = if name.starts_with("link_") || name.starts_with("M-") || name.starts_with("D-") {
-            Command::new(&exe).args(["--case", name]).stdin(Stdio::null()).status().unwrap().success()
+        let mut cmd = if name.starts_with("link_") || name.starts_with("M-") || name.starts_with("D-") {
+            let mut cmd = Command::new(&exe);
+            cmd.args(["--case", name]);
+            cmd
         } else {
-            owner::run(name, ignored)
+            owner::command(name, ignored)
         };
-        println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, t.elapsed().as_secs_f64());
-        if !ok {
-            failed.push(*name);
-        }
-    }
+        runner::run(name, &mut cmd, jobs, Some(t))
+    });
     println!("\ntest result: {}. {} failed: {failed:?}", if failed.is_empty() { "ok" } else { "FAILED" }, failed.len());
     i32::from(!failed.is_empty())
 }
