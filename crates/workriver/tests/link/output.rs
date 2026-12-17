@@ -985,18 +985,35 @@ pub fn interrupted_start(point: &str) {
 
 pub fn batch_failure(status: u16) {
     with_link(|server| {
-        let first = AtomicBool::new(true);
-        assert!(server.gates.answering_output.set(Box::new(move ||
-            first.swap(false,Ordering::SeqCst).then_some(status))).is_ok());
+        let request = AtomicU64::new(0);
+        assert!(server.gates.answering_output.set(Box::new(move || {
+            // Child comparison and page, old comparison, child page.
+            // On 503 also lose the first old page after the batch retries.
+            match request.fetch_add(1,Ordering::SeqCst) {
+                2 => Some(status),
+                5 if status==503 => Some(status),
+                _ => None,
+            }
+        })).is_ok());
     },|server,w,_,_,_,root,run| {
-        server.gates.cut.send_replace(true);
-        run.until("offline",End::Event,||server.bound(&w.n.me).is_none().then_some(()));
         let machine = root.join("machine");
         let intent = w.intent("batch");
+        w.work().delegate(&w.mc,&intent,&w.n.me,None,None).unwrap();
+        let live = w.n.put_agent(Role::Worker,&w.project,Some(&intent),&w.n.me,&node::world::model("codex",None)).id;
+        w.n.raw().execute("UPDATE agent SET state='starting' WHERE id=?1",[live.as_str()]).unwrap();
+        let listener = UnixListener::bind(root.join("writer")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        arm(root,"directories");
+        cost::start(server,w,&live,intent.clone(),&machine);
+        let mut child = run.until("tracked writer",End::TestAction,||incoming(&listener));
+        server.gates.cut.send_replace(true);
+        run.until("offline",End::Event,||server.bound(&w.n.me).is_none().then_some(()));
+        child.write_all(&501u32.to_le_bytes()).unwrap();
+        child.read_exact(&mut [0]).unwrap();
         let worker = w.n.put_agent(Role::Worker,&w.project,Some(&intent),&w.n.me,&node::world::model("codex",None));
         let starts = [(w.manager.id.clone(),1),(worker.id.clone(),1)];
         for (a,_) in &starts {
-            source(&workriver::dev::instance(&machine,a).unwrap().join("output.sqlite"),&[("delta","{}")]);
+            source(&workriver::dev::instance(&machine,a).unwrap().join("output.sqlite"),&vec![("delta","{}");501]);
         }
         workriver::store::machine::sample_launches(&machine,&starts).unwrap();
         let before = trace(root).len();
@@ -1007,13 +1024,19 @@ pub fn batch_failure(status: u16) {
             events.contains("empty\n").then(||events.to_owned())
         });
         let count = |event: &str| events.lines().filter(|s| s.starts_with(event)).count();
-        assert_eq!(count("compare"),1,"{events}");
+        let (before,after) = events.split_once(&format!("round {live} 501 ")).expect("child's last page confirmed");
+        // Even during backoff an old retry must not take a place in the live queue.
+        assert!(after.starts_with('\n'),"{events}");
+        assert_eq!(count("failed ")+count("retry "),if status==400 {2} else {3},"{events}");
         if status==400 {
-            assert_eq!((count("failed "),count("single"),count("send ")),(2,0,0),"{events}");
+            assert_eq!((count("compare"),count("failed "),count("single"),count("send ")),(2,2,0,2),"{events}");
             assert_eq!(marks(&machine),0);
         } else {
-            assert_eq!((count("retry "),count("single"),count("idle ")),(2,2,2),"{events}");
+            assert_eq!(before.matches("retry ").count(),2,"{events}");
+            assert_eq!((count("compare"),count("single"),count("idle ")),(3,1,3),"{events}");
+            assert_eq!(marks(&machine),2);
             for (a,_) in &starts {
+                assert!(after.contains(&format!("round {a} 500 \n")),"{events}");
                 compare(&root.join("data"),&machine.join("agents").join(a.as_str()).join("output.sqlite"),a.as_str());
             }
         }

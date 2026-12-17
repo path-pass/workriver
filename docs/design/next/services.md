@@ -548,7 +548,10 @@ was given each start's tokens with the order to start it; the token itself is no
   the read or the answer can put it back. There is no periodic walk. On
   2026-12-16 the manager chose to retry an unavailable exchange for that
   agent alone (machines.md 3.4). An approval may be waiting in the very
-  page that failed, with no new row to announce it again.
+  page that failed, with no new row to announce it again. The manager
+  accepted the review's rule for the walk. An unavailable old batch
+  retries as one batch. Both it and a retried old page stay in the old
+  queue and leave other turns free during backoff.
 - **Output yields to everything else**. Before each turn the sender waits for
   the machine's report queue to be empty. It compares the sidecar children
   the machine tracks first. Then each agent at work gets one page or piece

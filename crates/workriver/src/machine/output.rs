@@ -17,7 +17,7 @@ use crate::link::client::{Comparison, OutputError, OutputSender, backoff};
 use crate::link::wire::COMPARE;
 
 enum Turn {
-    Compare { starts: Vec<Start>, live: bool },
+    Compare { starts: Vec<Start>, live: bool, retry: Option<Instant> },
     Page { agent: AgentId, live: bool },
 }
 
@@ -67,6 +67,11 @@ impl Machine {
         }
     }
 
+    fn queue_page(&self, walk: &mut Walk<'_>, agent: &AgentId, live: bool) {
+        if live { self.queue_output(agent,None); }
+        else { walk.old.push_back(Turn::Page { agent: agent.clone(), live }); }
+    }
+
     // Visit each ready agent once before taking one old entry. New
     // notices never extend a round that has already begun.
     fn next_output(&self, walk: &mut Walk<'_>) -> Option<Turn> {
@@ -75,9 +80,14 @@ impl Machine {
         #[cfg(feature = "stand-in")]
         if turns.order.is_empty() && walk.old.is_empty() { self.tap("empty"); }
         let now = Instant::now();
+        let ready = |a: &AgentId| walk.retries.get(a).is_none_or(|(at,_)| *at<=now);
+        let old = walk.old.iter().position(|turn| match turn {
+            Turn::Compare { retry, .. } => retry.is_none_or(|at| at<=now),
+            Turn::Page { agent, .. } => ready(agent),
+        });
         let left = walk.left.get_or_insert(turns.order.len());
-        if (*left > 0 || walk.old.is_empty())
-            && let Some(i) = turns.order.iter().position(|a| walk.retries.get(a).is_none_or(|(at,_)| *at<=now))
+        if (*left > 0 || old.is_none())
+            && let Some(i) = turns.order.iter().position(ready)
         {
             *left = left.saturating_sub(1);
             let agent = turns.order.remove(i)?;
@@ -86,7 +96,7 @@ impl Machine {
             return Some(Turn::Page { agent, live: true })
         }
         walk.left = None;
-        walk.old.pop_front()
+        walk.old.remove(old?)
     }
 
     #[cfg(feature = "stand-in")]
@@ -148,7 +158,7 @@ impl Machine {
                     #[cfg(feature = "stand-in")]
                     for (a,_) in &starts { self.tap(&format!("scanned {a}")); }
                     for batch in starts.chunks(COMPARE) {
-                        queue.push_back(Turn::Compare { starts: batch.to_vec(), live });
+                        queue.push_back(Turn::Compare { starts: batch.to_vec(), live, retry: None });
                     }
                 }
             }
@@ -168,12 +178,12 @@ impl Machine {
             }
             let ready = self.output.ready.notified();
             match self.next_output(&mut walk) {
-                Some(Turn::Compare { starts, live }) => self.compare(table,&mut walk,starts,live).await,
+                Some(Turn::Compare { starts, live, retry }) => self.compare(table,&mut walk,starts,live,retry).await,
                 Some(Turn::Page { agent: a, live }) => {
-                    if walk.stopped.contains(&a) || (!live && !walk.sending.contains_key(&a)) { continue }
+                    if walk.stopped.contains(&a) || (!live && !walk.sending.contains_key(&a) && !walk.retries.contains_key(&a)) { continue }
                     match self.page(table,&mut walk,&a,live).await {
                         Ok(()) => { walk.retries.remove(&a); }
-                        Err(e) => self.output_error(table,&mut walk,a,e).await,
+                        Err(e) => self.output_error(table,&mut walk,a,live,e).await,
                     }
                 }
                 None => if let Some(at) = walk.retries.values().map(|(at,_)| *at).min() {
@@ -185,9 +195,16 @@ impl Machine {
         }
     }
 
-    async fn compare<'a>(&'a self, table: &'a str, walk: &mut Walk<'a>, mut starts: Vec<Start>, live: bool) {
-        // A notice can have reached the file before this batch.
-        starts.retain(|(a,_)| !walk.sending.contains_key(a) && !walk.stopped.contains(a) && !walk.retries.contains_key(a));
+    async fn compare<'a>(&'a self, table: &'a str, walk: &mut Walk<'a>, mut starts: Vec<Start>, live: bool, retry: Option<Instant>) {
+        // A notice may already have taken an agent's turn. Only reclaim
+        // retries still sharing this batch's deadline and backoff.
+        let mut wait = backoff();
+        starts.retain(|(a,_)| {
+            if walk.sending.contains_key(a) || walk.stopped.contains(a)
+                || walk.retries.get(a).map(|r|r.0) != retry { return false }
+            if let Some((_,previous)) = walk.retries.remove(a) { wait = previous; }
+            true
+        });
         let sidecars = self.sidecars;
         let reads = tokio::task::spawn_blocking(move || starts.into_iter().map(|(a,g)| {
             let read = sidecars.output_head(&a);
@@ -200,7 +217,7 @@ impl Machine {
                 Ok((free,Some((file,n)))) => heads.push((a,g,file,n,free)),
                 Ok((true,None)) => proved.push((a,g)),
                 Ok((false,None)) => {}
-                Err(e) => self.output_error(table,walk,a,OutputError::Source(e)).await,
+                Err(e) => self.output_error(table,walk,a,live,OutputError::Source(e)).await,
             }
         }
         if !heads.is_empty() {
@@ -213,7 +230,7 @@ impl Machine {
                     for ((a,g,file,_head,free),state) in heads.into_iter().zip(diff) {
                         let at = match state {
                             Comparison::Refused => {
-                                self.output_error(table,walk,a,OutputError::Refused("401: not this machine's agent".into())).await;
+                                self.output_error(table,walk,a,live,OutputError::Refused("401: not this machine's agent".into())).await;
                                 continue
                             }
                             Comparison::Behind(at) => at,
@@ -233,9 +250,19 @@ impl Machine {
                         if free { walk.finishing.insert(a.clone(),g); }
                         let sender = OutputSender::at(&path,&a,&self.socket,&self.id,table,file,at);
                         walk.sending.insert(a.clone(),sender);
-                        if live { self.queue_output(&a,None); }
-                        else { walk.old.push_back(Turn::Page { agent: a, live: false }); }
+                        self.queue_page(walk,&a,live);
                     }
+                }
+                Err(OutputError::Unavailable(error)) if !live => {
+                    tracing::warn!(%error,"cannot compare old output");
+                    let at = Instant::now() + wait.after(Duration::ZERO);
+                    let starts = heads.into_iter().map(|(a,g,_,_,_)| {
+                        #[cfg(feature = "stand-in")]
+                        self.tap(&format!("retry {a} {error}"));
+                        walk.retries.insert(a.clone(),(at,wait));
+                        (a,g)
+                    }).collect();
+                    walk.old.push_back(Turn::Compare { starts, live, retry: Some(at) });
                 }
                 Err(e) => for (a,g,_,_,free) in heads {
                     if free { walk.finishing.insert(a.clone(),g); }
@@ -243,7 +270,7 @@ impl Machine {
                         OutputError::Refused(reason) => OutputError::Refused(reason.clone()),
                         _ => OutputError::Unavailable(anyhow::anyhow!("{e}")),
                     };
-                    self.output_error(table,walk,a,error).await;
+                    self.output_error(table,walk,a,live,error).await;
                 }
             }
         }
@@ -278,8 +305,7 @@ impl Machine {
             { sender.tap = self.sidecars.gates().output; }
             let _sent = sender.send().await?;
             if sender.more() {
-                if live { self.queue_output(agent,None); }
-                else { walk.old.push_back(Turn::Page { agent: agent.clone(), live: false }); }
+                self.queue_page(walk,agent,live);
             }
             #[cfg(feature = "stand-in")]
             if _sent {
@@ -300,7 +326,7 @@ impl Machine {
         Ok(())
     }
 
-    async fn output_error(&self, table: &str, walk: &mut Walk<'_>, agent: AgentId, e: OutputError) {
+    async fn output_error(&self, table: &str, walk: &mut Walk<'_>, agent: AgentId, live: bool, e: OutputError) {
         let retry = walk.retries.remove(&agent);
         tracing::warn!(%agent, error = %e, "cannot send agent output");
         // Report on this turn so a later page cannot overtake the report.
@@ -320,7 +346,7 @@ impl Machine {
             OutputError::Unavailable(_) => {
                 let mut wait = retry.map_or_else(backoff, |(_, wait)| wait);
                 let at = Instant::now() + wait.after(Duration::ZERO);
-                self.queue_output(&agent, None);
+                self.queue_page(walk,&agent,live);
                 walk.retries.insert(agent, (at, wait));
             }
             OutputError::Refused(_) => { walk.stopped.insert(agent); }

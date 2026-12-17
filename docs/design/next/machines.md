@@ -328,8 +328,11 @@ in request order, indexed from zero.
 - `[index,seq,bytes,parts]` otherwise, to start the next page directly.
 
 Only a complete answer counts. A 4xx for the batch refuses all its agents
-for this connection. A 401 item refuses just that agent. On unavailability
-each retries with the single-file question below, also used for notices.
+for this connection. A 401 item refuses just that agent. An unavailable
+batch of old files stays together in the old queue. After the usual
+backoff the machine reads the heads again and compares them in one
+request. A retry of an old page also stays in that queue. Notices,
+page retries and retries for agents at work use the single-file question.
 
 On 2026-12-16 the user chose to see the reason at the end of the agent's
 output (services.md 8.1). After the machine, table and ownership checks,
