@@ -19,12 +19,12 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
     await use(d)
     try {
       if (info.status === 'failed' || info.status === 'timedOut') {
-        // Both services write here. CI artifacts are public: omit paths and credentials,
-        // including the 64 hex digits of a sign-in code or token.
+        // Both services write here. Keep paths relative to the test's directory in the
+        // public log. Hide lines with credentials, including 64-hex-digit codes and tokens.
         const log = stripVTControlCharacters(readFileSync(join(d.dir, 'serve.log'), 'utf8'))
-          .replaceAll(d.data, '<data>')
+          .replaceAll(d.dir, '<dir>')
           .split('\n')
-          .map(line => /[/\\]|[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
+          .map(line => /[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
         const path = info.outputPath('serve.log')
         writeFileSync(path, log.join('\n'))
         await info.attach('serve.log', { path, contentType: 'text/plain' })
@@ -57,9 +57,12 @@ export function launchTest<T>(prepare: (args: { page: Page; d: Daemon }) => Prom
 const stopManagers = `update agent set state='stopped', start_error='fixture',
   launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`
 
-// Both process endpoints scan the whole machine. Start only two local teamleads, including
-// the one whose output we open. From stopped, each changes the grouping key once and writes
-// one launch file in its existing directory. Neither can invalidate five successive reads.
+// Both endpoints scan this machine's processes. Only two of this machine's teamleads start.
+// Each changes the grouping key at most twice, from stopped to starting and, on failure,
+// back to stopped with start_error, which X10 does not retry. Each fence can change twice
+// in its existing directory, first to an error if launch.json is missing beside a marked
+// record, then to the new generation. At most four changes of each kind fall short of the
+// five tries in Agents::processes and read_processes respectively.
 // Stopped workers still show their expired sign-ins on the machine card.
 export const processSeed = {
   profile: 'small',
