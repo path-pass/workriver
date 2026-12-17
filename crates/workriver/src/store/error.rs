@@ -14,6 +14,8 @@ pub enum Error {
     /// One write connection per database.
     #[error("another write connection holds this database")]
     WriterHeld,
+    #[error("the database writer is closed")]
+    Closed,
     /// Readers and the writer need write-ahead logging to work side by side.
     #[error("the database could not be put in WAL mode (it is in {0:?})")]
     NotWal(String),
@@ -78,7 +80,7 @@ fn kind(e: &Error) -> FaultKind {
         // The database is not one this code can use as it is.
         Error::NotWal(_) | Error::BadMeta(_) | Error::Registry(_) | Error::SchemaTooNew { .. } | Error::Schema { .. } => Broken,
         // The store refused what it was asked to do.
-        Error::TransactionLost => Refused,
+        Error::TransactionLost | Error::Closed => Refused,
     }
 }
 
@@ -142,6 +144,7 @@ mod tests {
             (Error::SchemaTooNew { stored: 3, known: 2 }, Broken),
             (Error::BadMeta("schema_version"), Broken),
             (Error::TransactionLost, Refused),
+            (Error::Closed, Refused),
             (sqlite(ffi::SQLITE_CONSTRAINT), Refused),
         ];
         for (e, kind) in cases {

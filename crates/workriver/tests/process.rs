@@ -2754,7 +2754,15 @@ fn a4() {
     h.changed();
     let r = c.receive("node run returned", End::Event, &rx);
     let mut node = runs.join().unwrap();
+    let writers = ["workriver", "output"].map(|name| {
+        let file = std::fs::OpenOptions::new().write(true).open(c.data.join(format!("{name}.sqlite.writer"))).unwrap();
+        assert!(matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+        file
+    });
     node.stop();
+    for writer in writers {
+        writer.try_lock().expect("the stopped node released its writer");
+    }
     let e = r.expect_err("the thread ended by a panic");
     assert!(e.contains("hang_up_all"), "{e}");
 }
@@ -5935,8 +5943,7 @@ fn cases(args: &[String]) -> i32 {
         (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
     }).collect();
     println!("running {} cases", chosen.len());
-    // Node keeps the daemon's stores for the life of its process. End that process with
-    // the case so later cases never inherit its open databases.
+    // Each case can change its own signal actions and descriptor limit.
     let exe = std::env::current_exe().unwrap();
     let jobs = runner::jobs();
     let failed = runner::failures(&chosen, jobs, |&name| {

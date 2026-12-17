@@ -176,6 +176,10 @@ impl Backend for Sqlite {
 }
 
 impl Sqlite {
+    pub(crate) fn close_writer(&self) {
+        self.store().close();
+    }
+
     /// Check work after taking the writer. Publish a proof or removal
     /// only on commit, before any other write can get in.
     pub(super) fn transaction<T, E: From<Fault>>(&self, work: bool, f: impl Fn(&mut Unit<'_>) -> Result<T, E>) -> Result<T, E> {

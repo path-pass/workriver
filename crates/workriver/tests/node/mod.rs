@@ -129,6 +129,8 @@ impl TestFacts {
 }
 
 pub struct Node {
+    // A node over the service's parts borrows its writers.
+    writers: Option<workriver::node::Writers>,
     pub dir: TempDir,
     pub b: &'static Sqlite,
     /// The node's data directory: its store's file is in it.
@@ -179,6 +181,7 @@ impl Node {
         let me = mid(machine);
         let shared = Arc::new(Sqlite::open(&dir.path().join("workriver.sqlite"), &schema()).unwrap());
         let b: &'static Sqlite = Box::leak(Box::new(Arc::clone(&shared)));
+        let writers = Some(workriver::node::Writers::main_only(b));
         // `delivery` and `work`'s facts as `node` puts them together.
         let access: &'static AccessFacts<'static, Sqlite> = Box::leak(Box::new(AccessFacts { b }));
         let things: &'static AgentThings<'static, Sqlite> = Box::leak(Box::new(AgentThings { b }));
@@ -186,14 +189,14 @@ impl Node {
         let data = dir.path().to_path_buf();
         let others: &'static WorkFacts<'static, Sqlite> = Box::leak(Box::new(WorkFacts { b, chat, data: Box::leak(data.clone().into_boxed_path()) }));
         let (posts, merge_posts) = posts(b, chat);
-        Node { dir, b, data, me, facts: Box::leak(Box::default()), access, others, chat, posts, merge_posts }
+        Node { writers, dir, b, data, me, facts: Box::leak(Box::default()), access, others, chat, posts, merge_posts }
     }
 
     /// A node over the parts `workriver::node` put together (the process tests), with a
     /// directory of its own for what the test keeps.
     pub fn over(dir: TempDir, me: MachineId, parts: workriver::node::Parts) -> Node {
         let (posts, merge_posts) = posts(parts.b, parts.chat);
-        Node { dir, b: parts.b, data: parts.data.to_path_buf(), me, facts: Box::leak(Box::default()), access: parts.facts, others: parts.work.others, chat: parts.chat, posts, merge_posts }
+        Node { writers: None, dir, b: parts.b, data: parts.data.to_path_buf(), me, facts: Box::leak(Box::default()), access: parts.facts, others: parts.work.others, chat: parts.chat, posts, merge_posts }
     }
 
     /// This machine as `here`.

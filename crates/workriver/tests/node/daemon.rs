@@ -196,6 +196,7 @@ pub struct T {
     /// What the committed units raised, as the product's one listener puts it on the queue
     /// (`agents::tell_on_commits`), not yet moved onto [`T::queue`].
     pub told: Arc<std::sync::Mutex<VecDeque<Event>>>,
+    _writers: workriver::node::Writers,
     pub dir: tempfile::TempDir,
     /// Every handling's failures.
     pub failures: RefCell<Vec<String>>,
@@ -236,7 +237,10 @@ impl T {
         // files under the directory owned by this test, which does get dropped.
         let dir = tempfile::tempdir().unwrap();
         let node = super::Node::in_dir(super::A, tempfile::tempdir_in(&dir).unwrap());
-        let kept = Keeper::over(super::world::World::on(node));
+        let mut kept = Keeper::over(super::world::World::on(node));
+        // The real daemon borrows the keeper on its thread. Keep the writer
+        // here so it closes before the fixture removes its directory.
+        let writers = kept.w.n.writers.take().unwrap();
         let n = &kept.w.n;
         let d: &'static Deliveries<'static, Sqlite> = Box::leak(Box::new(Deliveries { b: n.b, chat: n.chat, things: kept.things, notices: kept.notices, facts: n.access }));
         let k: &'static Keeper = Box::leak(Box::new(kept));
@@ -264,6 +268,7 @@ impl T {
             owners: RefCell::default(),
             changed,
             told,
+            _writers: writers,
             dir,
             failures: RefCell::default(),
             agents_told: Cell::new(0),
