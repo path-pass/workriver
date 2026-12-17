@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 fn machine() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/accept/machine")
@@ -33,11 +34,18 @@ fn probe(program: &str, args: &[&str]) -> (bool, String) {
     }
 }
 
-// One prerequisite failure for the Python scripts. scan.py uses assignment expressions,
+// Share the probe and its diagnostic across the four independent tests.
+fn require_python() {
+    static CHECK: OnceLock<Result<(), String>> = OnceLock::new();
+    if let Err(message) = CHECK.get_or_init(python_prerequisites) {
+        panic!("{message}");
+    }
+}
+
+// scan.py uses assignment expressions,
 // ec2.sh needs the tarfile data filter (also backported), and signin_fixture.py sets
 // TLS 1.2 as its minimum. The two HTTPS tests make certificates with the OpenSSL CLI.
-#[test]
-fn python_machine_acceptance() {
+fn python_prerequisites() -> Result<(), String> {
     let (python_ok, python) = probe("python3", &["-I", "-c", r#"
 import sys
 print("Python", sys.version.split()[0], flush=True)
@@ -47,17 +55,18 @@ print(ssl.OPENSSL_VERSION, "TLS 1.2:", ssl.HAS_TLSv1_2, "tarfile.data_filter:", 
 sys.exit(not (sys.version_info >= (3, 8) and ssl.HAS_TLSv1_2 and data_filter))
 "#]);
     let (openssl_ok, openssl) = probe("openssl", &["version"]);
-    assert!(
-        python_ok && openssl_ok && openssl.starts_with("OpenSSL "),
-        "machine acceptance needs Python >= 3.8 with tarfile.data_filter and TLS 1.2, and the OpenSSL CLI for fixture certificates. Found on PATH: python3: {python}; openssl: {openssl}"
-    );
-    every_python_script_parses();
-    the_broker_forwards_the_runs_model_alone_with_the_key_and_logs_no_content();
-    ec2_sh_runs_a_whole_run_and_refuses_what_it_must();
-    the_signin_driver_measures_a_fake_cli_against_its_fixture();
+    if python_ok && openssl_ok && openssl.starts_with("OpenSSL ") {
+        Ok(())
+    } else {
+        Err(format!(
+            "machine acceptance needs Python >= 3.8 with tarfile.data_filter and TLS 1.2, and the OpenSSL CLI for fixture certificates. Found on PATH: python3: {python}; openssl: {openssl}"
+        ))
+    }
 }
 
+#[test]
 fn every_python_script_parses() {
+    require_python();
     for p in ["proxy.py", "broker.py", "broker_test.py", "scan.py", "upload.py", "__fixtures__/aws", "signin_fixture.py", "signin_cases.py", "signin_test.py", "__fixtures__/fake_claude"] {
         let src = machine().join(p);
         let ok = Command::new("python3")
@@ -70,19 +79,25 @@ fn every_python_script_parses() {
     }
 }
 
+#[test]
 fn the_broker_forwards_the_runs_model_alone_with_the_key_and_logs_no_content() {
+    require_python();
     let out = Command::new("python3").arg("-I").arg(machine().join("broker_test.py")).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("broker_test: all passed"), "{text}");
 }
 
+#[test]
 fn ec2_sh_runs_a_whole_run_and_refuses_what_it_must() {
+    require_python();
     let out = Command::new("bash").arg(machine().join("ec2_test.sh")).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("ec2_test: all passed"), "{text}");
 }
 
+#[test]
 fn the_signin_driver_measures_a_fake_cli_against_its_fixture() {
+    require_python();
     let out = Command::new("python3").arg("-I").arg(machine().join("signin_test.py")).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("signin_test: all passed"), "{text}");
