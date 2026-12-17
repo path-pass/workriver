@@ -31,6 +31,20 @@ pub fn output_boundary() {
     refused(post(&c, "output", node::A, &workriver_unit::new_id(), page.clone()), "table");
     let other = c.n.put_agent(Role::Worker, &c.users.as_ref().unwrap().project, Some(&c.names.intent),
         &node::mid(node::B), &node::world::model("codex", None));
+    let compare = |items: serde_json::Value| send(json!({"compare":items}));
+    let second = "00000000000000000000000000000000";
+    let mixed = compare(json!([[manager,FILE,4],[manager,FILE,5],[other.id,FILE,5],
+        [manager,second,1],[workriver_unit::new_id(),FILE,1],[manager,FILE,6]]));
+    assert!(mixed.starts_with("HTTP/1.1 200") && mixed.ends_with("[[2,401],[3,0,0,0],[4,401],[5,5,0,0]]"), "{mixed}");
+    let full = compare(json!(vec![json!([manager,FILE,u64::MAX]);500]));
+    let expected: Vec<_> = (0..500).map(|i|json!([i,5,0,0])).collect();
+    assert!(full.ends_with(&json!(expected).to_string()), "{full}");
+    for bad in [json!(vec![json!([manager,FILE,6]);501]), json!([[manager,FILE,1],[manager,"?",1]]),
+        json!([[manager,FILE,-1]]),json!([[manager,FILE]])] {
+        let answer = compare(bad);
+        assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+        assert_eq!(c.parts().output.stopped(manager),None);
+    }
     let mut wrong = page.clone();
     wrong["agent"] = json!(other.id);
     refused(send(wrong), "agent");
@@ -104,6 +118,8 @@ pub fn output_boundary() {
     rx.try_recv().expect("new stop");
     let first = send(json!({"agent":manager,"file":FILE,"page":{"Piece":{"after":6,"offset":0,"row":row(7,1,"{")}}}));
     assert!(first.starts_with("HTTP/1.1 200") && first.ends_with(r#"{"seq":6,"bytes":1,"parts":1}"#), "{first}");
+    let half = compare(json!([[manager,FILE,6],[manager,FILE,7]]));
+    assert!(half.ends_with("[[0,6,1,1],[1,6,1,1]]"), "{half}");
     assert_eq!(read()["stopped"], reason, "an unfinished piece cleared the stop");
     assert!(rx.try_recv().is_err());
     let last = send(json!({"agent":manager,"file":FILE,"page":{"Rows":{"after":6,"through":7,"offset":1,"rows":[row(7,2,"}")]}}}));
@@ -152,7 +168,7 @@ async fn capture<T>(socket: &Path, proxy: &tokio::net::UnixListener, call: impl 
         server.write_all(&bytes).await.unwrap();
         let mut answer = Vec::new();
         server.read_to_end(&mut answer).await.unwrap();
-        if tail == "short" { answer.pop(); } else { answer.extend(tail.as_bytes()); }
+        if tail == "lost" { answer.clear(); } else if tail == "short" { answer.pop(); } else { answer.extend(tail.as_bytes()); }
         client.write_all(&answer).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     };
@@ -271,6 +287,14 @@ pub fn output_pages() {
         };
         assert!(matches!(start().await, Err(OutputError::Unavailable(e)) if e.to_string().contains("registered")));
         let _ws = bind(&c, &server, node::A, &table, &workriver_unit::new_id(), json!([]));
+        let items = vec![(manager.clone(),file.clone(),1);500];
+        for tail in ["short","lost"] {
+            let (answer, request) = capture(&socket,&listener,OutputSender::compare(&proxy,&c.n.me,&table,items.clone()),tail).await;
+            assert_eq!(request,json!({"compare":items}));
+            assert!(matches!(answer,Err(OutputError::Unavailable(_))));
+        }
+        assert!(matches!(OutputSender::compare(&socket,&c.n.me,"unknown",items.clone()).await,Err(OutputError::Refused(_))));
+        assert_eq!(OutputSender::compare(&socket,&c.n.me,&table,items).await.unwrap().len(),500);
         let refused = OutputSender::open(&path, manager, &socket, &c.n.me, "unknown").await;
         assert!(matches!(refused, Err(OutputError::Refused(why)) if why.contains("table")));
         let missing = OutputSender::open(&c.data.join("missing"), manager, &socket, &c.n.me, &table).await;

@@ -265,6 +265,13 @@ impl Output {
         self.stopped.lock().unwrap().get(agent.as_str()).cloned()
     }
 
+    /// One reader for the batch. A refused item has no lookup.
+    pub(crate) fn positions<'a>(&self, files: impl Iterator<Item=Option<(&'a AgentId,&'a str)>>)
+        -> Result<Vec<Option<Position>>> {
+        let reader = self.read.reader()?;
+        files.map(|pair| pair.map(|(a,f)| position(&reader,a.as_str(),f)).transpose()).collect()
+    }
+
     pub fn position(&self, agent: &AgentId, file: &str) -> Result<Position> {
         position(&self.read.reader()?, agent.as_str(), file)
     }

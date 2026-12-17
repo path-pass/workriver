@@ -281,7 +281,7 @@ whole answer with `http::response::Reader`. Only 200 with the body `ok` and
 the end of the stream confirms a report.
 
 The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
-takes the agent id and, for a query or page, the file identity (32 lower-case hex digits), never a path.
+usually takes the agent id and, for a query or page, the file identity (32 lower-case hex digits), never a path.
 A file without a page asks for the position. With a page it offers rows or one piece
 (services.md 8.1). On 2026-12-16 the manager chose the same rule for pieces
 as for pages. For either and for a query a complete 200 answer is a JSON object. `seq` is the committed
@@ -305,8 +305,31 @@ binding the connection. The machine waits for it before starting the walk.
 If the machine is still waiting 30 seconds after sending M1, even while pings
 arrive, or if another text frame arrives first, the machine logs a warning with
 the reason and reconnects after its usual backoff.
-Wrong ownership or identity refuses the request. A closed start's
-history is still accepted.
+A closed start's history is still accepted. A single request for another
+machine's agent is refused.
+
+**Comparing files on opening.** On 2026-12-17 and 18 the user chose to keep
+the mark on the machine, have the machine send the heads in one request
+and the data service answer only the differences, and take the agents at
+work first. The user confirmed the plan («就先按现在的方案»). The manager
+accepted the review's following bounds and rules.
+
+After "opened", one query of the machine's record finds the starts still
+to check (data.md 6.3). Only this walk sends a request of the form
+`{"compare":[[agent,file,head],…]}` on the same route. Each batch has at
+most 500 files. A malformed item or more than 500 refuses the whole with
+400 and sets no stop. The same machine and table checks apply. In that
+read check each agent's ownership. The complete 200 answer is a list
+in request order, indexed from zero.
+
+- `[index,401]` for an unknown agent or one of another machine.
+- Nothing for a file whose stored `seq` is at least the head with no
+  unfinished row. A power loss can leave the source shorter.
+- `[index,seq,bytes,parts]` otherwise, to start the next page directly.
+
+Only a complete answer counts. A 4xx for the batch refuses all its agents
+for this connection. A 401 item refuses just that agent. On unavailability
+each retries with the single-file question below, also used for notices.
 
 On 2026-12-16 the user chose to see the reason at the end of the agent's
 output (services.md 8.1). After the machine, table and ownership checks,
@@ -322,7 +345,7 @@ agent back in the queue and asks for the position again after the link's
 usual backoff (1 s, doubling to 30 s on consecutive failures). Other agents
 keep their turns. A new notice cannot shorten the pause, and none is needed
 to send again. A successful turn clears the wait. A refusal skips that agent
-for the rest of the connection. If listing the directories fails, the machine
+for the rest of the connection. If the query of starts fails, the machine
 logs the error and works from notices until the next connection's walk.
 A walk may find a file before the writer has committed its format or given
 it an identity. As with a missing file there is nothing to send yet. The

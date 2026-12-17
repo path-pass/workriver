@@ -169,6 +169,7 @@ struct Bound {
 #[derive(Default)]
 pub struct Gates {
     pub output_requested: OnceLock<()>,
+    pub answering_output: OnceLock<Box<dyn Fn() -> Option<u16> + Send + Sync>>,
     pub checked: OnceLock<Arc<dyn Fn(Conn) + Send + Sync>>,
     pub notice: OnceLock<Arc<dyn Fn(&Event) + Send + Sync>>,
     pub before_order: OnceLock<Box<dyn Fn(&MachineOrder) + Send + Sync>>,
@@ -611,9 +612,14 @@ impl Drop for Binding<'_> {
 }
 
 /// M7 is history, including output from a start that has already ended.
-async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Json(request): axum::Json<wire::Output>) -> Response {
+async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, request: Result<axum::Json<wire::Output>, axum::extract::rejection::JsonRejection>) -> Response {
     #[cfg(feature = "stand-in")]
-    let _ = server.gates.output_requested.set(());
+    {
+        let _ = server.gates.output_requested.set(());
+        if let Some(status) = server.gates.answering_output.get().and_then(|answer| answer()) {
+            return StatusCode::from_u16(status).unwrap().into_response()
+        }
+    }
     use StatusCode as S;
     let Some(&(parts, _)) = server.data.get() else { return (S::SERVICE_UNAVAILABLE, "service not ready").into_response() };
     if header(&headers, wire::MACHINE) != Some(parts.me.as_str()) {
@@ -622,11 +628,24 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Jso
     let Some(table) = header(&headers, "x-workriver-command-table").map(str::to_owned) else {
         return (S::BAD_REQUEST, "missing command table").into_response()
     };
-    let wire::Output { agent, file, page, stopped } = request;
+    let wire::Output { compare, agent, file, page, stopped } = match request {
+        Ok(axum::Json(r)) => r,
+        Err(e) => return (S::BAD_REQUEST,e.body_text()).into_response(),
+    };
+    let valid = |file: &str| file.len() == 32 && file.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    if let Some(items) = &compare
+        && (agent.is_some() || page.is_some() || file.is_some() || stopped.is_some()
+            || items.len() > wire::COMPARE || items.iter().any(|(_,f,_)| !valid(f)))
+    {
+        return (S::BAD_REQUEST,"invalid output comparison").into_response()
+    }
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Response> {
-        let (machine, owner) = parts.b.read(|v| {
-            Ok::<_, workriver_unit::Fault>((projects::machine(parts.b, v, parts.me)?,
-                crate::agents::agent(parts.b, v, &agent)?.and_then(|a| a.machine)))
+        let (machine, owned) = parts.b.read(|v| {
+            let mut owned = Vec::new();
+            for a in agent.iter().chain(compare.iter().flatten().map(|(a,_,_)| a)) {
+                owned.push(crate::agents::agent(parts.b,v,a)?.and_then(|a| a.machine).as_ref() == Some(parts.me));
+            }
+            Ok::<_, workriver_unit::Fault>((projects::machine(parts.b,v,parts.me)?,owned))
         })?;
         let Some(m) = machine.filter(|m| m.state == projects::MachineState::Active) else {
             return Ok((S::UNAUTHORIZED, "unknown or removed machine").into_response())
@@ -635,7 +654,19 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Jso
             return Ok((S::SERVICE_UNAVAILABLE, "machine not registered yet").into_response())
         };
         if known != table { return Ok((S::UNAUTHORIZED, "wrong command table").into_response()) }
-        if owner.as_ref() != Some(parts.me) { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
+        if let Some(items) = compare {
+            use wire::Difference::*;
+            let mut differences = Vec::new();
+            let files = items.iter().zip(owned).map(|((a,file,_),ours)| ours.then_some((a,file.as_str())));
+            let positions = parts.output.positions(files)?;
+            for (i, ((_,_,head),p)) in items.into_iter().zip(positions).enumerate() {
+                let Some(p) = p else { differences.push(Refused(i,401)); continue };
+                if p.seq < head || p.parts != 0 { differences.push(Behind(i,p.seq,p.bytes,p.parts)); }
+            }
+            return Ok(axum::Json(differences).into_response())
+        }
+        let Some(agent) = agent else { return Ok(S::BAD_REQUEST.into_response()) };
+        if !owned[0] { return Ok((S::UNAUTHORIZED, "not this machine's agent").into_response()) }
         let file = match (file, stopped) {
             (None, Some(wire::Stop::Source)) if page.is_none() => {
                 parts.output.stop(&agent, "source".into());
@@ -648,7 +679,7 @@ async fn output(State(server): State<Arc<Server>>, headers: HeaderMap, axum::Jso
             parts.output.stop(&agent, reason.clone());
             (S::BAD_REQUEST, reason).into_response()
         };
-        if file.len() != 32 || !file.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        if !valid(&file) {
             return Ok(refuse("invalid output file identity".into()))
         }
         let page = match page.map(wire::Batch::checked).transpose() {

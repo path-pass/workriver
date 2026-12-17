@@ -17,7 +17,7 @@ use crate::store::machine::Record;
 mod output;
 #[cfg(feature = "dev")]
 pub(crate) use output::seed;
-pub use output::{OutputError, OutputSender};
+pub use output::{Comparison, OutputError, OutputSender};
 
 pub(crate) fn backoff() -> Backoff {
     Backoff::new(super::RETRY_FIRST, SILENCE)
