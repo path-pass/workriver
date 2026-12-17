@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { Agent, request } from 'node:http'
 
-export function own(page: Page, end = Infinity) {
+export function own(page: Page, end: number, hold: boolean) {
   return page.evaluate(async ({ text, end }) => {
     const box = document.querySelector<HTMLTextAreaElement>('[data-box]')!
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text)
@@ -28,13 +28,13 @@ export function own(page: Page, end = Infinity) {
       if (row.querySelector('[data-state="in_progress"]')) return { start, id, own, written, progress: Date.now() - start }
       if (row.querySelector('[data-state="took_effect"], [data-state="did_not_take_effect"]')) throw Error('in progress not observed')
     }
-  }, { text: 'mine' + crypto.randomUUID().replaceAll('-', '') + ' slow', end })
+  }, { text: 'mine' + crypto.randomUUID().replaceAll('-', '') + (hold ? ' hold' : ' slow'), end })
 }
 
 // One independent request per scheduled post. Cap in-flight sockets so that
 // even when the writer falls behind we measure its work and the client queue
 // separately. No retry. "finish" means Node handed the body to the OS.
-export async function traffic(origin: string, token: string, main: string, project: string, start: number, seconds: number) {
+export async function traffic(origin: string, token: string, main: string, project: string, start: number, seconds: number, rate: number) {
   const prefix = 'load' + crypto.randomUUID().replaceAll('-', '') + '-'
   const sockets = 32
   const agent = new Agent({ keepAlive: true, maxSockets: sockets, maxFreeSockets: sockets })
@@ -63,8 +63,8 @@ export async function traffic(origin: string, token: string, main: string, proje
   }
   const writes = []
   try {
-    for (let i = 0; i < 200 * seconds; i++) {
-      const left = i * 5 - now()
+    for (let i = 0; i < rate * seconds; i++) {
+      const left = i * 1000 / rate - now()
       if (left > 0) await delay(left)
       writes.push(post(i))
     }

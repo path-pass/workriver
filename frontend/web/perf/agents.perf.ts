@@ -194,11 +194,13 @@ test('item 12 on the longest output: 10 s of scrolling up from its end', async (
     frames_over_25ms: stats(runs.map(r => r.over25)),
     worst: { fewest_frames_in_1s: fewest, longest_frame_ms: Math.round(longest * 10) / 10 },
     tiers: { aim: 'no dropped frame', blocking: 'never under 30 fps over any 1 s window; no frame over 100 ms' },
-    met: !fullYear ? 'not measured' : still.length > 0 ? 'not rated: a run moved no rows or read no older page' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
+    met: !fullYear || runs.length < 50 ? 'not measured' : still.length > 0 ? 'not rated: a run moved no rows or read no older page' : fewest >= 30 && longest <= 100 ? (runs.every(r => r.over25 === 0) ? 'aim (no interval over 1.5 frames)' : 'blocking') : 'missed',
   })
   test.skip(!fullYear, yearRequired)
+  expect(runs.length, '12 not measured').toBeGreaterThanOrEqual(50)
   expect(still, 'every run moved its rows and read older pages on the way').toEqual([])
-  // The frame times are measurements. Their tiers are in the report.
+  expect(fewest).toBeGreaterThanOrEqual(30)
+  expect(longest).toBeLessThanOrEqual(100)
 })
 
 /** An idle live agent of an intent, its harness usable, with nothing waiting for it, waited for (a teamlead started by the service settles there). */

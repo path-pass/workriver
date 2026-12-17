@@ -1,7 +1,7 @@
 // Real commits and the first frame showing the corresponding row, on one clock.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { closeSync, openSync, readSync, watch, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, closeSync, openSync, readSync, watch, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from "node:timers/promises"
 import { tmpdir, loadavg } from 'node:os'
@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { BINARY, freePort } from '../e2e/daemon'
 import { history } from './behind'
 import { own, traffic } from './messages'
-import { target, report, stats, yearData } from './measure'
+import { target, report, stats, p95, yearData } from './measure'
 
 let t: Awaited<ReturnType<typeof target>>
 let data: string
@@ -28,6 +28,10 @@ function one(path: string, sql: string, ...args: string[]) {
 const mode = process.env.COPY ?? ''
 const profile = process.env.PROFILE ?? 'small'
 const smoke = !!process.env.PERF_SMOKE
+const rate = Number(process.env.RATE ?? 200)
+const withoutFlush = mode === 'flush-control'
+if (withoutFlush && rate !== 200) throw Error('flush control requires RATE=200')
+if (mode === 'traffic' && rate !== 100 && rate !== 200) throw Error('expected RATE=100 or 200')
 const count = Number(process.env.AGENTS ?? 0)
 if (!Number.isInteger(count) || count < 0) throw Error('expected a non-negative AGENTS count')
 const rows = Number(process.env.ROWS ?? (smoke ? 6000 : 216000))
@@ -48,11 +52,18 @@ async function setup() {
       FROM (SELECT count(*) n FROM message WHERE intent_id IS NOT NULL AND thread_root IS NULL GROUP BY intent_id)`)
   }
   mkdirSync(trace())
+  if (withoutFlush) writeFileSync(trace('without-flush'), '')
   await start()
   if (count) {
     await t.stop()
     heads = history(data, a.id, count, rows)
+    if (mode === 'card') {
+      // The machine has one sender. Whichever history it picks first must stop it.
+      execFileSync('mkfifo', [trace(a.id)])
+      for (const id of heads.keys()) if (id !== a.id) linkSync(trace(a.id), trace(id))
+    }
     await start(a.id)
+    if (mode === 'card') await expect.poll(() => existsSync(trace('held'))).toBe(true)
   }
 }
 
@@ -156,7 +167,8 @@ function untilMark(done: (event: string[]) => boolean) {
   })
 }
 
-async function reply(page: Page | undefined, hold = false) {
+async function reply(page: Page | undefined, previous?: string) {
+  const hold = previous !== undefined
   const text = 'trace' + crypto.randomUUID().replaceAll('-', '')
   const frame = page && drawn(page, text, true)
   const fifo = trace(a.id)
@@ -186,16 +198,26 @@ async function reply(page: Page | undefined, hold = false) {
     expect(item.body.text).toBe(text)
     return { at, id: String(item.seq) }
   })()
-  const [commit, , , seq] = mark()!
-  match(seq, seen.id)
-  expect(() => match(seq, String(Number(seen.id) + 1))).toThrow('wrong row')
-  const source = one(join(data, 'agents', a.id, 'output.sqlite'), "SELECT value AS file,body FROM meta,event WHERE key='file' AND seq=?", seq)
-  expect(JSON.parse(String(source.body)).text).toBe(text)
-  const copied = one(join(data, 'output.sqlite'), 'SELECT file,body FROM output WHERE agent_id=? AND seq=?', a.id, seq)
-  expect(copied).toEqual(source)
-  const copy = events().find(([, k, id, n]) => k === 'copy' && id === a.id && Number(n) >= Number(seq))!
-  const held = hold ? Number(events().find(([, k]) => k === 'released')![0]) - Math.max(Number(commit), Number(readFileSync(trace('held')))) : 0
-  return { agent: a.id, file: source.file, commit: Number(commit), seq, ms: seen.at - Number(commit), copy: Number(copy[0]) - Number(commit), draw: seen.at - Number(copy[0]), held }
+  function pair([time, , , seq]: string[]) {
+    const commit = Number(time)
+    const ms = seen.at - commit
+    const source = one(join(data, 'agents', a.id, 'output.sqlite'), "SELECT value AS file,body FROM meta,event WHERE key='file' AND seq=?", seq)
+    const copied = one(join(data, 'output.sqlite'), 'SELECT file,body FROM output WHERE agent_id=? AND seq=?', a.id, seq)
+    expect(copied).toEqual(source)
+    if (JSON.parse(String(source.body)).text !== text) throw Error('wrong reply body')
+    match(seq, seen.id)
+    const copy = events().find(([, k, id, n]) => k === 'copy' && id === a.id && Number(n) >= Number(seq))!
+    const held = hold ? Number(events().find(([, k]) => k === 'released')![0]) - Math.max(commit, Number(readFileSync(trace('held')))) : 0
+    return { agent: a.id, file: source.file, commit, seq, ms, copy: Number(copy[0]) - commit, draw: seen.at - Number(copy[0]), held }
+  }
+  const result = pair(mark()!)
+  let control
+  if (hold) {
+    const wrong = events().find(([,k,id,n]) => k === 'source' && id === a.id && n === previous)!
+    expect(() => pair(wrong)).toThrow('wrong reply body')
+    control = { seq: wrong[3], commit: Number(wrong[0]), ms: seen.at - Number(wrong[0]) }
+  }
+  return { ...result, control }
 }
 
 test('calibrate commits and reject a wrong row', async ({ page, browserName }) => {
@@ -204,8 +226,10 @@ test('calibrate commits and reject a wrong row', async ({ page, browserName }) =
   const message = await other(page)
   await open(page, true)
   const normal = await reply(page)
-  const blocked = await reply(page, true)
+  const blocked = await reply(page, normal.seq)
   report({ item: 'calibration', browserName, message, normal, blocked, extra: blocked.ms - normal.ms, mismatch: 'rejected' })
+  expect(blocked.control?.seq, 'previous reply paired against held frame').toBe(normal.seq)
+  expect(blocked.control?.commit).toBe(normal.commit)
   expect(blocked.held).toBeGreaterThan(0)
   expect(blocked.copy).toBeGreaterThanOrEqual(blocked.held)
 })
@@ -222,7 +246,7 @@ function card(page: Page, kind: string) {
       })
       if (!e && id) return fail(Error('pending card disappeared: ' + id))
       if (e) {
-        const button = e.querySelector<HTMLButtonElement>('[data-options] button')
+        const button = e.querySelector<HTMLButtonElement>('[data-options] button[data-option="accept"]')
         const r = button?.getBoundingClientRect()
         const visible = r && button?.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
         const box = e.getBoundingClientRect()
@@ -250,14 +274,21 @@ async function approval(page: Page | undefined, kind: string) {
     const pos = one(join(data, 'output.sqlite'), 'SELECT seq FROM output_file WHERE agent_id=? AND file=?', a.id, String(file))
     if (!pos || Number(pos.seq) < Number(head)) await untilMark(([,k,id,n]) => k === 'copy' && id === a.id && Number(n) >= Number(head))
   }
-  const start = events().length
   const seen = page && card(page, kind)
   const posted = await post('please ask_' + kind, 'agent:' + a.id)
   expect(posted.status).toBe(200)
   const q = () => one(main(), "SELECT id,card,request,generation FROM approval WHERE agent_id=? AND state='pending' AND kind=? ORDER BY rowid DESC LIMIT 1", a.id, kind)
+  // Only zero-backlog rounds share a trace. Skip earlier rounds before querying main.
+  let afterPost = count > 0
+  await untilMark(([,k,id]) => {
+    if (k !== 'message') return false
+    if (afterPost) return q()?.card === id
+    afterPost = id === posted.body.message.id
+    return false
+  })
+  if (count) await writeFile(trace(a.id), 'go')
   const view = seen && await seen
   if (!view) {
-    await untilMark(([,k]) => k === 'message' && !!q())
     const seq = Number(q().request)
     await untilMark(([,k,id,n]) => k === 'copy' && id === a.id && Number(n) >= seq)
   }
@@ -275,11 +306,20 @@ async function approval(page: Page | undefined, kind: string) {
   }, { timeout: 120000 }).toBe(true)
   const log = events()
   expect(log.filter(([,k]) => ['failed','retry'].includes(k))).toEqual([])
-  const pages = log.filter(([,k]) => k === 'copy')
+  // Use append order even when marks share a millisecond.
+  const cardAt = log.findIndex(([,k,m]) => k === 'message' && m === row.card)
+  expect(cardAt).toBeGreaterThanOrEqual(0)
+  const arrived = Number(log[cardAt][0])
+  const connected = Number(log.find(e => e[1] === 'connected')![0])
+  const released = count ? Number(log.find(e => e[1] === 'released')![0]) : undefined
+  if (count) {
+    expect(log.slice(0, cardAt).filter(e => e[1] === 'copy' && heads.has(e[2])), 'history pages before card').toEqual([])
+    expect(log.findIndex(e => e[1] === 'released')).toBeGreaterThan(cardAt)
+  }
+  const pages = log.slice(cardAt + 1).filter(([,k]) => k === 'copy')
   const at = pages.findIndex(([, , agent, n]) => agent === a.id && Number(n) >= Number(request))
   expect(at).toBeGreaterThanOrEqual(0)
   const ahead = pages.slice(0, at)
-  const arrived = Number(log.find(([,k,m]) => k === 'message' && m === row.card)![0])
   const copied = Number(pages[at][0])
   const agents = new Set(ahead.map(e => e[2]).filter(agent => heads.has(agent))).size
   if (count) expect(agents).toBe(count)
@@ -288,7 +328,7 @@ async function approval(page: Page | undefined, kind: string) {
   }
   expect(Number.isFinite(arrived) && (!view || view.ready >= copied)).toBeTruthy()
   const prior = one(join(data, 'agents', a.id, 'output.sqlite'), 'SELECT count(*) AS n,sum(length(CAST(body AS BLOB))) AS bytes FROM event WHERE seq<? AND seq>? AND kind<>\'frame\'', String(request), String(count ? heads.get(a.id)! - rows : previous))
-  return { id, request, arrived, copied, ...view, ms: view ? view.ready - view.first : read - arrived, agents, ahead: ahead.filter(e => e[2] === a.id && (count || Number(e[0]) >= Number(log[start][0]))).length, prior }
+  return { id, request, connected, toCardMs: arrived - connected, arrived, released, copied, ...view, ms: view ? view.ready - view.first : read - arrived, agents, ahead: ahead.filter(e => e[2] === a.id).length, prior }
 }
 
 async function cards(page?: Page) {
@@ -339,6 +379,8 @@ async function outputSamples(page?: Page) {
   const ms = stats(samples.map(s => s.ms))
   report({ item: 14, browser: page?.context().browser()?.browserType().name() ?? 'API', profile, scale, ms, samples,
     copy: stats(samples.map(s => s.copy)), draw: stats(samples.map(s => s.draw)) })
+  expect(samples.length, '14 not measured').toBeGreaterThanOrEqual(50)
+  expect(p95(samples.map(s => s.ms)), '14 blocking tier').toBeLessThanOrEqual(2000)
 }
 
 test('output paint', async ({ page }) => {
@@ -385,7 +427,8 @@ async function overlap() {
 }
 
 async function load(start: number, seconds: number, token: string) {
-  const { sockets, started, assigned, sent, answered, ids, errors } = await traffic(t.d.origin, token, main(), a.project, start, seconds)
+  if (withoutFlush) expect(events().some(e => e[1] === 'main-flush-off'), 'both settings read back off').toBe(true)
+  const { sockets, started, assigned, sent, answered, ids, errors } = await traffic(t.d.origin, token, main(), a.project, start, seconds, rate)
   const writes = events().filter(([,k,id]) => k === 'message' && ids.has(id))
   expect(writes.length).toBe(ids.size)
   expect(new Set(writes.map(e => e[2])).size).toBe(ids.size)
@@ -399,7 +442,9 @@ async function load(start: number, seconds: number, token: string) {
   const inside = (xs: number[]) => buckets(xs).reduce((a,b) => a+b)
   const writer = (column: number) => stats(writes.map(e => Number(e[column]) / 1000))
   const result = {
-    sockets, seconds, errors, actual: ids.size,
+    sockets, seconds, rate, withoutFlush, errors, actual: ids.size,
+    // Fraction occupied by the load posts alone, through the last in-window commit.
+    busy: writes.reduce((us, e, i) => us + (committed[i] < seconds * 1000 ? Number(e[4]) : 0), 0) / (seconds * 1e6),
     started: buckets(started), sent: buckets(sent), answered: buckets(answered), committed: buckets(committed),
     submitted: inside(started), during: inside(committed), replies: inside(answered),
     unsent: inside(started) - inside(sent), unanswered: inside(started) - inside(answered), uncommitted: inside(started) - inside(committed),
@@ -411,15 +456,31 @@ async function load(start: number, seconds: number, token: string) {
   }
   console.log('writer', JSON.stringify(result))
   expect(errors).toEqual({})
-  expect(ids.size).toBe(200 * seconds)
+  expect(ids.size).toBe(rate * seconds)
   return result
 }
 
 test('main writes', async () => {
-  test.skip(mode !== 'traffic')
+  test.skip(mode !== 'traffic' && !withoutFlush)
   const token = await t.auth!()
-  report({ item: 20, browser: 'API', ...await load(Date.now(), smoke ? 2 : 60, token) })
+  const result = await load(Date.now(), smoke ? 2 : 60, token)
+  report({ item: withoutFlush ? 'flush control' : rate === 200 ? 20 : '100/s comparison', browser: 'API', ...result })
+  if (!withoutFlush && rate === 200) expect(result.during, 'messages committed in the window').toBe(rate * result.seconds)
 })
+
+// Under load a fixed-length turn can end before the page draws its first
+// working frame. Stop the held turn only after both observations.
+async function messagePair(page: Page, end = Infinity) {
+  const hold = mode === 'traffic' && rate === 100
+  const mine = await own(page, end, hold)
+  const otherSession = Date.now() < end ? await other(page) : undefined
+  if (hold && mine.id) {
+    const { generation, turn } = (await t.d.api.get('/api/agents/' + a.id)).agent
+    const stopped = await t.d.api.post('/api/agents/' + a.id + '/stop', { generation, turn })
+    expect(stopped.status).toBe(200)
+  }
+  return { mine, otherSession }
+}
 
 test('messages on screen', async ({ page, browserName }) => {
   test.skip(!['messages','traffic'].includes(mode))
@@ -429,16 +490,17 @@ test('messages on screen', async ({ page, browserName }) => {
   const seconds = smoke ? 3 : 60
   const size = smoke ? 2 : mode === 'traffic' ? 50 : 53
   let end = Infinity
-  let trafficRun
-  try {
-    for (let i = 0; i < size; ) {
+  const windows = []
+  for (let i = 0; i < size; ) {
+    let trafficRun
+    const before = i
+    try {
       if (i > 0) { await page.goto('about:blank'); await finish(); await setup() }
       await open(page, false)
       if (mode === 'traffic' && !smoke) {
         for (let warm = 0; warm < 3; warm++) {
           await idle()
-          await own(page)
-          await other(page)
+          await messagePair(page)
         }
         await idle()
       }
@@ -452,12 +514,12 @@ test('messages on screen', async ({ page, browserName }) => {
       const close = count ? await closeAnother() : undefined
       const batch = Math.min(size, i + (count ? 4 : size))
       for (; i < batch && Date.now() < end; i++) {
-        if (mode !== 'traffic' || i) await idle(end)
+        if (mode !== 'traffic' || i > before) await idle(end)
         if (Date.now() >= end) break
-        const mine = await own(page, end)
-        const otherSession = Date.now() < end ? await other(page) : undefined
+        const { mine, otherSession } = await messagePair(page, end)
         const commit = mine.id ? Number(events().find(([,k,id]) => k === 'message' && id === mine.id)![0]) : undefined
-        if (smoke || i >= 3 || mode === 'traffic') runs.push({ ...mine, commit: commit && commit - mine.start, other: otherSession?.ms, otherAt: otherSession?.at })
+        if (smoke || i >= 3 || mode === 'traffic') runs.push({ ...mine, end, commit: commit && commit - mine.start, other: otherSession?.ms, otherAt: otherSession?.at })
+        if (mode === 'traffic' && (!otherSession || otherSession.at >= end)) break
       }
       if (count) {
         const last = Date.now()
@@ -468,20 +530,25 @@ test('messages on screen', async ({ page, browserName }) => {
         expect(h.last).toBeGreaterThanOrEqual(last)
         batches.push({ pages, close, catchUpMs: h.catchUpMs, rowsBehindAtClose: h.lag(close!.commit), rowsBehindAtEnd: h.lag(last), caughtUpAfterMs: h.last - last })
       }
-      if (Date.now() >= end) break
+    } finally {
+      // Drain every POST before closing the service, even on a page failure.
+      if (trafficRun) windows.push({ end, ...await trafficRun })
     }
-  } finally {
-    // A page failure or the end of the window must never close the service
-    // on an outstanding load request.
-    await trafficRun
+    // A growing queue at 200/s gets one window. Repeat only the 100/s comparison.
+    if (mode === 'traffic' && (rate === 200 || smoke || i === before)) break
   }
-  const loadResult = await trafficRun
-  const ownTimes = runs.flatMap(r => r.own !== undefined && r.start + r.own < end ? [r.own] : [])
-  const progress = runs.flatMap(r => r.progress !== undefined && r.start + r.progress < end ? [r.progress] : [])
-  const others = runs.flatMap(r => r.otherAt !== undefined && r.otherAt < end ? [r.other!] : [])
-  report({ item: mode, browser: browserName, rows: count ? rows : 0, count, batches, load: loadResult, runs,
-    windowEnd: mode === 'traffic' ? end : undefined,
+  const ownTimes = runs.flatMap(r => r.own !== undefined && r.start + r.own < r.end ? [r.own] : []).slice(0, 50)
+  const progress = runs.flatMap(r => r.progress !== undefined && r.start + r.progress < r.end ? [r.progress] : []).slice(0, 50)
+  const others = runs.flatMap(r => r.otherAt !== undefined && r.otherAt < r.end ? [r.other!] : []).slice(0, 50)
+  report({ item: mode, browser: browserName, rows: count ? rows : 0, count, batches, windows, runs,
     own: ownTimes.length && stats(ownTimes), progress: progress.length && stats(progress), other: others.length && stats(others) })
+  for (const [item, values, limit] of [[6, ownTimes, 200], [7, progress, 300], [9, others, 1000]] as const) {
+    expect(values.length, item + ' not measured').toBeGreaterThanOrEqual(50)
+    expect(p95(values), item + ' blocking tier').toBeLessThanOrEqual(limit)
+  }
+  for (const w of windows) {
+    if (w.rate === 200) expect(w.during, 'messages committed in the window').toBe(w.rate * w.seconds)
+  }
 })
 
 test('short message and close during catch-up', async () => {

@@ -368,7 +368,7 @@ function Controls({ id, a, w, whole }: { id: string; a: Approval; w: Written<App
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
         {(a.options ?? []).filter(o => whole || !withTerms(o)).map((o, k) => (
-          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && o.label == null && 'font-mono')} onClick={() => send({ option: o.id })}>
+          <Button key={o.id} data-option={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && o.label == null && 'font-mono')} onClick={() => send({ option: o.id })}>
             {words(o)}
           </Button>
         ))}

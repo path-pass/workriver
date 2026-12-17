@@ -118,6 +118,7 @@ describe("a request of a kind the page has no drawing of is drawn as it came and
     expect([...card().querySelectorAll('pre')].some(p => sameJson(p.textContent, body))).toBe(true)
     expect(card().querySelector('b')).toBeNull()
     expect(buttons()).toEqual(['accept', 'Beam up', 'decline'])
+    expect(card().querySelector('[data-option="other:2"]')).toBe(button('Beam up'))
     expect([enabled('accept'), enabled('Beam up'), enabled('decline')]).toEqual([true, true, true])
     await press('accept')
     expect(svc.answers).toEqual([[a.id, { option: 'accept' }]])
