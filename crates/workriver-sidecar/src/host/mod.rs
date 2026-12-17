@@ -1498,11 +1498,10 @@ live();
         (h, shown)
     }
 
-    /// [`deaf_harness`]'s script: the trap set, then its notice, the file `member` (which the
-    /// start's fail point waits for before it fails, so a failed start's end begins after it)
-    /// and a line (which a test waits for before it closes), then a process that keeps the
-    /// ignored TERM (the test ends it by its hold).
-    const DEAF: &str = "trap '' TERM; : > member; echo member; exec sleep 60";
+    /// Set the trap before either notice. Write the line a normal close waits for before
+    /// creating `member`: as soon as the start fail point sees the file it drops the stdout
+    /// reader, so a later echo could kill the harness with SIGPIPE.
+    const DEAF: &str = "trap '' TERM; echo member; : > member; exec sleep 60";
 
     /// The harness's first line, its notice that it is ready, taken before anything of the end
     /// begins (60 s: only against a script that hangs).
