@@ -458,6 +458,13 @@ async function load(start: number, seconds: number, source: Awaited<ReturnType<t
   }
   const inside = (xs: number[]) => buckets(xs).reduce((a,b) => a+b)
   const writer = (column: number) => stats(writes.map(e => Number(e[column]) / 1000))
+  // Group waits by the post's start, including any that finish after the window.
+  const thirds = [0, 1, 2].map(i => {
+    const inThird = (ms: number) => Math.floor(ms * 3 / (seconds * 1000)) === i
+    const waits = writes.filter(e => inThird(started[ids.get(e[2])!])).map(e => Number(e[3]) / 1000)
+    return { started: started.filter(inThird).length, sent: sent.filter(inThird).length, committed: committed.filter(inThird).length,
+      waitMs: waits.length ? stats(waits) : null }
+  })
   const result = {
     sockets, seconds, rate, withoutFlush, load: source.author ? 'unaddressed' : 'manager', errors, actual: ids.size,
     // Fraction occupied by the load posts alone, through the last in-window commit.
@@ -466,6 +473,8 @@ async function load(start: number, seconds: number, source: Awaited<ReturnType<t
     submitted: inside(started), during: inside(committed), replies: inside(answered),
     unsent: inside(started) - inside(sent), unanswered: inside(started) - inside(answered), uncommitted: inside(started) - inside(committed),
     lastAnswerAfterEndMs: Math.max(...answered) - seconds * 1000, last: Math.max(...committed),
+    lastStart: Math.max(...started), thirds,
+    holdP95Us: writes.length >= 50 ? p95(writes.map(e => Number(e[4]))) : null,
     clientQueueMs: stats(assigned.map((x,i) => x - started[i])),
     submitToCommitMs: stats(writes.map((e,i) => committed[i] - started[ids.get(e[2])!])),
     sentToCommitMs: stats(writes.map((e,i) => committed[i] - sent[ids.get(e[2])!])),
@@ -477,18 +486,33 @@ async function load(start: number, seconds: number, source: Awaited<ReturnType<t
   return result
 }
 
+function checkThroughput(w: Awaited<ReturnType<typeof load>>) {
+  if (w.withoutFlush || w.rate !== 200) return
+  expect(w.submitted, 'posts started in the window').toBe(w.actual)
+  // One post can straddle a boundary. It must not accumulate each third.
+  let pending = 0
+  for (const part of w.thirds) {
+    pending += part.sent - part.committed
+    expect(Math.abs(part.sent - w.rate * w.seconds / 3), 'sent per third').toBeLessThanOrEqual(1)
+    expect(Math.abs(pending), 'outstanding at third boundary').toBeLessThanOrEqual(1)
+  }
+  const waits = w.thirds.map(part => part.waitMs!.p50)
+  expect(waits[2], 'median writer wait in last vs first third').toBeLessThanOrEqual(waits[0])
+  expect((w.last - w.lastStart) * 1000, 'last commit from last start (µs)').toBeLessThanOrEqual(w.holdP95Us!)
+}
+
 test('main writes', async () => {
   test.skip(mode !== 'traffic' && !withoutFlush)
   const source = await writer()
   const result = await load(Date.now(), smoke ? 2 : 60, source)
   report({ item: withoutFlush ? 'flush control' : rate === 200 ? 20 : '100/s comparison', browser: 'API', ...result })
-  if (!withoutFlush && rate === 200) expect(result.during, 'messages committed in the window').toBe(rate * result.seconds)
+  checkThroughput(result)
 })
 
 // Under load a fixed-length turn can end before the page draws its first
 // working frame. Stop the held turn only after both observations.
 async function messagePair(page: Page, end = Infinity) {
-  const hold = mode === 'traffic' && rate === 100
+  const hold = mode === 'traffic'
   const mine = await own(page, end, hold)
   const otherSession = Date.now() < end ? await other(page) : undefined
   if (hold && mine.id) {
@@ -551,8 +575,8 @@ test('messages on screen', async ({ page, browserName }) => {
       // Drain every POST before closing the service, even on a page failure.
       if (trafficRun) windows.push({ end, ...await trafficRun })
     }
-    // A growing queue at 200/s gets one window. Repeat only the 100/s comparison.
-    if (mode === 'traffic' && (rate === 200 || smoke || i === before)) break
+    // Repeat a full minute on fresh data only if this one yielded a complete pair.
+    if (mode === 'traffic' && (smoke || i === before)) break
   }
   const ownTimes = runs.flatMap(r => r.own !== undefined && r.start + r.own < r.end ? [r.own] : []).slice(0, 50)
   const progress = runs.flatMap(r => r.progress !== undefined && r.start + r.progress < r.end ? [r.progress] : []).slice(0, 50)
@@ -563,9 +587,7 @@ test('messages on screen', async ({ page, browserName }) => {
     expect(values.length, item + ' not measured').toBeGreaterThanOrEqual(50)
     expect(p95(values), item + ' blocking tier').toBeLessThanOrEqual(limit)
   }
-  for (const w of windows) {
-    if (w.rate === 200) expect(w.during, 'messages committed in the window').toBe(w.rate * w.seconds)
-  }
+  for (const w of windows) checkThroughput(w)
 })
 
 test('short message and close during catch-up', async () => {
