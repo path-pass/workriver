@@ -928,6 +928,13 @@ action(id TEXT NOT NULL, generation INTEGER NOT NULL,
        PRIMARY KEY(id, generation))
 ```
 
+In the same file the machine service's output sender alone writes
+`stored(id TEXT NOT NULL PRIMARY KEY)`. The review chose a separate
+table created with `CREATE TABLE IF NOT EXISTS`, so opening an existing
+record keeps its identity. Each `INSERT OR IGNORE` names the launch id
+that covered the file (data.md 6.3). It stores no row number and changes
+no action.
+
 ### 4.2 An entry's three states, and what is durable before what
 
 An entry is to do, begun or ended ([delivery.md](delivery.md) section 4). **The file is
