@@ -105,6 +105,8 @@ pub struct Queue {
     /// The pause before the next pass asked to run again: [`Timings::pass_again`], doubling
     /// while passes keep failing, back to it after a pass that does not.
     again: Option<Duration>,
+    #[cfg(feature = "stand-in")]
+    report_pass: Option<std::sync::mpsc::Sender<Vec<String>>>,
     stop: bool,
     machine_panicked: bool,
 }
@@ -207,6 +209,10 @@ impl Queue {
 
     /// What a handling asked of the shell at `now`; `pass` says the handling was a pass.
     pub fn after(&mut self, h: &Handled, t: &Timings, pass: bool, now: Instant) {
+        #[cfg(feature = "stand-in")]
+        if let Some(report) = self.report_pass.take() {
+            let _ = report.send(h.failures.clone());
+        }
         for report in &h.reports { self.put(report.clone()); }
         for agent in &h.deadlines {
             self.deadlines.insert(agent.clone(), now + t.observe_again);
@@ -336,6 +342,14 @@ impl Handle {
     /// Calls `f` with the kind of each notice a handling raises (a look moved an agent's line): `node` connects the change stream once.
     pub fn on_notice(&self, f: Box<dyn Fn(&'static str) + Send + Sync>) {
         *self.shared.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(f);
+    }
+
+    /// Called by the consumer between writes of one pass. Resume when
+    /// the daemon asks it to stop, and report what failed in that pass.
+    #[cfg(feature = "stand-in")]
+    pub fn hold_until_stop(&self, report: std::sync::mpsc::Sender<Vec<String>>) {
+        let mut q = self.shared.ready.wait_while(self.shared.lock(), |q| !q.stop).unwrap();
+        q.report_pass = Some(report);
     }
 
     /// Return after the consumer handled this head and published its notices.

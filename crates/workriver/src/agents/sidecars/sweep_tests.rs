@@ -873,6 +873,7 @@ fn kill_and_the_ask_in_either_order_end_off() {
         assert_eq!((&s.of, s.superseded, &s.failed, s.outcome.is_empty(), s.incomplete.is_empty()), (&Some((agent.clone(), 2)), true, &None, true, true), "kill first: {kill_first}: it starts nothing: {s:?}");
         assert!(!rt.exec.hands.keeps(&agent, 2), "kill first: {kill_first}: no lock kept");
         assert!(table.sends().is_empty());
+        rt.release_record();
     }
 }
 

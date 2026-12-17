@@ -478,6 +478,13 @@ impl Sidecars {
         self.exec.record()
     }
 
+    /// Only an owner within the process releases the record. The standing
+    /// machine service keeps it until its process exits. A sweep already
+    /// using the record keeps its own Arc until it finishes.
+    pub fn release_record(&self) {
+        *lock(&self.exec.record) = sweep::RecordState::Closed;
+    }
+
     /// The instance directory of `agent`.
     pub fn dir(&self, agent: &AgentId) -> PathBuf {
         self.s.data.join("agents").join(agent.as_str())
@@ -1074,6 +1081,9 @@ mod tests {
         assert!(matches!(&pending[..], [Event::Report { report: Report::KillDeferred { left: Ok(Some(t)) }, .. }] if !t.is_zero()));
         assert!(rt.exec.hands.keeps(&agent, 1));
         assert!(!rt.exec.hands.is_told_off(&agent, 1));
+        drop(rt.exec.hands.kept(&agent, 1));
+        rt.release_record();
+        assert!(rt.record().is_err(), "a late sweep must not reopen the machine's record");
     }
 
     #[test]
@@ -1147,6 +1157,7 @@ mod tests {
             }
         }
         assert_eq!(rt.next_child.load(Ordering::SeqCst), 2, "one child");
+        rt.release_record();
     }
 
     #[test]

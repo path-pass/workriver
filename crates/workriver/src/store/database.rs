@@ -21,21 +21,27 @@ pub(super) fn flush_settings(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// The main database, open for writing. There is one per database file: a second open while
-/// this one lives is refused. It writes; reads that run beside it go through its
-/// [`ReadHandle`].
+/// One writer per database file. Reads beside it use independent connections.
 pub(crate) struct Store {
-    conn: Connection,
+    writer: Option<Writer>,
     version: i64,
-    guard: Guard,
     read: ReadHandle,
-    /// Held for the store's life: the one write connection's claim on the file.
-    _writer: File,
+}
+
+struct Writer {
+    conn: Connection,
+    guard: Guard,
+    // Release the claim only after the connection closes.
+    _lock: File,
 }
 
 impl Store {
+    pub(super) fn close(&mut self) {
+        self.writer = None;
+    }
+
     #[cfg(any(test, feature = "stand-in"))]
-    pub(super) fn measured_connection(&self) -> &Connection { &self.conn }
+    pub(super) fn measured_connection(&self) -> &Connection { &self.writer.as_ref().unwrap().conn }
 
     /// Opens (creating it if new) the database at `path`, migrates it to the newest version
     /// of `schema`, and refuses it when its real tables are not the registered ones: before a
@@ -71,7 +77,8 @@ impl Store {
             migrate(&conn, &guard, schema, n)?;
         }
         let read = ReadHandle { path: path.into() };
-        Ok(Store { conn, version: schema.latest(), guard, read, _writer: writer })
+        let writer = Some(Writer { conn, guard, _lock: writer });
+        Ok(Store { writer, version: schema.latest(), read })
     }
 
     pub(crate) fn schema_version(&self) -> i64 {
@@ -91,13 +98,13 @@ impl Store {
         #[cfg(feature = "stand-in")] commit_us: Option<&mut u128>,
         f: impl FnOnce(&Connection) -> Result<T, E>,
     ) -> Result<(T, Vec<String>), E> {
-        let conn = &self.conn;
+        let Writer { conn, guard, .. } = self.writer.as_ref().ok_or(Error::Closed)?;
         let tx = local::begin(conn)?;
-        let out = self.guard.around(|| f(conn))?;
+        let out = guard.around(|| f(conn))?;
         if conn.is_autocommit() {
             return Err(Error::TransactionLost.into());
         }
-        let changed = self.guard.take_changed();
+        let changed = guard.take_changed();
         #[cfg(feature = "stand-in")]
         let timing = commit_us.map(|us| (us, std::time::Instant::now()));
         tx.commit().map_err(Error::from)?;
@@ -162,7 +169,7 @@ fn main_flush_settings() {
 pub(super) fn measure_commits(machine: &Connection) {
     let dir = tempfile::tempdir().unwrap();
     let main = Store::open(&dir.path().join("main.sqlite"), &super::schema(), true).unwrap();
-    for (name, c) in [("main", &main.conn), ("machine.sqlite", machine)] {
+    for (name, c) in [("main", main.measured_connection()), ("machine.sqlite", machine)] {
         c.execute_batch("CREATE TABLE sample(n INTEGER); INSERT INTO sample VALUES (0);").unwrap();
         let mut times = [Vec::new(), Vec::new()];
         for i in 0..=201 {

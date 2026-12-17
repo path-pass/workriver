@@ -608,6 +608,9 @@ impl Drop for Case {
         if let Some(mut n) = self.node.take() {
             n.stop();
         }
+        if let Some(rt) = &self.rt {
+            rt.release_record();
+        }
         // Its owner, when it has one, ends them as it goes (next).
         if self._owner.is_none() {
             end_all(&self.data);
@@ -2737,9 +2740,40 @@ fn a3() {
     std::fs::remove_file(&hold).unwrap();
 }
 
+/// X17 writes one gate at a time. Stop between the two commits of the
+/// first pass, outside the writer lock, so closing the writer early is observable.
+fn stop_during_pass() {
+    let owner = Owner::new();
+    let up = open(&owner.data, free_port(), &Opts::default()).unwrap();
+    let w = World::on(node::Node::over(tempfile::tempdir_in(&owner.data).unwrap(), node::mid(node::A), up.opened.parts()));
+    let team = w.team("stop");
+    let gates = [(); 2].map(|_| w.task(&team, workriver::work::Kind::Gate, None));
+    let handle = up.opened.handle().clone();
+    let (held, first) = std::sync::mpsc::channel();
+    let (report, failures) = std::sync::mpsc::channel();
+    let once = Mutex::new(Some(report));
+    w.n.b.on_commit(move |tables, _| {
+        if tables.contains(&"task") && let Some(report) = guard(&once).take() {
+            held.send(()).unwrap();
+            handle.hold_until_stop(report);
+        }
+    });
+    let mut node = up.opened.start().unwrap();
+    first.recv_timeout(remaining()).expect("the first gate committed");
+    node.stop();
+    let errors = failures.try_recv().expect("the pass ended before stop returned");
+    assert!(errors.is_empty(), "{errors:?}");
+    for id in gates {
+        let state = w.n.b.read(|v| workriver::work::show_task(w.n.b, v, w.n.others, &w.user, &id)).unwrap().task.state;
+        assert_eq!(state, workriver::work::TaskState::Waiting);
+    }
+    up.rt.unwrap().release_record();
+}
+
 /// A4: the consumer's thread ended by a panic in the runtime's `hang_up_all` (begun again
 /// after a panic, it hangs up every connection first): `node`'s `run` returns the error.
 fn a4() {
+    use workriver_sidecar::process::{FileId, Holds, System, Table};
     let mut c = Case::lead(Opts::default());
     c.spy.panic_hang_up.store(true, Ordering::SeqCst);
     c.panic_next_pass();
@@ -2754,7 +2788,20 @@ fn a4() {
     h.changed();
     let r = c.receive("node run returned", End::Event, &rx);
     let mut node = runs.join().unwrap();
+    let writers = ["workriver", "output"].map(|name| {
+        let file = std::fs::OpenOptions::new().write(true).open(c.data.join(format!("{name}.sqlite.writer"))).unwrap();
+        assert!(matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+        file
+    });
     node.stop();
+    for writer in writers {
+        writer.try_lock().expect("the stopped node released its writer");
+    }
+    let record = FileId::at(&c.data.join("agents/machine.sqlite")).unwrap();
+    let held = || System.holds(std::process::id(), record).unwrap();
+    assert_eq!(held(), Holds::Yes);
+    drop(c);
+    assert_eq!(held(), Holds::No);
     let e = r.expect_err("the thread ended by a panic");
     assert!(e.contains("hang_up_all"), "{e}");
 }
@@ -5908,7 +5955,7 @@ const CASES: &[(&str, fn())] = &[
     link_case!("M-C1"), link_case!("M-C2"), link_case!("M-C3"), link_case!("M-C4"), link_case!("M-C5"),
     link_case!("D-P1"), link_case!("D-P2"),
     link_case!("D-C1"), link_case!("D-C2"), link_case!("D-C3"), link_case!("D-C4"), link_case!("D-C5"),
-    ("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish), ("close_unconfirmed", close_unconfirmed)];
+    ("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("stop_during_pass", stop_during_pass), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish), ("close_unconfirmed", close_unconfirmed)];
 
 fn output_notices() {
     let mut c = Case::lead(Opts::default());
@@ -5935,8 +5982,7 @@ fn cases(args: &[String]) -> i32 {
         (!ignored || n.starts_with("hang_up_") || matches!(*n, "v5" | "v8" | "v10")) && (filters.is_empty() || filters.iter().any(|f| n.contains(f.as_str())))
     }).collect();
     println!("running {} cases", chosen.len());
-    // Node keeps the daemon's stores for the life of its process. End that process with
-    // the case so later cases never inherit its open databases.
+    // Each case can change its own signal actions and descriptor limit.
     let exe = std::env::current_exe().unwrap();
     let jobs = runner::jobs();
     let failed = runner::failures(&chosen, jobs, |&name| {
