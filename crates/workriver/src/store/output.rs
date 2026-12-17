@@ -589,15 +589,13 @@ mod tests {
 }
 
 #[cfg(test)]
-pub(super) mod cost {
+mod cost {
     //! Explicit measurements only. Columns are microseconds, WAL pages and pages checkpointed.
     use super::*;
     use crate::ids::Fresh;
     use std::time::Instant;
 
-    thread_local! {
-        pub(in crate::store) static COMMIT: std::cell::Cell<Option<u128>> = const { std::cell::Cell::new(None) };
-    }
+    use crate::store::database::COMMIT;
 
     fn wal(c: &Connection, mode: &str) -> (usize, usize) {
         c.query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |r| {

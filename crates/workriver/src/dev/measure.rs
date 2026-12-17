@@ -18,7 +18,7 @@ pub fn machine(data: &Path) -> Gates {
                     measure_mark(&dir, "released");
                 }
             }
-            if event.starts_with("close ") || event.starts_with("failed ") || event.starts_with("retry ") || event == "walked" {
+            if event.starts_with("close ") || event.starts_with("failed ") || event.starts_with("retry ") || matches!(event, "connected" | "walked") {
                 measure_mark(&dir, event)
             }
         })),
@@ -31,9 +31,11 @@ pub fn service(p: crate::node::Parts) {
     let dir = p.data.join("measure");
     if !dir.is_dir() { return }
     p.output.check_flush();
+    p.b.check_flush();
     p.b.on_commit(move |_, raised| {
         for id in raised.of::<MessageId>() {
-            measure_mark(&dir, &format!("message {id}"));
+            let [wait, held, commit] = raised.1;
+            measure_mark(&dir, &format!("message {id} {wait} {held} {commit}"));
         }
         for id in raised.of::<ThingId>() {
             measure_mark(&dir, &format!("closing {id}"));

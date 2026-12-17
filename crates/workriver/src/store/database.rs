@@ -33,8 +33,13 @@ pub(crate) struct Store {
     _writer: File,
 }
 
+#[cfg(any(test, feature = "stand-in"))]
+thread_local! {
+    pub(super) static COMMIT: std::cell::Cell<Option<u128>> = const { std::cell::Cell::new(None) };
+}
+
 impl Store {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "stand-in"))]
     pub(super) fn measured_connection(&self) -> &Connection { &self.conn }
 
     /// Opens (creating it if new) the database at `path`, migrates it to the newest version
@@ -94,11 +99,11 @@ impl Store {
             return Err(Error::TransactionLost.into());
         }
         let changed = self.guard.take_changed();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "stand-in"))]
         let start = std::time::Instant::now();
         tx.commit().map_err(Error::from)?;
-        #[cfg(test)]
-        super::output::cost::COMMIT.set(Some(start.elapsed().as_micros()));
+        #[cfg(any(test, feature = "stand-in"))]
+        COMMIT.set(Some(start.elapsed().as_micros()));
         Ok((out, changed))
     }
 }

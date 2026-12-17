@@ -27,9 +27,19 @@ type Listener = dyn Fn(&[&str], &Raised) + Send + Sync;
 /// ([`Raised::of`]) and gets them as they were raised, with no text between. It promises no
 /// row: what reads it afterwards finds the row or finds none.
 #[derive(Default)]
-pub struct Raised(Vec<(TypeId, Box<dyn Any + Send + Sync>)>);
+pub struct Raised(
+    Vec<(TypeId, Box<dyn Any + Send + Sync>)>,
+    #[cfg(feature = "stand-in")] pub(crate) [u128; 3],
+);
 
 impl Raised {
+    #[cfg(feature = "stand-in")]
+    #[inline(never)]
+    fn measure_main_write(&mut self, waiting: std::time::Instant, acquired: std::time::Instant) {
+        let held = acquired.elapsed();
+        self.1 = [(acquired - waiting).as_micros(), held.as_micros(), super::database::COMMIT.take().unwrap()];
+    }
+
     /// The values raised as `T`, in the order raised.
     pub fn of<T: Any>(&self) -> impl Iterator<Item = &T> {
         self.0.iter().filter(|(t, _)| *t == TypeId::of::<T>()).map(|(_, v)| v.downcast_ref::<T>().expect("a value raised as T is a T"))
@@ -170,7 +180,11 @@ impl Sqlite {
         Callback::check()?;
         let mut raised = Raised::default();
         let (out, tables) = {
+            #[cfg(feature = "stand-in")]
+            let waiting = std::time::Instant::now();
             let store = self.store();
+            #[cfg(feature = "stand-in")]
+            let acquired = std::time::Instant::now();
             if work && let Some(why) = self.pause.lock().unwrap().older(None) {
                 return Err(Fault::unavailable(why).into())
             }
@@ -186,6 +200,8 @@ impl Sqlite {
                 Err(Carried::Caller(e)) => return Err(e),
             };
             self.pause.lock().unwrap().committed(&raised);
+            #[cfg(feature = "stand-in")]
+            raised.measure_main_write(waiting, acquired);
             done
         };
         self.tell(&tables, &raised);
@@ -213,6 +229,11 @@ impl Sqlite {
     /// listener only passes the notice on.
     pub fn on_commit(&self, f: impl Fn(&[&str], &Raised) + Send + Sync + 'static) {
         self.listeners.write().unwrap_or_else(PoisonError::into_inner).push(Arc::new(f));
+    }
+
+    #[cfg(feature = "stand-in")]
+    pub fn check_flush(&self) {
+        super::database::assert_flush_settings(self.store().measured_connection(), cfg!(target_os = "macos"));
     }
 
     pub fn schema_version(&self) -> i64 {
