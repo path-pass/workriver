@@ -46,6 +46,8 @@ pub struct Output {
     stopped: Mutex<HashMap<String, String>>,
     pub(crate) changed: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     #[cfg(feature = "stand-in")]
+    pub writer_times: std::sync::OnceLock<[std::sync::atomic::AtomicU64; 2]>,
+    #[cfg(feature = "stand-in")]
     pub at_commit: std::sync::OnceLock<Box<dyn Fn(bool, &str, u64) + Send + Sync>>,
 }
 
@@ -219,6 +221,15 @@ impl Output {
     }
 
     #[cfg(feature = "stand-in")]
+    #[inline(never)]
+    fn measure_writer(&self, waiting: std::time::Instant, acquired: std::time::Instant) {
+        let held = acquired.elapsed();
+        let [wait, hold] = self.writer_times.get().unwrap();
+        wait.fetch_max((acquired - waiting).as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        hold.fetch_max(held.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "stand-in")]
     pub fn check_flush(&self) {
         self.writer.lock().unwrap().write(|c| {
             super::database::assert_flush_settings(c, cfg!(target_os = "macos"));
@@ -240,6 +251,8 @@ impl Output {
         Ok(Self { read: store.read_handle(), writer: Mutex::new(store), stopped: Default::default(), changed: Default::default(),
             #[cfg(feature = "stand-in")]
             at_commit: Default::default(),
+            #[cfg(feature = "stand-in")]
+            writer_times: Default::default(),
         })
     }
 
@@ -261,7 +274,11 @@ impl Output {
     pub fn append(&self, agent: &AgentId, file: &str, page: &Page) -> Result<Position> {
         let Page { after, through, offset, ref rows } = *page;
         let agent = agent.as_str();
+        #[cfg(feature = "stand-in")]
+        let waiting = self.writer_times.get().map(|_| std::time::Instant::now());
         let writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(feature = "stand-in")]
+        let times = waiting.map(|start| (start, std::time::Instant::now()));
         let ((stored, advanced), _) = writer.write(|c| -> Result<_> {
             let current = position(c, agent, file)?;
             if after != current.seq || offset != current.bytes {
@@ -294,6 +311,8 @@ impl Output {
         })?;
         if advanced { self.stopped.lock().unwrap().remove(agent); }
         drop(writer);
+        #[cfg(feature = "stand-in")]
+        if let Some((start, acquired)) = times { self.measure_writer(start, acquired); }
         #[cfg(feature = "stand-in")]
         self.held_at(true, agent, stored.seq);
         if advanced && let Some(notify) = self.changed.get() { notify() }
@@ -661,5 +680,65 @@ pub(super) mod cost {
             assert_eq!(result, (log,log));
             (us, log, log)
         });
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    #[ignore = "measure the year on the build machine"]
+    fn output_disk() {
+        use crate::dev::seed;
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("seed");
+        let year = std::env::var_os("PERF_SMOKE").is_none();
+        let local = seed::harnesses(&[], &std::env::current_exe().unwrap()).unwrap();
+        let report = seed::run(&data, seed::profile::named(if year { "year" } else { "small" }).unwrap(), 1, &local).unwrap();
+        let out = Output::open(&data).unwrap();
+        let size = |p: &Path| match fs::metadata(p) {
+            Ok(m) => m.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => panic!("{e}"),
+        };
+        let mut source = 0;
+        let mut files = 0;
+        for e in fs::read_dir(data.join("agents")).unwrap() {
+            let dir = e.unwrap().path();
+            let path = dir.join("output.sqlite");
+            if !path.try_exists().unwrap() { continue }
+            let id = AgentId::parse(dir.file_name().unwrap().to_str().unwrap()).unwrap();
+            let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let (file, head): (String,u64) = db.query_row("SELECT value,(SELECT max(seq) FROM event) FROM meta WHERE key='file'", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+            if out.position(&id, &file).unwrap().seq < head { crate::link::client::seed(&path, &id, &out).unwrap(); }
+            assert_eq!(out.position(&id, &file).unwrap().seq, head);
+            files += 1;
+            source += size(&path) + size(&dir.join("output.sqlite-wal"));
+        }
+        assert_eq!(files, report.output_files);
+        let database = |name: &str| {
+            let path = data.join(name);
+            let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let mut st = db.prepare("SELECT name,pgsize FROM dbstat WHERE aggregate=TRUE ORDER BY name").unwrap();
+            let mut pages = serde_json::Map::new();
+            for row in st.query_map([], |r| Ok((r.get::<_,String>(0)?, r.get::<_,u64>(1)?))).unwrap() {
+                let (table, bytes) = row.unwrap();
+                let rows = if db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)", [&table], |r| r.get::<_,bool>(0)).unwrap() {
+                    Some(db.query_row(&format!("SELECT count(*) FROM \"{}\"",table.replace('"',"\"\"")), [], |r| r.get::<_,u64>(0)).unwrap())
+                } else { None };
+                pages.insert(table, serde_json::json!({"bytes":bytes,"rows":rows}));
+            }
+            assert!(!pages.is_empty());
+            serde_json::json!({"bytes":size(&path),"wal":size(&data.join(format!("{name}-wal"))),"objects":pages})
+        };
+        let db = Connection::open(data.join("workriver.sqlite")).unwrap();
+        let (messages, longest, agents): (usize,usize,usize) = db.query_row(
+            "SELECT (SELECT count(*) FROM message), max(n), (SELECT count(*) FROM agent WHERE generation>0)
+             FROM (SELECT count(*) n FROM message WHERE thread_root IS NULL AND intent_id IS NOT NULL GROUP BY intent_id)",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        if year { assert!(messages >= 500_000 && longest >= 60_000 && agents >= 12_000); }
+        let (delta, bodies): (u64,u64) = out.read.reader().unwrap().query_row(
+            "SELECT sum(iif(kind='delta',octet_length(body),0)),sum(octet_length(body)) FROM output",[], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+        println!("{}", serde_json::json!({"item":18,"profile":report.profile,"messages":messages,"longest":longest,"started":agents,
+            "source_files":files,"source_bytes":source,"delta_bytes":delta,"body_bytes":bodies,
+            "main":database("workriver.sqlite"),"output":database("output.sqlite")}));
     }
 }

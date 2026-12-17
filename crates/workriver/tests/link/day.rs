@@ -6,7 +6,7 @@ use workriver_sidecar::file::{PAGE_BYTES, Writer};
 
 const ROWS: u64 = 216_000;
 
-fn generate(path: &Path, target: bool) {
+pub(super) fn generate(path: &Path, target: bool, rows: u64) {
     let path = path.join("output.sqlite");
     Writer::open(&path, 1).unwrap();
     let mut db = Connection::open(path).unwrap();
@@ -14,16 +14,16 @@ fn generate(path: &Path, target: bool) {
     let mut insert = tx
         .prepare("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,?1,?2,?3,?4)")
         .unwrap();
-    for n in 1..=ROWS {
+    for n in 1..=rows {
         let kind = if n % 8 == 1 { "delta" } else { "message" };
-        let body = if n == ROWS - 1 {
+        let body = if n == rows - 1 {
             format!("\"{}\"", "x".repeat(PAGE_BYTES - 1))
-        } else if n == ROWS && target {
+        } else if n == rows && target {
             format!(r#"{{"text":"marked{n:0111}"}}"#)
         } else {
             format!(r#"{{"text":"{n:0117}"}}"#)
         };
-        assert_eq!(body.len(), if n == ROWS - 1 { PAGE_BYTES + 1 } else { 128 });
+        assert_eq!(body.len(), if n == rows - 1 { PAGE_BYTES + 1 } else { 128 });
         insert
             .execute((
                 (n - 1) / 15 + 1,
@@ -95,7 +95,7 @@ pub fn measure(count: usize) -> i32 {
             for a in &agents {
                 generate(
                     &workriver::dev::instance(&root.join("machine"), a).unwrap(),
-                    a == target,
+                    a == target, ROWS,
                 );
             }
             let source_kib = disk();

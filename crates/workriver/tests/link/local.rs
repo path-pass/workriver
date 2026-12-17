@@ -106,7 +106,7 @@ pub fn machine_service(args: &[String]) -> i32 {
     let read = root.clone();
     let table = Arc::new(Held::default());
     rt.gate(sidecars::Gates {
-        connected: (args[2]=="day").then(|| {
+        connected: matches!(args[2].as_str(), "day" | "cost").then(|| {
             let dir = root.clone();
             Arc::new(move || {
                 let now = sidecars::clock().unwrap();
@@ -116,7 +116,8 @@ pub fn machine_service(args: &[String]) -> i32 {
                 }
             }) as Arc<dyn Fn() + Send + Sync>
         }),
-        output: (args[2].starts_with('O') || args[2]=="check").then(|| output::observe(root.clone())),
+        output: if args[2]=="cost" { Some(cost::positions(root.clone())) }
+                else { (args[2].starts_with('O') || args[2]=="check").then(|| output::observe(root.clone())) },
         table: Some(table.clone()),
         listing: Some(Arc::new(move || {
             table.unlistable.store(read.join("unreadable").exists(), Ordering::SeqCst);

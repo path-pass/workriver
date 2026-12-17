@@ -10,6 +10,7 @@ use workriver::link::SILENCE;
 
 mod local;
 pub mod day;
+pub mod cost;
 mod output;
 pub use output::{approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
 pub use local::machine_service;
