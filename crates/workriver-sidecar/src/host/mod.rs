@@ -456,6 +456,15 @@ impl Host {
                     self.exit = Some(EXIT_FILE);
                     return;
                 }
+                #[cfg(feature = "testing")]
+                for row in tx.rows.iter().filter(|r| r.kind == "message") {
+                    if let Some(word) = row.body["text"].as_str().filter(|s| s.starts_with("trace") && s.len() == 37) {
+                        let dir = self.dir.join("../../measure");
+                        if dir.is_dir() {
+                            crate::testing::measure_mark(&dir, &format!("source {} {} {word}", self.launch.agent, row.seq));
+                        }
+                    }
+                }
                 if let Some(s) = step {
                     self.point(&format!("after:{s}"));
                 }

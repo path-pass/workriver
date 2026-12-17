@@ -112,7 +112,9 @@ fn main() {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
                 let machine = workriver::machine::Machine::open(&data, port)?;
-                if tracing::enabled!(tracing::Level::DEBUG) {
+                if data.join("measure").is_dir() {
+                    machine.sidecars.gate(dev::measure::machine(&data));
+                } else if tracing::enabled!(tracing::Level::DEBUG) {
                     machine.sidecars.gate(workriver::agents::sidecars::Gates {
                         output: Some(std::sync::Arc::new(|event| {
                             if event.starts_with("round ") { tracing::debug!("output {event}"); }
@@ -141,7 +143,7 @@ fn main() {
         // removed before anything is started (rule 2 point 3).
         Cmd::Serve { data, port, seed_older } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, seed_older.as_deref())) {
             Ok(mut served) => {
-                if tracing::enabled!(tracing::Level::DEBUG) {
+                if !data.join("measure").is_dir() && tracing::enabled!(tracing::Level::DEBUG) {
                     let parts = served.node.parts();
                     assert!(parts.output.at_commit.set(Box::new(|committed, agent, seq| {
                         if committed { tracing::debug!("output committed {agent} {seq}"); }

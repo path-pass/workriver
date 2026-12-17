@@ -11,7 +11,7 @@ target=$(mktemp -d "$base/product.XXXXXXXX")
 trap 'rm -rf -- "$target"' EXIT
 
 nm -C "$dev" > "$target/dev.symbols"
-for symbol in trace_output_notice workriver::link::client::hold_output_half workriver_sidecar::testing:: workriver::dev::fake_harness workriver::agents::sidecars::held_at 'workriver::store::output::Output>?::held_at'; do
+for symbol in workriver::dev::measure::machine workriver::dev::measure::service workriver_sidecar::testing::measure_mark trace_output_notice workriver::link::client::hold_output_half workriver_sidecar::testing:: workriver::dev::fake_harness workriver::agents::sidecars::held_at 'workriver::store::output::Output>?::held_at'; do
     grep -Eq "$symbol" "$target/dev.symbols" || { echo "invalid control: missing $symbol" >&2; exit 1; }
     echo "development control found $symbol"
 done

@@ -303,6 +303,8 @@ impl Port for Sqlite {
             ])
         })
         .map_err(fault)?;
+        #[cfg(feature = "dev")]
+        unit.raise(id.clone());
         Ok(id)
     }
 

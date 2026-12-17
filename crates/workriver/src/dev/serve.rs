@@ -50,6 +50,7 @@ pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<(Opened, super::He
     let held = super::held(data)?;
     let before = super::user::before_listening(data.clone());
     let opened = Node::data(data, lock, port, Some(before))?;
+    super::measure::service(opened.parts());
     opened.on_opening(|machine, result| match result {
         Ok(()) => println!("bound {machine}"),
         Err(code) => println!("refused {machine}: {code}"),

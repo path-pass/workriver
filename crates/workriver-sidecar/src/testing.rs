@@ -1668,6 +1668,10 @@ pub mod program {
                             match text {
                                 "hold" => *running.lock().unwrap() = Some(t),
                                 // A turn in which the model says something: the prompt's evidence of effect.
+                                word if word.starts_with("trace") && word.len() == 37 => {
+                                    say(json!({"t":"output", "turn":t, "text":word}));
+                                    say(json!({"t":"ended", "turn":t, "how":"completed"}));
+                                }
                                 "reply" => {
                                     say(json!({"t": "output", "turn": t, "text": "hi"}));
                                     say(json!({"t": "ended", "turn": t, "how": "completed"}));
@@ -2163,4 +2167,15 @@ pub mod program {
         let i = args.iter().position(|a| a == "--lock-fd")?;
         args.get(i + 1)?.parse().ok()
     }
+}
+
+pub fn epoch() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+}
+
+#[inline(never)]
+pub fn measure_mark(dir: &std::path::Path, event: &str) {
+    use std::io::Write;
+    let line = format!("{} {event}\n", epoch());
+    std::fs::OpenOptions::new().append(true).open(dir.join("events")).unwrap().write_all(line.as_bytes()).unwrap();
 }
