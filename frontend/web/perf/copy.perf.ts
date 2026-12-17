@@ -27,6 +27,7 @@ function one(path: string, sql: string, ...args: string[]) {
 
 const mode = process.env.COPY ?? ''
 const profile = process.env.PROFILE ?? 'small'
+const shared = mode === 'output' && profile === 'year' ? process.env.OUTPUT_YEAR : undefined
 const smoke = !!process.env.PERF_SMOKE
 const rate = Number(process.env.RATE ?? 200)
 const withoutFlush = mode === 'flush-control'
@@ -41,10 +42,10 @@ let scale: Record<string, unknown>
 
 async function setup() {
   while (loadavg()[0] > 40) await delay(15000)
-  const dir = mkdtempSync(join(tmpdir(), 'cp-'))
+  const dir = shared ?? mkdtempSync(join(tmpdir(), 'cp-'))
   data = join(dir, 'data')
   mkdirSync(join(dir, 'home'))
-  const seed = JSON.parse(execFileSync(BINARY, ['seed', '--data', data, '--profile', profile, '--seed', '1'], { encoding: 'utf8' }))
+  const seed = JSON.parse(shared ? readFileSync(join(dir, 'seed.json'), 'utf8') : execFileSync(BINARY, ['seed', '--data', data, '--profile', profile, '--seed', '1'], { encoding: 'utf8' }))
   scale = { profile, seconds: seed.seconds, files: seed.output_files, rows: seed.rows }
   if (profile === 'year') {
     expect(yearData(data)).toBe(true)
@@ -88,7 +89,7 @@ async function finish() {
   if (t && !finished && t.dir === data) {
     finished = true
     await t.stop()
-    rmSync(join(data, '..'), { recursive: true })
+    if (!shared) rmSync(join(data, '..'), { recursive: true })
   }
 }
 test.beforeAll(async () => { if (mode && mode !== 'card') await setup() })

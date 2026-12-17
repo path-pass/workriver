@@ -689,10 +689,18 @@ mod cost {
         use crate::dev::seed;
         use std::fs;
         let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("seed");
-        let year = std::env::var_os("PERF_SMOKE").is_none();
-        let local = seed::harnesses(&[], &std::env::current_exe().unwrap()).unwrap();
-        let report = seed::run(&data, seed::profile::named(if year { "year" } else { "small" }).unwrap(), 1, &local).unwrap();
+        let (data, profile, expected) = if let Some(base) = std::env::var_os("OUTPUT_YEAR") {
+            let base = Path::new(&base);
+            let report: serde_json::Value = serde_json::from_slice(&fs::read(base.join("seed.json")).unwrap()).unwrap();
+            assert_eq!(report["profile"], "year");
+            (base.join("data"), "year".to_owned(), report["output_files"].as_u64().unwrap() as usize)
+        } else {
+            let data = dir.path().join("seed");
+            let profile = if std::env::var_os("PERF_SMOKE").is_none() { "year" } else { "small" };
+            let local = seed::harnesses(&[], &std::env::current_exe().unwrap()).unwrap();
+            let report = seed::run(&data, seed::profile::named(profile).unwrap(), 1, &local).unwrap();
+            (data, report.profile, report.output_files)
+        };
         let out = Output::open(&data).unwrap();
         let size = |p: &Path| match fs::metadata(p) {
             Ok(m) => m.len(),
@@ -713,7 +721,7 @@ mod cost {
             files += 1;
             source += size(&path) + size(&dir.join("output.sqlite-wal"));
         }
-        assert_eq!(files, report.output_files);
+        assert_eq!(files, expected);
         let database = |name: &str| {
             let path = data.join(name);
             let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -734,10 +742,10 @@ mod cost {
             "SELECT (SELECT count(*) FROM message), max(n), (SELECT count(*) FROM agent WHERE generation>0)
              FROM (SELECT count(*) n FROM message WHERE thread_root IS NULL AND intent_id IS NOT NULL GROUP BY intent_id)",
             [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
-        if year { assert!(messages >= 500_000 && longest >= 60_000 && agents >= 12_000); }
+        if profile == "year" { assert!(messages >= 500_000 && longest >= 60_000 && agents >= 12_000); }
         let (delta, bodies): (u64,u64) = out.read.reader().unwrap().query_row(
             "SELECT sum(iif(kind='delta',octet_length(body),0)),sum(octet_length(body)) FROM output",[], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
-        println!("{}", serde_json::json!({"item":18,"profile":report.profile,"messages":messages,"longest":longest,"started":agents,
+        println!("{}", serde_json::json!({"item":18,"profile":profile,"messages":messages,"longest":longest,"started":agents,
             "source_files":files,"source_bytes":source,"delta_bytes":delta,"body_bytes":bodies,
             "main":database("workriver.sqlite"),"output":database("output.sqlite")}));
     }

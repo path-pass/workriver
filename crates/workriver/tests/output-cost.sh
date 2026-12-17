@@ -30,6 +30,12 @@ http() {
      COPY="$1" node_modules/.bin/playwright test -c perf/perf.config.ts copy.perf --project=chromium -g "$2" | tee "$tmp/result"
      grep -q '  1 passed' "$tmp/result")
 }
+measure() {
+    ready
+    cargo test --offline --locked --release -p workriver --features dev --lib "store::output::cost::$1" -- --ignored --nocapture --test-threads=1 | tee "$tmp/result"
+    grep -q 'test result: ok. 1 passed' "$tmp/result"
+}
+unset OUTPUT_YEAR
 case "${1:-}" in
     prepare)
         ready
@@ -44,14 +50,18 @@ case "${1:-}" in
     directories)
         if [[ -n ${PERF_SMOKE:-} ]]; then cost 10 0
         else for n in 20 1000 12000; do cost "$n" 0; done; fi ;;
-    disk|pairs)
-        ready
-        testname=output_disk
-        if [[ $1 == pairs ]]; then testname=output_commit_pairs; fi
-        cargo test --offline --locked --release -p workriver --features dev --lib "store::output::cost::$testname" -- --ignored --nocapture --test-threads=1 | tee "$tmp/result"
-        grep -q 'test result: ok. 1 passed' "$tmp/result" ;;
+    disk) measure output_disk ;;
+    pairs) measure output_commit_pairs ;;
     output)
         export PROFILE="${2:-small}"
+        if [[ $PROFILE == year ]]; then
+            # The disk check finishes the walk before the HTTP measurement.
+            # Both use this directory in place. The outer run owns the deadline.
+            ready
+            export OUTPUT_YEAR="$tmp"
+            "$WORKRIVER_NEXT" seed --data "$tmp/data" --profile year --seed 1 > "$tmp/seed.json"
+            measure output_disk
+        fi
         http output 'output read' ;;
     approval)
         export AGENTS="${2:?number behind}" KIND="${3:?tool or file}"
