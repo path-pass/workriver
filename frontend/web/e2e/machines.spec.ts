@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import type { HarnessAnswer } from '../src/next/api/wire'
-import { expect, test } from './fixtures'
+import { expect, processSeed, test } from './fixtures'
 import { signIn, type Daemon } from './daemon'
 
 interface Machine {
@@ -25,7 +25,9 @@ async function open(page: Page, d: Daemon, at = '/machines') {
   await expect(page.locator('[data-machines]')).toBeVisible()
 }
 
-test("this machine's card opens first: its harnesses, an expired sign-in, its load, processes and files", async ({ page, d }) => {
+const processTest = test.extend({ seeded: processSeed })
+
+processTest("this machine's card opens first: its harnesses, an expired sign-in, its load, processes and files", async ({ page, d }) => {
   const m = await machines(d)
   const here = m.items.find(x => x.id === m.this)!
   await open(page, d)
@@ -129,7 +131,7 @@ test('W7: a machine added shows the id the page made; removed, asked once', asyn
   expect((await machines(d)).items.find(x => x.id === (m0.this))?.state).toBe('active')
 })
 
-test('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it gets its word', async ({ page, d }) => {
+processTest('W30 on a card: pick one, "end" asks once with it, sends exactly it, and it gets its word', async ({ page, d }) => {
   const m = await machines(d)
   type Listed = { pid: number; start: number; listed: string }
   // M1 is earlier than the two processes the two sweeps below need.

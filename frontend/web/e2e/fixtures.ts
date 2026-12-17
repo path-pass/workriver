@@ -54,6 +54,23 @@ export function launchTest<T>(prepare: (args: { page: Page; d: Daemon }) => Prom
   })
 }
 
+const stopManagers = `update agent set state='stopped', start_error='fixture',
+  launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`
+
+// Both process endpoints scan the whole machine. Start only two local teamleads, including
+// the one whose output we open. From stopped, each changes the grouping key once and writes
+// one launch file in its existing directory. Neither can invalidate five successive reads.
+// Stopped workers still show their expired sign-ins on the machine card.
+export const processSeed = {
+  profile: 'small',
+  options: {
+    edit: `${stopManagers}
+    update agent set state='stopped' where role<>'manager' and state<>'closed';
+    update agent set start_error='fixture' where role='teamlead' and state='stopped'
+      and intent_id not in (select id from intent where no in (13,14) and project_id=(select id from project where title='harbor'));`,
+  },
+} as const
+
 // No startup notices while a test counts requests. Keep closed agents as seeded, close the
 // remaining workers and leads, and leave managers waiting for a manual restart.
 export const fixedTest = test.extend({
@@ -62,7 +79,7 @@ export const fixedTest = test.extend({
     options: {
       edit: `
     update agent set state='closed', closed_generation=generation, close_outcome='{"ended":[],"alive":[],"unverifiable":[]}' where role<>'manager' and not (closed_generation is generation and close_outcome is not null);
-    update agent set state='stopped', start_error='fixture', launch_try=(select start_try from project where project.id=agent.project_id) where role='manager';`,
+    ${stopManagers}`,
     },
   },
 })
