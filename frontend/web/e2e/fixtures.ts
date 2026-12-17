@@ -1,4 +1,7 @@
 // The page signed in on a daemon of its own, per test.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
 import type { Agent, ProjectLine } from '../src/next/api/wire'
 import { daemon, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
@@ -15,6 +18,17 @@ export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options
     const d = await daemon(seeded.profile, seeded.options)
     await use(d)
     try {
+      if (info.status === 'failed' || info.status === 'timedOut') {
+        // Both services write here. CI artifacts are public: omit paths and credentials,
+        // including the 64 hex digits of a sign-in code or token.
+        const log = stripVTControlCharacters(readFileSync(join(d.dir, 'serve.log'), 'utf8'))
+          .replaceAll(d.data, '<data>')
+          .split('\n')
+          .map(line => /[/\\]|[a-f0-9]{64}|authorization:|bearer /i.test(line) ? '[redacted]' : line)
+        const path = info.outputPath('serve.log')
+        writeFileSync(path, log.join('\n'))
+        await info.attach('serve.log', { path, contentType: 'text/plain' })
+      }
       await attachInputs(info)
     } finally {
       await d.stop()
