@@ -34,9 +34,6 @@ pub fn run(name: &str, cmd: &mut Command, jobs: usize, started: Option<std::time
 }
 
 pub fn failures<T: Sync>(items: &[T], jobs: usize, run: impl Fn(&T) -> bool + Sync) -> Vec<&T> {
-    if jobs == 1 {
-        return items.iter().filter(|item| !run(item)).collect();
-    }
     let pending = Mutex::new(items.iter());
     let failed = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
@@ -57,6 +54,7 @@ pub fn two_lanes_take_each_item_once_and_keep_all_failures() {
     let calls = Mutex::new(Vec::new());
     let parent = std::thread::current().id();
     let items = [1, 2, 3, 4, 5, 6];
+    assert_eq!(failures(&items, 1, |&i| i % 2 == 0), [&1, &3, &5]);
     let mut failed = failures(&items, 2, |&i| {
         let lane = std::thread::current().id();
         assert_ne!(parent, lane, "still on the serial runner");
@@ -72,4 +70,10 @@ pub fn two_lanes_take_each_item_once_and_keep_all_failures() {
     assert_eq!(calls.iter().map(|x| x.1).collect::<std::collections::HashSet<_>>().len(), 2);
     failed.sort();
     assert_eq!(failed, [&1, &3, &5]);
+
+    for jobs in [1, 2] {
+        assert!(run("true", &mut Command::new("true"), jobs, None));
+        assert!(!run("expected failure", &mut Command::new("false"), jobs, None));
+        assert!(!run("expected signal", Command::new("sh").args(["-c", "kill -9 $$"]), jobs, None));
+    }
 }
