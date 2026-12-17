@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs'
-import type { BrowserContext, TestInfo } from '@playwright/test'
+import type { BrowserContext, Page, TestInfo } from '@playwright/test'
 
 // Capture before the first teardown that could change the page. A test
 // may use the context without the daemon or request them in either order.
@@ -16,12 +16,31 @@ export async function attachInputs(info: TestInfo) {
   if (!context) return
   contexts.delete(info)
   await Promise.all(context.pages().map(async (page, index) => {
-    const state = await page.evaluate(() => window.inputState()).catch(() => ({ unavailable: true }))
+    const state = await readInputs(page)
     const name = `input-state-${index + 1}`
     const path = info.outputPath(name + '.json')
     writeFileSync(path, JSON.stringify(state, null, 2))
     await info.attach(name, { path, contentType: 'application/json' })
   }))
+}
+
+// A stuck page must not hold up the daemon's stop. This limits only the diagnostic.
+async function readInputs(page: Page) {
+  const missing = { unavailable: 'no answer' }
+  let giveUp!: () => void
+  const unavailable = new Promise<void>(resolve => { giveUp = () => resolve() })
+  page.once('crash', giveUp)
+  page.once('close', giveUp)
+  const timer = setTimeout(giveUp, 3000)
+  try {
+    return (await Promise.race([page.evaluate(() => window.inputState()), unavailable])) ?? missing
+  } catch {
+    return missing
+  } finally {
+    clearTimeout(timer)
+    page.off('crash', giveUp)
+    page.off('close', giveUp)
+  }
 }
 
 // The trace samples the DOM on either side of a fill. Keep the events in
