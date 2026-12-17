@@ -928,7 +928,8 @@ pub fn interrupted_start(point: &str) {
             let mut child = run.until("child created",End::TestAction,||incoming(&listener));
             let (pid,born) = sidecar_of(&dir).unwrap();
             if has_row {
-                child.write_all(&1u32.to_le_bytes()).unwrap();
+                let rows = if point=="row" { 501u32 } else { 1 };
+                child.write_all(&rows.to_le_bytes()).unwrap();
                 child.read_exact(&mut [0]).unwrap();
             }
             if matches!(point,"round"|"stored") {
@@ -951,6 +952,15 @@ pub fn interrupted_start(point: &str) {
             }
             Fixture.until("writer exited",End::Event,||(!workriver_sidecar::process::runs(
                 &workriver_sidecar::process::System,pid,born).unwrap()).then_some(()));
+        }
+        if point=="row" {
+            // The first page of the walk is confirmed, the second still owed.
+            arm(root,"round");
+            run.machine = Service::start(root,"--link-machine-service",port,"check");
+            let _first = held(run,&gate);
+            assert!(trace(root).contains(&format!("round {a} 500 ")));
+            run.machine.kill();
+            assert_eq!(marks(&machine),0,"marked before the last page");
         }
         let before = trace(root).len();
         run.machine = Service::start(root,"--link-machine-service",port,"check");
@@ -1033,7 +1043,14 @@ pub fn ended() {
         };
         down();
         let held = workriver_sidecar::host::lock::try_once(file.parent().unwrap()).unwrap();
-        source(&file,&[("delta","{}")]);
+        // The lost writer is level at the first comparison, but can still write.
+        let id = source(&file,&[("delta","{}")]);
+        {
+            let db = Connection::open(root.join("data/output.sqlite")).unwrap();
+            db.execute("INSERT INTO output_file VALUES(?1,?2,1,1)",[a.as_str(),&id]).unwrap();
+            db.execute("INSERT INTO output(agent_id,file,seq,part,generation,turn,kind,at,body)
+                VALUES(?1,?2,1,0,1,2,'delta','then','{}')",[a.as_str(),&id]).unwrap();
+        }
         dir(&b);
         fs::write(dir(&c).join("output.sqlite"),"").unwrap();
         let ended = dir(&d).join("output.sqlite");
@@ -1044,7 +1061,11 @@ pub fn ended() {
         compare(&root.join("data"),&file,a.as_str());
         compare(&root.join("data"),&ended,d.as_str());
         assert_eq!(first.lines().filter(|s|*s=="compare").count(),1,"{first}");
+        assert!(first.contains(&format!("idle {a} 1")) && !first.contains(&format!("send {a} ")),"{first}");
         assert_eq!(marks(&machine),3,"lost writer still holds the lock");
+        assert!(!Connection::open(machine.join("agents/machine.sqlite")).unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM stored JOIN beside USING(id) WHERE agent=?1)",[a.as_str()],
+            |r| r.get::<_,bool>(0)).unwrap());
         down();
         let add = |n| {
             Connection::open(&file).unwrap().execute("INSERT INTO event(generation,turn,kind,at,body) VALUES(?1,1,'delta','then','{}')",[n]).unwrap();
