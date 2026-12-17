@@ -79,7 +79,7 @@ async function start(id?: string) {
     for (const p of (await t.d.api.get('/api/projects')).items) {
       const agents: Lead[] = (await t.d.api.get('/api/agents?project=' + p.id + '&state=live')).items
       const lead = agents.find(x => (!id || x.id === id) && x.role === 'teamlead' && x.intent && x.situation.row === 'idle' && x.unusable_reason === null && x.waits.held === null && !x.waits.waiting)
-      if (lead) { a = lead; return true }
+      if (lead && (mode !== 'traffic' || loadAuthor(lead.intent))) { a = lead; return true }
     }
     return false
   }, { timeout: 60_000 }).toBe(true)
@@ -430,12 +430,16 @@ async function overlap() {
 // A user's post without an @ creates a delivery to the channel owner.
 // Use the other live teamlead of the small fixture, on its own held turn.
 // As in tests/entry.rs, use its current generation only in this fresh seed.
-async function writer() {
-  if (withoutFlush) return { token: await t.auth!(), place: 'project:' + a.project }
-  const row = one(main(), `SELECT a.id, a.intent_id, t.secret FROM agent a JOIN token t
+function loadAuthor(exclude: string) {
+  return one(main(), `SELECT a.id, a.intent_id, t.secret FROM agent a JOIN token t
     ON t.agent_id=a.id AND t.generation=a.generation
     WHERE a.role='teamlead' AND a.state='working' AND a.intent_id<>?
-      AND t.kind='agent' AND t.ended_at IS NULL ORDER BY t.created_at DESC LIMIT 1`, a.intent)
+      AND t.kind='agent' AND t.ended_at IS NULL ORDER BY t.created_at DESC LIMIT 1`, exclude)
+}
+
+async function writer() {
+  if (withoutFlush) return { token: await t.auth!(), place: 'project:' + a.project }
+  const row = loadAuthor(a.intent)
   return { token: String(row.secret), place: 'intent:' + row.intent_id, author: String(row.id) }
 }
 
