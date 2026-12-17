@@ -1,4 +1,4 @@
-// The conversation (page.md 21.7, P2b): items 1, 2, 4, 5, 6, 7, 9 and 13, and idle CPU on the
+// The conversation (page.md 21.7, P2b): items 1, 2, 4, 5 and 13, and idle CPU on the
 // conversation in WebKit (decision 148). Each is timed inside the page, from the act (an event
 // dispatched as the user's, or the navigation's start) to the first frame that shows its end, so
 // no round trip of the test's own is in it. 3 warm-ups, then 50 samples; a missed blocking tier
@@ -12,10 +12,7 @@
 // - Item 4: the address of the longest thread → its newest reply drawn at the bottom.
 // - Item 5: the address of the task whose delivery note is the longest → its head drawn (the
 //   note's card is P6's: the head is what P2b draws of it).
-// - Item 6: Enter → the user's message drawn at the bottom.
-// - Item 7: Enter → "in progress" drawn (perf.md: the mark changes when the delivery is begun),
-//   a scripted agent of the daemon's machine, bound and free; Enter → written drawn reported.
-// - Item 9: another session's post answered → the message drawn in this page.
+// - Items 6, 7 and 9 run together in copy.perf.ts with the writer's commit marks.
 // - Item 13: a new context, signed in, the intent's address → the left column, the flow's nodes
 //   and the channel's newest drawn (from the navigation's start).
 import { DatabaseSync } from 'node:sqlite'
@@ -28,9 +25,6 @@ const TIERS = {
   2: { aim: 200, blocking: 500 },
   4: { aim: 200, blocking: 500 },
   5: { aim: 200, blocking: 500 },
-  6: { aim: 100, blocking: 200 },
-  7: { aim: 100, blocking: 300 },
-  9: { aim: 300, blocking: 1000 },
   13: { aim: 2500, blocking: 5000 },
 } as const
 
@@ -133,20 +127,6 @@ async function goto(page: Page, path: string) {
 function judge(item: keyof typeof TIERS, name: string, browser: string, xs: number[], extra: Record<string, unknown> = {}) {
   report({ item: `${item} ${name}`, browser, data: t.data, ms: stats(xs), tiers_ms: TIERS[item], met: fullYear ? met(p95(xs), TIERS[item]) : 'not measured', ...extra })
   if (fullYear) expect(p95(xs), `${name}: blocking tier`).toBeLessThanOrEqual(TIERS[item].blocking)
-}
-
-/**
- * An idle teamlead of the project on the daemon's own machine (its fake harness runs), or none
- * within 60 s (right after the daemon starts, its agents are starting).
- */
-async function idleLead(): Promise<{ intent: string } | undefined> {
-  const s = await t.d.api.get('/api/session')
-  for (const end = Date.now() + 60_000; Date.now() < end; await new Promise(r => setTimeout(r, 500))) {
-    const agents = (await t.d.api.get(`/api/agents?project=${picked.project}&state=live`)).items as { role: string; state: string; machine: string; intent: string }[]
-    const lead = agents.find(a => a.role === 'teamlead' && a.state === 'idle' && a.machine === s.machine.id)
-    if (lead) return lead
-  }
-  return undefined
 }
 
 test('item 1: typing, completion, the picker in the conversation', async ({ page, browserName }) => {
@@ -274,62 +254,6 @@ test('item 5: a task\'s detail', async ({ page, browserName }) => {
     return ms
   })
   judge(5, "the task's address → its head drawn (its delivery note's card is P6's)", browserName, xs, { note_chars: picked.task.note })
-})
-
-test('items 6 and 7: own message drawn; "not delivered" to "in progress"', async ({ page, browserName }) => {
-  const lead = await idleLead()
-  test.skip(lead === undefined, 'Not measured: no idle teamlead on this machine in the data')
-  await open(page, `/p/${picked.project}/i/${lead!.intent}`)
-  await goto(page, `/p/${picked.project}/i/${lead!.intent}`)
-  const got: { own: number; written: number; changed: number; restate: { started: number; took: number; reads: number } }[] = []
-  const progress = await samples(50, async k => {
-    const r = await page.evaluate(async k => {
-      const w = window as unknown as H
-      const box = document.querySelector<HTMLTextAreaElement>('[data-box]')!
-      // "slow": the fake agent's turn takes 300 ms, so "in progress" is there to be drawn.
-      const text = `measured ${k} slow`
-      w.__type(box, text)
-      const row = () => [...document.querySelectorAll('[data-conversation-list] [data-message]')].find(e => e.textContent?.includes(`measured ${k} slow`))
-      performance.clearResourceTimings()
-      const t0 = performance.now()
-      w.__key(box, 'Enter')
-      const own = (await w.__until(() => !!row())) - t0
-      const written = (await w.__until(() => !!row() && !row()!.getAttribute('data-message')!.startsWith('draft:'))) - t0
-      // The mark changed: begun (or already ended, when the turn ended before a frame showed it).
-      const changed = (await w.__until(() => !!row()?.querySelector('[data-state="in_progress"], [data-state="took_effect"]'))) - t0
-      // The read of the held deliveries whose answer drew the change (the last begun before it).
-      const rs = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(e => e.name.includes('/api/messages?') && e.startTime - t0 < changed)
-      const last = rs[rs.length - 1]
-      const restate = { started: last ? last.startTime - t0 : NaN, took: last ? last.responseEnd - last.startTime : NaN, reads: rs.length }
-      await w.__until(() => !!row()?.querySelector('[data-state="took_effect"], [data-state="did_not_take_effect"]'), 30_000)
-      return { own, written, changed, restate }
-    }, k)
-    got.push(r)
-    return r.changed
-  })
-  const s = got.slice(3)
-  judge(6, 'Enter → the own message drawn', browserName, s.map(x => x.own))
-  judge(7, 'Enter → "in progress" drawn (a scripted agent, bound and free)', browserName, progress, {
-    enter_to_written_drawn_ms: stats(s.map(x => x.written)),
-    // The page's part: the read of the held deliveries that drew the change, when it began and how long it took.
-    enter_to_deliveries_read_ms: stats(s.map(x => x.restate.started)),
-    deliveries_read_ms: stats(s.map(x => x.restate.took)),
-    deliveries_reads_before: stats(s.map(x => x.restate.reads)),
-  })
-})
-
-test("item 9: someone's message shown", async ({ page, browserName }) => {
-  await open(page, `/p/${picked.project}/i/${picked.long.intent}`)
-  await goto(page, `/p/${picked.project}/i/${picked.long.intent}`)
-  const xs = await samples(50, async k => {
-    const text = `from elsewhere ${k}`
-    const t0 = Date.now()
-    const r = await t.d.api.post('/api/chat/post', { place: `intent:${picked.long.intent}`, root: null, to: null, text, draft: crypto.randomUUID() })
-    expect(r.status).toBe(200)
-    await expect(page.locator('[data-conversation-list] [data-message]', { hasText: text })).toBeVisible({ timeout: 10_000 })
-    return Date.now() - t0
-  })
-  judge(9, 'a post by another session → drawn here (with the post\'s own round trip)', browserName, xs)
 })
 
 test('item 13: first open, cold and signed in', async ({ browser, browserName }) => {
