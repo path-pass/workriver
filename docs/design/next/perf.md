@@ -139,18 +139,13 @@ through ssh ([services.md](services.md) 4.1).
 | 21 | Output behind everything else | A day's output held back on a machine, then connected while short messages, a command and a close are given | Items 8 and 10 hold their blocking tier; how far the output falls behind is reported |
 | 22 | A close across the API | The close's commit → the machine service writes it to the sidecar's connection | Measured and reported |
 
-**Item 20, manager's decision, 2026-12-17.** The writer keeps up if all
-12,000 posts start in the minute and are written, commits keep pace with
-sends in each third, the writer's wait does not grow and the final commit
-comes within one p95 writer hold of the last post's actual start. The
-last scheduled start is at 59,995 ms. Report commits within the minute
-even when the final post finishes across the boundary.
-
-The script counts 4,000 sends per third, allowing one post across a
-boundary. At each boundary cumulative commits must be within one of
-cumulative sends. Group waits by the start of each post and report the
-three medians. Compare the last with the first at 0.1 ms resolution.
-Compare the final elapsed time against the unrounded hold in microseconds.
+**Item 20, manager's decision, 2026-12-17.** The manager corrected the
+earlier wording. The writer keeps up when all 12,000 posts start in the
+minute and are written, each 20-second third sends 4,000 posts give or
+take one, and the number outstanding at the last boundary is at most
+one above the number at the first. Outstanding means cumulative sends
+minus cumulative commits. Report the last post's start-to-commit time,
+the waits by third and the holds as measurements.
 
 ## 5. How it is measured (direction; scripted and repeatable)
 
@@ -257,8 +252,10 @@ and p95 in seconds were 0.201 / 0.217 for both Chromium cards, 0.247 /
 
 WebKit missed item 7's 300 ms limit during catch-up. At the 48th
 sample in order the message committed 77 ms after Enter, appeared as
-written at 110 ms and showed progress at 314 ms. The year had 504,132
-messages and a longest channel of 61,844. Its longest local file had
+written at 110 ms and showed progress at 314 ms. Not accepted; open for the user's decision.
+
+The year had 504,132 messages and a longest channel of 61,844.
+Its longest local file had
 only 112 rows. For item 12 the test writer added 3,000 messages in a
 separate seed. All 50 ten-second scrolls per browser at 120 pixels a
 frame read an older page and kept the old top row within one pixel.
@@ -279,21 +276,22 @@ minute divided by 60 seconds. Other writes also use the writer.
 | Mac | 4,000 / 4,000 / 3,999 | 60,001 | 72.58% | 0 / 3.5 / 3.4 | 4.4 |
 | Linux | 3,999 / 4,000 / 4,000 | 60,003 | 71.12% | 0 / 3.5 / 3.0 | 4.1 |
 
-The manager counted both earlier API runs as keeping up. Each sent
-4,000 per third and wrote all 12,000. Both originally failed on the
-11,999 commits in the minute. The logs lack the last actual start and
-waits by third, so the full rule cannot be checked retrospectively.
-From the scheduled start the gaps would be 6 and 8 ms respectively,
-both longer than the hold p95.
+Both API runs met the write rule. Each started and wrote all 12,000
+posts and sent 4,000 per third. Outstanding at the first and last
+boundaries went from zero to one on the Mac and stayed at one on Linux.
+The original script failed both because only 11,999 committed within
+the minute. Neither log recorded the last actual start or waits by third.
 
 | Mac page, 200/s | Minutes | Samples per item by minute | 6 / 7 / 9 p95 (ms) |
 |---|---|---|---|
 | Chromium | 1 | 50 | 15 / **505** / 192 |
 | WebKit | 2 | 43 + 7 | 16 / **887** / 183 |
 
-Both missed item 7's blocking tier. In its 48th sample in sorted order
-Chromium committed at 12 ms and showed “written” at 73 ms after Enter.
-WebKit committed at 45 ms and showed “written” at 253 ms.
+Both missed item 7's blocking tier. Not accepted; open for the user's decision.
+In the 48th sample in sorted order, Chromium committed at 12 ms
+and showed “written” at 73 ms after Enter.
+WebKit committed at 45 ms and showed “written” at 253 ms. No stage
+timings were taken at 200 writes per second.
 
 | Page minute | Commits in each 20 s | Median waits (ms) | Last start to final commit (ms) | Hold p95 (ms) | Load share |
 |---|---|---|---|---|---|
@@ -302,9 +300,11 @@ WebKit committed at 45 ms and showed “written” at 253 ms.
 | WebKit 2 | 3,999 / 4,000 / 4,000 | 7.4 / 1.1 / 1.0 | 14 | 5.9 | 83.55% |
 
 Each minute sent 4,000 per third, started the last post at 59,995 ms
-and wrote 12,000. All three exceeded the final hold allowance. During
-WebKit's first minute the number still awaiting commit grew from two
-to three to twelve as the median wait rose.
+and wrote 12,000. Chromium met the write rule (three outstanding at the
+first boundary, two at the last), as did the second WebKit minute (one
+at both). The first WebKit minute missed it. The number outstanding
+rose from two to three to twelve, a growth of ten. The old logs give
+the last start and the final commit, which may belong to different posts.
 
 | Separate 100/s comparison | 60 s windows | Load commits in time | Load share of writer | 6 / 7 / 9 p95 in ms |
 |---|---|---|---|---|
@@ -312,7 +312,14 @@ to three to twelve as the median wait rose.
 | WebKit | 1 | 6,000 | 38.65% | 17 / **302** / 210 |
 
 WebKit missed item 7. Its 48th sample committed at 10 ms, appeared as
-written at 100 ms and showed progress at 302 ms.
+written at 100 ms and showed progress at 302 ms. Not accepted; open for the user's decision.
+
+The page reads a view at most once every 200 ms (`READ_EVERY_MS` in
+`frontend/web/src/next/api/live.ts`). Notices carry only record kinds,
+so unrelated message writes keep the channel reader on that interval.
+At 100 writes per second without deliveries, the median “begun” committed
+at 83–93 ms and appeared on screen about 200 ms later. The read's own
+duration was not split out.
 
 **Earlier load, one manager receiving faster than it can take messages.**
 These runs include a delivery per post in the project channel. They are
@@ -328,6 +335,11 @@ with 249 and 271 timeouts. With 32 sockets all 12,000 eventually committed.
 | Mac API with both main forced flushes off | 12,000 | 59.997 | — |
 | Linux API | 10,437 | 71.363 | — |
 
+With one delivery per post to one agent, the page runs committed about
+185 posts per second (Chromium 186.6, WebKit 183.1). The Mac API alone
+committed 199.7 per second with the writer about 92.9% busy (reported
+load share 92.85%). Linux averaged 174 per second.
+
 The Mac API diagnostic had a median hold of about 4 ms across all ten
 groups of 1,200. Median COMMIT was 3.9 ms overall, 0.1 ms in the single
 control with both forced flush settings read back off and synchronous
@@ -337,7 +349,7 @@ Each waiting receipt constructs the agent's line from its unfinished
 deliveries. After all replies 182 had taken effect and 11,818 waited.
 Linux committed 199.05 / 177.95 / 144.85 per second in successive thirds.
 Its median hold / COMMIT were 4.8 / 4.0 ms. Its log lacks individual
-write times. The Mac diagnostic did not reproduce that steady fall.
+write times. The reason for the fall on Linux is unknown.
 
 At 100/s the first trials missed the working frame before the simulated
 turn ended. With held turns, five windows per browser gave p95 for
@@ -382,7 +394,10 @@ share of delta bodies. The HTTP run opens that same directory. Use
 hook limit before any HTTP sample. The small sample gave 202 ms p95.
 The combined command checked 405 files on each machine. The Linux
 rerun generated the year in 908.56 s. Its 50 HTTP reads took 202 ms
-at the median and 203 ms at p95. On the Mac the p95 was 215 ms.
+at the median and 203 ms at p95. For item 14 the sidecar reports a new
+head 200 ms after a commit (`HEAD` in `crates/workriver-sidecar/src/core/mod.rs`),
+which accounts for the 196–200 ms from write to copy in each Linux sample.
+On the Mac the p95 was 215 ms.
 
 On the Linux rerun the card committed before the sender resumed. In
 each round the requesting agent had 434 pages ahead of the request.
