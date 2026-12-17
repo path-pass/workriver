@@ -232,10 +232,10 @@ with the figures below and answered in the manager's terminal.
   wrote all 12,000 and none was lost. The tier, the flush settings and
   one flush per message stay.
 - The reconnect with many instance directories (17 s at 12,000, one
-  position query for each, ended agents included) led to comparing
-  heads in batches and skipping ended agents stored to their end. Across
-  machines each query is a round trip through ssh, so it is done before
-  a second machine exists.
+  position query for each, ended agents included) comes before the
+  commands across a cut, as the user agreed («可以»). The machine now
+  compares heads in batches and skips ended agents stored to their end.
+  Across machines each query is a round trip through ssh.
 
 **One Mac, one disk.** These are headless page measurements with the
 development harness, without a real model or another machine. In the
@@ -449,6 +449,23 @@ Before the change, on Linux at 20 / 1,000 / 12,000 directories, the last
 file's live row committed 33 / 1,397 / 17,052 ms after reconnect, one
 position query per directory. `pairs` repeats the output commits
 of machines.md 11. None of these estimates the cost of a remote link.
+
+**Reconnects on one Mac after the change.** Both passes include a
+working child. The other files are empty without launches, or belong
+to ended agents with their rows already copied. The first pass starts
+without marks. Requests count comparisons only. Each pass also sends
+one page. Opens count source files through the end of the walk. The
+live row is timed from the end of M1. Each pair gives the first and
+second reconnect, in that order.
+
+| Other files | Directories | Requests | Opens | Live row (ms) | M1 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Empty | 20 | 1 / 1 | 2 / 2 | 8.060 / 7.627 | 1.807 / 1.761 |
+| Empty | 1,000 | 1 / 1 | 2 / 2 | 7.412 / 7.262 | 2.721 / 2.839 |
+| Empty | 12,000 | 1 / 1 | 2 / 2 | 7.002 / 5.923 | 2.718 / 1.011 |
+| Ended | 20 | 2 / 1 | 21 / 2 | 8.437 / 7.503 | 3.859 / 2.217 |
+| Ended | 1,000 | 3 / 1 | 1,001 / 2 | 9.033 / 9.333 | 26.623 / 22.005 |
+| Ended | 12,000 | 25 / 1 | 12,001 / 2 | 18.269 / 12.346 | 134.115 / 130.970 |
 
 **The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium
 and WebKit, a fixed window and the observed animation frame clock.

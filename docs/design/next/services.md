@@ -559,8 +559,9 @@ was given each start's tokens with the order to start it; the token itself is no
   piece of an old file. Repeat even if the agents at work keep writing.
   Commands, closes and notices go first between turns. A compare already
   in flight costs at most one batch before that check, including up to
-  500 local reads, one request and a commit. This gives no time bound. There
-  is no bound on how far output can fall behind. An approval waits its turn
+  500 local reads, one comparison request, a commit and one report per
+  unreadable file. This gives no time bound. There is no bound on how
+  far output can fall behind. An approval waits its turn
   with the rest of the file.
 - While an agent's machine is cut off, its output is shown up to the last row that
   arrived.
