@@ -232,8 +232,8 @@ with the figures below and answered in the manager's terminal.
   wrote all 12,000 and none was lost. The tier, the flush settings and
   one flush per message stay.
 - The reconnect with many instance directories (17 s at 12,000, one
-  position query for each, ended agents included) comes before the
-  commands across a cut, as the user agreed («可以»). The machine now
+  position query for each, ended agents included) was changed before
+  the commands across a cut («可以»). The machine now
   compares heads in batches and skips ended agents stored to their end.
   Across machines each query is a round trip through ssh.
 
@@ -466,6 +466,10 @@ second reconnect, in that order.
 | Ended | 20 | 2 / 1 | 21 / 2 | 8.437 / 7.503 | 3.859 / 2.217 |
 | Ended | 1,000 | 3 / 1 | 1,001 / 2 | 9.033 / 9.333 | 26.623 / 22.005 |
 | Ended | 12,000 | 25 / 1 | 12,001 / 2 | 18.269 / 12.346 | 134.115 / 130.970 |
+
+These measurements used the first version of the change, and `cost.rs`
+checks that the later final read after a file's last page adds no open
+in these samples.
 
 **The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium
 and WebKit, a fixed window and the observed animation frame clock.
