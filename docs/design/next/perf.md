@@ -139,6 +139,19 @@ through ssh ([services.md](services.md) 4.1).
 | 21 | Output behind everything else | A day's output held back on a machine, then connected while short messages, a command and a close are given | Items 8 and 10 hold their blocking tier; how far the output falls behind is reported |
 | 22 | A close across the API | The close's commit → the machine service writes it to the sidecar's connection | Measured and reported |
 
+**Item 20, manager's decision, 2026-12-17.** The writer keeps up if all
+12,000 posts start in the minute and are written, commits keep pace with
+sends in each third, the writer's wait does not grow and the final commit
+comes within one p95 writer hold of the last post's actual start. The
+last scheduled start is at 59,995 ms. Report commits within the minute
+even when the final post finishes across the boundary.
+
+The script counts 4,000 sends per third, allowing one post across a
+boundary. At each boundary cumulative commits must be within one of
+cumulative sends. Group waits by the start of each post and report the
+three medians. Compare the last with the first at 0.1 ms resolution.
+Compare the final elapsed time against the unrounded hold in microseconds.
+
 ## 5. How it is measured (direction; scripted and repeatable)
 
 **Generating**: `workriver dev seed --profile small|year --seed N`, in development builds
@@ -191,10 +204,10 @@ counts when the item is visible at its point on screen.
 - For 6 and 7, time Enter to the visible message and to the actual in-progress
   state. For 9 start at the main file's commit of the other session's message.
   Run with no backlog, during verified progress of a backlog, and during 20.
-  The manager requested one API minute at 200/s and a separate page
-  comparison at 100/s. Count the distinct messages in the main file,
-  commits within the minute and samples completed in it. At 100/s repeat
-  whole windows with fresh data as needed. For each item take its first 50
+  Run one API minute at 200/s. Measure the page at 200/s and separately
+  at 100/s. Count the distinct messages in the main file, commits within
+  the minute and samples completed in it. In each browser repeat whole
+  minutes on fresh data as needed. For each item take its first 50
   completed samples. Hold the simulated turn through both observations,
   then stop that turn. A finished turn cannot stand in for seeing it work.
 - The manager chose five rounds per browser and card kind for a round
@@ -258,13 +271,40 @@ intent channel. Check the author, absent recipient and absence of a
 delivery for every post. Use 32 keep-alive sockets, one start every 5 ms,
 no retries. Count starts, requests handed to the OS, answers and commits
 per second. Drain all requests and verify distinct messages in the main
-file. Only commits before the end count towards the 12,000 required.
+file. The load's share is the sum of its holds on commits within the
+minute divided by 60 seconds. Other writes also use the writer.
 
-On the Mac the API run committed 4,000 / 4,000 / 3,999 in successive 20 s
-intervals, with the last at 60,001 ms. It missed by one. Median writer
-wait / hold / COMMIT were 0 / 3.5 / 3.4 ms. The load held the writer for
-72.58% of the window, counting holds of load messages committed within
-it. The page at 200/s remains unmeasured.
+| API, 200/s | Commits in each 20 s | Last commit (ms) | Load share | Median wait / hold / COMMIT (ms) | Hold p95 (ms) |
+|---|---|---|---|---|---|
+| Mac | 4,000 / 4,000 / 3,999 | 60,001 | 72.58% | 0 / 3.5 / 3.4 | 4.4 |
+| Linux | 3,999 / 4,000 / 4,000 | 60,003 | 71.12% | 0 / 3.5 / 3.0 | 4.1 |
+
+The manager counted both earlier API runs as keeping up. Each sent
+4,000 per third and wrote all 12,000. Both originally failed on the
+11,999 commits in the minute. The logs lack the last actual start and
+waits by third, so the full rule cannot be checked retrospectively.
+From the scheduled start the gaps would be 6 and 8 ms respectively,
+both longer than the hold p95.
+
+| Mac page, 200/s | Minutes | Samples per item by minute | 6 / 7 / 9 p95 (ms) |
+|---|---|---|---|
+| Chromium | 1 | 50 | 15 / **505** / 192 |
+| WebKit | 2 | 43 + 7 | 16 / **887** / 183 |
+
+Both missed item 7's blocking tier. In its 48th sample in sorted order
+Chromium committed at 12 ms and showed “written” at 73 ms after Enter.
+WebKit committed at 45 ms and showed “written” at 253 ms.
+
+| Page minute | Commits in each 20 s | Median waits (ms) | Last start to final commit (ms) | Hold p95 (ms) | Load share |
+|---|---|---|---|---|---|
+| Chromium | 3,997 / 4,001 / 4,000 | 5.1 / 4.2 / 3.1 | 10 | 5.9 | 83.54% |
+| WebKit 1 | 3,998 / 3,999 / 3,991 | 6.3 / 7.1 / 15.4 | 54 | 6.0 | 87.27% |
+| WebKit 2 | 3,999 / 4,000 / 4,000 | 7.4 / 1.1 / 1.0 | 14 | 5.9 | 83.55% |
+
+Each minute sent 4,000 per third, started the last post at 59,995 ms
+and wrote 12,000. All three exceeded the final hold allowance. During
+WebKit's first minute the number still awaiting commit grew from two
+to three to twelve as the median wait rose.
 
 | Separate 100/s comparison | 60 s windows | Load commits in time | Load share of writer | 6 / 7 / 9 p95 in ms |
 |---|---|---|---|---|
@@ -339,9 +379,22 @@ position and reports both databases, WALs, table and index sizes and the
 share of delta bodies. The HTTP run opens that same directory. Use
 `disk` alone only for a disk-only run. The earlier Linux run spent
 16 min 27 s on disk including setup. A second setup hit the 15-minute
-hook limit before any HTTP sample, leaving year unmeasured. The small
-sample gave 202 ms p95. On the Mac the combined command checked 405
-files and reached 50 HTTP samples with the year data, p95 215 ms.
+hook limit before any HTTP sample. The small sample gave 202 ms p95.
+The combined command checked 405 files on each machine. The Linux
+rerun generated the year in 908.56 s. Its 50 HTTP reads took 202 ms
+at the median and 203 ms at p95. On the Mac the p95 was 215 ms.
+
+On the Linux rerun the card committed before the sender resumed. In
+each round the requesting agent had 434 pages ahead of the request.
+All twenty sent pages in the twenty-agent rounds. These times end at
+the complete HTTP read.
+
+| Card | Agents | Samples | Median / p95 or five rounds in order (s) |
+|---|---|---|---|
+| Tool | 1 | 50 | 3.477 / 3.621 |
+| File | 1 | 50 | 3.488 / 3.672 |
+| Tool | 20 | 5 | 72.255, 72.492, 72.228, 72.109, 72.221 |
+| File | 20 | 5 | 75.517, 75.073, 72.625, 72.947, 72.522 |
 
 On Linux at 20 / 1,000 / 12,000 directories, the last
 file's live row committed 33 / 1,397 / 17,052 ms after reconnect, one
