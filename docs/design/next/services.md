@@ -428,6 +428,11 @@ off".
 | An agent's output; an approval's whole request | **The data service** (U4): rows of its output file |
 | An attachment's bytes | **The data service** (U22) |
 
+The one-machine measurements in [perf.md](perf.md) section 5 distinguish
+the source commit, the copy's commit, the ordinary read and the visible
+result. Timing the ordinary read uses the same permissions and routes
+as the page. The measurement adds no request or grant to the service.
+
 ### 6.5 A machine that is removed
 
 Only an `active` machine is served (section 5.1), so for a `removed` machine nothing is

@@ -2264,6 +2264,12 @@ names; a number taken earlier is reported and decides nothing.
 | "Many things changing at once" | Items 1, 2, 3 and 12 hold their blocking tier | **60 intents, 20 changes a second, 60 s** (not item 20's load) | Z |
 | Idle CPU (decision 148), **blocking** | At most 1 % of one core | WebKit; nothing in progress on screen, 120 s, the last 10 s | Every page slice on its view; Z on all; C1 in the window |
 
+For the one-machine timings and the manager's sampling decisions see
+[perf.md](perf.md) section 5. The approval interval starts when the
+pending card first appears and ends when its accept button can be
+pressed. A read of the request on a machine without a browser ends
+earlier and is recorded separately.
+
 ### 21.8 The order, and what can be built at once
 
 Rule 3 as a table: what each slice waits for to **merge**. Writing may begin at "written

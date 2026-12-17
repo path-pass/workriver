@@ -161,10 +161,119 @@ marked last row. Count ordinary pages, pieces, commits and body bytes across
 all agents up to and including that commit. Each piece takes a commit of
 its own. Check the agents' order in every round and give the times of the
 first and last to finish too. Report the numbers without a pass mark.
-The user wants to see both machines' results before the page changes.
+The user also asked how long an approval actually waits on screen. The
+time to drain a file alone cannot answer that question.
 
-**The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium, a fixed
-window, a fixed 60 Hz frame clock.
+**Output, approval and messages on one computer.** The manager chose to
+run the page on the Mac in both of the repository's Playwright browsers.
+Use `frontend/web/perf/copy.perf.ts` with the release development binary
+and a fresh seed for each condition. The measuring directory enables the
+development callbacks. Leave the service's flush settings on. A frame
+counts when the item is visible at its point on screen.
+
+- For 14, pair a unique reply with its source file, sequence and body in
+  the copy and its displayed block. Mark the successful sidecar commit,
+  the output writer's commit and the first frame. Hold the send once to
+  check the added time and try a wrong sequence as a negative control.
+- For a tool approval and separately a file change, start a request behind
+  zero, one or twenty agents' histories. Restart after the test writer has
+  appended the histories. Match the pending card, its request and the material
+  needed to answer. Measure from the first visible card until the enabled
+  accept button can be hit. Count pages of this agent ahead of the request
+  and actual senders, and keep the row and byte counts. A missing card,
+  a stopped output or an incomplete copy invalidates the run.
+- For 6 and 7, time Enter to the visible message and to the actual in-progress
+  state. For 9 start at the main file's commit of the other session's message.
+  Run with no backlog, during verified progress of a backlog, and during 20.
+  For 20 the manager added a separate minute on the Mac for each browser.
+  Count the 12,000 distinct messages in the main file, the commits within
+  the minute and each item's samples completed in it.
+- The manager chose five rounds per browser and card kind for a round
+  taking over a minute (twenty histories). List each value. Give no p95
+  for those or for fewer than 50 samples in the minute. For 12 record the
+  old top row's displacement after allowing for the actual scroll and
+  count older pages. Report misses without changing the product.
+
+**One Mac, one disk.** These are headless page measurements with the
+development harness, without a real model or another machine. Times in
+the next table are seconds, from the pending approval's first frame to
+the enabled button. The manager chose the five-round exception above.
+One day here means the made-up 216,000 rows per agent defined above.
+There were 434 earlier page commits of the requesting agent in each
+backlog round. All twenty senders participated in each twenty-agent run.
+
+| Browser and card | No backlog, median / p95 | One day, median / p95 | Twenty agents one day behind each, all five values, no p95 |
+|---|---|---|---|
+| Chromium tool | 0.201 / 0.217 | 2.816 / 3.748 | 71.230, 72.396, 76.813, 77.898, 74.165 |
+| Chromium file | 0.201 / 0.217 | 2.628 / 3.647 | 73.314, 73.796, 73.605, 75.259, 75.564 |
+| WebKit tool | 0.247 / 0.250 | 2.648 / 3.738 | 74.968, 74.179, 75.461, 71.598, 75.681 |
+| WebKit file | 0.212 / 0.217 | 2.814 / 3.243 | 74.215, 72.342, 73.757, 73.607, 77.011 |
+
+In those twenty-agent runs the button was usable 11 to 238 ms after
+the request row reached the output store. The user waited mostly for
+the request's turn behind the older output.
+
+| Condition | Chromium p95 in ms | WebKit p95 in ms |
+|---|---|---|
+| Small, items 6 / 7 / 9 | 14 / 98 / 209 | 8 / 107 / 210 |
+| Small, six histories of 90,000 rows each in progress, 6 / 7 / 9 | 13 / 260 / 210 | 18 / **314** / 208 |
+| 14, small / year | 248 / 267 | 252 / 271 |
+
+WebKit missed item 7's 300 ms limit during catch-up. At the 48th
+sample in order the message committed 77 ms after Enter, appeared as
+written at 110 ms and showed progress at 314 ms. The year had 504,132
+messages and a longest channel of 61,844. Its longest local file had
+only 112 rows. For item 12 the test writer added 3,000 messages in a
+separate seed. All 50 ten-second scrolls per browser at 120 pixels a
+frame read an older page and kept the old top row within one pixel.
+
+**Item 20.** With unrestricted connections, two Chromium runs with
+open-file limits of 1,024 and 8,192 committed 11,081 and 11,071 messages
+in the minute. Respectively 249 and 271 requests timed out. The main
+writer's median hold was 5.1 ms including 4.1 ms in COMMIT. Median
+waiting for the writer exceeded one second in both. This Mac did not
+sustain 200 per second with the service's flush settings.
+
+The manager chose a second measurement using Node's keep-alive pool
+with 32 sockets (160 ms of requests at one start every 5 ms). Give
+each message its own POST, with no retry. Count starts, requests handed
+to the OS, complete answers and commits per second. Report time waiting
+for a client connection apart from time waiting for the main writer.
+Keep the service alive until every request ends, then count the distinct
+messages in the main database.
+
+In the two runs all 12,000 messages were present. Chromium's run had
+11,194 commits at 60 s and the last at 65.047 s. WebKit's had 10,986
+and the last at 66.788 s. The counts of completed page samples within
+the minute for 6 / 7 / 9 were 2 / 1 / 1 and 1 / 1 / 1. No p95 can be
+given and the tiers under this load remain unmet. The user decides
+what to change after the Linux comparison. No product setting changed.
+
+**Linux, one computer.** The build rig has no browser. Use
+`bash crates/workriver/tests/output-cost.sh` with one case at a time.
+With `ACCEPT_PAGE=1`, `prepare` builds the page and binaries. Node runs
+the HTTP cases without starting a browser. For 14 (`output small` and
+`output year`) end at the ordinary output page containing that reply.
+For `approval N tool` or `approval N file` start at the card's commit and
+end when the service returns the whole request including the file change
+where needed. These include the local read and are reported apart from
+paint. `traffic` measures the main writes of 20. `overlap` sends a short
+message and closes a second agent during catch-up, timing the close from
+commit to the write on the sidecar connection.
+
+`memory` compares twenty files empty, an hour behind and a day behind,
+with a further marked row on the last file. The writer is a separate
+process. Record each service's resident size and high-water mark, longest
+wait for and hold of the output writer and time to the last commit.
+`directories` checks the last file in scan order with one new row among
+20, 1,000 and 12,000 directories. Count actual position queries.
+`disk` finishes the first history left for the walk, checks every local
+file's position and reports both databases, their WALs, table and index
+sizes and the share of delta bodies. `pairs` repeats the output commits
+of machines.md 11. None of these estimates the cost of a remote link.
+
+**The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium
+and WebKit, a fixed window and the observed animation frame clock.
 
 - One **trace id** follows an action through the write's commit, the output's append and
   the page's mark, so start and end belong to the same event. The start is the commit's own
