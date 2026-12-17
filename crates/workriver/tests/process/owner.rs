@@ -39,13 +39,13 @@ pub fn case_gone() -> impl Fn() -> bool {
 
 /// Keep the owner outside the caller's process group so it can also clean up
 /// when a cancelled job takes the runner away.
-pub fn run(name: &str, ignored: bool) -> bool {
+pub fn command(name: &str, ignored: bool) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.process_group(0).args(["--own", name, &std::process::id().to_string()]).stdin(Stdio::null());
+    cmd.process_group(0).args(["--own", name, &std::process::id().to_string()]);
     if ignored {
         cmd.arg("--ignored");
     }
-    cmd.status().unwrap().success()
+    cmd
 }
 
 pub fn own(name: &str, parent: u32) -> bool {

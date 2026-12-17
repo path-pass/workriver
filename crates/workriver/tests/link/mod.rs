@@ -98,7 +98,7 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
         assert!(!points.is_empty(), "choose control, a point, a cell or all");
         let exe = std::env::current_exe().unwrap();
         let failed = runner::failures(&points, jobs, |(point, cuts)| {
-            Command::new(&exe).args(["--case", "--link", point]).args(cuts).stdin(Stdio::null()).status().unwrap().success()
+            runner::run(point, Command::new(&exe).args(["--case", "--link", point]).args(cuts), jobs, None)
         });
         return i32::from(!failed.is_empty());
     }

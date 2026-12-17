@@ -5936,13 +5936,14 @@ fn cases(args: &[String]) -> i32 {
     let jobs = runner::jobs();
     let failed = runner::failures(&chosen, jobs, |&name| {
         let t = Instant::now();
-        let ok = if name.starts_with("link_") || name.starts_with("M-") || name.starts_with("D-") {
-            Command::new(&exe).args(["--case", name]).stdin(Stdio::null()).status().unwrap().success()
+        let mut cmd = if name.starts_with("link_") || name.starts_with("M-") || name.starts_with("D-") {
+            let mut cmd = Command::new(&exe);
+            cmd.args(["--case", name]);
+            cmd
         } else {
-            owner::run(name, ignored)
+            owner::command(name, ignored)
         };
-        println!("test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, t.elapsed().as_secs_f64());
-        ok
+        runner::run(name, &mut cmd, jobs, Some(t))
     });
     println!("\ntest result: {}. {} failed: {failed:?}", if failed.is_empty() { "ok" } else { "FAILED" }, failed.len());
     i32::from(!failed.is_empty())

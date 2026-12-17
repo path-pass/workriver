@@ -1,4 +1,6 @@
 //! Schedule child processes. Only the runner shares a queue.
+use std::io::{self, Seek, Write};
+use std::process::{Command, Stdio};
 use std::sync::{Barrier, Mutex};
 
 pub fn jobs() -> usize {
@@ -6,6 +8,29 @@ pub fn jobs() -> usize {
     let n = value.to_str().and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .expect("PROCESS_JOBS must be a positive integer");
     if super::timing() { 1 } else { n.get() }
+}
+
+/// Keep both streams in order. A descendant holding a pipe open after a
+/// failed case must not keep the runner waiting for EOF.
+pub fn run(name: &str, cmd: &mut Command, jobs: usize, started: Option<std::time::Instant>) -> bool {
+    cmd.stdin(Stdio::null());
+    let log = (jobs > 1).then(|| tempfile::tempfile().unwrap());
+    if let Some(log) = &log {
+        cmd.stdout(log.try_clone().unwrap()).stderr(log.try_clone().unwrap());
+    }
+    let ok = cmd.status().unwrap().success();
+    let mut out = io::stdout().lock();
+    if let Some(mut log) = log {
+        if !ok {
+            writeln!(out, "--- {name} ---").unwrap();
+        }
+        log.rewind().unwrap();
+        io::copy(&mut log, &mut out).unwrap();
+    }
+    if let Some(t) = started {
+        writeln!(out, "test {name} ... {} ({:.1} s)", if ok { "ok" } else { "FAILED" }, t.elapsed().as_secs_f64()).unwrap();
+    }
+    ok
 }
 
 pub fn failures<T: Sync>(items: &[T], jobs: usize, run: impl Fn(&T) -> bool + Sync) -> Vec<&T> {
