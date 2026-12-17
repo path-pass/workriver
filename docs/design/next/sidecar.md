@@ -4024,6 +4024,10 @@ N1's other child checks that the case is still its parent. Fixtures unable
 to run these checks (for example, stopped processes), helpers without a case
 watch and harnesses that ignore EOF can survive without the owner.
 
+The default set and `--link all` run serially unless given a positive
+`PROCESS_JOBS` count. On a Mac on 2026-12-17 they took 29 min 20 s together
+serially and 9 min 11 s with four. The elapsed-time checks stay serial.
+
 On a quiet machine run `cargo test --locked -p workriver --test process -- --ignored`
 for the elapsed-time checks. The manager chose V8's restart with its record
 kept to check the full 120 s on the real clock. V5 and V10 keep their limits

@@ -1085,6 +1085,13 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L7** ssh, and running it (steps 8 and 9) | The ssh child and its restarts; the push over `ssh://`; L1's settings extended with the join's three values and the two places; the release's systemd units | **An `sshd` of the test's own**: run by the test's account on a high port of the loopback, with a host key, a user key and a configuration made in the test's temporary directory. It shows, on one computer and in CI: the forward of a socket file to a socket file, `ExitOnForwardFailure`, `StreamLocalBindUnlink`, the path limit, `git push` over `ssh://` with `git-receive-pack` on the login's `PATH`, a push ended with the link, and, with the `sshd` process stopped by STOP, a network that answers nothing |
 | **L8** The acceptance | Nothing | Section 12.2 and the cuts of 12.1 not cut in L1 |
 
+**Running the process tests.** Run `cargo test -p workriver --test process`
+and then the same command with `-- --link all`. Both run serially by default.
+Set `PROCESS_JOBS=4` for four cases or link points at once. The value must be
+a positive integer. A control and its cuts stay together. On a Mac on
+2026-12-17 the two runs together took 29 min 20 s serially and 9 min 11 s
+with four.
+
 **L1 process tests.** `tests/process.rs` with `--link all` runs one unbroken
 control at each point in `tests/link/mod.rs` before cutting there. D kills
 only the data service, M only the machine service. The other process stays

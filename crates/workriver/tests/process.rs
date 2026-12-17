@@ -7,6 +7,11 @@
 //! (`--case NAME`), free to change its signal actions and descriptor limit. Arguments that
 //! are not flags choose cases by a part of their name.
 //!
+//! Runs are serial by default. Set PROCESS_JOBS to a positive integer to run that many
+//! cases or link points at once. Each point keeps its control and cuts together.
+//! The elapsed-time checks (--ignored) always run serially. On a Mac on 2026-12-17
+//! the default set and --link all together took 29 min 20 s serially and 9 min 11 s with four.
+//!
 //! Link cases watch both services with one guard for a hung run. Every process a
 //! case started (sidecars, harnesses, daemons) is ended by its guard, by pid and start time,
 //! also when the case fails; ports are chosen by the system and never 47820.
