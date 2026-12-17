@@ -1016,8 +1016,33 @@ pub fn batch_failure(status: u16) {
             source(&workriver::dev::instance(&machine,a).unwrap().join("output.sqlite"),&vec![("delta","{}");501]);
         }
         workriver::store::machine::sample_launches(&machine,&starts).unwrap();
+        let gate = UnixListener::bind(root.join("gate")).unwrap();
+        if status==503 { arm(root,"retry"); }
         let before = trace(root).len();
         server.gates.cut.send_replace(false);
+        if status==503 {
+            // Hold the first retry of the batch, then the retry of its lost page.
+            // Arm the second hold only once the whole batch is being asked again.
+            gate.set_nonblocking(true).unwrap();
+            let at_gate = |what: &str, end| run.until(what,end,|| {
+                let log = trace(root);
+                let tail = log[before..].split_once("connected\n")?.1;
+                assert!(!tail.contains("failed ") && !tail.contains("left\n") && !tail.contains("empty\n"),"{tail}");
+                incoming(&gate)
+            });
+            let pause = workriver::link::RETRY_FIRST;
+            for question in ["compare","single"] {
+                let failed = at_gate("retry",End::TestAction);
+                arm(root,question);
+                let from = Instant::now();
+                release(failed);
+                let asked = at_gate(question,End::By(from + pause + READ_BACK));
+                let elapsed = from.elapsed();
+                if question=="compare" { arm(root,"retry"); }
+                release(asked);
+                assert!(elapsed >= pause,"{question} retried after {elapsed:?}, minimum {pause:?}");
+            }
+        }
         let events = run.until("batch handled",End::Event,|| {
             let log = trace(root);
             let events = log[before..].split_once("connected\n")?.1;
@@ -1034,6 +1059,8 @@ pub fn batch_failure(status: u16) {
         } else {
             assert_eq!(before.matches("retry ").count(),2,"{events}");
             assert_eq!((count("compare"),count("single"),count("idle ")),(3,1,3),"{events}");
+            let lost = after.split_once("retry ").unwrap().1.split_whitespace().next().unwrap();
+            assert!(after.contains(&format!("single\nposition {lost} 0\n")),"{events}");
             assert_eq!(marks(&machine),2);
             for (a,_) in &starts {
                 assert!(after.contains(&format!("round {a} 500 \n")),"{events}");

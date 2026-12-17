@@ -255,10 +255,10 @@ impl Machine {
                 }
                 Err(OutputError::Unavailable(error)) if !live => {
                     tracing::warn!(%error,"cannot compare old output");
+                    #[cfg(feature = "stand-in")]
+                    for (a,..) in &heads { self.tap(&format!("retry {a} {error}")); }
                     let at = Instant::now() + wait.after(Duration::ZERO);
                     let starts = heads.into_iter().map(|(a,g,_,_,_)| {
-                        #[cfg(feature = "stand-in")]
-                        self.tap(&format!("retry {a} {error}"));
                         walk.retries.insert(a.clone(),(at,wait));
                         (a,g)
                     }).collect();
