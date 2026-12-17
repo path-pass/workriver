@@ -240,14 +240,8 @@ impl Sqlite {
     }
 
     #[cfg(feature = "stand-in")]
-    pub(crate) fn measure_writes(&self, without_flush: bool) {
-        let store = self.store();
-        let c = store.measured_connection();
-        if without_flush {
-            c.pragma_update(None, "fullfsync", false).unwrap();
-            c.pragma_update(None, "checkpoint_fullfsync", false).unwrap();
-        }
-        super::database::assert_flush_settings(c, cfg!(target_os = "macos") && !without_flush);
+    pub(crate) fn measure_writes(&self) {
+        super::database::assert_flush_settings(self.store().measured_connection(), cfg!(target_os = "macos"));
         self.writer_times.set(()).unwrap();
     }
 

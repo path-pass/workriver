@@ -34,7 +34,7 @@ export function own(page: Page, end: number, hold: boolean) {
 // One independent request per scheduled post. Cap in-flight sockets so that
 // even when the writer falls behind we measure its work and the client queue
 // separately. No retry. "finish" means Node handed the body to the OS.
-export async function traffic(origin: string, source: { token: string; place: string; author?: string }, main: string, start: number, seconds: number, rate: number) {
+export async function traffic(origin: string, source: { token: string; place: string; author: string }, main: string, start: number, seconds: number, rate: number) {
   const prefix = 'load' + crypto.randomUUID().replaceAll('-', '') + '-'
   const sockets = 32
   const agent = new Agent({ keepAlive: true, maxSockets: sockets, maxFreeSockets: sockets })
@@ -75,10 +75,8 @@ export async function traffic(origin: string, source: { token: string; place: st
     try {
       const records = db.prepare(`SELECT m.id, m.text, m.author, m.recipient, d.thing_id
         FROM message m LEFT JOIN delivery d ON d.thing_id=m.id WHERE m.text GLOB ?`).all(prefix + '*')
-      if (source.author) {
-        expect(records.every(r => r.author === source.author), 'load author').toBe(true)
-        expect(records.every(r => r.recipient === null && r.thing_id === null), 'no deliveries for the write load').toBe(true)
-      }
+      expect(records.every(r => r.author === source.author), 'load author').toBe(true)
+      expect(records.every(r => r.recipient === null && r.thing_id === null), 'no deliveries for the write load').toBe(true)
       const ids = new Map(records.map(r => [String(r.id), Number(String(r.text).slice(prefix.length).split(' ')[0])] as const))
       expect(new Set(ids.values()).size).toBe(ids.size)
       return { sockets, started, assigned, sent, answered, ids, errors }

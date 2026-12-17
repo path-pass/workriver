@@ -30,8 +30,6 @@ const profile = process.env.PROFILE ?? 'small'
 const shared = mode === 'output' && profile === 'year' ? process.env.OUTPUT_YEAR : undefined
 const smoke = !!process.env.PERF_SMOKE
 const rate = Number(process.env.RATE ?? 200)
-const withoutFlush = mode === 'flush-control'
-if (withoutFlush && rate !== 200) throw Error('flush control requires RATE=200')
 if (mode === 'traffic' && rate !== 100 && rate !== 200) throw Error('expected RATE=100 or 200')
 const count = Number(process.env.AGENTS ?? 0)
 if (!Number.isInteger(count) || count < 0) throw Error('expected a non-negative AGENTS count')
@@ -53,7 +51,6 @@ async function setup() {
       FROM (SELECT count(*) n FROM message WHERE intent_id IS NOT NULL AND thread_root IS NULL GROUP BY intent_id)`)
   }
   mkdirSync(trace())
-  if (withoutFlush) writeFileSync(trace('without-flush'), '')
   await start()
   if (count) {
     await t.stop()
@@ -437,14 +434,12 @@ function loadAuthor(exclude: string) {
       AND t.kind='agent' AND t.ended_at IS NULL ORDER BY t.created_at DESC LIMIT 1`, exclude)
 }
 
-async function writer() {
-  if (withoutFlush) return { token: await t.auth!(), place: 'project:' + a.project }
+function writer() {
   const row = loadAuthor(a.intent)
   return { token: String(row.secret), place: 'intent:' + row.intent_id, author: String(row.id) }
 }
 
-async function load(start: number, seconds: number, source: Awaited<ReturnType<typeof writer>>) {
-  if (withoutFlush) expect(events().some(e => e[1] === 'main-flush-off'), 'both settings read back off').toBe(true)
+async function load(start: number, seconds: number, source: ReturnType<typeof writer>) {
   const { sockets, started, assigned, sent, answered, ids, errors } = await traffic(t.d.origin, source, main(), start, seconds, rate)
   const writes = events().filter(([,k,id]) => k === 'message' && ids.has(id))
   expect(writes.length).toBe(ids.size)
@@ -466,7 +461,7 @@ async function load(start: number, seconds: number, source: Awaited<ReturnType<t
       waitMs: waits.length ? stats(waits) : null }
   })
   const result = {
-    sockets, seconds, rate, withoutFlush, load: source.author ? 'unaddressed' : 'manager', errors, actual: ids.size,
+    sockets, seconds, rate, load: 'unaddressed', errors, actual: ids.size,
     // Fraction occupied by the load posts alone, through the last in-window commit.
     busy: writes.reduce((us, e, i) => us + (committed[i] < seconds * 1000 ? Number(e[4]) : 0), 0) / (seconds * 1e6),
     started: buckets(started), sent: buckets(sent), answered: buckets(answered), committed: buckets(committed),
@@ -487,7 +482,7 @@ async function load(start: number, seconds: number, source: Awaited<ReturnType<t
 }
 
 function checkThroughput(w: Awaited<ReturnType<typeof load>>) {
-  if (w.withoutFlush || w.rate !== 200) return
+  if (w.rate !== 200) return
   expect(w.submitted, 'posts started in the window').toBe(w.actual)
   // One post can straddle a boundary. It must not accumulate each third.
   let pending = 0
@@ -502,10 +497,10 @@ function checkThroughput(w: Awaited<ReturnType<typeof load>>) {
 }
 
 test('main writes', async () => {
-  test.skip(mode !== 'traffic' && !withoutFlush)
-  const source = await writer()
+  test.skip(mode !== 'traffic')
+  const source = writer()
   const result = await load(Date.now(), smoke ? 2 : 60, source)
-  report({ item: withoutFlush ? 'flush control' : rate === 200 ? 20 : '100/s comparison', browser: 'API', ...result })
+  report({ item: rate === 200 ? 20 : '100/s comparison', browser: 'API', ...result })
   checkThroughput(result)
 })
 
@@ -545,7 +540,7 @@ test('messages on screen', async ({ page, browserName }) => {
         }
         await idle()
       }
-      const source = mode === 'traffic' ? await writer() : undefined
+      const source = mode === 'traffic' ? writer() : undefined
       const first = Date.now()
       if (source) {
         end = first + seconds * 1000

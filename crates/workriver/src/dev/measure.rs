@@ -31,9 +31,7 @@ pub fn service(p: crate::node::Parts) {
     let dir = p.data.join("measure");
     if !dir.is_dir() { return }
     p.output.check_flush();
-    let without_flush = dir.join("without-flush").exists();
-    p.b.measure_writes(without_flush);
-    if without_flush { measure_mark(&dir, "main-flush-off"); }
+    p.b.measure_writes();
     p.b.on_commit(move |_, raised| {
         for id in raised.of::<MessageId>() {
             let [wait, held, commit] = raised.1;
