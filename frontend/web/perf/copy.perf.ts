@@ -426,9 +426,21 @@ async function overlap() {
   return { first, last, lag, pages, catchUpMs: last - connected }
 }
 
-async function load(start: number, seconds: number, token: string) {
+// A user's post without an @ creates a delivery to the channel owner.
+// Use the other live teamlead of the small fixture, on its own held turn.
+// As in tests/entry.rs, use its current generation only in this fresh seed.
+async function writer() {
+  if (withoutFlush) return { token: await t.auth!(), place: 'project:' + a.project }
+  const row = one(main(), `SELECT a.id, a.intent_id, t.secret FROM agent a JOIN token t
+    ON t.agent_id=a.id AND t.generation=a.generation
+    WHERE a.role='teamlead' AND a.state='working' AND a.intent_id<>?
+      AND t.kind='agent' AND t.ended_at IS NULL ORDER BY t.created_at DESC LIMIT 1`, a.intent)
+  return { token: String(row.secret), place: 'intent:' + row.intent_id, author: String(row.id) }
+}
+
+async function load(start: number, seconds: number, source: Awaited<ReturnType<typeof writer>>) {
   if (withoutFlush) expect(events().some(e => e[1] === 'main-flush-off'), 'both settings read back off').toBe(true)
-  const { sockets, started, assigned, sent, answered, ids, errors } = await traffic(t.d.origin, token, main(), a.project, start, seconds, rate)
+  const { sockets, started, assigned, sent, answered, ids, errors } = await traffic(t.d.origin, source, main(), start, seconds, rate)
   const writes = events().filter(([,k,id]) => k === 'message' && ids.has(id))
   expect(writes.length).toBe(ids.size)
   expect(new Set(writes.map(e => e[2])).size).toBe(ids.size)
@@ -442,7 +454,7 @@ async function load(start: number, seconds: number, token: string) {
   const inside = (xs: number[]) => buckets(xs).reduce((a,b) => a+b)
   const writer = (column: number) => stats(writes.map(e => Number(e[column]) / 1000))
   const result = {
-    sockets, seconds, rate, withoutFlush, errors, actual: ids.size,
+    sockets, seconds, rate, withoutFlush, load: source.author ? 'unaddressed' : 'manager', errors, actual: ids.size,
     // Fraction occupied by the load posts alone, through the last in-window commit.
     busy: writes.reduce((us, e, i) => us + (committed[i] < seconds * 1000 ? Number(e[4]) : 0), 0) / (seconds * 1e6),
     started: buckets(started), sent: buckets(sent), answered: buckets(answered), committed: buckets(committed),
@@ -462,8 +474,8 @@ async function load(start: number, seconds: number, token: string) {
 
 test('main writes', async () => {
   test.skip(mode !== 'traffic' && !withoutFlush)
-  const token = await t.auth!()
-  const result = await load(Date.now(), smoke ? 2 : 60, token)
+  const source = await writer()
+  const result = await load(Date.now(), smoke ? 2 : 60, source)
   report({ item: withoutFlush ? 'flush control' : rate === 200 ? 20 : '100/s comparison', browser: 'API', ...result })
   if (!withoutFlush && rate === 200) expect(result.during, 'messages committed in the window').toBe(rate * result.seconds)
 })
@@ -504,11 +516,11 @@ test('messages on screen', async ({ page, browserName }) => {
         }
         await idle()
       }
-      const token = await t.auth!()
+      const source = mode === 'traffic' ? await writer() : undefined
       const first = Date.now()
-      if (mode === 'traffic') {
+      if (source) {
         end = first + seconds * 1000
-        trafficRun = load(first, seconds, token)
+        trafficRun = load(first, seconds, source)
         void trafficRun.catch(() => {}) // Joined in finally, including its error.
       }
       const close = count ? await closeAnother() : undefined
