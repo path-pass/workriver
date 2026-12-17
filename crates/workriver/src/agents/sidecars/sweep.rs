@@ -133,6 +133,14 @@ impl Drop for Guard {
     }
 }
 
+#[derive(Default)]
+pub(super) enum RecordState {
+    #[default]
+    Unopened,
+    Open(Arc<Record>),
+    Closed,
+}
+
 /// What a sweep's worker acts with: the runtime's parts it shares.
 pub(super) struct Exec {
     pub s: Settings,
@@ -140,7 +148,7 @@ pub(super) struct Exec {
     pub hands: Arc<Hands>,
     /// Opened at its first use; one that cannot be is said by every execution that needs it
     /// (each fails, B7), never taken for empty, and opened again at the next.
-    pub record: Mutex<Option<Arc<Record>>>,
+    pub record: Mutex<RecordState>,
     pub running: Arc<Mutex<HashSet<String>>>,
     #[cfg(feature = "stand-in")]
     pub gates: Arc<Mutex<super::Gates>>,
@@ -183,13 +191,15 @@ pub(super) fn look(s: &Settings, markers: Vec<String>) -> Look {
 impl Exec {
     pub(super) fn record(&self) -> Result<Arc<Record>, String> {
         let mut r = guard(&self.record);
-        if let Some(r) = &*r {
-            return Ok(Arc::clone(r));
+        match &*r {
+            RecordState::Open(record) => return Ok(Arc::clone(record)),
+            RecordState::Closed => return Err("the machine's record is closed".into()),
+            RecordState::Unopened => {}
         }
         let agents = self.s.data.join("agents");
         workriver_sidecar::dir::private(&agents, workriver_sidecar::dir::Policy::Repair).map_err(|e| format!("{}: {e}", agents.display()))?;
         let opened = Arc::new(Record::open(&self.s.data).inspect_err(|why| tracing::error!(why, "the record of the executions cannot be opened"))?);
-        *r = Some(Arc::clone(&opened));
+        *r = RecordState::Open(Arc::clone(&opened));
         Ok(opened)
     }
 

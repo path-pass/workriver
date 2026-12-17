@@ -608,6 +608,9 @@ impl Drop for Case {
         if let Some(mut n) = self.node.take() {
             n.stop();
         }
+        if let Some(rt) = &self.rt {
+            rt.release_record();
+        }
         // Its owner, when it has one, ends them as it goes (next).
         if self._owner.is_none() {
             end_all(&self.data);
@@ -2740,6 +2743,7 @@ fn a3() {
 /// A4: the consumer's thread ended by a panic in the runtime's `hang_up_all` (begun again
 /// after a panic, it hangs up every connection first): `node`'s `run` returns the error.
 fn a4() {
+    use workriver_sidecar::process::{FileId, Holds, System, Table};
     let mut c = Case::lead(Opts::default());
     c.spy.panic_hang_up.store(true, Ordering::SeqCst);
     c.panic_next_pass();
@@ -2763,6 +2767,11 @@ fn a4() {
     for writer in writers {
         writer.try_lock().expect("the stopped node released its writer");
     }
+    let record = FileId::at(&c.data.join("agents/machine.sqlite")).unwrap();
+    let held = || System.holds(std::process::id(), record).unwrap();
+    assert_eq!(held(), Holds::Yes);
+    drop(c);
+    assert_eq!(held(), Holds::No);
     let e = r.expect_err("the thread ended by a panic");
     assert!(e.contains("hang_up_all"), "{e}");
 }

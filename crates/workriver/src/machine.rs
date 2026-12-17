@@ -30,6 +30,12 @@ pub struct Machine {
     _lock: std::fs::File,
 }
 
+impl Drop for Machine {
+    fn drop(&mut self) {
+        self.sidecars.release_record();
+    }
+}
+
 impl Machine {
     /// The machine entry in both builds. Only the development entry
     /// lets its caller choose the port of the sidecar listener.
