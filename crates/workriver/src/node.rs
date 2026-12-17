@@ -12,7 +12,7 @@
 //! runtime, made by its caller's function from that handle and the port bound (`node` has no
 //! default runtime); the store's change notice into the handle; the
 //! consumer's thread; then `http` serves (frames that come before the consumer takes them
-//! wait in the queue). A stop closes the listener and joins the thread; no child is
+//! wait in the queue). A stop closes the listener, joins the thread and closes the writers. No child is
 //! signalled.
 //!
 //! The product starts the services from `main.rs`. The machine starts the
@@ -103,6 +103,7 @@ enum Service {
 /// A daemon put together and not started: its store is open and its change notice goes into
 /// the queue, and nothing reads the queue yet.
 pub struct Opened {
+    writers: Writers,
     parts: Parts,
     handle: Handle,
     service: Service,
@@ -123,7 +124,29 @@ pub struct Node {
     server: Option<tokio::runtime::Runtime>,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     addr: SocketAddr,
+    writers: Option<Writers>,
     _lock: File,
+}
+
+/// The callbacks and the consumer need static references to the modules.
+/// Their write connections and file locks belong to the opening that made them.
+pub struct Writers {
+    main: &'static Sqlite,
+    output: Option<&'static Output>,
+}
+
+impl Writers {
+    #[cfg(feature = "stand-in")]
+    pub fn main_only(main: &'static Sqlite) -> Self {
+        Self { main, output: None }
+    }
+}
+
+impl Drop for Writers {
+    fn drop(&mut self) {
+        self.main.close_writer();
+        if let Some(output) = self.output { output.close_writer(); }
+    }
 }
 
 /// Only the development build makes the directory. Both builds refuse it
@@ -230,6 +253,8 @@ impl Node {
 
     fn assemble(s: Settings, lock: File, shared: Arc<Sqlite>, output: Output, make: impl FnOnce(&Handle, u16, Arc<Sqlite>) -> Service) -> anyhow::Result<Opened> {
         let b: &'static Sqlite = leak::<Arc<Sqlite>>(Arc::clone(&shared));
+        let output = leak(output);
+        let writers = Writers { main: b, output: Some(output) };
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
         crate::files::remove_unnamed(b, &crate::files::dir(&s.data)).context("the attachments no row names cannot be removed")?;
         let instance = Instance::new();
@@ -266,13 +291,13 @@ impl Node {
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
-        let parts = Parts { b, output: leak(output), me, data, here, chat, agents, deliveries, facts, work, merges };
+        let parts = Parts { b, output, me, data, here, chat, agents, deliveries, facts, work, merges };
         match &service {
             Service::Data(server) => server.connect(parts, handle.clone()),
             #[cfg(feature = "stand-in")]
             Service::Local(_) => {}
         }
-        Ok(Opened { parts, handle, service, listener, instance, timings: s.timings, lock })
+        Ok(Opened { writers, parts, handle, service, listener, instance, timings: s.timings, lock })
     }
 
 }
@@ -315,7 +340,9 @@ impl Opened {
     pub fn start(self) -> anyhow::Result<Node> {
         let server = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("workriver-http").build().context("the listener's runtime cannot start")?;
         if matches!(&self.service, Service::Data(_)) { self.listen(&server)?; }
-        let Opened { parts, handle, service, listener, instance, timings, lock } = self;
+        // writers last: bindings drop in reverse, so on an error return below the writers
+        // close before the lock goes.
+        let Opened { parts, handle, service, listener, instance, timings, lock, writers } = self;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?
@@ -340,7 +367,7 @@ impl Opened {
         Ok(Node {
             #[cfg(feature = "stand-in")]
             output_notice,
-            parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, _lock: lock })
+            parts, handle, daemon, server: Some(server), shutdown: Some(tx), addr, writers: Some(writers), _lock: lock })
     }
 }
 
@@ -368,8 +395,8 @@ impl Node {
         self.daemon.join()
     }
 
-    /// The listener closes, then the consumer's thread is stopped and joined. No child is
-    /// signalled.
+    /// Close the listener, stop and join the consumer, then close both writers.
+    /// No child is signalled.
     pub fn stop(&mut self) {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
@@ -378,6 +405,7 @@ impl Node {
             rt.shutdown_timeout(std::time::Duration::from_secs(2));
         }
         let _ = self.daemon.stop();
+        self.writers.take();
     }
 }
 

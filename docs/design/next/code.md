@@ -238,7 +238,7 @@ the page service, and the machine service on every machine. Every module below b
 | `files` (N4) | `attachment`; the bytes on disk | Attach in a post's unit; an attachment's row and bytes by its message's right | The entry |
 | `http` | The page service: its listener; the sign-in form and its library ([services.md](services.md) 4.2), whose rows are `access`'s; the subscribers of change notices | The routes; the static page | — |
 | `cli` | None | The command tree; an agent's command goes to its machine's service (services.md section 7); prints | — |
-| `node` | None | Assembly only: opens the store, wires the modules, starts them | `main` |
+| `node` | None | Assembly only: opens the store, wires the modules, starts them and closes both writers on stop | `main` |
 
 - `cli` speaks only to the API: an agent's command to its machine's service, and
   `workriver account password` to the data service's listener on `127.0.0.1`

@@ -138,6 +138,10 @@ fn body(c: &Connection, agent: &str, file: &str, seq: u64) -> Result<serde_json:
 }
 
 impl Output {
+    pub(crate) fn close_writer(&self) {
+        self.writer.lock().unwrap_or_else(PoisonError::into_inner).close();
+    }
+
     /// One snapshot. Walk just the headers in index order. Sum bytes of a
     /// split row before deciding whether to fetch any of its body.
     pub(crate) fn page(&self, agent: &AgentId, from: &Where, limit: usize) -> Result<OutputPage> {
