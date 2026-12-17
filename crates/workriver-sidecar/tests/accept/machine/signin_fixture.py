@@ -29,6 +29,7 @@ case is read.
 import http.server
 import json
 import re
+import socketserver
 import ssl
 import sys
 import threading
@@ -93,7 +94,8 @@ class Fixture:
                     return lambda: fixture.handle(self)
                 raise AttributeError(name)
 
-        class Server(http.server.ThreadingHTTPServer):
+        # HTTPServer binds with a reverse lookup. The handler needs only the loopback socket.
+        class Server(socketserver.ThreadingTCPServer):
             daemon_threads = True
             allow_reuse_address = True
 
@@ -109,7 +111,7 @@ class Fixture:
                 if isinstance(e, (ConnectionError, ssl.SSLEOFError, ssl.SSLZeroReturnError, TimeoutError)):
                     return
                 with fixture.lock:
-                    fixture.log.append({"t_ms": fixture.ms(), "route": "connection-error", "status": 0,
+                    fixture.log.append({**fixture.stamp(), "route": "connection-error", "status": 0,
                                         "why": f"{type(e).__name__}: {e}"[:200]})
 
         self.server = Server((host, port), Handler)
@@ -124,8 +126,9 @@ class Fixture:
         self.server.shutdown()
         self.server.server_close()
 
-    def ms(self):
-        return int((time.monotonic() - self.t0) * 1000)
+    def stamp(self):
+        us = self.us()
+        return {"t_us": us, "t_ms": us // 1000}
 
     def us(self):
         """The fixture's clock in microseconds, for ordering against the driver's frames (read on
@@ -161,7 +164,7 @@ class Fixture:
     def handle(self, h):
         host = (h.headers.get("host") or "").split(":")[0].lower()
         path, _, query = h.path.partition("?")
-        entry = {"t_ms": self.ms(), "t_us": self.us(), "wall": round(time.time(), 3), "host": host, "method": h.command,
+        entry = {**self.stamp(), "wall": round(time.time(), 3), "host": host, "method": h.command,
                  "path": path, "query": bool(query)}
         body = b""
         try:

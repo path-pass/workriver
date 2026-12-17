@@ -24,10 +24,14 @@ fn fifo(path: &Path) -> fs::File {
 fn forked(wait: bool) {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
-    // Even a failing test releases the child by closing the writer.
-    let _release = fifo(&root.join("hold"));
+    // Open both ends in the program before it forks. Even a child first
+    // scheduled after the answer inherits the read end and can report.
+    let release = fifo(&root.join("hold"));
+    let writer = fifo(&root.join("report"));
+    let mut report = fs::File::open(root.join("report")).unwrap();
     program(&root.join("claude"), &format!(r#"
-(read line < "$PATH/hold") &
+exec 3>"$PATH/report" 4<"$PATH/hold"
+(read line <&4; echo survived >&3) &
 echo "$$ $!" > "$PATH/pids"
 echo '2.1.340 (Claude Code)'
 {}
@@ -36,9 +40,13 @@ echo '2.1.340 (Claude Code)'
     let result = ok(post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"}]})));
     let pids = fs::read_to_string(root.join("pids")).unwrap();
     let [parent, child]: [u32; 2] = pids.split_whitespace().map(|p| p.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap();
-    for pid in [parent, child] {
-        assert!(System.row(pid).unwrap().is_none_or(|r| r.exited), "{pid} still running at {result}");
-    }
+    // The machine waits for the program. Its group kill stops the child
+    // from doing any more work before the kernel necessarily shows an exit.
+    assert!(System.row(parent).unwrap().is_none_or(|r| r.exited), "program {parent} still running at {result}");
+    drop(release);
+    drop(writer);
+    let mut byte = [0];
+    assert_eq!(report.read(&mut byte).unwrap(), 0, "child {child} survived at {result}");
     if wait { assert_eq!(result["programs"][0]["reason"], "timeout") }
     else { assert_eq!(result["programs"][0]["version"], "2.1.340") }
 }
@@ -49,16 +57,37 @@ fn w33_forked_child_holding_stdout_does_not_delay_the_version() { forked(false) 
 #[test]
 fn w33_forked_child_and_program_end_at_the_bound() { forked(true) }
 
+// Block until the program reports in. An HTTP answer or disconnect
+// before that point must fail the test even if no program was started.
+fn checking(root: &Path, port: u16, token: &str, body: Value) -> (TcpStream, fs::File) {
+    use std::os::fd::AsRawFd;
+    let path = root.join("entered");
+    let _writer = fifo(&path);
+    let mut pipe = fs::File::open(path).unwrap();
+    let reply = send_request(port, "POST", &route(), &[("Authorization", &format!("Bearer {token}"))], Some(&body.to_string()));
+    let input = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    let mut fds = [input(pipe.as_raw_fd()), input(reply.as_raw_fd())];
+    let timeout = reply.read_timeout().unwrap().unwrap().as_millis().try_into().unwrap();
+    // SAFETY: both descriptors and both poll entries live through the call.
+    let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
+    assert!(n >= 0, "{}", std::io::Error::last_os_error());
+    assert_eq!(fds[1].revents, 0, "answered before the program's marker");
+    assert_eq!(fds[0].revents, libc::POLLIN, "no program marker");
+    pipe.read_exact(&mut [0]).unwrap();
+    (reply, pipe)
+}
+
 fn changes_group(root: &Path) -> fs::File {
     assert!(Path::new("/usr/bin/perl").is_file(), "these tests need /usr/bin/perl");
     let file = root.join("claude");
     fs::write(&file, r#"#!/usr/bin/perl
 setpgrp(0, getpgrp(getppid())) or die;
-open(my $pid, '>', "$ENV{PATH}/writing") or die;
+open(my $hold, '<', "$ENV{PATH}/hold") or die;
+open(my $pid, '>', "$ENV{PATH}/pid") or die;
 print $pid "$$";
 close $pid;
-rename("$ENV{PATH}/writing", "$ENV{PATH}/pid") or die;
-open(my $hold, '<', "$ENV{PATH}/hold") or die;
+open(my $entered, '>', "$ENV{PATH}/entered") or die;
+syswrite($entered, "x") or die;
 <$hold>;
 "#).unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
@@ -86,23 +115,18 @@ fn w33_a_program_that_changes_groups_ends_within_the_bound_even_offline() {
     let root = tmp.path();
     let _release = changes_group(root);
     let mut s = start(root);
-    let stream = send_request(s.port, "POST", &route(), &[("Authorization", &format!("Bearer {}", s.standing()))],
-        Some(r#"{"programs":[{"harness":"claude"}]}"#));
-    stream.set_nonblocking(true).unwrap();
-    while !root.join("pid").exists() {
-        assert_eq!(stream.peek(&mut [0]).expect_err("answered before the move").kind(), std::io::ErrorKind::WouldBlock);
-        std::thread::yield_now();
-    }
+    let (_reply, mut pipe) = checking(root, s.port, &s.standing(), json!({"programs":[{"harness":"claude"}]}));
     let pid = fs::read_to_string(root.join("pid")).unwrap().parse().unwrap();
-    let start = System.row(pid).unwrap().unwrap().start;
+    assert!(!System.row(pid).unwrap().unwrap().exited);
     s.pair.child.kill().unwrap();
     s.pair.child.wait().unwrap();
-    // Either cancellation or the program's own timeout can end it.
-    let by = Instant::now() + Duration::from_secs(5) + Duration::from_secs(2);
-    while runs(&System, pid, start).unwrap() {
-        assert!(Instant::now() < by, "program {pid} still running past the bound");
-        std::thread::yield_now();
-    }
+    // Either cancellation or the program's own timeout can end it. It
+    // keeps the writer until it dies, blocked on the hold pipe.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = tx.send(pipe.read(&mut [0])); });
+    let bound = Duration::from_secs(5) + Duration::from_secs(2);
+    let end = rx.recv_timeout(bound).unwrap_or_else(|e| panic!("program {pid} still running past the bound: {e}"));
+    assert_eq!(end.unwrap(), 0, "program {pid} still writing");
     assert!(s.pair.machine.as_mut().unwrap().try_wait().unwrap().is_none());
 }
 
@@ -126,29 +150,25 @@ fn during_confirmation(sign_out: bool) {
     let first = ok(post(s.port, &route(), &page, &json!({"programs":[{"harness":"claude"}]})));
     assert_eq!(first["programs"][0]["version"], "2.1.340");
     program(&claude, r#"
-> "$PATH/entered"
-read line < "$PATH/release" || exit 1
+exec 3<"$PATH/release"
+printf x > "$PATH/entered"
+read line <&3 || exit 1
 echo 2.1.340
 "#);
     let port = s.port;
     let user = s.standing();
-    std::thread::scope(|scope| {
-        let second = scope.spawn(|| post(port, &route(), &page, &json!({"confirm":first["request"]})));
-        let entered = root.join("entered");
-        while !entered.exists() {
-            assert!(!second.is_finished(), "confirmation returned before the second run");
-            std::thread::yield_now();
-        }
-        if sign_out {
-            ok(post(port, "/api/sign-out", &page, &json!({})));
-        } else {
-            ok(post(port, &route(), &user, &json!({"programs":[{"harness":"codex"}]})));
-        }
-        writeln!(release, "go").unwrap();
-        let a = second.join().unwrap();
-        assert_eq!(a.status, if sign_out { 401 } else { 422 }, "{}", a.body);
-        if !sign_out { assert_eq!(a.code(), "projects.check_again") }
-    });
+    let (mut second, _) = checking(root, port, &page, json!({"confirm":first["request"]}));
+    if sign_out {
+        ok(post(port, "/api/sign-out", &page, &json!({})));
+    } else {
+        ok(post(port, &route(), &user, &json!({"programs":[{"harness":"codex"}]})));
+    }
+    writeln!(release, "go").unwrap();
+    let mut raw = Vec::new();
+    second.read_to_end(&mut raw).unwrap();
+    let a = parse(&raw);
+    assert_eq!(a.status, if sign_out { 401 } else { 422 }, "{}", a.body);
+    if !sign_out { assert_eq!(a.code(), "projects.check_again") }
     assert_eq!(ok(get(port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
 }
 

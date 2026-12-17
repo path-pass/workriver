@@ -34,6 +34,9 @@ pub(crate) struct Store {
 }
 
 impl Store {
+    #[cfg(any(test, feature = "stand-in"))]
+    pub(super) fn measured_connection(&self) -> &Connection { &self.conn }
+
     /// Opens (creating it if new) the database at `path`, migrates it to the newest version
     /// of `schema`, and refuses it when its real tables are not the registered ones: before a
     /// migration, after each step, and at the newest version.
@@ -83,7 +86,11 @@ impl Store {
     /// Runs `f` in one write transaction and commits it when `f` succeeds, returning beside
     /// `f`'s value the tables whose rows it changed. A failure anywhere, a panic included,
     /// rolls back everything.
-    pub(crate) fn write<T, E: From<Error>>(&self, f: impl FnOnce(&Connection) -> Result<T, E>) -> Result<(T, Vec<String>), E> {
+    pub(crate) fn write<T, E: From<Error>>(
+        &self,
+        #[cfg(feature = "stand-in")] commit_us: Option<&mut u128>,
+        f: impl FnOnce(&Connection) -> Result<T, E>,
+    ) -> Result<(T, Vec<String>), E> {
         let conn = &self.conn;
         let tx = local::begin(conn)?;
         let out = self.guard.around(|| f(conn))?;
@@ -91,7 +98,11 @@ impl Store {
             return Err(Error::TransactionLost.into());
         }
         let changed = self.guard.take_changed();
+        #[cfg(feature = "stand-in")]
+        let timing = commit_us.map(|us| (us, std::time::Instant::now()));
         tx.commit().map_err(Error::from)?;
+        #[cfg(feature = "stand-in")]
+        if let Some((us, start)) = timing { *us = start.elapsed().as_micros(); }
         Ok((out, changed))
     }
 }
@@ -122,7 +133,7 @@ fn claim(path: &Path) -> Result<File> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "stand-in"))]
 pub(super) fn assert_flush_settings(c: &Connection, fullfsync: bool) {
     let get = |key| c.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
     let on = i64::from(fullfsync);

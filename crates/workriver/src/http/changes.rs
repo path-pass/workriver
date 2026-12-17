@@ -50,6 +50,8 @@ struct Sub {
 /// The subscribers of this daemon's change stream, by a number of their own.
 #[derive(Default)]
 pub struct Changes {
+    #[cfg(feature = "stand-in")]
+    pub output_notice: Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>,
     subs: Mutex<HashMap<u64, Weak<Sub>>>,
     next: AtomicU64,
 }
@@ -69,8 +71,16 @@ impl Drop for Held {
 }
 
 impl Changes {
+    #[cfg(feature = "stand-in")]
+    #[inline(never)]
+    fn trace_output_notice(&self) {
+        if let Some(notice) = self.output_notice.get() { notice(); }
+    }
+
     /// Joins `kind` into every live subscriber's pending notice and wakes it.
     pub fn publish(&self, kind: &'static str) {
+        #[cfg(feature = "stand-in")]
+        if kind == "output" { self.trace_output_notice(); }
         let subs = self.subs.lock().unwrap_or_else(PoisonError::into_inner);
         for s in subs.values().filter_map(Weak::upgrade) {
             s.pending.lock().unwrap_or_else(PoisonError::into_inner).insert(kind);
@@ -130,10 +140,10 @@ impl Changes {
         workriver_chat::watch(b, Box::new(move |_| f()));
         parts.deliveries.watch(Box::new(to("deliveries")));
         projects::watch(b, Box::new(to("projects")));
+        assert!(parts.output.changed.set(Box::new(to("output"))).is_ok());
     }
 
-    /// What the daemon's consumer raises with no record changed (no owner's `watch` says
-    /// it): the kind `output`, an agent's output grew; `agents`, a look moved an agent's line.
+    /// A look moved an agent’s line without changing a record.
     pub fn on_consumer(self: &Arc<Changes>, handle: &crate::agents::Handle) {
         let c = Arc::clone(self);
         handle.on_notice(Box::new(move |kind| c.publish(kind)));

@@ -40,7 +40,7 @@ fn a_file_of_another_format_is_unreadable_to_every_reader() {
     let before = std::fs::read(&path).unwrap();
     assert!(matches!(Writer::open(&path, 2), Err(OpenError::Format(f)) if f == "1"));
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file was written to");
-    assert!(Reader::open(&path).is_err());
+    assert!(matches!(Reader::open(&path), Err(OpenError::Format(f)) if f == "1"));
     // A file this version makes is of its format.
     let made = dir.path().join("made.sqlite");
     Writer::open(&made, 1).unwrap();

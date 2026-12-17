@@ -3,6 +3,7 @@
 //! this machine, its harnesses and a profile of made-up data through the owners'
 //! functions. Nothing of the product names this module.
 
+pub mod measure;
 pub mod seed;
 pub mod serve;
 pub mod user;

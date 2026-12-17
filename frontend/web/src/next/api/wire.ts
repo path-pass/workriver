@@ -246,8 +246,7 @@ status: string, add: number, del: number, omitted: boolean, patch?: string, };
 export type FileRefusal = "older";
 
 /**
- * `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
- * read on the agent's machine; a file request's `item` too (R13), null while not recorded.
+ * `GET /api/approvals/{id}/request` (R11): the request whole at the data service; a file request's `item` too (R13), null while not recorded.
  * A row of an agent's file: its place and its body as the file holds it.
  */
 export type FileRow = { seq: number, generation: number, turn: number, at: string, body: unknown, };
@@ -619,12 +618,14 @@ export type OutputItem = { seq: number, generation: number, turn: number, kind: 
 /**
  * A page of an agent's output (R13): its rows, where it was read up to forward, the
  * positions of more each way while more remains, and whether its file was replaced.
+ * When stopped, "source" means the machine could not read the file.
+ * Otherwise the reason is the data service's refusal verbatim.
  */
 export type OutputPage = { items: Array<OutputItem>, upto: string, older?: string, newer?: string, 
 /**
  * There only when it was.
  */
-file_changed?: boolean, };
+file_changed?: boolean, stopped?: string, };
 
 /**
  * One row of the output with its frame.

@@ -185,7 +185,8 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   act. At M1 and on a launch report the data service checks for a missing agent
   or a higher start number (machines.md 7.3). Either pauses writes of work and
   leaves the connection in place. Only a whole opening that passes the checks
-  replaces a bound connection.
+  replaces a bound connection. Once the opening has committed and the
+  connection is bound, the first text frame back is `"opened"` (machines.md 3.4).
   A machine id absent from the records is refused at upgrade. At most four
   upgrades wait for M1. To make room, the data service ends the oldest opening
   still waiting, whatever machine it names. M1 must arrive
@@ -210,8 +211,8 @@ process of the same account" ([runtime.md](runtime.md) 4.1).
   a field that is not known is ignored; a deprecated API is kept for a time; backward
   compatible from the cutover to main. A machine and the data service of different
   program versions work together, and each machine is upgraded when the user chooses.
-  There is no frame of the connection's own, nothing is negotiated, and no version is
-  refused.
+  M1 and its confirmation are part of that first version. Nothing is
+  negotiated and no version is refused.
 - **Heartbeat and reconnect** **(manager: first values)**: a ping every 10 s; the
   connection is lost after 30 s of silence, on either side. A byte received counts
   even before its frame is complete. A write ends the link if no byte of it goes
@@ -427,6 +428,11 @@ off".
 | An agent's output; an approval's whole request | **The data service** (U4): rows of its output file |
 | An attachment's bytes | **The data service** (U22) |
 
+The one-machine measurements in [perf.md](perf.md) section 5 distinguish
+the source commit, the copy's commit, the ordinary read and the visible
+result. Timing the ordinary read uses the same permissions and routes
+as the page. The measurement adds no request or grant to the service.
+
 ### 6.5 A machine that is removed
 
 Only an `active` machine is served (section 5.1), so for a `removed` machine nothing is
@@ -504,17 +510,50 @@ was given each start's tokens with the order to start it; the token itself is no
    `raw`. A row larger than a page is sent in pieces by the reader's `part`; a row that
    cannot be read is sent as that; a page with no rows moves the position to the `seq`
    the read looked up to.
-3. The data service appends to the output file in one transaction per page and moves the
-   position with it.
-4. The page is told that output changed, and reads after the last position it has.
+3. M7 (machines.md 3.4) asks for the committed position first. A page names
+   `after` and `through`. Every whole row lies in `(after, through]`. The limit
+   counts body bytes, excluding the envelope. Before a large row, the sender
+   finishes the preceding rows and any skipped frames. Each piece ends between
+   UTF-8 characters and travels alone. A non-final piece names `after` and the
+   row at `after + 1`. Only the last travels as a page through that row.
+   The data service commits each page or piece before answering. Only a complete
+   row advances the position past it. On 2026-12-16 the manager chose to
+   resume by bytes. After interruption the sender queries again, reads from
+   the number of bytes already stored for the next row and numbers its next
+   piece one above the count stored. This works even if the cut changes.
+   A piece with a different starting offset gets the current position and
+   prefix back without a write, just like a replayed page.
+4. Committing a later `seq` clears any stop for the agent and publishes `output`.
+   The page reads after the position it has. A hello or head starts sending
+   but announces nothing to the page. Neither does a rollback, replay, gap
+   or unfinished row. An entire page of skipped frames advances the position.
+5. On 2026-12-16 the user chose one line at the end of that agent's output
+   when the data service refuses a page or the machine cannot read the file.
+   The data service keeps the last reason per agent in memory and
+   publishes the same `output` notice on the first report or a change of reason. R13 reads
+   carry the reason even when no new row arrived. A restart forgets it and
+   the walk on reconnect reports the problem again if it remains. A temporary
+   failure or a machine being offline adds no line.
 
 - **A row of output is named by its agent, its file and its `seq`** (S8). A file made
   again has another identity and a `seq` that starts over; the data service notes each
-  file of an agent in the order it first stores from it. A reader's position is the
-  file's order and a `seq`, so every row is reached once, in order, across files. A row sent in pieces is stored as its pieces, the piece's number in the key (a whole row is piece 0); a row that cannot be read is stored as one marked row without a body **(designer)**.
-- **Output yields to everything else**: a page of it is sent only when nothing else
-  waits. So it has no bound on how far behind it can be, and a row the main file already
-  names (an approval's whole request) shows "not arrived yet" until it comes.
+  file in the order it first receives a page from it. The manager left history
+  across files to L4. For now a reader sees the current file only. A row sent in pieces is stored as its pieces, the piece's number in the key (a whole row is piece 0); a row that cannot be read is stored as one marked row without a body **(designer)**.
+- The manager chose one background sender. On each connection it listens for
+  new output before walking the local instance directories, including those
+  whose sidecars never come back. The hello names the agent, the file gives
+  its identity. A hello, a head, a disconnect or a child exit puts the agent
+  in the queue once. Taking its turn clears its place, so another head during
+  the read or the answer can put it back. There is no periodic walk. On
+  2026-12-16 the manager chose to retry an unavailable exchange for that
+  agent alone (machines.md 3.4). An approval may be waiting in the very
+  page that failed, with no new row to announce it again.
+- **Output yields to everything else**. Before starting the next page or
+  piece the sender waits for the machine's report queue to be empty. It
+  takes one page or piece per agent in turn. This does not interrupt a page
+  in flight or say when a close in the other direction was written. There
+  is no bound on how far output can fall behind. An approval waits its turn
+  with the rest of the file.
 - While an agent's machine is cut off, its output is shown up to the last row that
   arrived.
 
@@ -525,6 +564,7 @@ was given each start's tokens with the order to start it; the token itself is no
 | The mapped rows | Kept | Kept |
 | `raw` | Kept, whole | Not there in this version. Shown only while the machine can be reached |
 | `delta` rows | Kept | Kept. Removing them is considered only if their measured share is large |
+| Delivery entries and frame rows | Kept | Never sent as output |
 | Attachments | — | Their bytes, in a directory beside the two files |
 
 Nothing is deleted anywhere in this version. The always-on machine's disk holds the

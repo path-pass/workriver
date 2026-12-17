@@ -10,9 +10,9 @@ license.workspace = true
 workriver-scan.workspace = true
 # The next model (src/lib.rs): the unit of work its ports name.
 workriver-unit = { workspace = true, features = ["serde"] }
-# The next model's store (src/store/, services.md U6): its one SQLite database, with the
-# update hook that notes what each write changed, and its errors.
-rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
+# The store (services.md U6). The update hook notes what each write changed.
+# fallible_uint checks the sidecar's u64 row numbers against SQLite's signed integers.
+rusqlite = { version = "0.43.0", features = ["bundled", "hooks", "fallible_uint"] }
 thiserror.workspace = true
 # Chat (docs/design/next/chat.md): `access` builds its scope and routing, `work` and
 # `merges` post their notices through it.

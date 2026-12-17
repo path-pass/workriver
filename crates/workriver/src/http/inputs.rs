@@ -143,8 +143,7 @@ async fn approval(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<St
     .await
 }
 
-/// `GET /api/approvals/{id}/request` (R11): the request whole, as the agent's file holds it,
-/// read on the agent's machine; a file request's `item` too (R13), null while not recorded.
+/// `GET /api/approvals/{id}/request` (R11): the request whole at the data service; a file request's `item` too (R13), null while not recorded.
 /// A row of an agent's file: its place and its body as the file holds it.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -185,7 +184,7 @@ pub(super) struct RequestWhole {
 async fn request(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>) -> Answer<RequestWhole> {
     let id = approval_id(&id)?;
     blocking(move || {
-        let p = views::approval_request(e.parts.b, &called.caller, e.parts.data, e.parts.me, &id)?;
+        let p = views::approval_request(e.parts.b, &called.caller, e.parts.output, e.parts.me, &id)?;
         let request = RequestRow { row: (&p.request).into(), approval: p.approval };
         Ok(axum::Json(RequestWhole { request, item: p.item.as_ref().map(|i| i.as_ref().map(FileRow::from)) }))
     })

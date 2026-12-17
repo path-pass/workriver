@@ -828,7 +828,7 @@ For an agent and a start there are three answers:
 | Answer | Means |
 |---|---|
 | `alive` | A sidecar of that start is connected (bound by its `hello`) |
-| `dead` | **Known**: the sidecar said so (`state` `stopped`, `closed`), or the machine service's observation shows it (the instance lock is free and the sidecar and harness are gone), or its machine service's restart ended it ([services.md](services.md) 5.3). Detached tool children can survive them and are handled by the marker sweep. N2 says which observations count; a missing connection is never one |
+| `dead` | **Known**: the sidecar said so (`state` `stopped`, `closed`), or the machine service's observation shows it (the harness is gone and the instance lock is free, so no sidecar can still act for the agent, even while its process is exiting), or its machine service's restart ended it ([services.md](services.md) 5.3). Detached tool children can survive them and are handled by the marker sweep. N2 says which observations count; a missing connection is never one |
 | `not known` | Everything else: no connection yet after a restart of the data service, a lock held with no connection, a machine that is cut off or cannot answer |
 
 | Who asks | `alive` | `dead` | `not known` |

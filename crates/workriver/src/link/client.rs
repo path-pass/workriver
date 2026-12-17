@@ -14,6 +14,32 @@ use super::wire::{self, Frame, Link, Opening, SILENCE, Socket};
 use crate::ids::{AgentId, MachineId};
 use crate::store::machine::Record;
 
+mod output;
+#[cfg(feature = "dev")]
+pub(crate) use output::seed;
+pub use output::{OutputError, OutputSender};
+
+pub(crate) fn backoff() -> Backoff {
+    Backoff::new(super::RETRY_FIRST, SILENCE)
+}
+
+pub(super) async fn opening_confirmation(link: &mut Link,
+    #[cfg(feature = "stand-in")] tap: Option<crate::agents::sidecars::OutputTap>) -> anyhow::Result<()> {
+    let reason = match time::timeout(SILENCE, link.read()).await {
+        Ok(frame) => {
+            if frame?.decode::<String>().is_ok_and(|text| text == wire::OPENED) {
+                #[cfg(feature = "stand-in")]
+                if let Some(at) = tap { at("confirmed") }
+                return Ok(())
+            }
+            "expected the opening confirmation"
+        }
+        Err(_) => "no opening confirmation within 30 seconds",
+    };
+    tracing::warn!(reason, "machine link opening failed");
+    anyhow::bail!(reason)
+}
+
 pub(super) async fn connect(path: &Path, id: &MachineId) -> anyhow::Result<Socket> {
     let mut request = format!("ws://localhost{}", wire::ENDPOINT).into_client_request()?;
     request.headers_mut().insert(wire::MACHINE, id.as_str().parse()?);
@@ -59,8 +85,11 @@ impl Client {
     async fn exchange(link: &mut Link, opening: Frame, table: String, machine: &crate::machine::Machine) -> anyhow::Result<()> {
         use crate::agents::{Conn, Runtime};
         use wire::Down;
-        let reports = machine.connected();
         link.send(opening).await?;
+        opening_confirmation(link, #[cfg(feature = "stand-in")] machine.sidecars.gates().output).await?;
+        #[cfg(feature = "stand-in")]
+        if let Some(at) = machine.sidecars.gates().connected { at(); }
+        let reports = machine.connected();
         link.exchange(reports, Frame::encode, async |down| {
             match down.decode()? {
                 Down::Order(order) => machine.submit(order).await?,
@@ -117,7 +146,7 @@ impl Client {
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
-        let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
+        let mut retry = backoff();
         loop {
             let lived = match self.open(path, remaining).await {
                 Err(e) => {
@@ -144,20 +173,29 @@ impl Client {
     }
 }
 
-pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
+async fn response(stream: &mut UnixStream) -> anyhow::Result<(u16, Vec<u8>)> {
     let mut reader = crate::http::response::Reader::default();
     let mut buf = [0; 4096];
     loop {
         let n = stream.read(&mut buf).await?;
         if let Some((status, body)) = reader.push(&buf[..n])? {
             anyhow::ensure!(stream.read(&mut buf).await? == 0, "unexpected bytes after the answer");
-            return Ok(match (status, body.as_slice()) {
-                (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
-                (401, b"") => StatusCode::UNAUTHORIZED,
-                _ => StatusCode::SERVICE_UNAVAILABLE,
-            });
+            return Ok((status, body));
         }
     }
+}
+
+fn confirmation((status, body): (u16, Vec<u8>)) -> StatusCode {
+    match (status, body.as_slice()) {
+        (200, bytes) if bytes == wire::CONFIRMED.as_bytes() => StatusCode::OK,
+        (401, b"") => StatusCode::UNAUTHORIZED,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
+    response(stream).await.map(confirmation)
 }
 
 pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &crate::access::Secret) -> StatusCode {
@@ -170,13 +208,29 @@ pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &c
 }
 
 async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {
+    exchange_post(path, request, body, #[cfg(feature = "stand-in")] None).await.map(confirmation).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+
+#[cfg(feature = "stand-in")]
+#[inline(never)]
+fn hold_output_half(tap: &crate::agents::sidecars::OutputTap) { tap("half"); }
+
+async fn exchange_post(path: &Path, request: &str, body: &[u8],
+    #[cfg(feature = "stand-in")] tap: Option<&crate::agents::sidecars::OutputTap>) -> anyhow::Result<(u16, Vec<u8>)> {
     let call = async {
         let mut stream = UnixStream::connect(path).await?;
         stream.write_all(request.as_bytes()).await?;
+        #[cfg(feature = "stand-in")]
+        let body = if let Some(tap) = tap {
+            let (first, rest) = body.split_at(body.len()/2);
+            stream.write_all(first).await?;
+            hold_output_half(tap);
+            rest
+        } else { body };
         stream.write_all(body).await?;
-        answer(&mut stream).await
+        response(&mut stream).await
     };
-    time::timeout(crate::http::HEAD_WITHIN, call).await.ok().and_then(Result::ok).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    time::timeout(crate::http::HEAD_WITHIN, call).await?
 }
 
 fn json_post(resource: &str, machine: &MachineId, table: &str, bytes: usize) -> String {
@@ -192,7 +246,7 @@ pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcom
 }
 
 async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
-    let mut retry = Backoff::new(Duration::from_secs(1), SILENCE);
+    let mut retry = backoff();
     while post(path, request, body).await != StatusCode::OK {
         time::sleep(retry.after(Duration::ZERO)).await;
     }

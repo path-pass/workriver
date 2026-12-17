@@ -241,12 +241,17 @@ pub struct Sidecars {
     exec: Arc<sweep::Exec>,
 }
 
+#[cfg(feature = "stand-in")]
+pub type OutputTap = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Where a test holds a spawn (sidecar.md 14.1.2, N1): with the lock held, after
 /// `launch.json` is written and before the fork; and in the child, after its fork and before
 /// its exec.
 #[cfg(feature = "stand-in")]
 #[derive(Clone, Default)]
 pub struct Gates {
+    pub output: Option<OutputTap>,
+    pub connected: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Called in the daemon after `launch.json` is written, before the fork.
     pub written: Option<Arc<dyn Fn() + Send + Sync>>,
     /// After fork, make `.0` and wait for `.1`. Cancel if the case loses its lock on `.2`.

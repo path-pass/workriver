@@ -115,9 +115,6 @@ pub struct Handled {
     pub remind_at: Option<SystemTime>,
     /// What failed in this handling (logged, and left for the next event).
     pub failures: Vec<String>,
-    /// A bound sidecar said its output grew (its `head`, in a frame or at its `hello`): the
-    /// page is told (page.md 14.3, the kind `output`).
-    pub output: bool,
     /// A look moved what an agent's line reads (page.md 5.3 rows 1 to 3, 8 and 9): the page is
     /// told (the kind `agents`).
     pub agents: bool,
@@ -286,7 +283,6 @@ impl Consumer {
         }
         match event {
             Event::Connected { conn, agent, generation, hello } => {
-                out.output = true;
                 let r = self.connected(ag, conn, &agent, generation, &hello, &mut out);
                 self.failed(ag, &agent, r, &mut out);
             }
@@ -299,7 +295,6 @@ impl Consumer {
                     ag.runtime.hang_up(conn);
                     return out;
                 };
-                out.output = matches!(frame, ToDaemon::Head { .. });
                 let r = self.apply(ag, &agent, b.generation, &b.file, &frame);
                 self.failed(ag, &agent, r, &mut out);
             }

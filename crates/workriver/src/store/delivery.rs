@@ -156,6 +156,8 @@ fn user_orders(conn: &Connection, agent: &AgentId) -> Result<Vec<Delivery>, Faul
 
 impl Port for Sqlite {
     fn put(&self, _: Own, unit: &mut Unit<'_>, d: &Delivery) -> Result<Delivery, Fault> {
+        #[cfg(feature = "dev")]
+        if d.kind == Kind::Close { unit.raise(d.thing.clone()); }
         let conn = unit.conn();
         let no: i64 = conn
             .prepare_cached("INSERT INTO counter(name, next) VALUES ('delivery', 2) ON CONFLICT(name) DO UPDATE SET next = next + 1 RETURNING next - 1")

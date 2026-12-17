@@ -470,22 +470,53 @@ anything is removed.
 
 ### 6.2 The output file
 
-What an agent's machine service sends of its file (services.md 8.1, 8.2). Each table's
-key is named; neither has an `id`.
+The data service opens `output.sqlite` beside `workriver.sqlite`, with its own
+writer, readers and schema version. Both use WAL and `synchronous = FULL`. On
+macOS both use `fullfsync` and `checkpoint_fullfsync` in service and for latency
+measurements. The off half of the cost comparison in machines.md 11, item 12
+changes both settings on that same writer and checks them before each commit.
+Test fixtures and seed writes omit the two flushes (machines.md 3.3).
+The machine schedules sending as in services.md 8.1. The page reads the file
+with the highest `no` and only through its committed `seq`, in one snapshot.
+For a split row the list sums the byte lengths of the parts. It fetches no
+body above the page limit.
+
+For the line the user chose on 2026-12-16, the data service keeps only
+the last reason per agent in memory. Nothing is written
+to either file for a refusal or a source read failure (services.md 8.1).
 
 **`output_file`** — key: `agent_id`, `file` (the identity of a file of the agent).
-`no` INTEGER: its order among the agent's files, the order in which the data service first
-stored from it. `seq` INTEGER: how far its output is stored, moved in the unit that stores a
-page. A reader's position is a file's `no` and a `seq`, so every row is reached once, in
-order, across files.
+`no` INTEGER counts from one per agent, in the order the data service first received
+a page from each file. Later pages keep that number. `seq` INTEGER is the last source
+row passed (`through`), even on a page of frames with no content to store. A new
+file starts at zero. A page must start after the stored position.
+A malformed page (backwards bounds, a row outside them or a misplaced piece)
+is rejected without changing the rows or position. On a replay
+or a gap the writer returns the current position without inserting anything.
+Otherwise it commits the page and its position together before returning the
+new position. A failed read or write returns an error.
 
 **`output`** — key: `agent_id`, `file`, `seq`, `part` INTEGER. One row of the agent's
 file, as its machine service sent it: the `event` row without `raw` ([sidecar.md](sidecar.md)
 section 4.1: the start's `generation`, `turn`, `kind`, `at`, `body`). A row sent in pieces
-is stored as its pieces, `part` their number; a whole row is part 0. A row that could not
-be read is stored as one row with `unreadable` INTEGER set and no body
-([services.md](services.md) 8.1). `delta` rows are kept (U22). A row the main file names (an approval's whole request) shows "not arrived yet"
-until it comes.
+is stored as its pieces, numbered from 1. A whole row is part 0. A row that
+could not be read has only its key (part 0) and `unreadable` INTEGER set to 1.
+For all other rows it is 0. The user's decision U22 keeps `delta` rows.
+
+The manager chose to store the tool identifier (`item` TEXT) on the whole
+row or its first piece for file approvals. On 2026-12-16 the manager chose
+to leave this column null unless the identifier is text of at most 1,024
+bytes. The body is kept in full and the position advances as usual.
+In version 1 the index
+`output_item` covers `agent_id, file, generation, item, seq` for non-null items.
+Only rows at or below the file's position are complete. For the next row,
+the writer counts the pieces already stored and sums their body lengths in
+bytes in the same read as the position. There is no size column. The manager
+kept section 1's rule on 2026-12-16. Pieces stay. Each piece names its
+starting byte offset. The writer compares it with that sum in the write
+transaction, returning the stored position and prefix on a mismatch. It
+inserts a matching piece once, advancing the position with the last piece. On 2026-12-16 the user deferred opening
+a large row in pieces from the list. All pieces are still kept.
 
 ### 6.3 On a machine
 

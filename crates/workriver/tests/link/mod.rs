@@ -9,6 +9,10 @@ use workriver_sidecar::process::start;
 use workriver::link::SILENCE;
 
 mod local;
+pub mod day;
+pub mod cost;
+mod output;
+pub use output::{approval_output, empty_output, output_without_identity, opening_output, output_boundary, output_pages, retry_output, live_rows, stopped_machine, turns, unreadable_output};
 pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
@@ -33,6 +37,11 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "O1", step: 2, data: Some("D-O1"), machine: None },
+    Row { point: "O1M", step: 2, data: None, machine: Some("M-O1") },
+    Row { point: "O2", step: 2, data: Some("D-O2"), machine: None },
+    Row { point: "O3", step: 2, data: Some("D-O3"), machine: Some("M-O3") },
+    Row { point: "O4", step: 2, data: Some("D-O4"), machine: Some("M-O4") },
     Row { point: "A1", step: 3, data: Some("D-A1"), machine: Some("M-A1") },
     Row { point: "A2", step: 3, data: Some("D-A2"), machine: Some("M-A2") },
     Row { point: "A3", step: 7, data: Some("D-A3"), machine: Some("M-A3") },
@@ -69,7 +78,7 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
         println!("control {} ... {}", row.point, if control { "ok" } else { "FAILED" });
         results.push(control);
         for name in cuts {
-            let step = if name.starts_with('M') { row.step.max(8) } else { row.step };
+            let step = if row.point.starts_with('O') { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
             let ok = control && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
             println!(
                 "test {name} (step {step}) ... {}",
@@ -95,7 +104,12 @@ struct Service {
 
 impl Service {
     fn start(root: &Path, role: &str, port: u16, point: &str) -> Self {
-        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
+        Self::start_with(root, role, port, point, &[])
+    }
+
+    fn start_with(root: &Path, role: &str, port: u16, point: &str, old: &[&str]) -> Self {
+        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point)
+            .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let service = Self { born: start(child.id()), child };
         assert!(service.born.is_some(), "the new child's start time");
         service
@@ -141,7 +155,8 @@ fn hold(root: &Path, point: &str) {
 
 pub fn host(dir: &Path) {
     let root = dir.parent().unwrap().parent().unwrap().parent().unwrap();
-    let generation = launch_of(dir)["generation"].as_u64().unwrap();
+    let launch = launch_of(dir);
+    let generation = launch["generation"].as_u64().unwrap();
     writeln!(fs::OpenOptions::new().append(true).create(true).open(dir.join("starts")).unwrap(), "{generation}").unwrap();
     // O1 creates the instance directory. Only now can the first worker's
     // harness be told to stay silent until the launch deadline.
@@ -151,6 +166,7 @@ pub fn host(dir: &Path) {
         fs::remove_file(dir.join("mute")).unwrap();
     }
     hold(root, "A6");
+    hold(root, &format!("start-{}", launch["agent"].as_str().unwrap()));
     if root.join("C1").exists() {
         fs::write(root.join("machine/pause-close"), "").unwrap();
     }
@@ -160,6 +176,14 @@ pub fn host(dir: &Path) {
 /// test can inspect exactly what the entry queued.
 fn with_link(
     prepare: impl FnOnce(&workriver::link::server::Server),
+    check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
+) {
+    with_pair("check", |opened, _| prepare(opened.link()), check)
+}
+
+fn with_pair(
+    mode: &str,
+    prepare: impl FnOnce(&Opened, &World),
     check: impl FnOnce(&workriver::link::server::Server, &World, u16, &str, &Handle, &Path, &mut Run),
 ) {
     let owner = Owner::new();
@@ -172,7 +196,7 @@ fn with_link(
     let token = w.n.b.write(|u| access::issue(w.n.b, u, &bound)).unwrap();
     node::here(&root.join("machine"), &owner.data, 0);
     let server = opened.link();
-    prepare(server);
+    prepare(&opened, &w);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let service = opened.listen(&rt).unwrap();
     let port = free_port();
@@ -180,10 +204,12 @@ fn with_link(
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let mut run = Run {
         by: Instant::now() + 4 * Bounds::default().launch,
-        machine: Service::start(root, "--link-machine-service", port, "check"),
+        machine: Service::start(root, "--link-machine-service", port, mode),
         data: None,
     };
     run.until("machine bound", End::Input, || server.bound(&w.n.me));
+    // Sidecar upgrades need the machine to have received the confirmation.
+    if mode == "check" { output::reached(&run, root, "walked\n"); }
     check(server, &w, port, token.expose(), opened.handle(), root, &mut run);
     run.machine.kill();
     service.abort();
@@ -282,6 +308,12 @@ pub fn data_service(args: &[String]) -> i32 {
     let opened = data_up(&data);
     local::Remote::observe(root, &opened.opened);
     let bound = opened.opened.link().clone();
+    if point.starts_with('O') {
+        let dir = root.to_owned();
+        assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed,_,_| {
+            hold(&dir, if committed { "O3" } else { "O2" });
+        })).is_ok());
+    }
     if point == "A5" {
         let cut = bound.gates.cut.clone();
         let gates = root.to_owned();
@@ -298,6 +330,22 @@ pub fn data_service(args: &[String]) -> i32 {
         loop {
             std::thread::park();
         }
+    }
+    if point.starts_with('O') {
+        let mut case = Case::build(opened, data, port, None, false, false);
+        case.until("machine registered", End::Input, || bound.bound(&case.n.me));
+        fs::write(root.join("prepared"), "").unwrap();
+        if point == "OSource" {
+            let agent = &case.users.as_ref().unwrap().manager;
+            case.until("machine reported an unreadable file", End::Event, || {
+                output::trace(root).contains(&format!("failed {agent} cannot read output")).then_some(())
+            });
+            case.port = case.node.as_ref().unwrap().addr().port();
+            let page = case.ok("GET", &format!("/api/agents/{agent}/output"), &case.user_token(), None);
+            assert_eq!(page["stopped"], "source");
+            fs::write(root.join("reported"), "").unwrap();
+        }
+        loop { std::thread::park(); }
     }
     let mut c = Case::build(opened, data, port, None, false, true);
     if point == "A5" {
@@ -376,11 +424,7 @@ pub fn data_service(args: &[String]) -> i32 {
                     std::mem::forget(shapes);
                 }
                 crash(&dir, 1);
-                c.until("worker stopped after crash", End::Event, || {
-                    let a = c.agent(&x);
-                    assert_eq!(a.generation, 1);
-                    after_crash(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{x}: {e}")).then_some(())
-                });
+                wait_after_crash(&c, &x, 1, "worker stopped after crash");
             }
             c.close(&x, 1);
         } else {
@@ -392,8 +436,7 @@ pub fn data_service(args: &[String]) -> i32 {
     if let Some(first) = first {
         c.until("new machine bound", End::Input, || {
             let next = bound.bound(&c.n.me).filter(|b| b.start != first.start)?;
-            fs::write(root.join("opening"), serde_json::to_vec(&next.remaining).unwrap()).unwrap();
-            fs::rename(root.join("opening"), root.join("remaining")).unwrap();
+            publish_marker(root.join("remaining"), serde_json::to_vec(&next.remaining).unwrap()).unwrap();
             Some(())
         });
     }
@@ -441,6 +484,8 @@ pub fn wait_failure() {
     assert_eq!(after_crash(Lost, None), Ok(false));
     assert_eq!(after_crash(Stopped, None), Ok(true));
     assert!(after_crash(Closed, None).is_err());
+    assert!(after_crash(Starting, None).is_err());
+    assert!(after_crash(Lost, Some("failed")).is_err());
     assert!(after_crash(Stopped, Some("failed")).is_err());
 }
 
@@ -452,6 +497,14 @@ fn after_crash(state: AgentState, error: Option<&str>) -> Result<bool, &str> {
         AgentState::Starting => Err("the worker started again"),
         _ => Ok(state == AgentState::Stopped),
     }
+}
+
+fn wait_after_crash(c: &Case, agent: &AgentId, generation: u32, what: &str) {
+    c.until(what, End::Event, || {
+        let a = c.agent(agent);
+        assert_eq!(a.generation, generation, "{what}: {agent} changed generation");
+        after_crash(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{what}: {agent}: {e}")).then_some(())
+    });
 }
 
 fn check_start(state: AgentState, error: Option<&str>) -> Result<(), &str> {
@@ -470,7 +523,7 @@ fn wait_for_agent(c: &Case, agent: &AgentId, generation: u32, what: &str, by: En
         // row says nothing about the requested generation.
         if a.generation < generation { return None }
         assert_eq!(a.generation, generation, "{agent} started again");
-        check_start(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{agent}: {e}"));
+        check_start(a.state, a.start_error.as_deref()).unwrap_or_else(|e| panic!("{what}: {agent}: {e}"));
         fact(a.state).then_some(())
     });
 }
@@ -534,6 +587,7 @@ fn run(point: &str, cut: Option<&str>) {
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let gate = UnixListener::bind(root.join("gate")).unwrap();
 
+    if point.starts_with('O') { fs::write(root.join("walk"), "").unwrap(); }
     let _shapes = (point == "C4").then(|| ShapeGuard(machine_dir.clone()));
     let mut run = Run {
         // One failure guard for the whole scenario, including setup,
@@ -545,6 +599,10 @@ fn run(point: &str, cut: Option<&str>) {
     run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
+    if point == "OSource" { return output::unreadable(&mut run, &root, &gate) }
+    if point.starts_with('O') {
+        return output::interrupt(&mut run, &root, port, gate, point, cut)
+    }
     let names = Names::read(&data);
     let manager = || {
         let id: String = ro(&data).query_row("SELECT id FROM agent WHERE role='manager'", [], |r| r.get(0)).unwrap();
@@ -711,7 +769,9 @@ fn run(point: &str, cut: Option<&str>) {
             }
         }
         fs::remove_file(root.join("ready")).unwrap();
-        run.machine = Service::start(&root, "--link-machine-service", port, point);
+        let mut old_roles = vec![names.lead.as_str()];
+        if manager_pid.is_some() { old_roles.push(manager.as_str()); }
+        run.machine = Service::start_with(&root, "--link-machine-service", port, point, &old_roles);
         run.until("machine listening again", End::TestAction, || root.join("ready").exists().then_some(()));
         // The listener opens before M1. Only after the new start has
         // been handled does the old deadline no longer name this row.
@@ -783,10 +843,6 @@ fn run(point: &str, cut: Option<&str>) {
         fs::write(dir.join("resume"), "").unwrap();
     }
     if machine_kill {
-        assert!(!alive(old_lead.0, old_lead.1), "machine reopened with the old teamlead sidecar still alive");
-        if let Some((pid, born)) = manager_pid {
-            assert!(!alive(pid, born));
-        }
         for (pid, born) in old.into_iter().flatten() {
             run.until("old worker gone", End::Event, || (!alive(pid, born)).then_some(()));
         }
@@ -1119,10 +1175,8 @@ fn bind(c: &Case, server: &workriver::link::server::Server, machine: &str, table
     let (mut ws, _) = tungstenite::client(req, socket).unwrap();
     ws.send(Message::text(json!({"machine":machine,"start":start,"command_table":table,"remaining":[],"acted":acted}).to_string())).unwrap();
     let id = node::mid(machine);
-    c.until("binding by the opening deadline", End::after(SILENCE + READ_BACK), || {
-        assert!(server.refused(&id).is_none(), "opening refused");
-        server.bound(&id).filter(|m| m.start == start)
-    });
+    assert_eq!(down(c, "opening committed", End::after(SILENCE + READ_BACK), &mut ws), "opened");
+    assert_eq!(server.bound(&id).unwrap().start, start);
     ws
 }
 
@@ -1320,6 +1374,7 @@ pub fn processes_retry(lost: bool) {
     assert_eq!(opening["machine"], node::A);
     let table = opening["command_table"].as_str().unwrap();
     let bound = bind(&c, &server, node::A, table, opening["start"].as_str().unwrap(), json!([]));
+    ws.send(Message::text(r#""opened""#)).unwrap();
     let answer = |machine: &mut Service| {
         let stream = Fixture.until("the machine's process answer", End::Input, || {
             machine.check();

@@ -64,7 +64,8 @@ impl Sidecars {
         };
 
         // A child inherits the lock at fork and writes its Holder after exec.
-        // Check those locks together. A free lock proves the sidecar gone (B1).
+        // Check those locks together. A free lock proves that no sidecar can
+        // still act for that agent (B1). Its process may still be exiting.
         let mut sent = Vec::new();
         let by = Instant::now() + self.s.bounds.look_most;
         loop {
@@ -109,7 +110,8 @@ impl Sidecars {
             std::thread::sleep(self.s.bounds.look_first.min(by.saturating_duration_since(Instant::now())));
         }
 
-        // One deadline for all the sends. Only the lock proves the sidecar gone.
+        // One deadline for all the locks. Once free, each proves that the
+        // sidecar can no longer act for its agent, even if it is still exiting (B1).
         let by = Instant::now() + sweep::AFTER_KILL;
         for (agent, generation) in sent {
             let mut turn = self.exec.hands.turn(&agent);
@@ -152,7 +154,7 @@ impl Sidecars {
     /// The instance directories under `<data>/agents/`, by agent: none when there is no such
     /// directory yet; why, when it cannot be read. A name that is not an agent's id is not an
     /// instance directory.
-    fn instance_dirs(&self) -> Result<Vec<AgentId>, String> {
+    pub(crate) fn instance_dirs(&self) -> Result<Vec<AgentId>, String> {
         let agents = self.s.data.join("agents");
         let entries = match std::fs::read_dir(&agents) {
             Ok(e) => e,

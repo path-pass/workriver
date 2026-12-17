@@ -12,6 +12,7 @@ pub struct Pair {
     pub data: PathBuf,
     pub port: u16,
     log: PathBuf,
+    pub stdout: std::sync::mpsc::Receiver<String>,
     bound: bool,
     stopped: bool,
 }
@@ -21,7 +22,12 @@ impl Pair {
         Self::start_pair(cmd, data, log, deadline, mask, data, false)
     }
 
-    pub fn start_pair(mut cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>, directory: &Path, first: bool) -> Result<Pair, String> {
+    pub fn start_pair(cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>, directory: &Path, first: bool) -> Result<Pair, String> {
+        Self::with_log(cmd, data, log, deadline, mask, directory, first, None)
+    }
+
+    pub fn with_log(mut cmd: Command, data: &Path, log: &Path, deadline: Duration, mask: Option<libc::mode_t>,
+        directory: &Path, first: bool, lines: Option<std::sync::mpsc::Sender<String>>) -> Result<Pair, String> {
         let mut machine = Command::new(EXE);
         machine.args(["machine", "--data"]).arg(directory);
         for (key, value) in cmd.get_envs() {
@@ -32,7 +38,21 @@ impl Pair {
             // SAFETY: umask is async-signal-safe and runs in the child only.
             unsafe { machine.pre_exec(move || { libc::umask(mask); Ok(()) }); }
         }
-        let err = std::fs::File::create(log).unwrap();
+        let mut err = std::fs::File::create(log).unwrap();
+        // One pipe preserves the order between both services. Drain it even while
+        // the test is making a request, so neither service waits on the test.
+        if let Some(lines) = lines {
+            use std::io::Write;
+            let (reader, writer) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                for line in BufReader::new(reader).lines() {
+                    let line = line.unwrap();
+                    writeln!(err, "{line}").unwrap();
+                    let _ = lines.send(line);
+                }
+            });
+            err = std::os::fd::OwnedFd::from(writer).into();
+        }
         machine.stderr(err.try_clone().unwrap());
         let until = Instant::now() + deadline;
         let mut early = first.then(|| machine.spawn()).transpose().map_err(|e| e.to_string())?;
@@ -56,16 +76,16 @@ impl Pair {
             if let Some(child) = &mut early { let _ = child.kill(); let _ = child.wait(); }
             e.to_string()
         })?;
-        let mut s = Pair { child, machine: early, data: data.to_owned(), port: 0, log: log.to_owned(), bound: false, stopped: false };
-        let out = BufReader::new(s.child.stdout.take().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
+        let mut s = Pair { child, machine: early, data: data.to_owned(), port: 0, log: log.to_owned(), stdout: rx, bound: false, stopped: false };
+        let out = BufReader::new(s.child.stdout.take().unwrap());
         std::thread::spawn(move || {
             for line in out.lines().map_while(Result::ok) {
                 if tx.send(line).is_err() { break }
             }
         });
         loop {
-            if let Ok(line) = rx.recv_timeout(Duration::from_millis(50)) {
+            if let Ok(line) = s.stdout.recv_timeout(Duration::from_millis(50)) {
                 if line.starts_with("serving ") {
                     s.port = line.rsplit(':').next().unwrap().parse().expect("serving names its address");
                     if s.machine.is_none() { s.machine = Some(machine.spawn().map_err(|e| e.to_string())?); }

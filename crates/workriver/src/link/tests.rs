@@ -153,6 +153,44 @@ async fn pair() -> (wire::Socket, wire::Socket) {
     (socket(a, Role::Server).await, socket(b, Role::Client).await)
 }
 
+async fn expect_confirmation_error(link: &mut Link, reason: &str) {
+    use std::io::{Read, Seek};
+    let mut log = tempfile::tempfile().unwrap();
+    let subscriber = tracing_subscriber::fmt().without_time().with_target(false).with_ansi(false)
+        .with_max_level(tracing::Level::WARN).with_writer(log.try_clone().unwrap()).finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    assert_eq!(client::opening_confirmation(link, None).await.unwrap_err().to_string(), reason);
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    assert!(text.lines().any(|line| line.contains("WARN") && line.contains(reason)), "{text:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_confirmation_deadline_with_peer_pings() {
+    let (peer, ours) = pair().await;
+    let _peer = Link::new(peer);
+    let mut link = Link::new(ours);
+    let began = Instant::now();
+    let waiting = expect_confirmation_error(&mut link, "no opening confirmation within 30 seconds");
+    tokio::time::timeout(wire::SILENCE + Duration::from_secs(1), waiting).await
+        .expect("peer pings kept the opening confirmation pending past its deadline");
+    assert_eq!(began.elapsed(), wire::SILENCE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_confirmation_rejects_an_early_order() {
+    let (mut peer, ours) = pair().await;
+    let mut link = Link::new(ours);
+    let order = wire::Down::Order(crate::agents::MachineOrder::Deadline {
+        agent: AgentId::parse(&new_id()).unwrap(), generation: 1,
+    });
+    peer.send(Message::text(serde_json::to_string(&order).unwrap())).await.unwrap();
+    let began = Instant::now();
+    expect_confirmation_error(&mut link, "expected the opening confirmation").await;
+    assert_eq!(began.elapsed(), Duration::ZERO);
+}
+
 #[tokio::test(start_paused = true)]
 async fn each_end_pings_at_ten_and_loses_a_silent_peer_at_thirty() {
     for server in [true, false] {
@@ -221,6 +259,17 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
     tokio::join!(send, read);
 }
 
+async fn opened(socket: &mut wire::Socket) {
+    tokio::time::timeout(wire::SILENCE, async {
+        loop {
+            match socket.next().await.unwrap().unwrap() {
+                Message::Ping(_) => socket.flush().await.unwrap(),
+                reply => break assert_eq!(reply, Message::text(r#""opened""#)),
+            }
+        }
+    }).await.unwrap();
+}
+
 async fn answers(socket: &mut wire::Socket) {
     socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
     match socket.next().await.unwrap().unwrap() {
@@ -257,10 +306,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
         peer
     };
     let mut first = open(&client, &old).await;
-    // The reader can answer a ping while the opening is still being checked.
-    tokio::time::timeout(wire::SILENCE, async {
-        while server.bound(&id).is_none() { tokio::time::sleep(Duration::from_millis(20)).await }
-    }).await.unwrap();
+    opened(&mut first).await;
     answers(&mut first).await;
     let bound = server.bound(&id).unwrap();
     assert_eq!(serde_json::to_value(bound.as_ref()).unwrap()["command_table"], record.identity().unwrap());
@@ -318,6 +364,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     record.accept(&launch, "launch", 5, a.as_str(), Some(&a), None).unwrap();
     record.mark(&a, 5).unwrap();
     let mut next = open(&client, &old).await;
+    opened(&mut next).await;
     answers(&mut next).await;
     closed_with(&mut first, CloseCode::Normal).await;
     drop(first);
@@ -338,9 +385,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     assert!(access::sign_out(db.as_ref(), session.expose()).unwrap());
     let restarted = Client::new(id.clone(), record);
     let mut third = open(&restarted, &[]).await;
-    tokio::time::timeout(wire::SILENCE, async {
-        while server.bound(&id).is_none() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    opened(&mut third).await;
     assert_ne!(server.bound(&id).unwrap().start, current.start);
     answers(&mut third).await;
     service.abort();
@@ -471,9 +516,7 @@ async fn the_oldest_unopened_link_goes_regardless_of_machine() {
         _ = held[0].next() => panic!("a younger connection of the same machine was displaced"),
     }
     for peer in &mut held { answers(peer).await }
-    tokio::time::timeout(wire::SILENCE, async {
-        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    opened(&mut next).await;
     assert_eq!(r.server.bound(&r.id).unwrap().start, opening.start);
     answers(&mut next).await;
 }
@@ -764,9 +807,7 @@ async fn a_copy_of_the_directory_cannot_replace_a_live_machine_start() {
         (peer, opening.start)
     };
     let (mut first, start) = open(&source).await;
-    tokio::time::timeout(wire::SILENCE, async {
-        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    opened(&mut first).await;
     let (mut second, other) = open(&copy).await;
     assert_ne!(start, other);
     tokio::select! {

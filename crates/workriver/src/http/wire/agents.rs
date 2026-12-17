@@ -320,6 +320,8 @@ impl From<&Item> for OutputItem {
 
 /// A page of an agent's output (R13): its rows, where it was read up to forward, the
 /// positions of more each way while more remains, and whether its file was replaced.
+/// When stopped, "source" means the machine could not read the file.
+/// Otherwise the reason is the data service's refusal verbatim.
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 pub struct OutputPage {
@@ -335,6 +337,9 @@ pub struct OutputPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file_changed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stopped: Option<String>,
 }
 
 /// One row of the output with its frame.

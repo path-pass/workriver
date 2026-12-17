@@ -1,9 +1,8 @@
 // Screenshots of the left column's two levels, wide and narrow (attached to the delivery).
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, test } from '@playwright/test'
 import { daemon, signIn, type Daemon } from './daemon'
-import { settled } from './fixtures'
+import { expect, settled, test } from './fixtures'
 
 const OUT = resolve(import.meta.dirname, '../../../.local/shots')
 let d: Daemon

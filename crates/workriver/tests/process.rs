@@ -72,7 +72,7 @@ fn sidecar_deadline(from: Instant, bounds: Bounds) -> Instant {
     from + bounds.young + sidecars::LOCK_GRACE + sidecars::AFTER_KILL + READ_BACK
 }
 
-// sweep.rs:742–749, carry: end the other entries after the lock, with one read-back in all.
+// Step 4 ends all remaining entries together, with one read-back in all.
 fn carry_deadline(from: Instant, bounds: Bounds) -> Instant {
     sidecar_deadline(from, bounds) + sidecars::AFTER_TERM + sidecars::AFTER_KILL
 }
@@ -133,6 +133,9 @@ fn main() {
         }
         Some("--host") => host(&args[2..]),
         Some("--shape") => program::shape(&args[2..]),
+        Some("--output-cost") => link::cost::run(&args[2..]),
+        Some("--output-files") => link::cost::files(&args[2..]),
+        Some("--output-day") => link::day::measure(args[2].parse().unwrap()),
         Some("--link") => link::cases(&args[2..], false),
         Some("--case") if args[2] == "--link" => link::cases(&args[3..], true),
         Some("--link-data-service") => link::data_service(&args[2..]),
@@ -153,13 +156,26 @@ fn main() {
 
 // ---- the roles ---------------------------------------------------------------------------
 
+// A case may read a marker as soon as it appears. Give each writer its own
+// temporary name beside the marker, so even concurrent reports publish whole.
+fn written_marker(marker: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut file = tempfile::NamedTempFile::new_in(marker.parent().unwrap())?;
+    file.write_all(contents.as_ref())?;
+    Ok(file)
+}
+
+fn publish_marker(marker: PathBuf, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    written_marker(&marker, contents)?.persist(marker)?;
+    Ok(())
+}
+
 /// A sidecar: its pid and start time in its directory first (for the guard), the fake
 /// harness's log and release file in its directory, then, while the hold file exists, nothing: a sidecar that has not yet connected.
 fn host(args: &[String]) -> i32 {
     let dir = PathBuf::from(args.last().expect("the instance directory"));
     let me = std::process::id();
     if let Some(start) = workriver_sidecar::process::start(me) {
-        let _ = std::fs::write(dir.join("sidecar.pid"), format!("{me} {start}"));
+        let _ = publish_marker(dir.join("sidecar.pid"), format!("{me} {start}"));
     }
     let data = dir.parent().and_then(Path::parent).expect("the data directory").to_path_buf();
     let generation = serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("launch.json")).unwrap_or_default()).ok().and_then(|v| v["generation"].as_u64()).unwrap_or(0);
@@ -174,7 +190,7 @@ fn host(args: &[String]) -> i32 {
             std::env::set_var("FAKE_OTHER_AGENT", other.trim());
         }
         // Its loop holds while `freeze-<generation>` exists (the case's `freeze`).
-        std::env::set_var(workriver_sidecar::host::FAIL, if data.join("pause-close").exists() { "pause:close" } else { "files" });
+        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
         std::env::set_var("FAKE_END", data.join("end"));
         std::env::set_var("FAKE_LOG", dir.join("harness.log"));
         std::env::set_var("FAKE_RELEASE", dir.join("release"));
@@ -214,7 +230,11 @@ fn host(args: &[String]) -> i32 {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    program::host(&dir, program::lock_fd(args))
+    let code = program::host(&dir, program::lock_fd(args));
+    // U2: the host has dropped the instance lock, but this process has not exited.
+    let hold = dir.join("hold-after-unlock");
+    Fixture.until("release after unlock", End::Released, || (!hold.try_exists().unwrap()).then_some(()));
+    code
 }
 
 /// A daemon until it is killed. With `--world <texts>`: it makes the world first, then
@@ -300,9 +320,7 @@ fn daemon(args: &[String]) -> i32 {
                         let prefix = if script == "w7" { "close:" } else { "launch:" };
                         let hold = Arc::new(move |p: &str, a: &ActionId| {
                             if p == "termed" && a.0.starts_with(prefix) {
-                                let tmp = reached.with_extension("at.tmp");
-                                std::fs::write(&tmp, sidecars::clock().unwrap().to_string()).unwrap();
-                                std::fs::rename(tmp, &reached).unwrap();
+                                publish_marker(reached.clone(), sidecars::clock().unwrap().to_string()).unwrap();
                                 loop {
                                     std::thread::sleep(Duration::from_secs(60));
                                 }
@@ -397,9 +415,7 @@ fn daemon(args: &[String]) -> i32 {
                     })
                     .collect()
             };
-            let tmp = data.join("ready.tmp");
-            std::fs::write(&tmp, ready.join("\n")).unwrap();
-            std::fs::rename(&tmp, data.join("ready")).unwrap();
+            publish_marker(data.join("ready"), ready.join("\n")).unwrap();
             std::mem::forget(c);
         }
         None if flag("--sweep-held") => {
@@ -419,7 +435,7 @@ fn daemon(args: &[String]) -> i32 {
             c.close(&x, 1);
             let e = entries_of(&c.list(), harness_of(&c.dir(&x)).unwrap()).remove(0).entry;
             let line = entry_line(&e);
-            std::fs::write(data.with_extension("entry"), &line).unwrap();
+            publish_marker(data.with_extension("entry"), &line).unwrap();
             let (want, reached) = (action.to_string(), data.with_extension("at"));
             let hold: Arc<dyn Fn(&str, &ActionId) + Send + Sync> = Arc::new(move |p: &str, a: &ActionId| {
                 if p == "issued" && a.0 == want {
@@ -542,7 +558,7 @@ struct Names {
 impl Names {
     fn write(&self, data: &Path) {
         let v = json!({"intent": self.intent.as_str(), "lead": self.lead.as_str(), "x": self.x.as_ref().map(|x| x.as_str().to_owned())});
-        std::fs::write(data.join("names.json"), v.to_string()).unwrap();
+        publish_marker(data.join("names.json"), v.to_string()).unwrap();
     }
 
     fn read(data: &Path) -> Names {
@@ -2795,7 +2811,7 @@ fn named(args: &[String]) -> i32 {
         }
     };
     let path = daemon_node::login_path();
-    std::fs::write(data.with_extension("path"), path).unwrap();
+    publish_marker(data.with_extension("path"), path).unwrap();
     let stop = data.with_extension("stop");
     while !stop.try_exists().unwrap() && stop.parent().unwrap().try_exists().unwrap() {
         std::thread::sleep(Duration::from_millis(10));
@@ -3688,6 +3704,8 @@ fn g2() {
 /// the list made unreadable; every send it carried kept.
 #[derive(Default)]
 struct Held {
+    /// U2: let the sidecar exit once its sweep reads it after TERM.
+    release_on_read: Mutex<Option<(u32, PathBuf)>>,
     /// A live process omitted from the listing but readable by pid.
     omitted: Mutex<Option<u32>>,
     other_start: Mutex<Option<u32>>,
@@ -3762,7 +3780,14 @@ impl workriver_sidecar::process::Table for Held {
         Ok(rows)
     }
     fn row(&self, pid: u32) -> std::io::Result<Option<workriver_sidecar::process::Row>> {
-        workriver_sidecar::process::System.row(pid)
+        let row = workriver_sidecar::process::System.row(pid)?;
+        if let Some((_, hold)) = guard(&self.release_on_read).take_if(|(p, _)| {
+            *p == pid && guard(&self.sent_on).contains(&(std::thread::current().id(), pid, libc::SIGTERM))
+        }) {
+            assert!(row.as_ref().is_some_and(|r| !r.exited), "held after unlock: {row:?}");
+            std::fs::remove_file(hold)?;
+        }
+        Ok(row)
     }
     fn env(&self, pid: u32, names: &[&str]) -> workriver_sidecar::process::Env {
         if let Some(marker) = guard(&self.markers).get(&pid) {
@@ -4091,20 +4116,16 @@ fn w5() {
     assert_eq!(c.spy.spawns_of(&x), 1, "no spawn of generation 2");
 }
 
-/// At spawn the sweep has seen the exit. The parent may still be reaping.
-fn running_at_spawn(pid: u32, start: u64) -> bool {
-    workriver_sidecar::process::runs(&workriver_sidecar::process::System, pid, start).unwrap()
-}
-
+/// A sweep can see the exit before the parent reaps the process.
 fn exited_before_reaping() {
     use workriver_sidecar::process;
     let mut child = Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
     let pid = child.id();
     let start = process::start(pid).unwrap();
-    let running = running_at_spawn(pid, start);
+    let running = alive(pid, start);
     drop(child.stdin.take());
     let exit = process::wait_exit(pid, || ()).unwrap();
-    let after = running_at_spawn(pid, start);
+    let after = alive(pid, start);
     child.wait().unwrap();
     assert!(matches!(exit, process::Waited::Held(_)));
     assert!(running);
@@ -4130,8 +4151,8 @@ fn v1() {
         {
             let (gone, procs) = (Arc::clone(&gone), s.procs.clone());
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                let alive = |r: &str| procs.get(r).is_some_and(|(p, st)| running_at_spawn(*p, *st));
-                *guard(&gone) = Some(["far", "second", "command"].map(|r| (r, alive(r))));
+                let role_alive = |r: &str| procs.get(r).is_some_and(|(p, st)| alive(*p, *st));
+                *guard(&gone) = Some(["far", "second", "command"].map(|r| (r, role_alive(r))));
             }));
         }
         c.crash_gone(&lead, g);
@@ -4186,7 +4207,7 @@ fn v6() {
         {
             let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
             guard(&c.spy.at_spawn).replace(Box::new(move || {
-                guard(&a).get_or_insert(running_at_spawn(far.0, far.1));
+                guard(&a).get_or_insert(alive(far.0, far.1));
             }));
         }
         c.stop_dead(&x, 1);
@@ -4683,11 +4704,65 @@ fn u1() {
 
 /// U2: a sidecar that cannot connect (the daemon started again on another port); a close
 /// accepted; the user's sweep of its entries. The daemon's sends: one TERM, to the sidecar.
-/// The sidecar's: its harness (and what is its); the daemon's step 4 finds every entry gone.
+/// The sidecar's: its harness (and what is its). Hold the sidecar after it drops the lock
+/// until the sweep sees it still running. Step 4 finds every entry gone.
 /// The `closed` row the dead sidecar wrote is not read (delivery.md row 17). **A process the
 /// harness starts after the list was read** (the `spawner`'s, at the sidecar's TERM) is ended
 /// by the sidecar and is not in the receipt.
 fn u2() {
+    sweep_after_unlock(true);
+}
+
+/// The sidecar remains running after unlocking until the sweep ends it.
+fn sidecar_held_after_unlock() {
+    sweep_after_unlock(false);
+}
+
+/// The machine takes the lock while the sidecar is still running, but it can no longer
+/// read the fence. The sidecar and the other entries get the same refusal.
+fn sidecar_unreadable_fence_after_unlock() {
+    {
+        let owner = Owner::new();
+        let data = owner.data.clone();
+        let (x, dir, shapes) = world_left(&data, free_port(), "far");
+        let sidecar = sidecar_of(&dir).unwrap();
+        let peer = shapes.pid("far");
+        let c = Case::again(&data, free_port(), Some(owner), &Opts::default(), false);
+        let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
+        let action = ActionId("order:unreadable-fence".into());
+        let launch = dir.join("launch.json");
+        let permissions = std::fs::metadata(&launch).unwrap().permissions();
+        let (target, file) = (action.clone(), launch.clone());
+        c.sweeps(&held, &taps, move |point, asked| {
+            if point == "issued" && asked == &target {
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+            }
+        });
+        c.close(&x, 1);
+        let entries = c.list().entries.into_iter().map(|e| e.entry).filter(|e| e.agent == x).collect();
+        let hold = dir.join("hold-after-unlock");
+        std::fs::write(&hold, "").unwrap();
+        let by = carry_deadline(Instant::now(), c.local().bounds());
+        c.local().sweep(&action, &SweepTarget::Processes(entries));
+        c.until("the sweep's receipt", End::By(by), || (!taps.swept_of(&action.0).is_empty()).then_some(()));
+        let running = alive(sidecar.0, sidecar.1);
+        let sends = held.sends_of(&taps, &action.0, sidecar.0);
+        std::fs::remove_file(hold).unwrap();
+        c.until("the released sidecar exited", End::Released, || (!alive(sidecar.0, sidecar.1)).then_some(()));
+        std::fs::set_permissions(launch, permissions).unwrap();
+        let outcome = machine(&data).into_iter().find(|a| a.id == action.0).unwrap().outcome.unwrap();
+        let refused = outcome["unverifiable"].as_array().unwrap();
+        let why = |pid: u32| refused.iter().find(|p| p["pid"] == pid).and_then(|p| p["why"].as_str());
+        let peer_reason = why(peer).expect("the listed peer's refusal");
+        assert!(peer_reason.contains("the fence cannot be read"), "{outcome}");
+        assert_eq!(sends, vec![libc::SIGTERM], "{outcome}");
+        assert!(running, "the sidecar must live until released: {outcome}");
+        assert_eq!(why(sidecar.0), Some(peer_reason), "{outcome}");
+    }
+    none_left();
+}
+
+fn sweep_after_unlock(release_on_read: bool) {
     {
         let owner = Owner::new();
         let data = owner.data.clone();
@@ -4700,17 +4775,31 @@ fn u2() {
         let l = c.list();
         let mine: Vec<Entry> = l.entries.iter().filter(|e| e.entry.agent == x).map(|e| e.entry.clone()).collect();
         let action = ActionId("order:u2".into());
+        let hold = xdir.join("hold-after-unlock");
+        std::fs::write(&hold, "").unwrap();
+        if release_on_read {
+            *guard(&held.release_on_read) = Some((sidecar.0, hold));
+        }
         let sweep_by = carry_deadline(Instant::now(), c.local().bounds());
         c.local().sweep(&action, &SweepTarget::Processes(mine.clone()));
         c.until("the sweep's Swept", End::By(sweep_by), || (!taps.swept_of(&action.0).is_empty()).then_some(()));
         let by = marker_deadline(Instant::now());
-        assert_eq!(*guard(&held.sends), vec![(sidecar.0, libc::SIGTERM)], "one TERM, to the sidecar");
         let late = late_of(&xdir, 1).expect("the spawner wrote both children before the sweep ended");
-        assert!(!alive(sidecar.0, sidecar.1) && !s.alive("far"));
         assert!(file_rows(&xdir).iter().any(|r| r.kind == "closed"), "the sidecar's closed row");
         let rec = machine(&c.data).into_iter().find(|a| a.id == action.0).unwrap();
         let outcome = rec.outcome.unwrap();
+        let running = alive(sidecar.0, sidecar.1);
+        let mut expected = vec![(sidecar.0, libc::SIGTERM)];
+        if !release_on_read {
+            expected.push((sidecar.0, libc::SIGKILL));
+        }
+        assert_eq!(*guard(&held.sends), expected, "receipt: {outcome}, sidecar still running: {running}");
+        assert!(!running, "receipt: {outcome}, sidecar still running: {running}");
         assert!(pids(&outcome, "unverifiable").is_empty() && pids(&outcome, "alive").is_empty(), "every entry gone: {outcome}");
+        assert!(guard(&held.release_on_read).is_none());
+        let ended = pids(&outcome, "ended");
+        assert!(mine.iter().all(|e| ended.contains(&e.pid)), "{outcome}");
+        assert!(!s.alive("far"));
         c.closed(&x, 1, End::By(by));
         let marked = late["late-marked"];
         assert!(!alive(marked.0, marked.1), "ended by the sidecar");
@@ -5035,7 +5124,7 @@ fn v9() {
             {
                 let (a, far) = (Arc::clone(&at_spawn), s.of("far"));
                 guard(&c.spy.at_spawn).replace(Box::new(move || {
-                    guard(&a).get_or_insert(running_at_spawn(far.0, far.1));
+                    guard(&a).get_or_insert(alive(far.0, far.1));
                 }));
             }
             let (g2, _s2) = c.start_manager(&[]);
@@ -5188,7 +5277,7 @@ fn u4() {
             if case == "interrupted" {
                 // The close, the entry as the list gives it and the order held, in a daemon of
                 // its own.
-                std::fs::write(data.with_extension("order"), format!("{}\n{}", order.0, x.as_str())).unwrap();
+                publish_marker(data.with_extension("order"), format!("{}\n{}", order.0, x.as_str())).unwrap();
                 let mut d = DaemonProcess::spawn(&data, port, &["--sweep-held"]);
                 d.wait(&data, "the order held at possibly_issued", End::TestAction, || data.with_extension("at").exists().then_some(()));
                 d.kill();
@@ -5763,6 +5852,18 @@ const CASES: &[(&str, fn())] = &[
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
     ("link_older", link::older),
+    ("link_output_boundary", link::output_boundary),
+    ("link_output_unreadable", link::unreadable_output),
+    ("link_output_empty", link::empty_output),
+    ("link_output_without_identity", link::output_without_identity),
+    ("link_output_turns", link::turns),
+    ("link_output_live", link::live_rows),
+    ("link_output_stopped", link::stopped_machine),
+    ("link_approval_output", link::approval_output),
+    ("output_notices", output_notices),
+    ("link_output_pages", link::output_pages),
+    ("link_output_opening", link::opening_output),
+    ("link_output_retry", link::retry_output),
     ("link_outcome_other_machine", link::outcome_other_machine),
     ("link_outcome_other_table", link::outcome_other_table),
     ("link_outcome_failed_commit", link::outcome_failed_commit),
@@ -5790,6 +5891,8 @@ const CASES: &[(&str, fn())] = &[
     ("old_held", old::held),
     ("old_surviving", old::surviving),
     ("exited_before_reaping", exited_before_reaping),
+    ("sidecar_held_after_unlock", sidecar_held_after_unlock),
+    ("sidecar_unreadable_fence_after_unlock", sidecar_unreadable_fence_after_unlock),
     ("killed_while_held", owner::killed_while_held),
     link_case!("D-A1"), link_case!("D-A2"), link_case!("D-A3"), link_case!("D-A4"), link_case!("D-A5"), link_case!("M-A6"),
     link_case!("M-A1"), link_case!("M-A2"), link_case!("M-A3"), link_case!("M-A4"), link_case!("M-A5"),
@@ -5798,6 +5901,24 @@ const CASES: &[(&str, fn())] = &[
     link_case!("D-P1"), link_case!("D-P2"),
     link_case!("D-C1"), link_case!("D-C2"), link_case!("D-C3"), link_case!("D-C4"), link_case!("D-C5"),
     ("e1", e1), ("e1s", e1s), ("e2", e2), ("e3", e3), ("e3a", e3a), ("e3b", e3b), ("e4", e4), ("e5", e5), ("r1", r1), ("r3", r3), ("a1", a1), ("c1", c1), ("c2", c2), ("k1", k1), ("l1", l1), ("r2", r2), ("k1x", k1x), ("k2", k2), ("k3", k3), ("k4", k4), ("b1", b1), ("b2", b2), ("s1", s1), ("s2", s2), ("l2", l2), ("l3", l3), ("w1", l4), ("a2", a2), ("a3", a3), ("a4", a4), ("private_data", private_data), ("auto_reaping", auto_reaping), ("sentinel_fd", sentinel_fd), ("refused_then_closed", refused_then_closed), ("ends_under_backpressure", ends_under_backpressure), ("store_fault_is_not_refused", store_fault_is_not_refused), ("taken_port", taken_port), ("frame_panic_ends_the_connection", frame_panic_ends_the_connection), ("a_frame_that_does_not_decode_ends_the_connection", a_frame_that_does_not_decode_ends_the_connection), ("a_hello_of_another_protocol_is_refused_whatever_its_shape", a_hello_of_another_protocol_is_refused_whatever_its_shape), ("hang_up_writes_out_within_its_bound", hang_up_writes_out_within_its_bound), ("deadline_kill_not_now", deadline_kill_not_now), ("harness_keeps_the_callers_mask", harness_keeps_the_callers_mask), ("hang_up_bound_while_a_frame_is_read", hang_up_bound_while_a_frame_is_read), ("sentinel_above_the_limit", sentinel_above_the_limit), ("cleanup_without_identities", cleanup_without_identities), ("w8", daemon_hands_no_marker_on), ("n1", n1), ("t7", t7), ("lock_link", lock_link), ("lock_hardlink", lock_hardlink), ("g1", g1), ("g2", g2), ("harness_left", harness_left), ("w2", w2), ("w4", w4), ("w5", w5), ("v1", v1), ("v2", v2), ("v4", v4), ("v6", v6), ("v7", v7), ("v10", v10), ("w6", w6), ("w7", w7), ("v3", v3), ("u1", u1), ("u2", u2), ("u3", u3), ("v5", v5), ("v9", v9), ("u4", u4), ("v8", v8), ("v5b", v5b), ("h1", h1), ("h2", h2), ("h3", h3), ("x1_delegated", x1_delegated), ("x2_abandoned", x2_abandoned), ("x17_x3_gate_and_finish", x17_x3_gate_and_finish), ("close_unconfirmed", close_unconfirmed)];
+
+fn output_notices() {
+    let mut c = Case::lead(Opts::default());
+    let node = c.node.as_ref().unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let events = log.clone();
+    assert!(node.output_notice.set(Box::new(move || guard(&events).push("output"))).is_ok());
+    let queue = node.handle().clone();
+    c.start_x();
+    let x = c.x();
+    let conn = c.spy.bound(&x).unwrap();
+    let last = head_of(&c.dir(&x));
+    assert!(last > 0);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    assert!(rt.block_on(queue.head_handled(conn, last)));
+    guard(&log).push("handled");
+    assert_eq!(*guard(&log), ["handled"], "hello and head before any copy");
+}
 
 fn cases(args: &[String]) -> i32 {
     let filters: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();

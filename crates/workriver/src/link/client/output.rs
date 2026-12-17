@@ -1,0 +1,169 @@
+//! One source file, one query and then one page or piece per call (M7).
+use std::path::Path;
+
+use workriver_sidecar::file::{Item, OpenError, PAGE_BYTES, PAGE_ROWS, Page, Part, Reader};
+
+use super::{exchange_post, json_post};
+use crate::ids::{AgentId, MachineId};
+use crate::link::wire::{Batch, CONFIRMED, FIELD_BYTES, Output, Stop};
+use crate::store::output::{Position, Row};
+
+#[derive(Debug, thiserror::Error)]
+pub enum OutputError {
+    #[error("output unavailable: {0}")]
+    Unavailable(anyhow::Error),
+    #[error("output refused: {0}")]
+    Refused(String),
+    #[error("cannot read output: {0}")]
+    Source(#[from] anyhow::Error),
+}
+
+pub struct OutputSender<'a> {
+    socket: &'a Path,
+    machine: &'a MachineId,
+    table: &'a str,
+    agent: AgentId,
+    file: String,
+    path: std::path::PathBuf,
+    #[cfg(feature = "stand-in")]
+    pub(crate) tap: Option<crate::agents::sidecars::OutputTap>,
+    cursor: Cursor,
+}
+
+#[derive(Default)]
+struct Cursor {
+    head: u64,
+    at: Position,
+}
+
+impl Output {
+    async fn exchange(&self, socket: &Path, machine: &MachineId, table: &str,
+        #[cfg(feature = "stand-in")] tap: Option<&crate::agents::sidecars::OutputTap>) -> Result<Vec<u8>, OutputError> {
+        let body = serde_json::to_vec(self).expect("an output request encodes");
+        let head = json_post("output", machine, table, body.len());
+        let (status, answer) = exchange_post(socket, &head, &body, #[cfg(feature = "stand-in")] tap).await.map_err(OutputError::Unavailable)?;
+        match status {
+            200 => Ok(answer),
+            400..=499 => Err(OutputError::Refused(format!("{status}: {}", String::from_utf8_lossy(&answer)))),
+            _ => Err(OutputError::Unavailable(anyhow::anyhow!("{status}: {}", String::from_utf8_lossy(&answer)))),
+        }
+    }
+}
+
+impl<'a> OutputSender<'a> {
+    /// Start here again after a lost answer, including between pieces.
+    /// A walk can meet the writer before the format or identity is committed.
+    /// Its hello gives us the next turn.
+    pub async fn open(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str) -> Result<Option<Self>, OutputError> {
+        let reader = match Reader::open(path) {
+            Ok(reader) => reader,
+            Err(OpenError::NotReady) => return Ok(None),
+            Err(error) => return Err(OutputError::Source(error.into())),
+        };
+        let file = reader.file().map_err(anyhow::Error::from)?;
+        if file.is_empty() { return Ok(None) }
+        let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::default(),
+            #[cfg(feature = "stand-in")]
+            tap: None,
+        };
+        sender.cursor.at = sender.request(None).await?;
+        Ok(Some(sender))
+    }
+
+    pub(crate) fn more(&self) -> bool { self.cursor.at.seq < self.cursor.head }
+
+    pub fn position(&self) -> u64 { self.cursor.at.seq }
+
+    pub(crate) async fn unreadable(socket: &Path, machine: &MachineId, table: &str, agent: &AgentId) -> Result<(), OutputError> {
+        let report = Output { agent: agent.clone(), file: None, page: None, stopped: Some(Stop::Source) };
+        let answer = report.exchange(socket, machine, table, #[cfg(feature = "stand-in")] None).await?;
+        if answer == CONFIRMED.as_bytes() { Ok(()) }
+        else { Err(OutputError::Unavailable(anyhow::anyhow!("source error not confirmed"))) }
+    }
+
+    async fn request(&self, page: Option<Batch>) -> Result<Position, OutputError> {
+        let request = Output { agent: self.agent.clone(), file: Some(self.file.clone()), page, stopped: None };
+        let answer = request.exchange(self.socket, self.machine, self.table, #[cfg(feature = "stand-in")] self.tap.as_ref()).await?;
+        serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into()))
+    }
+
+    /// False when the read found nothing left, including skipped frames.
+    pub async fn send(&mut self) -> Result<bool, OutputError> {
+        // No open database per history waiting for its next turn.
+        let reader = Reader::open(&self.path).map_err(anyhow::Error::from)?;
+        let Some(page) = self.cursor.page(&reader)? else { return Ok(false) };
+        #[cfg(feature = "stand-in")]
+        if let Some(at) = &self.tap {
+            let part = match &page {
+                Batch::Piece { row: Row::Event { part, .. }, .. } => *part,
+                Batch::Rows { rows, .. } => match rows.first() { Some(Row::Event {part,..}) => *part, _ => 0 },
+                _ => 0,
+            };
+            at(&format!("send {} {} {part} {}", self.agent, self.position(), self.file));
+        }
+        self.cursor.at = self.request(Some(page)).await?;
+        Ok(true)
+    }
+}
+
+#[cfg(feature = "dev")]
+pub(crate) fn seed(path: &Path, agent: &AgentId, out: &crate::store::output::Output) -> anyhow::Result<()> {
+    let reader = Reader::open(path)?;
+    let file = reader.file()?;
+    let mut cursor = Cursor { head: 0, at: out.position(agent, &file)? };
+    while let Some(page) = cursor.page(&reader)? {
+        cursor.at = out.append(agent, &file, &page.checked().map_err(anyhow::Error::msg)?)?;
+    }
+    Ok(())
+}
+
+impl Cursor {
+    fn page(&mut self, reader: &Reader) -> anyhow::Result<Option<Batch>> {
+        let Position { seq: after, bytes: offset, parts } = self.at;
+        let page = reader.page(Page::After(after), PAGE_ROWS)?;
+        self.head = page.head;
+        if page.through == after { return Ok(None) }
+        let mut rows = Vec::new();
+        let mut through = page.through;
+        for entry in page.items {
+            rows.push(match entry {
+                Item::Unreadable { seq } => Row::Unreadable { seq },
+                // A row begun under a smaller page limit may now fit whole.
+                // Keep the stored prefix and read the original bytes after it.
+                Item::Row(r) if parts > 0 => {
+                    let bytes = reader.part(r.seq, Part::Body, offset, PAGE_BYTES)?;
+                    let row = Row::Event { seq: r.seq, part: parts + 1, generation: r.generation, turn: r.turn,
+                        kind: r.kind, at: r.at, body: String::from_utf8(bytes)?, item: None };
+                    return Ok(Some(Batch::Rows { after, through: r.seq, offset, rows: vec![row] }))
+                }
+                Item::Row(r) => {
+                    let item = if r.kind == "tool" {
+                        r.body["item"].as_str().filter(|s| s.len() <= FIELD_BYTES).map(str::to_owned)
+                    } else { None };
+                    Row::Event { seq: r.seq, part: 0, generation: r.generation, turn: r.turn, kind: r.kind,
+                        at: r.at, body: r.body.to_string(), item }
+                }
+                Item::Large { seq, generation, turn, kind, at, body, .. } => {
+                    // A gap before the row can be all frames.
+                    if seq > after + 1 {
+                        through = seq - 1;
+                        break
+                    }
+                    let part = parts + 1;
+                    let item = if kind == "tool" && part == 1 { reader.tool_item(seq, FIELD_BYTES)? } else { None };
+                    let mut bytes = reader.part(seq, Part::Body, offset, PAGE_BYTES)?;
+                    if let Err(e) = std::str::from_utf8(&bytes) {
+                        if e.error_len().is_some() { return Err(e.into()) }
+                        bytes.truncate(e.valid_up_to());
+                    }
+                    anyhow::ensure!(!bytes.is_empty(), "row {seq} ended before its size");
+                    let last = offset + bytes.len() == body;
+                    let row = Row::Event { seq, part, generation, turn, kind, at, body: String::from_utf8(bytes)?, item };
+                    if !last { return Ok(Some(Batch::Piece { after, offset, row })) }
+                    return Ok(Some(Batch::Rows { after, through: seq, offset, rows: vec![row] }))
+                }
+            });
+        }
+        Ok(Some(Batch::Rows { after, through, offset: 0, rows }))
+    }
+}

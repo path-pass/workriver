@@ -97,10 +97,18 @@ impl Serve {
     /// `serve` on `data` with `env` (and none of this process's markers), or what it said
     /// when it ended first.
     fn with(data: &Path, env: &[(&str, &str)]) -> Result<Serve, String> {
+        Self::with_log(data, env, None)
+    }
+
+    fn with_log(data: &Path, env: &[(&str, &str)], lines: Option<std::sync::mpsc::Sender<String>>) -> Result<Serve, String> {
         let log = data.with_extension(format!("serve-{}.log", std::process::id()));
         let mut cmd = Serve::command(data);
         cmd.envs(env.iter().copied());
-        let pair = served::Pair::spawn(cmd, data, &log, Duration::from_secs(60), None)?;
+        let deadline = Duration::from_secs(60);
+        let pair = match lines {
+            None => served::Pair::spawn(cmd, data, &log, deadline, None),
+            Some(lines) => served::Pair::with_log(cmd, data, &log, deadline, None, data, false, Some(lines)),
+        }?;
         Ok(Serve { pair, stopped: None })
     }
 
@@ -331,8 +339,12 @@ fn served() -> (Fx, Serve, String) {
 }
 
 /// `fx`'s directory served, each agent's token taken once it settled.
-fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
+fn serve_fx(fx: Fx) -> (Fx, Serve, String) {
     let s = Serve::start(&fx.data);
+    settled_fx(fx, s)
+}
+
+fn settled_fx(mut fx: Fx, s: Serve) -> (Fx, Serve, String) {
     let user = s.standing();
     let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id, fx.w.n.row_of(id).generation)).collect();
     [fx.manager, fx.teamlead, fx.worker, fx.blind, fx.other_worker, fx.other_teamlead] = [tokens[0].clone(), tokens[1].clone(), tokens[2].clone(), tokens[3].clone(), tokens[4].clone(), tokens[5].clone()];
@@ -342,6 +354,10 @@ fn serve_fx(mut fx: Fx) -> (Fx, Serve, String) {
 /// [`served`], with each recorded working directory made first. The machine also creates
 /// the project folders it uses when it starts managers and teamleads again.
 fn served_up() -> (Fx, Serve, String) {
+    serve_fx(with_dirs())
+}
+
+fn with_dirs() -> Fx {
     let fx = Fx::new();
     let copy = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("workriver.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let dirs: Vec<String> = copy.prepare("SELECT dir FROM agent").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
@@ -349,7 +365,7 @@ fn served_up() -> (Fx, Serve, String) {
         assert!(Path::new(&d).starts_with(std::env::temp_dir()) || Path::new(&d).starts_with(fx.w.n.dir.path()), "an agent's folder outside the test's own: {d}");
         std::fs::create_dir_all(d).unwrap();
     }
-    serve_fx(fx)
+    fx
 }
 
 /// A terminal row needs no work. A restarted agent must have taken
@@ -4352,27 +4368,75 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
     }
 }
 
+/// Read each new line once, starting where the fixture settled.
+fn observed() -> (Fx, Serve, String, std::sync::mpsc::Receiver<String>) {
+    let fx = with_dirs();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let s = Serve::with_log(&fx.data, &[("WORKRIVER_USER", "1")], Some(tx)).unwrap();
+    let (fx, s, user) = settled_fx(fx, s);
+    rx.try_iter().for_each(drop);
+    (fx, s, user, rx)
+}
+
+/// The machine sends one page at a time. Its round ends after the answer,
+/// so the first round through this row must already have published its commit.
+fn published(mut lines: impl Iterator<Item=String>, agent: &str, mut includes: impl FnMut(u64) -> bool) {
+    let commit = format!("output committed {agent} ");
+    let through = lines.find_map(|l| l.split_once(&commit)?.1.parse::<u64>().ok().filter(|n| includes(*n)))
+        .expect("service ended before the commit");
+    let end = format!("output round {agent} {through} ");
+    let mut notice = false;
+    for line in lines {
+        if line.contains("output published") { notice = true; }
+        if line.contains(&end) {
+            assert!(notice, "no output notice for {agent} through {through}");
+            return
+        }
+    }
+    panic!("service ended before {end}");
+}
+
+/// A subsequent change on the same subscription bounds the read. A pending
+/// notice can be joined with that change, but cannot arrive after it.
+fn delivered(fx: &Fx, s: &Serve, user: &str, mut stream: Stream, expected: &[&str]) {
+    ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), user, &json!({"title": "after the marker"})));
+    let mut seen = BTreeSet::new();
+    while !seen.contains("projects") && !expected.iter().all(|kind| seen.contains(*kind)) {
+        let (_, change) = stream.next();
+        seen.extend(change["kinds"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_owned()));
+    }
+    for &kind in expected { assert!(seen.contains(kind), "missing {kind} before the project edit: {seen:?}"); }
+}
+
 /// An agent's output that grew is a notice of its own kind (page.md 14.3), and a read after
 /// the position the page held gives the new rows.
 #[test]
 fn an_agents_output_that_grew_reaches_the_stream_and_is_read_after_the_position_held() {
-    let (fx, s, user) = served_up();
+    let (fx, s, user, lines) = observed();
     let lead = fx.team.lead.id.as_str();
-    let held = ok(get(s.port, &format!("/api/agents/{lead}/output"), &user))["upto"].as_str().unwrap().to_string();
-    let mut stream = Stream::open(s.port, &user).ok().unwrap();
+    let mut stream = Stream::open(s.port, &user).unwrap();
     stream.next();
-    drain(&mut stream, Duration::from_millis(1500));
-    tell_the_teamlead(&fx, &s, &[]);
-    let until = Instant::now() + Duration::from_secs(60);
+    let url = format!("/api/agents/{lead}/output");
+    let mut held = ok(get(s.port, &url, &user))["upto"].as_str().unwrap().to_owned();
+    let marker = "one prompt after subscribing";
+    ok(post(s.port, "/api/chat/post", &user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":marker})));
+    // Identify the prompt in the source on each commit. Only read the copy
+    // through the page after its notice, even if the sender has got ahead.
+    let source = workriver::store::rusqlite::Connection::open_with_flags(fx.data.join("agents").join(lead).join("output.sqlite"),
+        workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    published(lines.iter(), lead, |through| {
+        source.query_row("SELECT EXISTS(SELECT 1 FROM event WHERE kind='prompt' AND seq<=?1 AND instr(body, ?2)>0)",
+            (through, marker), |r| r.get(0)).unwrap()
+    });
+    delivered(&fx, &s, &user, stream, &["output"]);
     loop {
-        let got = drain(&mut stream, Duration::from_millis(500));
-        if got.iter().any(|n| n["kinds"].as_array().unwrap().contains(&json!("output"))) {
-            break;
+        let page = ok(get(s.port, &format!("{url}?after={held}"), &user));
+        if page["items"].as_array().unwrap().iter().any(|r| r["kind"] == "prompt" && r["body"]["text"].as_str().unwrap().contains(marker)) {
+            return
         }
-        assert!(Instant::now() < until, "no output notice: {got:?}");
+        assert!(page.get("newer").is_some(), "missing the committed prompt: {page}");
+        held = page["upto"].as_str().unwrap().to_owned();
     }
-    let after = ok(get(s.port, &format!("/api/agents/{lead}/output?after={held}"), &user));
-    assert!(after["items"].as_array().unwrap().iter().any(|r| r["kind"] == json!("prompt")), "{after}");
 }
 
 /// An agent's output file is read only as a regular file of its own directory, as every
@@ -4391,7 +4455,7 @@ fn an_output_file_that_is_a_link_or_a_pipe_is_unreadable_and_answered_at_once() 
     let row = workriver_sidecar::file::Row { seq: 1, generation: 1, turn: 1, kind: "message".into(), at: "t".into(), body: json!({"text": "not the worker's"}), raw: None };
     w.commit(&workriver_sidecar::file::Tx { entries: vec![], rows: vec![row] }).unwrap();
     drop(w);
-    let path = format!("/api/agents/{worker}/output");
+    let path = format!("/api/agents/{worker}/output?raw=1");
     let asked = |what: &str| {
         let (port, path, user) = (s.port, path.clone(), user.clone());
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4671,22 +4735,36 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
 
 // --- A4: an approval's whole request (R11) ---
 
+/// Subscribe before asking: the approval and its output may arrive in either order.
+fn ask_and_read(fx: &Fx, s: &Serve, user: &str, lines: std::sync::mpsc::Receiver<String>, text: &str) -> (String, u32, i64, Value) {
+    let mut stream = Stream::open(s.port, user).unwrap();
+    stream.next();
+    ok(post(s.port, "/api/chat/post", user, &json!({"place":format!("intent:{}",fx.team.intent),"to":"teamlead","text":text})));
+    // In this fixture the approval is the only inputs write after the post.
+    // The observer is registered after the stream's own inputs listener.
+    let mut lines = lines.into_iter();
+    let mut earlier = Vec::new();
+    loop {
+        let line = lines.next().expect("services ended before the approval");
+        if line.contains("inputs handled") { break }
+        if line.contains("output ") { earlier.push(line); }
+    }
+    let lead = fx.team.lead.id.as_str();
+    let (id, generation, seq): (String, u32, i64) = store(fx).query_row(
+        "SELECT id, generation, request FROM approval WHERE agent_id = ?1", [lead],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    let row = u64::try_from(seq).unwrap();
+    published(earlier.into_iter().chain(lines), lead, |through| through >= row);
+    delivered(fx, s, user, stream, &["inputs", "output"]);
+    let whole = ok(get(s.port, &format!("/api/approvals/{id}/request"), user));
+    (id, generation, seq, whole)
+}
+
 #[test]
-fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
-    let (fx, s, user) = served_up();
-    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
-    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "may I ask"})));
-    let until = Instant::now() + Duration::from_secs(60);
-    let (id, generation, seq) = loop {
-        let found = store(&fx).query_row("SELECT id, generation, request FROM approval WHERE agent_id = ?1", [lead], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, i64>(2)?)));
-        if let Ok(f) = found {
-            break f;
-        }
-        assert!(Instant::now() < until, "the teamlead never asked");
-        std::thread::sleep(Duration::from_millis(100));
-    };
+fn an_approvals_whole_request_is_read_from_the_copy_by_the_user_alone() {
+    let (fx, s, user, lines) = observed();
+    let (id, generation, seq, whole) = ask_and_read(&fx, &s, &user, lines, "may I ask");
     let path = format!("/api/approvals/{id}/request");
-    let whole = ok(get(s.port, &path, &user));
     let got = whole["request"].clone();
     assert_eq!((got["approval"].clone(), got["seq"].clone(), got["generation"].clone()), (json!(id), json!(seq), json!(generation)), "{got}");
     assert!(got["body"].is_object() && got["at"].is_string(), "the row's body whole: {got}");
@@ -4696,13 +4774,6 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
     }
-    // The row is tied by its kind and its start: another row, or another start, is not it.
-    let set = |sql: &str| assert_eq!(store(&fx).execute(sql, [id.as_str()]).unwrap(), 1);
-    set("UPDATE approval SET request = request - 1 WHERE id = ?1");
-    let r = get(s.port, &path, &user);
-    assert_eq!((r.status, r.code().as_str()), (404, "inputs.request_not_here"), "a row of another kind: {}", r.body);
-    set("UPDATE approval SET request = request + 1, generation = generation + 1 WHERE id = ?1");
-    assert_eq!(get(s.port, &path, &user).code(), "inputs.request_not_here", "another start");
     assert_eq!(get(s.port, &format!("/api/approvals/{}/request", workriver::ids::ApprovalId::new()), &user).status, 404);
 }
 
@@ -4713,19 +4784,9 @@ fn an_approvals_whole_request_is_read_from_its_agents_file_by_the_user_alone() {
 /// Red: no item part; another row; a guess when the row is not there.
 #[test]
 fn a_file_request_is_read_with_the_change_it_asks_for() {
-    let (fx, s, user) = served_up();
-    let (i, lead) = (fx.team.intent.as_str(), fx.team.lead.id.as_str());
-    ok(post(s.port, "/api/chat/post", &user, &json!({"place": format!("intent:{i}"), "to": "teamlead", "text": "please ask_file"})));
-    let until = Instant::now() + Duration::from_secs(60);
-    let id = loop {
-        if let Ok(id) = store(&fx).query_row("SELECT id FROM approval WHERE agent_id = ?1 AND kind = 'file'", [lead], |r| r.get::<_, String>(0)) {
-            break id;
-        }
-        assert!(Instant::now() < until, "the teamlead never asked");
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let (fx, s, user, lines) = observed();
+    let (id, _, _, got) = ask_and_read(&fx, &s, &user, lines, "please ask_file");
     let path = format!("/api/approvals/{id}/request");
-    let got = ok(get(s.port, &path, &user));
     let (request, item) = (&got["request"], &got["item"]);
     assert_eq!((request["body"]["kind"].as_str(), request["body"]["item"].as_str()), (Some("file"), Some("call_file")), "{got}");
     assert_eq!((item["body"]["item"].as_str(), item["body"]["tool"].as_str(), item["generation"].clone()), (Some("call_file"), Some("file"), request["generation"].clone()), "{got}");
@@ -4735,14 +4796,6 @@ fn a_file_request_is_read_with_the_change_it_asks_for() {
     for (who, token) in [("the manager", &fx.manager), ("the teamlead that raised it", &fx.teamlead)] {
         assert_eq!(get(s.port, &path, token).status, 403, "{who}");
     }
-    // The item's row not (yet) in the file: null, never another row.
-    let file = fx.data.join("agents").join(lead).join(workriver_sidecar::launch::OUTPUT_FILE);
-    let out = rusqlite::Connection::open(&file).unwrap();
-    out.busy_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(out.execute("UPDATE event SET body = json_set(body, '$.item', 'call_other') WHERE kind = 'tool' AND json_extract(body, '$.item') = 'call_file'", []).unwrap(), 1);
-    let got = ok(get(s.port, &path, &user));
-    assert_eq!((got["item"].clone(), got["request"]["body"]["item"].as_str()), (Value::Null, Some("call_file")), "{got}");
-    assert!(got.as_object().unwrap().contains_key("item"), "{got}");
 }
 
 /// A request says where what it asks for runs when its harness's frame says it: the adapter's

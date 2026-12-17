@@ -43,6 +43,23 @@ function reads(s: ReturnType<typeof service>) {
 }
 
 describe("an output's reads", () => {
+  it('keeps the stop at the end through older pages, replacing it on a new file or a forward read', async () => {
+    const s = service()
+    const { r, last } = reads(s)
+    void r.read(ALWAYS)
+    await s.answer(page([8], { older: 'o8', stopped: 'source' }))
+    expect(last().held?.stopped).toBe('source')
+    void r.older(8)
+    await s.answer(page([7], { older: 'o7' }))
+    expect(last().held?.stopped).toBe('source')
+    void r.read(ALWAYS)
+    await s.answer(page([], { upto: 'u8', stopped: 'bad page' }))
+    expect(last().held?.stopped).toBe('bad page')
+    void r.older(7)
+    await s.answer(page([1], { file_changed: true }))
+    expect(last().held?.stopped).toBeUndefined()
+  })
+
   it('opens at the last rows, then catches up page by page from the position given, until a page has no newer', async () => {
     const s = service()
     const { r, seqs } = reads(s)

@@ -191,11 +191,13 @@ try:
 except ValueError:
     d = {}
 print("\n".join(v for v in (d.get("accountId", ""), d.get("instanceId", "")) if v))' "$identity")
-known_values=$(printf '%s\n%s\n%s' "$known_values" "$(hostname)" "$(hostname -f 2>/dev/null || true)")
+host_fqdn=$(hostname -f 2>/dev/null || true)
+known_values=$(printf '%s\n%s\n%s' "$known_values" "$(hostname)" "$host_fqdn")
 
 echo "run: signin: measuring claude $PINNED and $CURRENT, run $run_id"
 set +e
-as_rig /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RT/rig/home" LANG=C.UTF-8 /usr/bin/python3 -I "$ROOT/machine/signin_cases.py" \
+as_rig /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RT/rig/home" LANG=C.UTF-8 SIGNIN_HOST_FQDN="$host_fqdn" \
+  /usr/bin/python3 -I "$ROOT/machine/signin_cases.py" \
   --claude "$PINNED=$ROOT/harness/node_modules/.bin/claude" --claude "$CURRENT=$ROOT/harness-$CURRENT/node_modules/.bin/claude" \
   --out "$RT/rig/out" --tmp "$RT/rig/t" --ca "$RT/pub/ca.pem" --cert "$RT/rig/tls/leaf.pem" --key "$RT/rig/tls/leaf.key" \
   --listen "$FIXTURE_PORT" --connect 127.0.0.1:443 --hosts-check --extra-path "$ROOT/node/bin" \

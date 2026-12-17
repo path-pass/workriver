@@ -251,6 +251,7 @@ struct Gen {
     user: Calling,
     projects: Vec<(ProjectId, Vec<RepositoryId>, Member)>,
     now: SystemTime,
+    output: crate::store::output::Output,
     output_files: usize,
     output_rows: usize,
     /// Where the run's time went, beside the owners' commands.
@@ -341,7 +342,8 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     let a = &machines[0];
     let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
     let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.facts);
-    let mut g = Gen { seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
+    let output = crate::store::output::Output::fixture(data)?;
+    let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, output_files: 0, output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup(local)?;
     if g.p.projects == 0 {
         let counted = crate::store::seed::count(g.page().b)?;
@@ -555,6 +557,10 @@ impl Gen {
             let began = Instant::now();
             let dir = super::instance(&self.machines[0].data, id)?;
             let n = output::write(&dir, &mut self.r, self.now, &life)?;
+            // Leave the first history for the machine's initial walk.
+            if self.output_files != 0 {
+                crate::link::client::seed(&dir.join("output.sqlite"), id, &self.output)?;
+            }
             self.spent.output += began.elapsed();
             self.output_files += 1;
             self.output_rows += n;

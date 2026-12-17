@@ -700,6 +700,7 @@ impl Exec {
             }
         };
         let mut out = CloseOutcome::default();
+        let mut sidecar = None;
         let refused = match if bound.is_empty() { Tried::Taken } else { turn.try_lock(&dir) } {
             Tried::Taken => None,
             Tried::Failed(e) => Some(format!("the instance lock: {e}")),
@@ -724,7 +725,11 @@ impl Exec {
                         }
                         self.free_within(&mut turn, &dir, AFTER_KILL);
                     }
-                    add(&mut out, set.outcome(table));
+                    if turn.locked() {
+                        sidecar = Some((marked, Some(set)));
+                    } else {
+                        add(&mut out, set.outcome(table));
+                    }
                     None
                 }
             },
@@ -735,14 +740,17 @@ impl Exec {
             (None, true, Ok(f)) => (Some(f), None),
             (None, true, Err(why)) => (None, Some(format!("the fence cannot be read: {why}"))),
         };
-        for e in bound {
+        for (e, sent) in sidecar.into_iter().chain(bound.into_iter().map(|e| (e, None))) {
             let why = match &why_all {
                 Some(why) => Some(why.clone()),
                 None if e.fence != fence => Some(SUPERSEDED.to_string()),
                 None if e.found == Found::Record && !self.left_by(agent, e, fence.unwrap_or_default()) => Some("its sidecar's record no longer names it".to_string()),
                 None => None,
             };
-            sets.push(self.entry_set(table, rows, e, &[], why));
+            sets.push(match (why, sent) {
+                (None, Some(set)) => set,
+                (why, _) => self.entry_set(table, rows, e, &[], why),
+            });
         }
         let o = self.carry(table, m, sets)?;
         // The turn's end lets its lock go in the same operation.
@@ -763,12 +771,11 @@ impl Exec {
             .is_some_and(|id| id.pid == e.pid && id.start == e.start && id.boot == e.boot)
     }
 
-    /// The lock of the agent, taken by `turn` once it comes free within `d` (6.4's bounded
-    /// steps); whether it was.
+    /// Return whether we took the lock. The sidecar can drop it before it exits (6.4).
     pub(super) fn free_within(&self, turn: &mut Turn, dir: &std::path::Path, d: Duration) -> bool {
         let by = Instant::now() + d;
         loop {
-            if let Tried::Taken = turn.try_lock(dir) {
+            if matches!(turn.try_lock(dir), Tried::Taken) {
                 return true;
             }
             if Instant::now() >= by {

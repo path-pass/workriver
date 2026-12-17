@@ -126,9 +126,10 @@ flowchart LR
   on the socket file. This replaces the single process order in 14.1.1.
 - **It ends the previous sidecars** before it opens its WebSocket to the data service.
   It lists the processes and the instance directories under `agents/` before any send.
-  Failure to list either stops the start. A free instance lock proves the sidecar gone
-  (6.0, B1). For a held lock whose file does not yet identify a live sidecar of the
-  recorded start, it looks again every `look_first` (250 ms), for at most `look_most`
+  Failure to list either stops the start. A free instance lock proves that no sidecar
+  can still act for that agent (6.0, B1). Its process may still be exiting.
+  For a held lock whose file does not yet identify a live sidecar of the recorded
+  start, it looks again every `look_first` (250 ms), for at most `look_most`
   (5 s) across all such locks. The process named by the file must have a descriptor
   of that file open. This does not prove which process holds the lock. The send checks
   the exact marker in the process's own environment (6.2). It sends only KILL, once.
@@ -753,10 +754,20 @@ sidecar's package**: it is the one place outside the store package that holds an
 ([services.md](services.md) U6).
 
 **What "durable" means here, and its limit.** A committed transaction survives the
-sidecar being killed, which is what section 4.2 rests on. Known and accepted (the
-user's decision 123): a loss of power can lose the last committed mark, and then one
-message that was written is written a second time by the next start; nothing is
-damaged and nothing is lost. It is not handled.
+sidecar being killed, which is what section 4.2 rests on. The user accepted that a
+power loss can lose the last committed mark and the next start can then write one
+message a second time (decision 123). On macOS `fullfsync` stays off for commits.
+
+The manager chose `checkpoint_fullfsync = ON` on macOS. When both databases are
+on the same disk, the data service's full flush at commit also flushes the rows
+already written to the sidecar's WAL. A checkpoint flushes the pages it writes
+back before SQLite reuses that WAL. Together these keep the rows the data service
+has stored in the source file across a power loss. The tail it has yet to store
+can still be lost and its row numbers reused. The same-disk guarantee does not
+extend to a second machine. Killing a process does not test a power loss.
+For the measured cost on one Mac see machines.md 11, item 12. For output
+latency the sidecar, in a testing build, marks the return of its successful
+commit. The row's `at` was set earlier.
 
 ```sql
 meta(key TEXT PRIMARY KEY, value TEXT)                     -- format = 3; file = its identity (3.5)
@@ -2338,10 +2349,10 @@ so it passes to a child with the descriptor and lives as long as any holder of t
 descriptor does.
 
 1. **A sidecar is born holding it.** The machine service takes the lock before it writes
-   `launch.json` and starts the sidecar with that descriptor (2.2); the sidecar holds it
-   for its whole life. So there is no moment at which a sidecar exists and the lock is
-   free, whether the machine service lives or not: **a free lock is proof that no sidecar of that
-   agent runs or is about to.** A held one that the machine service does not hold itself is a
+   `launch.json` and starts the sidecar with that descriptor (2.2). The sidecar holds it
+   through its last act, whether the machine service lives or not. **A free lock proves
+   that no sidecar can still act for that agent.** Its process may still be exiting
+   when the lock comes free (6.4). A held one that the machine service does not hold itself is a
    live sidecar **when the lock's file names it and that process holds the lock's
    file**: the sidecar's identity, written by itself (rule A, item 1), a live process,
    of the start `launch.json` names, with a descriptor of that file open (the
@@ -3007,8 +3018,8 @@ sequenceDiagram
   | The same | The fence is the entry's; the lock is held | Its sidecar is the hand: the sequence below, only when the order names the sidecar (the entry the list marked as it) and it agrees now. Otherwise nothing is sent: `unverifiable`, "sidecar not identified" (step 2), with "its sidecar holds the agent" when the order names none |
 
 - **Ending a start that does not answer is one sequence, and at each step one hand.**
-  1. The lock is tried, once. **Free** (the sidecar is gone and something it left lives: 2.6
-     case 2): the machine service holds it and is the hand; step 4.
+  1. The lock is tried, once. **Free** (6.0, B1): the machine service holds it and
+     is the hand; step 4.
   2. **Held: the sidecar is the hand, and the machine service's whole part is one signal to it.**
      **"The sidecar" is believed only when three things agree** (2.3; 6.0, rule A item 1
      and B1), compared field by field before each of the two signals to it: **the entry
@@ -3027,6 +3038,11 @@ sequenceDiagram
      before, KILL to the sidecar, which cannot
      then act as the hand; the lock comes free with it. Still held 3 s later: the
      entries not yet settled are `unverifiable` ("its sidecar still holds the agent").
+     **The lock can come free before the sidecar exits.** Once the machine service
+     holds it, step 4 checks the sidecar's listed fence along with the other entries.
+     An unreadable fence or a different start number means no further signal and the
+     same refusal as for the other entries. When the fence agrees, the sidecar's
+     entry keeps the signals already sent to it.
   4. **With the lock, the fence is read, then each entry left is checked again**: gone,
      `ended` (the sidecar's own close ended it); otherwise TERM, 2 s, KILL, 3 s.
 
@@ -3097,13 +3113,14 @@ sequenceDiagram
 ### 6.5 What the machine service ends by itself (decision 88)
 
 The user's rule stands: ending a leftover process is the user's. The one exception the
-user decided is **the harness our own sidecar recorded, when that sidecar is certainly
-gone** (2.6, case 2). Both rules hold it as they hold everything else. The tie is rule
+user decided is **the harness our own sidecar recorded, when that sidecar can no longer act
+for the agent** (2.6, case 2). Both rules hold it as they hold everything else. The tie is rule
 A's first: `harness.json` is the maker's own record of the process it made, written
 under the agent's lock with the start number and the boot. The hand is rule B's: the
-look takes the agent's lock, without a wait, and holds it through any signal; a lock
-that is free proves the sidecar gone (6.0, B1); the fence is that `harness.json` names
-the start number `launch.json` names.
+look takes the agent's lock, without a wait, and holds it through any signal. A free
+lock proves that no sidecar can still act for that agent (6.0, B1). Its process may
+still be exiting. The fence is that `harness.json` names the start number `launch.json`
+names.
 Only `harness.json` names the harness left behind, with no independent check of who started it.
 
 1. When the lock is taken and `harness.json` names this start and a live process
@@ -3159,7 +3176,7 @@ Only `harness.json` names the harness left behind, with no independent check of 
   on a row, and shows it as text. `agent read` and the page use the same read.
 - Live: the `head` notice says the file grew; the machine service sends the rows above
   the output's position (a file and a `seq`, no start number: not `agent_position` of
-  3.5; so rows a dead start wrote and that were not yet sent are sent as any other), the page is told that output changed, and it reads after the
+  3.5; so rows a dead start wrote and that were not yet sent are sent as any other), the data service tells the page only when it commits a later position, and the page reads after the
   last position it has ([services.md](services.md) 8.1; [perf.md](perf.md) item 14).
 - An approval's whole request is its `request` event, read by `seq` at the data service,
   "not arrived yet" until it has come (services.md 8.1).

@@ -705,9 +705,16 @@ controls said.
   send and the turn's own result (ordered on the fixture's clock in microseconds), each marked
   before or after the start was read; a check of a turn reads only its own (the refresh
   control's refresh alone is read from the whole case, and must come before `MARK-1`'s request).
-- **The deadline** (3000 s) bounds every wait: each turn, `initialize`, the watch, the limit's
-  reset, less a reserve (150 s) kept for closing, the report and the archive. A wait the
-  deadline cuts marks its case cut, and the table says so; no case starts once it is spent.
+  Requests and stdout frames carry the same fixture clock in microseconds, including a
+  refresh before the `initialize` answer. The report shows elapsed milliseconds by subtracting
+  the case start before rounding. Only microseconds decide the order.
+- **The deadline** (3000 s) bounds each turn, `initialize`, the watch, the limit's reset, the
+  exit check after stdout closes and the grace periods after closing stdin and sending TERM.
+  The reserve (150 s) is for reaping after KILL, draining stdout, the report and the archive.
+  Reaping and draining share the time left until the deadline. A wait the deadline cuts
+  marks its case cut, and the table says so. No case starts once the work budget is spent.
+  Neither binding the fixture nor setting up the scrub needs a reverse lookup. Root gives
+  the driver the fully qualified host name it already collected for the scan.
 - **The controls, first, in each group.** Each passes on positive evidence alone, in order;
   what is missing is written in its row. `control_valid`: `initialize` succeeded; `MARK-1`'s own
   result OK; a Messages 200 with `A` carrying `MARK-1`. `control_refresh` (an expired login, an
@@ -767,7 +774,9 @@ marks (no control passes: a request counts for its own turn alone); a refresh at
 (every return `inconclusive`, none tried); an output closed by a process still running
 (`output-closed`, alive); a CLI that waits out the unified reset (the fixture lifts the limit,
 `by itself after the reset`); a turn that never ends under a 15 s deadline (cut, the run ends in
-time, exit 2; a broken case is exit 2 too); PATCH, OPTIONS and an unknown method refused,
+time, exit 2; a broken case is exit 2 too); a stalled CLI that ignores TERM (killed within
+the budget); startup with reverse lookups forbidden and both host names scrubbed;
+PATCH, OPTIONS and an unknown method refused,
 logged and counted. `signin_state_test.sh` runs `signin_state.sh` against a hosts file and a
 fake iptables (`__fixtures__/iptables`): a killed run's line and rules removed by their tag at
 the next start and nothing else touched; add and clear leaving all as it was; a failed list, a

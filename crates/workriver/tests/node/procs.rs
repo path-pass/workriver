@@ -8,9 +8,9 @@ use std::path::Path;
 
 use workriver_sidecar::launch::HarnessFile;
 
-/// A process named by its pid and start time, alive with that start time.
+/// A process that has exited no longer runs, even before its parent reaps it.
 pub fn alive(pid: u32, start: u64) -> bool {
-    workriver_sidecar::process::start(pid) == Some(start)
+    workriver_sidecar::process::runs(&workriver_sidecar::process::System, pid, start).unwrap()
 }
 
 /// What of the instance directory `dir` is not shown to have ended: its sidecar while its

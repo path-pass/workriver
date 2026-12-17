@@ -3,6 +3,9 @@
 //! adapter, a rig that drives the real core one input at a time over a real output file,
 //! and requests as the daemon writes them. Built only with the `testing` feature.
 
+/// For a walk that meets the writer just before it gives the file its identity.
+pub const OUTPUT_SCHEMA: &str = crate::file::SCHEMA;
+
 pub mod fake {
     //! The fake harness's protocol and its test adapter (sidecar.md 14.1: "a test program that
     //! speaks a ten-line protocol through a test adapter, so the core is tested with no Codex at
@@ -1611,7 +1614,8 @@ pub mod program {
                                 let _ = o.flush();
                             });
                         }
-                        "released" => {
+                        "backlog" | "released" => {
+                            let backlog = text.ends_with("backlog");
                             say(json!({"t": "started", "turn": t}));
                             say(json!({"t": "echo", "id": id, "turn": t}));
                             let release = std::env::var("FAKE_RELEASE").unwrap();
@@ -1621,6 +1625,11 @@ pub mod program {
                                     std::thread::sleep(Duration::from_millis(10));
                                 }
                                 let mut o = out.lock().unwrap();
+                                if backlog {
+                                    for n in 0..1001 {
+                                        writeln!(o, "{}", json!({"t":"output","turn":t,"text":format!("mark-{n}")})).unwrap();
+                                    }
+                                }
                                 let _ = writeln!(o, "{}", json!({"t": "output", "turn": t, "text": "hi"}));
                                 let _ = writeln!(o, "{}", json!({"t": "ended", "turn": t, "how": "completed"}));
                                 let _ = o.flush();
@@ -1659,6 +1668,10 @@ pub mod program {
                             match text {
                                 "hold" => *running.lock().unwrap() = Some(t),
                                 // A turn in which the model says something: the prompt's evidence of effect.
+                                word if word.starts_with("trace") && word.len() == 37 => {
+                                    say(json!({"t":"output", "turn":t, "text":word}));
+                                    say(json!({"t":"ended", "turn":t, "how":"completed"}));
+                                }
                                 "reply" => {
                                     say(json!({"t": "output", "turn": t, "text": "hi"}));
                                     say(json!({"t": "ended", "turn": t, "how": "completed"}));
@@ -2154,4 +2167,15 @@ pub mod program {
         let i = args.iter().position(|a| a == "--lock-fd")?;
         args.get(i + 1)?.parse().ok()
     }
+}
+
+pub fn epoch() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+}
+
+#[inline(never)]
+pub fn measure_mark(dir: &std::path::Path, event: &str) {
+    use std::io::Write;
+    let line = format!("{} {event}\n", epoch());
+    std::fs::OpenOptions::new().append(true).open(dir.join("events")).unwrap().write_all(line.as_bytes()).unwrap();
 }

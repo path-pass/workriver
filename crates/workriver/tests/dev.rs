@@ -224,6 +224,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
                 cmd.args(["serve", "--data"]).arg(&data).env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
                 let s = Serve::start_pair(cmd, &data, &tmp.path().join("log"), Duration::from_secs(10), None, &machine, first && start == 1).unwrap();
                 assert_eq!(s.port, port);
+                assert!(data.join("output.sqlite").is_file());
                 let db = peek(&data);
                 assert_eq!(one::<i64>(&db, "SELECT count(*) FROM machine"), 1);
                 assert_eq!(one::<String>(&db, "SELECT id FROM machine"), CASE_ID);
@@ -234,6 +235,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
                 assert_eq!(std::fs::read(data.join("workriver.json")).unwrap(), bytes);
                 assert_eq!(std::fs::read(machine.join("workriver.json")).unwrap(), bytes);
                 if separate {
+                    assert!(!machine.join("output.sqlite").exists());
                     assert!(!machine.join("workriver.sqlite").exists());
                     assert!(!data.join("agents/machine.sqlite").exists());
                 }
@@ -1593,7 +1595,10 @@ fn serve_on_a_seeded_demo_starts_its_agents_again_and_settles() {
         // The daemon runs, with a sidecar and a harness for each of the four agents it started.
         assert!(matches!(serve.child.try_wait(), Ok(None)), "the daemon runs");
         assert_eq!(left(&data).len(), 8, "{:?}", left(&data));
-        serve.end();
+        // Spawn consumed the first binding. A reconnect has the same start,
+        // so check every later binding through EOF, once the agents settled.
+        serve.stop().unwrap();
+        assert!(!serve.stdout.iter().any(|l| l.starts_with("bound ")), "machine rebound\n{log}");
     }
 }
 
@@ -1963,4 +1968,29 @@ fn the_hidden_machine_entry_checks_the_user_before_touching_the_directory() {
     assert!(!denied.status.success());
     assert!(String::from_utf8(denied.stderr).unwrap().contains("WORKRIVER_USER"));
     assert!(!data.exists());
+}
+#[test]
+fn seeded_output_matches_each_local_file_except_one_unsent_history() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("demo");
+    seed(&data, "demo", 1);
+    let db = rusqlite::Connection::open_with_flags(data.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut missing = 0;
+    let mut copied = 0;
+    for dir in std::fs::read_dir(data.join("agents")).unwrap() {
+        let dir = dir.unwrap().path();
+        if !node::procs::instance(&dir) { continue }
+        let agent = dir.file_name().unwrap().to_str().unwrap();
+        let source = rusqlite::Connection::open_with_flags(dir.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let file = workriver_sidecar::file::Reader::open(&dir.join("output.sqlite")).unwrap().file().unwrap();
+        let pos: Option<u64> = db.query_row("SELECT max(seq) FROM output_file WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();
+        let Some(pos) = pos else { missing += 1; continue };
+        assert_eq!(pos, one::<u64>(&source, "SELECT max(seq) FROM event"));
+        let bodies: String = db.query_row("SELECT group_concat(body,'' ORDER BY seq,part) FROM output WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();
+        assert!(bodies == one::<String>(&source,"SELECT group_concat(body,'' ORDER BY seq) FROM event WHERE kind!='frame'"));
+        copied += 1;
+    }
+    assert_eq!(missing, 1);
+    assert!(copied > 0);
+    assert_eq!(copied, one::<usize>(&db,"SELECT count(*) FROM output_file"));
 }

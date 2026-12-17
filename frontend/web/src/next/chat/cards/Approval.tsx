@@ -5,19 +5,19 @@
 // waits or is in progress the controls are hidden. The write names the request the card shows.
 // An option that accepts waits until the card shows what accepting does, whole (shownWhole);
 // one that refuses or cancels never waits.
-import { useRef, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { visible, visibleStrict } from '@/content/visible'
 import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { Diff } from '../../agents/output/Diff'
 import { LARGE } from '../../agents/output/text'
 import { useAct } from '../../api/act'
-import { notRead } from '../../api/client'
+import { notRead, Refused } from '../../api/client'
 import * as calls from '../../api/calls'
 import type { AnswerIn, Answered, Approval, Choice, RequestWhole } from '../../api/wire'
 import { approvalKind, fieldsOf, formAnswerOf, formOf, type ApprovalKind, type OptionId } from '../../api/harness'
 import { useLive, type LiveRead } from '../../api/useLive'
-import { FailedRead, isNotHere, Placeholder, RefusalLine } from '../../app/frames'
+import { FailedRead, Placeholder, RefusalLine } from '../../app/frames'
 import { TONE } from '../../app/roles'
 import { SaidLine } from '../StateLine'
 import { useOpened } from '../opened'
@@ -31,7 +31,7 @@ export function ApprovalCard({ m, a: drawn }: { m: Carded; a: Approval }) {
   const w = useWritten(drawn)
   const a = w.shown
   if (a.state === 'settled') return <Settled a={a} />
-  return <Pending m={m} a={a} w={w} />
+  return <Pending key={a.id} m={m} a={a} w={w} />
 }
 
 /** The page's words for an option: those of an id it has words for, else the harness's own label, else the id. */
@@ -136,23 +136,34 @@ function shownWhole(a: Approval, read: LiveRead<RequestWhole>): boolean {
   }
 }
 
+const notArrived = (e: unknown) => e instanceof Refused && e.status === 404 && e.refusal.code === 'inputs.request_not_here'
+
+/** The request belongs to this card. Close its live read as soon as the
+ * material is complete. An unrelated refusal waits for an explicit retry. */
+function useRequest(id: string, needed: boolean): LiveRead<RequestWhole> {
+  const [done, setDone] = useState<RequestWhole | Refused>()
+  const read = useLive(needed && !done ? `request:${id}` : null, ['output'], async life => {
+    try {
+      const r = await calls.approvalRequest(id)
+      if (!life.ended && r.item !== null) setDone(r)
+      return r
+    } catch (e) {
+      if (!life.ended && e instanceof Refused && !notArrived(e)) setDone(e)
+      throw e
+    }
+  })
+  if (!needed) return read
+  if (done instanceof Refused) return { data: undefined, error: done, retry: () => setDone(undefined) }
+  return done ? { ...read, data: done } : read
+}
+
 function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) {
   const { t, when } = useChatText()
   // The whole request shown, kept by the message's id outside the row (opened.ts).
   const [open, setOpen] = useOpened(m.id, 'request', false)
   const kind = approvalKind(a.kind)
-  // R11 is read once for the card: a file's change, an amendment's payload, and the whole
-  // request when asked for (14.3: never polled). Read again on an output notice only while a
-  // file's change is not recorded yet (8.3), which that notice may bring; once it is, the
-  // request and its change are what they are, and a notice reads nothing.
   const terms = a.options?.some(withTerms) === true
-  const recorded = useRef<RequestWhole | null>(null)
-  const request = useLive(kind === 'file' || kind === 'tool' || kind === null || terms || open ? `request:${a.id}` : null, kind === 'file' ? ['output'] : [], async () => {
-    if (recorded.current?.request.approval === a.id) return recorded.current
-    const r = await calls.approvalRequest(a.id)
-    if (kind === 'file' && r.item !== null) recorded.current = r
-    return r
-  })
+  const request = useRequest(a.id, kind === 'file' || kind === 'tool' || kind === null || terms || open)
   const answering = a.answers.some(x => OPEN.includes(x.delivery.state))
   const whole = shownWhole(a, request)
   return (
@@ -173,6 +184,9 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
         </button>
       )}
       {kind !== null && open && <Whole read={request} />}
+      {request.error !== undefined && (notArrived(request.error)
+        ? <p className="text-xs text-ink-2">{t('ask.notArrived')}</p>
+        : <FailedRead error={request.error} retry={request.retry} />)}
       {a.answers.length > 0 && <Answers m={m} a={a} />}
       {!answering && <Controls id={m.id} a={a} w={w} whole={whole} />}
       {!answering && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
@@ -261,7 +275,7 @@ function Code({ text }: { text: string }) {
 /** A file request's change: its item's tool row (R11, R13), never guessed; none yet until it is recorded. */
 function Change({ read }: { read: LiveRead<RequestWhole> }) {
   const { t } = useChatText()
-  if (read.error !== undefined && read.data === undefined) return isNotHere(read.error) ? <p className="text-xs text-ink-2">{t('ask.notArrived')}</p> : <FailedRead error={read.error} retry={read.retry} />
+  if (read.error !== undefined) return null
   if (read.data === undefined) return <Placeholder rows={2} />
   const item = read.data.item
   if (item === undefined) return null
@@ -270,10 +284,9 @@ function Change({ read }: { read: LiveRead<RequestWhole> }) {
   return <div data-change="">{typeof diff === 'string' ? <Diff text={diff} /> : <p className="text-xs text-ink-2">{t('ask.noDiff')}</p>}</div>
 }
 
-/** The whole request as its agent's file holds it (R11), as text. */
+/** The whole request as the data service holds it (R11), as text. */
 function Whole({ read }: { read: LiveRead<RequestWhole> }) {
-  const { t } = useChatText()
-  if (read.error !== undefined && read.data === undefined) return isNotHere(read.error) ? <p className="text-xs text-ink-2">{t('ask.notArrived')}</p> : <FailedRead error={read.error} retry={read.retry} />
+  if (read.error !== undefined) return null
   if (read.data === undefined) return <Placeholder rows={2} />
   return <Code text={JSON.stringify(read.data.request.body, null, 2)} />
 }
@@ -281,7 +294,7 @@ function Whole({ read }: { read: LiveRead<RequestWhole> }) {
 /** A Claude tool's name and its whole input (R11), open: what its allow sends. */
 function Tool({ read }: { read: LiveRead<RequestWhole> }) {
   const { t } = useChatText()
-  if (read.error !== undefined && read.data === undefined) return isNotHere(read.error) ? <p className="text-xs text-ink-2">{t('ask.notArrived')}</p> : <FailedRead error={read.error} retry={read.retry} />
+  if (read.error !== undefined) return null
   if (read.data === undefined) return <Placeholder rows={2} />
   const tool = toolOf(read.data)
   if (tool === null) return null
@@ -355,7 +368,7 @@ function Controls({ id, a, w, whole }: { id: string; a: Approval; w: Written<App
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
         {(a.options ?? []).filter(o => whole || !withTerms(o)).map((o, k) => (
-          <Button key={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && o.label == null && 'font-mono')} onClick={() => send({ option: o.id })}>
+          <Button key={o.id} data-option={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && o.label == null && 'font-mono')} onClick={() => send({ option: o.id })}>
             {words(o)}
           </Button>
         ))}

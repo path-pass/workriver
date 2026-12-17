@@ -1,5 +1,5 @@
 //! The store of the next model, the store package of services.md U6 (a module tree of the
-//! binary, not a crate of its own): the one SQLite database of the daemon
+//! binary, not a crate of its own): the main database and the agents' [output] beside it
 //! (docs/design/next/data.md), and the SQLite backend of the owners' storage ports over it
 //! (docs/design/next/code.md section 4.5).
 //!
@@ -39,6 +39,7 @@ pub mod files;
 pub mod inputs;
 pub mod machine;
 pub mod merges;
+pub mod output;
 pub mod projects;
 #[cfg(feature = "dev")]
 pub mod seed;

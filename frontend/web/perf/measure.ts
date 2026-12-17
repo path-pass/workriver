@@ -1,5 +1,5 @@
 // What the measurements share: the daemon, the statistics of perf.md 5, the report.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join, resolve } from 'node:path'
@@ -17,7 +17,10 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
   const home = join(resolve(data, '..'), 'home')
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, WORKRIVER_USER: '1' }
   delete env.WORKRIVER_TOKEN
-  port ??= await freePort()
+  if (port === undefined) {
+    port = await freePort()
+    if (port === 47820 || (process.platform === 'darwin' && spawnSync('lsof', ['-nP', '-iTCP:' + port]).status !== 1)) throw Error('port unavailable')
+  }
   const origin = `http://127.0.0.1:${port}`
   mkdirSync(OUT, { recursive: true })
   // The run owns `data` from before its daemon starts until its stop has ended every host

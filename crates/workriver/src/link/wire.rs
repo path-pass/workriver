@@ -14,6 +14,7 @@ use workriver_sidecar::host::FRAME;
 
 pub(super) const ENDPOINT: &str = "/api/v1/machine";
 pub(super) const MACHINE: &str = "x-workriver-machine";
+pub(super) const OPENED: &str = "opened";
 pub(super) const CONFIRMED: &str = "ok";
 
 pub(super) fn confirmed() -> axum::response::Response {
@@ -306,4 +307,63 @@ pub(crate) enum Outcome {
 pub(super) struct Processes {
     pub request: String,
     pub result: Result<Seen, String>,
+}
+
+/// M7. A file without a page asks where to start. A machine that cannot
+/// read the file may not even know its identity.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Output {
+    pub agent: AgentId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<Batch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Stop>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) enum Stop {
+    #[serde(rename = "source")]
+    Source,
+}
+
+use crate::store::output::{Page, Row};
+
+pub(super) const FIELD_BYTES: usize = 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) enum Batch {
+    Rows { after: u64, through: u64, #[serde(default)] offset: usize, rows: Vec<Row> },
+    Piece { after: u64, offset: usize, row: Row },
+}
+
+impl Batch {
+    pub fn checked(self) -> Result<Page, String> {
+        use workriver_sidecar::file::{FRAME, PAGE_BYTES, PAGE_ROWS};
+        let rows = match &self {
+            Self::Rows { rows, .. } => rows.as_slice(),
+            Self::Piece { row, .. } => std::slice::from_ref(row),
+        };
+        if rows.len() > PAGE_ROWS { return Err(format!("more than {PAGE_ROWS} rows")) }
+        let mut bytes = 0;
+        for row in rows {
+            if let Row::Event { seq, kind, at, item, body, .. } = row {
+                if kind == FRAME { return Err("a frame stays on its machine".into()) }
+                for (name, value) in [("kind", kind.as_str()), ("at", at.as_str()), ("item", item.as_deref().unwrap_or(""))] {
+                    if value.len() > FIELD_BYTES {
+                        return Err(format!("output row {seq} {name} exceeds {FIELD_BYTES} bytes"))
+                    }
+                }
+                bytes += body.len();
+            }
+        }
+        if bytes > PAGE_BYTES { return Err("output bodies exceed 4 MiB".into()) }
+        match self {
+            Self::Rows { after, through, offset, rows } => Page::rows(after, through, offset, rows),
+            Self::Piece { after, offset, row } => Page::piece(after, offset, row),
+        }
+    }
 }

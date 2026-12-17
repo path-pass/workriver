@@ -35,7 +35,7 @@ pub const PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// The kind of a row that only holds a frame the adapter made no event of (4.3).
 pub const FRAME: &str = "frame";
 
-const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS event(seq INTEGER PRIMARY KEY AUTOINCREMENT,
     generation INTEGER NOT NULL, turn INTEGER NOT NULL,
@@ -289,9 +289,11 @@ pub struct Loaded {
     pub fresh: bool,
 }
 
-/// Why the file could not be opened for writing.
+/// Why the file could not be opened.
 #[derive(Debug)]
 pub enum OpenError {
+    /// The writer has not yet committed the schema and format.
+    NotReady,
     /// A `format` this version does not know: not opened for writing, and not written to.
     Format(String),
     Sqlite(rusqlite::Error),
@@ -300,11 +302,14 @@ pub enum OpenError {
 impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            OpenError::NotReady => f.write_str("the output file has no format yet"),
             OpenError::Format(v) => write!(f, "the output file has format {v}, which this version does not know"),
             OpenError::Sqlite(e) => write!(f, "the output file cannot be opened: {e}"),
         }
     }
 }
+
+impl std::error::Error for OpenError {}
 
 impl From<rusqlite::Error> for OpenError {
     fn from(e: rusqlite::Error) -> Self {
@@ -369,6 +374,8 @@ impl Writer {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
+        #[cfg(target_os = "macos")]
+        conn.pragma_update(None, "checkpoint_fullfsync", true)?;
         match format_of(&conn)? {
             Some(f) if f != FORMAT => return Err(OpenError::Format(f)),
             Some(_) => {}
@@ -687,12 +694,13 @@ impl Reader {
     /// missing file, a link, one this version cannot read, or a `format` it does not know: no
     /// writer changes a file's format, so a reader that opened a file reads it in that format
     /// to its end.
-    pub fn open(path: &Path) -> rusqlite::Result<Reader> {
+    pub fn open(path: &Path) -> Result<Reader, OpenError> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         match format_of(&conn)? {
             Some(f) if f == FORMAT => Ok(Reader { conn }),
-            other => Err(rusqlite::Error::InvalidColumnType(0, format!("format {other:?}"), rusqlite::types::Type::Text)),
+            Some(f) => Err(OpenError::Format(f)),
+            None => Err(OpenError::NotReady),
         }
     }
 
@@ -723,11 +731,11 @@ impl Reader {
             Page::Before(s) => ("<", "DESC", s as i64),
             Page::End => ("<=", "DESC", i64::MAX),
         };
-        let (raw_len, raw_col) = if q.raw { ("COALESCE(length(CAST(raw AS BLOB)), 0)", "raw") } else { ("0", "NULL") };
+        let (raw_len, raw_col) = if q.raw { ("COALESCE(octet_length(raw), 0)", "raw") } else { ("0", "NULL") };
         let sql = format!(
-            "SELECT seq, generation, turn, kind, at, length(CAST(body AS BLOB)), {raw_len},
-                    CASE WHEN length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN body END,
-                    CASE WHEN ?4 AND length(CAST(body AS BLOB)) + {raw_len} <= ?3 THEN {raw_col} END
+            "SELECT seq, generation, turn, kind, at, octet_length(body), {raw_len},
+                    CASE WHEN octet_length(body) + {raw_len} <= ?3 THEN body END,
+                    CASE WHEN ?4 AND octet_length(body) + {raw_len} <= ?3 THEN {raw_col} END
              FROM event
              WHERE seq {cmp} ?1 AND (?5 IS NULL OR turn = ?5) AND (?6 IS NULL OR kind = ?6) AND (?7 IS NULL OR generation = ?7) AND (?4 OR kind <> '{FRAME}')
              ORDER BY seq {order} LIMIT ?2"
@@ -823,6 +831,16 @@ impl Reader {
         Ok(Some(Launched { harness: text("harness").unwrap_or_default(), version: text("version"), session: text("session").unwrap_or_default(), boot: text("boot") }))
     }
 
+    /// The item can fall after the first piece of a tool body. Select it by
+    /// row number without bringing the whole body or an oversized item into the sender.
+    pub fn tool_item(&self, seq: u64, max_bytes: usize) -> rusqlite::Result<Option<String>> {
+        self.conn.query_row("SELECT CASE WHEN json_valid(body) THEN
+            CASE WHEN json_type(body, '$.item')='text'
+                AND length(CAST(json_extract(body, '$.item') AS BLOB)) <= ?2
+                THEN json_extract(body, '$.item') END END
+            FROM event WHERE seq=?1 AND kind='tool'", (seq as i64, max_bytes), |r| r.get(0))
+    }
+
     /// The `seq` of the latest `tool` row of `item` in `generation`: one row by `event_item`
     /// (a file request names its item, whose row holds the change, 5.5; page.md 8.3). None
     /// when it has none. A body that is not JSON names no item (it is still stored: the index
@@ -910,6 +928,46 @@ pub struct Ran {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizing_large_bodies_and_frames_skips_overflow_pages() {
+        use rusqlite::ffi;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        let (writer, _) = Writer::open(&path, 1).unwrap();
+        // Keep overflow pages in the WAL. A direct read from the main file can bypass the cache.
+        writer.conn.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
+        let text = "字".repeat(PAGE_BYTES / 3 + 1);
+        writer.conn.execute("INSERT INTO event(generation, turn, kind, at, body, raw)
+            VALUES (1, 1, 'message', 't', ?1, ?1)", [&text]).unwrap();
+        let reader = Reader::open(&path).unwrap();
+        reader.conn.execute_batch("PRAGMA mmap_size=0; PRAGMA cache_size=32").unwrap();
+        let page = reader.read(&Read { raw: true, ..Read::page(Page::End, 1) }).unwrap();
+        assert!(matches!(page.items.as_slice(), [Item::Large { body, raw, .. }] if (*body, *raw) == (text.len(), text.len())));
+        // Either value alone spans more than 32 pages even at 64 KiB per page.
+        let misses = || {
+            let mut n = 0;
+            // SAFETY: this thread owns the connection and both counter outputs.
+            let rc = unsafe { ffi::sqlite3_db_status(reader.conn.handle(), ffi::SQLITE_DBSTATUS_CACHE_MISS, &mut n, &mut 0, 1) };
+            assert_eq!(rc, ffi::SQLITE_OK);
+            n
+        };
+        let listing = misses();
+        reader.conn.query_row("SELECT raw FROM event", [], |r| r.get::<_, String>(0)).unwrap();
+        let full = misses();
+        assert!(listing < 32 && full > 32, "page misses: listing {listing}, frame {full}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn writer_flushes_at_checkpoints_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (writer, _) = Writer::open(&dir.path().join("output.sqlite"), 1).unwrap();
+        let get = |key| writer.conn.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(get("checkpoint_fullfsync"), 1);
+        assert_eq!(get("fullfsync"), 0);
+        assert_eq!(get("synchronous"), 2);
+    }
 
     #[test]
     fn every_reason_reads_back_as_it_is_spelled() {
