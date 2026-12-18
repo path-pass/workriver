@@ -471,6 +471,29 @@ These measurements used the first version of the change, and `cost.rs`
 checks that the later final read after a file's last page adds no open
 in these samples.
 
+**The same two reconnects on Linux** (a throwaway EC2 machine, 2026-12-17, the same
+samples and columns as above). Before the change (the measurement alone, 36306e3d):
+
+| Other files | Directories | Requests | Opens | Live row (ms) | M1 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Empty | 20 | 20 / 20 | 40 / 40 | 32.347 / 30.734 | 1.337 / 1.223 |
+| Empty | 1,000 | 1,000 / 1,000 | 2,000 / 2,000 | 1,410.133 / 1,381.108 | 1.442 / 1.208 |
+| Empty | 12,000 | 12,000 / 12,000 | 24,000 / 24,000 | 17,003.074 / 16,486.735 | 1.440 / 1.375 |
+| Ended | 20 | 20 / 20 | 40 / 40 | 33.805 / 30.564 | 1.836 / 1.594 |
+| Ended | 1,000 | 1,000 / 1,000 | 2,000 / 2,000 | 1,393.732 / 1,380.626 | 24.196 / 23.218 |
+| Ended | 12,000 | 12,000 / 12,000 | 24,000 / 24,000 | 17,126.071 / 16,551.593 | 272.958 / 269.990 |
+
+After it (the change as merged, d2f3a9b7):
+
+| Other files | Directories | Requests | Opens | Live row (ms) | M1 (ms) |
+|---|---:|---:|---:|---:|---:|
+| Empty | 20 | 1 / 1 | 2 / 2 | 4.360 / 4.267 | 1.357 / 1.253 |
+| Empty | 1,000 | 1 / 1 | 2 / 2 | 5.807 / 6.446 | 1.433 / 1.219 |
+| Empty | 12,000 | 1 / 1 | 2 / 2 | 5.585 / 5.849 | 1.421 / 1.205 |
+| Ended | 20 | 2 / 1 | 21 / 2 | 4.016 / 3.767 | 1.868 / 1.728 |
+| Ended | 1,000 | 3 / 1 | 1,001 / 2 | 7.352 / 7.479 | 24.386 / 23.424 |
+| Ended | 12,000 | 25 / 1 | 12,001 / 2 | 22.538 / 17.827 | 276.869 / 270.956 |
+
 **The page**: Playwright scripts under `frontend/web/perf/`, headless Chromium
 and WebKit, a fixed window and the observed animation frame clock.
 
