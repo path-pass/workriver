@@ -544,6 +544,31 @@ caller its own agent's rows.
 after. Asked again by the id, the machine answers from this row. The table is in
 [sidecar.md](sidecar.md) section 4.1.
 
+**`stored`** — in the same file, one fact per launch id (sidecar.md 4.1).
+For each agent take the highest launch with `may_have_run = 1`. Only
+then omit it if its id is stored. An older launch can stay unmarked
+forever. No marked launch means no child could have written output.
+The sender reads this in one query, without listing directories.
+
+Read the start number before trying the instance lock. In a reader's
+turn try once without waiting, read the file identity and head and let
+go before sending. A busy lock allows copying but gives no proof, even
+for a lost writer. With the lock free a missing or not yet ready file
+owes nothing. For a file already level the walk's read suffices.
+
+After sending pages, whether for a file behind at the walk or for a
+child that exited, take the same locked read after the last confirmation.
+The copy must cover that file through the head just read with no partial
+row. On the exit path the child has been reaped. No writer of that start
+remains, so no order of product events can make it write past this
+confirmation. The check stays common to both paths. The tests add no
+stand-in writer to force that order.
+
+Write only the id read before the proof. Even if a new launch has since
+written, its own `may_have_run` committed before it could do so. A crash
+before the proof commits leaves the start to be checked again. The data
+service alone keeps the position used to resume.
+
 An agent's file, its events and its entries are the sidecar's
 ([sidecar.md](sidecar.md) section 4). An ended entry keeps its id and its result and
 loses its content (decision 178).

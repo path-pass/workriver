@@ -98,6 +98,8 @@ pub fn measure(count: usize) -> i32 {
                     a == target, ROWS,
                 );
             }
+            workriver::store::machine::sample_launches(&root.join("machine"),
+                &agents.iter().map(|a|(a.clone(),1)).collect::<Vec<_>>()).unwrap();
             let source_kib = disk();
             assert!(rx.try_recv().is_err());
             fs::write(root.join("measure"), "").unwrap();

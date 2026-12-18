@@ -37,6 +37,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS action_id ON action(id);
 CREATE TABLE IF NOT EXISTS beside(id TEXT NOT NULL PRIMARY KEY,
     agent TEXT, boot TEXT, deadline INTEGER,
     may_have_run INTEGER NOT NULL DEFAULT 0, launch_outcome TEXT);
+CREATE TABLE IF NOT EXISTS stored(id TEXT NOT NULL PRIMARY KEY);
 ";
 
 /// Where an execution's record stands.
@@ -125,6 +126,27 @@ impl Record {
                  WHERE kind = 'launch' AND (state IN ('possibly_issued', 'done') OR may_have_run = 1 OR launch_outcome IS NOT NULL)
                  GROUP BY agent ORDER BY agent",
             )?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
+    }
+
+    /// Only a proof for the highest possible start covers this agent.
+    pub fn owed(&self) -> Result<Vec<(AgentId,u32)>, String> {
+        let rows = self.with(|c| c.prepare(
+            "SELECT agent, MAX(generation) FROM action JOIN beside USING(id)
+             LEFT JOIN stored s USING(id) WHERE kind='launch' AND may_have_run=1
+             GROUP BY agent HAVING MAX(generation) IS NOT MAX(generation) FILTER (WHERE s.id IS NOT NULL)
+             ORDER BY agent"
+        )?.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get(1)?)))?.collect::<Result<Vec<_>,_>>())?;
+        rows.into_iter().map(|(a,g)| Ok((AgentId::parse(&a).map_err(sql)?,g))).collect()
+    }
+
+    pub fn stored(&self, starts: &[(AgentId,u32)]) -> Result<(), String> {
+        self.with(|c| {
+            let tx = c.transaction()?;
+            let mut put = tx.prepare("INSERT OR IGNORE INTO stored(id) VALUES(?1)")?;
+            for (a,g) in starts { put.execute([ActionId::launch(a,*g).as_str()])?; }
+            drop(put);
+            tx.commit()
         })
     }
 
@@ -295,6 +317,30 @@ mod tests {
     }
 
     #[test]
+    fn only_the_highest_possible_launch_can_cover_a_file() {
+        let dir = directory();
+        let r = Record::open(dir.path()).unwrap();
+        let a = AgentId::new();
+        let start = |g| (a.clone(),g);
+        let accept = |g| { r.accept(ActionId::launch(&a,g).as_str(),"launch",g,"",Some(&a),None).unwrap(); };
+        accept(1);
+        assert!(r.owed().unwrap().is_empty());
+        r.mark(&a,1).unwrap();
+        accept(2);
+        assert_eq!(r.owed().unwrap(),[start(1)]);
+        r.mark(&a,2).unwrap();
+        r.stored(&[start(1),start(1)]).unwrap();
+        assert_eq!(r.owed().unwrap(),[start(2)], "a late proof covers only its own launch");
+        accept(3);
+        r.mark(&a,3).unwrap();
+        r.stored(&[start(3)]).unwrap();
+        drop(r);
+        let r = Record::open(dir.path()).unwrap();
+        assert!(r.owed().unwrap().is_empty(), "do not select the unmarked older launch");
+        assert_eq!(r.with(|c| c.query_row("SELECT count(*) FROM stored",[],|r|r.get::<_,usize>(0))).unwrap(),2);
+    }
+
+    #[test]
     fn machine_flush_settings() {
         let dir = directory();
         let r = Record::open(dir.path()).unwrap();
@@ -328,6 +374,23 @@ mod tests {
         set(None, Some(7));
         assert!(r.deadline(&a, 1).is_err(), "the time alone");
     }
+}
+
+/// Make the launches behind the sample files without starting any processes.
+#[cfg(feature = "stand-in")]
+pub fn sample_launches(data: &Path, launches: &[(AgentId, u32)]) -> Result<(), String> {
+    Record::open(data)?.with(|c| {
+        let tx = c.transaction()?;
+        for (agent, g) in launches {
+            let id = ActionId::launch(agent, *g);
+            let target = serde_json::json!({"before":{"agent":agent,"generation":g}}).to_string();
+            tx.prepare_cached("INSERT INTO action(id,generation,kind,target,state,at) VALUES(?1,?2,'launch',?3,'done',?4)")?
+                .execute(params![id.as_str(),g,target,now()])?;
+            tx.prepare_cached("INSERT INTO beside(id,agent,may_have_run) VALUES(?1,?2,1)")?
+                .execute([id.as_str(),agent.as_str()])?;
+        }
+        tx.commit()
+    })
 }
 
 /// How many rows `machine.sqlite` keeps of the action `id`, in its table and beside it: the

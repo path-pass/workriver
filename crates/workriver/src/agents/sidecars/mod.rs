@@ -46,6 +46,7 @@ use crate::ids::AgentId;
 mod connection;
 mod files;
 mod hand;
+pub(crate) mod output;
 mod processes;
 #[cfg(all(test, feature = "stand-in"))]
 mod sweep_tests;

@@ -116,7 +116,8 @@ pub fn machine_service(args: &[String]) -> i32 {
                 }
             }) as Arc<dyn Fn() + Send + Sync>
         }),
-        output: if args[2]=="cost" { Some(cost::positions(root.clone())) }
+        output: if args[2]=="directories" { Some(cost::count(root.clone())) }
+                else if args[2]=="cost" { Some(cost::positions(root.clone())) }
                 else { (args[2].starts_with('O') || args[2]=="check").then(|| output::observe(root.clone())) },
         table: Some(table.clone()),
         listing: Some(Arc::new(move || {
@@ -124,6 +125,7 @@ pub fn machine_service(args: &[String]) -> i32 {
             fs::write(read.join("listed"), "").unwrap();
         })),
         sweep_at: Some(Arc::new(move |p, a| match p {
+            "keep" | "launch_written" | "marked" if a.launch_of().is_some() => hold(&path,p),
             "guarded" if a.launch_of().is_some() => hold(&path, "A2"),
             "launch:done" if a.launch_of().is_some_and(|(agent, _)| {
                 fs::read_to_string(path.join("worker")).ok().as_deref() == Some(agent.as_str())

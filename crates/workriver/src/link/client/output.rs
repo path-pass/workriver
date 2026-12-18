@@ -18,6 +18,13 @@ pub enum OutputError {
     Source(#[from] anyhow::Error),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Comparison {
+    Level,
+    Behind(Position),
+    Refused,
+}
+
 pub struct OutputSender<'a> {
     socket: &'a Path,
     machine: &'a MachineId,
@@ -51,6 +58,30 @@ impl Output {
 }
 
 impl<'a> OutputSender<'a> {
+    pub async fn compare(socket: &Path, machine: &MachineId, table: &str, items: Vec<(AgentId,String,u64)>)
+        -> Result<Vec<Comparison>,OutputError> {
+        use crate::link::wire::Difference;
+        let mut result = vec![Comparison::Level;items.len()];
+        let request = Output { compare: Some(items), agent: None, file: None, page: None, stopped: None };
+        let answer = request.exchange(socket,machine,table,#[cfg(feature = "stand-in")] None).await?;
+        let differences: Vec<Difference> = serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into()))?;
+        let mut next = 0;
+        for item in differences {
+            match item {
+                Difference::Behind(i,seq,bytes,parts) if (next..result.len()).contains(&i) => {
+                    result[i] = Comparison::Behind(Position { seq,bytes,parts });
+                    next = i+1;
+                }
+                Difference::Refused(i,401) if (next..result.len()).contains(&i) => {
+                    result[i] = Comparison::Refused;
+                    next = i+1;
+                }
+                _ => return Err(OutputError::Unavailable(anyhow::anyhow!("invalid comparison answer"))),
+            }
+        }
+        Ok(result)
+    }
+
     /// Start here again after a lost answer, including between pieces.
     /// A walk can meet the writer before the format or identity is committed.
     /// Its hello gives us the next turn.
@@ -62,12 +93,20 @@ impl<'a> OutputSender<'a> {
         };
         let file = reader.file().map_err(anyhow::Error::from)?;
         if file.is_empty() { return Ok(None) }
-        let mut sender = Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor::default(),
-            #[cfg(feature = "stand-in")]
-            tap: None,
-        };
+        let mut sender = Self::at(path,agent,socket,machine,table,file,Position::default());
         sender.cursor.at = sender.request(None).await?;
         Ok(Some(sender))
+    }
+
+    pub(crate) fn at(path: &Path, agent: &AgentId, socket: &'a Path, machine: &'a MachineId, table: &'a str, file: String, at: Position) -> Self {
+        Self { socket, machine, table, agent: agent.clone(), file, path: path.to_owned(), cursor: Cursor { head: 0, at },
+            #[cfg(feature = "stand-in")]
+            tap: None,
+        }
+    }
+
+    pub(crate) fn confirmed(&self) -> Option<(String,u64)> {
+        (self.cursor.at.parts==0).then(||(self.file.clone(),self.position()))
     }
 
     pub(crate) fn more(&self) -> bool { self.cursor.at.seq < self.cursor.head }
@@ -75,14 +114,14 @@ impl<'a> OutputSender<'a> {
     pub fn position(&self) -> u64 { self.cursor.at.seq }
 
     pub(crate) async fn unreadable(socket: &Path, machine: &MachineId, table: &str, agent: &AgentId) -> Result<(), OutputError> {
-        let report = Output { agent: agent.clone(), file: None, page: None, stopped: Some(Stop::Source) };
+        let report = Output { compare: None, agent: Some(agent.clone()), file: None, page: None, stopped: Some(Stop::Source) };
         let answer = report.exchange(socket, machine, table, #[cfg(feature = "stand-in")] None).await?;
         if answer == CONFIRMED.as_bytes() { Ok(()) }
         else { Err(OutputError::Unavailable(anyhow::anyhow!("source error not confirmed"))) }
     }
 
     async fn request(&self, page: Option<Batch>) -> Result<Position, OutputError> {
-        let request = Output { agent: self.agent.clone(), file: Some(self.file.clone()), page, stopped: None };
+        let request = Output { compare: None, agent: Some(self.agent.clone()), file: Some(self.file.clone()), page, stopped: None };
         let answer = request.exchange(self.socket, self.machine, self.table, #[cfg(feature = "stand-in")] self.tap.as_ref()).await?;
         serde_json::from_slice(&answer).map_err(|e| OutputError::Unavailable(e.into()))
     }
@@ -90,6 +129,8 @@ impl<'a> OutputSender<'a> {
     /// False when the read found nothing left, including skipped frames.
     pub async fn send(&mut self) -> Result<bool, OutputError> {
         // No open database per history waiting for its next turn.
+        #[cfg(feature = "stand-in")]
+        if let Some(at) = &self.tap { at("read"); }
         let reader = Reader::open(&self.path).map_err(anyhow::Error::from)?;
         let Some(page) = self.cursor.page(&reader)? else { return Ok(false) };
         #[cfg(feature = "stand-in")]

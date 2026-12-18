@@ -17,7 +17,7 @@ use crate::store::machine::Record;
 mod output;
 #[cfg(feature = "dev")]
 pub(crate) use output::seed;
-pub use output::{OutputError, OutputSender};
+pub use output::{Comparison, OutputError, OutputSender};
 
 pub(crate) fn backoff() -> Backoff {
     Backoff::new(super::RETRY_FIRST, SILENCE)
@@ -148,6 +148,12 @@ impl Client {
         super::check_path(path)?;
         let mut retry = backoff();
         loop {
+            #[cfg(feature = "stand-in")]
+            if let Some(m) = machine
+                && let Some(at) = m.sidecars.gates().output
+            {
+                at("opening");
+            }
             let lived = match self.open(path, remaining).await {
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot open the machine link");

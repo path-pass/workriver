@@ -1975,6 +1975,7 @@ fn seeded_output_matches_each_local_file_except_one_unsent_history() {
     let data = tmp.path().join("demo");
     seed(&data, "demo", 1);
     let db = rusqlite::Connection::open_with_flags(data.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let machine = rusqlite::Connection::open_with_flags(data.join("agents/machine.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let mut missing = 0;
     let mut copied = 0;
     for dir in std::fs::read_dir(data.join("agents")).unwrap() {
@@ -1984,6 +1985,10 @@ fn seeded_output_matches_each_local_file_except_one_unsent_history() {
         let source = rusqlite::Connection::open_with_flags(dir.join("output.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let file = workriver_sidecar::file::Reader::open(&dir.join("output.sqlite")).unwrap().file().unwrap();
         let pos: Option<u64> = db.query_row("SELECT max(seq) FROM output_file WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();
+        let launch = workriver_sidecar::launch::Launch::read(&dir).unwrap();
+        assert_eq!(launch.agent,agent);
+        assert!(machine.query_row("SELECT may_have_run FROM beside JOIN action USING(id) WHERE agent=?1 AND generation=?2",
+            (agent,launch.generation),|r|r.get::<_,bool>(0)).unwrap());
         let Some(pos) = pos else { missing += 1; continue };
         assert_eq!(pos, one::<u64>(&source, "SELECT max(seq) FROM event"));
         let bodies: String = db.query_row("SELECT group_concat(body,'' ORDER BY seq,part) FROM output WHERE agent_id=?1 AND file=?2", [agent,&file], |r| r.get(0)).unwrap();

@@ -314,13 +314,25 @@ pub(super) struct Processes {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Output {
-    pub agent: AgentId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compare: Option<Vec<(AgentId,String,u64)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<Batch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Stop>,
+}
+
+pub(crate) const COMPARE: usize = 500;
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(untagged)]
+pub(super) enum Difference {
+    Behind(usize,u64,usize,u32),
+    Refused(usize,u16),
 }
 
 #[derive(Serialize, Deserialize)]
