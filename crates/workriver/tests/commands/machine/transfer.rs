@@ -257,6 +257,68 @@ fn both(listener: &UnixListener) -> (Exchange,Exchange) {
     (command,output)
 }
 
+#[test]
+fn an_order_error_leaves_output_running_but_waits_for_a_new_link() {
+    let (r,mut m) = pair();
+    let relay = intercept(&mut m);
+    let a = start(&r,&m,1);
+    let path = m.sidecars.dir(&a.1.agent).join("output.sqlite");
+    let (_,loaded) = workriver_sidecar::file::Writer::open(&path,1).unwrap();
+    rusqlite::Connection::open(path).unwrap().execute(
+        "INSERT INTO event(generation,turn,kind,at,body) VALUES(1,2,'delta','then','{}')",[]).unwrap();
+    let (tx,mut log) = tokio::sync::mpsc::unbounded_channel();
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |s| {
+            if s == "left" || ["command ","unsaved ","saved ","round ","retry ","failed "].iter().any(|p| s.starts_with(p)) {
+                let _ = tx.send(s.to_owned());
+            }
+        })), ..Default::default()
+    });
+    let _receipt = m.keep(&row(&r)).unwrap();
+    let _up = m.connected();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let sender = rt.spawn(m.clone().output(r.table.clone(),m.link.subscribe()));
+    let mut next = || rt.block_on(log.recv()).unwrap();
+    let take = || {
+        let socket = relay.try_clone().unwrap();
+        rt.block_on(rt.spawn_blocking(move || Exchange::take(&socket))).unwrap()
+    };
+    let socket = relay.try_clone().unwrap();
+    let (mut cmd,output) = rt.block_on(rt.spawn_blocking(move || both(&socket))).unwrap();
+    let mark = cmd.command(1,true);
+    assert_eq!(next(),"command 1");
+    write!(cmd.0,"HTTP/1.1 409 Conflict\r\nContent-Length: 3\r\n\r\ngap").unwrap();
+    drop(cmd);
+    assert_eq!(next(),"unsaved gap");
+    // Reach the first ordinary retry while the output comparison is still held.
+    rt.block_on(async {
+        tokio::time::pause();
+        tokio::time::advance(crate::link::RETRY_FIRST).await;
+        tokio::time::resume();
+    });
+    output.reply(&r);
+    let page = take();
+    if !page.1.starts_with("POST /api/v1/output ") {
+        assert_eq!(page.command(1,true),mark);
+        panic!("resent the same head on the blocked link");
+    }
+    page.reply(&r);
+    let turn = next();
+    assert!(turn.starts_with("round "),"{turn}");
+    assert_eq!(r._open.parts().output.position(&a.1.agent,&loaded.file).unwrap().seq,1);
+    assert_eq!(m.blocked().as_deref(),Some("gap"));
+    m.disconnected();
+    assert_eq!(next(),"left");
+    let _again = m.connected();
+    assert_eq!(next(),"command 1");
+    let mut retry = take();
+    if retry.1.starts_with("POST /api/v1/output ") { retry.reply(&r); retry = take(); }
+    assert_eq!(retry.command(1,true),mark);
+    retry.reply(&r);
+    assert_eq!(next(),"saved 1");
+    sender.abort();
+}
+
 type SidecarSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn connect_sidecar(r: &Rig, relay: &UnixListener, child: &Child) -> (SidecarSocket,crate::agents::Conn,tokio::sync::oneshot::Sender<()>) {

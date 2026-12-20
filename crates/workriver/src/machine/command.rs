@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 
 pub(super) type Link = watch::Receiver<Option<mpsc::Sender<Up>>>;
 
+pub(super) enum Attempt { Saved, Retry, Blocked }
+
 #[derive(Default)]
 pub(super) struct Commands {
     last: Option<i64>,
@@ -56,10 +58,10 @@ impl Machine {
         q.waiting = None;
     }
 
-    pub(super) async fn send_command(&self, table: &str, current: &Link) -> bool {
+    pub(super) async fn send_command(&self, table: &str, current: &Link) -> Attempt {
         let kept = {
             let q = self.commands.lock().unwrap();
-            if current.has_changed().unwrap() { return false }
+            if current.has_changed().unwrap() { return Attempt::Retry }
             q.waiting.as_ref().is_none_or(oneshot::Sender::is_closed)
         };
         let result: anyhow::Result<_> = async {
@@ -78,7 +80,7 @@ impl Machine {
         // No notice went with a direct refusal. Replay it as kept if the
         // caller left or a cut already gave it the number.
         if !kept && let Ok((_,_,value)) = &result && value["refused"].is_string()
-            && waiter.as_ref().is_none_or(oneshot::Sender::is_closed) { return false }
+            && waiter.as_ref().is_none_or(oneshot::Sender::is_closed) { return Attempt::Retry }
         let saved = result.and_then(|(record,n,value)| {
             record.answer(n,&value.to_string()).map_err(anyhow::Error::msg)?;
             if q.last == Some(n) { q.last = None; }
@@ -86,16 +88,19 @@ impl Machine {
             if let Some(tx) = waiter { let _ = tx.send(value); }
             Ok(n)
         });
-        if let Err(error) = &saved {
+        let attempt = if let Err(error) = &saved {
             tracing::warn!(%error,"cannot send kept command");
-            if error.is::<client::OrderError>() { q.blocked = Some(error.to_string()); }
-        }
+            if error.is::<client::OrderError>() {
+                q.blocked = Some(error.to_string());
+                Attempt::Blocked
+            } else { Attempt::Retry }
+        } else { Attempt::Saved };
         drop(q);
         #[cfg(feature = "stand-in")]
         match &saved {
             Ok(n) => self.tap(&format!("saved {n}")),
             Err(e) => self.tap(&format!("unsaved {e}")),
         }
-        saved.is_ok()
+        attempt
     }
 }

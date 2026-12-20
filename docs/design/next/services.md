@@ -499,8 +499,11 @@ work. Only one command is in flight. The machine reads its original body
 from the first unanswered row. A new connection starts there too. Without
 a waiting caller, including after restart, the machine sends `kept: true`.
 An unfinished exchange or a failed local save leaves that same row first.
-The next attempt uses the link's backoff and the output walk's wait for
-the earliest retry. No one waits for an agent to write another row.
+For a temporary failure the next attempt uses the link's backoff and the
+output walk's wait for the earliest retry. An order error (409) stops
+commands for the rest of that connection. Output continues. The machine
+tries the same head again on a new connection. No one waits for an agent
+to write another row.
 
 The server checks the machine, table, sender's machine and position before
 dispatch and again in the write, under the writer's pause check. Only the

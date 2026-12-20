@@ -9,7 +9,7 @@ use tokio::time::{Instant, timeout_at};
 use workriver_sidecar::backoff::Backoff;
 use workriver_sidecar::protocol::ToDaemon;
 
-use super::{Machine, Up};
+use super::{Machine, Up, command::Attempt};
 use crate::agents::{Conn, Event};
 use crate::ids::AgentId;
 use crate::agents::sidecars::output::{Last, Start};
@@ -172,26 +172,26 @@ impl Machine {
         let mut available = Some(walk);
         let mut output = None;
         let mut command = None;
+        let mut blocked = false;
         let mut command_first = true;
         let mut retry = None;
         let mut wait = backoff();
         loop {
             // Poll both transfers to completion independently. A busy side
             // cannot compete for another turn, even with a backlog.
-            let free = command.is_none();
+            let free = !blocked && command.is_none();
             tokio::select! {
                 biased;
                 done = async { output.as_mut().unwrap().await }, if output.is_some() => {
                     output = None;
                     available = Some(done);
                 }
-                saved = async { command.as_mut().unwrap().await }, if command.is_some() => {
+                attempt = async { command.as_mut().unwrap().await }, if command.is_some() => {
                     command = None;
-                    if saved {
-                        retry = None;
-                        wait = backoff();
-                    } else {
-                        retry = Some(Instant::now() + wait.after(Duration::ZERO));
+                    match attempt {
+                        Attempt::Saved => { retry = None; wait = backoff(); }
+                        Attempt::Retry => retry = Some(Instant::now() + wait.after(Duration::ZERO)),
+                        Attempt::Blocked => blocked = true,
                     }
                 }
                 choice = self.next_turn(&mut available, &mut command_first, free, retry) => {
