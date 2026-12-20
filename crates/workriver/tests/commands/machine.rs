@@ -167,6 +167,61 @@ async fn call(m: &Arc<Machine>, req: Request, status: u16) -> Value {
 }
 
 #[test]
+fn the_machine_checks_each_agent_request_before_handling_it() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let service = TowerToHyperService::new(http::agent(m.clone()));
+    let status = |req: Request| r.rt.block_on(service.call(req)).unwrap().status().as_u16();
+    let mut seen = Vec::new();
+    for (method,path) in [("POST",POST),("GET","/api/kept/1"),("GET","/api/agents")] {
+        let req = |p: &str| request(method,p,&a.1.agent_token,"application/json","");
+        let mut wrong = req(path);
+        wrong.headers_mut().insert("host","elsewhere".parse().unwrap());
+        let mut two = req(path);
+        two.headers_mut().append("authorization","Bearer extra".parse().unwrap());
+        seen.push([status(wrong),status(two),status(req(&format!("http://localhost{path}")))]);
+    }
+    assert_eq!(seen,[[400,401,400];3]);
+    assert!(m.sidecars.record().unwrap().pending().unwrap().is_none());
+}
+
+#[test]
+fn reads_refuse_bodies_even_before_a_link_is_available() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    for path in ["/api/agents","/api/kept/1"] {
+        for (name,value) in [("content-length","1"),("transfer-encoding","chunked")] {
+            let mut req = request("GET",path,&a.1.agent_token,"","x");
+            req.headers_mut().insert(name,value.parse().unwrap());
+            r.rt.block_on(call(&m,req,400));
+        }
+    }
+}
+
+#[test]
+fn both_storage_failures_are_logged_without_the_bearer() {
+    use std::io::Seek;
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let mut log = tempfile::tempfile().unwrap();
+    tracing_subscriber::fmt().with_writer(log.try_clone().unwrap()).with_ansi(false)
+        .with_max_level(tracing::Level::WARN).init();
+    m.sidecars.release_record();
+    for (method,path) in [("POST",POST),("GET","/api/kept/1")] {
+        r.rt.block_on(call(&m,request(method,path,&a.1.agent_token,"application/json",""),503));
+    }
+    log.rewind().unwrap();
+    let mut text = String::new();
+    log.read_to_string(&mut text).unwrap();
+    assert!(!text.contains(a.1.agent_token.expose()));
+    assert_eq!(text.matches("the machine's record is closed").count(),2);
+}
+
+#[test]
 fn only_business_writes_enter_the_table_and_only_the_sender_sees_them() {
     let r = Rig::new();
     let m = open(&r);

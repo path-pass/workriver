@@ -299,11 +299,10 @@ pub(super) async fn write_command(stream: &mut (impl tokio::io::AsyncWrite + Unp
     Ok(())
 }
 
-pub(crate) async fn query(path: &Path, uri: &axum::http::Uri, token: &crate::access::Secret, bytes: &[u8])
+pub(crate) async fn query(path: &Path, uri: &axum::http::Uri, token: &crate::access::Secret)
     -> anyhow::Result<axum::response::Response> {
-    let request = format!("GET /api/v1/read{} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n",
-        uri,token.expose(),bytes.len());
+    let request = format!("GET /api/v1/read{uri} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: Bearer {}\r\n\r\n",token.expose());
     let mut stream = time::timeout(SILENCE,UnixStream::connect(path)).await??;
-    write_command(&mut stream,&request,uri.path(),bytes).await?;
+    time::timeout(crate::http::HEAD_WITHIN,stream.write_all(request.as_bytes())).await??;
     time::timeout(POST_BUDGET.1,crate::http::response::stream(stream)).await?
 }
