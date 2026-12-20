@@ -12,11 +12,41 @@ fn intercept(m: &mut Arc<Machine>) -> UnixListener {
 
 struct Exchange(UnixStream,String,Vec<u8>);
 
+fn read_head(input: &mut impl BufRead) -> String {
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") { assert_ne!(input.read_line(&mut head).unwrap(),0); }
+    head
+}
+
+#[test]
+fn a_cut_read_is_short_even_for_an_http_10_client() {
+    let (r,mut m) = pair();
+    let relay = intercept(&mut m);
+    let a = start(&r,&m,1);
+    let _up = m.connected();
+    let path = r.w.n.data.join("agent");
+    let _enter = r.rt.enter();
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let (_stop,rx) = tokio::sync::oneshot::channel();
+    r.rt.spawn(http::serve_within(listener,http::agent(m),rx,1));
+    let mut client = BufReader::new(UnixStream::connect(path).unwrap());
+    write!(client.get_mut(),"GET /api/agents HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n",a.1.agent_token.expose()).unwrap();
+    let mut peer = BufReader::new(relay.accept().unwrap().0);
+    assert!(read_head(&mut peer).starts_with("GET /api/v1/read/api/agents HTTP/1.1"));
+    peer.get_mut().write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\nContent-Type: text/plain\r\n\r\na").unwrap();
+    let head = read_head(&mut client).to_ascii_lowercase();
+    assert!(head.contains(" 404 ") && head.contains("\r\ncontent-length: 3\r\n") && head.contains("\r\ncontent-type: text/plain\r\n"),"{head}");
+    let mut body = [0;3];
+    client.read_exact(&mut body[..1]).unwrap();
+    assert_eq!(body[0],b'a');
+    drop(peer);
+    assert_eq!(client.read_exact(&mut body[1..]).unwrap_err().kind(),std::io::ErrorKind::UnexpectedEof);
+}
+
 impl Exchange {
     fn take(listener: &UnixListener) -> Self {
         let mut input = BufReader::new(listener.accept().unwrap().0);
-        let mut head = String::new();
-        while !head.ends_with("\r\n\r\n") { assert_ne!(input.read_line(&mut head).unwrap(),0); }
+        let head = read_head(&mut input);
         let size = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
         let mut body = vec![0;size];
         input.read_exact(&mut body).unwrap();

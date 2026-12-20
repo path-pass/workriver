@@ -8,7 +8,7 @@ pub(crate) struct Reader(Vec<u8>);
 
 impl Reader {
     pub(crate) fn push(&mut self, part: &[u8], most: usize) -> anyhow::Result<Option<(u16, Vec<u8>)>> {
-        let Some((status,at,length)) = self.head(part)? else { return Ok(None) };
+        let Some((status,at,length,_)) = self.head(part)? else { return Ok(None) };
         let bytes = &mut self.0;
         ensure!(length <= most, "the answer's body is too long");
         if bytes.len() < at + length {
@@ -18,13 +18,13 @@ impl Reader {
         Ok(Some((status, bytes.split_off(at))))
     }
 
-    fn head(&mut self, part: &[u8]) -> anyhow::Result<Option<(u16,usize,usize)>> {
+    fn head(&mut self, part: &[u8]) -> anyhow::Result<Option<(u16,usize,usize,Option<&[u8]>)>> {
         ensure!(!part.is_empty(), "the daemon closed the connection before it answered");
         let bytes = &mut self.0;
         bytes.extend_from_slice(part);
         let mut headers = [httparse::EMPTY_HEADER; 32];
         let mut answer = httparse::Response::new(&mut headers);
-        let httparse::Status::Complete(at) = answer.parse(&bytes)? else {
+        let httparse::Status::Complete(at) = answer.parse(bytes)? else {
             ensure!(bytes.len() < SMALL, "the answer's head is too long");
             return Ok(None);
         };
@@ -34,7 +34,9 @@ impl Reader {
         let status = answer.code.unwrap_or_default();
         ensure!(answer.version == Some(1) && (200..=599).contains(&status), "invalid HTTP version or status");
         let mut length = None;
+        let mut media = None;
         for h in answer.headers.iter() {
+            if h.name.eq_ignore_ascii_case("content-type") { media = Some(h.value); }
             if h.name.eq_ignore_ascii_case("transfer-encoding") {
                 bail!("unexpected transfer encoding");
             }
@@ -44,7 +46,7 @@ impl Reader {
             }
         }
         let length = length.ok_or_else(|| anyhow!("missing length"))?;
-        Ok(Some((status,at,length)))
+        Ok(Some((status,at,length,media)))
     }
 }
 
@@ -55,10 +57,12 @@ pub(crate) async fn stream(mut socket: tokio::net::UnixStream) -> anyhow::Result
     use axum::{body::Body, response::Response};
     let mut reader = Reader::default();
     let mut buf = [0; 4096];
-    let (status,at,length) = loop {
+    let (status,at,length,media) = loop {
         let n = socket.read(&mut buf).await?;
         if let Some(h) = reader.head(&buf[..n])? { break h }
     };
+    let mut response = Response::builder().status(status).header("content-length",length).header("cache-control","no-store");
+    if let Some(value) = media { response = response.header("content-type",value); }
     let parts = futures_util::stream::try_unfold((socket,reader.0.split_off(at),length),
         |(mut socket,mut bytes,left)| async move {
             if bytes.is_empty() {
@@ -74,6 +78,5 @@ pub(crate) async fn stream(mut socket: tokio::net::UnixStream) -> anyhow::Result
             let left = left - bytes.len();
             Ok(Some((bytes,(socket,Vec::new(),left))))
         });
-    Ok(Response::builder().status(status).header("content-type","application/json")
-        .header("cache-control","no-store").body(Body::from_stream(parts))?)
+    Ok(response.body(Body::from_stream(parts))?)
 }
