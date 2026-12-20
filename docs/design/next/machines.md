@@ -1239,8 +1239,25 @@ of findings, a failed local save and a post at the body limit. Hold a
 complete request until the machine times out and the socket closes.
 Wait for that first copy to commit before passing the repeat on.
 
+**L3 command commits.** In `--link all` each point runs first with one
+directory and then with separate directories, with its unbroken control
+before the cuts. The tests start the two services, a teamlead and a worker
+with the test harness. The worker's request goes to the machine listener.
+The checks use the HTTP answer, both stores and the worker's own lookup.
+
+| Point | Where the request is held | Cuts |
+|---|---|---|
+| KInsert, KKeep | In the local insert, then after commit before sending | M at each |
+| KPost | The message and delivery written, before the decision in the same unit | D |
+| KReply | The data service has committed and has yet to return the answer | D, M |
+| KUpdate, KSave | In the local result update, then after commit before answering the caller, with another post queued | M at each |
+
+After M-KInsert the next post gets number one. At the other cuts the first
+post has one id, one author and one delivery. After M-KSave the new start
+can read the result without sending that command again.
+
 **L3 process cuts and cutover still to check.** Check commands kept while the data service is
-down, applied in order when it returns. Kill it between commit and answer.
+down, applied in order when it returns. Cut the request halfway through.
 Check a command of an agent closed meanwhile, a late number and another
 table. Check one application across R1m (sidecar.md) and the remaining
 cuts below. Include the machine's local number and `workriver kept`.

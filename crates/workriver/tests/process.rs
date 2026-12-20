@@ -1121,11 +1121,18 @@ impl Case {
 
     /// The service's answer to `method path` with `body`, as `token`'s holder: (status, JSON).
     fn http(&self, method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -> (u16, serde_json::Value) {
-        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        Self::response(Self::request(self.port, method, path, token, body))
+    }
+
+    fn request(port: u16, method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -> TcpStream {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.set_read_timeout(Some(remaining())).unwrap();
         let body = body.map(|b| b.to_string()).unwrap_or_default();
-        let port = self.port;
         write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        s
+    }
+
+    fn response(mut s: TcpStream) -> (u16, serde_json::Value) {
         let mut raw = Vec::new();
         s.read_to_end(&mut raw).unwrap();
         let split = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("an answer's head");

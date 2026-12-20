@@ -31,6 +31,8 @@ impl Machine {
     pub(crate) fn keep(&self, command: &Command) -> Result<Receipt,String> {
         let mut q = self.commands.lock().unwrap();
         let n = self.sidecars.record()?.keep(command)?;
+        #[cfg(feature = "stand-in")]
+        self.tap("kept");
         let wait = if q.last.replace(n).is_none() && self.link.borrow().is_some() {
             let (tx,rx) = oneshot::channel();
             q.waiting = Some(tx);
@@ -77,6 +79,8 @@ impl Machine {
             && waiter.as_ref().is_none_or(oneshot::Sender::is_closed) { return Attempt::Retry }
         let saved = result.and_then(|(record,n,value)| {
             record.answer(n,&value.to_string()).map_err(anyhow::Error::msg)?;
+            #[cfg(feature = "stand-in")]
+            self.tap("stored-answer");
             if q.last == Some(n) { q.last = None; }
             q.blocked = None;
             if let Some(tx) = waiter { let _ = tx.send(value); }

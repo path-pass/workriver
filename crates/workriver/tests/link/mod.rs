@@ -9,6 +9,7 @@ use workriver_sidecar::process::start;
 use workriver::link::SILENCE;
 
 mod local;
+mod commands;
 pub mod day;
 pub mod cost;
 mod output;
@@ -17,7 +18,7 @@ pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
     let opened = daemon_node::Node::data(data, daemon_node::serve_lock(data).unwrap(), None, None).unwrap();
-    assert!(daemon_node::take_lock(data).is_ok(), "the data service took the machine lock");
+    assert_eq!(daemon_node::take_lock(data).is_ok(), !data.ends_with("machine"), "machine lock");
     assert!(daemon_node::serve_lock(data).is_err(), "the data service did not keep serve.lock");
     opened
 }
@@ -37,6 +38,12 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
+    Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
+    Row { point: "KPost", step: 3, data: Some("D-KPost"), machine: None },
+    Row { point: "KReply", step: 3, data: Some("D-KReply"), machine: Some("M-KReply") },
+    Row { point: "KUpdate", step: 3, data: None, machine: Some("M-KUpdate") },
+    Row { point: "KSave", step: 3, data: None, machine: Some("M-KSave") },
     Row { point: "Start", step: 3, data: Some("D-Start"), machine: None },
     Row { point: "End", step: 3, data: Some("D-End"), machine: None },
     Row { point: "Sweep", step: 3, data: Some("D-Sweep"), machine: None },
@@ -88,7 +95,7 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
         println!("control {} ... {}", row.point, if control { "ok" } else { "FAILED" });
         results.push(control);
         for name in cuts {
-            let step = if row.point.starts_with('O') { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
+            let step = if row.point.starts_with(['O','K']) { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
             let ok = control && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
             println!(
                 "test {name} (step {step}) ... {}",
@@ -325,12 +332,18 @@ pub fn replaced_during_check() {
 
 pub fn data_service(args: &[String]) -> i32 {
     let root = Path::new(&args[0]);
-    let data = root.join("data");
+    let data = if root.join("shared").exists() { root.join("machine") } else { root.join("data") };
     let port = args[1].parse().unwrap();
     let point = args[2].as_str();
     let opened = data_up(&data);
     local::Remote::observe(root, &opened.opened);
     let bound = opened.opened.link().clone();
+    if point.starts_with('K') {
+        let log = output::observe(root.to_owned());
+        assert!(bound.gates.command_test.set(Box::new(move |n, stage, status| {
+            log(&format!("data-{stage} {n} {status}"));
+        })).is_ok());
+    }
     if point.starts_with('O') {
         let dir = root.to_owned();
         assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed,_,_| {
@@ -392,6 +405,12 @@ pub fn data_service(args: &[String]) -> i32 {
         loop { std::thread::park(); }
     }
     let mut c = Case::build(opened, data, port, None, false, true);
+    if point.starts_with('K') {
+        let x = c.start_x_unwaited();
+        up(&c, &x, 1);
+        fs::write(root.join("prepared"), "").unwrap();
+        loop { std::thread::park(); }
+    }
     if point == "A5" {
         let u = c.users.as_ref().unwrap();
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
@@ -619,14 +638,22 @@ pub fn late_holder() {
 }
 
 fn run(point: &str, cut: Option<&str>) {
+    if point.starts_with('K') { scenario(point, cut, true); }
+    scenario(point, cut, false);
+}
+
+fn scenario(point: &str, cut: Option<&str>, shared: bool) {
     let mut owner = Owner::new();
     let root = owner.data.parent().unwrap().to_owned();
-    let data = owner.data.clone();
+    let data = if shared {
+        fs::write(root.join("shared"), "").unwrap();
+        root.join("machine")
+    } else { owner.data.clone() };
     owner.data = root.join("machine");
     let machine_dir = &owner.data;
     node::here(&data, &data, 0);
     let report = matches!(point, "Start" | "End" | "Sweep");
-    node::here(machine_dir, if report { &root } else { &data }, 0);
+    if !shared { node::here(machine_dir, if report { &root } else { &data }, 0); }
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
@@ -644,6 +671,7 @@ fn run(point: &str, cut: Option<&str>) {
     run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
+    if point.starts_with('K') { return commands::interrupt(&mut run, &root, &data, port, gate, point, cut) }
     if report { return confirmation(&mut run, &root, port, point, cut) }
     if point == "OSource" { return output::unreadable(&mut run, &root, &gate) }
     if point.starts_with('O') {

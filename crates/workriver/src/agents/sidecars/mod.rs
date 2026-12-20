@@ -255,6 +255,7 @@ pub type OutputTap = Arc<dyn Fn(&str) + Send + Sync>;
 #[cfg(feature = "stand-in")]
 #[derive(Clone, Default)]
 pub struct Gates {
+    pub agent_requests: bool,
     pub output: Option<OutputTap>,
     pub connected: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Called in the daemon after `launch.json` is written, before the fork.

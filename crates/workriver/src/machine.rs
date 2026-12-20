@@ -220,6 +220,8 @@ impl Machine {
     pub fn run(self: Arc<Self>) -> anyhow::Result<()> {
         let record = self.sidecars.record().map_err(anyhow::Error::msg)?;
         let table = record.identity().map_err(anyhow::Error::msg)?;
+        #[cfg(feature = "stand-in")]
+        if let Some(at) = self.sidecars.gates().output { record.observe_command(at); }
         let client = Client::new(self.id.clone(), record);
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let machine = self.clone();
@@ -238,6 +240,8 @@ impl Machine {
             let listener = tokio::net::TcpListener::from_std(self.listener.try_clone()?)?;
             let (_stop, rx) = oneshot::channel();
             let app = crate::http::sidecar::machine(self.clone());
+            #[cfg(feature = "stand-in")]
+            let app = if self.sidecars.gates().agent_requests { app.merge(crate::http::agent(self.clone())) } else { app };
             tokio::select! {
                 result = client.run(&self.socket, &self.remaining, Some(&self)) => result,
                 _ = crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS) => anyhow::bail!("machine listener ended"),

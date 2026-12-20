@@ -458,9 +458,9 @@ refusal also says that work not pushed stays on the removed machine.
 ## 7. An agent's commands
 
 **Built in L3 so far.** The machine keeps and sends the 41 writes in
-permissions.md section 2 (machines.md 3.3, M6). Tests put the local
-routes together. The listening port and the agent command line have
-yet to change. The page and M6 share those
+permissions.md section 2 (machines.md 3.3, M6). The process tests alone
+can add the local routes to the machine listener in a stand-in build
+(machines.md 12.1). The agent port and command line have yet to change. The page and M6 share those
 handlers, including the post's file parser, limits and attachment storage.
 The page still takes the caller's credential and reads the row back after
 commit. M6 carries the command in the request's caller, also when the

@@ -11,7 +11,7 @@ target=$(mktemp -d "$base/product.XXXXXXXX")
 trap 'rm -rf -- "$target"' EXIT
 
 nm -C "$dev" > "$target/dev.symbols"
-for symbol in measure_main_write measure_writer workriver::dev::measure::machine workriver::dev::measure::service workriver_sidecar::testing::measure_mark trace_output_notice workriver::link::client::hold_output_half workriver::link::server::command::command_at workriver_sidecar::testing:: workriver::dev::fake_harness workriver::agents::sidecars::held_at 'workriver::store::output::Output>?::held_at'; do
+for symbol in measure_main_write measure_writer workriver::dev::measure::machine workriver::dev::measure::service workriver_sidecar::testing::measure_mark trace_output_notice workriver::link::client::hold_output_half workriver::link::server::command::command_at 'workriver::store::machine::Record>?::observe_command' workriver_sidecar::testing:: workriver::dev::fake_harness workriver::agents::sidecars::held_at 'workriver::store::output::Output>?::held_at'; do
     grep -Eq "$symbol" "$target/dev.symbols" || { echo "invalid control: missing $symbol" >&2; exit 1; }
     echo "development control found $symbol"
 done
@@ -26,7 +26,7 @@ product=$target/build/release/workriver
 nm -C "$product" > "$target/product.symbols"
 grep -Fq 'workriver_sidecar::host::' "$target/product.symbols"
 strings "$product" > "$target/product.strings"
-if grep -Eq 'measure_main_write|measure_writer|trace_output_notice|workriver::link::client::hold_output_half|workriver::link::server::command::command_at|workriver_sidecar::testing::|workriver::dev::|fake_harness|workriver::store::output::Output>?::held_at|workriver::(agents::sidecars|link::server)::(Gates|held_at)' "$target/product.symbols" ||
+if grep -Eq 'measure_main_write|measure_writer|trace_output_notice|workriver::link::client::hold_output_half|workriver::link::server::command::command_at|workriver::store::machine::Record>?::observe_command|workriver_sidecar::testing::|workriver::dev::|fake_harness|workriver::store::output::Output>?::held_at|workriver::(agents::sidecars|link::server)::(Gates|held_at)' "$target/product.symbols" ||
    grep -Eq -- '--fake-harness|FAKE_END|kept command test point|WORKRIVER_SIDECAR_FAIL|--seed-older' "$target/product.strings"; then
     echo 'development code in product' >&2
     exit 1

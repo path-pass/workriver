@@ -109,6 +109,7 @@ pub fn machine_service(args: &[String]) -> i32 {
     let read = root.clone();
     let table = Arc::new(Held::default());
     rt.gate(sidecars::Gates {
+        agent_requests: args[2].starts_with('K'),
         connected: matches!(args[2].as_str(), "day" | "cost").then(|| {
             let dir = root.clone();
             Arc::new(move || {
@@ -121,7 +122,7 @@ pub fn machine_service(args: &[String]) -> i32 {
         }),
         output: if args[2]=="directories" { Some(cost::count(root.clone())) }
                 else if args[2]=="cost" { Some(cost::positions(root.clone())) }
-                else { (args[2].starts_with('O') || args[2]=="check").then(|| output::observe(root.clone())) },
+                else { (args[2].starts_with(['O','K']) || args[2]=="check").then(|| output::observe(root.clone())) },
         table: Some(table.clone()),
         listing: Some(Arc::new(move || {
             table.unlistable.store(read.join("unreadable").exists(), Ordering::SeqCst);

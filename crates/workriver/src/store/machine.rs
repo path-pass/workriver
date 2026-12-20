@@ -101,6 +101,19 @@ pub(crate) struct Command {
 }
 
 impl Record {
+    #[cfg(feature = "stand-in")]
+    #[inline(never)]
+    pub fn observe_command(&self, at: crate::agents::sidecars::OutputTap) {
+        use rusqlite::hooks::Action;
+        self.with(|c| {
+            c.update_hook(Some(move |action: Action, _: &str, table: &str, _: i64| {
+                if table == "command" {
+                    at(if action == Action::SQLITE_INSERT { "inserting" } else { "updating" });
+                }
+            }))
+        }).unwrap();
+    }
+
     /// SQLite assigns the integer key in the insert. No row is ever removed.
     pub fn keep(&self, cmd: &Command) -> Result<i64, String> {
         let names = serde_json::to_string(&cmd.filenames).map_err(sql)?;
