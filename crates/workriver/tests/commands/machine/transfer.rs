@@ -132,6 +132,40 @@ fn a_short_wrong_extra_or_oversize_answer_never_releases_the_head() {
 }
 
 #[test]
+fn each_agent_sees_the_order_error_only_on_its_own_pending_rows() {
+    let (r,mut m) = pair();
+    let relay = intercept(&mut m);
+    let a = start(&r,&m,1);
+    let b = start_as(&r,&m,1,&r.w.team("other").lead);
+    let _up = m.connected();
+    let sender = walk(&r,&m);
+    let first = m.keep(&row(&r)).unwrap();
+    Exchange::take(&relay).reply(&r);
+    let saved = r.rt.block_on(first.answer());
+    assert!(saved["recorded"].is_string());
+    let head = m.keep(&row(&r)).unwrap();
+    let mut x = Exchange::take(&relay);
+    x.command(2,false);
+    write!(x.0,"HTTP/1.1 409 Conflict\r\nContent-Length: 3\r\n\r\ngap").unwrap();
+    drop(x);
+    assert_eq!(r.rt.block_on(head.answer()),json!({"kept":2}));
+    let next = request("POST",POST,&b.1.agent_token,"application/json",r.post());
+    assert_eq!(r.rt.block_on(call(&m,next,200)),json!({"kept":3}));
+    let get = |who: &Child,n,status| r.rt.block_on(call(&m,
+        request("GET",&format!("/api/kept/{n}"),&who.1.agent_token,"",""),status));
+    let answered = get(&a,1,200);
+    assert_eq!(answered["outcome"],saved);
+    assert!(answered.get("blocked").is_none());
+    for (who,own,other) in [(&a,2,3),(&b,3,2)] {
+        let pending = get(who,own,200);
+        assert!(pending["outcome"].is_null());
+        assert_eq!(pending["blocked"],"gap");
+        get(who,other,404);
+    }
+    sender.abort();
+}
+
+#[test]
 fn a_saved_post_uses_the_original_binary_at_the_post_limit() {
     if crate::alone::in_parent() { return }
     let (r,m) = pair();
