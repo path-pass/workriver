@@ -438,6 +438,93 @@ fn row(r: &Rig) -> crate::store::machine::Command {
 }
 
 #[test]
+fn a_refusal_is_replayed_when_the_waiting_caller_leaves() {
+    let (r,m) = pair();
+    let _up = m.connected();
+    let mut cmd = row(&r);
+    cmd.body = b"{".to_vec();
+    let receipt = m.keep(&cmd).unwrap();
+    let record = m.sidecars.record().unwrap();
+    let original = record.pending().unwrap().unwrap();
+    let (tx,rx) = mpsc::channel();
+    let (go,wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let end = tx.clone();
+    r.server.gates.command_test.set(Box::new(move |n,stage,code| {
+        if n == 1 && stage == "end" {
+            let _ = end.send(Some(code));
+            let _ = wait.lock().unwrap().recv();
+        }
+    })).ok().unwrap();
+    // A premature save must also wake the test waiting for the replay.
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |event| if event == "saved 1" { let _ = tx.send(None); })),
+        ..Default::default()
+    });
+    let sender = walk(&r,&m);
+    assert_eq!(rx.recv().unwrap(),Some(200));
+    assert_eq!(r.notices(1,cmd.agent.as_str(),None),0);
+    drop(receipt);
+    go.send(()).unwrap();
+    assert_eq!(rx.recv().unwrap(),Some(200));
+    assert_eq!(record.pending().unwrap(),Some(original));
+    assert_eq!(r.notices(1,cmd.agent.as_str(),None),1);
+    go.send(()).unwrap();
+    assert_eq!(rx.recv().unwrap(),None);
+    assert!(record.kept(&cmd.agent,1).unwrap().unwrap()["outcome"]["refused"].is_string());
+    assert!(record.pending().unwrap().is_none());
+    sender.abort();
+}
+
+#[test]
+fn a_cut_after_an_online_refusal_keeps_it_pending_for_one_notice() {
+    cut_after_answer(true);
+}
+
+#[test]
+fn a_cut_after_an_online_success_still_saves_it_once() {
+    cut_after_answer(false);
+}
+
+fn cut_after_answer(refused: bool) {
+    let (r,m) = pair();
+    let _up = m.connected();
+    let mut cmd = row(&r);
+    if refused { cmd.body = b"{".to_vec(); }
+    let receipt = m.keep(&cmd).unwrap();
+    let record = m.sidecars.record().unwrap();
+    let original = record.pending().unwrap().unwrap();
+    let (tx,rx) = mpsc::channel();
+    let machine = Arc::downgrade(&m);
+    let cut = std::sync::OnceLock::new();
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |event| match event {
+            "answered" => { cut.get_or_init(|| machine.upgrade().unwrap().disconnected()); }
+            "left" | "saved 1" => { let _ = tx.send(event.to_owned()); }
+            _ => {}
+        })), ..Default::default()
+    });
+    let sender = walk(&r,&m);
+    assert_eq!(r.rt.block_on(receipt.answer()),json!({"kept":1}));
+    let event = rx.recv().unwrap();
+    assert_eq!(r.notices(1,cmd.agent.as_str(),None),0);
+    if refused {
+        assert_eq!(event,"left");
+        assert_eq!(record.pending().unwrap(),Some(original));
+        let _again = m.connected();
+        assert_eq!(rx.recv().unwrap(),"saved 1");
+        assert_eq!(r.notices(1,cmd.agent.as_str(),None),1);
+        assert!(record.kept(&cmd.agent,1).unwrap().unwrap()["outcome"]["refused"].is_string());
+    } else {
+        assert_eq!(event,"saved 1");
+        assert_eq!(r.state(),(1,1,1));
+        assert!(record.kept(&cmd.agent,1).unwrap().unwrap()["outcome"]["recorded"].is_string());
+    }
+    assert!(record.pending().unwrap().is_none());
+    sender.abort();
+}
+
+#[test]
 fn a_cut_after_saving_cannot_change_the_answer_already_given() {
     let (r,m) = pair();
     let _up = m.connected();

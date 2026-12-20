@@ -71,9 +71,14 @@ impl Machine {
             value.as_object_mut().unwrap().remove("mark");
             Ok((record,row.0,value))
         }.await;
+        #[cfg(feature = "stand-in")]
+        self.tap("answered");
         let mut q = self.commands.lock().unwrap();
-        if current.has_changed().unwrap() { return false }
         let waiter = q.waiting.take();
+        // No notice went with a direct refusal. Replay it as kept if the
+        // caller left or a cut already gave it the number.
+        if !kept && let Ok((_,_,value)) = &result && value["refused"].is_string()
+            && waiter.as_ref().is_none_or(oneshot::Sender::is_closed) { return false }
         let saved = result.and_then(|(record,n,value)| {
             record.answer(n,&value.to_string()).map_err(anyhow::Error::msg)?;
             if q.last == Some(n) { q.last = None; }

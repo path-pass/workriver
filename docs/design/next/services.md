@@ -526,8 +526,14 @@ a refused write or a handler that panics, another unit checks again. It
 records a refusal only for the next number. A copy that committed first
 wins. If this unit cannot commit, the sender still needs an answer.
 
-A refusal goes straight back to a waiting caller. When the machine says
-the caller got only a local number, the refusal also posts one system
+A refusal goes straight back to a waiting caller. If the caller has left
+or a cut has given it the number by the time the machine takes the lock
+to save that direct refusal, the machine leaves the row unanswered and
+sends it again with `kept: true`. A checked success can still be saved
+after a cut. Once the machine hands the answer to the caller's request,
+losing the HTTP reply leaves the result unknown to the caller.
+
+With `kept: true`, a refusal also posts one system
 message addressed to that agent, even if closed. It says which number
 was refused and how to read the reason. A blind reviewer's message stays
 in the review thread. The notice, its delivery and the fact it was sent
