@@ -77,6 +77,8 @@ fn exit_during_insert(close: bool) {
     let (worker,_) = r.w.worker(&r.w.team("other"),&model("claude",None));
     let mut other = Some(start_as(&r,&m,1,&worker));
     let exited = std::thread::scope(|scope| m.sidecars.sender(&a.1.agent_token, |id,g| {
+        // Fail before the lookup itself would deadlock on the sender's guard.
+        if !m.sidecars.children_unlocked() { return false }
         if close {
             let (tx,rx) = mpsc::channel();
             let target = crate::agents::ActionId::launch(id,g);
@@ -87,9 +89,8 @@ fn exit_during_insert(close: bool) {
             });
             scope.spawn(|| m.sidecars.ending(&a.1.sidecar_token,&ToDaemon::Stopped {seq:1,reason:None}));
             rx.recv().unwrap();
+            if !m.sidecars.children_unlocked() { return false }
         }
-        // Fail without deadlocking if the insert or lookup still holds the map.
-        if !m.sidecars.children_unlocked() { return false }
         drop(other.take()); // Signals the other child and waits for its exit report.
         true
     }));
