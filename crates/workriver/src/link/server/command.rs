@@ -14,7 +14,7 @@ use workriver_unit::{Backend, Fault};
 
 use super::{Server, header};
 use crate::{access, agents, projects, ids::{AgentId, MachineId, canonical_id},
-    http::answer::{Refusal, POST_ROUTE, POST_BUDGET, BODY_MOST, BODY_WITHIN},
+    http::answer::{POST_ROUTE, POST_BUDGET, BODY_MOST, BODY_WITHIN},
     node::Parts, store::{Sqlite, Unit, View}};
 
 #[derive(Deserialize)]
@@ -25,8 +25,8 @@ struct Head {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Decision {
-    Recorded(Value),
+enum Decision<T = Value> {
+    Recorded(T),
     Refused { reason: String, notified: bool },
 }
 
@@ -44,11 +44,12 @@ impl From<Fault> for Stop {
 }
 
 pub(crate) struct Kept {
+    parts: Parts,
     head: Head,
-    pub(crate) agent: AgentId,
+    agent: AgentId,
     // Published only *after* the business transaction returns. The subsequent
     // page read and even a lost handler cannot change the committed answer.
-    result: OnceLock<Result<Decision, Stop>>,
+    result: OnceLock<Decision>,
     #[cfg(feature = "stand-in")]
     server: Arc<Server>,
 }
@@ -71,9 +72,9 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
 
     // Once complete, losing the socket can only lose the answer.
     let task = tokio::spawn(async move {
-        let k = Arc::new(Kept { head: h, agent, result: OnceLock::new(), #[cfg(feature = "stand-in")] server: server.clone() });
+        let k = Arc::new(Kept { parts, head: h, agent, result: OnceLock::new(), #[cfg(feature = "stand-in")] server: server.clone() });
         let seq = k.head.seq;
-        let response = match k.handle(parts, router, media, body).await {
+        let response = match k.handle(router, media, body).await {
             Ok(answer) => {
                 let mut reply = json!({"seq":seq,"mark":k.head.mark});
                 match answer {
@@ -98,7 +99,8 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
 }
 
 impl Kept {
-    fn check(&self, p: Parts, v: &View<'_>) -> Result<(agents::Agent, Option<Decision>), Stop> {
+    fn check(&self, v: &View<'_>) -> Result<(agents::Agent, Option<Decision>), Stop> {
+        let p = self.parts;
         let h = &self.head;
         let m = projects::machine(p.b, v, p.me)?.filter(|m| m.state == projects::MachineState::Active)
             .ok_or(Stop::Identity("unknown or removed machine"))?;
@@ -117,40 +119,16 @@ impl Kept {
         Ok((a, None))
     }
 
-    fn save(&self, p: Parts, u: &mut Unit<'_>, answer: &Decision) -> Result<(), Fault> {
+    fn save(&self, u: &mut Unit<'_>, answer: &Decision<impl Serialize>) -> Result<(), Fault> {
         let body = serde_json::to_string(answer).expect("a command decision contains only JSON values");
-        projects::record_command(p.b, u, p.me, self.head.seq, &self.head.mark, &body)
-    }
-
-    /// The business result is the closure's return value, before the page read.
-    pub(crate) fn write<T: Serialize>(&self, p: Parts,
-        f: impl Fn(&mut Unit<'_>) -> Result<T, access::Error>) -> Result<T, Refusal> {
-        let (value, answer) = p.b.write(|u| {
-            match self.check(p, Sqlite::view(u)) {
-                Err(stop) => return Ok((None, Err(stop))),
-                Ok((_, Some(_))) => return Err(access::Error::Invalid("already decided".into())),
-                Ok((_, None)) => {}
-            }
-            let value = f(u)?;
-            #[cfg(feature = "stand-in")]
-            command_at(&self.server, self.head.seq, "posted", 0);
-            let answer = Decision::Recorded(serde_json::to_value(&value).expect("a post returns a message id"));
-            self.save(p, u, &answer)?;
-            #[cfg(test)]
-            if let Some(f) = self.server.gates.after_command_save.get() { f(u) }
-            Ok((Some(value), Ok(answer)))
-        })?;
-        let _ = self.result.set(answer);
-        #[cfg(feature = "stand-in")]
-        if value.is_some() { command_at(&self.server, self.head.seq, "committed", 0) }
-        value.ok_or_else(|| Refusal::invalid("command.stopped","command stopped"))
+        projects::record_command(self.parts.b, u, self.parts.me, self.head.seq, &self.head.mark, &body)
     }
 
     // Also used when another copy won the race. Only a new refusal or
     // the first notice for a previous refusal needs to change a row.
-    fn finish(&self, p: Parts, reason: Option<&str>) -> Result<Decision, Stop> {
-        p.b.write(|u| {
-            let (a, previous) = self.check(p, Sqlite::view(u))?;
+    fn finish(&self, reason: Option<&str>) -> Result<Decision, Stop> {
+        self.parts.b.write(|u| {
+            let (a, previous) = self.check(Sqlite::view(u))?;
             let fresh = previous.is_none();
             let mut answer = match previous {
                 Some(d) => d,
@@ -158,21 +136,21 @@ impl Kept {
             };
             if let Decision::Refused { notified, .. } = &mut answer
                 && self.head.kept && !*notified {
-                p.agents.refused_command(u, &a, self.head.seq).map_err(|_| Stop::Wait)?;
+                self.parts.agents.refused_command(u, &a, self.head.seq).map_err(|_| Stop::Wait)?;
                 *notified = true;
             } else if !fresh {
                 return Ok(answer)
             }
-            self.save(p, u, &answer)?;
+            self.save(u, &answer)?;
             Ok(answer)
         })
     }
 
-    async fn handle(self: &Arc<Self>, p: Parts, router: axum::Router,
+    async fn handle(self: &Arc<Self>, router: axum::Router,
         media: Option<axum::http::HeaderValue>, body: Bytes) -> Result<Decision, Stop> {
         let k = self.clone();
         let next = tokio::task::spawn_blocking(move || {
-            let next = p.b.read(|v| k.check(p, v).map(|(_, d)| d.is_none()))?;
+            let next = k.parts.b.read(|v| k.check(v).map(|(_, d)| d.is_none()))?;
             #[cfg(feature = "stand-in")]
             if next { command_at(&k.server, k.head.seq, "ready", 0) }
             Ok::<_, Stop>(next)
@@ -199,15 +177,44 @@ impl Kept {
             }).await.unwrap_or_else(|_| Some("command handler stopped".into()));
             #[cfg(feature = "stand-in")]
             command_at(&self.server, self.head.seq, "handled", 0);
-            if let Some(result) = self.result.get() { return result.clone() }
+            if let Some(result) = self.result.get() { return Ok(result.clone()) }
             Some(reason.ok_or(Stop::Wait)?)
         } else { None };
         let k = self.clone();
         tokio::task::spawn_blocking(move || {
             #[cfg(feature = "stand-in")]
             command_at(&k.server, k.head.seq, "settling", 0);
-            k.finish(p, reason.as_deref())
+            k.finish(reason.as_deref())
         }).await.map_err(|_| Stop::Wait)?
+    }
+}
+
+impl access::Command<Sqlite> for Kept {
+    fn agent(&self) -> &AgentId { &self.agent }
+
+    fn begin(&self, view: &View<'_>) -> Result<(), access::Error> {
+        match self.check(view) {
+            Ok((_, None)) => Ok(()),
+            Err(Stop::Wait) => Err(Fault::new(workriver_unit::FaultKind::Unavailable, "command position unavailable").into()),
+            // End the handler without running the business closure. Settlement
+            // checks again and gives the earlier decision or the outer error.
+            _ => Err(access::Error::Invalid("command is not next".into())),
+        }
+    }
+
+    fn record(&self, u: &mut Unit<'_>, result: &Value) -> Result<(), Fault> {
+        #[cfg(feature = "stand-in")]
+        command_at(&self.server, self.head.seq, "posted", 0);
+        self.save(u, &Decision::Recorded(result))?;
+        #[cfg(test)]
+        if let Some(f) = self.server.gates.after_command_save.get() { f(u) }
+        Ok(())
+    }
+
+    fn committed(&self, result: Value) {
+        let _ = self.result.set(Decision::Recorded(result));
+        #[cfg(feature = "stand-in")]
+        command_at(&self.server, self.head.seq, "committed", 0);
     }
 }
 

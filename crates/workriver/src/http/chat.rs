@@ -357,7 +357,7 @@ async fn write(State(e): State<Arc<Entry>>, called: Called, request: Request) ->
             })
             .collect::<Result<Vec<_>, Fault>>()?;
         let post = inputs::Post { place, to, text: p.text, draft, files };
-        let m = called.write(e.parts, |u| inputs::post_in(e.parts.b, e.parts.chat, u, &called.caller, &post))?;
+        let m = inputs::post(e.parts.b, e.parts.chat, &called.caller, &post)?;
         message_now(&e, &called, &m)
     })
     .await

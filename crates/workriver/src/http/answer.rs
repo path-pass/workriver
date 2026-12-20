@@ -199,25 +199,13 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim)
 }
 
-/// Who calls: a caller made from the request's bearer token at the entry, not yet bound; the
-/// module function it is handed binds it in its own unit or view. A request with no token, or
-/// a token that is nobody, is refused here.
+/// A caller made from the bearer token or the machine entry's kept command.
+/// The module binds it in its own unit or view. Only a kept command can
+/// reach a handler without a token.
 pub struct Called {
-    kept: Option<Arc<Kept>>,
     pub caller: Caller<'static, Sqlite>,
     /// The token as given: signing out names it.
     pub token: String,
-}
-
-impl Called {
-    pub(super) fn write<T: Serialize>(&self, parts: crate::node::Parts,
-        f: impl Fn(&mut crate::store::Unit<'_>) -> Result<T, access::Error>) -> Result<T, Refusal> {
-        use workriver_unit::Backend;
-        match &self.kept {
-            Some(k) => k.write(parts, f),
-            None => Ok(parts.b.write(f)?),
-        }
-    }
 }
 
 impl FromRequestParts<Arc<Entry>> for Called {
@@ -225,7 +213,7 @@ impl FromRequestParts<Arc<Entry>> for Called {
 
     async fn from_request_parts(head: &mut Head, e: &Arc<Entry>) -> Result<Called, Refusal> {
         if let Some(k) = head.extensions.get::<Arc<Kept>>() {
-            return Ok(Called { caller: Caller::kept(k.agent.clone(), e.parts.facts), kept: Some(k.clone()), token: String::new() })
+            return Ok(Called { caller: Caller::kept(k.clone(), e.parts.facts), token: String::new() })
         }
         let Some(token) = bearer(&head.headers).map(str::to_string) else {
             return Err(Refusal::not_authenticated("http.no_bearer", "this needs a bearer token: sign in"));
@@ -233,7 +221,7 @@ impl FromRequestParts<Arc<Entry>> for Called {
         let (b, facts) = (e.parts.b, e.parts.facts);
         let given = token.clone();
         let credential = blocking(move || access::authenticate(b, &given).map_err(Refusal::from)).await?;
-        Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token, kept: None })
+        Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token })
     }
 }
 
