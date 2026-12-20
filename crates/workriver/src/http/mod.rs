@@ -8,6 +8,8 @@
 
 pub mod answer;
 pub(crate) mod response;
+mod agent;
+pub use agent::agent;
 mod agents;
 mod changes;
 mod chat;
@@ -196,8 +198,14 @@ pub(crate) fn commands(entry: Arc<Entry>) -> Router {
     guarded(writes(), entry)
 }
 
+type Operations = Vec<(&'static str, axum::routing::MethodRouter<Arc<Entry>>)>;
+
+fn operations() -> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<Arc<Entry>>)> {
+    chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes())
+}
+
 fn writes() -> Router<Arc<Entry>> {
-    chat::posts().merge(team::routes()).merge(intents::writes()).merge(todos::writes())
+    operations().fold(Router::new(), |r,(path,method)| r.route(path,method))
 }
 
 fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {

@@ -29,14 +29,15 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/todos/{id}", get(one))
 }
 
-pub(super) fn writes() -> Router<Arc<Entry>> {
-    Router::new()
-        .route("/api/projects/{id}/todos", post(add))
-        .route("/api/todos/{id}/edit", post(edit))
-        .route("/api/todos/{id}/rank", post(rank))
-        .route("/api/todos/{id}/archive", post(archive))
-        .route("/api/todos/{id}/restore", post(restore))
-        .route("/api/todos/{id}/start", post(start))
+pub(super) fn writes() -> super::Operations {
+    vec![
+        ("/api/projects/{id}/todos", post(add)),
+        ("/api/todos/{id}/edit", post(edit)),
+        ("/api/todos/{id}/rank", post(rank)),
+        ("/api/todos/{id}/archive", post(archive)),
+        ("/api/todos/{id}/restore", post(restore)),
+        ("/api/todos/{id}/start", post(start)),
+    ]
 }
 
 fn todo_id(s: &str) -> Result<TodoId, Refusal> {

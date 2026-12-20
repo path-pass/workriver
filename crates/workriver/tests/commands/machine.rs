@@ -42,6 +42,7 @@ fn start(r: &Rig, m: &Arc<Machine>, generation: u32) -> Child {
 
 #[test]
 fn the_child_owns_its_commands_across_a_cut_only_until_it_ends() {
+    if crate::alone::in_parent() { return }
     let r = Rig::new();
     let m = open(&r);
     let who = |token: &Secret| m.sidecars.sender(token, |a,g| (a.clone(),g));
@@ -67,4 +68,84 @@ fn the_child_owns_its_commands_across_a_cut_only_until_it_ends() {
     drop(m);
     let reopened = open(&r);
     assert!(reopened.sidecars.sender(&old, |_,_| ()).is_none());
+}
+
+use axum::{body::{Body, to_bytes}, extract::Request};
+use hyper::service::Service;
+use hyper_util::service::TowerToHyperService;
+
+fn request(method: &str, path: &str, token: &Secret, media: &str, body: impl Into<Body>) -> Request {
+    Request::builder().method(method).uri(path).header("host","localhost")
+        .header("authorization",format!("Bearer {}", token.expose())).header("content-type",media)
+        .header("x-workriver-command","not an identity").body(body.into()).unwrap()
+}
+
+async fn call(m: &Arc<Machine>, req: Request, status: u16) -> Value {
+    let res = TowerToHyperService::new(http::agent(m.clone())).call(req).await.unwrap();
+    assert_eq!(res.status(),status);
+    let bytes = to_bytes(res.into_body(),usize::MAX).await.unwrap();
+    if status != 200 { return Value::Null }
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[test]
+fn only_business_writes_enter_the_table_and_only_the_sender_sees_them() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let token = &a.1.agent_token;
+    let post = |path: &str,t: &Secret| request("POST",path,t,"application/json",r.post());
+    let record = m.sidecars.record().unwrap();
+    r.rt.block_on(async {
+        let mut two = post(POST,token);
+        two.headers_mut().append("authorization","Bearer extra".parse().unwrap());
+        call(&m,two,401).await;
+        call(&m,post(POST,&a.1.sidecar_token),401).await;
+        call(&m,post(POST,&access::standing(r.w.n.b,access::Standing::User).unwrap()),401).await;
+        for path in ["/api/chat/read","/api/machines","/api/v1/command","/api/projects","/api/other"] {
+            call(&m,post(path,token),404).await;
+        }
+        call(&m,post("/api/chat/post?agent=other",token),400).await;
+        let path = format!("/api/tasks/{}/start",new_id());
+        call(&m,request("POST",&path,token,"application/json",vec![0; (1<<20)+1]),413).await;
+        assert!(record.pending().unwrap().is_none());
+        assert_eq!(call(&m,post(POST,token),200).await,json!({"kept":1}));
+        let (_,_,c) = record.pending().unwrap().unwrap();
+        assert_eq!((&c.agent,c.generation,c.body),(&r.w.manager.id,1,r.post().into_bytes()));
+        assert_eq!(call(&m,post(&path,token),200).await,json!({"kept":2}));
+    });
+    drop(a);
+    let next = start(&r,&m,2);
+    let kept = |n| request("GET",&format!("/api/kept/{n}"),&next.1.agent_token,"application/json","");
+    let one = r.rt.block_on(call(&m,kept(1),200));
+    assert_eq!(one["size"],r.post().len());
+    assert_eq!(one["generation"],1);
+    assert!(one.get("body").is_none());
+    let mut other = record.pending().unwrap().unwrap().2;
+    other.agent = crate::ids::AgentId::parse(&new_id()).unwrap();
+    let n = record.keep(&other).unwrap();
+    r.rt.block_on(call(&m,kept(n),404));
+}
+
+fn attachment(r: &Rig, bytes: &[u8]) -> Vec<u8> {
+    let mut body = format!("--B\r\nContent-Disposition: form-data; name=\"post\"\r\n\r\n{}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\n", r.post()).into_bytes();
+    body.extend(bytes);
+    body.extend(b"\r\n--B--\r\n");
+    body
+}
+
+const MULTIPART: &str = "multipart/form-data; boundary=B";
+
+#[test]
+fn a_kept_post_keeps_the_file_bytes_but_shows_only_the_filename() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let token = &a.1.agent_token;
+    let bytes = attachment(&r,&[255,0,128]);
+    let post = request("POST",POST,token,MULTIPART,bytes.clone());
+    assert_eq!(r.rt.block_on(call(&m,post,200)),json!({"kept":1}));
+    let kept = r.rt.block_on(call(&m,request("GET","/api/kept/1",token,"",""),200));
+    assert_eq!(kept["filenames"],json!(["a.bin"]));
+    assert_eq!(m.sidecars.record().unwrap().pending().unwrap().unwrap().2.body,bytes);
 }

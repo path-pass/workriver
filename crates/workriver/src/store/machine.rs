@@ -88,7 +88,6 @@ pub(crate) struct Record {
 
 /// Only the parts needed to send the request again and to describe it afterwards.
 /// The body contains the original bytes, including any attachments.
-#[cfg_attr(not(test), expect(dead_code, reason = "the machine command sender is not connected yet"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Command {
     pub agent: AgentId,
@@ -101,7 +100,6 @@ pub(crate) struct Command {
     pub body: Vec<u8>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the machine command sender is not connected yet"))]
 impl Record {
     /// SQLite assigns the integer key in the insert. No row is ever removed.
     pub fn keep(&self, cmd: &Command) -> Result<i64, String> {
@@ -113,6 +111,18 @@ impl Record {
                     cmd.content_type, cmd.body.len(), names, cmd.body])?;
             Ok(c.last_insert_rowid())
         })
+    }
+
+    pub fn kept(&self, agent: &AgentId, seq: i64) -> Result<Option<serde_json::Value>, String> {
+        let row = self.with(|c| c.query_row(
+            "SELECT generation,operation,size,filenames,outcome FROM command WHERE agent_id=?1 AND seq=?2",
+            params![agent.as_str(),seq], |r| Ok((r.get::<_,u32>(0)?, r.get::<_,String>(1)?, r.get::<_,i64>(2)?,
+                r.get::<_,String>(3)?, r.get::<_,Option<String>>(4)?))).optional())?;
+        let Some((generation,operation,size,names,outcome)) = row else { return Ok(None) };
+        let filenames: Vec<String> = serde_json::from_str(&names).map_err(sql)?;
+        let outcome: Option<serde_json::Value> = outcome.as_deref().map(serde_json::from_str).transpose().map_err(sql)?;
+        Ok(Some(serde_json::json!({ "seq":seq, "generation":generation, "operation":operation,
+            "size":size, "filenames":filenames, "outcome":outcome })))
     }
 
     pub fn pending(&self) -> Result<Option<(i64, String, Command)>, String> {

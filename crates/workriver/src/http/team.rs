@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::routing::post;
@@ -31,32 +30,33 @@ use crate::work::{self, Delivery, FindingState, Kind, Level, LineEdit, NewFindin
 
 type View<'v> = <Sqlite as Backend>::View<'v>;
 
-pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new()
-        .route("/api/intents/{id}/finish", post(finish))
-        .route("/api/intents/{id}/lines", post(add_line))
-        .route("/api/lines/{id}/edit", post(edit_line))
-        .route("/api/lines/{id}/close", post(close_line))
-        .route("/api/lines/{id}/drop", post(drop_line))
-        .route("/api/lines/{id}/reopen", post(reopen_line))
-        .route("/api/intents/{id}/tasks", post(add_task))
-        .route("/api/tasks/{id}/edit", post(edit_task))
-        .route("/api/tasks/{id}/assign", post(assign))
-        .route("/api/tasks/{id}/assign-new", post(assign_new))
-        .route("/api/tasks/{id}/drop", post(drop_task))
-        .route("/api/tasks/{id}/start", post(start_task))
-        .route("/api/tasks/{id}/deliver", post(deliver))
-        .route("/api/tasks/{id}/evidence", post(add_evidence))
-        .route("/api/tasks/{id}/notes", post(add_note))
-        .route("/api/findings/{id}/decide", post(decide))
-        .route("/api/lines/{id}/merge-requests", post(request_merge))
-        .route("/api/merge-requests/{id}/withdraw", post(withdraw))
-        .route("/api/merge-requests/{id}/done", post(merged))
-        .route("/api/merge-requests/{id}/failed", post(merge_failed))
-        .route("/api/intents/{id}/agents", post(start_worker))
-        .route("/api/agents/{id}/stop", post(stop))
-        .route("/api/agents/{id}/close", post(close))
-        .route("/api/agents/{id}/resume", post(resume))
+pub(super) fn routes() -> super::Operations {
+    vec![
+        ("/api/intents/{id}/finish", post(finish)),
+        ("/api/intents/{id}/lines", post(add_line)),
+        ("/api/lines/{id}/edit", post(edit_line)),
+        ("/api/lines/{id}/close", post(close_line)),
+        ("/api/lines/{id}/drop", post(drop_line)),
+        ("/api/lines/{id}/reopen", post(reopen_line)),
+        ("/api/intents/{id}/tasks", post(add_task)),
+        ("/api/tasks/{id}/edit", post(edit_task)),
+        ("/api/tasks/{id}/assign", post(assign)),
+        ("/api/tasks/{id}/assign-new", post(assign_new)),
+        ("/api/tasks/{id}/drop", post(drop_task)),
+        ("/api/tasks/{id}/start", post(start_task)),
+        ("/api/tasks/{id}/deliver", post(deliver)),
+        ("/api/tasks/{id}/evidence", post(add_evidence)),
+        ("/api/tasks/{id}/notes", post(add_note)),
+        ("/api/findings/{id}/decide", post(decide)),
+        ("/api/lines/{id}/merge-requests", post(request_merge)),
+        ("/api/merge-requests/{id}/withdraw", post(withdraw)),
+        ("/api/merge-requests/{id}/done", post(merged)),
+        ("/api/merge-requests/{id}/failed", post(merge_failed)),
+        ("/api/intents/{id}/agents", post(start_worker)),
+        ("/api/agents/{id}/stop", post(stop)),
+        ("/api/agents/{id}/close", post(close)),
+        ("/api/agents/{id}/resume", post(resume)),
+    ]
 }
 
 fn intent_id(s: &str) -> Result<IntentId, Refusal> {
