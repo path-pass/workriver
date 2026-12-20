@@ -19,6 +19,7 @@
 //! the record of the executions, `<data>/agents/machine.sqlite`, the store's `machine`.
 
 use std::collections::HashMap;
+use crate::access::Secret;
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
@@ -151,9 +152,10 @@ struct Held {
     state: Mutex<ChildState>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum ChildState {
-    Running,
+    Running { agent: Secret, sidecar: Secret },
+    Ended,
     Signalled,
     Exited,
 }
@@ -470,6 +472,30 @@ pub fn holding(dir: &Path) -> Holding {
 
 impl Sidecars {
 
+    // Keep the check and the local insert on the same side of an exit,
+    // a close or a change of generation. Losing the link changes none of them.
+    pub(crate) fn sender<T>(&self, token: &Secret, f: impl FnOnce(&AgentId,u32) -> T) -> Option<T> {
+        for ((id,g), h) in lock(&self.children).iter() {
+            let state = lock(&h.state);
+            if matches!(&*state, ChildState::Running { agent, .. } if agent == token) {
+                return Some(f(id,*g))
+            }
+        }
+        None
+    }
+
+    // The authenticated sidecar, never a name in its frames, ends its own start.
+    pub(crate) fn ending(&self, token: &Secret, frame: &ToDaemon) {
+        if !matches!(frame, ToDaemon::Closed { .. } | ToDaemon::Stopped { .. }) { return }
+        for h in lock(&self.children).values() {
+            let mut state = lock(&h.state);
+            if matches!(&*state, ChildState::Running { sidecar, .. } if sidecar == token) {
+                *state = ChildState::Ended;
+                return
+            }
+        }
+    }
+
     /// The port selected by the machine listener, before any launch.
     pub(crate) fn set_port(&mut self, port: u16) {
         self.s.port = port;
@@ -715,7 +741,13 @@ impl Sidecars {
         drop(held);
         let child = spawned.map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
         let id = ChildId(self.next_child.fetch_add(1, Ordering::SeqCst));
-        let held = Arc::new(Held { pid: child.id() as i32, child: id, state: Mutex::new(ChildState::Running) });
+        let held = Arc::new(Held { pid: child.id() as i32, child: id, state: Mutex::new(ChildState::Running { agent: l.agent_token.clone(), sidecar: l.sidecar_token.clone() }) });
+        for ((id,g), old) in children.iter() {
+            if id == &l.agent && *g < l.generation {
+                let mut state = lock(&old.state);
+                if matches!(*state, ChildState::Running { .. }) { *state = ChildState::Ended; }
+            }
+        }
         children.insert((l.agent.clone(), l.generation), Arc::clone(&held));
         drop(children);
         lock(&self.pauses).remove(&(l.agent.clone(), l.generation));
@@ -788,7 +820,7 @@ impl Local for Sidecars {
         match *state {
             ChildState::Exited => return Killed::NoChild,
             ChildState::Signalled => return Killed::Signalled,
-            ChildState::Running => {}
+            ChildState::Running { .. } | ChildState::Ended => {}
         }
         // Its identity, shown just before the signal: still this process's child (not reaped
         // while this lock is held, and no system reaping, checked at its
@@ -1168,7 +1200,7 @@ mod tests {
         let agent = AgentId::new();
         // Keep our unreaped child in the table until both orders have come.
         let mut child = std::process::Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
-        let held = Arc::new(Held { pid: child.id() as i32, child: ChildId(1), state: Mutex::new(ChildState::Running) });
+        let held = Arc::new(Held { pid: child.id() as i32, child: ChildId(1), state: Mutex::new(ChildState::Ended) });
         lock(&rt.children).insert((agent.clone(), 1), held);
         let first = rt.kill(&agent, 1);
         NO_PARENT.with(|n| n.set(true));

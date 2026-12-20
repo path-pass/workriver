@@ -105,7 +105,11 @@ async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Res
     if status != StatusCode::OK { return status.into_response() }
     let bound = m.sidecars.bounds().frame;
     upgrade.max_message_size(bound).max_frame_size(bound).on_upgrade(move |socket| async move {
-        let forward: Authenticate = Box::new(|conn, frame| Ok(Event::Frame { conn, frame }));
+        let sidecars = m.sidecars;
+        let forward: Authenticate = Box::new(move |conn, frame| {
+            sidecars.ending(&token, &frame);
+            Ok(Event::Frame { conn, frame })
+        });
         tokio::select! {
             biased;
             _ = link.changed() => {}
