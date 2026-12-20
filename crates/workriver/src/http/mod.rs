@@ -184,16 +184,20 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Admitted<S> {
 
 /// The local listener's routes, one line a file of them.
 pub fn router(entry: Arc<Entry>, runtime: Arc<dyn Attach>) -> Router {
-    routes(sidecar::routes().layer(axum::Extension(runtime)).merge(chat::posts()), entry)
+    routes(sidecar::routes().layer(axum::Extension(runtime)), entry)
 }
 
 pub(crate) fn data_router(entry: Arc<Entry>, link: Arc<crate::link::server::Server>) -> Router {
-    routes(projects::harnesses(link).merge(chat::posts()), entry)
+    routes(projects::harnesses(link), entry)
 }
 
 pub(crate) fn commands(entry: Arc<Entry>) -> Router {
     // Share only the operations a machine may submit. No user or session routes.
-    guarded(chat::posts(), entry)
+    guarded(writes(), entry)
+}
+
+fn writes() -> Router<Arc<Entry>> {
+    chat::posts().merge(team::routes()).merge(intents::writes()).merge(todos::writes())
 }
 
 fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
@@ -208,7 +212,7 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
         .merge(changes::routes())
         .merge(diff::routes())
         .merge(files::routes())
-        .merge(team::routes())
+        .merge(writes())
         .merge(names::routes())
         .merge(needs::routes())
         .merge(shell::routes());

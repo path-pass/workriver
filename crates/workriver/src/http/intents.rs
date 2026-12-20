@@ -29,6 +29,10 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/intents/{id}", get(one))
         .route("/api/intents/{id}/tasks", get(tasks))
         .route("/api/tasks/{id}", get(task))
+}
+
+pub(super) fn writes() -> Router<Arc<Entry>> {
+    Router::new()
         .route("/api/projects/{id}/intents", post(add))
         .route("/api/intents/{id}/edit", post(edit))
         .route("/api/intents/{id}/lead", post(lead))

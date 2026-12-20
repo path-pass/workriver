@@ -942,7 +942,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// Writes the worker's row `starting`, the launch's claim; X25 spawns it. Assigns no task.
     pub fn start_worker(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewWorker) -> Result<AgentId, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = found("intent", intent, work::intent(self.b, view, intent)?)?;
@@ -960,7 +960,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// generation.
     pub fn resume(&self, c: &Caller<'_, B>, id: &AgentId) -> Result<u32, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
@@ -988,7 +988,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// returns. Whether that turn runs is the sidecar's to say (delivery.md 7).
     pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
@@ -1019,7 +1019,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// delivery written, and its arrival is all there is of it (delivery.md section 4).
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;

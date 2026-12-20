@@ -465,3 +465,5 @@ fn unwritable_attachment_directory_leaves_no_decision() {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
     assert_eq!(row, (1, id, "a.txt".into(), 3));
 }
+
+mod entries;

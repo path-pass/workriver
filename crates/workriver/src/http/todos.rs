@@ -25,8 +25,13 @@ use crate::work;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new()
-        .route("/api/projects/{id}/todos", get(list).post(add))
+        .route("/api/projects/{id}/todos", get(list))
         .route("/api/todos/{id}", get(one))
+}
+
+pub(super) fn writes() -> Router<Arc<Entry>> {
+    Router::new()
+        .route("/api/projects/{id}/todos", post(add))
         .route("/api/todos/{id}/edit", post(edit))
         .route("/api/todos/{id}/rank", post(rank))
         .route("/api/todos/{id}/archive", post(archive))
