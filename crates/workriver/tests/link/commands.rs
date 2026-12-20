@@ -35,10 +35,14 @@ impl Agent<'_> {
     }
 }
 
-fn local(root: &Path) -> (i64,i64) {
+fn record(root: &Path) -> workriver::store::rusqlite::Connection {
     use workriver::store::rusqlite::{Connection,OpenFlags};
     Connection::open_with_flags(root.join("machine/agents/machine.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .unwrap().query_row("SELECT count(*),count(outcome) FROM command",[],|r| Ok((r.get(0)?,r.get(1)?))).unwrap()
+        .unwrap()
+}
+
+fn local(root: &Path) -> (i64,i64) {
+    record(root).query_row("SELECT count(*),count(outcome) FROM command",[],|r| Ok((r.get(0)?,r.get(1)?))).unwrap()
 }
 
 fn position(data: &Path) -> (i64, i64) {
@@ -84,6 +88,40 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
     })));
     let lead = Agent { data, port, id: &names.lead };
     let offline = cut.is_some();
+    if point=="KClose" {
+        gate.set_nonblocking(true).unwrap();
+        if offline { stop_data(run,root,port); }
+        fs::write(root.join("data-ready"),"").unwrap();
+        let caller = post("first post");
+        if offline {
+            assert_eq!(Case::response(caller.try_clone().unwrap()),(200,json!({"kept":1})));
+            reopen(run,root,port,point);
+        }
+        let mut held = run.until("first command before write",End::TestAction,|| incoming(&gate));
+        if offline {
+            run.until("page close accounted",End::TestAction,|| root.join("closed").exists().then_some(()));
+            assert_eq!(ro_agent(data,x.id),Some((1,"closed".into())));
+        }
+        assert_eq!(local(root),(1,0));
+        assert_eq!(position(data),(0,0));
+        held.write_all(&[1]).unwrap();
+        output::reached(run,root,"saved 1\n");
+        if offline {
+            // A closed worker no longer has the right to look up its row.
+            let result: String = record(root).query_row("SELECT outcome FROM command WHERE seq=1",[],|r|r.get(0)).unwrap();
+            let result: Value = serde_json::from_str(&result).unwrap();
+            assert_eq!(result["seq"],1);
+            assert!(result["refused"].as_str().is_some_and(|s|s.contains("closed")),"{result}");
+        } else { assert_eq!(Case::response(caller),(200,x.check_post(1,"first post"))); }
+        let add = format!("/api/intents/{}/tasks",names.intent);
+        let (status,result) = Case::response(lead.request(&add,Some(json!({"kind":"implement","title":"next","text":"make"}))));
+        assert_eq!(status,200);
+        assert_eq!(result,lead.kept(2)["outcome"]);
+        assert_eq!(result["recorded"],ro(data).query_row("SELECT id FROM task WHERE title='next'",[],|r|r.get::<_,String>(0)).unwrap());
+        assert_eq!(position(data),(2,i64::from(!offline)));
+        notices(data,&names.intent,x.id,offline.then_some(1));
+        return
+    }
     if point=="KOrder" {
         let task: String = ro(data).query_row("SELECT id FROM task WHERE agent_id=?1",[x.id.as_str()],|r|r.get(0)).unwrap();
         if offline { stop_data(run,root,port); }

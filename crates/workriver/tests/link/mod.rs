@@ -38,6 +38,7 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "KClose", step: 3, data: Some("D-KClose"), machine: None },
     Row { point: "KOrder", step: 3, data: Some("D-KOrder"), machine: None },
     Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
     Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
@@ -366,8 +367,17 @@ pub fn data_service(args: &[String]) -> i32 {
         });
     }
     if data.join("names.json").exists() {
-        let _case = Case::from_up(opened, &data, port);
+        let mut case = Case::from_up(opened, &data, port);
         fs::write(root.join("reopened"), "").unwrap();
+        if point == "KClose" {
+            case.until("replay held",End::TestAction,|| root.join("held").exists().then_some(()));
+            case.port = case.node.as_ref().unwrap().addr().port();
+            let x = case.x();
+            let by = End::By(close_deadline());
+            case.ok("POST",&format!("/api/agents/{x}/close"),&case.user_token(),Some(json!({"generation":1})));
+            case.closed(&x,1,by);
+            fs::write(root.join("closed"),"").unwrap();
+        }
         loop {
             std::thread::park();
         }
