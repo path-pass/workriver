@@ -119,8 +119,11 @@ fails (X11), when its close is accounted for, when a later start is claimed or w
 the machine service starts again and names this start as one it could not end (M1).
 
 **A read through the machine (L3).** Only the current local agent may
-ask. The machine answers a numbered R25 itself, by agent id across
-starts. For other reads it passes the token to the data service, which
+ask. The machine answers `GET /api/kept/{seq}` (R25) itself. It looks up
+the number under that agent id across starts. Another agent gets the
+same answer as for an absent row. For other reads the machine checks
+the bearer and local host and passes the token on one connection to
+`/api/v1/read` on the data service's socket. The data service
 requires an agent credential and uses the same handlers and permissions
 as at the ordinary entry, including the blind worker's scope. The shared
 GET routes are one task, one intent, its tasks, a project's intents or
@@ -271,7 +274,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R22 | Change notices | The kind of what changed, for the page ([services.md](services.md) 4.3) | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
 | R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), in the page's words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it; for an agent the user may read (R12): every delivery of it that has not ended, whoever sent it, with its kind, its sender, its first line, how long it has waited and its state (no place: page.md 5.3); and the user's last stop and last close of it that ended | user | — |
-| R25 | `workriver kept`. **Not built yet: no route; it comes with an agent's commands through its machine's service (L3)** | The caller's own kept commands: the rows of its machine's command table of the agent whose token it is asked with, each with its outcome; answered by that machine service ([services.md](services.md) section 7) | manager; teamlead; worker; blind worker | itself |
+| R25 | A numbered local read (L3). Tests assemble the route. The list, listener change and `workriver kept` follow later | The caller's own kept commands: the rows of its machine's command table of the agent whose token it is asked with, each with its outcome; answered by that machine service ([services.md](services.md) section 7) | manager; teamlead; worker; blind worker | itself |
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.
 
@@ -341,7 +344,7 @@ What a machine sends:
 | M3 | That a sidecar's connection to the machine service ended | the machine | — | X18, by [runtime.md](runtime.md) 12.3: the binding is gone. The row is found by agent and start; one for a start the row has left changes nothing |
 | M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine | — | X18 and X11, by runtime.md 12.3. The row is found by agent and start; one for a start the row has left changes nothing |
 | M5 | The harnesses found | the machine | The machine, command table and request on this connection | Show a path and version or a reason per selection. A repeated answer has no second effect |
-| M6 | An agent's command (L3) | the machine | — | Its own agent, under the row of sections 3 to 6 for the operation. The unit that applies it also records the position, mark and outcome. Only the same table, position and mark get the outcome again. A refusal of a command reported as kept tells its agent once ([services.md](services.md) section 7) |
+| M6 | An agent's command (L3) | the machine | Active local machine, registered table and an agent of that machine | Its own agent, under the row of sections 3 to 6 for the operation. The unit that applies it also records the position, mark and outcome. Only the same table, position and mark get the outcome again. A refusal of a command reported as kept tells its agent once ([services.md](services.md) section 7) |
 | M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
 | M8 | What came of an order | the machine | — | By the order's row below, found by the order's id. Check a reported start as at M1. A proof pauses work and M8 itself is refused during the pause (machines.md 7.3) |
 | M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id |

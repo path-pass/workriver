@@ -171,11 +171,13 @@ proposed here.
 | `not_authenticated` | The same line, and `your token ended: stop.` (never the service's "sign in", which is for the page) | 1 |
 | The command could not be read; or no token in the environment | The argument parser's message; `this command is for an agent workriver started; the user acts on the page` | 2 |
 | This machine's service not reached | `not reached: nothing was sent. If your shell is sandboxed, run workriver commands outside the sandbox.` | 3 |
-| **Kept** (a write; the data service not reached, [services.md](services.md) section 7) | `kept on this machine as number N; not recorded yet. Do not repeat it: workriver kept N` | 4 |
+| **Kept** (a write behind earlier work or without a confirmed answer, [services.md](services.md) section 7) | `kept on this machine as number N; result not confirmed. Do not repeat it: workriver kept N` | 4 |
 | A read while cut off; the service's fault (500, 503) | The service's sentence. Nothing was written | 5 |
 
-`workriver kept N` prints the command and, once it has one, its outcome: rule 1's line
-with the ids, or the refusal, which L3's notice also tells its agent.
+The planned `workriver kept N` shows the operation, local number, start,
+size and file names from the receipt. It has no copy of the original
+body to show. Once the outcome is saved it gives the ids or the refusal.
+The notice of a refusal tells the agent where to look up the reason.
 
 ## 4. How a command reaches the service and who it is
 

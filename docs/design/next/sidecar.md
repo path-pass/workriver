@@ -318,8 +318,12 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   ends this right. A failed spawn gives none. A signal that ends the
   child, its exit or a later start ends the right too. The machine checks
   the right and inserts the row under the same lock. Losing a connection
-  alone changes neither. A new machine process takes no tokens from files.
-  Tests assemble the local routes. The harness port has not switched yet.
+  alone changes neither. Once accepted, a row goes by the identity in
+  the row even after this right ends. A new machine process ends old
+  sidecars before listening and takes no tokens from files. Tests
+  assemble the local routes. The machine listener still takes only the
+  sidecar upgrade. The separate development build still directs agent
+  requests to the data service.
 - **Before** it starts the harness the sidecar writes `harness.json` (temporary name,
   renamed) with `generation` (the start number) alone: "a harness of this start is being started". Right
   after the start it writes it again with `generation`, `pid`, `start` (the process's

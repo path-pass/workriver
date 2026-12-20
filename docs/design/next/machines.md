@@ -213,6 +213,18 @@ sender or travel with the command. A numbered local read returns only
 that agent's metadata and result. The local routes are assembled by
 tests until the port changes.
 
+On 2026-12-20 the manager kept the opening order of section 3.4 for
+commands too. Bind the machine, receive `opened`, mark the link connected,
+then start the walk. Until then a write gets its local number. The
+machine has no separate advance notice of a pause. A paused write gets
+503 and stays first. A 404 from an older service also leaves it there.
+A 409 gives the reason in the machine log and on each agent's own pending
+rows. Nothing overtakes the head. On reconnect the machine asks for
+the same number and mark. A reply on the old link cannot answer a new row.
+The manager left measurements of the three instants on reconnect to
+part 6 of L3. The user's turn rule and the manager's count of one Compare
+batch as one turn are in services.md 8.1.
+
 For the GET routes in permissions.md section 2 the machine opens one
 connection to `api.sock`, prefixing the path with `/api/v1/read`. The
 data service authenticates the current agent. The machine streams the
@@ -238,7 +250,7 @@ when giving a previous answer.
 | Number below the position | 409, a late copy gets no other command's answer |
 | Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. The machine sends nothing after such a command. Its agents' later writes stay kept on it, also after a restart (the user's choice of row 2). Other machines and the page can still write |
 | At the position with the same mark | 200, the original decision. If `kept` is true, add a missing refusal notice in the same unit as its flag |
-| Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the message id or `refused` with the reason (services.md 7) |
+| Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the operation's result or `refused` with the reason (services.md 7) |
 
 An older service without the outer route gives no decision. When the
 route exists, a complete command for an unknown operation gets a recorded
@@ -295,6 +307,16 @@ Both protocols use a Unix stream. L1 uses `tokio-tungstenite` for the
 WebSocket. Each HTTP/1.1 POST asks for connection close. The client reads the
 whole answer with `http::response::Reader`. Only 200 with the body `ok` and
 the end of the stream confirms a report.
+
+For M6 the connection has 30 seconds and sending the header has its
+own 10 seconds. The sender and receiver use the business path for the
+body budget. A post with its files has 32 MiB and 60 seconds, other
+writes 1 MiB and 10 seconds. Once the service has the complete request
+it finishes the work even if the socket closes. The sender waits up
+to 60 seconds without another byte, through the end of the stream.
+It checks the length, number, mark and decision before saving. The
+header limit is 64 KiB. A report answer has at most 64 KiB of body,
+a command answer 4 MiB to allow for a list of finding ids.
 
 The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 usually takes the agent id and, for a query or page, the file identity (32 lower-case hex digits), never a path.
@@ -513,7 +535,7 @@ Turned down:
 | | |
 |---|---|
 | A hook in the working repository | The user turned it down: no hook, the repository unchanged. An agent can also remove it |
-| The end of a tool call (`tool` `completed`) | It is a row of the output, read by the reader that sends output, and "output yields to everything else" with no bound on how far behind it is (services.md 8.1): after a reconnect a commit would wait behind a day's backlog |
+| The end of a tool call (`tool` `completed`) | It is a row of the output, read by the reader that sends output, and output takes turns with commands with no bound on how far behind it is (services.md 8.1): after a reconnect a commit would wait behind a day's backlog |
 | Watching the repository's directory | Git keeps refs in three forms (loose files, `packed-refs`, reftable) and worktrees share them, so the watch is of the whole git directory, which changes at every step of an agent's work; plus a watch per directory on Linux |
 | A timer alone, every few seconds | Main's way. The event is there for the common case |
 
@@ -1105,7 +1127,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L1** Two processes without ssh | The product entries, local settings and row, project directories, M0 to M5, M8, process lists (O6/M9), O1 to O5 except behaviour tests | The cuts and separate checks below. Both launch orders and a single shared directory too. W33 checks selected programs and confirms again. The product build excludes test code. See [product-path.md](product-path.md) 7 for progress |
 | **C3** Password sign-in | Form, stored sessions and password command over the socket file | While paused, sign in and out and change the password. Z0 checks the first screen |
 | **L2** The output at the data service (step 6) | The sender; the two tables; the page's read from them | A backlog built while the machine service is stopped, then sent; killed in the middle of a page; a row larger than a page; nothing stored twice, nothing missing, in order. Check section 11 item 12. The manager left a new file and a file going back to L4, when the disks can differ |
-| **L3** An agent's commands (step 7) | The command table, M6 for all 41 writes, the mark and one decision, and the refusal notice. Sending from the machine is still to come | Section 3.3. Check each write and its repeat, a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
+| **L3** An agent's commands (step 7) | The command table, M6 for all 41 writes, the mark and one decision, and the refusal notice. The machine sends from its table. Tests assemble the local routes. The port change is still to come | Section 3.3. Check each write and its repeat, a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check the two-minute reminder even for work assigned before the first connection. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
 | **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
@@ -1210,7 +1232,14 @@ the named start before execution, a repeated draft and an agent already
 closed. A concurrent page write and one after a handler panic keep their
 own caller.
 
-**With the L3 sender.** Check commands kept while the data service is
+**L3 sender tests.** Hold a real output page across another agent's close
+and two command commits. Keep sending output after 404 and 503. Check
+the last wakeup, the turn order, a lost rejection, an incomplete list
+of findings, a failed local save and a post at the body limit. Hold a
+complete request until the machine times out and the socket closes.
+Wait for that first copy to commit before passing the repeat on.
+
+**L3 process cuts and cutover still to check.** Check commands kept while the data service is
 down, applied in order when it returns. Kill it between commit and answer.
 Check a command of an agent closed meanwhile, a late number and another
 table. Check one application across R1m (sidecar.md) and the remaining
