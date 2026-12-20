@@ -30,11 +30,25 @@ const EXE: &str = env!("CARGO_BIN_EXE_workriver-next");
 /// A port nothing listens on now, chosen by the system; never 47820.
 fn free_port() -> u16 {
     loop {
-        let p = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let p = listener.local_addr().unwrap().port();
         if p != 47820 {
+            node::reserve(listener);
             return p;
         }
     }
+}
+
+#[test]
+fn the_system_skips_a_reserved_port_but_the_service_can_bind_it() {
+    let port = free_port();
+    let plain = tokio::net::TcpSocket::new_v4().unwrap();
+    assert!(!plain.reuseaddr().unwrap());
+    assert_eq!(plain.bind(([127, 0, 0, 1], port).into()).unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+    for _ in 0..=u16::MAX {
+        assert_ne!(TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(), port);
+    }
+    TcpListener::bind(("127.0.0.1", port)).unwrap();
 }
 
 #[path = "node/served.rs"]
