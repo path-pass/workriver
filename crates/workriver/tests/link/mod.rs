@@ -42,6 +42,7 @@ const ROWS: &[Row] = &[
     Row { point: "KOrder", step: 3, data: Some("D-KOrder"), machine: None },
     Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
     Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
+    Row { point: "KWork", step: 3, data: None, machine: Some("M-KWork") },
     Row { point: "KMark", step: 3, data: Some("D-KMark"), machine: Some("M-KMark") },
     Row { point: "KHalf", step: 3, data: Some("D-KHalf"), machine: None },
     Row { point: "KPost", step: 3, data: Some("D-KPost"), machine: None },
@@ -357,6 +358,8 @@ pub fn data_service(args: &[String]) -> i32 {
             log(&format!("data-{stage} {n} {status}"));
         })).is_ok());
     }
+    let working = point=="KWork";
+    let point = if working { "A5" } else { point };
     if point.starts_with('O') {
         let dir = root.to_owned();
         assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed,_,_| {
@@ -486,6 +489,13 @@ pub fn data_service(args: &[String]) -> i32 {
          BEGIN INSERT INTO settled VALUES(NEW.thing_id); END;",
         )
         .unwrap();
+    if working {
+        // A worker's death and new claim are one update (services.md 5.3).
+        // Only the manager and lead pass through a stored stopped state.
+        c.n.raw().execute_batch("CREATE TRIGGER saw_worker_claim AFTER UPDATE OF generation ON agent
+            WHEN OLD.role='worker' AND OLD.state IN ('working','lost') AND NEW.state='starting'
+            AND NEW.generation=OLD.generation+1 BEGIN INSERT INTO stopped VALUES(OLD.id); END;").unwrap();
+    }
     if point == "T2" { fs::write(root.join("wait-exit"), "").unwrap(); }
     fs::write(root.join(point), "").unwrap();
     let x = c.start_x_unwaited();
@@ -698,6 +708,9 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
     run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
+    let service_point = point;
+    let working = point=="KWork";
+    let point = if working { "A5" } else { point };
     if point.starts_with('K') { return commands::interrupt(&mut run, &root, &data, port, gate, point, cut) }
     if report { return confirmation(&mut run, &root, port, point, cut) }
     if point == "OSource" { return output::unreadable(&mut run, &root, &gate) }
@@ -836,8 +849,15 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
             .query_row("SELECT deadline FROM beside WHERE id=?1", [&action.0], |r| r.get::<_, i64>(0))
             .unwrap()
     };
+    let finish = working.then(|| {
+        let (s,check) = commands::working(&run,&root,&data,port,&gate,[&x,&names.lead,&manager],&names.intent);
+        held = Some(s);
+        assert_eq!(state(),"begun");
+        assert_eq!(current().1,"working");
+        check
+    });
     let at = (point == "A4").then(deadline);
-    println!("{point} reached");
+    println!("{service_point} reached");
     let machine_kill = cut.is_some_and(|n| n.starts_with('M'));
     let late = cut == Some("M-late");
     let mut reconnect = None;
@@ -872,7 +892,8 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
         fs::remove_file(root.join("ready")).unwrap();
         let mut old_roles = vec![names.lead.as_str()];
         if manager_pid.is_some() { old_roles.push(manager.as_str()); }
-        run.machine = Service::start_with(&root, "--link-machine-service", port, point, &old_roles);
+        if working { old_roles.push(x.as_str()); }
+        run.machine = Service::start_with(&root, "--link-machine-service", port, service_point, &old_roles);
         run.until("machine listening again", End::TestAction, || root.join("ready").exists().then_some(()));
         // The listener opens before M1. Only after the new start has
         // been handled does the old deadline no longer name this row.
@@ -918,7 +939,7 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
         }
     };
     // D-C5 holds only the old report, until the new service applies the record.
-    if cut != Some("D-C5") && let Some(s) = held.take() {
+    if cut != Some("D-C5") && !(working && machine_kill) && let Some(s) = held.take() {
         release(s);
     }
     if let Some(by) = reconnect {
@@ -1083,6 +1104,7 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
         assert!(!matches!(state.as_str(), "stopped" | "closed"), "teamlead {generation} {state}");
         (state == "idle").then_some(())
     });
+    if let Some(check) = finish { check(&run,machine_kill); }
     if late {
         // The worker's death can precede the teamlead's second launch.
         // Check the worker again after the teamlead has actually come up.

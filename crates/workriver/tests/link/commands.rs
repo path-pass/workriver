@@ -421,3 +421,45 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
     assert_eq!(log.lines().filter(|l| *l=="command 1").count(),attempts,"{log}");
     assert_eq!(log.matches("data-committed 1 0\n").count(),1,"{log}");
 }
+
+// A5 supplies the live turn and checks the begun delivery. Keep its worker's
+// command behind the first send until the machine is killed or released.
+pub(super) fn working<'a>(run: &Run, root: &'a Path, data: &'a Path, port: u16, gate: &UnixListener,
+    ids: [&'a AgentId;3], intent: &IntentId) -> (UnixStream, impl FnOnce(&Run,bool) + use<'a>) {
+    let before = ids.map(|id| {
+        let dir = root.join("machine/agents").join(id.as_str());
+        let session: String = ro(data).query_row("SELECT session FROM agent WHERE id=?1",[id.as_str()],|r|r.get(0)).unwrap();
+        let old = [sidecar_of(&dir).unwrap(),harness_of(&dir).unwrap()];
+        (id,dir,session,old,ro_agent(data,id).unwrap().0)
+    });
+    let x = Agent { data,port,id:ids[0] };
+    gate.set_nonblocking(true).unwrap();
+    fs::write(root.join("command"),"").unwrap();
+    let caller = x.request("/api/chat/post",Some(json!({"place":format!("intent:{intent}"),"to":"teamlead","text":"first post"})));
+    let held = run.until("working sender selected",End::TestAction,|| incoming(gate));
+    assert_eq!(local(root),(1,0));
+    assert_eq!(position(data),(0,0));
+    (held,move |run: &Run,killed| {
+        let log = run.until("original command answered",End::Event,|| {
+            let log = output::trace(root);
+            assert!(!log.contains("unsaved "),"{log}");
+            log.contains("saved 1\n").then_some(log)
+        });
+        assert_eq!(log.matches("data-committed 1 0\n").count(),1,"{log}");
+        let result = x.check_post(1,"first post");
+        assert_eq!(x.kept(1)["generation"],1);
+        if !killed { assert_eq!(Case::response(caller),(200,result)); }
+        for (id,dir,session,old,generation) in before {
+            let deaths: i64 = ro(data).query_row("SELECT count(*) FROM stopped WHERE agent=?1",[id.as_str()],|r|r.get(0)).unwrap();
+            assert_eq!(deaths,i64::from(killed),"{id}");
+            if killed {
+                for (pid,born) in old { run.until("old process gone",End::Event,|| (!alive(pid,born)).then_some(())); }
+                assert_eq!(launch_of(&dir)["resume"],session);
+                let tokens: (i64,i64) = ro(data).query_row("SELECT count(DISTINCT kind),count(*)-count(ended_at)
+                    FROM token WHERE agent_id=?1 AND generation=?2",(id.as_str(),generation),|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+                assert_eq!(tokens,(2,0),"old credentials for {id}");
+            }
+            assert_eq!(fs::read_to_string(dir.join("starts")).unwrap().lines().count(),1+usize::from(killed));
+        }
+    })
+}
