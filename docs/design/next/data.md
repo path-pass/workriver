@@ -157,7 +157,7 @@ configuration, and cannot be removed (services.md section 10).
 | `heard_at?` | When it was last heard: the page shows "cut off since" then (services.md 6.3) |
 | `service_start?` | The identity of the start of its machine service last handled. A connection that carries another is that service started again, handled once (services.md 5.3) |
 | `command_table?`, `command_seq` INTEGER | The identity of the machine's command table (section 6.3) and the last command decided, initially 0 |
-| `command_outcome?` | The serialized result or refusal at that position, initially null. The caller's unit replaces the position and answer together. Only the last pair is kept (services.md section 7) |
+| `command_mark?`, `command_outcome?` | The command's mark and its serialized result or refusal, both initially null. The caller's unit replaces the position, mark and answer together. Only the last decision is kept (services.md section 7) |
 
 **`counter`** — key: `name`. `next` INTEGER. One row, `delivery`: the written numbers of
 deliveries, moved in the unit that writes a delivery's row ([delivery.md](delivery.md) R4).
@@ -529,7 +529,9 @@ answers from them ([services.md](services.md) 5.2).
 
 The manager decided that the machine's record creates any table it lacks at open,
 keeping its identity and existing rows. It has no schema versions and the main
-store's rule in section 5 does not apply to it.
+store's rule in section 5 does not apply to it. The record does not check the
+shape of an existing table. Changing a table's shape would need a rule of its
+own. This step makes no such change.
 
 `machine.sqlite` opens on first use. If the open fails, the next use tries again.
 Once its owner releases the record, it never reopens. The standing machine service
@@ -538,6 +540,10 @@ keeps it open until its process exits.
 **`command`** — the machine's command table ([services.md](services.md) section 7), in
 `machine.sqlite`. It shares the file's identity and write connection. SQLite assigns
 `seq`, the INTEGER primary key, on insert. A rollback consumes no number.
+The user chose a separate mark for each new command. The manager included
+`mark` in the table from the start. The same insert stores a fresh id from
+`workriver_unit::new_id`, even for identical requests. Each read of the
+pending row returns its stored mark, including after a restart.
 `agent_id` and `generation` name the sender and its start. The row keeps `operation`,
 `method`, `path`, `content_type?`, `size` (INTEGER, bytes) and `filenames` (a JSON list).
 `body?` is one BLOB of the request bytes, including the files. No credential, other
@@ -545,8 +551,9 @@ header or path to a local file is needed to resend it.
 
 The first row in number order with a null `outcome?` is pending. Writing the
 serialized result or refusal sets `body` to null in the same statement. The row
-and its metadata remain. The file need not shrink. L3 has built these store
-operations. The command entry and sender are still to come.
+and its metadata remain. A second answer fails and leaves the first intact.
+The file need not shrink. L3 has built these store operations. The command
+entry, sender and mark comparison are still to come.
 
 **`action`** — the machine service's record of its own acts (services.md 5.2, 6.2), in
 `machine.sqlite`: per order's id, the mark written before the act and the outcome beside it

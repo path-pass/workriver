@@ -384,14 +384,14 @@ pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Res
 
 /// Read the last answer only for command processing, never for a list of machines.
 #[cfg_attr(not(test), expect(dead_code, reason = "command handling is not connected yet"))]
-pub(crate) fn last_command<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &MachineId) -> Result<(i64, Option<String>), Fault> {
+pub(crate) fn last_command<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &MachineId) -> Result<(i64, Option<String>, Option<String>), Fault> {
     b.last_command(O, view, id)
 }
 
 /// The caller's unit commits the change and its answer together.
 #[cfg_attr(not(test), expect(dead_code, reason = "command handling is not connected yet"))]
-pub(crate) fn record_command<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, seq: i64, outcome: &str) -> Result<(), Fault> {
-    b.record_command(O, unit, id, seq, outcome)
+pub(crate) fn record_command<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, seq: i64, mark: &str, outcome: &str) -> Result<(), Fault> {
+    b.record_command(O, unit, id, seq, mark, outcome)
 }
 
 /// M1 (machines.md 3.3). A first opening claims its command table for good,

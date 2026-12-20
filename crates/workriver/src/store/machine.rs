@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS stored(id TEXT NOT NULL PRIMARY KEY);
 
 const COMMAND: &str = "
 CREATE TABLE IF NOT EXISTS command(
-    seq INTEGER PRIMARY KEY, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
+    seq INTEGER PRIMARY KEY, mark TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
     operation TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, content_type TEXT,
     size INTEGER NOT NULL, filenames TEXT NOT NULL, body BLOB, outcome TEXT);
 CREATE INDEX IF NOT EXISTS command_pending ON command(seq) WHERE outcome IS NULL;
@@ -107,25 +107,25 @@ impl Record {
     pub fn keep(&self, cmd: &Command) -> Result<i64, String> {
         let names = serde_json::to_string(&cmd.filenames).map_err(sql)?;
         self.with(|c| {
-            c.execute("INSERT INTO command(agent_id,generation,operation,method,path,content_type,size,filenames,body)
-                       VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![cmd.agent.as_str(), cmd.generation, cmd.operation, cmd.method, cmd.path,
+            c.execute("INSERT INTO command(mark,agent_id,generation,operation,method,path,content_type,size,filenames,body)
+                       VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![workriver_unit::new_id(), cmd.agent.as_str(), cmd.generation, cmd.operation, cmd.method, cmd.path,
                     cmd.content_type, cmd.body.len(), names, cmd.body])?;
             Ok(c.last_insert_rowid())
         })
     }
 
-    pub fn pending(&self) -> Result<Option<(i64, Command)>, String> {
+    pub fn pending(&self) -> Result<Option<(i64, String, Command)>, String> {
         let row = self.with(|c| c.query_row(
-            "SELECT seq,agent_id,generation,operation,method,path,content_type,filenames,body
+            "SELECT seq,mark,agent_id,generation,operation,method,path,content_type,filenames,body
              FROM command WHERE outcome IS NULL ORDER BY seq LIMIT 1", [], |r| {
-                Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?, r.get(4)?,
-                    r.get(5)?, r.get(6)?, r.get::<_, String>(7)?, r.get(8)?))
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?, r.get(4)?,
+                    r.get(5)?, r.get(6)?, r.get(7)?, r.get::<_, String>(8)?, r.get(9)?))
             }).optional())?;
-        let Some((seq, id, generation, operation, method, path, content_type, names, body)) = row else { return Ok(None) };
+        let Some((seq, mark, id, generation, operation, method, path, content_type, names, body)) = row else { return Ok(None) };
         let agent = AgentId::parse(&id).map_err(sql)?;
         let filenames = serde_json::from_str(&names).map_err(sql)?;
-        Ok(Some((seq, Command { agent, generation, operation, method, path, content_type, filenames, body })))
+        Ok(Some((seq, mark, Command { agent, generation, operation, method, path, content_type, filenames, body })))
     }
 
     /// A refusal releases the body in the same statement as a success does.
@@ -427,13 +427,14 @@ mod tests {
                 let _locks = locks(p);
                 let record = Record::open(p).unwrap();
                 assert_eq!(record.identity().unwrap(), mode);
-                let (seq, cmd) = record.pending().unwrap().unwrap();
+                let (seq, mark, cmd) = record.pending().unwrap().unwrap();
                 assert_eq!((seq, &cmd), (2, &request(&cmd.agent, 2)));
                 let db = Sqlite::open_main(p).unwrap();
                 let id = MachineId::parse(&std::env::var("COMMAND_MACHINE").unwrap()).unwrap();
                 db.write(|u| projects::open_machine(&db, u, &id, &mode, "second", false)).unwrap();
-                assert_eq!(db.read(|v| projects::last_command(&db, v, &id)).unwrap(), (1, Some("recorded".into())));
-                db.write(|u| projects::record_command(&db, u, &id, seq, "refused")).unwrap();
+                assert_eq!(db.read(|v| projects::last_command(&db, v, &id)).unwrap(),
+                    (1, Some(command_mark(&record, 1)), Some("recorded".into())));
+                db.write(|u| projects::record_command(&db, u, &id, seq, &mark, "refused")).unwrap();
                 record.answer(seq, "refused").unwrap();
                 assert_eq!(record.keep(&request(&cmd.agent, 3)).unwrap(), 3);
             }
@@ -476,7 +477,8 @@ mod tests {
             db.write(|u| projects::open_machine(&db, u, &id, &table, "first", false)).unwrap();
             assert_eq!(record.keep(&request(&agent, 1)).unwrap(), 1);
             other("held");
-            db.write(|u| projects::record_command(&db, u, &id, 1, "recorded")).unwrap();
+            let (_, mark, _) = record.pending().unwrap().unwrap();
+            db.write(|u| projects::record_command(&db, u, &id, 1, &mark, "recorded")).unwrap();
             record.answer(1, "recorded").unwrap();
             assert_eq!(record.keep(&request(&agent, 2)).unwrap(), 2);
         }
@@ -484,9 +486,10 @@ mod tests {
         let _locks = locks(p);
         let record = Record::open(p).unwrap();
         assert_eq!(record.identity().unwrap(), table);
-        assert_eq!(record.pending().unwrap(), Some((3, request(&agent, 3))));
+        assert_eq!(record.pending().unwrap(), Some((3, command_mark(&record, 3), request(&agent, 3))));
         let db = Sqlite::open_main(p).unwrap();
-        assert_eq!(db.read(|v| projects::last_command(&db, v, &id)).unwrap(), (2, Some("refused".into())));
+        assert_eq!(db.read(|v| projects::last_command(&db, v, &id)).unwrap(),
+            (2, Some(command_mark(&record, 2)), Some("refused".into())));
     }
 
     fn request(agent: &AgentId, n: u8) -> Command {
@@ -496,6 +499,31 @@ mod tests {
             content_type: Some("multipart/form-data; boundary=parts".into()),
             filenames: vec!["a,b".into(), "資料".into()], body: vec![n, 0, 255],
         }
+    }
+
+    fn command_mark(record: &Record, seq: i64) -> String {
+        record.with(|c| c.query_row("SELECT mark FROM command WHERE seq=?1", [seq], |r| r.get(0))).unwrap()
+    }
+
+    #[test]
+    fn command_marks_survive_reopen_and_distinguish_identical_requests() {
+        let dir = directory();
+        let record = Record::open(dir.path()).unwrap();
+        let cmd = request(&AgentId::new(), 1);
+        assert_eq!(record.keep(&cmd).unwrap(), 1);
+        assert_eq!(record.keep(&cmd).unwrap(), 2);
+        let first = record.pending().unwrap().unwrap();
+        assert_eq!((first.0, &first.2), (1, &cmd));
+        assert_eq!(record.pending().unwrap().unwrap(), first);
+        drop(record);
+        let record = Record::open(dir.path()).unwrap();
+        assert_eq!(record.pending().unwrap().unwrap(), first);
+        record.answer(1, "recorded").unwrap();
+        let (seq, mark, second) = record.pending().unwrap().unwrap();
+        assert_ne!(mark, first.1);
+        assert_eq!((seq, second), (2, cmd));
+        assert_eq!(command_mark(&record, 1), first.1);
+        assert_eq!(command_mark(&record, 2), mark);
     }
 
     #[test]
@@ -509,16 +537,18 @@ mod tests {
         assert_eq!(record.keep(&first).unwrap(), 1);
         assert_eq!(record.keep(&second).unwrap(), 2);
         for (seq, cmd, answer) in [(1, first, "recorded"), (2, second, "refused")] {
+            let (_, mark, _) = record.pending().unwrap().unwrap();
             // Interrupt the statement after it wrote the answer but before commit.
             record.with(|c| c.execute_batch("CREATE TEMP TRIGGER stop AFTER UPDATE OF outcome ON command
                 BEGIN SELECT RAISE(ROLLBACK, 'interrupted'); END")).unwrap();
             assert!(record.answer(seq, answer).unwrap_err().contains("interrupted"));
             drop(record);
             record = open();
-            assert_eq!(record.pending().unwrap(), Some((seq, cmd.clone())));
+            assert_eq!(record.pending().unwrap(), Some((seq, mark, cmd.clone())));
             record.answer(seq, answer).unwrap();
             drop(record);
             record = open();
+            assert!(record.answer(seq, "replacement").is_err());
             record.with(|c| c.query_row("SELECT agent_id,generation,operation,method,path,content_type,
                     size,filenames,body IS NULL,outcome FROM command WHERE seq=?1", [seq], |r| {
                 assert_eq!(r.get::<_, String>(0)?, agent.as_str());
@@ -563,7 +593,7 @@ mod tests {
             assert_eq!(record.identity().unwrap(), table);
             for (i, (seq, cmd)) in writes.into_iter().enumerate() {
                 assert_eq!(seq, 2 * i64::from(round) - 1 + i as i64);
-                assert_eq!(record.pending().unwrap(), Some((seq, cmd)));
+                assert_eq!(record.pending().unwrap(), Some((seq, command_mark(&record, seq), cmd)));
                 record.answer(seq, "recorded").unwrap();
             }
             assert!(record.pending().unwrap().is_none());
@@ -584,12 +614,13 @@ mod tests {
         assert_eq!(record.pending().unwrap(), None);
         assert_eq!(record.keep(&cmd).unwrap(), 1);
         assert_eq!(record.keep(&request(&cmd.agent, 2)).unwrap(), 2);
+        let mark = command_mark(&record, 1);
         let answer = "x".repeat(256 * 1024);
         record.with(|c| Ok(crate::store::database::limit_pages(c))).unwrap();
         assert_eq!(record.answer(1, &answer).unwrap_err(), sql(full));
         drop(record);
         let record = open();
-        assert_eq!(record.pending().unwrap(), Some((1, cmd)));
+        assert_eq!(record.pending().unwrap(), Some((1, mark, cmd)));
         record.answer(1, &answer).unwrap();
         assert_eq!(record.pending().unwrap().unwrap().0, 2);
     }

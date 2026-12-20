@@ -1180,8 +1180,10 @@ answer is released the sender must confirm without another outcome POST.
 Check the machine's execution count and the stored result again after confirmation.
 
 **L3 command storage tests.** The machine tests interleave two agents, roll back an
-insert and interrupt an answer before commit. They reopen the record to check the
-pending bytes, then check that a result or refusal clears the body and keeps the row.
+insert and interrupt an answer before commit. Identical commands get distinct
+marks. Reopening preserves the pending bytes and mark. A result or refusal
+clears the body and keeps the row. A second answer cannot change the first.
+The main file keeps the last position, mark and answer together across a failed commit.
 The two services' locks exclude a second process. The owners can keep writing and
 the next owners recover the same table, pending command and last decision.
 Page limits force a full disk at insert, at the main file's commit and at the local
