@@ -472,16 +472,20 @@ pub fn holding(dir: &Path) -> Holding {
 
 impl Sidecars {
 
+    #[cfg(test)]
+    pub(crate) fn children_unlocked(&self) -> bool {
+        self.children.try_lock().is_ok()
+    }
+
     // Keep the check and the local insert on the same side of an exit,
     // a close or a change of generation. Losing the link changes none of them.
     pub(crate) fn sender<T>(&self, token: &Secret, f: impl FnOnce(&AgentId,u32) -> T) -> Option<T> {
-        for ((id,g), h) in lock(&self.children).iter() {
-            let state = lock(&h.state);
-            if matches!(&*state, ChildState::Running { agent, .. } if agent == token) {
-                return Some(f(id,*g))
-            }
-        }
-        None
+        let owns = |state: &ChildState| matches!(state, ChildState::Running { agent, .. } if agent == token);
+        let ((id,g), child) = lock(&self.children).iter()
+            .find(|(_,h)| owns(&lock(&h.state)))
+            .map(|(key,h)| (key.clone(), Arc::clone(h)))?;
+        let state = lock(&child.state);
+        owns(&state).then(|| f(&id,g))
     }
 
     // The authenticated sidecar, never a name in its frames, ends its own start.

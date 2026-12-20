@@ -61,6 +61,22 @@ fn start_as(r: &Rig, m: &Arc<Machine>, generation: u32, who: &access::AgentRef) 
 }
 
 #[test]
+fn one_sender_does_not_hold_up_another_childs_exit() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let (worker,_) = r.w.worker(&r.w.team("other"),&model("claude",None));
+    let mut other = Some(start_as(&r,&m,1,&worker));
+    let exited = m.sidecars.sender(&a.1.agent_token, |_,_| {
+        // Fail without deadlocking if the insert still holds the map.
+        if !m.sidecars.children_unlocked() { return false }
+        drop(other.take()); // Signals the other child and waits for its exit report.
+        true
+    });
+    assert_eq!(exited,Some(true));
+}
+
+#[test]
 fn the_child_owns_its_commands_across_a_cut_only_until_it_ends() {
     if crate::alone::in_parent() { return }
     let r = Rig::new();

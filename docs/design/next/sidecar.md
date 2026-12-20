@@ -317,7 +317,7 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   A stopped or closed report on that sidecar's authenticated connection
   ends this right. A failed spawn gives none. A signal that ends the
   child, its exit or a later start ends the right too. The machine checks
-  the right and inserts the row under the same lock. Losing a connection
+  the right and inserts the row under that child's lock. Losing a connection
   alone changes neither. Once accepted, a row goes by the identity in
   the row even after this right ends. A new machine process ends old
   sidecars before listening and takes no tokens from files. Tests
