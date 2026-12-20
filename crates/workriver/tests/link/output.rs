@@ -135,7 +135,7 @@ pub fn output_boundary() {
     assert!(rx.try_recv().is_err(), "the same reason was published twice");
 }
 
-fn copy(data: &Path) -> Connection {
+pub(super) fn copy(data: &Path) -> Connection {
     Connection::open_with_flags(data.join("output.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
 }
 

@@ -129,6 +129,39 @@ fn notices(data: &Path, intent: &IntentId, to: &AgentId, seq: Option<i64>) {
     assert!(rows.next().unwrap().is_none());
 }
 
+pub(super) fn page(c: &mut Case, root: &Path, server: &workriver::link::server::Server, x: &AgentId) {
+    c.post(x,"released");
+    wait_for_agent(c,x,1,"turn waiting for release",End::Input,|s|s==AgentState::Working);
+    let binding = server.bound(&c.n.me).unwrap();
+    let paused = root.join("pause").exists();
+    if paused {
+        let absent = AgentId::parse(&workriver_unit::new_id()).unwrap();
+        workriver::dev::serve::seed_pause(c.b(),&node::mid(node::B),&absent,1).unwrap();
+    }
+    c.port = c.node.as_ref().unwrap().addr().port();
+    let code = c.ok("POST","/api/codes",&c.user_token(),None);
+    let login = c.ok("POST","/api/sign-in","",Some(json!({"code":code["code"]})));
+    let session = login["token"].as_str().unwrap();
+    let projects = c.ok("GET","/api/projects",session,None);
+    let (status,result) = c.http("POST","/api/machines",session,Some(json!({"id":node::C,"name":"third"})));
+    if paused {
+        let why = access::older(c.b()).expect("work paused");
+        assert_eq!(projects["older"],json!({"code":"older.start","params":{"machine":"b"}}));
+        assert_eq!(status,503);
+        assert_eq!(result["refused"],json!({"kind":"unavailable","code":"older.start","params":{"machine":"b"},"message":why.text()}));
+    } else { assert_eq!(status,200); }
+    fs::write(root.join("prepared"),"").unwrap();
+    c.until("output stored",End::TestAction,|| {
+        assert!(Arc::ptr_eq(&binding,&server.bound(&c.n.me).expect("pause lost the link")));
+        root.join("copied").exists().then_some(())
+    });
+    if paused {
+        c.ok("POST",&format!("/api/machines/{}/remove",node::B),session,None);
+        assert!(access::older(c.b()).is_none());
+    }
+    loop { std::thread::park(); }
+}
+
 pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate: UnixListener, point: &str, cut: Option<&str>) {
     let names = Names::read(data);
     let x = Agent { data, port, id: names.x.as_ref().unwrap() };
@@ -139,6 +172,39 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
     })));
     let lead = Agent { data, port, id: &names.lead };
     let offline = cut.is_some();
+    if point=="KPause" {
+        for (n,text) in [(1,"first post"),(2,"last post")] {
+            let reply = Case::response(post(text));
+            if offline {
+                assert_eq!(reply,(200,json!({"kept":n})));
+                assert!(x.kept(n)["outcome"].is_null());
+            } else { assert_eq!(reply,(200,x.check_post(n,text))); }
+        }
+        let output = output::copy(data);
+        let copied = || output.query_row("SELECT count(*) FROM output WHERE agent_id=?1 AND body LIKE '%\"hi\"%'",
+            [x.id.as_str()],|r|r.get::<_,i64>(0)).unwrap();
+        assert_eq!(copied(),0);
+        fs::write(root.join("machine/agents").join(x.id.as_str()).join("release"),"").unwrap();
+        run.until("a page copied during the turn",End::Event,|| {
+            let log = output::trace(root);
+            assert!(!log.contains("failed ") && !log.contains("left\n"),"{log}");
+            (copied()>0).then_some(())
+        });
+        if offline {
+            assert!(output::trace(root).contains("data-end 1 503"));
+            assert_eq!(local(root),(2,0));
+            assert_eq!(position(data),(0,0));
+            assert_eq!(Case::response(x.request(&read,None)).0,200);
+        }
+        fs::write(root.join("copied"),"").unwrap();
+        let log = output::reached(run,root,"saved 2\n");
+        assert_eq!(log.lines().filter(|l|l.starts_with("data-committed ")).collect::<Vec<_>>(),
+            ["data-committed 1 0","data-committed 2 0"]);
+        x.check_post(1,"first post");
+        x.check_post(2,"last post");
+        notices(data,&names.intent,x.id,None);
+        return
+    }
     if point=="KMark" {
         let relay = UnixListener::bind(root.join("relay")).unwrap();
         let caller = post("first post");

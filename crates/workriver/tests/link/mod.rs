@@ -42,6 +42,7 @@ const ROWS: &[Row] = &[
     Row { point: "KOrder", step: 3, data: Some("D-KOrder"), machine: None },
     Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
     Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
+    Row { point: "KPause", step: 3, data: Some("link_pause_commands"), machine: None },
     Row { point: "KWork", step: 3, data: None, machine: Some("M-KWork") },
     Row { point: "KMark", step: 3, data: Some("D-KMark"), machine: Some("M-KMark") },
     Row { point: "KHalf", step: 3, data: Some("D-KHalf"), machine: None },
@@ -433,6 +434,7 @@ pub fn data_service(args: &[String]) -> i32 {
     if point.starts_with('K') {
         let x = c.start_x_unwaited();
         up(&c, &x, 1);
+        if point=="KPause" { commands::page(&mut c,root,&bound,&x); }
         if point == "KOrder" {
             let w = &c.parts().work;
             let task = w.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "queued")).unwrap();
@@ -696,6 +698,7 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let gate = UnixListener::bind(root.join("gate")).unwrap();
 
+    if cut==Some("link_pause_commands") { fs::write(root.join("pause"),"").unwrap(); }
     if point.starts_with('O') { fs::write(root.join("walk"), "").unwrap(); }
     let _shapes = (point == "C4").then(|| ShapeGuard(machine_dir.clone()));
     let mut run = Run {
