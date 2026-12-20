@@ -1,6 +1,8 @@
 //! Control the other end of the machine's one-request sockets.
 use super::*;
+use futures_util::{SinkExt,StreamExt};
 use std::{io::{BufRead, BufReader}, os::unix::net::UnixListener};
+use tokio_tungstenite::{connect_async,tungstenite::{client::IntoClientRequest,Message}};
 
 fn intercept(m: &mut Arc<Machine>) -> UnixListener {
     let path = m.socket.with_file_name("relay");
@@ -191,11 +193,46 @@ fn both(listener: &UnixListener) -> (Exchange,Exchange) {
     (command,output)
 }
 
+type SidecarSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+fn connect_sidecar(r: &Rig, relay: &UnixListener, child: &Child) -> (SidecarSocket,crate::agents::Conn,tokio::sync::oneshot::Sender<()>) {
+    let Child(m,l) = child;
+    let tcp = r.rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1",0))).unwrap();
+    let mut req = format!("ws://{}/api/sidecar",tcp.local_addr().unwrap()).into_client_request().unwrap();
+    req.headers_mut().insert("authorization",format!("Bearer {}",l.sidecar_token.expose()).parse().unwrap());
+    let (stop,rx) = tokio::sync::oneshot::channel();
+    r.rt.spawn(http::serve_within(tcp,http::sidecar::machine(m.clone()),rx,1));
+    let ws = r.rt.spawn(connect_async(req));
+    let mut check = Exchange::take(relay);
+    assert!(check.1.starts_with("POST /api/v1/sidecar "));
+    check.0.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+    drop(check);
+    let mut ws = r.rt.block_on(ws).unwrap().unwrap().0;
+    let hello = json!({"method":"hello","jsonrpc":"2.0","params":{"protocol":workriver_sidecar::protocol::PROTOCOL,
+        "agent":l.agent,"generation":l.generation,"harness":"codex","turn":0,"head":0}});
+    r.rt.block_on(ws.send(Message::Text(hello.to_string().into()))).unwrap();
+    let Event::Frame {conn,frame:ToDaemon::Hello(_)} = m.queue.next_report() else { panic!("expected hello") };
+    (ws,conn,stop)
+}
+
+#[test]
+fn a_forwarded_stopped_ends_the_agents_local_write_right() {
+    let (r,mut m) = pair();
+    let relay = intercept(&mut m);
+    let a = start(&r,&m,1);
+    let _up = m.connected();
+    let (mut ws,conn,_stop) = connect_sidecar(&r,&relay,&a);
+    let sender = || m.sidecars.sender(&a.1.agent_token,|id,g| (id.clone(),g));
+    assert_eq!(sender(),Some((a.1.agent.clone(),1)));
+    let stopped = ToDaemon::Stopped { seq:1,reason:None };
+    r.rt.block_on(ws.send(Message::Text(stopped.encode().into()))).unwrap();
+    assert!(matches!(m.queue.next_report(),Event::Frame{conn:c,frame} if c==conn && frame==stopped));
+    assert_eq!(sender(),None);
+}
+
 #[test]
 fn output_passes_old_and_unready_commands_and_a_held_page_yields_to_close() {
     use crate::agents::Runtime;
-    use futures_util::{SinkExt,StreamExt};
-    use tokio_tungstenite::{connect_async,tungstenite::{client::IntoClientRequest,Message}};
     use workriver_sidecar::protocol::{FromDaemon,Given};
     let (r,mut m) = pair();
     let relay = intercept(&mut m);
@@ -214,21 +251,7 @@ fn output_passes_old_and_unready_commands_and_a_held_page_yields_to_close() {
     let position = || r._open.parts().output.position(&a.1.agent,&loaded.file).unwrap().seq;
     assert_eq!(r.rt.block_on(m.keep(&row(&r)).unwrap().answer()),json!({"kept":1}));
     let _up = m.connected();
-    let tcp = r.rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1",0))).unwrap();
-    let mut req = format!("ws://{}/api/sidecar",tcp.local_addr().unwrap()).into_client_request().unwrap();
-    req.headers_mut().insert("authorization",format!("Bearer {}",other.1.sidecar_token.expose()).parse().unwrap());
-    let (_stop,rx) = tokio::sync::oneshot::channel();
-    let serve = r.rt.spawn(http::serve_within(tcp,http::sidecar::machine(m.clone()),rx,1));
-    let ws = r.rt.spawn(connect_async(req));
-    let mut check = Exchange::take(&relay);
-    assert!(check.1.starts_with("POST /api/v1/sidecar "));
-    check.0.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
-    drop(check);
-    let mut ws = r.rt.block_on(ws).unwrap().unwrap().0;
-    let hello = json!({"method":"hello","jsonrpc":"2.0","params":{"protocol":workriver_sidecar::protocol::PROTOCOL,
-        "agent":other.1.agent,"generation":1,"harness":"codex","turn":0,"head":0}});
-    r.rt.block_on(ws.send(Message::Text(hello.to_string().into()))).unwrap();
-    let Event::Frame {conn,frame:ToDaemon::Hello(_)} = m.queue.next_report() else { panic!("expected hello") };
+    let (mut ws,conn,_stop) = connect_sidecar(&r,&relay,&other);
     let sender = walk(&r,&m);
     let (mut cmd,mut output) = both(&relay);
     let mark = cmd.command(1,true);
@@ -255,6 +278,7 @@ fn output_passes_old_and_unready_commands_and_a_held_page_yields_to_close() {
         }
     });
     assert!(matches!(frame,FromDaemon::Give{deliveries} if deliveries[0].kind=="close"));
+    assert!(m.sidecars.sender(&other.1.agent_token,|_,_|()).is_some());
     r.rt.block_on(ws.send(Message::Text(ToDaemon::Closed {seq:1,outcome:Default::default()}.encode().into()))).unwrap();
     assert!(matches!(m.queue.next_report(),Event::Frame{frame:ToDaemon::Closed{..},..}));
     assert!(m.sidecars.sender(&other.1.agent_token,|_,_|()).is_none());
@@ -272,7 +296,6 @@ fn output_passes_old_and_unready_commands_and_a_held_page_yields_to_close() {
     assert!(log.recv().unwrap().starts_with("round "));
     assert_eq!(position(),1001);
     sender.abort();
-    serve.abort();
 }
 
 #[test]

@@ -914,6 +914,16 @@ async fn command_answers_require_the_number_mark_length_and_end() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_silent_command_answer_expires_after_sixty_seconds() {
+    let (mut stream, _peer) = tokio::io::duplex(1);
+    let start = tokio::time::Instant::now();
+    let answer = client::command_answer(&mut stream,1,"m");
+    let error = tokio::time::timeout(Duration::from_secs(61),answer).await.unwrap().unwrap_err();
+    assert!(error.is::<tokio::time::error::Elapsed>());
+    assert_eq!(start.elapsed(),Duration::from_secs(60));
+}
+
+#[tokio::test(start_paused = true)]
 async fn command_wait_renews_on_bytes_and_requires_eof() {
     use tokio::io::AsyncWriteExt;
     let mut pair = tokio::io::duplex(256);

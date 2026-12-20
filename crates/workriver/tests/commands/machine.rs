@@ -77,6 +77,27 @@ fn one_sender_does_not_hold_up_another_childs_exit() {
 }
 
 #[test]
+fn a_later_start_revokes_the_still_live_child() {
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let ready = r.w.n.data.join("ready");
+    assert!(std::process::Command::new("mkfifo").arg(&ready).status().unwrap().success());
+    // Drop the marker and close --lock-fd, but stay alive through the next spawn.
+    let m = Machine::open_with(&r.w.n.data,0,vec![
+        "/usr/bin/env".into(), "-i".into(), "/bin/bash".into(), "-c".into(),
+        r#"eval "exec $3>&-" && : > "$1"; kill -STOP $$"#.into(), "sh".into(), ready.clone().into(),
+    ]).unwrap();
+    let first = start(&r,&m,1);
+    std::fs::File::open(&ready).unwrap();
+    let owns = |c: &Child| m.sidecars.sender(&c.1.agent_token,|_,g| g);
+    assert_eq!(owns(&first),Some(1));
+    let next = start(&r,&m,2);
+    assert!(m.sidecars.child_pid(&first.1.agent,1).is_some());
+    assert_eq!(owns(&next),Some(2));
+    assert_eq!(owns(&first),None);
+}
+
+#[test]
 fn the_child_owns_its_commands_across_a_cut_only_until_it_ends() {
     if crate::alone::in_parent() { return }
     let r = Rig::new();
@@ -222,11 +243,15 @@ fn queries_stream_the_message_and_list_with_the_agents_rights() {
     let page = TowerToHyperService::new(http::data_router(r.entry.clone(),r.server.clone()));
     let response = r.rt.block_on(page.call(request("GET",&list,&denied,"",""))).unwrap();
     assert!(response.status().is_client_error());
-    for (p,t,status) in [(&list[..],&denied,response.status().as_u16()),(&path[..],&user,401),("/api/machines",token,404),(POST,token,404)] {
+    let old = token.clone();
+    drop(a);
+    // The data service still accepts this start. Only the machine saw its exit.
+    for (p,t,status) in [(&list[..],&denied,response.status().as_u16()),(&path[..],&user,401),("/api/machines",&old,404),(POST,&old,404),(&path[..],&old,200)] {
         let mut s = UnixStream::connect(w.n.data.join("api.sock")).unwrap();
         write!(s,"GET /api/v1/read{p} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: Bearer {}\r\n\r\n",t.expose()).unwrap();
         Rig::answer(s,&Value::Null,status);
     }
+    r.rt.block_on(call(&m,request("GET",&path,&old,"",""),401));
 }
 
 #[tokio::test]
