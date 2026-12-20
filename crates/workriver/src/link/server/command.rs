@@ -67,7 +67,20 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
     if &machine != parts.me { return (S::UNAUTHORIZED,"wrong machine").into_response() }
     let media = req.headers().get(CONTENT_TYPE).cloned();
     let (max, within) = command_budget(&h.path);
-    let Ok(Ok(body)) = tokio::time::timeout(within, to_bytes(req.into_body(), max)).await
+    let body = req.into_body();
+    #[cfg(feature = "stand-in")]
+    let body = if server.gates.command_test.get().is_some() {
+        use futures_util::StreamExt;
+        let watch = server.clone();
+        let mut bytes = 0;
+        Body::from_stream(body.into_data_stream().inspect(move |chunk| {
+            if let Ok(b) = chunk {
+                bytes += b.len();
+                if let Ok(n) = u16::try_from(bytes) { command_at(&watch,h.seq,"body",n); }
+            }
+        }))
+    } else { body };
+    let Ok(Ok(body)) = tokio::time::timeout(within, to_bytes(body, max)).await
         else { return S::BAD_REQUEST.into_response() };
 
     // Once complete, losing the socket can only lose the answer.

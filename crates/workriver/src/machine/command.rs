@@ -65,7 +65,12 @@ impl Machine {
             let row = record.pending().map_err(anyhow::Error::msg)?.expect("the queue has a head");
             #[cfg(feature = "stand-in")]
             self.tap(&format!("command {}",row.0));
-            let mut value = client::command(&self.socket,&self.id,table,&row,kept).await?;
+            let socket = &self.socket;
+            #[cfg(feature = "stand-in")]
+            let relay = self.sidecars.gates().command_socket;
+            #[cfg(feature = "stand-in")]
+            let socket = relay.as_ref().unwrap_or(socket);
+            let mut value = client::command(socket,&self.id,table,&row,kept).await?;
             value.as_object_mut().unwrap().remove("mark");
             Ok((record,row.0,value))
         }.await;

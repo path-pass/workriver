@@ -42,6 +42,7 @@ const ROWS: &[Row] = &[
     Row { point: "KOrder", step: 3, data: Some("D-KOrder"), machine: None },
     Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
     Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
+    Row { point: "KHalf", step: 3, data: Some("D-KHalf"), machine: None },
     Row { point: "KPost", step: 3, data: Some("D-KPost"), machine: None },
     Row { point: "KReply", step: 3, data: Some("D-KReply"), machine: Some("M-KReply") },
     Row { point: "KUpdate", step: 3, data: None, machine: Some("M-KUpdate") },

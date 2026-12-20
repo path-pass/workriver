@@ -110,6 +110,7 @@ pub fn machine_service(args: &[String]) -> i32 {
     let table = Arc::new(Held::default());
     rt.gate(sidecars::Gates {
         agent_requests: args[2].starts_with('K'),
+        command_socket: (args[2]=="KHalf").then(|| root.join("relay")),
         connected: matches!(args[2].as_str(), "day" | "cost").then(|| {
             let dir = root.clone();
             Arc::new(move || {

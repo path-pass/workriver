@@ -1,6 +1,7 @@
 //! An agent's local HTTP request, through the two services and their real stores.
 use super::*;
 use serde_json::Value;
+use std::os::unix::net::UnixStream;
 
 struct Agent<'a> {
     data: &'a Path,
@@ -50,6 +51,51 @@ fn position(data: &Path) -> (i64, i64) {
         FROM machine WHERE id=?1",[node::A],|r| Ok((r.get(0)?,r.get(1)?))).unwrap()
 }
 
+// Only command sockets pass through here. Never intercept an opening or a credential.
+struct Request {
+    caller: UnixStream,
+    head: String,
+    body: Vec<u8>,
+    identity: Value,
+}
+
+impl Request {
+    fn take(run: &Run, root: &Path, relay: &UnixListener, seq: i64, kept: bool) -> Self {
+        use std::io::{BufRead,BufReader};
+        relay.set_nonblocking(true).unwrap();
+        let mut s = BufReader::new(run.until("command at relay",End::TestAction,|| {
+            let log = output::trace(root);
+            assert!(!log.contains(&format!("saved {seq}\n")),"answered without the relay");
+            incoming(relay)
+        }));
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") { assert_ne!(s.read_line(&mut head).unwrap(),0); }
+        let field = |name| head.lines().find_map(|l| l.strip_prefix(name)).unwrap();
+        let identity: Value = serde_json::from_str(field("x-workriver-command: ")).unwrap();
+        assert_eq!(identity["seq"],seq);
+        assert_eq!(identity["kept"],kept);
+        let mut body = vec![0;field("Content-Length: ").parse().unwrap()];
+        s.read_exact(&mut body).unwrap();
+        Self { caller:s.into_inner(), head,body,identity }
+    }
+
+    fn send(&self, data: &Path, n: usize) -> UnixStream {
+        let mut s = UnixStream::connect(data.join("api.sock")).unwrap();
+        s.write_all(self.head.as_bytes()).unwrap();
+        s.write_all(&self.body[..n]).unwrap();
+        s
+    }
+
+    fn answer(&mut self, mut s: UnixStream, status: u16) -> String {
+        let mut raw = String::new();
+        s.read_to_string(&mut raw).unwrap();
+        assert!(raw.starts_with(&format!("HTTP/1.1 {status} ")),"{raw}");
+        self.caller.write_all(raw.as_bytes()).unwrap();
+        self.caller.shutdown(std::net::Shutdown::Write).unwrap();
+        raw.split_once("\r\n\r\n").unwrap().1.to_owned()
+    }
+}
+
 fn stop_data(run: &mut Run, root: &Path, port: u16) {
     run.data.take().unwrap().kill();
     output::reached(run,root,"left\n");
@@ -88,6 +134,39 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
     })));
     let lead = Agent { data, port, id: &names.lead };
     let offline = cut.is_some();
+    if point=="KHalf" {
+        let relay = UnixListener::bind(root.join("relay")).unwrap();
+        let caller = post("first post");
+        let mut first = Request::take(run,root,&relay,1,false);
+        let half = first.body.len()/2;
+        let mut s = first.send(data,half);
+        run.until("data read half",End::TestAction,|| {
+            let log = output::trace(root);
+            assert!(!log.contains("data-ready") && !log.contains("data-end"),"{log}");
+            log.contains(&format!("data-body 1 {half}\n")).then_some(())
+        });
+        assert_eq!(position(data),(0,0));
+        assert_eq!(local(root),(1,0));
+        if offline {
+            stop_data(run,root,port);
+            assert_eq!(Case::response(caller),(200,json!({"kept":1})));
+            assert_eq!(position(data),(0,0));
+            reopen(run,root,port,point);
+            let mut retry = Request::take(run,root,&relay,1,true);
+            first.identity["kept"] = json!(true);
+            assert_eq!((retry.identity.clone(),&retry.body),(first.identity,&first.body));
+            retry.answer(retry.send(data,retry.body.len()),200);
+        } else {
+            s.write_all(&first.body[half..]).unwrap();
+            first.answer(s,200);
+            assert_eq!(Case::response(caller),(200,x.check_post(1,"first post")));
+        }
+        let log = output::reached(run,root,"saved 1\n");
+        assert_eq!(log.matches("data-committed 1 0\n").count(),1);
+        x.check_post(1,"first post");
+        assert_eq!(position(data),(1,1));
+        return
+    }
     if point=="KClose" {
         gate.set_nonblocking(true).unwrap();
         if offline { stop_data(run,root,port); }
