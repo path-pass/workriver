@@ -383,6 +383,10 @@ impl InputsStore for Sqlite { … }
   (`Refused`). None of these faults is replaced by a value. When work is paused
   ([machines.md](machines.md) 7.3), the writer gives the reason with `Unavailable`.
   Only this explicit reason may go to the caller. Storage diagnostics stay in the log.
+  If SQLite rolls back the transaction while the closure runs and the
+  closure returns success, the store reports `TransactionLost`. The
+  manager classified it as `Unavailable` because nothing was committed
+  and the same call can succeed later.
 - **Ports are synchronous [one-way].** Every port method and both closures are plain
   functions; none is `async`, and no port may become so alone. A module function that opens
   a unit or a view is synchronous too; the entry and the reactions, which are asynchronous,

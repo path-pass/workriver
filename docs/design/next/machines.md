@@ -193,13 +193,18 @@ service, the starts it could not end and each agent's highest start acted on
 **and (decided 2026-12-12, Q4: refuse and say why) its command table's identity**: the identity of its `machine.sqlite`,
 made with the file. M1 records the first table unless another machine
 (including a removed one) already holds it. Later openings must name the
-same table. A refused opening leaves a working binding in place.
+same table. A table already held by another machine gets "this data
+directory was another machine's: join with an empty one". A different
+table under the same id gets "this id belongs to another data directory".
+While a machine is connected, another start under its id is refused and
+the working binding stays. After a cut the first opening that passes
+the checks binds (services.md 5.3 and section 8).
 
-**At each command (M6).** The user chose a mark per command in the plan
-for L3. This replaces the earlier checks on two numbers at opening and
-the proposal to start the always-on machine's record again (Q9). M1
-carries no command numbers. Changes to the data directory by hand are
-outside the design (user, 2026-12-16).
+**At each command (M6).** The user's answer to Q9 («加», 2026-12-14)
+is superseded by the user's choice of row 2 (2026-12-16) in the L3 plan.
+Each command has its own mark. M1 carries no command numbers and there
+is no act to start the always-on machine's record again under its id.
+Changes to the data directory by hand are outside the design (user, 2026-12-16).
 
 The data service takes `POST /api/v1/command` only on `api.sock`. The
 `x-workriver-command` header is a JSON object with `machine`, `table`,
@@ -214,9 +219,10 @@ when giving a previous answer.
 |---|---|
 | Invalid header or body never received in full | No decision (400 if still connected) |
 | Wrong machine, removed machine, wrong table or agent without a row on this machine | 401 with the reason |
-| Handler or table not ready, work paused, unreadable position or decision cannot be saved | 503, no decision returned |
+| Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
+| Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |
-| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. Other machines and the page can still write |
+| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. The machine sends nothing after such a command. Its agents' later writes stay kept on it, also after a restart (the user's choice of row 2). Other machines and the page can still write |
 | At the position with the same mark | 200, the original decision. If `kept` is true, add a missing refusal notice in the same unit as its flag |
 | Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the message id or `refused` with the reason (services.md 7) |
 
@@ -224,9 +230,29 @@ An older service without the outer route gives no decision. When the
 route exists, a complete command for an unknown operation gets a recorded
 refusal.
 
+**Where a refusal is shown (card in L4).** A refused opening, a gap
+or a mismatched mark writes no decision. The service currently keeps
+the last refusal per machine until the data service restarts. L4 is to
+show the last of each kind (opening and command) with its time and
+reason beside the connection state. A connected machine can thus show
+that another opening was refused. A new attempt while the cause holds
+reports it again.
+
+**The way out, and its cost.** For other machines, removal closes the
+agents and fails pending starts. Supersede the affected intents and
+delegate their successors. Work not pushed stays there. Joining again
+takes a new id and an empty machine directory, including a fresh
+`agents/machine.sqlite`. The repositories and their work stay in place
+(services.md 6.5). The always-on machine cannot be removed. A fresh
+table under its old id is refused. Without matching data, only a fresh
+registration with empty data remains (7.3, ways a and c). When the two
+services use separate directories, both must be fresh in that case.
+
 **A loss of power.** `machine.sqlite` commits with `synchronous = FULL`, so a process
 that dies loses nothing. On macOS a loss of power can still lose the last commits of any
-SQLite file unless it is told otherwise. On macOS L1 opens the main file and `machine.sqlite`
+SQLite file unless it is told otherwise. Decision 123 accepts that a lost
+mark in a sidecar's file can cause one message to be written twice.
+On macOS L1 opens the main file and `machine.sqlite`
 with `fullfsync` and `checkpoint_fullfsync` on. Both name `synchronous = FULL`.
 L2 adds these settings to the output file. A
 commit then waits for the disk itself; what that costs is measured once, in the slice
@@ -342,7 +368,7 @@ the file is. This is not N5's alone: it holds on one computer, for what is built
 
 | | Where |
 |---|---|
-| "Agent's command line → machine service: The command, A request, The agent's token, passed on to the data service" | services.md:148 |
+| The command line gives the machine service the agent's token. The machine passes it on for a read. A kept write carries the agent and start from its row | services.md sections 4 and 7 |
 | "An agent's command line talks to its own machine's service, which passes it on." | services.md:402; runtime.md:44 |
 | The token is "In its environment (`WORKRIVER_TOKEN`)"; `WORKRIVER_HOME` and `WORKRIVER_PORT` are "For the command line"; the port is "the local API's port, for the agent's command line" | runtime.md:157; sidecar.md:294-296, :180 |
 | Codex's tool shell is given the five variables by `config.shell_environment_policy`; measured (M19) that they reach the tool | sidecar.md:1178-1179, :4535 |
@@ -1157,6 +1183,22 @@ after a successful repeat. Hold a complete request before its write,
 disconnect, commit the repeat and the next post, then release the first
 copy. Check its answer when the handler ends. Repeat a refusal after
 losing its answer and check the notice and its recipient after each copy.
+Lift a page limit or restore access to the attachments directory before
+a refusal could be saved. Check that no decision or notice was made and
+the same command then succeeds once. Include SQLite rolling back the
+whole unit after the post and decision were written.
+
+**With the L3 sender.** Check commands kept while the data service is
+down, applied in order when it returns. Kill it between commit and answer.
+Check a command of an agent closed meanwhile, a late number and another
+table. Check one application across R1m (sidecar.md) and the remaining
+cuts below. Include the machine's local number and `workriver kept`.
+
+**With the agent command line** (sections 3.5 and 10). Check the sandbox
+sentence in each adapter's guide at first start, on resume and after a
+guide change. The real-model acceptance checks that the agent asks to
+leave the sandbox and an approved command reaches workriver and takes
+effect (agents-cli.md 9.3).
 
 **Not cut in L1.**
 

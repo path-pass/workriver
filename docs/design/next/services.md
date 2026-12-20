@@ -490,11 +490,16 @@ next command runs. The post and its delivery, position, mark and returned
 message id commit together. A failed read after that cannot change the id.
 The repeated request needs no live token or new post, even after a close.
 
-If a complete command fails, including a bad body, a missing operation, a
-rolled-back write or a handler that panics, another unit checks again. It
+Any fault that may pass (503) leaves the command without a decision.
+This includes a pause, a failed read, a full disk and a file that could
+not be stored. The manager classified a transaction lost to SQLite's
+own rollback the same way. Nothing committed, so the same command can
+still succeed. A decision already committed stands even if readback fails.
+
+If the command itself fails, including a bad body, a missing operation,
+a refused write or a handler that panics, another unit checks again. It
 records a refusal only for the next number. A copy that committed first
-wins. A paused writer, unreadable position or failed refusal commit leaves
-the sender waiting for a decision.
+wins. If this unit cannot commit, the sender still needs an answer.
 
 A refusal goes straight back to a waiting caller. When the machine says
 the caller got only a local number, the refusal also posts one system
@@ -507,8 +512,8 @@ a lost refusal. A success never needs one.
 | What happens | The caller is told | Then |
 |---|---|---|
 | The data service answers | The answer | — |
-| It cannot be reached, or the answer does not come | The local number and that the result is unconfirmed. The write may have committed | Sent when the connection is back, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
-| The operation fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
+| It cannot be reached, or the answer does not come | **"kept on this machine as number N; not recorded yet"**, with an exit status of its own | Sent when the connection is back, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
+| The command itself fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
 | The machine was removed | "This machine was removed" | Rows already kept are left as they are; one without an outcome shows "no answer; it may or may not have been recorded" |
 | A read while cut off | It fails at once: "this machine is cut off" | Nothing is kept |
 
