@@ -62,18 +62,39 @@ fn start_as(r: &Rig, m: &Arc<Machine>, generation: u32, who: &access::AgentRef) 
 
 #[test]
 fn one_sender_does_not_hold_up_another_childs_exit() {
+    exit_during_insert(false);
+}
+
+#[test]
+fn a_close_waiting_for_an_insert_does_not_hold_up_another_childs_exit() {
+    exit_during_insert(true);
+}
+
+fn exit_during_insert(close: bool) {
     let r = Rig::new();
     let m = open(&r);
     let a = start(&r,&m,1);
     let (worker,_) = r.w.worker(&r.w.team("other"),&model("claude",None));
     let mut other = Some(start_as(&r,&m,1,&worker));
-    let exited = m.sidecars.sender(&a.1.agent_token, |_,_| {
-        // Fail without deadlocking if the insert still holds the map.
+    let exited = std::thread::scope(|scope| m.sidecars.sender(&a.1.agent_token, |id,g| {
+        if close {
+            let (tx,rx) = mpsc::channel();
+            let target = crate::agents::ActionId::launch(id,g);
+            m.sidecars.gate(crate::agents::sidecars::Gates {
+                sweep_at: Some(Arc::new(move |point,action| {
+                    if point == "ending_lookup" && action == &target { tx.send(()).unwrap() }
+                })), ..Default::default()
+            });
+            scope.spawn(|| m.sidecars.ending(&a.1.sidecar_token,&ToDaemon::Stopped {seq:1,reason:None}));
+            rx.recv().unwrap();
+        }
+        // Fail without deadlocking if the insert or lookup still holds the map.
         if !m.sidecars.children_unlocked() { return false }
         drop(other.take()); // Signals the other child and waits for its exit report.
         true
-    });
+    }));
     assert_eq!(exited,Some(true));
+    assert_eq!(m.sidecars.sender(&a.1.agent_token,|_,_| ()).is_none(),close);
 }
 
 #[test]

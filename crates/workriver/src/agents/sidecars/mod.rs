@@ -477,21 +477,29 @@ impl Sidecars {
         self.children.try_lock().is_ok()
     }
 
+    // Token lookups may wait for an insert. Leave the map free for other children.
+    fn snapshot(&self) -> Vec<((AgentId,u32), Arc<Held>)> {
+        lock(&self.children).iter().map(|(key,h)| (key.clone(), Arc::clone(h))).collect()
+    }
+
     // Keep the check and the local insert on the same side of an exit,
     // a close or a change of generation. Losing the link changes none of them.
     pub(crate) fn sender<T>(&self, token: &Secret, f: impl FnOnce(&AgentId,u32) -> T) -> Option<T> {
-        let owns = |state: &ChildState| matches!(state, ChildState::Running { agent, .. } if agent == token);
-        let ((id,g), child) = lock(&self.children).iter()
-            .find(|(_,h)| owns(&lock(&h.state)))
-            .map(|(key,h)| (key.clone(), Arc::clone(h)))?;
-        let state = lock(&child.state);
-        owns(&state).then(|| f(&id,g))
+        for ((id,g),h) in self.snapshot() {
+            let state = lock(&h.state);
+            if matches!(&*state, ChildState::Running { agent, .. } if agent == token) {
+                return Some(f(&id,g))
+            }
+        }
+        None
     }
 
     // The authenticated sidecar, never a name in its frames, ends its own start.
     pub(crate) fn ending(&self, token: &Secret, frame: &ToDaemon) {
         if !matches!(frame, ToDaemon::Closed { .. } | ToDaemon::Stopped { .. }) { return }
-        for h in lock(&self.children).values() {
+        for ((_id,_g),h) in self.snapshot() {
+            #[cfg(test)]
+            self.exec.at("ending_lookup", &ActionId::launch(&_id,_g));
             let mut state = lock(&h.state);
             if matches!(&*state, ChildState::Running { sidecar, .. } if sidecar == token) {
                 *state = ChildState::Ended;
@@ -746,6 +754,10 @@ impl Sidecars {
         let child = spawned.map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
         let id = ChildId(self.next_child.fetch_add(1, Ordering::SeqCst));
         let held = Arc::new(Held { pid: child.id() as i32, child: id, state: Mutex::new(ChildState::Running { agent: l.agent_token.clone(), sidecar: l.sidecar_token.clone() }) });
+        // Only here can the map wait for a child's state, through an earlier
+        // start's insert for this agent. A failed spawn must not revoke it.
+        // Revoke before publishing the new child, without letting a deadline
+        // kill miss the child between the last clock read and registration.
         for ((id,g), old) in children.iter() {
             if id == &l.agent && *g < l.generation {
                 let mut state = lock(&old.state);
@@ -894,7 +906,7 @@ impl Local for Sidecars {
                 drop(turn);
                 // A child of this daemon that has not exited: its exit is the event (2.2).
                 // Anything else: the lock's one waiter.
-                if !lock(&self.children).get(&key).is_some_and(|h| *lock(&h.state) != ChildState::Exited) && !self.exec.hands.wait(agent, dir) {
+                if self.child_pid(agent, generation).is_none() && !self.exec.hands.wait(agent, dir) {
                     // No waiter could start: the repeated look takes its place.
                     self.look_again(agent, generation, Look::Uncertain);
                 }
