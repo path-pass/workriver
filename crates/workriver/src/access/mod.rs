@@ -25,6 +25,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use serde_json::Value;
+use subtle::ConstantTimeEq;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 pub use inventory::{Action, AgentRef, Each, Reaction, Row, Scope, Section, TaskRef, Target, authorize, reactions, rows};
@@ -186,8 +187,14 @@ impl fmt::Display for Who {
 }
 
 /// A token's secret: 64 lower-case hex digits. Its `Debug` shows nothing of it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct Secret(String);
+
+impl PartialEq for Secret {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.0.as_bytes().ct_eq(other.0.as_bytes()))
+    }
+}
 
 impl Secret {
     fn new() -> Secret {
