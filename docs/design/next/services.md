@@ -145,7 +145,7 @@ flowchart TB
 | Page service → data service | — | Function calls in one process | The page service passes the caller's session or token; the data service's entry turns it into a principal | — |
 | Machine service → data service | The machine service (U17) | Section 4.1 | The machine's id, which the user gives it at the join (S8). It is not a secret: under U9 nothing here guards against a machine, and the socket file is in the account's private directory | Section 5.3 |
 | Sidecar → machine service | The sidecar | The frames of sidecar.md section 3, as built (U15) | Its token, as built. The machine service passes it to the data service, which decides | The sidecar tries again, as built |
-| Agent's command line → machine service | The command | A request | The agent's token, passed on to the data service | Section 7 |
+| Agent's command line → machine service | The command | A request | The agent's token. A read passes it on. A kept write names the agent and start from its row | Section 7 |
 
 **Whom the data trusts (user, U9).** A joined machine means the account workriver runs
 under there, and so every process of that account. An ssh login on the always-on machine
@@ -273,7 +273,7 @@ is never a second way in.
 |---|---|
 | The machine: id, name, `active` or `removed`, when it was last heard | Made by the user's act. Only an `active` machine is served |
 | The start of its machine service that was last handled | S8; section 5.3 |
-| How far its kept commands are applied: the command table's identity and a `seq`; and beside it the outcome of that last command | S3, S8; section 7 (L3) |
+| How far its kept commands are applied, by table and `seq`, with the last command's mark and outcome | S3, S8, section 7 (L3) |
 | Per agent, how far its sidecar's notices are applied: the file's identity and a `seq` | S3; sidecar.md 3.5, with one position per agent |
 | Per agent and file, how far its output is stored | S3, S8. Kept in the output file, beside the rows it guards |
 | What is owed to the machine | No table: read from the rows each time (S4) |
@@ -457,6 +457,13 @@ refusal also says that work not pushed stays on the removed machine.
 
 ## 7. An agent's commands
 
+**Built through the first write in L3.** The data service takes a kept
+message post on its socket file (machines.md 3.3, permissions.md M6).
+The machine's sender and the command line are still to come.
+The page still takes the caller's credential and reads the message back
+after commit. Both entries use the same post handler, including its file
+parser, size limits and attachment storage.
+
 **From L3 an agent's command line talks to its own machine's service, which passes
 the command on** ([runtime.md](runtime.md) section 1, S3 above).
 
@@ -467,20 +474,41 @@ has one. The machine service knows both from the token the command came with, si
 was given each start's tokens with the order to start it; the token itself is not kept.
 
 1. The machine service sends commands one at a time, in `seq` order, each with the
-   table's identity and its `seq`.
+   table's identity, its `seq` and the mark made with the row. The user chose
+   a fresh mark per command. Sending the row again keeps it.
 2. The data service applies each once, in its own unit, which also moves the position
    and writes the outcome beside it: `recorded` with the result, or `refused` with the
    reason. The answer is the outcome. **Asked again for the command at the position, it
-   gives that outcome.** One outcome is kept per machine: the next command's unit
+   gives that outcome if the mark matches.** One outcome is kept per machine: the next command's unit
    replaces it, and that the machine sends the next command says it holds this one's.
 3. The machine service writes the outcome into the row and answers the caller if it
    still waits.
 
+The server checks the machine, table, sender's machine and position before
+dispatch and again in the write, under the writer's pause check. Only the
+next command runs. The post and its delivery, position, mark and returned
+message id commit together. A failed read after that cannot change the id.
+The repeated request needs no live token or new post, even after a close.
+
+If a complete command fails, including a bad body, a missing operation, a
+rolled-back write or a handler that panics, another unit checks again. It
+records a refusal only for the next number. A copy that committed first
+wins. A paused writer, unreadable position or failed refusal commit leaves
+the sender waiting for a decision.
+
+A refusal goes straight back to a waiting caller. When the machine says
+the caller got only a local number, the refusal also posts one system
+message addressed to that agent, even if closed. It says which number
+was refused and how to read the reason. A blind reviewer's message stays
+in the review thread. The notice, its delivery and the fact it was sent
+commit together. The same unit can add just this notice on a repeat after
+a lost refusal. A success never needs one.
+
 | What happens | The caller is told | Then |
 |---|---|---|
 | The data service answers | The answer | — |
-| It cannot be reached, or the answer does not come | **"kept on this machine as number N; not recorded yet"**, with an exit status of its own | Sent when the connection is back, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
-| The command's unit fails | The outcome below | At once another unit moves the position and writes the outcome `refused`, "could not be applied", with the error; the commands after it go on. If that unit cannot commit either, the store commits nothing: nothing is promised, every command waits, and each is tried again when the machine sends it again |
+| It cannot be reached, or the answer does not come | The local number and that the result is unconfirmed. The write may have committed | Sent when the connection is back, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
+| The operation fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
 | The machine was removed | "This machine was removed" | Rows already kept are left as they are; one without an outcome shows "no answer; it may or may not have been recorded" |
 | A read while cut off | It fails at once: "this machine is cut off" | Nothing is kept |
 

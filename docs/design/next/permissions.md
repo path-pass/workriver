@@ -125,6 +125,13 @@ calls), whatever became of the token it was given with and whichever start of th
 present then. The machine's word for the row is taken ([services.md](services.md) U9). A
 command of an agent closed since is refused as any command of a closed agent is.
 
+The first operation through M6 is a message post. Only the machine socket
+can supply this binding. The server checks that the agent row names the
+local machine before it can apply a post or give an earlier answer. The
+inner post receives the agent in a request extension made by the server.
+No ordinary header or parameter can supply it. The only reachable handler
+checks W23, T18 or T19 and, for files, W32 or T20. It cannot bind the user.
+
 `access::scope_of` builds a chat scope from the agent's row, for a caller or a recipient
 ([chat.md](chat.md) section 5). A blind worker's is the thread of the task its row names;
 at each binding, `access` reads that task from `work` by `blind_task_id` for its intent and
@@ -308,7 +315,7 @@ What a machine sends:
 | M3 | That a sidecar's connection to the machine service ended | the machine | — | X18, by [runtime.md](runtime.md) 12.3: the binding is gone. The row is found by agent and start; one for a start the row has left changes nothing |
 | M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine | — | X18 and X11, by runtime.md 12.3. The row is found by agent and start; one for a start the row has left changes nothing |
 | M5 | The harnesses found | the machine | The machine, command table and request on this connection | Show a path and version or a reason per selection. A repeated answer has no second effect |
-| M6 | An agent's command (L3) | the machine | — | The row of sections 3 to 6 that it is, as that agent. Kept (with the command table's identity and its `seq`): applied once, in `seq` order, in a unit that also moves the position and writes the outcome beside it; asked again for the command at the position, that outcome. A kept command refused: its agent is told by one notice ([services.md](services.md) section 7) |
+| M6 | An agent's command (L3) | the machine | — | Its own agent, under the row of sections 3 to 6 for the operation. The unit that applies it also records the position, mark and outcome. Only the same table, position and mark get the outcome again. A refusal of a command reported as kept tells its agent once ([services.md](services.md) section 7) |
 | M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
 | M8 | What came of an order | the machine | — | By the order's row below, found by the order's id. Check a reported start as at M1. A proof pauses work and M8 itself is refused during the pause (machines.md 7.3) |
 | M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id |

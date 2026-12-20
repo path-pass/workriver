@@ -157,7 +157,7 @@ configuration, and cannot be removed (services.md section 10).
 | `heard_at?` | When it was last heard: the page shows "cut off since" then (services.md 6.3) |
 | `service_start?` | The identity of the start of its machine service last handled. A connection that carries another is that service started again, handled once (services.md 5.3) |
 | `command_table?`, `command_seq` INTEGER | The identity of the machine's command table (section 6.3) and the last command decided, initially 0 |
-| `command_mark?`, `command_outcome?` | The command's mark and its serialized result or refusal, both initially null. The caller's unit replaces the position, mark and answer together. Only the last decision is kept (services.md section 7) |
+| `command_mark?`, `command_outcome?` | The command's mark and its serialized result or refusal, both initially null. The caller's unit replaces the position, mark and answer together. Only the last decision is kept. A refusal includes `notified`, set in the unit that posts its one notice (services.md section 7) |
 
 **`counter`** — key: `name`. `next` INTEGER. One row, `delivery`: the written numbers of
 deliveries, moved in the unit that writes a delivery's row ([delivery.md](delivery.md) R4).
@@ -552,8 +552,8 @@ header or path to a local file is needed to resend it.
 The first row in number order with a null `outcome?` is pending. Writing the
 serialized result or refusal sets `body` to null in the same statement. The row
 and its metadata remain. A second answer fails and leaves the first intact.
-The file need not shrink. L3 has built these store operations. The command
-entry, sender and mark comparison are still to come.
+The file need not shrink. L3 has built these store operations and the data
+service's entry and mark check for a message post. The sender is still to come.
 
 **`action`** — the machine service's record of its own acts (services.md 5.2, 6.2), in
 `machine.sqlite`: per order's id, the mark written before the act and the outcome beside it

@@ -191,66 +191,42 @@ The machine names its id on every request (a header) and on the WebSocket's open
 service, the starts it could not end and each agent's highest start acted on
 (acceptance alone does not count, services.md 4.1 and section 7.3 below),
 **and (decided 2026-12-12, Q4: refuse and say why) its command table's identity**: the identity of its `machine.sqlite`,
-made with the file. **L3 adds two numbers to M1: the
-highest `seq` it holds, and (decided 2026-12-12) the last `seq` the data service
-acknowledged to it.**
+made with the file. M1 records the first table unless another machine
+(including a removed one) already holds it. Later openings must name the
+same table. A refused opening leaves a working binding in place.
 
-**At opening.** L1 checks the identity before replacing a binding. Checks on
-commands and positions, including a nonempty first table, start in L3.
+**At each command (M6).** The user chose a mark per command in the plan
+for L3. This replaces the earlier checks on two numbers at opening and
+the proposal to start the always-on machine's record again (Q9). M1
+carries no command numbers. Changes to the data directory by hand are
+outside the design (user, 2026-12-16).
 
-| The machine says | The data service has | Then |
-|---|---|---|
-| A table that holds no command (highest `seq` 0) | No table for this machine, and no machine row, removed ones too, that holds this table | The first opening: the table is recorded |
-| A table that holds commands, or one another machine row holds | No table for this machine | Refused: **this data directory was another machine's: join with an empty one**. A number counts only in the identity it counts in (C2): at a first opening there is no position, so nothing here is a proof of 7.3 |
-| The same table | — | Go on, by the two rows below |
-| Another table | A table | Refused: **this id belongs to another data directory** |
-| The same table, its highest `seq` below the position | — | Refused: **the machine's record is older than what was applied from it**. This is the machine that lost its last commands, by a copy put back or by a loss of power. Judged here and not at its next command: that command would take the `seq` at the position and be answered with another command's outcome |
-| The same table, its last acknowledged `seq` above the position | — | **The database is older than what was applied from this machine: the data service stops taking writes** (7.3) |
+The data service takes `POST /api/v1/command` only on `api.sock`. The
+`x-workriver-command` header is a JSON object with `machine`, `table`,
+`seq`, `mark`, `agent`, `generation`, `kept`, `method` and `path`. The body
+and content type are the original ones. The only operation connected so
+far is `POST /api/chat/post`. A process with access to the socket can
+submit it for an agent of the local machine without the agent's token.
+It cannot act as the user. The server checks the sender's machine even
+when giving a previous answer.
 
-A highest `seq` equal to the position with no outcome on the machine is the honest case
-of an answer that was lost: it is the same command, and M6 gives its outcome again.
-
-The check belongs at the opening. While a machine is connected, another start under
-its id is refused. After a cut, the first opening that passes the checks binds. A copy
-of the same directory can then be taken for a restart before it sends any command
-(services.md 5.3, section 8 below).
-
-**At each command (M6, L3), the number**, where it is given: services.md section 7 item 2
-gains what it lacks.
-
-| The command's (table, `seq`) | Then |
+| What reaches the service | Answer |
 |---|---|
-| The recorded table, the position + 1 | Applied (services.md 7) |
-| The recorded table, the position | Its outcome is given again (services.md 7) |
-| The recorded table, any other `seq` | Refused, nothing applied: below, **the machine's record is older than what was applied from it**; above, **the database is older than what was applied from this machine**, and the data service stops taking writes (7.3) |
-| Another table | Refused: **this id belongs to another data directory**. So a machine that was refused at the opening gets nothing applied by HTTP either |
+| Invalid header or body never received in full | No decision (400 if still connected) |
+| Wrong machine, removed machine, wrong table or agent without a row on this machine | 401 with the reason |
+| Handler or table not ready, work paused, unreadable position or decision cannot be saved | 503, no decision returned |
+| Number below the position | 409, a late copy gets no other command's answer |
+| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. Other machines and the page can still write |
+| At the position with the same mark | 200, the original decision. If `kept` is true, add a missing refusal notice in the same unit as its flag |
+| Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the message id or `refused` with the reason (services.md 7) |
 
-A command refused so stays without an outcome on the machine, and the machine sends
-nothing after it: its agents' later commands are kept and wait.
-
-**Where a refusal is shown (card in L4).** A refused try writes no row. The data service keeps, in
-memory and per machine id, the last refusal of each of the two kinds with its time, and
-the machine's card shows it **beside** the connection's state, not in its place: with
-one id on two computers the first is bound and healthy, and the card says "connected"
-and, under it, "an opening was refused at 14:02: this id belongs to another data
-directory". Nothing clears it but the data service's start; while the cause holds, the
-next try states it again.
-
-**The way out, and its cost.** For any machine but the always-on one: remove it and join
-it again as a new machine (services.md 6.5: "A machine joined again is a new machine: a
-new id and an empty directory"). **"Empty" is checked** (the table's second row), and
-means: `agents/` of that data directory, with `machine.sqlite` in it, is moved away
-before the new id is written; the repositories and their work stay where they are. That closes every agent there, ends the starts intended
-there as failed, leaves every intent there to be superseded and delegated again, and
-"work not pushed stays on the removed machine". **The always-on machine cannot be removed** (services.md 10).
-An empty directory under its id is another table. L3 adds the user's act in
-7.3 (b) for this case too. Until then use (a) if possible or (c).
+An older service without the outer route gives no decision. When the
+route exists, a complete command for an unknown operation gets a recorded
+refusal.
 
 **A loss of power.** `machine.sqlite` commits with `synchronous = FULL`, so a process
 that dies loses nothing. On macOS a loss of power can still lose the last commits of any
-SQLite file unless it is told otherwise. Decision 123 accepts such a loss in an agent's
-file as one message written twice; here it would cost a machine refused until it is
-removed, and for the data service's own file the stop of 7.3. On macOS L1 opens the main file and `machine.sqlite`
+SQLite file unless it is told otherwise. On macOS L1 opens the main file and `machine.sqlite`
 with `fullfsync` and `checkpoint_fullfsync` on. Both name `synchronous = FULL`.
 L2 adds these settings to the output file. A
 commit then waits for the disk itself; what that costs is measured once, in the slice
@@ -728,29 +704,23 @@ a message's time beside it on the page can disagree by the difference of the two
 ### 7.3 A record that went back in time (C2)
 
 **No backup and no restore are in this version (U19), and this adds none.** A disk
-image restored, or a data directory copied back, can happen all the same. What this
-section adds is that the case is **loud**; it does not make it safe.
+image restored, or a data directory copied back, can happen all the same. This
+section lists the discrepancies the service can report.
 
 **A machine's files went back.**
 
 | What went back | What happens |
 |---|---|
-| A machine's data directory, and a command was applied from it since the copy | **Refused at its opening** with the reason (3.3: its highest `seq` is below the position), and so nothing of it is applied. Without that rule its next command would take a number already applied and be answered with that command's outcome: lost without a word. The way out and its cost are 3.3's |
-| The same, and no command since the copy, but an agent's file is older than what was stored from it | **Refused per agent, at its `hello`** (C2, the same one comparison; sidecar.md 3.5 has the numbers): the same file with a `head` below the position the data service has can only be a file that went back. The binding is refused and the reason is shown beside the agent: "this agent's file is older than what was stored from it". Without it the agent's next output, its `turn_ended` and a card it waits on would be dropped without a word until its numbers passed the old position. The way out: the user closes that agent and starts it again, which makes a new file; what the old file had to do is not done |
-| The same, and nothing at all since the copy | Not seen, and nothing is lost |
-| A machine that lost power and its last command with it | The first row: refused at its opening until removed (3.3). With `fullfsync` (3.3) a loss of power does not lose a command that was answered |
+| A command arrives out of order or with a different mark at the position | The check at M6 in 3.3 applies. It cannot diagnose a rollback at opening |
+| An agent's file is older than what was stored from it | **Refused per agent, at its `hello`** (C2, the same one comparison; sidecar.md 3.5 has the numbers): the same file with a `head` below the position the data service has can only be a file that went back. The binding is refused and the reason is shown beside the agent: "this agent's file is older than what was stored from it". Without it the agent's next output, its `turn_ended` and a card it waits on would be dropped without a word until its numbers passed the old position. The way out: the user closes that agent and starts it again, which makes a new file; what the old file had to do is not done |
 
 **The data service's files went back (decided 2026-12-12).** L1 checks starts
-and entries. L3 adds the two checks on command numbers. The rule: **whatever a
-machine or a sidecar presents that is ahead of the database is proof that the database
-is older than what was applied from it; on the first such proof the data service stops
-taking the writes of work (the list below), and says so.** No number is stored for it: the proofs are
+and entries. On the first of the proofs below the data service stops
+taking the writes of work (the list below), and says so. No number is stored for it: the proofs are
 numbers that are there today, each compared in its place.
 
 | The proof | Where it is compared | Before this rule |
 |---|---|---|
-| At the opening: a machine's last acknowledged `seq` **above the position** the database has for that table | The opening (3.3) | Not compared |
-| At a command: its `seq` **above the position + 1**. The position + 1 is the next command and is applied (3.3; services.md section 7) | M6 | A refused command, on that machine only |
 | A start a machine says it acted on, of an agent the database does not have or with a start number above that agent's row | M1 and a launch report M8 (services.md 4.1, 6.2) | The old outcome answered: that agent could not be started, without a word |
 | A bound sidecar actually states a valid `entry` for a delivery the database lacks | The sidecar's frames, passed on (delivery.md R6) | "A fault of the build, which ends the connection": that agent's connection ended at every such statement |
 
@@ -758,7 +728,7 @@ numbers that are there today, each compared in its place.
 |---|---|
 | What stops | **The writes of work, as a list**: what a machine passes on (permissions.md M6, a command; M8, a report), an agent's command, and the user's acts of permissions.md sections 3 to 5 but W7a. Each is refused with the one reason. An agent's command is kept on its machine as when the data service cannot be reached (services.md 7). The background also stops claiming starts, recovering agents and closing them. No work is given, even a second time. A turn that runs goes on |
 | What stays | **Every read**, and the writes the service needs to be reached and read at all: sign-in and sign-out (a session is a row), `workriver account password` (A1), `heard_at`, the bindings of machines and sidecars, the records needed for an opening (M1) and the reports of a bound sidecar (permissions.md S2 to S8, including results and a close that happened). So a user whose session ran out can sign in and read the line, and the machine that gave the proof shows as connected |
-| What the page says | One line on every view while connected. A different build takes precedence, then a lost connection (page.md 11). On the first event after reconnection the page reads again and shows the pause if it still holds. **"This data is older than what machines have applied"**, and inside the same sentence which proof it was: "… : desk-mini has command 412 applied, this data has 398"; "… : desk-mini started an agent this data does not have"; "… : an agent on desk-mini holds a message this data does not have". The same line ends (2026-12-14, user: «加»): "Work assignments are paused, but you can still read everything." The words are told to the user (section 14) |
+| What the page says | One line on every view while connected. A different build takes precedence, then a lost connection (page.md 11). On the first event after reconnection the page reads again and shows the pause if it still holds. **"This data is older than what machines have applied"**, and inside the same sentence which proof it was: "… : desk-mini started an agent this data does not have"; "… : an agent on desk-mini holds a message this data does not have". The same line ends (2026-12-14, user: «加»): "Work assignments are paused, but you can still read everything." The words are told to the user (section 14) |
 | How long | It is held in memory, per machine that gave a proof. A disconnect leaves it in place. After a restart the report has to come again. Removing a machine clears its proofs only. Writes are taken again when no proof stands |
 | Of the writes that stop, the one still taken | The user's removal of a machine that gave a proof (W7a): it is the way out (b). The writes of "What stays" above go on as they are; everything else in "What stops" is refused |
 | A fault of the build that looks the same | A sidecar that names a delivery nobody made stops everything too. That is a stop for a fault, loud and at once, as the rules ask |
@@ -784,18 +754,9 @@ The list above includes later features. Output pages come in L2, kept
 commands in L3, `heard_at` in L4 and password sign-in and account changes
 in C3. L1 checks the pause with the sign-in available in the development build.
 
-**What it notices.** A command or start can show the database is behind when the
+**What it notices.** A start can show the database is behind when the
 machine reports its numbers. A missing delivery shows it only when a sidecar states
 the entry. A result that first comes after binding again can do that.
-
-**The data service's own loss of power, and one computer.** A commit of the main file
-lost to a loss of power would read exactly as a copy put back: the machine has
-"acknowledged 412", the database has 411, the writes of work stop. On one computer the machine
-that gives the proof is the always-on machine: way (a) has no newer files, (b) cannot
-remove that row, and (c) is every record gone. The same computer's `machine.sqlite`
-losing the commit needs the same act of Q9 (3.3). **`fullfsync` (3.3) is what
-keeps a loss of power from being this case.** A copy put back by hand still is, and its
-only way out that keeps the records is the act of Q9 in L3.
 
 **What it still cannot notice.**
 
@@ -817,7 +778,7 @@ only way out that keeps the records is the act of Q9 in L3.
 | Way | What the user does | What is lost |
 |---|---|---|
 | (a) The newer files | Stops the data service, puts back the files that are not older, starts it | Nothing |
-| (b) Go on with the older data | The user removes each other machine that gave proof and joins it again with a new id. For the always-on machine only, the user starts its record again under its own id (Q9, L3) | Missing records stay missing. Removal closes agents and fails pending starts. Supersede and delegate the intents again. Unpushed work stays there (3.3). The mirrors keep the code, including refs with no line left. Starting the always-on machine's record again loses its running agents and kept, unsent commands. Until L3, if that machine gave proof, only (a) and (c) remain |
+| (b) Go on with the older data | The user removes each other machine that gave proof and joins it again with a new id. The always-on machine cannot be removed. | Missing records stay missing. Removal closes agents and fails pending starts. Supersede and delegate the intents again. Unpushed work stays there (services.md 6.5). The mirrors keep the code, including refs with no line left. For the always-on machine only (a) and (c) remain |
 | (c) New data | Starts with an empty data directory; registers every project and joins every machine again | Every record |
 
 The user on 2026-12-14: «指引反正也是开agent做，写成个skill就行».
@@ -831,7 +792,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | What happens | What follows | By |
 |---|---|---|
 | The link is cut in the middle of a turn | The turn goes on; its events are in the agent's file; nothing new reaches the agent. Back: a look, what is owed, kept commands in order (L3), the `give` with everything not ended, output behind all else (L2) | services.md 5.3, 6.3; delivery.md section 8 |
-| Cut while a page of output, a command or a report is on its way | The request fails or its answer is lost. It is sent again and answered as the first was: the output by its position, the command by its `seq` and the one outcome, the report by the order's id | services.md 5, 7 |
+| Cut while a page of output, a command or a report is on its way | The request fails or its answer is lost. It is sent again and answered as the first was: the output by its position, the command by its table, `seq`, mark and the one outcome, the report by the order's id | services.md 5, 7 |
 | Cut in the middle of a push | A push has its own connection (5.4). If that was cut too: git moves a ref only after every object is there, and discards what came of a push that did not end, so the mirror's refs are as before; the next look pushes again, from nothing. If it was not, the push goes on and ends | 5.3, 5.4 |
 | A push whose connection died without closing | Ended after 30 s by its ssh's own probe. The look it held is then free | 5.4 |
 | **The first push of a large repository on a link cut more often than it takes** | **It never ends**, and the page says "no code has arrived yet". A stated limit | 5.5; section 11 item 3 |
@@ -850,9 +811,9 @@ Each line is what the rules give. "No change" means the file named settles it.
 | A machine restarts while cut off | services.md section 9 | No change |
 | ssh's authentication expired on a machine | It is cut off; the page says so after 2 minutes. A push fails with it and is made again when the link is back | services.md section 9 (U24) |
 | A machine made and never connected | "not connected yet", since its making. Why a join fails is in that machine's log only | 7.1; section 4 |
-| A machine's data directory went back in time, or lost its last command to a loss of power | Its next command is refused with the reason; the way out is to remove it, at 3.3's cost | 3.3; 7.3 |
+| A command skips a number or repeats the last number with a different mark | It gets no decision and the machine's refusal record gives the reason | 3.3 |
 | **The data service's files went back in time** | On the first proof that a machine is ahead, the data service takes none of the writes 7.3 lists as stopped (sign-in, the bindings and `heard_at` go on) and the page says "this data is older than what machines have applied", with the machine and the number; reads stay. What left no number on a machine is lost without a word. Three ways out | 7.3 |
-| The same machine id on two computers | While the first is connected, the second opening is refused and the first is not disturbed. The card shows both. After a cut the first to pass the opening checks wins. If a copy of the same data directory wins, the data service records the other's starts as ended and can start its workers on the copy while the original processes still run. L3 checks the command table's positions (3.3). If no command from the original was applied since the copy was made, the copy can still pass | 3.3 |
+| The same machine id on two computers | While the first is connected, the second opening is refused and the first is not disturbed. The card shows both. After a cut the first to pass the opening checks wins. If a copy of the same data directory wins, the data service records the other's starts as ended and can start its workers on the copy while the original processes still run. | 3.3 |
 | **Two data services on one database** | The second does not start: the lock in the place where the database is | services.md section 10 |
 | **Two data services, two databases** | A machine reaches the one its configuration names. At the other its id is unknown and it is refused, "not a machine here". The always-on machine's own id is the one id both can hold (services.md section 10): its machine service then meets a table that is not its own and is refused by 3.3 | permissions.md M1; 3.3 |
 | A machine and the data service of different versions | They work together through the API (U13). A sidecar's frame of another protocol number is refused at `hello` | services.md 4.1; sidecar.md 3.2 |
@@ -861,7 +822,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 | git is there, and `git-receive-pack` is not on the `PATH` of the always-on machine's ssh login | **Only pushes from other machines fail**, each with ssh's or git's own reason (`why`): "newer code has not arrived: " and it. The data service cannot see that `PATH` and reports nothing of its own; the mirrors that are there are read as before, and a push by path on the always-on machine itself is not touched. The probe's line 2 finds it beforehand | Section 4; section 11 item 1 |
 | A machine made, with an intent delegated to it, that never connects | Under "needs you" after 2 minutes | 7.1 |
 | An agent's file went back in time | Its binding is refused at `hello`, with the reason beside the agent | 7.3 |
-| The data service lost power | With `fullfsync`, no answered commit is lost. Without it: 7.3's stop, and on one computer the act of Q9 to keep the records (L3) | 3.3; 7.3 |
+| The data service lost power | With `fullfsync`, no answered commit is lost. | 3.3; 7.3 |
 | The place of the copies is not there (a disk not attached) | Everything but the code view goes on. Pushes fail with git's reason, the code view says "newer code has not arrived: " with it, and a read has no code to show. Back: read at once; pushed at the next look | 5.8 |
 | The always-on machine's disk is full | A unit that cannot commit promises nothing, and the machine sends again (services.md 7). A push is refused by git: the line's `why`. Nothing more is designed | — |
 | A machine's disk is full | A command that cannot be written as a row is answered as failed, not as kept. A file that cannot be written leaves its message to do | S3; section 6 |
@@ -926,7 +887,7 @@ against the list above.
 |---|---|
 | A frame that does not decode ends its connection; a field not known is ignored (services.md section 2) | Another version; a stream cut short |
 | What a machine passes on is about its own agents: the agent of a command, an output page or an observation is on that machine, or it is refused (permissions.md 7.2, "its agents") | Two machines' configuration files swapped |
-| The table's identity and its two numbers at the opening, the `seq` at each command (3.3); an agent's file at its `hello`; a machine or a sidecar ahead of the database (7.3) | One id on two computers; a data directory used again under a new id; a record that went back, on either side |
+| The table's identity at opening, the `seq` and mark at each command (3.3); an agent's file at its `hello`; a machine or a sidecar ahead of the database (7.3) | One id on two computers; a data directory used again under a new id; a record that went back, on either side |
 | An observation of a push names a line of the list given to that machine, or changes nothing (5.3) | Two machines' configuration files in a muddle |
 | A frame above 64 MiB is refused; pages and files have their bounds (3.4) | A length that is wrong |
 | A fetched file's hash is compared (section 6) | A transfer that went wrong |
@@ -964,8 +925,8 @@ meet, the thing is built once, in the slice named here:
 | `agents/sidecars/` (connections, files, hand, processes, sweep) | Moves to the machine service whole; it is the machine's half already | L1 |
 | `agents/consumer.rs` | Its queue is fed from the machines' WebSockets, in each one's order; a connection's end and a machine service started again are handled as services.md 5.3 has them | L1 |
 | `http/sidecar.rs` | `/api/sidecar` is the machine service's route. The token is turned into a principal by a request to the data service before the upgrade | L1 |
-| `store/machine.rs` | The file's identity, named at the opening (L1). The `command` table (data.md 6.3), the `seq` rule at M6 and the last acknowledged `seq` named at the opening (L3) | L1, L3 |
-| The data service's write path (`http/`, the units), `agents/consumer.rs`, and the page | The stop of 7.3: one state in memory, asked by the writer before every write but those of "What stays" (`access::reaching`), and before each `give` and machine order is sent; the three proofs set it; the page's line. A well-formed `entry` naming a missing delivery is a proof and leaves the connection in place | L1 (a start, an entry), L3 (a `seq`) |
+| `store/machine.rs` | The file's identity, named at the opening (L1). The `command` table (data.md 6.3), the `seq` and mark at M6 (L3) | L1, L3 |
+| The data service's write path (`http/`, the units), `agents/consumer.rs`, and the page | The stop of 7.3: one state in memory, asked by the writer before every write but those of "What stays" (`access::reaching`), and before each `give` and machine order is sent; the two proofs set it; the page's line. A well-formed `entry` naming a missing delivery is a proof and leaves the connection in place | L1 (a start, an entry) |
 | `agents/output.rs`, `store/` | The page reads the two output tables for history and approvals. Only explicit frame reads and file sizes use local files | L2 |
 | `cli/client.rs` | An agent's command goes to its machine's service, which keeps it | L3 |
 | The guide handed to a start | The one sentence of 3.5 | The command line's own unit, after L3 |
@@ -1104,7 +1065,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L1** Two processes without ssh | The product entries, local settings and row, project directories, M0 to M5, M8, process lists (O6/M9), O1 to O5 except behaviour tests | The cuts and separate checks below. Both launch orders and a single shared directory too. W33 checks selected programs and confirms again. The product build excludes test code. See [product-path.md](product-path.md) 7 for progress |
 | **C3** Password sign-in | Form, stored sessions and password command over the socket file | While paused, sign in and out and change the password. Z0 checks the first screen |
 | **L2** The output at the data service (step 6) | The sender; the two tables; the page's read from them | A backlog built while the machine service is stopped, then sent; killed in the middle of a page; a row larger than a page; nothing stored twice, nothing missing, in order. Check section 11 item 12. The manager left a new file and a file going back to L4, when the disks can differ |
-| **L3** An agent's commands (step 7) | The user's act of Q9. The command table; kept; the one outcome; the `seq` rule at M6 (3.3); `workriver kept`; the notice of a refusal | A first opening with commands refused. A highest `seq` below the position refused before any command can get another command's answer. Test Q9, a kept command applied once across R1m and the cuts of 12.1 not cut in L1. Commands given with the data service stopped, then applied in order; the data service killed between the apply and the answer; a command of an agent closed meanwhile; a `seq` below the position, and of another table: refused, nothing applied. **The data service put back (7.3)**: its directory is copied, commands are applied, it is stopped, the copy is put back, it is started. At the machine's opening it stops: a write of the page is refused with the line, **a sign-in is taken and the machine shows connected**, an agent's command is kept and not applied, every read answers, the line names the machine and the two numbers. Started again: stopped again. The machine removed: writes are taken. The same with a `seq` beyond the position given at M6 while bound. **At C2's merge**: the sandbox sentence (3.5) is in the guide each adapter gives, at a start and after a changed guide (a test of the lines). With a real Codex and a model, in the acceptance: an agent's real workriver command, asked to leave the sandbox, approved, applied |
+| **L3** An agent's commands (step 7) | Through the first write, the command table, M6 for a post, its mark and one decision, and the refusal notice | Section 3.3. Check a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check the two-minute reminder even for work assigned before the first connection. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
 | **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
@@ -1190,6 +1151,13 @@ Page limits force a full disk at insert, at the main file's commit and at the lo
 answer. The tests check the write settings on both connections. These checks cover
 the stores. They do not send agent commands across the link.
 
+**L3 post tests.** Send requests to the data service's socket. Read the
+position, message and delivery in one snapshot after a failed write and
+after a successful repeat. Hold a complete request before its write,
+disconnect, commit the repeat and the next post, then release the first
+copy. Check its answer when the handler ends. Repeat a refusal after
+losing its answer and check the notice and its recipient after each copy.
+
 **Not cut in L1.**
 
 - Interrupt the first entry before commit, then give the delivery again.
@@ -1219,7 +1187,7 @@ and above; no line was counted, and L1's is the least sure.
 |---|---|---|---|---|
 | 1 | L1 | **The user's probe (section 11 item 1): lines 1 and 3 yes.** The unit that removes the old Rust system and the unit of the retries and the frames' shapes (section 10). Item 12 is measured in it | No | 4,000, with the product's entries |
 | 2 | L2 | L1. Item 5 (memory, the writer held) is measured in it | No | 1,200 |
-| 2 | L3 | L1. **Q9 answered** (7.3). Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
+| 2 | L3 | L1. The user's later choice is in 3.3. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
 | 3 | L4 | L2 and L3 | No: a third data directory | 2,000, the page's part about half |
 | 4 | L5 | L4. **The probe's line 2 yes** (git on the always-on machine's ssh login), before it is accepted on real machines. Item 9 if `fsckObjects` is wanted | No: local paths | 1,800 |
 | 4 | L6 | L4 | No | 700 |
@@ -1275,14 +1243,14 @@ opened inside the budget and reported after, by decision 166.
 
 ## 13. What changes in the other files
 
-Section 12.1 gives the stage of each change. The command numbers below come in L3.
+Section 12.1 gives the stage of each change. The rule for command numbers is in 3.3.
 
 | File | Becomes |
 |---|---|
 | services.md 4, 4.1, section 10 | The data service's `/api/v1/` listener and the forward are socket files (3.1); the join's three values and git on the always-on machine (section 4) |
-| services.md 4.1; permissions.md M1 | The opening also carries the command table's identity, its highest `seq` and the last acknowledged one; what a first opening may bring (3.3) |
+| services.md 4.1; permissions.md M1 | The opening carries the command table's identity (3.3) |
 | services.md section 7 item 2; permissions.md M6 | What a `seq` that is neither the position nor the next gets, and another table (3.3) |
-| services.md 4.1, 6.2, section 9; permissions.md M1; delivery.md R6; page.md (the footer's words) | The opening's last acknowledged `seq`; the stop on a proof that a machine is ahead: the list of the writes that stop and of those that stay, its line on the page and its ways out (7.3) |
+| services.md 4.1, 6.2, section 9; permissions.md M1; delivery.md R6; page.md (the footer's words) | The stop on a proof that a machine is ahead: the list of the writes that stop and of those that stay, its line on the page and its ways out (7.3) |
 | services.md 5.1, section 9; data.md `machine`; page.md (needs you) | `heard_at` by 7.1; "needs you" as a read of it |
 | data.md section 1 (the files' settings) | `fullfsync` on macOS for the three files; `synchronous = FULL` for the main file (3.3) |
 | sidecar.md 3.5 | A `hello` of the same file with a `head` below the position is refused with its reason, where it "changes nothing" today (7.3) |
@@ -1414,7 +1382,7 @@ one call of the review's model for the command. (c) is not chosen now and stays 
 way. (b) is not taken.***
 
 **Q9. If workriver's own data and what the always-on machine remembers ever disagree,
-may that machine's record be started again by one act of yours?** ***Answered 2026-12-14: «加». Planned for L3. The original question follows.***
+may that machine's record be started again by one act of yours?** ***Answered 2026-12-14: «加». Superseded by the user's choice in 3.3. The original question follows.***
 workriver now stops taking writes when its data is older than what a machine has applied
 (your decision of 2026-12-12), and refuses a machine whose own record is older than the
 data (Q4). Any other machine you can then remove and join again. The always-on machine
