@@ -13,9 +13,11 @@ use crate::ids::{AgentId, MachineId};
 use crate::link::{client::Client, wire::{Outcome, Up}};
 
 mod output;
+mod command;
 
 pub struct Machine {
     output: output::Output,
+    commands: Mutex<command::Commands>,
     pub(crate) id: MachineId,
     pub(crate) socket: PathBuf,
     pub(crate) link: watch::Sender<Option<mpsc::Sender<Up>>>,
@@ -55,7 +57,7 @@ impl Machine {
         let port = settings.port;
         let data = settings.data.clone();
         let mut sidecars = Sidecars::new(settings, queue.clone());
-        sidecars.record().map_err(|e| anyhow::anyhow!("{}: {e}", data.display()))?;
+        let last = sidecars.record().and_then(|r| r.last_pending()).map_err(|e| anyhow::anyhow!("{}: {e}", data.display()))?;
         let remaining = sidecars.end_old_sidecars().map_err(|e| anyhow::anyhow!("{}: {e}", data.display()))?;
         let listener = std::net::TcpListener::bind(("127.0.0.1", port))?;
         listener.set_nonblocking(true)?;
@@ -63,6 +65,7 @@ impl Machine {
         let sidecars = Box::leak(Box::new(sidecars));
         Ok(Arc::new(Self {
             output: Default::default(),
+            commands: Mutex::new(command::Commands::new(last)),
             id, socket, link: watch::channel(None).0, queue, sidecars,
             #[cfg(feature = "stand-in")]
             checking: Default::default(),
@@ -80,7 +83,7 @@ impl Machine {
         // must not take away the worker for all subsequent orders.
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute(order))).is_err() {
             tracing::error!("a machine order panicked, ending the link");
-            self.link.send_replace(None);
+            self.cut();
         }
     }
 
@@ -210,7 +213,7 @@ impl Machine {
     }
 
     pub(crate) fn disconnected(&self) {
-        self.link.send_replace(None);
+        self.cut();
         self.sidecars.hang_up_all();
     }
 

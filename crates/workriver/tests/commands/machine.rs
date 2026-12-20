@@ -208,3 +208,110 @@ async fn a_query_yields_before_eof_but_requires_exactly_the_announced_bytes() {
         if tail == b"bc" { assert_eq!(rest.unwrap(),"bc") } else { assert!(rest.is_err()) }
     }
 }
+
+fn pair() -> (Rig, Arc<Machine>) {
+    let mut r = Rig::unbound();
+    let m = open(&r);
+    r.table = m.sidecars.record().unwrap().identity().unwrap();
+    r.bind();
+    (r,m)
+}
+
+fn walk(r: &Rig, m: &Arc<Machine>) -> tokio::task::JoinHandle<()> {
+    r.rt.spawn(m.clone().output(r.table.clone(),m.link.subscribe()))
+}
+
+#[test]
+fn the_first_online_post_waits_for_its_saved_answer() {
+    let (r,m) = pair();
+    let a = start(&r,&m,1);
+    let token = &a.1.agent_token;
+    let _up = m.connected();
+    let sender = walk(&r,&m);
+    let post = |body| r.rt.block_on(call(&m,request("POST",POST,token,"application/json",body),200));
+    let saved = |n| m.sidecars.record().unwrap().kept(&a.1.agent,n).unwrap().unwrap()["outcome"].clone();
+    let one = post(r.post());
+    assert!(one["recorded"].is_string(),"{one}");
+    assert_eq!(saved(1),one);
+    assert_eq!(r.state(),(1,1,1));
+    let two = post("{".into());
+    assert!(two["refused"].is_string(),"{two}");
+    assert_eq!(saved(2),two);
+    assert_eq!(r.notices(2,a.1.agent.as_str(),None),0);
+    sender.abort();
+}
+
+#[test]
+fn unregistered_table_leaves_the_command_undecided() {
+    let r = Rig::unbound();
+    r.send(&r.head(1),&r.post(),503);
+    assert_eq!(r.state(),(0,0,0));
+    r.bind();
+    r.send(&r.head(1),&r.post(),200);
+    assert_eq!(r.state(),(1,1,1));
+}
+
+#[test]
+fn a_lost_online_refusal_keeps_the_head_and_its_one_notice() {
+    let (r,m) = pair();
+    let a = start(&r,&m,1);
+    let token = &a.1.agent_token;
+    let (tx,rx) = mpsc::channel();
+    let (go,wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    r.server.gates.command_test.set(Box::new(move |n,stage,code| {
+        if stage == "end" && n == 1 {
+            tx.send(code).unwrap();
+            let _ = wait.lock().unwrap().recv();
+        }
+    })).ok().unwrap();
+    let (saved,done) = mpsc::channel();
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |event| if event == "saved 2" { saved.send(()).unwrap() })),
+        ..Default::default()
+    });
+    let _up = m.connected();
+    let sender = walk(&r,&m);
+    let req = request("POST",POST,token,"application/json","{");
+    let machine = m.clone();
+    let first = r.rt.spawn(async move { call(&machine,req,200).await });
+    assert_eq!(rx.recv().unwrap(),200);
+    let second = request("POST",POST,token,"application/json",r.post());
+    assert_eq!(r.rt.block_on(call(&m,second,200)),json!({"kept":2}));
+    assert_eq!(r.notices(1,a.1.agent.as_str(),None),0);
+    m.disconnected();
+    assert_eq!(r.rt.block_on(first).unwrap(),json!({"kept":1}));
+    assert_eq!(m.sidecars.record().unwrap().pending().unwrap().unwrap().0,1);
+    go.send(()).unwrap();
+    let _again = m.connected();
+    assert_eq!(rx.recv().unwrap(),200);
+    assert_eq!(r.notices(1,a.1.agent.as_str(),None),1);
+    go.send(()).unwrap();
+    done.recv().unwrap();
+    assert_eq!(r.state(),(2,1,1));
+    sender.abort();
+}
+
+fn row(r: &Rig) -> crate::store::machine::Command {
+    crate::store::machine::Command {
+        agent:r.w.manager.id.clone(),generation:1,method:"POST".into(),path:POST.into(),
+        operation:POST.into(),content_type:Some("application/json".into()),filenames:vec![],body:r.post().into_bytes(),
+    }
+}
+
+#[test]
+fn a_cut_after_saving_cannot_change_the_answer_already_given() {
+    let (r,m) = pair();
+    let _up = m.connected();
+    let (tx,rx) = mpsc::channel();
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |event| if event == "saved 1" { tx.send(()).unwrap() })),
+        ..Default::default()
+    });
+    let receipt = m.keep(&row(&r)).unwrap();
+    let sender = walk(&r,&m);
+    rx.recv().unwrap();
+    m.disconnected();
+    assert!(r.rt.block_on(receipt.answer())["recorded"].is_string());
+    sender.abort();
+}

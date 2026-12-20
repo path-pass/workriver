@@ -1,0 +1,96 @@
+//! One outstanding answer. The queue itself lives in the execution record.
+use super::{Machine, Up, mpsc, oneshot, watch};
+use crate::{link::client, store::machine::Command};
+use serde_json::{Value, json};
+
+pub(super) type Link = watch::Receiver<Option<mpsc::Sender<Up>>>;
+
+#[derive(Default)]
+pub(super) struct Commands {
+    last: Option<i64>,
+    waiting: Option<oneshot::Sender<Value>>,
+    blocked: Option<String>,
+}
+
+impl Commands {
+    pub fn new(last: Option<i64>) -> Self { Self { last, ..Self::default() } }
+}
+
+pub(crate) struct Receipt(i64, Option<oneshot::Receiver<Value>>);
+
+impl Receipt {
+    pub async fn answer(self) -> Value {
+        if let Some(rx) = self.1 && let Ok(value) = rx.await { return value }
+        json!({"kept":self.0})
+    }
+}
+
+impl Machine {
+    // Called inside the child's identity check. The scheduler takes the
+    // same lock before reading the head, never across an exchange.
+    pub(crate) fn keep(&self, command: &Command) -> Result<Receipt,String> {
+        let mut q = self.commands.lock().unwrap();
+        let n = self.sidecars.record()?.keep(command)?;
+        let wait = if q.last.replace(n).is_none() && self.link.borrow().is_some() {
+            let (tx,rx) = oneshot::channel();
+            q.waiting = Some(tx);
+            Some(rx)
+        } else { None };
+        self.output.ready.notify_waiters();
+        Ok(Receipt(n,wait))
+    }
+
+    pub(crate) fn blocked(&self) -> Option<String> {
+        self.commands.lock().unwrap().blocked.clone()
+    }
+
+    pub(super) fn command_ready(&self) -> bool {
+        self.commands.lock().unwrap().last.is_some()
+    }
+
+    // Serialize the cut with both local commits. Closing the one-shot
+    // answers with the number, including before the first turn is taken.
+    pub(super) fn cut(&self) {
+        let mut q = self.commands.lock().unwrap();
+        self.link.send_replace(None);
+        q.waiting = None;
+    }
+
+    pub(super) async fn send_command(&self, table: &str, current: &Link) -> bool {
+        let kept = {
+            let q = self.commands.lock().unwrap();
+            if current.has_changed().unwrap() { return false }
+            q.waiting.as_ref().is_none_or(oneshot::Sender::is_closed)
+        };
+        let result: anyhow::Result<_> = async {
+            let record = self.sidecars.record().map_err(anyhow::Error::msg)?;
+            let row = record.pending().map_err(anyhow::Error::msg)?.expect("the queue has a head");
+            #[cfg(feature = "stand-in")]
+            self.tap(&format!("command {}",row.0));
+            let mut value = client::command(&self.socket,&self.id,table,&row,kept).await?;
+            value.as_object_mut().unwrap().remove("mark");
+            Ok((record,row.0,value))
+        }.await;
+        let mut q = self.commands.lock().unwrap();
+        if current.has_changed().unwrap() { return false }
+        let waiter = q.waiting.take();
+        let saved = result.and_then(|(record,n,value)| {
+            record.answer(n,&value.to_string()).map_err(anyhow::Error::msg)?;
+            if q.last == Some(n) { q.last = None; }
+            q.blocked = None;
+            if let Some(tx) = waiter { let _ = tx.send(value); }
+            Ok(n)
+        });
+        if let Err(error) = &saved {
+            tracing::warn!(%error,"cannot send kept command");
+            if error.is::<client::OrderError>() { q.blocked = Some(error.to_string()); }
+        }
+        drop(q);
+        #[cfg(feature = "stand-in")]
+        match &saved {
+            Ok(n) => self.tap(&format!("saved {n}")),
+            Err(e) => self.tap(&format!("unsaved {e}")),
+        }
+        saved.is_ok()
+    }
+}

@@ -24,6 +24,17 @@ const POST: &str = "/api/chat/post";
 
 impl Rig {
     fn new() -> Self {
+        let r = Self::unbound();
+        r.bind();
+        r
+    }
+
+    fn bind(&self) {
+        let n = &self.w.n;
+        n.b.write(|u| projects::open_machine(n.b, u, &n.me, &self.table, &new_id(), false)).unwrap();
+    }
+
+    fn unbound() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("d");
         node::here(&data, &data, 0);
@@ -36,7 +47,6 @@ impl Rig {
         server.commands.set(http::commands(entry.clone())).unwrap();
         server.reads.set(http::agent_reads(entry.clone())).unwrap();
         let table = new_id();
-        w.n.b.write(|u| projects::open_machine(w.n.b, u, &w.n.me, &table, &new_id(), false)).unwrap();
         Self { w, server, rt, _open: open, entry, table }
     }
 

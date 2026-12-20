@@ -16,6 +16,8 @@ use crate::agents::sidecars::output::{Last, Start};
 use crate::link::client::{Comparison, OutputError, OutputSender, backoff};
 use crate::link::wire::COMPARE;
 
+enum Choice { Command, Output(Turn) }
+
 enum Turn {
     Compare { starts: Vec<Start>, live: bool, retry: Option<Instant> },
     Page { agent: AgentId, live: bool },
@@ -44,7 +46,7 @@ struct Turns {
 pub(super) struct Output {
     turns: Mutex<Turns>,
     pub drained: Notify,
-    ready: Notify,
+    pub(super) ready: Notify,
 }
 
 impl Machine {
@@ -125,13 +127,14 @@ impl Machine {
         self.queue_output(&agent, Some((kind, n)));
     }
 
-    pub(super) async fn output(self: std::sync::Arc<Self>, table: String, mut link: watch::Receiver<Option<mpsc::Sender<Up>>>) {
+    pub(crate) async fn output(self: std::sync::Arc<Self>, table: String, mut link: watch::Receiver<Option<mpsc::Sender<Up>>>) {
         loop {
             if link.borrow_and_update().is_some() {
+                let current = link.clone();
                 tokio::select! {
                     biased;
                     _ = link.changed() => {},
-                    _ = self.walk(&table) => {},
+                    _ = self.walk(&table,&current) => {},
                 }
                 #[cfg(feature = "stand-in")]
                 self.tap("left");
@@ -141,7 +144,7 @@ impl Machine {
         }
     }
 
-    async fn walk(&self, table: &str) {
+    async fn walk(&self, table: &str, current: &super::command::Link) {
         #[cfg(feature = "stand-in")]
         self.tap("walk");
         {
@@ -166,7 +169,51 @@ impl Machine {
         }
         #[cfg(feature = "stand-in")]
         self.tap("walked");
+        let mut available = Some(walk);
+        let mut output = None;
+        let mut command = None;
+        let mut command_first = true;
+        let mut retry = None;
+        let mut wait = backoff();
         loop {
+            // Poll both transfers to completion independently. A busy side
+            // cannot compete for another turn, even with a backlog.
+            let free = command.is_none();
+            tokio::select! {
+                biased;
+                done = async { output.as_mut().unwrap().await }, if output.is_some() => {
+                    output = None;
+                    available = Some(done);
+                }
+                saved = async { command.as_mut().unwrap().await }, if command.is_some() => {
+                    command = None;
+                    if saved {
+                        retry = None;
+                        wait = backoff();
+                    } else {
+                        retry = Some(Instant::now() + wait.after(Duration::ZERO));
+                    }
+                }
+                choice = self.next_turn(&mut available, &mut command_first, free, retry) => {
+                    match choice {
+                        Choice::Command => command = Some(Box::pin(self.send_command(table,current))),
+                        Choice::Output(turn) => {
+                            output = Some(Box::pin(self.transfer(table,available.take().unwrap(),turn)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn next_turn(&self, walk: &mut Option<Walk<'_>>, command_first: &mut bool,
+                       free: bool, retry: Option<Instant>) -> Choice {
+        loop {
+            let ready = self.output.ready.notified();
+            if walk.is_none() && (!free || !self.command_ready()) {
+                ready.await;
+                continue
+            }
             #[cfg(feature = "stand-in")]
             self.tap("schedule");
             let drained = self.output.drained.notified();
@@ -176,23 +223,42 @@ impl Machine {
                 drained.await;
                 continue
             }
-            let ready = self.output.ready.notified();
-            match self.next_output(&mut walk) {
-                Some(Turn::Compare { starts, live, retry }) => self.compare(table,&mut walk,starts,live,retry).await,
-                Some(Turn::Page { agent: a, live }) => {
-                    if walk.stopped.contains(&a) || (!live && !walk.sending.contains_key(&a) && !walk.retries.contains_key(&a)) { continue }
-                    match self.page(table,&mut walk,&a,live).await {
-                        Ok(()) => { walk.retries.remove(&a); }
-                        Err(e) => self.output_error(table,&mut walk,a,live,e).await,
-                    }
-                }
-                None => if let Some(at) = walk.retries.values().map(|(at,_)| *at).min() {
-                    let _ = timeout_at(at, ready).await;
-                } else {
-                    ready.await;
-                },
+            let now = Instant::now();
+            let command = (free && self.command_ready()).then_some(retry.unwrap_or(now));
+            if let Some(choice) = self.choose(walk.as_mut(),command_first,command,now) { return choice }
+            let output = walk.as_ref().and_then(|w| w.retries.values().map(|(at,_)| *at).min());
+            if let Some(at) = output.into_iter().chain(command).min() {
+                let _ = timeout_at(at, ready).await;
+            } else {
+                ready.await;
             }
         }
+    }
+
+    fn choose(&self, walk: Option<&mut Walk<'_>>, command_first: &mut bool,
+              command: Option<Instant>, now: Instant) -> Option<Choice> {
+        let ready = command.is_some_and(|at| at <= now);
+        if (!ready || !*command_first) && let Some(turn) = walk.and_then(|w| self.next_output(w)) {
+            *command_first = true;
+            return Some(Choice::Output(turn))
+        }
+        if !ready { return None }
+        *command_first = false;
+        Some(Choice::Command)
+    }
+
+    async fn transfer<'a>(&'a self, table: &'a str, mut walk: Walk<'a>, turn: Turn) -> Walk<'a> {
+        match turn {
+            Turn::Compare { starts, live, retry } => self.compare(table,&mut walk,starts,live,retry).await,
+            Turn::Page { agent: a, live } => {
+                if walk.stopped.contains(&a) || (!live && !walk.sending.contains_key(&a) && !walk.retries.contains_key(&a)) { return walk }
+                match self.page(table,&mut walk,&a,live).await {
+                    Ok(()) => { walk.retries.remove(&a); }
+                    Err(e) => self.output_error(table,&mut walk,a,live,e).await,
+                }
+            }
+        }
+        walk
     }
 
     async fn compare<'a>(&'a self, table: &'a str, walk: &mut Walk<'a>, mut starts: Vec<Start>, live: bool, retry: Option<Instant>) {
@@ -352,5 +418,71 @@ impl Machine {
             OutputError::Refused(_) => { walk.stopped.insert(agent); }
             OutputError::Source(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::Fresh;
+
+    fn machine() -> (tempfile::TempDir,std::sync::Arc<Machine>) {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("machine");
+        let lock = crate::node::machine_lock(&data).unwrap();
+        let m = Machine::new(crate::ids::MachineId::parse(&workriver_unit::new_id()).unwrap(),
+            root.path().join("api.sock"), crate::agents::sidecars::Settings {
+                data, command: vec![], port: 0, path: String::new(), tag: "test".into(), bounds: Default::default(),
+            }, lock).unwrap();
+        (root,m)
+    }
+
+    #[test]
+    fn a_ready_command_alternates_with_each_page_or_batch_and_backoff_yields() {
+        let (_root,m) = machine();
+        let mut w = Walk::default();
+        let mut command_first = true;
+        let batch = vec![(AgentId::new(),1); COMPARE];
+        w.old.push_back(Turn::Compare { starts:batch,live:false,retry:None });
+        for _ in 0..3 { m.queue_output(&AgentId::new(),None); }
+        let now = Instant::now();
+        let mut choose = |when| m.choose(Some(&mut w),&mut command_first,Some(when),now);
+        assert!(matches!(choose(now),Some(Choice::Command)));
+        assert!(matches!(choose(now),Some(Choice::Output(Turn::Page { .. }))));
+        assert!(matches!(choose(now + Duration::from_secs(1)),Some(Choice::Output(Turn::Page { .. }))));
+        assert!(matches!(choose(now),Some(Choice::Command)));
+        assert!(matches!(choose(now),Some(Choice::Output(Turn::Page { .. }))));
+        assert!(matches!(choose(now),Some(Choice::Command)));
+        assert!(matches!(choose(now),Some(Choice::Output(Turn::Compare { starts,.. })) if starts.len()==COMPARE));
+        assert!(matches!(choose(now),Some(Choice::Command)));
+        assert!(matches!(choose(now),Some(Choice::Command)));
+    }
+
+    #[tokio::test]
+    async fn a_commit_at_empty_wakes_the_sender_but_reports_still_go_first() {
+        use futures_util::FutureExt;
+        let (_root,m) = machine();
+        let weak = std::sync::Arc::downgrade(&m);
+        let a = AgentId::new();
+        let agent = a.clone();
+        m.sidecars.gate(crate::agents::sidecars::Gates {
+            output: Some(std::sync::Arc::new(move |at| if at == "empty" {
+                let m = weak.upgrade().unwrap();
+                m.keep(&crate::store::machine::Command {
+                    agent:agent.clone(),generation:1,operation:"post".into(),method:"POST".into(),
+                    path:"/api/chat/post".into(),content_type:None,filenames:vec![],body:b"{}".to_vec(),
+                }).unwrap();
+            })), ..Default::default()
+        });
+        let mut walk = Some(Walk::default());
+        let mut first = true;
+        assert!(matches!(m.next_turn(&mut walk,&mut first,true,None).now_or_never(),Some(Choice::Command)));
+        m.queue.put(Event::Look { agent:a.clone() });
+        m.queue_output(&a,None);
+        let turn = m.next_turn(&mut walk,&mut first,true,None);
+        tokio::pin!(turn);
+        assert!(turn.as_mut().now_or_never().is_none());
+        m.queue.next_machine(|_,empty| { assert!(empty); m.output.drained.notify_waiters(); });
+        assert!(matches!(turn.now_or_never(),Some(Choice::Output(Turn::Page { .. }))));
     }
 }

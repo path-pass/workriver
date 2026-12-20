@@ -125,6 +125,11 @@ impl Record {
             "size":size, "filenames":filenames, "outcome":outcome })))
     }
 
+    pub fn last_pending(&self) -> Result<Option<i64>, String> {
+        self.with(|c| c.query_row("SELECT seq FROM command WHERE outcome IS NULL ORDER BY seq DESC LIMIT 1",
+            [], |row| row.get(0)).optional())
+    }
+
     pub fn pending(&self) -> Result<Option<(i64, String, Command)>, String> {
         let row = self.with(|c| c.query_row(
             "SELECT seq,mark,agent_id,generation,operation,method,path,content_type,filenames,body

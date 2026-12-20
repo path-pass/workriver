@@ -4,7 +4,7 @@ use axum::{Router, extract::State, http::{HeaderMap,header}, routing::get};
 use super::sidecar::bearer;
 use crate::machine::Machine;
 use axum::{Json, body::{Body, to_bytes}, extract::{MatchedPath, Path, Request}, http::StatusCode as S, routing::post};
-use serde_json::{Value, json};
+use serde_json::Value;
 use crate::store::machine::Command;
 
 // Built separately until the agent port moves to the machine.
@@ -20,7 +20,11 @@ async fn kept(State(m): State<Arc<Machine>>, Path(seq): Path<i64>, headers: Head
     tokio::task::spawn_blocking(move || {
         let row = m.sidecars.sender(&token,|a,_| m.sidecars.record()?.kept(a,seq))
             .ok_or(S::UNAUTHORIZED)?.map_err(|_| S::SERVICE_UNAVAILABLE)?;
-        row.map(Json).ok_or(S::NOT_FOUND)
+        let mut row = row.ok_or(S::NOT_FOUND)?;
+        if row["outcome"].is_null() && let Some(reason) = m.blocked() {
+            row["blocked"] = Value::String(reason);
+        }
+        Ok(Json(row))
     }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)?
 }
 
@@ -43,13 +47,13 @@ async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, req: Request) -
     let filenames = if path == super::answer::POST_ROUTE {
         super::chat::filenames(Request::from_parts(head,Body::from(bytes.clone()))).await.map_err(|e| e.status())?
     } else { vec![] };
-    tokio::task::spawn_blocking(move || {
-        let seq = m.sidecars.sender(&token, |a,g| m.sidecars.record()?.keep(&Command {
+    let receipt = tokio::task::spawn_blocking(move || {
+        m.sidecars.sender(&token, |a,g| m.keep(&Command {
             agent:a.clone(), generation:g, operation:route.as_str().to_owned(), method:"POST".into(),
             path, content_type, filenames, body:bytes.to_vec(),
-        })).ok_or(S::UNAUTHORIZED)?.map_err(|_| S::SERVICE_UNAVAILABLE)?;
-        Ok(Json(json!({"kept":seq})))
-    }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)?
+        })).ok_or(S::UNAUTHORIZED)?.map_err(|_| S::SERVICE_UNAVAILABLE)
+    }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)??;
+    Ok(Json(receipt.answer().await))
 }
 
 async fn query(State(m): State<Arc<Machine>>, req: Request) -> Result<axum::response::Response,S> {
