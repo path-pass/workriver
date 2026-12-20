@@ -150,37 +150,41 @@ pub struct Post {
 /// posted, its files once (page.md P5, 21.2): nothing is routed or written. Returns the
 /// message's id.
 pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, p: &Post) -> Result<MessageId, Error> {
-    b.write(|unit| {
-        let view = B::view(unit);
-        let pr = c.principal(view)?;
-        let project = match &p.place.channel {
-            Channel::Project(id) => id.clone(),
-            Channel::Intent(i) => work::intent(b, view, i)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("intent {i}")).with("what", &"intent").with("id", i)))?.project,
-        };
-        let target = Target::place(&project, p.place.clone());
-        authorize(&pr, Action::ChatPost, &target)?;
-        if !p.files.is_empty() {
-            authorize(&pr, Action::AttachmentAdd, &target)?;
-        }
-        let scope = access_chat::scope(&pr)?;
-        if let Some(d) = &p.draft
-            && let Some(m) = chat.drafted(view, &scope, d.as_str())?
-        {
-            return Ok(m);
-        }
-        let team = match &p.place.channel {
-            Channel::Intent(i) => work::team_of(b, view, i)?,
-            Channel::Project(_) => None,
-        };
-        let named = match p.to.as_ref().and_then(Recipient::agent) {
-            Some(id) => agents::agent(b, view, id)?.map(|a| agents::reference(&a)),
-            None => None,
-        };
-        let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
-        let m = routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?;
-        files::attach(b, unit, &m, &p.files)?;
-        Ok(m)
-    })
+    b.write(|unit| post_in(b, chat, unit, c, p))
+}
+
+pub(crate) fn post_in<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(
+    b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, c: &Caller<'_, B>, p: &Post,
+) -> Result<MessageId, Error> {
+    let view = B::view(unit);
+    let pr = c.principal(view)?;
+    let project = match &p.place.channel {
+        Channel::Project(id) => id.clone(),
+        Channel::Intent(i) => work::intent(b, view, i)?.ok_or_else(|| Error::Missing(Why::new("not_found", format!("intent {i}")).with("what", &"intent").with("id", i)))?.project,
+    };
+    let target = Target::place(&project, p.place.clone());
+    authorize(&pr, Action::ChatPost, &target)?;
+    if !p.files.is_empty() {
+        authorize(&pr, Action::AttachmentAdd, &target)?;
+    }
+    let scope = access_chat::scope(&pr)?;
+    if let Some(d) = &p.draft
+        && let Some(m) = chat.drafted(view, &scope, d.as_str())?
+    {
+        return Ok(m);
+    }
+    let team = match &p.place.channel {
+        Channel::Intent(i) => work::team_of(b, view, i)?,
+        Channel::Project(_) => None,
+    };
+    let named = match p.to.as_ref().and_then(Recipient::agent) {
+        Some(id) => agents::agent(b, view, id)?.map(|a| agents::reference(&a)),
+        None => None,
+    };
+    let routed = access_chat::routing(&scope, &p.place, p.to.as_ref(), &PlaceFacts { team }, named.as_ref())?;
+    let m = routed.post(chat, unit, &scope, p.place.clone(), &p.text, None, p.draft.as_ref().map(DraftId::as_str))?;
+    files::attach(b, unit, &m, &p.files)?;
+    Ok(m)
 }
 
 /// W25: the user asks to take back their message (inputs.md 1.5), in one unit: chat sets

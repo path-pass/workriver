@@ -450,6 +450,7 @@ pub struct Caller<'a, B: Backend> {
 #[derive(Clone)]
 enum Calling {
     Credential(Credential, Connection),
+    Kept(AgentId),
     Workriver,
 }
 
@@ -469,7 +470,7 @@ impl<'a, B: Backend> Caller<'a, B> {
     pub fn bound(&self) -> Option<&Bound> {
         match &self.who {
             Calling::Credential(c, _) => Some(c.bound()),
-            Calling::Workriver => None,
+            Calling::Workriver | Calling::Kept(_) => None,
         }
     }
 
@@ -478,11 +479,25 @@ impl<'a, B: Backend> Caller<'a, B> {
         Caller { who: Calling::Workriver, facts: None }
     }
 
+    /// The machine has already identified the agent. Its old token need not
+    /// survive, but the current row and its blind assignment still govern.
+    pub(crate) fn kept(agent: AgentId, facts: &'a dyn Facts<B>) -> Self {
+        Self { who: Calling::Kept(agent), facts: Some(facts) }
+    }
+
     /// The principal, bound to the records as `view` holds them, its facts read through
     /// [`Facts`] in that view. It lives no longer than the view: it decides only there.
     pub fn principal<'v>(&self, view: &'v B::View<'_>) -> Result<Principal<'v>, Error> {
         let (c, connection) = match &self.who {
             Calling::Workriver => return Ok(Principal::workriver()),
+            Calling::Kept(id) => {
+                let facts = self.facts.expect("kept agent facts");
+                let row = facts.agent(view, id)?.ok_or_else(|| no_such_agent(id))?;
+                let agent = live(id, row.agent.generation, Some(&row))?;
+                let blind = row.blind.as_ref().map(|t| facts.blind(view, t)).transpose()?;
+                consistent(agent, blind.as_ref())?;
+                return Ok(Principal::new(Inner::Agent { agent: agent.clone(), blind }));
+            }
             Calling::Credential(c, connection) => (c, connection),
         };
         let facts = self.facts.ok_or_else(|| Error::NotAuthenticated(Why::new("access.no_facts", "no facts to bind with")))?;

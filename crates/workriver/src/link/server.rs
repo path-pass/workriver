@@ -1,4 +1,5 @@
 //! The data service's listener (machines.md 3.1).
+pub(crate) mod command;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::ErrorKind;
@@ -60,6 +61,7 @@ impl Listener {
 
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
         let app = Router::new().route(wire::ENDPOINT, get(upgrade))
+            .route("/api/v1/command", post(command::receive))
             .route("/api/v1/sidecar", post(sidecar))
             .route("/api/v1/output", post(output))
             .route("/api/v1/outcome", post(outcome))
@@ -168,6 +170,7 @@ struct Bound {
 #[cfg(feature = "stand-in")]
 #[derive(Default)]
 pub struct Gates {
+    pub(crate) command_test: OnceLock<Box<dyn Fn(i64, &str, u16) + Send + Sync>>,
     pub output_requested: OnceLock<()>,
     pub answering_output: OnceLock<Box<dyn Fn() -> Option<u16> + Send + Sync>>,
     pub checked: OnceLock<Arc<dyn Fn(Conn) + Send + Sync>>,
@@ -178,6 +181,7 @@ pub struct Gates {
 }
 
 pub struct Server {
+    pub(crate) commands: OnceLock<Router>,
     db: Arc<Sqlite>,
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
     bind: tokio::sync::Mutex<()>,
@@ -196,7 +200,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, bind: Default::default(), opening: Default::default(), data: Default::default(),
+        Self { db, commands: OnceLock::new(), bind: Default::default(), opening: Default::default(), data: Default::default(),
             #[cfg(feature = "dev")]
             opening_result: Default::default(),
             next: AtomicU64::new(1),

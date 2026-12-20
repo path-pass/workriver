@@ -184,15 +184,18 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Admitted<S> {
 
 /// The local listener's routes, one line a file of them.
 pub fn router(entry: Arc<Entry>, runtime: Arc<dyn Attach>) -> Router {
-    routes(sidecar::routes().layer(axum::Extension(runtime)), entry)
+    routes(sidecar::routes().layer(axum::Extension(runtime)).merge(chat::posts()), entry)
 }
 
 pub(crate) fn data_router(entry: Arc<Entry>, link: Arc<crate::link::server::Server>) -> Router {
-    routes(projects::harnesses(link), entry)
+    // Share only the operations a machine may submit. No user or session routes.
+    let posts = chat::posts();
+    assert!(link.commands.set(guarded(posts.clone(), entry.clone())).is_ok());
+    routes(projects::harnesses(link).merge(posts), entry)
 }
 
 fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
-    router
+    let router = router
         .merge(session::routes())
         .merge(projects::routes())
         .merge(inputs::routes())
@@ -206,7 +209,12 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
         .merge(team::routes())
         .merge(names::routes())
         .merge(needs::routes())
-        .merge(shell::routes())
+        .merge(shell::routes());
+    guarded(router, entry)
+}
+
+fn guarded(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
+    router
         .layer(from_fn_with_state(Arc::clone(&entry), answer::guard))
         .with_state(entry)
 }

@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 use crate::store::Sqlite;
+use crate::link::server::command::Kept;
 use workriver_unit::{Fault, FaultKind};
 
 use super::Entry;
@@ -202,22 +203,37 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// module function it is handed binds it in its own unit or view. A request with no token, or
 /// a token that is nobody, is refused here.
 pub struct Called {
+    kept: Option<Arc<Kept>>,
     pub caller: Caller<'static, Sqlite>,
     /// The token as given: signing out names it.
     pub token: String,
+}
+
+impl Called {
+    pub(super) fn write<T: Serialize>(&self, parts: crate::node::Parts,
+        f: impl Fn(&mut crate::store::Unit<'_>) -> Result<T, access::Error>) -> Result<T, Refusal> {
+        use workriver_unit::Backend;
+        match &self.kept {
+            Some(k) => k.write(parts, f),
+            None => Ok(parts.b.write(f)?),
+        }
+    }
 }
 
 impl FromRequestParts<Arc<Entry>> for Called {
     type Rejection = Refusal;
 
     async fn from_request_parts(head: &mut Head, e: &Arc<Entry>) -> Result<Called, Refusal> {
+        if let Some(k) = head.extensions.get::<Arc<Kept>>() {
+            return Ok(Called { caller: Caller::kept(k.agent.clone(), e.parts.facts), kept: Some(k.clone()), token: String::new() })
+        }
         let Some(token) = bearer(&head.headers).map(str::to_string) else {
             return Err(Refusal::not_authenticated("http.no_bearer", "this needs a bearer token: sign in"));
         };
         let (b, facts) = (e.parts.b, e.parts.facts);
         let given = token.clone();
         let credential = blocking(move || access::authenticate(b, &given).map_err(Refusal::from)).await?;
-        Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token })
+        Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token, kept: None })
     }
 }
 
@@ -256,7 +272,8 @@ pub const MOST_NAME: usize = 255;
 /// check [`Called`] makes, made here before any of the body is read), every route's for any
 /// other request, a post without a token included. A token that names nobody is refused as
 /// [`Called`] refuses it.
-async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap) -> Result<(usize, Duration), Refusal> {
+async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap, kept: bool) -> Result<(usize, Duration), Refusal> {
+    if path == POST_ROUTE && kept { return Ok(POST_BUDGET) }
     let Some(token) = bearer(headers).filter(|_| path == POST_ROUTE).map(str::to_string) else {
         return Ok((BODY_MOST, BODY_WITHIN));
     };
@@ -312,7 +329,7 @@ async fn checked(State(e): State<Arc<Entry>>, request: Request, next: Next) -> R
         return Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.host_not_loopback", "this service answers only to 127.0.0.1, localhost or [::1]").into_response();
     }
     let api = is_api(request.uri().path());
-    let (most, within) = match budget(&e, request.uri().path(), request.headers()).await {
+    let (most, within) = match budget(&e, request.uri().path(), request.headers(), request.extensions().get::<Arc<Kept>>().is_some()).await {
         Ok(b) => b,
         Err(refused) => return refused.into_response(),
     };

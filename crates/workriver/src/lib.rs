@@ -36,3 +36,9 @@ pub mod settings;
 pub mod store;
 pub mod views;
 pub mod work;
+
+#[cfg(test)]
+extern crate self as workriver;
+#[cfg(test)]
+#[path = "../tests/commands/mod.rs"]
+mod commands;
