@@ -455,6 +455,8 @@ fn unwritable_attachment_directory_leaves_no_decision() {
     std::fs::create_dir_all(&dir).unwrap();
     let was = std::fs::metadata(&dir).unwrap().permissions();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(std::fs::File::create(dir.join("probe")).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied),
+        "expected PermissionDenied: this test needs an account bound by mode bits (not root)");
     let post = r.post();
     let body = format!("--B\r\nContent-Disposition: form-data; name=\"post\"\r\n\r\n{post}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nabc\r\n--B--\r\n");
     let id = r.retry_after_handled("hello", "multipart/form-data; boundary=B", &body, move || {

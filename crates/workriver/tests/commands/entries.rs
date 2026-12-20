@@ -49,6 +49,36 @@ impl Rig {
     }
 }
 
+// Hold the first copy after its pre-read until the second commits the same number.
+#[test]
+fn same_number_copies_recheck_the_decision_in_the_write() {
+    let r = Rig::new();
+    let h = r.command(&r.w.manager.id, &format!("/api/projects/{}/todos", r.w.project));
+    let body = r#"{"title":"once"}"#;
+    let (ready, reached) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let first = std::sync::atomic::AtomicBool::new(true);
+    r.server.gates.command_test.set(Box::new(move |_, stage, _| {
+        if stage == "ready" && first.swap(false, Relaxed) {
+            ready.send(()).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+        }
+    })).ok().unwrap();
+    let held = r.begin(&h, body);
+    reached.recv().unwrap();
+    let second = r.send(&h, body, 200);
+    let n = &r.w.n;
+    let decision = || n.b.read(|v| projects::last_command(n.b, v, &n.me)).unwrap();
+    let saved = decision();
+    r.one("SELECT count(*) FROM todo WHERE id=?1", &[second["recorded"].as_str().unwrap()]);
+    assert_eq!(serde_json::from_str::<Value>(saved.2.as_ref().unwrap()).unwrap(), json!({"recorded":second["recorded"]}));
+    resume.send(()).unwrap();
+    assert_eq!(Rig::answer(held, &h, 200), second);
+    r.one("SELECT count(*) FROM todo", &[]);
+    assert_eq!(decision(), saved);
+}
+
 #[test]
 fn todo_start_and_answer_roll_back_together() {
     let r = Rig::new();
