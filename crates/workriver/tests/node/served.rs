@@ -127,7 +127,7 @@ impl Pair {
                 Ok(left) => left,
                 Err(e) => break Err(e),
             };
-            let open = self.port != 0 && std::net::TcpListener::bind(("127.0.0.1", self.port)).is_err();
+            let open = self.port != 0 && node::reserve_again(self.port).is_err();
             if left.is_empty() && !open {
                 break Ok(());
             }

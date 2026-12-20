@@ -108,6 +108,7 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
 }
 
 struct Service {
+    machine_port: Option<u16>,
     child: Child,
     born: Option<u64>,
 }
@@ -120,7 +121,8 @@ impl Service {
     fn start_with(root: &Path, role: &str, port: u16, point: &str, old: &[&str]) -> Self {
         let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point)
             .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
-        let service = Self { born: start(child.id()), child };
+        let machine_port = (role == "--link-machine-service").then_some(port);
+        let service = Self { machine_port, born: start(child.id()), child };
         assert!(service.born.is_some(), "the new child's start time");
         service
     }
@@ -137,6 +139,7 @@ impl Service {
         self.check();
         self.child.kill().unwrap();
         assert_eq!(self.child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        if let Some(port) = self.machine_port { node::reserve_again(port).unwrap(); }
     }
 }
 
