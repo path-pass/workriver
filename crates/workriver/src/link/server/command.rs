@@ -226,3 +226,10 @@ fn command_at(server: &Server, seq: i64, stage: &'static str, status: u16) {
         f(seq, stage, status)
     }
 }
+
+// A cut test distinguishes a cancelled first copy from one that committed
+// without its caller. The resend stays outside the service until then.
+#[cfg(all(test, feature = "stand-in"))]
+impl Drop for Kept {
+    fn drop(&mut self) { command_at(&self.server,self.head.seq,"released",0); }
+}

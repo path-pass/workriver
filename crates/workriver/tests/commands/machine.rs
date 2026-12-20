@@ -23,12 +23,32 @@ impl Drop for Child {
 }
 
 fn start(r: &Rig, m: &Arc<Machine>, generation: u32) -> Child {
-    let l = Launch {
-        agent: r.w.manager.id.clone(), generation, role: access::Role::Manager,
+    start_as(r,m,generation,&r.w.manager)
+}
+
+fn launch(r: &Rig, generation: u32, who: &access::AgentRef) -> Launch {
+    Launch {
+        agent: who.id.clone(), generation, role: access::Role::Manager,
         project: r.w.project.clone(), intent: None, name: "manager".into(), harness: "codex".into(),
         harness_path: Some("/bin/sh".into()), model: None, dir: "/".into(), resume: None,
-        agent_token: Secret::read(r.w.n.agent_token(&r.w.manager)).unwrap(), sidecar_token: Secret::sample(),
-    };
+        agent_token: Secret::read(r.w.n.agent_token(who)).unwrap(), sidecar_token: Secret::sample(),
+    }
+}
+
+#[test]
+fn a_failed_spawn_never_grants_the_agent_a_local_write() {
+    let r = Rig::new();
+    let missing = r.w.n.data.join("absent");
+    let m = Machine::open_with(&r.w.n.data,0,vec![missing.into_os_string()]).unwrap();
+    let l = launch(&r,1,&r.w.manager);
+    m.sidecars.start(l.clone(),&mut Vec::new());
+    assert!(matches!(m.queue.next_report(),Event::Report { report:Report::Spawned(Err(_),_),.. }));
+    r.rt.block_on(call(&m,request("POST",POST,&l.agent_token,"application/json",r.post()),401));
+    assert!(m.sidecars.record().unwrap().pending().unwrap().is_none());
+}
+
+fn start_as(r: &Rig, m: &Arc<Machine>, generation: u32, who: &access::AgentRef) -> Child {
+    let l = launch(r,generation,who);
     m.sidecars.start(l.clone(), &mut Vec::new());
     loop {
         match m.queue.next_report() {
@@ -315,3 +335,5 @@ fn a_cut_after_saving_cannot_change_the_answer_already_given() {
     assert!(r.rt.block_on(receipt.answer())["recorded"].is_string());
     sender.abort();
 }
+
+mod transfer;
