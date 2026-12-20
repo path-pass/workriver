@@ -1150,8 +1150,9 @@ up. Restart the killed service on its own files. There are 16 controls and
 (sidecar.md 14.1.1, C1). `link_late_holder`, `old_*` and `link_restart_rows`
 check old processes, exceptions and which agents can resume. The consumer,
 sidecar and store tests cover local transaction and file boundaries.
-Separate checks cover repeated orders, late reports and a lost HTTP
-confirmation for an `End` result.
+Separate checks cover repeated orders and late reports. For `Start`, `End`
+and `Sweep`, `a_lost_confirmation_repeats_the_same_outcome_after_the_pause`
+checks the first retry and its delay against a test listener.
 A local check does not imply a kill of each service at that point.
 
 - `link/tests.rs` checks table ownership after removal, replacement of a binding
@@ -1163,6 +1164,16 @@ A local check does not imply a kill of each service at that point.
   covers the other proof and the result that ended offline. Neither proof
   permits local removal. The pause tests hold background work and resume it.
   The page tests use the development sign-in.
+
+**L3 report tests.** The user chose to check each report after commit.
+For each of `Start`, `End` and `Sweep`, the control forwards the whole
+answer. The next cut drops it. D-Start, D-End and D-Sweep also kill and
+restart the data service at that point. The machine stays up. Before
+dropping the answer the test reads back the failed spawn, the launch
+ended before spawn (`NoChild` with `not_started`), or the user's sweep
+receipt. A signal alone would leave the launch for a later observation.
+The same request must come again before the sender finishes. Check the
+machine's execution count and the stored result again after confirmation.
 
 **Not cut in L1.**
 
@@ -1181,9 +1192,7 @@ A local check does not imply a kill of each service at that point.
   `a_close_waits_while_the_sidecar_is_neither_bound_nor_known_dead` checks the wait.
   `a_close_with_the_sidecar_dead_is_effect_by_the_sweep_and_every_other_row_stays`
   checks the sweep after death.
-- In L3 lose the confirmation after commit for each kind of order
-  (`Start`, `End`, `Sweep`). `a_lost_confirmation_repeats_the_same_outcome_after_the_pause`
-  uses `End`. D-C5 covers a late sweep report after settlement. In L8 kill the machine service after
+- D-C5 covers a late sweep report after settlement. In L8 kill the machine service after
   the end signal and before its result is recorded. D-T3 kills the data service there.
   M-T2 kills the machine service after the result is recorded. L1 has no M-T3.
 

@@ -740,15 +740,26 @@ async fn only_one_complete_sidecar_answer_within_the_deadline_admits() {
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_confirmation_repeats_the_same_outcome_after_the_pause() {
+    use crate::agents::{CloseOutcome, Killed, Swept};
+    let agent = AgentId::parse(&new_id()).unwrap();
+    for result in [
+        wire::Outcome::Start { agent: agent.clone(), generation: 3, result: Ok(crate::agents::ChildId(1)),
+            before: CloseOutcome::default(), left: Ok(None) },
+        wire::Outcome::End { agent, generation: 3, result: Killed::Signalled, not_started: false },
+        wire::Outcome::Sweep(Swept { action: ActionId(format!("order:{}", new_id())), of: None,
+            outcome: vec![], incomplete: vec![], superseded: false, failed: None }),
+    ] {
+        repeat_after_loss(result).await;
+    }
+}
+
+async fn repeat_after_loss(result: wire::Outcome) {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("api.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     let m = machine();
     let table = new_id();
-    let result = wire::Outcome::End {
-        agent: AgentId::parse(&new_id()).unwrap(), generation: 3, result: crate::agents::Killed::Signalled, not_started: false,
-    };
     let expected = serde_json::to_vec(&result).unwrap();
     let serve = async {
         let receive = async || {
@@ -757,6 +768,7 @@ async fn a_lost_confirmation_repeats_the_same_outcome_after_the_pause() {
             let mut head = String::new();
             while !head.ends_with("\r\n\r\n") { assert_ne!(read.read_line(&mut head).await.unwrap(), 0); }
             assert!(head.starts_with("POST /api/v1/outcome HTTP/1.1\r\n"));
+            assert!(head.contains(&format!("x-workriver-machine: {m}\r\n")));
             assert!(head.contains(&format!("x-workriver-command-table: {table}\r\n")));
             let mut body = vec![0; expected.len()];
             read.read_exact(&mut body).await.unwrap();

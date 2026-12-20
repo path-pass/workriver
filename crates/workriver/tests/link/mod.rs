@@ -37,6 +37,9 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "Start", step: 3, data: Some("D-Start"), machine: None },
+    Row { point: "End", step: 3, data: Some("D-End"), machine: None },
+    Row { point: "Sweep", step: 3, data: Some("D-Sweep"), machine: None },
     Row { point: "O5", step: 2, data: Some("D-O5"), machine: None },
     Row { point: "O1", step: 2, data: Some("D-O1"), machine: None },
     Row { point: "O1M", step: 2, data: None, machine: Some("M-O1") },
@@ -67,7 +70,13 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
     let mut points = Vec::new();
     for row in ROWS {
         let selected = |name: &str| args.iter().any(|a| a == name || a == "all");
-        let cuts: Vec<_> = [row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
+        let lost = match row.point {
+            "Start" => Some("link_start_confirmation_lost"),
+            "End" => Some("link_end_confirmation_lost"),
+            "Sweep" => Some("link_sweep_confirmation_lost"),
+            _ => None,
+        };
+        let cuts: Vec<_> = [lost, row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
         if cuts.is_empty() && !selected(row.point) && !selected("control") {
             continue;
         }
@@ -349,6 +358,23 @@ pub fn data_service(args: &[String]) -> i32 {
             std::thread::park();
         }
     }
+    if matches!(point, "Start" | "End" | "Sweep") {
+        let c = Case::build(opened, data, port, None, false, false);
+        let u = c.users.as_ref().unwrap();
+        publish_marker(root.join("prepared"), u.manager.as_str()).unwrap();
+        c.until("machine registered", End::Input, || bound.bound(&c.n.me));
+        if point == "Sweep" {
+            c.n.raw().execute_batch(
+                "CREATE TABLE receipts(id TEXT);
+                 CREATE TRIGGER saw_receipt AFTER UPDATE OF result ON sweep
+                 BEGIN INSERT INTO receipts VALUES(NEW.id); END;"
+            ).unwrap();
+            user_sweep(&c);
+        } else {
+            workriver::projects::start_manager_again(c.b(), &u.user, &u.project, |_| Ok(true)).unwrap();
+        }
+        loop { std::thread::park(); }
+    }
     if point.starts_with('O') {
         let mut case = Case::build(opened, data, port, None, false, false);
         case.until("machine registered", End::Input, || bound.bound(&case.n.me));
@@ -599,7 +625,8 @@ fn run(point: &str, cut: Option<&str>) {
     owner.data = root.join("machine");
     let machine_dir = &owner.data;
     node::here(&data, &data, 0);
-    node::here(machine_dir, &data, 0);
+    let report = matches!(point, "Start" | "End" | "Sweep");
+    node::here(machine_dir, if report { &root } else { &data }, 0);
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
@@ -617,6 +644,7 @@ fn run(point: &str, cut: Option<&str>) {
     run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
+    if report { return confirmation(&mut run, &root, port, point, cut) }
     if point == "OSource" { return output::unreadable(&mut run, &root, &gate) }
     if point.starts_with('O') {
         return output::interrupt(&mut run, &root, port, gate, point, cut)
@@ -1311,6 +1339,16 @@ pub fn outcome_failed_commit() {
     sweep_report(Refusal::FailedCommit);
 }
 
+fn user_sweep(c: &Case) -> workriver::inputs::Sweep {
+    let user = &c.users.as_ref().unwrap().user;
+    let entry = agents::Entry {
+        pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()),
+        agent: c.names.lead.clone(), sidecar: false, fence: None, command: "none".into(),
+    };
+    let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
+    workriver::inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap()
+}
+
 fn sweep_report(first: Refusal) {
     use workriver::inputs::{self, InputView};
     use workriver_unit::new_id;
@@ -1318,12 +1356,7 @@ fn sweep_report(first: Refusal) {
     let table = new_id();
     let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
     let user = &c.users.as_ref().unwrap().user;
-    let entry = agents::Entry {
-        pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()),
-        agent: c.names.lead.clone(), sidecar: false, fence: None, command: "none".into(),
-    };
-    let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
-    let sweep = inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap();
+    let sweep = user_sweep(&c);
     let order = inputs::order(&sweep.id);
     let frame = down(&c, "sweep order", End::Input, &mut ws);
     assert_eq!(frame["Order"]["Sweep"][0], json!(order));
@@ -1365,6 +1398,134 @@ pub fn processes_other_table() {
         c.until("the process list returned", End::Input, || read.is_finished().then_some(()));
         assert_eq!(read.join().unwrap(), Ok(seen));
     });
+}
+
+// Pass the link and unrelated traffic through unchanged. Hand the test the
+// whole outcome before forwarding it, so it can check both sides of the commit.
+fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<&str>) {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{UnixListener, UnixStream};
+    let data = root.join("data");
+    let manager = AgentId::parse(&fs::read_to_string(root.join("prepared")).unwrap()).unwrap();
+    let socket = data.join("api.sock");
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let listener = Arc::new(rt.block_on(async { UnixListener::bind(root.join("api.sock")).unwrap() }));
+    let next = || {
+        let listener = listener.clone();
+        let socket = socket.clone();
+        rt.spawn(async move {
+            loop {
+                let mut client = BufReader::new(listener.accept().await.unwrap().0);
+                let mut head = String::new();
+                assert_ne!(client.read_line(&mut head).await.unwrap(), 0);
+                let mut server = UnixStream::connect(&socket).await.unwrap();
+                if head != "POST /api/v1/outcome HTTP/1.1\r\n" {
+                    server.write_all(head.as_bytes()).await.unwrap();
+                    tokio::spawn(async move { let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await; });
+                    continue
+                }
+                while !head.ends_with("\r\n\r\n") { assert_ne!(client.read_line(&mut head).await.unwrap(), 0); }
+                let n = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
+                let mut body = vec![0; n];
+                client.read_exact(&mut body).await.unwrap();
+                return (client.into_inner(), server, head, body)
+            }
+        })
+    };
+    let confirmed = || output::trace(root).lines().any(|s| s.starts_with("confirmed "));
+    let receive = |run: &Run| {
+        let task = next();
+        run.until("same outcome before sender completion", End::Event, || {
+            assert!(!confirmed(), "{point} sender ended without confirmation");
+            task.is_finished().then_some(())
+        });
+        rt.block_on(task).unwrap()
+    };
+    let send = |run: &Run, mut server: UnixStream, head: &str, body: &[u8]| {
+        let request = [head.as_bytes(), body].concat();
+        let task = rt.spawn(async move {
+            server.write_all(&request).await.unwrap();
+            let mut answer = String::new();
+            server.read_to_string(&mut answer).await.unwrap();
+            answer
+        });
+        run.until("complete outcome answer", End::Event, || task.is_finished().then_some(()));
+        let answer = rt.block_on(task).unwrap();
+        let (headers, bytes) = answer.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("HTTP/1.1 200 ") && headers.lines().any(|h| h.eq_ignore_ascii_case("content-length: 2")));
+        assert_eq!(bytes, "ok");
+        assert!(!confirmed(), "{point} sender ended before the answer was released");
+        answer
+    };
+
+    let (mut client, server, head, body) = receive(run);
+    assert!(head.contains(&format!("x-workriver-machine: {}\r\n", node::A)));
+    let message: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let result = &message[point];
+    let (action, execution, expected) = if point == "Sweep" {
+        let swept: agents::Swept = serde_json::from_value(result.clone()).unwrap();
+        assert_eq!(swept.as_close().unverifiable[0].pid, 999_999);
+        let id = swept.action.0.strip_prefix("order:").unwrap();
+        let progress: String = ro(&data).query_row("SELECT progress FROM sweep WHERE id=?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(progress, "accepted");
+        (swept.action.clone(), "termed", swept.as_close().json())
+    } else {
+        assert_eq!(result["agent"], manager.as_str());
+        assert_eq!(result["generation"], 2);
+        assert_eq!(ro_agent(&data, &manager).unwrap(), (2, "starting".into()));
+        if point == "Start" {
+            let error = result["result"]["Err"]["Failed"].as_str().unwrap();
+            assert!(error.contains("sidecar cannot be started"));
+            (ActionId::launch(&manager, 2), "marked", error.to_owned())
+        } else {
+            assert_eq!(result["result"], "NoChild");
+            assert_eq!(result["not_started"], true);
+            (ActionId(format!("end:{manager}/2")), "end:done", "the launch deadline passed before its sidecar was started".into())
+        }
+    };
+    let check = || {
+        let db = ro(&data);
+        let stored: String = if let Some(id) = action.0.strip_prefix("order:") {
+            let count: u32 = db.query_row("SELECT count(*) FROM receipts WHERE id=?1", [id], |r| r.get(0)).unwrap();
+            assert_eq!(count, 1);
+            db.query_row("SELECT result FROM sweep WHERE id=?1 AND progress='confirmed'", [id], |r| r.get(0)).unwrap()
+        } else {
+            let count: u32 = db.query_row("SELECT count(*) FROM message WHERE text=?1",
+                [format!("Agent {manager} could not start.")], |r| r.get(0)).unwrap();
+            assert_eq!(count, 1);
+            db.query_row("SELECT start_error FROM agent WHERE id=?1 AND generation=2 AND state='stopped'",
+                [manager.as_str()], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(stored, expected);
+        let log = output::trace(root);
+        let event = format!("{execution} {action}");
+        assert_eq!(log.lines().filter(|s| *s == event).count(), 1, "{log}");
+        assert!(!log.contains("signalled "), "{log}");
+    };
+    let mut answer = send(run, server, &head, &body);
+    check();
+    if let Some(cut) = cut {
+        if cut.starts_with("D-") {
+            run.data.as_mut().unwrap().kill();
+            run.data = Some(Service::start(root, "--link-data-service", port, point));
+            run.until("data reopened", End::TestAction, || root.join("reopened").exists().then_some(()));
+        }
+        drop(client);
+        let (again, server, repeated, bytes) = receive(run);
+        assert!(repeated == head && bytes == body, "the {point} identity or report changed");
+        client = again;
+        answer = send(run, server, &head, &body);
+    }
+    rt.block_on(client.write_all(answer.as_bytes())).unwrap();
+    drop(client);
+    run.until("machine confirmed the order", End::Event, || confirmed().then_some(()));
+    if point == "End" {
+        output::reached(run, root, &format!("reported launch:{manager}/2"));
+    }
+    let log = output::trace(root);
+    assert!(log.lines().any(|s| s == format!("confirmed {action}")));
+    assert_eq!(log.lines().filter(|s| s.starts_with("marked ")).count(), usize::from(point == "Start"));
+    check();
 }
 
 /// Either the first post fails, or it succeeds but its confirmation is lost.

@@ -5903,6 +5903,8 @@ macro_rules! link_case {
 }
 
 const CASES: &[(&str, fn())] = &[
+    link_case!("link_start_confirmation_lost"), link_case!("link_end_confirmation_lost"), link_case!("link_sweep_confirmation_lost"),
+    link_case!("D-Start"), link_case!("D-End"), link_case!("D-Sweep"),
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
     ("link_older", link::older),
