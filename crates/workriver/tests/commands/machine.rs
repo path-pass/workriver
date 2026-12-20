@@ -61,41 +61,43 @@ fn start_as(r: &Rig, m: &Arc<Machine>, generation: u32, who: &access::AgentRef) 
 }
 
 #[test]
-fn one_sender_does_not_hold_up_another_childs_exit() {
-    exit_during_insert(false);
+fn one_sender_does_not_hold_up_another_childs_send_or_close() {
+    let r = Rig::new();
+    let m = open(&r);
+    let team = r.w.team("other");
+    let [a,b,_other] = [(); 3].map(|_| {
+        let (worker,_) = r.w.worker(&team,&model("claude",None));
+        start_as(&r,&m,1,&worker)
+    });
+    m.sidecars.sender(&a.1.agent_token, |_,_| {
+        assert!(m.sidecars.children_unlocked());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let send = || m.sidecars.sender(&b.1.agent_token, |id,g| (id.clone(),g));
+                assert_eq!(send(),Some((b.1.agent.clone(),1)));
+                m.sidecars.ending(&b.1.sidecar_token,&ToDaemon::Stopped {seq:1,reason:None});
+                // A scan of running states must reach A here if it skipped A before B closed.
+                assert_eq!(send(),None);
+            });
+        });
+    }).unwrap();
 }
 
 #[test]
-fn a_close_waiting_for_an_insert_does_not_hold_up_another_childs_exit() {
-    exit_during_insert(true);
-}
-
-fn exit_during_insert(close: bool) {
+fn one_sender_does_not_hold_up_another_childs_exit() {
     let r = Rig::new();
     let m = open(&r);
     let a = start(&r,&m,1);
     let (worker,_) = r.w.worker(&r.w.team("other"),&model("claude",None));
     let mut other = Some(start_as(&r,&m,1,&worker));
-    let exited = std::thread::scope(|scope| m.sidecars.sender(&a.1.agent_token, |id,g| {
+    let exited = m.sidecars.sender(&a.1.agent_token, |_,_| {
         // Fail before the lookup itself would deadlock on the sender's guard.
         if !m.sidecars.children_unlocked() { return false }
-        if close {
-            let (tx,rx) = mpsc::channel();
-            let target = crate::agents::ActionId::launch(id,g);
-            m.sidecars.gate(crate::agents::sidecars::Gates {
-                sweep_at: Some(Arc::new(move |point,action| {
-                    if point == "ending_lookup" && action == &target { tx.send(()).unwrap() }
-                })), ..Default::default()
-            });
-            scope.spawn(|| m.sidecars.ending(&a.1.sidecar_token,&ToDaemon::Stopped {seq:1,reason:None}));
-            rx.recv().unwrap();
-            if !m.sidecars.children_unlocked() { return false }
-        }
         drop(other.take()); // Signals the other child and waits for its exit report.
         true
-    }));
+    });
     assert_eq!(exited,Some(true));
-    assert_eq!(m.sidecars.sender(&a.1.agent_token,|_,_| ()).is_none(),close);
+    assert!(m.sidecars.sender(&a.1.agent_token,|_,_| ()).is_some());
 }
 
 #[test]
