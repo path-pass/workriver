@@ -1179,6 +1179,15 @@ After a loss the same request must come again, byte for byte. Once the
 answer is released the sender must confirm without another outcome POST.
 Check the machine's execution count and the stored result again after confirmation.
 
+**L3 command storage tests.** The machine tests interleave two agents, roll back an
+insert and interrupt an answer before commit. They reopen the record to check the
+pending bytes, then check that a result or refusal clears the body and keeps the row.
+The two services' locks exclude a second process. The owners can keep writing and
+the next owners recover the same table, pending command and last decision.
+Page limits force a full disk at insert, at the main file's commit and at the local
+answer. The tests check the write settings on both connections. These checks cover
+the stores. They do not send agent commands across the link.
+
 **Not cut in L1.**
 
 - Interrupt the first entry before commit, then give the delivery again.

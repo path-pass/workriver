@@ -121,7 +121,7 @@ listener as the type it was raised as; a unit that rolls back raised nothing. No
   its columns or its key that differ refuse the open with the table and the difference. An
   index is not among those checks: a store that lacks only an index opens, and a read that
   names that index fails with SQLite's reason ("no such index").
-- Every table's shape is registered with the store per `schema_version`
+- Each table in the data service's two files is registered with the store per `schema_version`
   ([code.md](code.md) sections 4.1 and 4.5). The store checks from that registry and holds
   no business rule.
 
@@ -156,8 +156,8 @@ configuration, and cannot be removed (services.md section 10).
 | `state` | `active` / `removed`. Only an `active` machine is served (services.md 6.5) |
 | `heard_at?` | When it was last heard: the page shows "cut off since" then (services.md 6.3) |
 | `service_start?` | The identity of the start of its machine service last handled. A connection that carries another is that service started again, handled once (services.md 5.3) |
-| `command_table?`, `command_seq` INTEGER | How far its kept commands are applied: the identity of its command table (section 6.3) and the `seq` of the last command applied, moved in the unit that applies it (services.md section 7) |
-| `command_outcome?` | The outcome of that last command: `recorded` with the result, or `refused` with the reason. Asked again for the command at the position, the data service gives it; the next command's unit replaces it |
+| `command_table?`, `command_seq` INTEGER | The identity of the machine's command table (section 6.3) and the last command decided, initially 0 |
+| `command_outcome?` | The serialized result or refusal at that position, initially null. The caller's unit replaces the position and answer together. Only the last pair is kept (services.md section 7) |
 
 **`counter`** — key: `name`. `next` INTEGER. One row, `delivery`: the written numbers of
 deliveries, moved in the unit that writes a delivery's row ([delivery.md](delivery.md) R4).
@@ -527,17 +527,26 @@ a large row in pieces from the list. All pieces are still kept.
 The data service opens none of these. The machine service sends up what they hold and
 answers from them ([services.md](services.md) 5.2).
 
+The manager decided that the machine's record creates any table it lacks at open,
+keeping its identity and existing rows. It has no schema versions and the main
+store's rule in section 5 does not apply to it.
+
 `machine.sqlite` opens on first use. If the open fails, the next use tries again.
 Once its owner releases the record, it never reopens. The standing machine service
 keeps it open until its process exits.
 
 **`command`** — the machine's command table ([services.md](services.md) section 7), in
-`machine.sqlite`. The table has an identity, made with it. `seq` INTEGER, its key: the
-order the commands are sent in. `request`: the command as given. `agent_id`, `generation`:
-the agent that gave it and the number of the start it was given under, known from the
-token it came with; the token is not kept. `outcome?`: `recorded` with the result, or
-`refused` with the reason, written when the data service answers. `workriver kept` shows a
-caller its own agent's rows.
+`machine.sqlite`. It shares the file's identity and write connection. SQLite assigns
+`seq`, the INTEGER primary key, on insert. A rollback consumes no number.
+`agent_id` and `generation` name the sender and its start. The row keeps `operation`,
+`method`, `path`, `content_type?`, `size` (INTEGER, bytes) and `filenames` (a JSON list).
+`body?` is one BLOB of the request bytes, including the files. No credential, other
+header or path to a local file is needed to resend it.
+
+The first row in number order with a null `outcome?` is pending. Writing the
+serialized result or refusal sets `body` to null in the same statement. The row
+and its metadata remain. The file need not shrink. L3 has built these store
+operations. The command entry and sender are still to come.
 
 **`action`** — the machine service's record of its own acts (services.md 5.2, 6.2), in
 `machine.sqlite`: per order's id, the mark written before the act and the outcome beside it
