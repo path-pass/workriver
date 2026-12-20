@@ -1166,14 +1166,18 @@ A local check does not imply a kill of each service at that point.
   The page tests use the development sign-in.
 
 **L3 report tests.** The user chose to check each report after commit.
-For each of `Start`, `End` and `Sweep`, the control forwards the whole
-answer. The next cut drops it. D-Start, D-End and D-Sweep also kill and
-restart the data service at that point. The machine stays up. Before
+`Start`, `End` and `Sweep` are in the same `ROWS` table as the L1 cases
+and run by default. Their three controls and six cuts are in addition to
+the 16 controls and 30 cuts above. Each control forwards the whole answer
+after commit. `link_start_confirmation_lost`, `link_end_confirmation_lost`
+and `link_sweep_confirmation_lost` drop it. `D-Start`, `D-End` and `D-Sweep`
+also kill and restart the data service at that point. The machine stays up. Before
 dropping the answer the test reads back the failed spawn, the launch
 ended before spawn (`NoChild` with `not_started`), or the user's sweep
 receipt. A signal alone would leave the launch for a later observation.
-The same request must come again before the sender finishes. Check the
-machine's execution count and the stored result again after confirmation.
+After a loss the same request must come again, byte for byte. Once the
+answer is released the sender must confirm without another outcome POST.
+Check the machine's execution count and the stored result again after confirmation.
 
 **Not cut in L1.**
 

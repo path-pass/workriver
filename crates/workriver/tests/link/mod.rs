@@ -1410,36 +1410,57 @@ fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<
     let socket = data.join("api.sock");
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let listener = Arc::new(rt.block_on(async { UnixListener::bind(root.join("api.sock")).unwrap() }));
-    let next = || {
+    let confirmed = {
+        let root = root.to_owned();
+        move || output::trace(&root).lines().any(|s| s.starts_with("confirmed "))
+    };
+    let next = |released: bool| {
         let listener = listener.clone();
         let socket = socket.clone();
+        let confirmed = confirmed.clone();
+        let point = point.to_owned();
         rt.spawn(async move {
             loop {
                 let mut client = BufReader::new(listener.accept().await.unwrap().0);
                 let mut head = String::new();
                 assert_ne!(client.read_line(&mut head).await.unwrap(), 0);
-                let mut server = UnixStream::connect(&socket).await.unwrap();
                 if head != "POST /api/v1/outcome HTTP/1.1\r\n" {
+                    let mut server = UnixStream::connect(&socket).await.unwrap();
                     server.write_all(head.as_bytes()).await.unwrap();
                     tokio::spawn(async move { let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await; });
                     continue
+                }
+                if released {
+                    // End's confirmation frees the launch to send its own report.
+                    assert!(confirmed(), "{point} sent again after its answer was released");
+                    return None
                 }
                 while !head.ends_with("\r\n\r\n") { assert_ne!(client.read_line(&mut head).await.unwrap(), 0); }
                 let n = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
                 let mut body = vec![0; n];
                 client.read_exact(&mut body).await.unwrap();
-                return (client.into_inner(), server, head, body)
+                assert!(client.buffer().is_empty(), "bytes after the outcome");
+                // The sender may have given up while data reopened. Ask the kernel
+                // directly: Tokio can report WouldBlock before it sees the EOF.
+                let mut client = client.into_inner().into_std().unwrap();
+                match client.read(&mut [0]) {
+                    Ok(0) => continue,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    other => panic!("expected the sender to wait for the answer, got {other:?}"),
+                }
+                let client = UnixStream::from_std(client).unwrap();
+                let server = UnixStream::connect(&socket).await.unwrap();
+                return Some((client, server, head, body))
             }
         })
     };
-    let confirmed = || output::trace(root).lines().any(|s| s.starts_with("confirmed "));
     let receive = |run: &Run| {
-        let task = next();
+        let task = next(false);
         run.until("same outcome before sender completion", End::Event, || {
             assert!(!confirmed(), "{point} sender ended without confirmation");
             task.is_finished().then_some(())
         });
-        rt.block_on(task).unwrap()
+        rt.block_on(task).unwrap().unwrap()
     };
     let send = |run: &Run, mut server: UnixStream, head: &str, body: &[u8]| {
         let request = [head.as_bytes(), body].concat();
@@ -1487,12 +1508,12 @@ fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<
         let db = ro(&data);
         let stored: String = if let Some(id) = action.0.strip_prefix("order:") {
             let count: u32 = db.query_row("SELECT count(*) FROM receipts WHERE id=?1", [id], |r| r.get(0)).unwrap();
-            assert_eq!(count, 1);
+            assert_eq!(count, 1, "{point}: expected one sweep receipt");
             db.query_row("SELECT result FROM sweep WHERE id=?1 AND progress='confirmed'", [id], |r| r.get(0)).unwrap()
         } else {
             let count: u32 = db.query_row("SELECT count(*) FROM message WHERE text=?1",
                 [format!("Agent {manager} could not start.")], |r| r.get(0)).unwrap();
-            assert_eq!(count, 1);
+            assert_eq!(count, 1, "{point}: expected one start failure message");
             db.query_row("SELECT start_error FROM agent WHERE id=?1 AND generation=2 AND state='stopped'",
                 [manager.as_str()], |r| r.get(0)).unwrap()
         };
@@ -1518,7 +1539,12 @@ fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<
     }
     rt.block_on(client.write_all(answer.as_bytes())).unwrap();
     drop(client);
-    run.until("machine confirmed the order", End::Event, || confirmed().then_some(()));
+    let watch = next(true);
+    run.until("machine confirmed the order", End::Event, || (watch.is_finished() || confirmed()).then_some(()));
+    watch.abort();
+    if let Err(e) = rt.block_on(watch) && !e.is_cancelled() {
+        std::panic::resume_unwind(e.into_panic());
+    }
     if point == "End" {
         output::reached(run, root, &format!("reported launch:{manager}/2"));
     }

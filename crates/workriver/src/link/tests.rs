@@ -778,7 +778,7 @@ async fn repeat_after_loss(result: wire::Outcome) {
         drop(receive().await);
         let lost = Instant::now();
         let mut again = receive().await;
-        assert_eq!(lost.elapsed(), Duration::from_secs(1));
+        assert_eq!(lost.elapsed(), super::RETRY_FIRST);
         again.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
     };
     let report = client::report(&path, &m, &table, result);
