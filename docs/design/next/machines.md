@@ -209,9 +209,9 @@ Changes to the data directory by hand are outside the design (user, 2026-12-16).
 The data service takes `POST /api/v1/command` only on `api.sock`. The
 `x-workriver-command` header is a JSON object with `machine`, `table`,
 `seq`, `mark`, `agent`, `generation`, `kept`, `method` and `path`. The body
-and content type are the original ones. The only operation connected so
-far is `POST /api/chat/post`. A process with access to the socket can
-submit it for an agent of the local machine without the agent's token.
+and content type are the original ones. The data service accepts the
+41 agent writes in permissions.md section 2. A process with access to
+the socket can submit one for an agent of the local machine without the agent's token.
 It cannot act as the user. The server checks the sender's machine even
 when giving a previous answer.
 
@@ -1091,7 +1091,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L1** Two processes without ssh | The product entries, local settings and row, project directories, M0 to M5, M8, process lists (O6/M9), O1 to O5 except behaviour tests | The cuts and separate checks below. Both launch orders and a single shared directory too. W33 checks selected programs and confirms again. The product build excludes test code. See [product-path.md](product-path.md) 7 for progress |
 | **C3** Password sign-in | Form, stored sessions and password command over the socket file | While paused, sign in and out and change the password. Z0 checks the first screen |
 | **L2** The output at the data service (step 6) | The sender; the two tables; the page's read from them | A backlog built while the machine service is stopped, then sent; killed in the middle of a page; a row larger than a page; nothing stored twice, nothing missing, in order. Check section 11 item 12. The manager left a new file and a file going back to L4, when the disks can differ |
-| **L3** An agent's commands (step 7) | Through the first write, the command table, M6 for a post, its mark and one decision, and the refusal notice | Section 3.3. Check a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
+| **L3** An agent's commands (step 7) | The command table, M6 for all 41 writes, the mark and one decision, and the refusal notice. Sending from the machine is still to come | Section 3.3. Check each write and its repeat, a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check the two-minute reminder even for work assigned before the first connection. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
 | **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
@@ -1187,6 +1187,14 @@ Lift a page limit or restore access to the attachments directory before
 a refusal could be saved. Check that no decision or notice was made and
 the same command then succeeds once. Include SQLite rolling back the
 whole unit after the post and decision were written.
+
+**L3 writes.** For every route check a success, a repeat and a refusal
+outside the sender's scope. Count one business unit on success and none
+on repeat or parse failure. Count settlement separately. Check a to-do
+start rolled back with its answer, a single set of findings, a close of
+the named start before execution, a repeated draft and an agent already
+closed. A concurrent page write and one after a handler panic keep their
+own caller.
 
 **With the L3 sender.** Check commands kept while the data service is
 down, applied in order when it returns. Kill it between commit and answer.

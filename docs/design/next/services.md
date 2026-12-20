@@ -457,12 +457,13 @@ refusal also says that work not pushed stays on the removed machine.
 
 ## 7. An agent's commands
 
-**Built through the first write in L3.** The data service takes a kept
-message post on its socket file (machines.md 3.3, permissions.md M6).
-The machine's sender and the command line are still to come.
-The page still takes the caller's credential and reads the message back
-after commit. Both entries use the same post handler, including its file
-parser, size limits and attachment storage.
+**Built at the data service in L3.** Its socket file accepts the 41 writes
+in permissions.md section 2 (machines.md 3.3, M6). The machine's sender
+and the command line are still to come. The page and M6 share those
+handlers, including the post's file parser, limits and attachment storage.
+The page still takes the caller's credential and reads the row back after
+commit. M6 carries the command in the request's caller, also when the
+handler goes to a blocking thread.
 
 **From L3 an agent's command line talks to its own machine's service, which passes
 the command on** ([runtime.md](runtime.md) section 1, S3 above).
@@ -486,9 +487,16 @@ was given each start's tokens with the order to start it; the token itself is no
 
 The server checks the machine, table, sender's machine and position before
 dispatch and again in the write, under the writer's pause check. Only the
-next command runs. The post and its delivery, position, mark and returned
-message id commit together. A failed read after that cannot change the id.
-The repeated request needs no live token or new post, even after a close.
+next command runs. Each operation opens one unit. For M6 the same unit
+saves the position, mark and the operation's return value as JSON. This
+can be null for a change with no return value, an id, a number, a status,
+the finding ids of a delivery, or the intent id, display number and card
+id of a started to-do. A repeated draft returns its message id, and a
+close already accounted for returns `already_closed`, even though neither
+writes another delivery. Stop and close answer when the order is recorded,
+without waiting for execution. Only a committed result is given to M6.
+The page read cannot change it. A repeat needs no live token or second
+business write, even after the sender closes.
 
 Any fault that may pass (503) leaves the command without a decision.
 This includes a pause, a failed read, a full disk and a file that could

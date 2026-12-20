@@ -125,12 +125,29 @@ calls), whatever became of the token it was given with and whichever start of th
 present then. The machine's word for the row is taken ([services.md](services.md) U9). A
 command of an agent closed since is refused as any command of a closed agent is.
 
-The first operation through M6 is a message post. Only the machine socket
-can supply this binding. The server checks that the agent row names the
-local machine before it can apply a post or give an earlier answer. The
-inner post receives the agent in a request extension made by the server.
-No ordinary header or parameter can supply it. The only reachable handler
-checks W23, T18 or T19 and, for files, W32 or T20. It cannot bind the user.
+Only the machine socket can supply this binding. The server checks the
+agent's machine before dispatch, in the write and before giving an earlier
+answer. The handler receives the command in a request extension made by
+the server. No ordinary header or parameter can supply it. M6 cannot bind
+the user. It shares 41 POST routes with the ordinary listener. Each uses
+the scope and state checks of its row in sections 3 and 5.
+
+| Writes through M6 | Who may write | Rows |
+|---|---|---|
+| Intent add, edit, lead model, rank, delegate, start again, abandon, supersede, split, done | Project manager | W8–W17 |
+| To-do add, edit, rank, archive, restore, start | Project manager | W18, W18a |
+| Finish the team and hand off | Teamlead | T1 |
+| Line add, edit, close, drop, reopen | Teamlead | T2–T4 |
+| Task add, edit, assign, assign a new blind reviewer, drop | Teamlead | T5, T6, T6a, T7 |
+| Task start, deliver, add evidence, add a note | Teamlead, worker or blind worker, each on the tasks its row allows | T8–T10 |
+| Decide a finding | Teamlead | T11 |
+| Request a merge, withdraw it, report success or failure | Teamlead | T12, T13, T13a |
+| Start a worker, stop a turn, close, resume | Teamlead | T14–T17 |
+| Post a message with or without files | Manager in its project, teamlead or worker in its intent, blind worker in its task thread | W23, W32, T18–T20 |
+
+The shared stop and close handlers take T15 and T16 for an agent.
+W28 and W29 need the user. User-only routes, including mark read and
+take back, are absent from M6.
 
 `access::scope_of` builds a chat scope from the agent's row, for a caller or a recipient
 ([chat.md](chat.md) section 5). A blind worker's is the thread of the task its row names;
