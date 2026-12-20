@@ -14,7 +14,7 @@ use workriver_unit::{Backend, Fault};
 
 use super::{Server, header};
 use crate::{access, agents, projects, ids::{AgentId, MachineId, canonical_id},
-    http::answer::{POST_ROUTE, POST_BUDGET, BODY_MOST, BODY_WITHIN},
+    http::answer::{BODY_MOST, command_budget},
     node::Parts, store::{Sqlite, Unit, View}};
 
 #[derive(Deserialize)]
@@ -66,7 +66,7 @@ pub(super) async fn receive(State(server): State<Arc<Server>>, req: Request) -> 
     }
     if &machine != parts.me { return (S::UNAUTHORIZED,"wrong machine").into_response() }
     let media = req.headers().get(CONTENT_TYPE).cloned();
-    let (max, within) = if h.path == POST_ROUTE { POST_BUDGET } else { (BODY_MOST, BODY_WITHIN) };
+    let (max, within) = command_budget(&h.path);
     let Ok(Ok(body)) = tokio::time::timeout(within, to_bytes(req.into_body(), max)).await
         else { return S::BAD_REQUEST.into_response() };
 

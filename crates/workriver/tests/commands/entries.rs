@@ -322,3 +322,29 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     assert_eq!(seen, expected);
     assert_eq!(paths.len(), 41, "{paths:?}");
 }
+
+#[test]
+fn a_cut_finding_list_is_received_whole_on_the_same_number() {
+    use crate::store::machine::Command;
+    let r = Rig::new();
+    let w = &r.w;
+    let team = w.team("review");
+    let task = w.task(&team, work::Kind::Review, None);
+    w.work().start_task(&team.tl, &task).unwrap();
+    let path = format!("/api/tasks/{task}/deliver");
+    let h = r.command(&team.lead.id, &path);
+    let findings = vec![json!({"level":"p1","text":"x"}); 2000];
+    let body = json!({"note":"seen","reviewed_sha":"abc","findings":findings}).to_string();
+    let mut first = r.begin(&h, &body);
+    first.read_exact(&mut [0; 32768]).unwrap();
+    drop(first);
+    let row = (1, id(h["mark"].clone()), Command {
+        agent: team.lead.id.clone(), generation: 1, operation: "deliver".into(), method: "POST".into(),
+        path, content_type: Some("application/json".into()), filenames: vec![], body: body.into_bytes(),
+    });
+    let reply = r.rt.block_on(crate::link::client::command(&w.n.data.join("api.sock"), &w.n.me, &r.table, &row, true)).unwrap();
+    let ids: Vec<String> = w.n.raw().prepare("SELECT id FROM finding ORDER BY no").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(ids.len(), 2000);
+    assert_eq!(reply["recorded"], json!(ids));
+}

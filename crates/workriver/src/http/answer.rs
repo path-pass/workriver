@@ -251,6 +251,11 @@ pub const POST_ROUTE: &str = "/api/chat/post";
 /// A post's budget, files and all: its most bytes and how long its body may take (page.md
 /// 14.2). The user is asked; until answered, this one constant.
 pub const POST_BUDGET: (usize, Duration) = (32 << 20, Duration::from_secs(60));
+
+pub(crate) fn command_budget(path: &str) -> (usize, Duration) {
+    if path == POST_ROUTE { POST_BUDGET } else { (BODY_MOST, BODY_WITHIN) }
+}
+
 /// The most files a post has, and the most bytes of a file's name (page.md 14.2): a message's
 /// files are read whole with it in every page. Provisional until the user says the numbers.
 pub const MOST_FILES: usize = 20;

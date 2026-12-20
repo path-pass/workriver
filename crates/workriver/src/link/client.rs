@@ -11,6 +11,7 @@ use tokio_tungstenite::{client_async_with_config, tungstenite::client::IntoClien
 use workriver_sidecar::backoff::Backoff;
 
 use super::wire::{self, Frame, Link, Opening, SILENCE, Socket};
+use crate::http::{answer::{BODY_MOST, POST_BUDGET}, response::SMALL};
 use crate::ids::{AgentId, MachineId};
 use crate::store::machine::Record;
 
@@ -179,15 +180,21 @@ impl Client {
     }
 }
 
-async fn response(stream: &mut UnixStream) -> anyhow::Result<(u16, Vec<u8>)> {
+async fn response(stream: &mut (impl tokio::io::AsyncRead + Unpin), most: usize, idle: Option<Duration>) -> anyhow::Result<(u16, Vec<u8>)> {
     let mut reader = crate::http::response::Reader::default();
     let mut buf = [0; 4096];
+    let mut answer = None;
     loop {
-        let n = stream.read(&mut buf).await?;
-        if let Some((status, body)) = reader.push(&buf[..n])? {
-            anyhow::ensure!(stream.read(&mut buf).await? == 0, "unexpected bytes after the answer");
-            return Ok((status, body));
+        let read = stream.read(&mut buf);
+        let n = match idle {
+            Some(within) => time::timeout(within, read).await??,
+            None => read.await?,
+        };
+        if let Some(done) = answer {
+            anyhow::ensure!(n == 0, "unexpected bytes after the answer");
+            return Ok(done);
         }
+        answer = reader.push(&buf[..n], most)?;
     }
 }
 
@@ -201,7 +208,7 @@ fn confirmation((status, body): (u16, Vec<u8>)) -> StatusCode {
 
 #[cfg(test)]
 pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
-    response(stream).await.map(confirmation)
+    response(stream, SMALL, None).await.map(confirmation)
 }
 
 pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &crate::access::Secret) -> StatusCode {
@@ -234,7 +241,7 @@ async fn exchange_post(path: &Path, request: &str, body: &[u8],
             rest
         } else { body };
         stream.write_all(body).await?;
-        response(&mut stream).await
+        response(&mut stream, SMALL, None).await
     };
     time::timeout(crate::http::HEAD_WITHIN, call).await?
 }
@@ -256,4 +263,34 @@ async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
     while post(path, request, body).await != StatusCode::OK {
         time::sleep(retry.after(Duration::ZERO)).await;
     }
+}
+
+pub(super) async fn command_answer(stream: &mut (impl tokio::io::AsyncRead + Unpin),
+    seq: i64, mark: &str) -> anyhow::Result<serde_json::Value> {
+    let (status, body) = response(stream, 4 * BODY_MOST, Some(POST_BUDGET.1)).await?;
+    if status == 409 { anyhow::bail!("{}", String::from_utf8_lossy(&body)) }
+    anyhow::ensure!(status == 200, "command returned {status}");
+    let value: serde_json::Value = serde_json::from_slice(&body)?;
+    anyhow::ensure!(value["seq"] == seq && value["mark"] == mark, "answer to another command");
+    anyhow::ensure!(value.get("recorded").is_some() != value["refused"].is_string(), "missing or ambiguous decision");
+    Ok(value)
+}
+
+pub(crate) async fn command(path: &Path, machine: &MachineId, table: &str,
+    (seq, mark, cmd): &(i64, String, crate::store::machine::Command), kept: bool) -> anyhow::Result<serde_json::Value> {
+    let identity = serde_json::json!({"machine":machine.as_str(),"table":table,"seq":seq,"mark":mark,
+        "agent":cmd.agent,"generation":cmd.generation,"kept":kept,"method":cmd.method,"path":cmd.path});
+    let media = cmd.content_type.as_ref().map(|s| format!("Content-Type: {s}\r\n")).unwrap_or_default();
+    let head = format!("POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\
+                        {media}x-workriver-command: {identity}\r\n\r\n", cmd.body.len());
+    let mut stream = time::timeout(SILENCE, UnixStream::connect(path)).await??;
+    write_command(&mut stream, &head, &cmd.path, &cmd.body).await?;
+    command_answer(&mut stream, *seq, mark).await
+}
+
+pub(super) async fn write_command(stream: &mut (impl tokio::io::AsyncWrite + Unpin),
+    head: &str, route: &str, body: &[u8]) -> anyhow::Result<()> {
+    time::timeout(crate::http::HEAD_WITHIN, stream.write_all(head.as_bytes())).await??;
+    time::timeout(crate::http::answer::command_budget(route).1, stream.write_all(body)).await??;
+    Ok(())
 }

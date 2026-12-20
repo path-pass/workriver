@@ -204,7 +204,7 @@ impl Direct {
         loop {
             self.stream.set_read_timeout(Some(self.left(until)?))?;
             let n = self.stream.read(&mut buf)?;
-            if let Some(answer) = reader.push(&buf[..n])? { return Ok(answer) }
+            if let Some(answer) = reader.push(&buf[..n], crate::http::response::SMALL)? { return Ok(answer) }
         }
     }
 }

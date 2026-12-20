@@ -882,3 +882,66 @@ async fn a_repeated_m5_needs_the_machine_and_table_and_gets_a_complete_confirmat
         assert_eq!(client::answer(&mut stream).await.unwrap(), expected);
     }
 }
+
+#[tokio::test]
+async fn command_answers_require_the_number_mark_length_and_end() {
+    use tokio::io::AsyncWriteExt;
+    let mark = new_id();
+    let read = async |body: &[u8], size: usize, seq: i64, key: &str| {
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        let write = async move {
+            b.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n").as_bytes()).await.unwrap();
+            let _ = b.write_all(body).await;
+        };
+        tokio::join!(async move { client::command_answer(&mut a, seq, key).await }, write).0
+    };
+    let ids: Vec<_> = (0..2000).map(|_| new_id()).collect();
+    let answer = serde_json::json!({"seq":1,"mark":mark,"recorded":ids});
+    let body = answer.to_string();
+    let n = body.len();
+    assert!(n > 65536);
+    assert!(read(&body.as_bytes()[..n/2], n, 1, &mark).await.is_err());
+    assert_eq!(read(body.as_bytes(), n, 1, &mark).await.unwrap(), answer);
+    assert!(read(body.as_bytes(), n, 2, &mark).await.is_err());
+    assert!(read(body.as_bytes(), n, 1, &new_id()).await.is_err());
+    assert!(read(format!("{body}x").as_bytes(), n, 1, &mark).await.is_err());
+    let too_long = read(&[], 4 * crate::http::answer::BODY_MOST + 1, 1, &mark).await.unwrap_err();
+    assert!(too_long.to_string().contains("too long"), "{too_long}");
+    let (mut a, mut b) = UnixStream::pair().unwrap();
+    b.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n").as_bytes()).await.unwrap();
+    drop(b);
+    assert!(client::answer(&mut a).await.unwrap_err().to_string().contains("too long"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn command_wait_renews_on_bytes_and_requires_eof() {
+    use tokio::io::AsyncWriteExt;
+    let mut pair = tokio::io::duplex(256);
+    let body = br#"{"seq":1,"mark":"m","recorded":null}"#;
+    pair.1.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+    let mut answer = std::pin::pin!(client::command_answer(&mut pair.0, 1, "m"));
+    tokio::select! { biased; r = &mut answer => panic!("premature result {r:?}"), _ = std::future::ready(()) => {} }
+    for part in body.chunks(20) {
+        tokio::time::advance(Duration::from_secs(45)).await;
+        pair.1.write_all(part).await.unwrap();
+        tokio::select! { biased; r = &mut answer => panic!("premature result {r:?}"), _ = std::future::ready(()) => {} }
+    }
+    pair.1.write_all(b"!").await.unwrap();
+    assert!(answer.await.unwrap_err().to_string().contains("unexpected bytes"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_post_body_can_outlive_the_report_deadline() {
+    use tokio::io::AsyncReadExt;
+    let (mut a, mut b) = tokio::io::duplex(16);
+    let body = [7; 32];
+    let send = client::write_command(&mut a, "head", crate::http::answer::POST_ROUTE, &body);
+    let receive = async {
+        let mut bytes = [0; 36];
+        b.read_exact(&mut bytes[..4]).await.unwrap();
+        tokio::time::advance(crate::http::HEAD_WITHIN + Duration::from_secs(1)).await;
+        b.read_exact(&mut bytes[4..]).await.unwrap();
+        assert_eq!(bytes[4..], body);
+    };
+    tokio::try_join!(send, async { receive.await; Ok(()) }).unwrap();
+}
