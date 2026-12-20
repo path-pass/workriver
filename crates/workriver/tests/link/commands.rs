@@ -87,13 +87,18 @@ impl Request {
     }
 
     fn answer(&mut self, mut s: UnixStream, status: u16) -> String {
-        let mut raw = String::new();
-        s.read_to_string(&mut raw).unwrap();
-        assert!(raw.starts_with(&format!("HTTP/1.1 {status} ")),"{raw}");
+        let raw = response(&mut s,status);
         self.caller.write_all(raw.as_bytes()).unwrap();
         self.caller.shutdown(std::net::Shutdown::Write).unwrap();
         raw.split_once("\r\n\r\n").unwrap().1.to_owned()
     }
+}
+
+fn response(s: &mut UnixStream, status: u16) -> String {
+    let mut raw = String::new();
+    s.read_to_string(&mut raw).unwrap();
+    assert!(raw.starts_with(&format!("HTTP/1.1 {status} ")),"{raw}");
+    raw
 }
 
 fn stop_data(run: &mut Run, root: &Path, port: u16) {
@@ -134,6 +139,87 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
     })));
     let lead = Agent { data, port, id: &names.lead };
     let offline = cut.is_some();
+    if point=="KMark" {
+        let relay = UnixListener::bind(root.join("relay")).unwrap();
+        let caller = post("first post");
+        let mut first = Request::take(run,root,&relay,1,false);
+        let original = first.identity["mark"].as_str().unwrap().to_owned();
+        let mark: String = record(root).query_row("SELECT mark FROM command WHERE seq=1",[],|r|r.get(0)).unwrap();
+        assert_eq!(original,mark);
+        if !offline {
+            let answer = first.answer(first.send(data,first.body.len()),200);
+            let result = Case::response(caller);
+            assert_eq!(result,(200,x.check_post(1,"first post")));
+            assert_eq!(response(&mut first.send(data,first.body.len()),200).split_once("\r\n\r\n").unwrap().1,answer);
+            let caller = post("first post");
+            let mut second = Request::take(run,root,&relay,2,false);
+            assert_eq!(first.body,second.body);
+            assert_ne!(second.identity["mark"],original);
+            second.answer(second.send(data,second.body.len()),200);
+            let (status,next) = Case::response(caller);
+            assert_eq!(status,200);
+            assert_ne!(result.1["recorded"],next["recorded"]);
+            assert_eq!(next,x.kept(2)["outcome"]);
+            assert!(response(&mut first.send(data,first.body.len()),409).ends_with("older than 2"));
+            assert_eq!(position(data),(2,2));
+            return
+        }
+        // Another request won this number. Its online refusal has no notice yet.
+        let other = workriver_unit::new_id();
+        first.head = first.head.replace(&original,&other);
+        first.body.fill(b' ');
+        let answer: Value = serde_json::from_str(&first.answer(first.send(data,first.body.len()),200)).unwrap();
+        assert!(answer["refused"].is_string());
+        assert_eq!(answer["mark"],other);
+        assert_eq!(Case::response(caller),(200,json!({"kept":1})));
+        let why = "another mark for command 1";
+        let blocked = |run: &Run,times| {
+            let mut retry = Request::take(run,root,&relay,1,true);
+            assert_eq!(retry.identity["mark"],original);
+            assert_eq!(retry.answer(retry.send(data,retry.body.len()),409),why);
+            run.until("machine refused the answer",End::Event,|| {
+                let log = output::trace(root);
+                assert!(!log.lines().any(|l| l.starts_with("saved ")),"{log}");
+                (log.matches(&format!("unsaved {why}")).count()==times).then_some(())
+            });
+            assert_eq!(output::trace(root).matches(&format!("refusal {why}")).count(),times);
+            let log = fs::read_to_string(root.join("warnings")).unwrap();
+            assert_eq!(log.matches(why).count(),times);
+            notices(data,&names.intent,x.id,None);
+            assert_eq!(position(data),(1,0));
+            assert_eq!(ro(data).query_row("SELECT command_mark FROM machine WHERE id=?1",[node::A],|r|r.get::<_,String>(0)).unwrap(),other);
+        };
+        blocked(run,1);
+        for (n,a) in [(2,&lead),(3,&x)] {
+            let req = a.request("/api/chat/post",Some(json!({"place":format!("intent:{}",names.intent),"text":"pending","to":"user"})));
+            assert_eq!(Case::response(req),(200,json!({"kept":n})));
+        }
+        let check = || {
+            for (n,a,b) in [(1,&x,&lead),(2,&lead,&x),(3,&x,&lead)] {
+                let row = a.kept(n);
+                assert_eq!(row["blocked"],why);
+                assert!(row["outcome"].is_null());
+                assert_eq!(Case::response(b.request(&format!("/api/kept/{n}"),None)).0,404);
+            }
+            assert_eq!(local(root),(3,0));
+        };
+        check();
+        if cut==Some("D-KMark") {
+            stop_data(run,root,port);
+            reopen(run,root,port,point);
+        } else {
+            run.machine.kill();
+            run.machine = Service::start_with(root,"--link-machine-service",port,point,&[names.lead.as_str(),x.id.as_str()]);
+        }
+        blocked(run,2);
+        if cut==Some("M-KMark") {
+            for a in [lead.id,x.id] {
+                run.until("agent resumed",End::Input,|| (ro_agent(data,a)==Some((2,"idle".into()))).then_some(()));
+            }
+        }
+        check();
+        return
+    }
     if point=="KHalf" {
         let relay = UnixListener::bind(root.join("relay")).unwrap();
         let caller = post("first post");

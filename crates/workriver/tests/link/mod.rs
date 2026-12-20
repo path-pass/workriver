@@ -42,6 +42,7 @@ const ROWS: &[Row] = &[
     Row { point: "KOrder", step: 3, data: Some("D-KOrder"), machine: None },
     Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
     Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
+    Row { point: "KMark", step: 3, data: Some("D-KMark"), machine: Some("M-KMark") },
     Row { point: "KHalf", step: 3, data: Some("D-KHalf"), machine: None },
     Row { point: "KPost", step: 3, data: Some("D-KPost"), machine: None },
     Row { point: "KReply", step: 3, data: Some("D-KReply"), machine: Some("M-KReply") },
@@ -137,7 +138,12 @@ impl Service {
     }
 
     fn start_with(root: &Path, role: &str, port: u16, point: &str, old: &[&str]) -> Self {
-        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point)
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        if point=="KMark" && role=="--link-machine-service" {
+            cmd.env("RUST_LOG","workriver::machine::command=warn")
+                .stderr(fs::OpenOptions::new().append(true).create(true).open(root.join("warnings")).unwrap());
+        }
+        let child = cmd.arg(role).arg(root).arg(port.to_string()).arg(point)
             .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let service = Self { born: start(child.id()), child };
         assert!(service.born.is_some(), "the new child's start time");
@@ -343,7 +349,11 @@ pub fn data_service(args: &[String]) -> i32 {
     let bound = opened.opened.link().clone();
     if point.starts_with('K') {
         let log = output::observe(root.to_owned());
+        let server = Arc::downgrade(&bound);
         assert!(bound.gates.command_test.set(Box::new(move |n, stage, status| {
+            if status==409 && let Some(r) = server.upgrade().unwrap().refused(&node::mid(node::A)) {
+                log(&format!("refusal {}",r.reason));
+            }
             log(&format!("data-{stage} {n} {status}"));
         })).is_ok());
     }
