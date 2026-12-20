@@ -9,7 +9,8 @@ use crate::store::machine::Command;
 
 // Built separately until the agent port moves to the machine.
 pub fn agent(m: Arc<Machine>) -> Router {
-    super::operations().fold(Router::new(), |r,(path,_)| r.route(path,post(keep)))
+    let reads = super::queries().fold(Router::new(), |r,(path,_)| r.route(path,get(query)));
+    super::operations().fold(reads, |r,(path,_)| r.route(path,post(keep)))
         .route("/api/kept/{seq}",get(kept))
         .layer(axum::extract::DefaultBodyLimit::disable()).with_state(m)
 }
@@ -49,4 +50,25 @@ async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, req: Request) -
         })).ok_or(S::UNAUTHORIZED)?.map_err(|_| S::SERVICE_UNAVAILABLE)?;
         Ok(Json(json!({"kept":seq})))
     }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)?
+}
+
+async fn query(State(m): State<Arc<Machine>>, req: Request) -> Result<axum::response::Response,S> {
+    use tokio::time::timeout;
+    use super::answer::{BODY_MOST,BODY_WITHIN,loopback};
+    let token = bearer(req.headers()).ok_or(S::UNAUTHORIZED)?;
+    if req.method() != axum::http::Method::GET || req.uri().authority().is_some()
+        || !req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).is_some_and(loopback) {
+        return Err(S::BAD_REQUEST)
+    }
+    let mut link = m.link.subscribe();
+    if link.borrow_and_update().is_none() { return Err(S::SERVICE_UNAVAILABLE) }
+    let (head,body) = req.into_parts();
+    let bytes = timeout(BODY_WITHIN,to_bytes(body,BODY_MOST)).await.map_err(|_| S::REQUEST_TIMEOUT)?
+        .map_err(|_| S::PAYLOAD_TOO_LARGE)?;
+    m.sidecars.sender(&token, |_,_| ()).ok_or(S::UNAUTHORIZED)?;
+    tokio::select! {
+        biased;
+        _ = link.changed() => Err(S::SERVICE_UNAVAILABLE),
+        answer = crate::link::client::query(&m.socket,&head.uri,&token,&bytes) => answer.map_err(|_| S::BAD_GATEWAY),
+    }
 }

@@ -204,6 +204,21 @@ fn operations() -> impl Iterator<Item = (&'static str, axum::routing::MethodRout
     chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes())
 }
 
+fn queries() -> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<Arc<Entry>>)> {
+    intents::reads().into_iter().chain(projects::reads()).chain(todos::reads()).chain(agents::reads()).chain(chat::reads())
+}
+
+fn reads() -> Router<Arc<Entry>> {
+    queries().fold(Router::new(), |r,(path,method)| r.route(path,method))
+}
+
+#[derive(Clone)]
+struct AgentRead;
+
+pub(crate) fn agent_reads(entry: Arc<Entry>) -> Router {
+    guarded(reads().layer(axum::Extension(AgentRead)), entry)
+}
+
 fn writes() -> Router<Arc<Entry>> {
     operations().fold(Router::new(), |r,(path,method)| r.route(path,method))
 }
@@ -213,8 +228,7 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
         .merge(session::routes())
         .merge(projects::routes())
         .merge(inputs::routes())
-        .merge(intents::routes())
-        .merge(todos::routes())
+        .merge(reads())
         .merge(agents::routes())
         .merge(chat::routes())
         .merge(changes::routes())

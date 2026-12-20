@@ -62,6 +62,7 @@ impl Listener {
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
         let app = Router::new().route(wire::ENDPOINT, get(upgrade))
             .route("/api/v1/command", post(command::receive))
+            .nest("/api/v1/read", Router::new().fallback(query))
             .route("/api/v1/sidecar", post(sidecar))
             .route("/api/v1/output", post(output))
             .route("/api/v1/outcome", post(outcome))
@@ -73,6 +74,13 @@ impl Listener {
         crate::http::serve_within(self.socket, app, stop, crate::http::MOST_CONNECTIONS).await;
         Ok(())
     }
+}
+
+async fn query(State(server): State<Arc<Server>>, req: Request) -> Response {
+    use hyper::service::Service;
+    if req.method() != axum::http::Method::GET { return StatusCode::METHOD_NOT_ALLOWED.into_response() }
+    let Some(router) = server.reads.get() else { return StatusCode::SERVICE_UNAVAILABLE.into_response() };
+    hyper_util::service::TowerToHyperService::new(router.clone()).call(req).await.unwrap()
 }
 
 async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Extension<Accepted>, mut req: Request) -> Response {
@@ -184,6 +192,7 @@ pub struct Gates {
 
 pub struct Server {
     pub(crate) commands: OnceLock<Router>,
+    pub(crate) reads: OnceLock<Router>,
     db: Arc<Sqlite>,
     // At most four incomplete 64 MiB inventories, independent of ordinary HTTP.
     bind: tokio::sync::Mutex<()>,
@@ -202,7 +211,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(db: Arc<Sqlite>) -> Self {
-        Self { db, commands: OnceLock::new(), bind: Default::default(), opening: Default::default(), data: Default::default(),
+        Self { db, reads: OnceLock::new(), commands: OnceLock::new(), bind: Default::default(), opening: Default::default(), data: Default::default(),
             #[cfg(feature = "dev")]
             opening_result: Default::default(),
             next: AtomicU64::new(1),

@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
@@ -24,11 +23,12 @@ use crate::ids::{IntentId, MachineId, ProjectId, TaskId};
 use crate::views;
 use crate::work::{self, IntentEdit, NewIntent};
 
-pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new()
-        .route("/api/intents/{id}", get(one))
-        .route("/api/intents/{id}/tasks", get(tasks))
-        .route("/api/tasks/{id}", get(task))
+pub(super) fn reads() -> super::Operations {
+    vec![
+        ("/api/intents/{id}", get(one)),
+        ("/api/intents/{id}/tasks", get(tasks)),
+        ("/api/tasks/{id}", get(task)),
+    ]
 }
 
 pub(super) fn writes() -> super::Operations {

@@ -149,3 +149,62 @@ fn a_kept_post_keeps_the_file_bytes_but_shows_only_the_filename() {
     assert_eq!(kept["filenames"],json!(["a.bin"]));
     assert_eq!(m.sidecars.record().unwrap().pending().unwrap().unwrap().2.body,bytes);
 }
+
+#[test]
+fn queries_stream_the_message_and_list_with_the_agents_rights() {
+    let r = Rig::new();
+    let m = open(&r);
+    let a = start(&r,&m,1);
+    let w = &r.w;
+    let text = "xyz".repeat(30000);
+    let mut post: Value = serde_json::from_str(&r.post()).unwrap();
+    post["text"] = json!(text);
+    let answer = r.send(&r.head(1),&post.to_string(),200);
+    let path = format!("/api/messages/{}",answer["recorded"].as_str().unwrap());
+    projects::add_todo(w.n.b,&w.mc,&w.project,&projects::NewTodo { title:"a".into(),text:text.clone(),size:None }).unwrap();
+    let list = format!("/api/projects/{}/todos?state=open", w.project);
+    let token = &a.1.agent_token;
+    let get = |p: &str| request("GET",p,token,"","");
+    r.rt.block_on(async {
+        call(&m,get(&path),503).await;
+        let _up = m.connected();
+        let message = call(&m,get(&path),200).await;
+        assert!(message["message"]["text"] == text);
+        let todos = call(&m,get(&list),200).await;
+        assert!(todos["items"][0]["text"] == text);
+        call(&m,get("/api/machines"),404).await;
+        call(&m,request("GET",&path,&a.1.sidecar_token,"",""),401).await;
+        let mut wrong = get(&path);
+        wrong.headers_mut().insert("host","elsewhere".parse().unwrap());
+        call(&m,wrong,400).await;
+        assert!(m.sidecars.record().unwrap().pending().unwrap().is_none());
+    });
+    let user = access::standing(w.n.b, access::Standing::User).unwrap();
+    let team = w.team("other");
+    let (worker,_) = w.worker(&team,&model("claude",None));
+    let denied = Secret::read(w.n.agent_token(&worker)).unwrap();
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(),r.server.clone()));
+    let response = r.rt.block_on(page.call(request("GET",&list,&denied,"",""))).unwrap();
+    assert!(response.status().is_client_error());
+    for (p,t,status) in [(&list[..],&denied,response.status().as_u16()),(&path[..],&user,401),("/api/machines",token,404),(POST,token,404)] {
+        let mut s = UnixStream::connect(w.n.data.join("api.sock")).unwrap();
+        write!(s,"GET /api/v1/read{p} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: Bearer {}\r\n\r\n",t.expose()).unwrap();
+        Rig::answer(s,&Value::Null,status);
+    }
+}
+
+#[tokio::test]
+async fn a_query_yields_before_eof_but_requires_exactly_the_announced_bytes() {
+    use tokio::io::AsyncWriteExt;
+    use http_body_util::BodyExt;
+    for tail in [b"" as &[u8], b"bc", b"bcd"] {
+        let (s,mut other) = tokio::net::UnixStream::pair().unwrap();
+        other.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na").await.unwrap();
+        let mut body = http::response::stream(s).await.unwrap().into_body();
+        assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), "a");
+        other.write_all(tail).await.unwrap();
+        drop(other);
+        let rest = to_bytes(body,100).await;
+        if tail == b"bc" { assert_eq!(rest.unwrap(),"bc") } else { assert!(rest.is_err()) }
+    }
+}

@@ -361,6 +361,7 @@ impl Opened {
             Service::Local(rt) => { server.spawn(crate::http::serve(listener, entry, rt, rx)); }
             Service::Data(link) => {
                 link.commands.set(crate::http::commands(entry.clone())).unwrap();
+                link.reads.set(crate::http::agent_reads(entry.clone())).unwrap();
                 let app = crate::http::data_router(entry, link);
                 server.spawn(crate::http::serve_within(listener, app, rx, crate::http::MOST_CONNECTIONS));
             }

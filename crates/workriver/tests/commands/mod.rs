@@ -34,6 +34,7 @@ impl Rig {
         let _listener = open.listen(&rt).unwrap();
         let entry = Arc::new(http::Entry::new(open.parts(), new_id(), 0, Arc::default()));
         server.commands.set(http::commands(entry.clone())).unwrap();
+        server.reads.set(http::agent_reads(entry.clone())).unwrap();
         let table = new_id();
         w.n.b.write(|u| projects::open_machine(w.n.b, u, &w.n.me, &table, &new_id(), false)).unwrap();
         Self { w, server, rt, _open: open, entry, table }

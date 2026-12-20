@@ -118,6 +118,15 @@ connection; no flag of a connection stands for it.
 fails (X11), when its close is accounted for, when a later start is claimed or when
 the machine service starts again and names this start as one it could not end (M1).
 
+**A read through the machine (L3).** Only the current local agent may
+ask. The machine answers a numbered R25 itself, by agent id across
+starts. For other reads it passes the token to the data service, which
+requires an agent credential and uses the same handlers and permissions
+as at the ordinary entry, including the blind worker's scope. The shared
+GET routes are one task, one intent, its tasks, a project's intents or
+to-dos, one to-do, agents, one agent, its output, chat, message beginnings
+and one whole message. No session or user token works at this entry.
+
 **A kept command's apply is a binding of its own (L3)** ([services.md](services.md) section 7).
 A command that is a row of its machine's command table is authorized as the agent that row
 names, as that agent is at the apply (its role, its scope, the states of the row it

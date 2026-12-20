@@ -36,12 +36,17 @@ use crate::inputs;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new()
-        .route("/api/chat", get(read))
         .route("/api/chat/read", post(mark_read))
         .route("/api/unread", get(unread))
-        .route("/api/messages", get(beginnings))
-        .route("/api/messages/{id}", get(full))
         .route("/api/messages/{id}/take-back", post(take_back))
+}
+
+pub(super) fn reads() -> super::Operations {
+    vec![
+        ("/api/chat", get(read)),
+        ("/api/messages", get(beginnings)),
+        ("/api/messages/{id}", get(full)),
+    ]
 }
 
 pub(super) fn posts() -> super::Operations {

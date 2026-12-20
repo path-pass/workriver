@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -23,10 +22,11 @@ use crate::ids::{ProjectId, TodoId};
 use crate::projects::{self, NewTodo, Size, TodoEdit};
 use crate::work;
 
-pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new()
-        .route("/api/projects/{id}/todos", get(list))
-        .route("/api/todos/{id}", get(one))
+pub(super) fn reads() -> super::Operations {
+    vec![
+        ("/api/projects/{id}/todos", get(list)),
+        ("/api/todos/{id}", get(one)),
+    ]
 }
 
 pub(super) fn writes() -> super::Operations {

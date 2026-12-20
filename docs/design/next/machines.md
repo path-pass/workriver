@@ -206,6 +206,20 @@ Each command has its own mark. M1 carries no command numbers and there
 is no act to start the always-on machine's record again under its id.
 Changes to the data directory by hand are outside the design (user, 2026-12-16).
 
+The machine takes only the same 41 POST routes, without a query. It
+keeps the original bytes, including files, the content type and the
+sender it found from the running child. No caller headers give the
+sender or travel with the command. A numbered local read returns only
+that agent's metadata and result. The local routes are assembled by
+tests until the port changes.
+
+For the GET routes in permissions.md section 2 the machine opens one
+connection to `api.sock`, prefixing the path with `/api/v1/read`. The
+data service authenticates the current agent. The machine streams the
+answer, including any bytes read with its head, and checks the length
+and end. The 64 KiB head limit does not bound the body. No row or cache
+is made. Without a link the read fails at once.
+
 The data service takes `POST /api/v1/command` only on `api.sock`. The
 `x-workriver-command` header is a JSON object with `machine`, `table`,
 `seq`, `mark`, `agent`, `generation`, `kept`, `method` and `path`. The body

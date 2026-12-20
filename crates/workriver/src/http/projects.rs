@@ -35,7 +35,6 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/projects/{id}", get(one))
         .route("/api/projects/{id}/repositories", get(repositories).post(add_repository))
         .route("/api/projects/{id}/sidebar", get(sidebar))
-        .route("/api/projects/{id}/intents", get(intents))
         .route("/api/projects/{id}/merges", get(merges_of))
         .route("/api/projects/{id}/edit", post(edit))
         .route("/api/projects/{id}/archive", post(archive))
@@ -44,6 +43,12 @@ pub(super) fn routes() -> Router<Arc<Entry>> {
         .route("/api/repositories/{id}/remove", post(remove_repository))
         .route("/api/machines", get(machines).post(add_machine))
         .route("/api/machines/{id}/remove", post(remove_machine))
+}
+
+pub(super) fn reads() -> super::Operations {
+    vec![
+        ("/api/projects/{id}/intents", get(intents)),
+    ]
 }
 
 use crate::link::{harnesses::{HarnessRequest, Inspection}, server::Server};

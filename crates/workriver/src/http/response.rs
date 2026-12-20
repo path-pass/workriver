@@ -8,6 +8,17 @@ pub(crate) struct Reader(Vec<u8>);
 
 impl Reader {
     pub(crate) fn push(&mut self, part: &[u8], most: usize) -> anyhow::Result<Option<(u16, Vec<u8>)>> {
+        let Some((status,at,length)) = self.head(part)? else { return Ok(None) };
+        let bytes = &mut self.0;
+        ensure!(length <= most, "the answer's body is too long");
+        if bytes.len() < at + length {
+            return Ok(None);
+        }
+        ensure!(bytes.len() == at + length, "the daemon sent more than its answer");
+        Ok(Some((status, bytes.split_off(at))))
+    }
+
+    fn head(&mut self, part: &[u8]) -> anyhow::Result<Option<(u16,usize,usize)>> {
         ensure!(!part.is_empty(), "the daemon closed the connection before it answered");
         let bytes = &mut self.0;
         bytes.extend_from_slice(part);
@@ -33,11 +44,36 @@ impl Reader {
             }
         }
         let length = length.ok_or_else(|| anyhow!("missing length"))?;
-        ensure!(length <= most, "the answer's body is too long");
-        if bytes.len() < at + length {
-            return Ok(None);
-        }
-        ensure!(bytes.len() == at + length, "the daemon sent more than its answer");
-        Ok(Some((status, bytes.split_off(at))))
+        Ok(Some((status,at,length)))
     }
+}
+
+// Deliver the bytes read with the head first. The stream, not the
+// header reader, owns the socket and checks the very last byte.
+pub(crate) async fn stream(mut socket: tokio::net::UnixStream) -> anyhow::Result<axum::response::Response> {
+    use tokio::io::AsyncReadExt;
+    use axum::{body::Body, response::Response};
+    let mut reader = Reader::default();
+    let mut buf = [0; 4096];
+    let (status,at,length) = loop {
+        let n = socket.read(&mut buf).await?;
+        if let Some(h) = reader.head(&buf[..n])? { break h }
+    };
+    let parts = futures_util::stream::try_unfold((socket,reader.0.split_off(at),length),
+        |(mut socket,mut bytes,left)| async move {
+            if bytes.is_empty() {
+                bytes.resize(16384,0);
+                let n = tokio::time::timeout(super::answer::POST_BUDGET.1,socket.read(&mut bytes)).await??;
+                if n == 0 {
+                    ensure!(left == 0, "short answer");
+                    return Ok::<_,anyhow::Error>(None)
+                }
+                bytes.truncate(n);
+            }
+            ensure!(bytes.len() <= left, "extra answer bytes");
+            let left = left - bytes.len();
+            Ok(Some((bytes,(socket,Vec::new(),left))))
+        });
+    Ok(Response::builder().status(status).header("content-type","application/json")
+        .header("cache-control","no-store").body(Body::from_stream(parts))?)
 }
