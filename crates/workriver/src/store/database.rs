@@ -142,9 +142,19 @@ fn claim(path: &Path) -> Result<File> {
 
 #[cfg(any(test, feature = "stand-in"))]
 pub(super) fn assert_flush_settings(c: &Connection, fullfsync: bool) {
+    assert_eq!(c.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0)).unwrap(), "wal");
     let get = |key| c.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
     let on = i64::from(fullfsync);
     assert_eq!((get("synchronous"), get("fullfsync"), get("checkpoint_fullfsync")), (2, on, on));
+}
+
+#[cfg(test)]
+pub(super) fn limit_pages(c: &Connection) -> rusqlite::Error {
+    let pages: i64 = c.pragma_query_value(None, "page_count", |r| r.get(0)).unwrap();
+    c.pragma_update(None, "max_page_count", pages).unwrap();
+    let full = c.execute_batch("CREATE TABLE probe(x)").unwrap_err();
+    assert_eq!(full.sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull));
+    full
 }
 
 #[test]

@@ -832,6 +832,8 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("machine", "local"),
     ("machine", "command_table"),
     ("machine", "service_start"),
+    ("machine", "command_seq"),
+    ("machine", "command_outcome"),
     // An agent's machine as a column (data.md 2; services.md 11.3 step 1).
     ("agent", "machine_id"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
@@ -1106,6 +1108,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     let differ: Vec<String> = before.keys().chain(now.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|k| before.get(*k) != now.get(*k)).map(|k| format!("{k}: {:?} then, {:?} now", before.get(k), now.get(k))).collect();
     assert!(differ.is_empty(), "{}", differ.join("\n"));
     let c = peek(&data);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE command_seq = 0 AND command_outcome IS NULL"), 2);
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.
     assert_eq!(one::<i64>(&c, "SELECT next FROM counter WHERE name = 'delivery'"), one::<i64>(&c, "SELECT MAX(no) + 1 FROM delivery"), "delivery's counter");

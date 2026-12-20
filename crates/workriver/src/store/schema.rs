@@ -1,5 +1,6 @@
-//! The schema of the next model's one database: every owner's tables at schema version 1
-//! (data.md 6.1), assembled from their adapters in the store.
+//! The data service's main file at schema version 1 (data.md 6.1). The projects
+//! adapter registers the last command on the machine row here. The machine
+//! service opens its own unversioned record separately (data.md 6.3).
 
 use super::{Schema, Step, Table, Version};
 

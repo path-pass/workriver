@@ -9,7 +9,11 @@ use workriver_unit::Fault;
 use crate::projects::store::{AddedBy, Machine, MachineState, Model, Own, Port, Project, ProjectState, Repository, RepositoryState, Size, Source, Todo, TodoState};
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, RepositoryId, TodoId};
 
-const MACHINE: Table = Table { name: "machine", columns: &["id", "created_at", "updated_at", "name", "state", "command_table", "service_start", "local"], key: &["id"] };
+const MACHINE: Table = Table {
+    name: "machine",
+    columns: &["id", "created_at", "updated_at", "name", "state", "command_table", "service_start", "local", "command_seq", "command_outcome"],
+    key: &["id"],
+};
 const PROJECT: Table = Table {
     name: "project",
     columns: &[
@@ -45,7 +49,8 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
         "CREATE TABLE machine(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-            name TEXT NOT NULL, state TEXT NOT NULL, command_table TEXT, service_start TEXT, local INTEGER NOT NULL DEFAULT 0);
+            name TEXT NOT NULL, state TEXT NOT NULL, command_table TEXT, service_start TEXT, local INTEGER NOT NULL DEFAULT 0,
+            command_seq INTEGER NOT NULL DEFAULT 0, command_outcome TEXT);
          CREATE UNIQUE INDEX local_machine ON machine(local) WHERE local = 1;
          CREATE TABLE project(
             id TEXT NOT NULL PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -340,6 +345,17 @@ impl Port for Sqlite {
         one(n, "machine")
     }
 
+    fn last_command(&self, _: Own, view: &View<'_>, id: &MachineId) -> Result<(i64, Option<String>), Fault> {
+        view.conn().query_row("SELECT command_seq, command_outcome FROM machine WHERE id=?1", [id.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?))).map_err(fault)
+    }
+
+    fn record_command(&self, _: Own, unit: &mut Unit<'_>, id: &MachineId, seq: i64, outcome: &str) -> Result<(), Fault> {
+        let n = unit.conn().execute(&format!("UPDATE machine SET updated_at={NOW}, command_seq=?2, command_outcome=?3 WHERE id=?1"),
+            params![id.as_str(), seq, outcome]).map_err(fault)?;
+        one(n, "machine")
+    }
+
     fn machine(&self, _: Own, view: &View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault> {
         let row = view.conn().query_row("SELECT id, name, state, command_table, service_start, local FROM machine WHERE id = ?1", [id.as_str()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).optional().map_err(fault)?;
         row.map(machine).transpose()
@@ -418,6 +434,47 @@ impl Port for Sqlite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_position_and_answer_commit_together() {
+        if crate::alone::in_parent() { return }
+        use crate::projects::{last_command, local_machine, record_command};
+        use workriver_unit::{Backend, FaultKind};
+
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Sqlite::open_main(dir.path()).unwrap();
+        let db = open();
+        let id = MachineId::parse(&workriver_unit::new_id()).unwrap();
+        let read = |db: &Sqlite| db.read(|v| last_command(db, v, &id));
+        assert!(read(&db).is_err(), "a missing machine has no initial position");
+        local_machine(&db, &id, "local").unwrap();
+        assert_eq!(read(&db).unwrap(), (0, None));
+        db.write(|u| {
+            crate::store::database::assert_flush_settings(u.conn(), cfg!(target_os = "macos"));
+            u.conn().execute_batch("CREATE VIRTUAL TABLE deferred_write USING fts5(words, content='', columnsize=0)").unwrap();
+            record_command(&db, u, &id, 1, "recorded")
+        }).unwrap();
+        let full = db.write::<(), Fault>(|u| Err(fault(crate::store::database::limit_pages(u.conn())))).unwrap_err();
+        assert_eq!(full.kind, FaultKind::Unavailable);
+
+        // A contentless FTS index flushes its pending terms at COMMIT. Both
+        // writes below must succeed before that last allocation runs out of pages.
+        let words = (0..4096).map(|i| format!("word{i} ")).collect::<String>();
+        let advance = |db: &Sqlite| db.write(|u| {
+            record_command(db, u, &id, 2, "refused").unwrap();
+            u.conn().execute("INSERT INTO deferred_write(rowid,words) VALUES(1,?1)", [&words]).unwrap();
+            assert_eq!(last_command(db, Sqlite::view(u), &id).unwrap(), (2, Some("refused".into())));
+            Ok::<_, Fault>(())
+        });
+        assert_eq!(advance(&db).unwrap_err(), full);
+        drop(db);
+        let db = open();
+        assert_eq!(read(&db).unwrap(), (1, Some("recorded".into())));
+        advance(&db).unwrap();
+        db.close_writer();
+        assert_eq!(advance(&db).unwrap_err().kind, FaultKind::Unavailable);
+        assert_eq!(read(&open()).unwrap(), (2, Some("refused".into())));
+    }
 
     /// Decision 185 (data.md 2): a project is on no machine; the machine is its manager's.
     /// Its row names none, as written and as registered.

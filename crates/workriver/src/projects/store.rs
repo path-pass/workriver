@@ -175,6 +175,8 @@ pub trait Port: Backend {
 
     fn insert_machine(&self, own: Own, unit: &mut Self::Unit<'_>, machine: &Machine) -> Result<(), Fault>;
     fn update_machine(&self, own: Own, unit: &mut Self::Unit<'_>, machine: &Machine) -> Result<(), Fault>;
+    fn last_command(&self, own: Own, view: &Self::View<'_>, id: &MachineId) -> Result<(i64, Option<String>), Fault>;
+    fn record_command(&self, own: Own, unit: &mut Self::Unit<'_>, id: &MachineId, seq: i64, outcome: &str) -> Result<(), Fault>;
     /// Needs: read in a unit, it cannot change before that unit commits (the state check).
     fn machine(&self, own: Own, view: &Self::View<'_>, id: &MachineId) -> Result<Option<Machine>, Fault>;
     /// Every machine, removed ones included, by name, then id: no order of registration is
