@@ -38,6 +38,7 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "KOrder", step: 3, data: Some("D-KOrder"), machine: None },
     Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
     Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
     Row { point: "KPost", step: 3, data: Some("D-KPost"), machine: None },
@@ -408,6 +409,11 @@ pub fn data_service(args: &[String]) -> i32 {
     if point.starts_with('K') {
         let x = c.start_x_unwaited();
         up(&c, &x, 1);
+        if point == "KOrder" {
+            let w = &c.parts().work;
+            let task = w.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "queued")).unwrap();
+            w.assign(&c.tl(), &task, &x).unwrap();
+        }
         fs::write(root.join("prepared"), "").unwrap();
         loop { std::thread::park(); }
     }

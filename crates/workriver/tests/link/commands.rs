@@ -46,6 +46,34 @@ fn position(data: &Path) -> (i64, i64) {
         FROM machine WHERE id=?1",[node::A],|r| Ok((r.get(0)?,r.get(1)?))).unwrap()
 }
 
+fn stop_data(run: &mut Run, root: &Path, port: u16) {
+    run.data.take().unwrap().kill();
+    output::reached(run,root,"left\n");
+    assert_eq!(upgrade_status(port,Some(access::Secret::sample().expose())),503);
+}
+
+fn reopen(run: &mut Run, root: &Path, port: u16, point: &str) {
+    run.data = Some(Service::start(root,"--link-data-service",port,point));
+    run.until("data reopened",End::TestAction,|| root.join("reopened").exists().then_some(()));
+}
+
+fn notices(data: &Path, intent: &IntentId, to: &AgentId, seq: Option<i64>) {
+    let db = ro(data);
+    let mut q = db.prepare("SELECT m.text,m.author,m.recipient,m.intent_id,m.thread_root,d.agent_id FROM message m
+        LEFT JOIN delivery d ON d.thing_id=m.id WHERE m.text LIKE '%workriver kept %'").unwrap();
+    let mut rows = q.query([]).unwrap();
+    if let Some(n) = seq {
+        let r = rows.next().unwrap().expect("one refusal notice");
+        assert_eq!(r.get::<_,String>(0).unwrap(),format!("Command {n} was refused. See workriver kept {n}."));
+        assert_eq!(r.get::<_,String>(1).unwrap(),"system");
+        assert_eq!(r.get::<_,String>(2).unwrap(),format!("agent:{to}"));
+        assert_eq!(r.get::<_,String>(3).unwrap(),intent.as_str());
+        assert_eq!(r.get::<_,Option<String>>(4).unwrap(),None);
+        assert_eq!(r.get::<_,String>(5).unwrap(),to.as_str());
+    }
+    assert!(rows.next().unwrap().is_none());
+}
+
 pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate: UnixListener, point: &str, cut: Option<&str>) {
     let names = Names::read(data);
     let x = Agent { data, port, id: names.x.as_ref().unwrap() };
@@ -54,6 +82,51 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
     let post = |text: &str| x.request("/api/chat/post",Some(json!({
         "place":format!("intent:{}",names.intent),"to":"teamlead","text":text
     })));
+    let lead = Agent { data, port, id: &names.lead };
+    let offline = cut.is_some();
+    if point=="KOrder" {
+        let task: String = ro(data).query_row("SELECT id FROM task WHERE agent_id=?1",[x.id.as_str()],|r|r.get(0)).unwrap();
+        if offline { stop_data(run,root,port); }
+        let start = format!("/api/tasks/{task}/start");
+        let evidence = format!("/api/tasks/{task}/evidence");
+        let mut replies = vec![];
+        for (n,a,path,body) in [(1,&x,&start,json!({})),(2,&lead,&start,json!({})),
+            (3,&x,&evidence,json!({"command":"test","result":"pass"}))] {
+            let (status,reply) = Case::response(a.request(path,Some(body)));
+            assert_eq!(status,200);
+            if offline {
+                assert_eq!(reply,json!({"kept":n}));
+                assert!(a.kept(n)["outcome"].is_null());
+            }
+            replies.push(reply);
+        }
+        if offline {
+            assert_eq!(Case::response(x.request(&read,None)).0,503);
+            assert_eq!(local(root),(3,0));
+            reopen(run,root,port,point);
+        }
+        let log = run.until("all three decisions",End::Event,|| {
+            let log = output::trace(root);
+            assert!(!log.contains("unsaved "),"{log}");
+            log.contains("saved 3\n").then_some(log)
+        });
+        assert_eq!(log.lines().filter(|l| l.starts_with("data-end ")).collect::<Vec<_>>(),
+            ["data-end 1 200","data-end 2 200","data-end 3 200"]);
+        let (count,id): (i64,String) = ro(data).query_row("SELECT count(*),e.id FROM evidence e JOIN task t ON t.id=e.task_id
+            WHERE t.id=?1 AND t.state='doing' AND t.agent_id=?2 AND e.agent_id=?2 AND e.command='test' AND e.result='pass'",
+            [task.as_str(),x.id.as_str()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(count,1);
+        let results = [x.kept(1),lead.kept(2),x.kept(3)].map(|v|v["outcome"].clone());
+        assert_eq!(results[0],json!({"seq":1,"recorded":null}));
+        assert_eq!(results[1]["seq"],2);
+        assert!(results[1]["refused"].is_string(),"{results:?}");
+        assert_eq!(results[2],json!({"seq":3,"recorded":id}));
+        if !offline { assert_eq!(replies,results); }
+        notices(data,&names.intent,lead.id,offline.then_some(2));
+        assert_eq!(local(root),(3,3));
+        assert_eq!(position(data),(3,0));
+        return
+    }
     let (stage, inserted, committed, saved) = match point {
         "KInsert" => ("inserting",0,0,0),
         "KKeep" => ("kept",1,0,0),
@@ -114,8 +187,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
         run.data.take().unwrap().kill();
         assert_eq!(Case::response(caller),(200,json!({"kept":1})));
         assert_eq!(position(data),(committed,committed));
-        run.data = Some(Service::start(root,"--link-data-service",port,point));
-        run.until("data reopened",End::TestAction,|| root.join("reopened").exists().then_some(()));
+        reopen(run,root,port,point);
     } else {
         held.write_all(&[1]).unwrap();
         reply = Some(Case::response(caller));
