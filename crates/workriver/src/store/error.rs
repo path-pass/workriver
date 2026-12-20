@@ -76,11 +76,9 @@ fn kind(e: &Error) -> FaultKind {
         Error::Sql(e) => sql_kind(e),
         Error::Io(e) if matches!(e.kind(), std::io::ErrorKind::InvalidFilename | std::io::ErrorKind::InvalidInput) => Refused,
         // It did not happen; the same call may succeed later (e.g. after a restart).
-        Error::Io(_) | Error::WriterHeld | Error::Closed => Unavailable,
+        Error::Io(_) | Error::WriterHeld | Error::Closed | Error::TransactionLost => Unavailable,
         // The database is not one this code can use as it is.
         Error::NotWal(_) | Error::BadMeta(_) | Error::Registry(_) | Error::SchemaTooNew { .. } | Error::Schema { .. } => Broken,
-        // The store refused what it was asked to do.
-        Error::TransactionLost => Refused,
     }
 }
 
@@ -129,6 +127,7 @@ mod tests {
             (Error::Io(std::io::Error::other("x")), Unavailable),
             (Error::WriterHeld, Unavailable),
             (Error::Closed, Unavailable),
+            (Error::TransactionLost, Unavailable),
             (sqlite(ffi::SQLITE_CORRUPT), Broken),
             (sqlite(ffi::SQLITE_NOTADB), Broken),
             (sqlite(ffi::SQLITE_ERROR), Broken),
@@ -144,7 +143,6 @@ mod tests {
             (Error::Schema { table: "note".into(), fault: SchemaFault::Missing }, Broken),
             (Error::SchemaTooNew { stored: 3, known: 2 }, Broken),
             (Error::BadMeta("schema_version"), Broken),
-            (Error::TransactionLost, Refused),
             (sqlite(ffi::SQLITE_CONSTRAINT), Refused),
         ];
         for (e, kind) in cases {
