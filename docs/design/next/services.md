@@ -466,6 +466,13 @@ The page still takes the caller's credential and reads the row back after
 commit. M6 carries the command in the request's caller, also when the
 handler goes to a blocking thread.
 
+The two-service tests in machines.md 12.1 exercise this path through
+a disconnect, an incomplete request and restarts on either side of the
+commits. They check a closed sender at replay, the original author after
+a machine restart and the two agents' lookups when a mark differs.
+During a pause they check that M7 stores new output while M6 keeps its
+place and waits for a decision.
+
 **From L3 an agent's command line talks to its own machine's service, which passes
 the command on** ([runtime.md](runtime.md) section 1, S3 above).
 

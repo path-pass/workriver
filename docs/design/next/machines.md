@@ -810,7 +810,8 @@ A binding that already has its cursor gets the deliveries still owed, with no se
 `events`. No launch deadline changes.
 
 The manager kept M7 out of the pause. It copies history that already exists
-and gives no work. The checks of section 3.4 still apply.
+and gives no work. The checks of section 3.4 still apply. The manager confirmed
+on 2026-12-21 that kept commands wait while output pages continue to arrive.
 
 The list above includes later features. Output pages come in L2, kept
 commands in L3, `heard_at` in L4 and password sign-in and account changes
@@ -1247,20 +1248,39 @@ The checks use the HTTP answer, both stores and the worker's own lookup.
 
 | Point | Where the request is held | Cuts |
 |---|---|---|
+| KOrder | The data service is down while the worker starts a task, the teamlead tries the same start and the worker submits evidence | D before the writes |
 | KInsert, KKeep | In the local insert, then after commit before sending | M at each |
+| KHalf | The data service has read half the post body | D |
 | KPost | The message and delivery written, before the decision in the same unit | D |
 | KReply | The data service has committed and has yet to return the answer | D, M |
 | KUpdate, KSave | In the local result update, then after commit before answering the caller, with another post queued | M at each |
+| KWork | A5 with the worker's command selected from the table before its first send | M |
+| KClose | A post kept while disconnected, held before its write until the page has closed the sender | D before the post |
+| KMark | A different command took the same number. The machine received its answer and the original request got 409 | D, M |
+| KPause | The development pause is in effect during a live turn | `link_pause_commands`, both services stay up |
 
-After M-KInsert the next post gets number one. At the other cuts the first
-post has one id, one author and one delivery. After M-KSave the new start
-can read the result without sending that command again.
+KOrder checks each number, the order of the three answers, the refusal
+notice and the author of the evidence. KClose checks the notice in the
+original channel and a successful next number. KPause checks the binding,
+sign-in, reads, the page's reason for refusing a write and a new output
+page stored while both commands wait. Removing the machine that raised
+the pause lets both commands finish in order.
 
-**L3 process cuts and cutover still to check.** Check commands kept while the data service is
-down, applied in order when it returns. Cut the request halfway through.
-Check a command of an agent closed meanwhile, a late number and another
-table. Check one application across R1m (sidecar.md) and the remaining
-cuts below. Include the machine's local number and `workriver kept`.
+After M-KInsert the next post gets number one. At KKeep, KHalf, KPost,
+KReply, KUpdate, KSave and KWork the first post has one id, one author
+and one delivery. After M-KSave the new start reads the result without
+sending that command again. KWork also checks R1m in sidecar.md.
+
+The KMark control repeats one post, submits an identical new post with
+a new mark and sends the first one late. In the cuts the relay changes
+the first request on the wire. The mismatched answer leaves the head
+unanswered. The data service records the refusal of the replay without
+giving out the other result or adding a notice. Check the machine log
+and both agents' own lookups before and after each restart.
+
+**L3 cutover still to check.** Change the port, exercise the agent command
+line including `workriver kept` and check both queues through the last row.
+The cuts for later steps are listed below.
 
 **With the agent command line** (sections 3.5 and 10). Check the sandbox
 sentence in each adapter's guide at first start, on resume and after a
