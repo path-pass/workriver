@@ -15,7 +15,7 @@ struct Rig {
     server: Arc<Server>,
     rt: tokio::runtime::Runtime,
     _open: daemon::Opened,
-    page: axum::Router,
+    entry: Arc<http::Entry>,
     table: String,
     w: World,
 }
@@ -33,10 +33,10 @@ impl Rig {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let _listener = open.listen(&rt).unwrap();
         let entry = Arc::new(http::Entry::new(open.parts(), new_id(), 0, Arc::default()));
-        let page = http::data_router(entry, server.clone());
+        server.commands.set(http::commands(entry.clone())).unwrap();
         let table = new_id();
         w.n.b.write(|u| projects::open_machine(w.n.b, u, &w.n.me, &table, &new_id(), false)).unwrap();
-        Self { w, server, rt, _open: open, page, table }
+        Self { w, server, rt, _open: open, entry, table }
     }
 
     fn head(&self, seq: i64) -> Value {
@@ -49,14 +49,22 @@ impl Rig {
     }
 
     fn begin(&self, h: &Value, body: &str) -> UnixStream {
+        self.begin_as(h, "application/json", body)
+    }
+
+    fn begin_as(&self, h: &Value, media: &str, body: &str) -> UnixStream {
         let mut s = UnixStream::connect(self.w.n.data.join("api.sock")).unwrap();
-        write!(s,"POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nx-workriver-command: {h}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        write!(s,"POST /api/v1/command HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nx-workriver-command: {h}\r\nContent-Type: {media}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
         s
     }
 
     fn send(&self, h: &Value, body: &str, code: u16) -> Value {
+        Self::answer(self.begin(h, body), h, code)
+    }
+
+    fn answer(mut socket: UnixStream, h: &Value, code: u16) -> Value {
         let mut response = String::new();
-        self.begin(h, body).read_to_string(&mut response).unwrap();
+        socket.read_to_string(&mut response).unwrap();
         assert!(response.starts_with(&format!("HTTP/1.1 {code} ")), "{response}");
         let (_, body) = response.split_once("\r\n\r\n").unwrap();
         if code != 200 { return json!(body) }
@@ -65,12 +73,60 @@ impl Rig {
         v
     }
 
-    // One read transaction for the position, posts and deliveries.
     fn state(&self) -> (i64, i64, i64) {
+        self.state_for("hello")
+    }
+
+    // One read transaction for the position, posts and deliveries.
+    fn state_for(&self, text: &str) -> (i64, i64, i64) {
         self.w.n.b.read(|v| Ok::<_, Fault>(v.conn().query_row(
-            "SELECT command_seq, (SELECT count(*) FROM message WHERE text='hello'),
-             (SELECT count(*) FROM delivery d JOIN message m ON d.thing_id=m.id WHERE m.text='hello')
-             FROM machine WHERE id=?1", [node::A], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap())).unwrap()
+            "SELECT command_seq, (SELECT count(*) FROM message WHERE text=?2),
+             (SELECT count(*) FROM delivery d JOIN message m ON d.thing_id=m.id WHERE m.text=?2)
+             FROM machine WHERE id=?1", [node::A, text], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap())).unwrap()
+    }
+
+    fn limit_pages(&self) -> impl Fn() + Send + Sync + use<> {
+        let b = self.w.n.b;
+        let limit: i64 = b.write(|u| {
+            let c = u.conn();
+            let pages: i64 = c.pragma_query_value(None, "page_count", |row| row.get(0)).unwrap();
+            let limit = c.pragma_query_value(None, "max_page_count", |row| row.get(0)).unwrap();
+            c.pragma_update(None, "max_page_count", pages).unwrap();
+            Ok::<_, Fault>(limit)
+        }).unwrap();
+        move || b.write(|u| {
+            u.conn().pragma_update(None, "max_page_count", limit).unwrap();
+            Ok::<_, Fault>(())
+        }).unwrap()
+    }
+
+    // Let a refusal write succeed if attempted after the failed post.
+    fn retry_after_handled(&self, text: &str, media: &str, body: &str, release: impl Fn() + Send + Sync + 'static) -> String {
+        let released = Arc::new(std::sync::OnceLock::new());
+        let once = released.clone();
+        self.server.gates.command_test.set(Box::new(move |_, stage, _| {
+            if stage == "handled" { once.get_or_init(&release); }
+        })).ok().unwrap();
+        let mut h = self.head(1);
+        h["kept"] = json!(true);
+        let send = |code| Self::answer(self.begin_as(&h, media, body), &h, code);
+        send(503);
+        assert!(released.get().is_some());
+        assert_eq!(self.state_for(text), (0, 0, 0));
+        let n = &self.w.n;
+        assert_eq!(n.b.read(|v| projects::last_command(n.b, v, &n.me)).unwrap(), (0, None, None));
+        assert_eq!(self.notices(1, self.w.manager.id.as_str(), None), 0);
+        let c = n.raw();
+        assert_eq!(c.query_row("SELECT count(*) FROM attachment", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+
+        let answer = send(200);
+        assert_eq!(self.state_for(text), (1, 1, 1));
+        assert_eq!(send(200), answer);
+        assert_eq!(self.state_for(text), (1, 1, 1));
+        assert_eq!(self.notices(1, self.w.manager.id.as_str(), None), 0);
+        let id: String = c.query_row("SELECT id FROM message WHERE text=?1", [text], |r| r.get(0)).unwrap();
+        assert_eq!(answer["recorded"], id);
+        id
     }
 
     fn notices(&self, seq: i64, agent: &str, thread: Option<&str>) -> i64 {
@@ -135,7 +191,7 @@ fn identity_before_apply_and_before_replay() {
     let r = Rig::new();
     let w = &r.w;
     use hyper::service::Service;
-    let page = hyper_util::service::TowerToHyperService::new(r.page.clone());
+    let page = hyper_util::service::TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
     for path in ["/api/v1/command", "/api/chat/post?agent=user"] {
         let req = axum::extract::Request::post(path).header("host","localhost")
             .header("x-workriver-command", r.head(1).to_string()).body(axum::body::Body::from(r.post())).unwrap();
@@ -213,9 +269,16 @@ fn kept_refusal_tells_only_the_sender_once() {
     assert_eq!(r.send(&next, &r.post(), 200), success);
     next["seq"] = json!(3);
     next["mark"] = json!(new_id());
-    assert!(r.send(&next, &r.post(), 200)["refused"].is_string());
+    assert_eq!(r.send(&next, &r.post(), 200)["refused"], format!("agent {agent} is closed"));
     assert_eq!(r.notices(3, agent, None), 1);
     assert_eq!(r.state(), (3, 1, 1));
+}
+
+#[test]
+fn building_the_page_router_does_not_install_commands() {
+    let r = Rig::new();
+    let _page = http::data_router(r.entry.clone(), r.server.clone());
+    assert!(r.send(&r.head(1), &r.post(), 200)["recorded"].is_string());
 }
 
 #[test]
@@ -351,4 +414,54 @@ fn a_complete_post_uses_the_post_budget() {
     let answer = r.send(&r.head(1), &big, 200);
     assert!(answer["recorded"].is_string(), "{answer}");
     assert_eq!(r.state(), (1, 1, 1));
+}
+
+#[test]
+fn full_disk_during_a_post_leaves_no_decision() {
+    let r = Rig::new();
+    let text = "x".repeat(200_000);
+    let body = json!({"place":format!("project:{}", r.w.project),"text":text,"to":"manager"}).to_string();
+    r.retry_after_handled(&text, "application/json", &body, r.limit_pages());
+}
+
+#[test]
+fn sqlite_rollback_during_a_post_leaves_no_decision() {
+    let r = Rig::new();
+    let rolled_back = Arc::new(std::sync::OnceLock::new());
+    let once = rolled_back.clone();
+    r.server.gates.after_command_save.set(Box::new(move |u| {
+        // The caller misses SQLITE_FULL and returns Ok. The store must
+        // still report TransactionLost for the post and its decision.
+        once.get_or_init(|| {
+            let c = u.conn();
+            // One row by key: a multi-row UPDATE can roll back just the statement.
+            let full = c.execute("UPDATE machine SET command_outcome=zeroblob(200000) WHERE id=?1", [node::A]).unwrap_err();
+            assert_eq!(full.sqlite_error_code(), Some(crate::store::rusqlite::ErrorCode::DiskFull));
+            assert!(c.is_autocommit());
+        });
+    })).ok().unwrap();
+    let release = r.limit_pages();
+    r.retry_after_handled("hello", "application/json", &r.post(), move || {
+        assert!(rolled_back.get().is_some());
+        release();
+    });
+}
+
+#[test]
+fn unwritable_attachment_directory_leaves_no_decision() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Rig::new();
+    let dir = crate::files::dir(&r.w.n.data);
+    std::fs::create_dir_all(&dir).unwrap();
+    let was = std::fs::metadata(&dir).unwrap().permissions();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let post = r.post();
+    let body = format!("--B\r\nContent-Disposition: form-data; name=\"post\"\r\n\r\n{post}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nabc\r\n--B--\r\n");
+    let id = r.retry_after_handled("hello", "multipart/form-data; boundary=B", &body, move || {
+        std::fs::set_permissions(&dir, was.clone()).unwrap()
+    });
+    let row: (i64, String, String, i64) = r.w.n.raw().query_row(
+        "SELECT count(*), message_id, name, size FROM attachment", [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+    assert_eq!(row, (1, id, "a.txt".into(), 3));
 }

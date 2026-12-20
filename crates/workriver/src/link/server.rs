@@ -170,6 +170,8 @@ struct Bound {
 #[cfg(feature = "stand-in")]
 #[derive(Default)]
 pub struct Gates {
+    #[cfg(test)]
+    pub(crate) after_command_save: OnceLock<Box<dyn Fn(&crate::store::Unit<'_>) + Send + Sync>>,
     pub(crate) command_test: OnceLock<Box<dyn Fn(i64, &str, u16) + Send + Sync>>,
     pub output_requested: OnceLock<()>,
     pub answering_output: OnceLock<Box<dyn Fn() -> Option<u16> + Send + Sync>>,

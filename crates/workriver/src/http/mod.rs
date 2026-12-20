@@ -188,10 +188,12 @@ pub fn router(entry: Arc<Entry>, runtime: Arc<dyn Attach>) -> Router {
 }
 
 pub(crate) fn data_router(entry: Arc<Entry>, link: Arc<crate::link::server::Server>) -> Router {
+    routes(projects::harnesses(link).merge(chat::posts()), entry)
+}
+
+pub(crate) fn commands(entry: Arc<Entry>) -> Router {
     // Share only the operations a machine may submit. No user or session routes.
-    let posts = chat::posts();
-    assert!(link.commands.set(guarded(posts.clone(), entry.clone())).is_ok());
-    routes(projects::harnesses(link).merge(posts), entry)
+    guarded(chat::posts(), entry)
 }
 
 fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {

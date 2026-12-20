@@ -125,27 +125,21 @@ impl Kept {
     /// The business result is the closure's return value, before the page read.
     pub(crate) fn write<T: Serialize>(&self, p: Parts,
         f: impl Fn(&mut Unit<'_>) -> Result<T, access::Error>) -> Result<T, Refusal> {
-        let written = p.b.write(|u| {
+        let (value, answer) = p.b.write(|u| {
             match self.check(p, Sqlite::view(u)) {
                 Err(stop) => return Ok((None, Err(stop))),
                 Ok((_, Some(_))) => return Err(access::Error::Invalid("already decided".into())),
-                Ok((a, None)) if a.state == agents::AgentState::Closed =>
-                    return Err(access::Error::NotAuthenticated("the agent is closed".into())),
-                Ok(_) => {}
+                Ok((_, None)) => {}
             }
             let value = f(u)?;
             #[cfg(feature = "stand-in")]
             command_at(&self.server, self.head.seq, "posted", 0);
             let answer = Decision::Recorded(serde_json::to_value(&value).expect("a post returns a message id"));
             self.save(p, u, &answer)?;
+            #[cfg(test)]
+            if let Some(f) = self.server.gates.after_command_save.get() { f(u) }
             Ok((Some(value), Ok(answer)))
-        });
-        // A pause refused entry to the writer. Even if lifted immediately,
-        // it says nothing about whether the command itself can be applied.
-        if let Err(access::Error::Fault(f)) = &written && f.reason().is_some() {
-            let _ = self.result.set(Err(Stop::Wait));
-        }
-        let (value, answer) = written?;
+        })?;
         let _ = self.result.set(answer);
         #[cfg(feature = "stand-in")]
         if value.is_some() { command_at(&self.server, self.head.seq, "committed", 0) }
@@ -189,22 +183,24 @@ impl Kept {
                 let mut req = Request::builder().method(k.head.method.as_str()).uri(&k.head.path)
                     .header("host","localhost").extension(k.clone());
                 if let Some(media) = media { req = req.header(CONTENT_TYPE, media) }
-                let Ok(req) = req.body(Body::from(body)) else { return "invalid command request".to_owned() };
+                let Ok(req) = req.body(Body::from(body)) else { return Some("invalid command request".to_owned()) };
                 let response = TowerToHyperService::new(router).call(req).await.unwrap();
                 let status = response.status();
+                // A fault that may pass says nothing about the command itself.
+                if status == S::SERVICE_UNAVAILABLE { return None }
                 let bytes = to_bytes(response.into_body(), BODY_MOST).await.ok();
                 let value = bytes.and_then(|b| serde_json::from_slice::<Value>(&b).ok());
                 #[cfg(feature = "stand-in")]
                 if value.as_ref().is_some_and(|v| v.get("not_read").is_some()) {
                     command_at(&k.server, k.head.seq, "not_read", 0);
                 }
-                value.and_then(|v| v["refused"]["message"].as_str().map(str::to_owned))
-                    .unwrap_or_else(|| format!("command was not applied: {status}"))
-            }).await.unwrap_or_else(|_| "command handler stopped".into());
+                Some(value.and_then(|v| v["refused"]["message"].as_str().map(str::to_owned))
+                    .unwrap_or_else(|| format!("command was not applied: {status}")))
+            }).await.unwrap_or_else(|_| Some("command handler stopped".into()));
             #[cfg(feature = "stand-in")]
             command_at(&self.server, self.head.seq, "handled", 0);
             if let Some(result) = self.result.get() { return result.clone() }
-            Some(reason)
+            Some(reason.ok_or(Stop::Wait)?)
         } else { None };
         let k = self.clone();
         tokio::task::spawn_blocking(move || {
