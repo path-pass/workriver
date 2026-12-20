@@ -1,9 +1,7 @@
 //! One outstanding answer. The queue itself lives in the execution record.
-use super::{Machine, Up, mpsc, oneshot, watch};
+use super::{Machine, oneshot};
 use crate::{link::client, store::machine::Command};
 use serde_json::{Value, json};
-
-pub(super) type Link = watch::Receiver<Option<mpsc::Sender<Up>>>;
 
 pub(super) enum Attempt { Saved, Retry, Blocked }
 
@@ -58,12 +56,8 @@ impl Machine {
         q.waiting = None;
     }
 
-    pub(super) async fn send_command(&self, table: &str, current: &Link) -> Attempt {
-        let kept = {
-            let q = self.commands.lock().unwrap();
-            if current.has_changed().unwrap() { return Attempt::Retry }
-            q.waiting.as_ref().is_none_or(oneshot::Sender::is_closed)
-        };
+    pub(super) async fn send_command(&self, table: &str) -> Attempt {
+        let kept = self.commands.lock().unwrap().waiting.as_ref().is_none_or(oneshot::Sender::is_closed);
         let result: anyhow::Result<_> = async {
             let record = self.sidecars.record().map_err(anyhow::Error::msg)?;
             let row = record.pending().map_err(anyhow::Error::msg)?.expect("the queue has a head");

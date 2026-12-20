@@ -130,11 +130,10 @@ impl Machine {
     pub(crate) async fn output(self: std::sync::Arc<Self>, table: String, mut link: watch::Receiver<Option<mpsc::Sender<Up>>>) {
         loop {
             if link.borrow_and_update().is_some() {
-                let current = link.clone();
                 tokio::select! {
                     biased;
                     _ = link.changed() => {},
-                    _ = self.walk(&table,&current) => {},
+                    _ = self.walk(&table) => {},
                 }
                 #[cfg(feature = "stand-in")]
                 self.tap("left");
@@ -144,7 +143,7 @@ impl Machine {
         }
     }
 
-    async fn walk(&self, table: &str, current: &super::command::Link) {
+    async fn walk(&self, table: &str) {
         #[cfg(feature = "stand-in")]
         self.tap("walk");
         {
@@ -196,7 +195,7 @@ impl Machine {
                 }
                 choice = self.next_turn(&mut available, &mut command_first, free, retry) => {
                     match choice {
-                        Choice::Command => command = Some(Box::pin(self.send_command(table,current))),
+                        Choice::Command => command = Some(Box::pin(self.send_command(table))),
                         Choice::Output(turn) => {
                             output = Some(Box::pin(self.transfer(table,available.take().unwrap(),turn)));
                         }
