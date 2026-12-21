@@ -16,15 +16,10 @@ WAL and browser. Only one sample is live at a time. Keep room separately
 for the build cache. The runner retains traces and reports, not the data
 directories of completed runs.
 
-On the disposable Ubuntu builder while provisioning still has network,
-set PLAYWRIGHT_BROWSERS_PATH to an absolute directory on the rig and use
-the same setting for every run. Use the checkout's Playwright (1.65.2)
-with permission to prepare the browser's system packages.
-
-```sh
-export PLAYWRIGHT_BROWSERS_PATH="$PWD/.local/pw-browsers"
-(cd frontend/web && node_modules/.bin/playwright install --with-deps chromium)
-```
+On the [disposable Ubuntu builder](accept-ec2.md#10-build-a-local-commit-on-linux-manager-only)
+use `ACCEPT_PAGE=1 ACCEPT_BROWSER=1` at creation. The rig sets `PLAYWRIGHT_BROWSERS_PATH`.
+`put` installs Chromium and checks a blank page offline. Prefix each `bash` invocation
+below with `rig run --`. Give long groups enough `ACCEPT_SECONDS` (default 30 minutes).
 
 From here on use the offline rig. No other listener is required. The script
 owns the services, ports, login, browser and teardown. Do not run groups

@@ -870,7 +870,21 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   `static.crates.io` (`cargo fetch --locked`). Only `ACCEPT_PAGE=1` at creation adds
   `nodejs.org` and `registry.npmjs.org` (setup.sh's Node 24.16.0, pnpm 12.18.0 and the
   frozen web lockfile, install scripts off). The proxy checks the CONNECT name and port.
-  It cannot see what passes through a tunnel to a shared CDN. No browser installation.
+  It cannot see what passes through a tunnel to a shared CDN.
+- For [approval timing](approval-timing.md) the manager adds `ACCEPT_BROWSER=1` alongside
+  `ACCEPT_PAGE=1` at creation. The manifest keeps both. Root installs the 21 Chromium
+  libraries and 12 shared tools and fonts from Ubuntu's archive. The list in
+  [build_setup](../../../crates/workriver-sidecar/tests/accept/machine/ec2.sh) follows
+  Playwright 1.65.2's `ubuntu24.04-arm64` groups `chromium` and `tools`.
+  The proxy adds `cdn.playwright.dev`, [Chrome for Testing's redirect](https://github.com/microsoft/playwright/issues/39934)
+  to `storage.googleapis.com` and the FFmpeg mirror `playwright.download.prss.microsoft.com`.
+  On each `put`, once pnpm has installed the checkout's own CLI, `wrbuild` runs
+  `node_modules/.bin/playwright install chromium` through that proxy. Playwright pins Chrome
+  and its headless shell to 159.0.8154.6 (1255) and FFmpeg to 1013. It checks the download
+  length for non-chunked replies and unpacks the archives. There is no pinned checksum.
+  Before `put` records success the offline run unit opens a blank page and closes Chromium.
+  Like the measurement it uses Playwright's default (`--no-sandbox`). Use only our own page.
+  A compromised renderer could act as `wrbuild` inside the unit, including writing the checkout.
 - The manager kept the proxy and chose to test isolation on the guest. Each build create
   ends setup with a root DNS and direct HTTPS control for `static.crates.io`. Given that
   same IPv4 address, `wrbuild` must fail to connect directly. It must also fail to
@@ -881,8 +895,9 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   the build user's home directory (`/home/wrbuild`). Failure stops creation with `destroy now`.
 - `run --` takes literal arguments. Use Bash explicitly for a script. SSM retains the
   arguments. The build user runs offline with a private loopback. The command starts
-  with only `HOME=/home/wrbuild`, `CARGO_NET_OFFLINE=true` and `PATH` (the build user's
-  Cargo, Node and Git bin directories, then `/usr/bin` and `/bin`). No login shell
+  with `HOME=/home/wrbuild`, `CARGO_NET_OFFLINE=true` and `PATH` (the build user's
+  Cargo, Node and Git bin directories, then `/usr/bin` and `/bin`). Only the browser option
+  adds `PLAYWRIGHT_BROWSERS_PATH=/home/wrbuild/pw-browsers`, read-only here. No login shell
   supplies `SHELL` or `USER`. The unit leaves the open-file limit at systemd's default.
   `ACCEPT_SECONDS` defaults to 1800. GNU timeout sends TERM, then KILL after 5 s.
   A transient systemd service bounds the whole group and removes stragglers on exit.
@@ -900,8 +915,8 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   section 3's extraction checks into `$W/open/fetch-*` (regular files and directories,
   200 MiB total). Keep secrets out of inputs and outputs.
 - `EC2_TEST_RECORD=/absolute/path bash "${E%.sh}_test.sh"` records the stand-in's build
-  calls. The stand-in cannot run the guest checks. They sample setup and the run unit
-  at creation only. They do not test each put, later changes to the rules, cron or at,
+  calls. The stand-in cannot run the guest checks. The isolation checks sample setup
+  and the run unit at creation only. They do not test later changes to the rules, cron or at,
   or distinguish a missing IPv6 route from a blocked connection. A second put after
   a build and process cleanup still need checking on the guest.
 

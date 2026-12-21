@@ -45,7 +45,7 @@ build_test() {
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
   W=$t/build; export FAKE_AWS_STATE=$t/build.json FAKE_AWS_LOG=$t/build.log
-  unset ACCEPT_PAGE ACCEPT_INSTANCE_TYPE ACCEPT_MAX_MIN ACCEPT_SECONDS
+  unset ACCEPT_PAGE ACCEPT_BROWSER ACCEPT_INSTANCE_TYPE ACCEPT_MAX_MIN ACCEPT_SECONDS
   mkdir "$t/repo"; cd "$t/repo"
   git init -q
   printf '%s\n' '[tools]' 'rust = "1.100.0"' 'node = "24"' 'pnpm = "12.18.0"' >mise.toml
@@ -72,6 +72,8 @@ build_test() {
   cd "$t/other-repo"
   ACCEPT_INSTANCE_TYPE=t4g.medium refused ACCEPT_INSTANCE_TYPE "$W" create build
   ACCEPT_PAGE=2 refused ACCEPT_PAGE "$W" create build
+  ACCEPT_BROWSER=1 refused ACCEPT_PAGE "$W" create build
+  ACCEPT_PAGE=1 ACCEPT_BROWSER=2 refused ACCEPT_BROWSER "$W" create build
   for minutes in 0 29 1441; do ACCEPT_MAX_MIN=$minutes refused ACCEPT_MAX_MIN "$W" create build; done
   [ ! -e "$FAKE_AWS_LOG" ] || fail "invalid launch reached AWS"
   ec2 "$W" create build >/dev/null
@@ -157,8 +159,28 @@ s = json.load(open(sys.argv[1]))
 assert s["launch"]["user-data"].endswith("+90") and s["launch"]["instance-type"] == "c7g.2xlarge"
 assert "node-v24.16.0" in s["scripts"][0] and "pnpm@12.18.0" in s["scripts"][0]
 assert "pnpm install --frozen-lockfile" in s["scripts"][-1]
+assert all("playwright" not in cmd.lower() and "storage.googleapis.com" not in cmd for cmd in s["scripts"])
 PY
   ok "build: terminate and timer checked, resumed type and lifetime, optional page pins"
+  W=$t/browser; export FAKE_AWS_STATE=$t/browser.json
+  ACCEPT_PAGE=1 ACCEPT_BROWSER=1 FAKE_BEHAVIOUR=stop refused "not terminate" "$W" create build
+  ec2 "$W" create build >/dev/null
+  ec2 "$W" put HEAD >/dev/null
+  ec2 "$W" run -- true >/dev/null
+  python3 -I - "$FAKE_AWS_STATE" <<'PY'
+import json, sys
+setup, put, run = json.load(open(sys.argv[1]))["scripts"]
+hosts = next(l.split("8899 ")[1] for l in setup.splitlines() if "wr-proxy.py 8899 " in l)
+assert hosts.split()[5:] == ["cdn.playwright.dev", "storage.googleapis.com", "playwright.download.prss.microsoft.com"]
+assert "libasound2t64" in setup and "fonts-liberation" in setup
+install, probe = put.split("</root/source.tar.gz\n")
+assert install.index("--uid=wrbuild") < install.index("HTTPS_PROXY=") < install.index("pnpm install") < install.index("node_modules/.bin/playwright install chromium")
+assert "--with-deps" not in put and "chromium.launch" in probe and "newPage()" in probe
+git_probe = next(l for l in setup.splitlines() if l.endswith(" git --no-lazy-fetch version"))
+assert probe.startswith(git_probe.split(" git --")[0] + " node -e ")
+assert all("PLAYWRIGHT_BROWSERS_PATH=/home/wrbuild/pw-browsers" in cmd for cmd in (install, probe, run))
+PY
+  ok "build: resumed browser option, proxy, packages, install, offline launch and run"
   if [ -n "${EC2_TEST_RECORD:-}" ]; then
     sed "s|$t|DRY|g" "$FAKE_AWS_LOG" >"$EC2_TEST_RECORD"
   fi
