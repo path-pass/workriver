@@ -75,6 +75,7 @@ else {
   const x = traffic({ ...sample, rows, pairs }, events)
   const lines = [JSON.stringify({ platform, release, arch, cpus, memory, browserName, settings, count, rows, each }),
     count + ' 人，每人 ' + rows + ' 行、' + each + ' 条命令。三次预热，随后 ' + (pairs.length - 3) + ' 对。墙钟 ' + file('wall-seconds') + ' 秒。',
+    '两队积压都要持续到末次首绘。Linux 两次因输出提前追平而无效（追平 / 末次首绘）：6 × 18,000 行为 3.419 / 6.278 秒，20 × 216,000 行为 115.409 / 122.975 秒。',
     '预热后首次发送至末次首绘间补发输出 ' + x.pages + ' 页，写回 ' + x.answers + ' 条结果。',
     '新命令留存时前方 ' + x.ahead + ' 条，收到编号 ' + x.numberMs + ' ms，本机写回结果 ' + x.finalMs + ' ms。关闭提交到写完 sidecar ' + x.closeMs + ' ms。',
     '留存、关闭提交、末次首绘、结果写回时，输出分别落后 ' + [x.behindAtKeep,x.behindAtClose,x.behindAtPaint,x.behindAtResult].join('、') + ' 行。']

@@ -1039,11 +1039,12 @@ stage 1200 day 20 output
 ```
 
 Check the traffic summary for six agents with 72,000 rows and 480
-commands each in smoke and twenty with 216,000 rows and 1,440 commands
-each in full. The first Linux smoke drained 108,000 rows by 3.42 s,
-before the last paint at 6.3 s. The larger backlogs allow for the
-faster copy on this builder. A run still needs overlap through the
-last measured pair ([sizing and evidence](perf.md#52-commands-and-output-together)).
+commands each in smoke and twenty with 324,000 rows and 2,160 commands
+each in full. Both queues must last through the last measured pair.
+Linux rejected smoke at 6 × 18,000 rows (output caught up at 3.419 s,
+last paint at 6.278 s) and full at 20 × 216,000 (115.409 s against
+122.975 s). Allow about 173 s of output for the same 53 pairs at the
+second run's rate ([sizing and evidence](perf.md#52-commands-and-output-together)).
 
 After the first long group check all three rounds, all twenty histories
 through 4,320,000 added rows, zero synthetic commands, the two clocks,

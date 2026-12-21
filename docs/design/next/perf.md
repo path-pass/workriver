@@ -736,26 +736,28 @@ page and repeating. There is no separate pass line for either.
 
 **Items 6, 7, 9, 21 and 22 on one computer. Linux full results not measured yet.**
 `bash crates/workriver/tests/approval.sh traffic full` calibrates in
-Chromium and gives twenty writers one day each (216,000 rows and 1,440
-commands). For `traffic smoke` use six writers with 72,000 rows and 480
-commands each. Report the actual sizes with the samples. Smoke uses
+Chromium and gives twenty writers 324,000 rows and 2,160 commands
+each (6,480,000 rows and 43,200 commands in all). For `traffic smoke`
+use six writers with 72,000 rows and 480 commands each. Report the
+actual sizes with the samples. Smoke uses
 three warm-ups and one measured pair to check the method.
 
 Both queues must outlast the pairs. In the first Linux smoke run on
 eight cores without fullfsync, six writers had 18,000 rows and 120
 commands each. From the new command's start, all six histories caught
-up in 3.37–3.42 s. The 720 answers took 10.95 s. The four pairs ended
-at 1.0, 2.8, 4.7 and 6.3 s (item 7 took 714, 745, 720 and 539 ms).
-The checker correctly rejected the run for lack of overlap. Those
-samples give no p95.
+up in 3.366–3.419 s. The four pairs ended at 1.003, 2.842, 4.663 and
+6.278 s. The last of 721 answers including the new one was stored at
+10.953 s.
 
-At about 32,000 rows and 66 answers per second, the former full load
-of twenty times 90,000 rows and 600 commands would drain its output
-in about 56 s, before the estimated 97 s for 53 pairs. The manager
-raised both sizes while keeping the same ratio. At that rate the
-432,000 smoke rows would last about 13.5 s and the 4,320,000 full rows
-about 135 s. These estimates guide sizing only. Check actual progress
-and remaining work on every run.
+In the next Linux run, full used twenty writers with 216,000 rows and
+1,440 commands each. From the same start, output caught up in
+115.258–115.409 s. The 53 pairs took 122.975 s (about 2.3 s each).
+The last four started with no output behind. The last of 28,801 answers
+was stored at 408.463 s. The overlap check rejected both runs. Neither
+gives a p95. At the observed rate of about 37,432 rows per second,
+increasing both queues by half would give about 173 s of output.
+This is a sizing estimate. Check actual progress and remaining work
+on every run.
 
 During replay send a new command, close a different agent and measure
 short messages in other conversations. Count earlier results still

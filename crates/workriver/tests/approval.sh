@@ -64,7 +64,7 @@ case "${1:-}" in
         unset PERF_SMOKE
         case "${2:-}" in
             smoke) export PERF_SMOKE=1 AGENTS=6 ROWS=72000 COMMANDS=480 ;;
-            full) export AGENTS=20 ROWS=216000 COMMANDS=1440 ;;
+            full) export AGENTS=20 ROWS=324000 COMMANDS=2160 ;;
             *) exit 2 ;;
         esac
         export SAMPLE_DIR
