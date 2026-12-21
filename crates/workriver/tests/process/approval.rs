@@ -66,7 +66,22 @@ pub fn run() -> anyhow::Result<()> {
     dev::user::forget_earlier_start(&data)?;
     let before = dev::user::before_listening(data.clone());
     let opened = node::Node::data(&data, lock, Some(args[5].parse()?), Some(before))?;
-    if !timing && !control { dev::measure::service(opened.parts()); }
+    if dir.join("resend").exists() {
+        let p = opened.parts();
+        p.b.on_commit(move |_, raised| {
+            for id in raised.of::<workriver::ids::MessageId>() { measure_mark(dir, &format!("message {id}")); }
+            for id in raised.of::<workriver::ids::ThingId>() { measure_mark(dir, &format!("closing {id}")); }
+        });
+        p.output.check_flush();
+        // One machine, one page at a time. Take the two maxima after each commit.
+        let times = p.output.writer_times.get_or_init(Default::default);
+        assert!(p.output.at_commit.set(Box::new(move |ok, agent, through| {
+            if ok {
+                let [wait, hold] = times.each_ref().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed));
+                measure_mark(dir, &format!("copy {agent} {through} {wait} {hold}"));
+            }
+        })).is_ok());
+    } else if !timing && !control { dev::measure::service(opened.parts()); }
     opened.on_opening(|machine, result| match result {
         Ok(()) => {
             let dir = DIR.get().unwrap();

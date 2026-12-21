@@ -4,8 +4,10 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
+import { untilEvent } from './copyTrace'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
 import { freePort } from '../e2e/daemon'
 import { target } from './measure'
 
@@ -160,4 +162,32 @@ export async function leads(t: Service, ids: string[] = []) {
     }
   }
   return [...found.values()]
+}
+
+export async function prepare(data: string, out: string, count: number, each: number, outputOnly: boolean) {
+  const dir = join(data, 'measure')
+  const log = join(dir, 'events')
+  const until = (f: (e: string[]) => boolean) => untilEvent(log, f)
+  const fifo = (name: string) => execFileSync('mkfifo', [join(dir, name)])
+  mkdirSync(dir)
+  // Keep appends outside the run unit’s private tmp even if the worker dies.
+  writeFileSync(join(out, 'events'), '')
+  symlinkSync(join(out, 'events'), log)
+  fifo('cut')
+  const setup = await start(data)
+  let a: Lead, writer: Lead, load: Awaited<ReturnType<typeof workload>>
+  try {
+    expect(readFileSync(log, 'utf8')).toContain(' bound ')
+    ;[a, writer] = await leads(setup)
+    load = await workload(setup, writer, count, each, outputOnly)
+    await until(([, k]) => k === 'walked')
+    await writeFile(join(dir, 'cut'), 'go')
+    await until(([, k]) => k === 'left')
+    await load.fill()
+  } finally {
+    await setup.stop()
+  }
+  rmSync(join(dir, 'cut'))
+  writeFileSync(join(out, 'setup'), readFileSync(log))
+  return { dir, log, a, writer, load, fifo, until }
 }

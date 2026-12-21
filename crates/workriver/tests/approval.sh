@@ -59,6 +59,20 @@ binary() {
     test -x "$PERF_BINARY" && test -x "$WORKRIVER_NEXT"
 }
 case "${1:-}" in
+    resend)
+        binary
+        case "${2:-}" in none) ROWS=0 COMMANDS=0;; smoke) ROWS=6000 COMMANDS=10;; hour) ROWS=9000 COMMANDS=60;; day) ROWS=216000 COMMANDS=1440;; *) exit 2;; esac
+        case "${3:-}" in 1|20) ;; *) exit 2;; esac
+        case "${4:-}" in mixed) ;; output) COMMANDS=0;; commands) ROWS=0;; *) exit 2;; esac
+        export ROWS COMMANDS AGENTS=$3 RESEND=$4 SAMPLE_DIR
+        SAMPLE_DIR=$(mktemp -d "$out/resend-$2-$3-$4.XXXXXX")
+        echo "$SAMPLE_DIR"
+        SECONDS=0
+        for i in 1 2 3; do
+            run resend.perf || { cp "$tmp/result" "$SAMPLE_DIR/failure.txt"; exit 1; }
+        done
+        echo "$SECONDS" > "$SAMPLE_DIR/wall-seconds"
+        node crates/workriver/tests/resend.mjs "$SAMPLE_DIR" ;;
     prepare)
         browser
         ready

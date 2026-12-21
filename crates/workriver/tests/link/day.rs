@@ -9,10 +9,15 @@ const ROWS: u64 = 216_000;
 pub(super) fn generate(path: &Path, target: bool, rows: u64) {
     let path = path.join("output.sqlite");
     Writer::open(&path, 1).unwrap();
+    append(&path, target, rows);
+}
+
+pub fn append(path: &Path, target: bool, rows: u64) {
     let mut db = Connection::open(path).unwrap();
+    let generation: u32 = db.query_row("SELECT coalesce(max(generation),1) FROM event", [], |r| r.get(0)).unwrap();
     let tx = db.transaction().unwrap();
     let mut insert = tx
-        .prepare("INSERT INTO event(generation,turn,kind,at,body) VALUES(1,?1,?2,?3,?4)")
+        .prepare("INSERT INTO event(generation,turn,kind,at,body) VALUES(?5,?1,?2,?3,?4)")
         .unwrap();
     for n in 1..=rows {
         let kind = if n % 8 == 1 { "delta" } else { "message" };
@@ -36,6 +41,7 @@ pub(super) fn generate(path: &Path, target: bool, rows: u64) {
                     (n - 1) * 400 % 1000
                 ),
                 body,
+                generation,
             ))
             .unwrap();
     }

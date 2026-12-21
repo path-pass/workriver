@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+export function check(sample, events) {
+  const { count, rows, heads, target, commands, expected, notices } = sample
+  assert.equal(Object.keys(heads).length, rows ? count : 0)
+  assert.deepEqual(commands, expected, 'wrong outcome')
+  const all = k => events.filter(e => e[1] === k)
+  const times = {}
+  for (const k of ['opening', 'opening-sent', 'bound', 'confirmed', 'connected', 'walked']) {
+    assert.equal(all(k).length, 1, k)
+    times[k] = +all(k)[0][0]
+  }
+  const sequence = commands.map((_, i) => i + 1)
+  assert.equal(all('stored-answer').length, sequence.length, 'local commits')
+  const refused = commands.filter(c => c.refused)
+  assert.equal(notices.length, refused.length)
+  assert.equal(new Set(notices).size, refused.length)
+  const messages = new Set(all('message').map(e => e[2]))
+  for (const id of notices) assert(messages.has(id), 'missing notice ' + id)
+  for (const k of ['data-end', 'saved']) assert.deepEqual(all(k).map(e => +e[2]), sequence, k)
+  assert.deepEqual(all('data-committed').map(e => +e[2]), commands.filter(c => c.recorded).map(c => c.seq), 'commit')
+  assert.deepEqual(all('data-settling').map(e => +e[2]), refused.map(c => c.seq), 'refusal')
+  const copies = all('copy')
+  const waiting = new Set(Object.keys(heads))
+  const noticeSeq = new Map(notices.map((id, i) => [id, refused[i].seq]))
+  let decided = 0, answered = 0, stored = 0, saved = 0
+  for (const [at, k, id, value, wait, hold] of events) {
+    if (['failed', 'left', 'retry', 'unsaved'].includes(k)) throw Error(k + ' ' + id)
+    if (k === 'copy') {
+      assert(+wait >= 0 && +hold > 0, 'page timing')
+      if (+value >= heads[id] && waiting.delete(id)) {
+        if (id === target) times.target = +at
+        times.output = +at
+      }
+    }
+    if (k === 'data-end') assert(+value === 200 && ++answered === +id && decided === answered, 'answer before commit')
+    if (k === 'stored-answer') {
+      assert.equal(++stored, answered, 'local commit before answer')
+      times.saved = +at
+    }
+    if (k === 'saved') {
+      assert(++saved === stored, 'saved before commit')
+      assert(times.saved >= times.decided && times.saved <= +at, 'missing local commit')
+    }
+    if (noticeSeq.has(id) && k === 'message') times.notice = +at
+    if (k === 'data-committed' || (k === 'message' && noticeSeq.has(id))) {
+      assert.equal(k === 'message' ? noticeSeq.get(id) : +id, ++decided, 'decision order')
+      times.decided = +at
+    }
+  }
+  assert(!waiting.size, 'missing history ' + [...waiting])
+  if (rows) assert(times.target)
+  times.end = Math.max(times.connected, times.saved ?? 0, times.output ?? 0, times.notice ?? 0)
+  const since = start => Object.fromEntries(Object.entries(times).map(([k, t]) => [k, t - start]))
+  const max = i => copies.reduce((m, e) => Math.max(m, +e[i]), 0)
+  return { end: times.end, openingSentMs: since(times['opening-sent']), connectedMs: since(times.connected),
+    pages: copies.length, maxWaitNs: max(4), maxHoldNs: max(5) }
+}
+
+if (process.argv[2] === 'check') {
+  const sample = { count: 2, rows: 1, heads: { a: 1, b: 1 }, target: 'a', commands: [{ seq: 1, recorded: 'x' }, { seq: 2, refused: 'doing' }], notices: ['y'] }
+  sample.expected = structuredClone(sample.commands)
+  const events = ['opening', 'opening-sent', 'bound', 'confirmed', 'connected', 'walked', 'data-posted 1', 'data-committed 1', 'data-end 1 200', 'stored-answer', 'saved 1', 'data-settling 2', 'message y', 'data-end 2 200', 'stored-answer', 'saved 2', 'copy a 1 4 10', 'copy b 1 2 7'].map((s, i) => [String(i), ...s.split(' ')])
+  test('last of both histories', () => assert.equal(check(sample, events).end, 17))
+  test('missing last agent', () => assert.throws(() => check(sample, events.slice(0, -1)), /history b/))
+  test('before commit used as after', () => assert.throws(() => check(sample, events.map(e => e[1] === 'data-committed' ? [e[0], 'data-posted', '1'] : e)), /commit/))
+  test('wrong number', () => assert.throws(() => check(sample, events.map(e => e[1] === 'saved' ? [e[0], 'saved', '2'] : e)), /saved/))
+  test('missing notice', () => assert.throws(() => check(sample, events.filter(e => e[1] !== 'message')), /notice/))
+  test('refusal counted as success', () => assert.throws(() => check({ ...sample, commands: [sample.commands[0], { seq: 2, recorded: 'x' }] }, events), /outcome/))
+}
+
+if (process.argv[2] !== 'check') {
+  const dir = process.argv[2]
+  const file = name => readFileSync(join(dir, name), 'utf8').trim()
+  const rounds = readdirSync(dir).filter(n => n.startsWith('round-')).map(name => {
+    const s = JSON.parse(file(name + '/raw.json'))
+    const events = file(name + '/events').split('\n').map(line => line.split(' '))
+    const requests = JSON.parse(file(name + '/requests.json'))
+    assert.equal(requests.length, s.commands.length)
+    requests.forEach(({ seq, path }, i) => {
+      assert.equal(seq, i + 1)
+      assert.equal(path.endsWith('/start'), Boolean(s.commands[i].refused))
+    })
+    assert.equal(s.commands.length, s.each * s.count)
+    assert.equal(s.histories.length, s.rows ? s.count : 0)
+    for (const item of Object.values(s.settings)) {
+      const flush = Number(s.platform === 'darwin')
+      assert.deepEqual(item, { journal_mode: 'wal', synchronous: 2, fullfsync: flush, checkpoint_fullfsync: flush })
+    }
+    const times = check(s, events)
+    writeFileSync(join(dir, name, 'checked.json'), JSON.stringify(times))
+    return { name, s, times }
+  }).sort((a, b) => a.s.restart - b.s.restart)
+  assert.equal(rounds.length, 3)
+  const { s } = rounds[0]
+  const group = ({ platform, release, arch, cpus, memory, mode, count, rows, each, settings }) =>
+    ({ platform, release, arch, cpus, memory, mode, count, rows, each, settings })
+  const table = [JSON.stringify(group(s)), '三轮共 ' + file('wall-seconds') + ' 秒。拒绝通知按消息与投递落库计，未测阅读。时间单位为毫秒。内存单位为 KiB，服务顺序为数据、机器。Linux 用进程高水位，Mac 用抽样峰值。每页等待和持有纳秒数见 events 的 copy，逐表和索引字节见 raw.json。', '',
+    '|项目|' + rounds.map(r => r.name).join('|') + '|中位数|', '|---|---:|---:|---:|---:|']
+  const metrics = rounds.map(({ s: run, times }) => {
+    assert.deepEqual(group(run), group(s))
+    const m = { 种子: run.seedMs, 准备与留存: run.prepareMs, 输出生成: run.generateMs, 重启至绑定: run.startupMs,
+      页数: times.pages, 最长等待ns: times.maxWaitNs, 最长持有ns: times.maxHoldNs }
+    for (const [label, clock] of [['发出开场', times.openingSentMs], ['接通', times.connectedMs]]) {
+      for (const [key, t] of Object.entries(clock)) m[label + ' → ' + key] = t
+      if (clock.saved > 0) m[label + ' 命令/秒'] = run.commands.length * 1000 / clock.saved
+      if (clock.output > 0) m[label + ' 输出行/秒'] = s.rows * s.count * 1000 / clock.output
+    }
+    for (const [i, service] of ['数据', '机器'].entries()) {
+      m[service + '起始'] = run.initial[i].rss
+      m[service + '峰值'] = run.peak[i]
+    }
+    run.after.files.forEach(({ name, bytes, wal }, i) => {
+      m[name + ' 增量 B'] = bytes - run.before.files[i].bytes
+      m[name + ' WAL 增量 B'] = wal - run.before.files[i].wal
+    })
+    m['附件 B'] = run.after.attachments
+    return m
+  })
+  for (const k of Object.keys(metrics[0])) {
+    const values = metrics.map(m => Number(m[k].toFixed(2)))
+    table.push('|' + k + '|' + values.join('|') + '|' + values.sort((a,b) => a-b)[1] + '|')
+  }
+  writeFileSync(join(dir, 'summary.zh-CN.md'), table.join('\n') + '\n')
+}

@@ -1,14 +1,14 @@
 // Run a fresh seed for each card. The browser and both services use the same epoch.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { writeSettings, workload, feed, outcomes, one, type Lead, start, leads } from './approvalLoad'
+import { writeSettings, prepare, feed, outcomes, one, start, leads } from './approvalLoad'
 import { BINARY } from '../e2e/daemon'
 import { OUT } from './measure'
-import { card, untilEvent } from './copyTrace'
+import { card } from './copyTrace'
 import { check } from './approvalCheck'
 import { history } from './behind'
 
@@ -19,32 +19,9 @@ const mode = process.env.APPROVAL
 const kind = process.env.KIND ?? 'tool'
 
 async function sample(page: Page, data: string, out: string, decline: boolean) {
-  const dir = join(data, 'measure')
-  const log = join(dir, 'events')
+  const { dir, log, a, writer, load, fifo, until } = await prepare(data, out, count, each, mode === 'output')
   const main = join(data, 'workriver.sqlite')
-  const until = (f: (e: string[]) => boolean) => untilEvent(log, f)
   const events = () => readFileSync(log, 'utf8').trim().split('\n').map(s => s.split(' '))
-  const fifo = (name: string) => execFileSync('mkfifo', [join(dir, name)])
-  mkdirSync(dir)
-  // Keep appends outside the run unit’s private tmp even if the worker dies.
-  writeFileSync(join(out, 'events'), '')
-  symlinkSync(join(out, 'events'), log)
-  fifo('cut')
-  const setup = await start(data)
-  let a: Lead, writer: Lead, load: Awaited<ReturnType<typeof workload>>
-  try {
-    expect(readFileSync(log, 'utf8')).toContain(' bound ')
-    ;[a, writer] = await leads(setup)
-    load = await workload(setup, writer, count, each, mode === 'output')
-    await until(([, k]) => k === 'walked')
-    await writeFile(join(dir, 'cut'), 'go')
-    await until(([, k]) => k === 'left')
-    await load.fill()
-  } finally {
-    await setup.stop()
-  }
-  rmSync(join(dir, 'cut'))
-  writeFileSync(join(out, 'setup'), readFileSync(log))
   // Only live starts owe output. Other seed files can be finished already.
   const heads = history(data, a.id, count, rows, false, load.workers)
   writeFileSync(log, '')
