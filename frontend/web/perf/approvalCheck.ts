@@ -79,6 +79,7 @@ export function check(run: Sample, events: string[][]) {
     seconds: (view.ready - view.first) / 1000, ahead: before.filter(e => e[2] === agent).length,
     agents: new Set(before.map(e => e[2]).filter(id => heads[id])).size,
     allAgents: new Set(before.map(e => e[2])).size,
+    fromReleaseMs: since(Number((released ?? posted)[0])),
     fromOpeningSentMs: since(Number(start[1][0])), fromConnectedMs: since(Number(start[4][0])),
   }
 }

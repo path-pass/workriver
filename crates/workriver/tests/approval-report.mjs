@@ -1,5 +1,5 @@
 // One group per directory. Keep failed and interrupted runs visible and out
-// of the distribution. The two clocks below have different origins only.
+// of the distribution. All three origins use the same clock.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -21,7 +21,8 @@ const group = m => JSON.stringify([m.mode, m.kind, m.count, m.rows, m.each])
 if (meta) {
   const mode = { output: '只补输出', mixed: '命令与输出轮换', continuous: '轮换并持续写入', calibrate: '首帧校准' }[meta.mode]
   lines.push(`${meta.kind === 'tool' ? '普通工具' : '文件改动'}，${mode}。${meta.count ? meta.count + ' 个 agent 各积压 ' + meta.rows + ' 行' : '无积压'}。`,
-    `${meta.platform} ${meta.arch}，${meta.cpus} 个逻辑核，${(meta.memory / 2 ** 30).toFixed(1)} GiB，Chromium ${meta.browser}。使用带测试入口的优化构建、模拟程序和正式写盘设置（WAL、FULL，Mac 另开 fullfsync 和 checkpoint_fullfsync）。`, '')
+    `${meta.platform} ${meta.arch}，${meta.cpus} 个逻辑核，${(meta.memory / 2 ** 30).toFixed(1)} GiB，Chromium ${meta.browser}。使用带测试入口的优化构建、模拟程序和正式写盘设置（WAL、FULL，Mac 另开 fullfsync 和 checkpoint_fullfsync）。`,
+    '有积压时，从发出开场和接通算的两列都含测试主动暂停扫描的时间（加载页面、发消息、等卡片提交），产品不会这样暂停。无积压时从卡片提交算放行。', '')
 }
 if (rounds.length !== Number(count)) failures.push(`计划 ${count} 次，找到 ${rounds.length} 次。`)
 for (const { name, meta: m, r, error } of rounds) {
@@ -34,13 +35,13 @@ for (const { name, meta: m, r, error } of rounds) {
     `本轮含准备与停止共 ${r.elapsedMs / 1000} 秒。卡片提交时前面有 ${r.backlog} 条命令。首次显示及可以同意时分别已写回 ${r.savedAtPaint}、${r.savedAtReady} 条结果。`,
     `请求前该 agent 有 ${r.prior.n} 行、正文 ${r.prior.bytes} 字节。卡片提交后、原文到达前该 agent 提交了 ${r.ahead} 页。期间有积压的 agent 中实际轮到 ${r.agents} 个，含其他输出共 ${r.allAgents} 个。`)
   if (r.supply) lines.push(`另连续写入 ${r.supply.count} 条，其中 ${r.supply.gaps.length} 条直接收到最终答复。供给结束时${r.supply.beforeEnd ? '已经' : '尚未'}可以同意。`)
-  lines.push('', '| 事件（毫秒） | 从发出开场算 | 从接通算 |', '|---|---:|---:|')
+  lines.push('', '| 事件（毫秒） | 从发出开场算 | 从接通算 | 从放行算 |', '|---|---:|---:|---:|')
   for (const [key, label] of Object.entries({
     opening: '开始连接前', 'opening-sent': '发出开场', bound: '完成绑定', confirmed: '收到开场确认', connected: '接通',
     card: '卡片提交', release: '放行', first: '首次显示', copied: '请求原文写入', change: '文件改动写入',
     ready: '可以同意', supplyStart: '开始持续写入', supplyEnd: '结束持续写入', decided: '主库答复最后一条命令', stored: '本机写回最后一条结果',
   })) {
-    if (key in r.fromConnectedMs) lines.push(`| ${label} | ${r.fromOpeningSentMs[key]} | ${r.fromConnectedMs[key]} |`)
+    if (key in r.fromConnectedMs) lines.push(`| ${label} | ${r.fromOpeningSentMs[key]} | ${r.fromConnectedMs[key]} | ${r.fromReleaseMs[key]} |`)
   }
   lines.push('', `原始记录在 \`${name}\`。负数表示发生在计时起点之前。`, '')
 }

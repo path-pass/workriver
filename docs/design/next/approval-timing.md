@@ -81,7 +81,11 @@ done
   same card's enabled, hit-testable accept with the required material.
   A duration of zero is possible only if both observations really share
   a timestamp. No probe sends an extra message to make the card work.
-  The two columns of milestones start at opening send and connected.
+  The first two milestone columns start at opening send and connection.
+  With a backlog both include the test's own pause of the walk while it
+  loads the page, posts the message and waits for the card. The product
+  makes no such pause. The third starts at release (at card commit when
+  there is no backlog).
   A page counts at commit, including each piece. The raw events preserve
   every choice, including Compare as one turn even for a batch.
 

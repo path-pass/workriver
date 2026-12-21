@@ -37,12 +37,17 @@ test('reject missing history even when the card works', () => {
 test('reject a refusal counted as a successful command', () => {
   expect(() => check({ ...sample, commands: [{ seq: 1, refused: 'denied' }] }, log)).toThrow('outcome')
 })
-test('measure both origins, keep piece commits with the same through value', () => {
+test('measure all three origins, keep piece commits with the same through value', () => {
   const extra = [...log]
   extra.splice(-1, 0, ['1260', 'copy', 'lead', '50'])
   expect(check(sample, extra)).toMatchObject({
     ahead: 2, agents: 2, fromOpeningSentMs: { first: 60, ready: 580 }, fromConnectedMs: { first: 50, ready: 570 },
+    fromReleaseMs: { first: -10, copied: 290, stored: 80, ready: 510 },
   })
+})
+test('no backlog uses the card commit as release', () => {
+  expect(check({ ...sample, heads: {} }, log.filter(e => e[1] !== 'released')).fromReleaseMs)
+    .toMatchObject({ card: 0, first: 30, copied: 330, ready: 550 })
 })
 test('do not count a file before its change was copied', () => {
   expect(() => check({ ...sample, change: 53 }, log)).toThrow('change')
