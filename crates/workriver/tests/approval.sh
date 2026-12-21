@@ -63,8 +63,8 @@ case "${1:-}" in
         browser
         unset PERF_SMOKE
         case "${2:-}" in
-            smoke) export PERF_SMOKE=1 AGENTS=6 ROWS=18000 COMMANDS=120 ;;
-            full) export AGENTS=20 ROWS=90000 COMMANDS=600 ;;
+            smoke) export PERF_SMOKE=1 AGENTS=6 ROWS=72000 COMMANDS=480 ;;
+            full) export AGENTS=20 ROWS=216000 COMMANDS=1440 ;;
             *) exit 2 ;;
         esac
         export SAMPLE_DIR

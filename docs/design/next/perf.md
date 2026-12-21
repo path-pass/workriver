@@ -679,7 +679,7 @@ card observation. Subtract nothing from browser waits.
 
 ### 5.2 Commands and output together
 
-**Item 19 on one computer. Linux results not measured yet.** After
+**Item 19 on one computer. Linux hour and day results not measured yet.** After
 prepare, run `bash crates/workriver/tests/approval.sh resend SIZE AGENTS MODE`
 for none, hour and day, 1 and 20 agents, output alone (`output`),
 commands alone (`commands`) and both (`mixed`). Use three fresh rounds
@@ -734,9 +734,29 @@ count. If memory grows with the backlog, locate the whole read and report
 it before changing the run. Investigate long holds before reducing a
 page and repeating. There is no separate pass line for either.
 
-**Items 6, 7, 9, 21 and 22 on one computer. Linux results not measured yet.**
+**Items 6, 7, 9, 21 and 22 on one computer. Linux full results not measured yet.**
 `bash crates/workriver/tests/approval.sh traffic full` calibrates in
-Chromium and gives twenty writers 90,000 rows and 600 commands each.
+Chromium and gives twenty writers one day each (216,000 rows and 1,440
+commands). For `traffic smoke` use six writers with 72,000 rows and 480
+commands each. Report the actual sizes with the samples. Smoke uses
+three warm-ups and one measured pair to check the method.
+
+Both queues must outlast the pairs. In the first Linux smoke run on
+eight cores without fullfsync, six writers had 18,000 rows and 120
+commands each. From the new command's start, all six histories caught
+up in 3.37–3.42 s. The 720 answers took 10.95 s. The four pairs ended
+at 1.0, 2.8, 4.7 and 6.3 s (item 7 took 714, 745, 720 and 539 ms).
+The checker correctly rejected the run for lack of overlap. Those
+samples give no p95.
+
+At about 32,000 rows and 66 answers per second, the former full load
+of twenty times 90,000 rows and 600 commands would drain its output
+in about 56 s, before the estimated 97 s for 53 pairs. The manager
+raised both sizes while keeping the same ratio. At that rate the
+432,000 smoke rows would last about 13.5 s and the 4,320,000 full rows
+about 135 s. These estimates guide sizing only. Check actual progress
+and remaining work on every run.
+
 During replay send a new command, close a different agent and measure
 short messages in other conversations. Count earlier results still
 unsaved at the new local insert, under the same lock. Time the new call

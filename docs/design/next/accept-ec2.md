@@ -1011,8 +1011,9 @@ in `raw.json` and checked intervals in `checked.json`. To regenerate use
 invalidates the group. Preserve `failure.txt` or `pending.json` on failure.
 
 **Replay and regression series.** On a fresh builder after prepare,
-run these jobs from short to long. Linux results for this series are
-not measured yet. Use the pinned Node 24.16.0, which loads the shared
+run these jobs from short to long. The first Linux run passed prepare,
+smoke and file, then stopped at traffic smoke. The full series has
+not been measured yet. Use the pinned Node 24.16.0, which loads the shared
 TypeScript trace checker directly. Smoke runs both replay checkers
 on constructed inputs, then `approval.sh resend smoke 1 mixed`. File,
 none, hour and day also call `approval.sh resend`. Traffic calls
@@ -1037,7 +1038,14 @@ for mode in output commands mixed; do stage 1200 day 1 "$mode" || break; done
 stage 1200 day 20 output
 ```
 
-After that first long group check all three rounds, all twenty histories
+Check the traffic summary for six agents with 72,000 rows and 480
+commands each in smoke and twenty with 216,000 rows and 1,440 commands
+each in full. The first Linux smoke drained 108,000 rows by 3.42 s,
+before the last paint at 6.3 s. The larger backlogs allow for the
+faster copy on this builder. A run still needs overlap through the
+last measured pair ([sizing and evidence](perf.md#52-commands-and-output-together)).
+
+After the first long group check all three rounds, all twenty histories
 through 4,320,000 added rows, zero synthetic commands, the two clocks,
 write settings, page waits and holds, and each service's peak against
 the matching hour. Keep `requests.json`, `events`, `raw.json`, `checked.json`,
