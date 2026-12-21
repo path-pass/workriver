@@ -19,6 +19,7 @@ mod alone;
 
 pub mod access;
 pub mod agents;
+pub mod cli;
 pub mod delivery;
 #[cfg(feature = "dev")]
 pub mod dev;

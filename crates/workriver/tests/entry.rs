@@ -3322,12 +3322,63 @@ fn task_until(s: &Serve, user: &str, id: &str, what: &str, f: impl Fn(&Value) ->
     }
 }
 
-#[test]
-fn a_scripted_agents_call_is_authorized_as_that_agent() {
-    let (fx, s, user) = served_up();
+fn machine_port(fx: &Fx, s: &Serve) -> u16 {
     let launch: Value = serde_json::from_slice(&std::fs::read(fx.data.join("agents").join(fx.team.lead.id.as_str()).join("launch.json")).unwrap()).unwrap();
     assert_ne!(launch["port"], s.port);
     assert_eq!(launch["daemon"], format!("ws://127.0.0.1:{}/api/sidecar", launch["port"]));
+    launch["port"].as_u64().unwrap() as u16
+}
+
+fn kept(port: u16, token: &str, number: &[&str], exit: i32) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept").args(number)
+        .env("WORKRIVER_PORT", port.to_string()).env("WORKRIVER_TOKEN", token).output().unwrap();
+    let (text, error) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+    assert!(token.is_empty() || (!text.contains(token) && !error.contains(token)));
+    assert_eq!(out.status.code(), Some(exit), "{error}");
+    if exit == 0 { assert!(error.is_empty()); text } else { assert!(text.is_empty()); error }
+}
+
+#[test]
+fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let review = ok(post(s.port,&format!("/api/intents/{}/tasks",fx.team.intent),&fx.teamlead,
+        &json!({"kind":"review","title":"review","text":"x","reviews":fx.implement.as_str()})));
+    let b = review["task"]["id"].as_str().unwrap();
+    let start = format!("/api/tasks/{b}/start");
+    assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
+    let body = json!({"note":"private note","reviewed_sha":"a1","findings":vec![json!({"level":"p1","text":"x"});2000]});
+    let answer = ok(post(port,&format!("/api/tasks/{b}/deliver"),&fx.teamlead,&body));
+    let ids: Vec<String> = store(&fx).prepare("SELECT id FROM finding WHERE task_id=?1 ORDER BY no").unwrap()
+        .query_map([b],|r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
+    assert_eq!(ids.len(),2000);
+    assert_eq!(answer["recorded"],json!(ids));
+    let detail = kept(port,&fx.teamlead,&["2"],0);
+    assert!(detail.len()>65536 && !detail.contains("private note"));
+    assert!(detail.contains("/deliver") && detail.contains(&format!("{} bytes",body.to_string().len())));
+    assert_eq!(detail.split_whitespace().filter(|word| word.len()==36).collect::<Vec<_>>(),ids);
+    let message = json!({"place":format!("intent:{}",fx.other.intent),"to":"human","text":"private post"});
+    let file = ok(post_files(port,&fx.other_teamlead,&message,&[("a\tb.txt",b"private bytes")]));
+    let shown = kept(port,&fx.other_teamlead,&["3"],0);
+    assert!(shown.contains("\"ab.txt\"") && !shown.contains("private") && shown.contains(file["recorded"].as_str().unwrap()));
+    for n in 4..=23 {
+        let a = ok(post(port,&start,&fx.teamlead,&json!({})));
+        assert_eq!(a["seq"],n);
+        assert!(a["refused"].is_string());
+    }
+    let list = kept(port,&fx.teamlead,&[],0);
+    assert_eq!(list.lines().map(|l|l.split_whitespace().next().unwrap().parse::<i64>().unwrap()).collect::<Vec<_>>(),
+        (1..=23).filter(|n| *n!=3).collect::<Vec<_>>());
+    assert!(kept(port,&fx.teamlead,&["4"],0).contains("refused"));
+    assert_eq!(get(port,"/api/kept/3",&fx.teamlead).status,404);
+    assert_eq!(get(port,"/api/kept",&user).status,401);
+    assert!(!s.log().contains(&fx.teamlead) && !s.log().contains(&fx.other_teamlead));
+}
+
+#[test]
+fn a_scripted_agents_call_is_authorized_as_that_agent() {
+    let (fx, s, user) = served_up();
+    machine_port(&fx,&s);
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
     let free = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "free", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
     tell_the_teamlead(&fx, &s, &[format!("call POST /api/tasks/{free}/start {{}}"), format!("call POST /api/tasks/{free}/evidence {{\"command\": \"make\", \"result\": \"ok\"}}")]);

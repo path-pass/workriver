@@ -14,6 +14,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show your commands kept on this machine.
+    Kept { n: Option<std::num::NonZeroI64> },
     /// Run the data and page service.
     Serve {
         #[arg(long)]
@@ -34,7 +36,7 @@ enum Command {
 
 fn main() {
     let command = Cli::parse().command;
-    if !matches!(command, Command::Host { .. }) {
+    if matches!(command, Command::Serve { .. } | Command::Machine { .. }) {
         // SAFETY: neither service has started another thread.
         unsafe { node::clear_environment() };
         tracing_subscriber::fmt().with_writer(std::io::stderr).with_max_level(tracing::Level::WARN).init();
@@ -47,6 +49,7 @@ fn main() {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
+        Command::Kept { n } => workriver::cli::kept(n.map(|n| n.get())),
         Command::Serve { data } => {
             let data = std::path::absolute(data)?;
             let mut service = node::Node::data(&data, node::serve_lock(&data)?, None, None)?.start()?;

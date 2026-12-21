@@ -126,6 +126,11 @@ impl Record {
         })
     }
 
+    pub(crate) fn numbers(&self, agent: &AgentId, after: i64) -> Result<Vec<(i64,String)>,String> {
+        self.with(|c| c.prepare("SELECT seq,operation FROM command WHERE agent_id=?1 AND seq>?2 ORDER BY seq LIMIT 20")?
+            .query_map(params![agent.as_str(),after],|r| Ok((r.get(0)?,r.get(1)?)))?.collect())
+    }
+
     pub fn kept(&self, agent: &AgentId, seq: i64) -> Result<Option<serde_json::Value>, String> {
         let row = self.with(|c| c.query_row(
             "SELECT generation,operation,size,filenames,outcome FROM command WHERE agent_id=?1 AND seq=?2",

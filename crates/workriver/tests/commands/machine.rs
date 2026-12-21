@@ -191,7 +191,7 @@ fn the_machine_checks_each_agent_request_before_handling_it() {
     let service = TowerToHyperService::new(http::sidecar::machine(m.clone()));
     let status = |req: Request| r.rt.block_on(service.call(req)).unwrap().status().as_u16();
     let mut seen = Vec::new();
-    for (method,path) in [("POST",POST),("GET","/api/kept/1"),("GET","/api/agents")] {
+    for (method,path) in [("POST",POST),("GET","/api/kept/1"),("GET","/api/kept"),("GET","/api/agents")] {
         let req = |p: &str| request(method,p,&a.1.agent_token,"application/json","");
         let mut wrong = req(path);
         wrong.headers_mut().insert("host","elsewhere".parse().unwrap());
@@ -199,7 +199,7 @@ fn the_machine_checks_each_agent_request_before_handling_it() {
         two.headers_mut().append("authorization","Bearer extra".parse().unwrap());
         seen.push([status(wrong),status(two),status(req(&format!("http://localhost{path}")))]);
     }
-    assert_eq!(seen,[[400,401,400];3]);
+    assert_eq!(seen,[[400,401,400];4]);
     assert!(m.sidecars.record().unwrap().pending().unwrap().is_none());
 }
 
@@ -208,7 +208,7 @@ fn reads_refuse_bodies_even_before_a_link_is_available() {
     let r = Rig::new();
     let m = open(&r);
     let a = start(&r,&m,1);
-    for path in ["/api/agents","/api/kept/1"] {
+    for path in ["/api/agents","/api/kept/1","/api/kept"] {
         for (name,value) in [("content-length","1"),("transfer-encoding","chunked")] {
             let mut req = request("GET",path,&a.1.agent_token,"","x");
             req.headers_mut().insert(name,value.parse().unwrap());

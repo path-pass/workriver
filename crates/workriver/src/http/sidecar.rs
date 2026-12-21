@@ -1,4 +1,4 @@
-//! The machine service routes only `GET /api/sidecar`. The data service
+//! The machine serves agent requests alongside `GET /api/sidecar`. The data service
 //! checks the caller over HTTP, then authenticates each forwarded frame.
 //! The combined development daemon still uses the same route on the
 //! local listener (sidecar.md 3.1, 14.1.1). Before the upgrade the bearer token goes through
