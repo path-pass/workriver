@@ -18,7 +18,7 @@ const each = Number(process.env.COMMANDS ?? 10)
 const mode = process.env.APPROVAL
 const kind = process.env.KIND ?? 'tool'
 
-async function sample(page: Page, data: string, out: string) {
+async function sample(page: Page, data: string, out: string, decline: boolean) {
   const dir = join(data, 'measure')
   const log = join(dir, 'events')
   const main = join(data, 'workriver.sqlite')
@@ -66,13 +66,13 @@ async function sample(page: Page, data: string, out: string) {
       if (!position || Number(position.seq) < previous) await until(([, k, id, n]) => k === 'copy' && id === a.id && Number(n) >= previous)
     }
     const calibration = mode === 'calibrate'
-    if (calibration) await page.exposeFunction('painted', () => writeFile(join(dir, 'resume'), 'go'))
+    if (calibration && !decline) await page.exposeFunction('painted', () => writeFile(join(dir, 'resume'), 'go'))
     const reads: { at: number; id: string; status: number }[] = []
     page.on('response', response => {
       const hit = new URL(response.url()).pathname.match(/^\/api\/approvals\/([^/]+)\/request$/)
       if (hit) reads.push({ at: Date.now(), id: hit[1], status: response.status() })
     })
-    const seen = card(page, kind, calibration)
+    const seen = !decline && card(page, kind, calibration)
     const posted = await t.d.api.post('/api/chat/post', { place: 'intent:' + a.intent, text: 'please ask_' + kind, to: 'agent:' + a.id, draft: crypto.randomUUID() })
     expect(posted.status).toBe(200)
     const pending = () => one(main, "SELECT id,card,request,generation FROM approval WHERE agent_id=? AND state='pending' AND kind=? ORDER BY rowid DESC LIMIT 1", a.id, kind)
@@ -85,6 +85,29 @@ async function sample(page: Page, data: string, out: string) {
     })
     const row = pending()
     writeFileSync(join(out, 'pending.json'), JSON.stringify(row))
+    if (!seen) {
+      const drawn = page.locator(`[data-message="${row.card}"]`)
+      await expect(drawn.locator('[data-option="accept"]')).toBeDisabled({ timeout: 0 })
+      const path = '/api/approvals/' + row.id
+      const answer = page.waitForResponse(r => new URL(r.url()).pathname === path + '/answer')
+      await drawn.locator('[data-option="decline"]').click()
+      expect((await answer).ok()).toBeTruthy()
+      for (;;) {
+        const { approval } = await t.d.api.get(path)
+        expect(approval).toMatchObject({ id: row.id, answers: [{ option: 'decline' }] })
+        const { delivery } = approval.answers[0]
+        if (approval.state !== 'pending') expect(approval).toMatchObject({ state: 'settled', settled_how: 'answered' })
+        if (['waiting', 'begun'].includes(delivery.state)) continue
+        expect(delivery).toMatchObject({ state: 'effect' })
+        if (approval.state === 'pending') continue
+        expect(one(join(data, 'output.sqlite'), 'SELECT seq FROM output WHERE agent_id=? AND file=? AND seq=?',
+          a.id, String(file), String(row.request))).toBeUndefined()
+        writeFileSync(join(out, 'decline.json'), JSON.stringify(approval))
+        await writeFile(join(dir, 'resume'), 'go')
+        await until(([, k]) => k === 'released')
+        return
+      }
+    }
     const backlog = load.entries.length
     if (count && !calibration) await writeFile(join(dir, 'resume'), 'go')
     const [view, supply] = await Promise.all([seen, mode === 'continuous'
@@ -120,7 +143,10 @@ async function sample(page: Page, data: string, out: string) {
   }
 }
 
-test('the same approval from first paint to usable during replay', async ({ page }) => {
+test('the same approval from first paint to usable during replay', async ({ page }) => measure(page, false))
+if (mode === 'calibrate') test('decline takes effect before the request is copied', async ({ page }) => measure(page, true))
+
+async function measure(page: Page, decline: boolean) {
   test.skip(!mode)
   expect(['tool', 'file']).toContain(kind)
   expect(['calibrate', 'output', 'mixed', 'continuous']).toContain(mode)
@@ -134,19 +160,21 @@ test('the same approval from first paint to usable during replay', async ({ page
   const out = mkdtempSync(join(process.env.SAMPLE_DIR ?? OUT, 'approval-'))
   const started = Date.now()
   writeFileSync(join(out, 'run.json'), JSON.stringify({
-    started, mode, count, kind, rows, each, platform: platform(), release: release(), arch: arch(),
+    started, mode, decline, count, kind, rows, each, platform: platform(), release: release(), arch: arch(),
     cpus: cpus().length, memory: totalmem(), browser: page.context().browser()?.version(),
   }))
   console.log(out)
   execFileSync(BINARY, ['seed', '--data', data, '--profile', 'small', '--seed', '1'])
   try {
-    const run = await sample(page, data, out)
-    expect(run.agents).toBeLessThanOrEqual(count)
-    expect(run.backlog).toBe(mode === 'output' ? 0 : count * each)
-    expect(run.prior.n).toBeGreaterThanOrEqual(count ? rows : 0)
-    expect(run.supply !== undefined).toBe(mode === 'continuous')
-    if (run.kind === 'file') expect(run.fromConnectedMs.change).toBeLessThanOrEqual(run.fromConnectedMs.ready)
-    writeFileSync(join(out, 'checked.json'), JSON.stringify({ ...run, elapsedMs: Date.now() - started }))
+    const run = await sample(page, data, out, decline)
+    if (run) {
+      expect(run.agents).toBeLessThanOrEqual(count)
+      expect(run.backlog).toBe(mode === 'output' ? 0 : count * each)
+      expect(run.prior.n).toBeGreaterThanOrEqual(count ? rows : 0)
+      expect(run.supply !== undefined).toBe(mode === 'continuous')
+      if (run.kind === 'file') expect(run.fromConnectedMs.change).toBeLessThanOrEqual(run.fromConnectedMs.ready)
+      writeFileSync(join(out, 'checked.json'), JSON.stringify({ ...run, elapsedMs: Date.now() - started }))
+    }
     rmSync(join(out, 'pending.json'))
   } catch (e) {
     writeFileSync(join(out, 'failure.txt'), String(e))
@@ -154,4 +182,4 @@ test('the same approval from first paint to usable during replay', async ({ page
   } finally {
     rmSync(root, { recursive: true })
   }
-})
+}

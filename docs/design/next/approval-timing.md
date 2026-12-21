@@ -36,9 +36,12 @@ bash "$runner" smoke mixed 1 tool
 Prepare builds the page, release development executable and release process
 test and records the exact test executable in .local/perf/approvals/process.
 Check runs the checker controls, the existing commit-to-paint calibration
-(including the intentionally held reply and wrong pairing), and a tool
-card held until its first paint. That card must allow decline with accept
-disabled. Smoke runs one ordinary round with 6,000 rows and ten commands
+(including the intentionally held reply and wrong pairing), and two fresh
+held cards per kind (tool and file). Release the first at its first paint
+and wait for accept to work. On the second click decline while accept is
+disabled. Check that this request settled as answered with decline, that
+the answer reached effect and that the request row is still absent from
+the copy. Save the answer in decline.json before releasing the walk. Smoke runs one ordinary round with 6,000 rows and ten commands
 per agent. Exclude both from full-size results.
 
 ## Full run

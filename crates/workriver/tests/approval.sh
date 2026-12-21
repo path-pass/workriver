@@ -69,7 +69,9 @@ case "${1:-}" in
         run approvalCheck.perf
         COPY=calibrate run copy.perf -g 'calibrate commits'
         binary
-        APPROVAL=calibrate KIND=tool AGENTS=1 ROWS=6000 COMMANDS=10 run approval.perf ;;
+        for kind in tool file; do
+            APPROVAL=calibrate KIND=$kind AGENTS=1 ROWS=6000 COMMANDS=10 run approval.perf
+        done ;;
     writes)
         binary
         export SAMPLE_DIR
