@@ -8,6 +8,9 @@ use serde_json::Value;
 /// the answer's last byte: one deadline, however the answer comes.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
+/// A receipt wraps the saved answer, with one body budget for its other fields and file names.
+const RECEIPT_MOST: usize = crate::link::client::COMMAND_ANSWER_MOST + crate::http::answer::BODY_MOST;
+
 /// One plain HTTP/1.1 connection to 127.0.0.1:`port`, opened directly: no proxy, whatever the
 /// environment says, and nothing of it logged at any level (rule 2: no log carries the
 /// credential or the code). One request at a time, each answered within `within`, framed one
@@ -72,9 +75,8 @@ pub(super) fn request(port: u16, token: &Secret, path: &str, body: Option<&[u8]>
     let method = if body.is_some() { "POST" } else { "GET" };
     let head = format!("{method} {path} HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nConnection: close",token.expose());
     let lost = || if body.is_some() { (5, "result unknown. Check workriver kept before sending another command.".into()) } else { failed() };
-    // A receipt wraps the whole command reply and its file names. The machine
-    // has its own deadlines for the exchange with the data service.
-    let (status, bytes) = connection.exchange(&head,port,body.unwrap_or_default(),5 * crate::http::answer::BODY_MOST,false)
+    // The machine has its own deadlines for the exchange with the data service.
+    let (status, bytes) = connection.exchange(&head,port,body.unwrap_or_default(),RECEIPT_MOST,false)
         .map_err(|_| lost())?;
     let reply: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     let refusal = &reply["refused"];

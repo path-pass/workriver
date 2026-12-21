@@ -213,7 +213,8 @@ sender or travel with the command. The machine serves these routes and
 the reads of permissions.md section 2 beside the sidecar upgrade on
 one loopback port. Both builds give that port to the harness in
 `WORKRIVER_PORT`. The machine answers the caller's list and numbered
-receipt locally, even during a cut (R25).
+receipt locally, even during a cut (R25). A number outside the caller's
+list gives the same 404 refusal as a number never issued.
 
 On 2026-12-20 the manager kept the opening order of section 3.4 for
 commands too. Bind the machine, receive `opened`, mark the link connected,
@@ -318,7 +319,9 @@ it finishes the work even if the socket closes. The sender waits up
 to 60 seconds without another byte, through the end of the stream.
 It checks the length, number, mark and decision before saving. The
 header limit is 64 KiB. A report answer has at most 64 KiB of body,
-a command answer 4 MiB to allow for a list of finding ids.
+a command answer 4 MiB to allow for a list of finding ids. The agent
+client allows that same bound plus 1 MiB for the receipt's other fields,
+including file names.
 
 The manager kept this client for M7. On `api.sock` alone, `POST /api/v1/output`
 usually takes the agent id and, for a query or page, the file identity (32 lower-case hex digits), never a path.

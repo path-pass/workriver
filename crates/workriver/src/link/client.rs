@@ -271,9 +271,12 @@ async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
 #[error("{0}")]
 pub(crate) struct OrderError(String);
 
+/// A saved command answer can include a list of finding ids (machines.md 3.4).
+pub(crate) const COMMAND_ANSWER_MOST: usize = 4 * BODY_MOST;
+
 pub(super) async fn command_answer(stream: &mut (impl tokio::io::AsyncRead + Unpin),
     seq: i64, mark: &str) -> anyhow::Result<serde_json::Value> {
-    let (status, body) = response(stream, 4 * BODY_MOST, Some(POST_BUDGET.1)).await?;
+    let (status, body) = response(stream, COMMAND_ANSWER_MOST, Some(POST_BUDGET.1)).await?;
     if status == 409 { return Err(OrderError(String::from_utf8_lossy(&body).into_owned()).into()) }
     anyhow::ensure!(status == 200, "command returned {status}");
     let value: serde_json::Value = serde_json::from_slice(&body)?;
