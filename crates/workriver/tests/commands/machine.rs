@@ -69,8 +69,21 @@ fn one_sender_does_not_hold_up_another_childs_send_or_close() {
         let (worker,_) = r.w.worker(&team,&model("claude",None));
         start_as(&r,&m,1,&worker)
     });
-    m.sidecars.sender(&a.1.agent_token, |_,_| {
+    m.sidecars.sender(&a.1.agent_token, |id,g| {
         assert!(m.sidecars.children_unlocked());
+        let held = crate::agents::ActionId::launch(id,g);
+        let matched = crate::agents::ActionId::launch(&b.1.agent,1);
+        let locks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = locks.clone();
+        m.sidecars.gate(crate::agents::sidecars::Gates {
+            sweep_at: Some(Arc::new(move |point, action| {
+                if point == "state_lock" {
+                    assert_ne!(action, &held, "lookup would block on another child's state");
+                    if action == &matched { seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+                }
+            })),
+            ..Default::default()
+        });
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let send = || m.sidecars.sender(&b.1.agent_token, |id,g| (id.clone(),g));
@@ -80,6 +93,7 @@ fn one_sender_does_not_hold_up_another_childs_send_or_close() {
                 assert_eq!(send(),None);
             });
         });
+        assert_eq!(locks.load(std::sync::atomic::Ordering::Relaxed), 3, "both sends and the close observed");
     }).unwrap();
 }
 

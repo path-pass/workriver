@@ -487,6 +487,8 @@ impl Sidecars {
     pub(crate) fn sender<T>(&self, token: &Secret, f: impl FnOnce(&AgentId,u32) -> T) -> Option<T> {
         let ((id,g),h) = lock(&self.children).iter().find(|(_,h)| &h.agent == token)
             .map(|(key,h)| (key.clone(), Arc::clone(h)))?;
+        #[cfg(test)]
+        self.exec.at("state_lock", &ActionId::launch(&id,g));
         let state = lock(&h.state);
         (*state == ChildState::Running).then(|| f(&id,g))
     }
@@ -494,7 +496,10 @@ impl Sidecars {
     // The authenticated sidecar, never a name in its frames, ends its own start.
     pub(crate) fn ending(&self, token: &Secret, frame: &ToDaemon) {
         if !matches!(frame, ToDaemon::Closed { .. } | ToDaemon::Stopped { .. }) { return }
-        let Some(h) = lock(&self.children).values().find(|h| &h.sidecar == token).cloned() else { return };
+        let Some((_key,h)) = lock(&self.children).iter().find(|(_,h)| &h.sidecar == token)
+            .map(|(key,h)| (key.clone(), Arc::clone(h))) else { return };
+        #[cfg(test)]
+        self.exec.at("state_lock", &ActionId::launch(&_key.0,_key.1));
         let mut state = lock(&h.state);
         if *state == ChildState::Running { *state = ChildState::Ended; }
     }
