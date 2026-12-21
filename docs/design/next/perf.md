@@ -679,7 +679,7 @@ card observation. Subtract nothing from browser waits.
 
 ### 5.2 Commands and output together
 
-**Item 19 on one computer. Linux hour and day results not measured yet.** After
+**Item 19 on one computer.** After
 prepare, run `bash crates/workriver/tests/approval.sh resend SIZE AGENTS MODE`
 for none, hour and day, 1 and 20 agents, output alone (`output`),
 commands alone (`commands`) and both (`mixed`). Use three fresh rounds
@@ -733,6 +733,235 @@ Compare hour and day at fixed mode and agent
 count. If memory grows with the backlog, locate the whole read and report
 it before changing the run. Investigate long holds before reducing a
 page and repeating. There is no separate pass line for either.
+
+#### Linux replay and regression, 2026-12-22
+
+One EC2 c7g.2xlarge in us-east-1 ran both services on Ubuntu 24.04
+(arm64, eight cores, 16425922560 bytes of memory), commit `4a0de212`.
+Replay used the optimized `stand-in` build and the rig's headless
+Chromium. In all groups the main, output and machine writers each
+reported `journal_mode=wal`, `synchronous=2` (FULL), `fullfsync=0` and
+`checkpoint_fullfsync=0`. Each wall-clock mark has whole-millisecond
+resolution and pays for opening, appending to and closing the event
+file. No correction was subtracted.
+
+With twenty agents a day behind and both queues present, the median
+from connection to the last output was 99834 ms and to the last
+local answer 324348 ms. In all three rounds the last answer ended
+replay. The medians to the end with only output and only commands
+were 72923 and 326176 ms respectively.
+
+Each group names the size, agent count and mode passed to `resend`.
+The 18 combinations of none, hour and day gave 54 rounds. The file
+and smoke groups had three more each. Each cell gives the three
+rounds in report order and the report's median in parentheses.
+A dash means the report has no such value. At zero backlog the end
+is connection itself. Where a refusal notice was due, its last write
+coincided with the last decision in every round at this resolution.
+
+**From connected (ms).**
+
+| Group | End | All output | Selected agent | Last decision | Last local answer |
+|---|---:|---:|---:|---:|---:|
+| smoke 1 mixed | 216, 246, 298 (246) | 216, 246, 298 (246) | 216, 246, 298 (246) | 87, 125, 147 (125) | 93, 128, 156 (128) |
+| file 1 attachment | 207, 335, 189 (207) | — | — | 186, 305, 170 (186) | 207, 335, 189 (207) |
+| none 1 output | 0, 0, 0 (0) | — | — | — | — |
+| none 1 commands | 0, 0, 0 (0) | — | — | — | — |
+| none 1 mixed | 0, 0, 0 (0) | — | — | — | — |
+| none 20 output | 0, 0, 0 (0) | — | — | — | — |
+| none 20 commands | 0, 0, 0 (0) | — | — | — | — |
+| none 20 mixed | 0, 0, 0 (0) | — | — | — | — |
+| hour 1 output | 303, 304, 271 (303) | 303, 304, 271 (303) | 303, 304, 271 (303) | — | — |
+| hour 1 commands | 751, 753, 760 (753) | — | — | 748, 750, 757 (750) | 751, 753, 760 (753) |
+| hour 1 mixed | 738, 770, 603 (738) | 386, 398, 291 (386) | 386, 398, 291 (386) | 735, 765, 598 (735) | 738, 770, 603 (738) |
+| hour 20 output | 4081, 4104, 4241 (4104) | 4081, 4104, 4241 (4104) | 3634, 3228, 3301 (3301) | — | — |
+| hour 20 commands | 13583, 13708, 13944 (13708) | — | — | 13579, 13703, 13941 (13703) | 13583, 13708, 13944 (13708) |
+| hour 20 mixed | 13054, 13669, 13454 (13454) | 5183, 5289, 5160 (5183) | 4304, 5105, 4207 (4304) | 13051, 13666, 13450 (13450) | 13054, 13669, 13454 (13454) |
+| day 1 output | 3688, 3481, 3452 (3481) | 3688, 3481, 3452 (3481) | 3688, 3481, 3452 (3481) | — | — |
+| day 1 commands | 16004, 16139, 15906 (16004) | — | — | 16000, 16136, 15903 (16000) | 16004, 16139, 15906 (16004) |
+| day 1 mixed | 16270, 16125, 16166 (16166) | 4874, 4851, 4910 (4874) | 4874, 4851, 4910 (4874) | 16267, 16122, 16163 (16163) | 16270, 16125, 16166 (16166) |
+| day 20 output | 72923, 69752, 73492 (72923) | 72923, 69752, 73492 (72923) | 72270, 68671, 72674 (72270) | — | — |
+| day 20 commands | 323967, 331504, 326176 (326176) | — | — | 323963, 331501, 326173 (326173) | 323967, 331504, 326176 (326176) |
+| day 20 mixed | 324665, 322592, 324348 (324348) | 100697, 99834, 98713 (99834) | 100391, 99702, 98529 (99702) | 324661, 322588, 324345 (324345) | 324665, 322592, 324348 (324348) |
+
+**From opening send (ms).**
+
+| Group | End | All output | Selected agent | Last decision | Last local answer |
+|---|---:|---:|---:|---:|---:|
+| smoke 1 mixed | 223, 252, 305 (252) | 223, 252, 305 (252) | 223, 252, 305 (252) | 94, 131, 154 (131) | 100, 134, 163 (134) |
+| file 1 attachment | 211, 340, 194 (211) | — | — | 190, 310, 175 (190) | 211, 340, 194 (211) |
+| none 1 output | 7, 8, 7 (7) | — | — | — | — |
+| none 1 commands | 7, 7, 8 (7) | — | — | — | — |
+| none 1 mixed | 7, 7, 8 (7) | — | — | — | — |
+| none 20 output | 19, 18, 17 (18) | — | — | — | — |
+| none 20 commands | 17, 19, 17 (17) | — | — | — | — |
+| none 20 mixed | 18, 18, 19 (18) | — | — | — | — |
+| hour 1 output | 311, 310, 277 (310) | 311, 310, 277 (310) | 311, 310, 277 (310) | — | — |
+| hour 1 commands | 758, 760, 769 (760) | — | — | 755, 757, 766 (757) | 758, 760, 769 (760) |
+| hour 1 mixed | 745, 777, 609 (745) | 393, 405, 297 (393) | 393, 405, 297 (393) | 742, 772, 604 (742) | 745, 777, 609 (745) |
+| hour 20 output | 4100, 4123, 4259 (4123) | 4100, 4123, 4259 (4123) | 3653, 3247, 3319 (3319) | — | — |
+| hour 20 commands | 13600, 13723, 13960 (13723) | — | — | 13596, 13718, 13957 (13718) | 13600, 13723, 13960 (13723) |
+| hour 20 mixed | 13069, 13685, 13470 (13470) | 5198, 5305, 5176 (5198) | 4319, 5121, 4223 (4319) | 13066, 13682, 13466 (13466) | 13069, 13685, 13470 (13470) |
+| day 1 output | 3694, 3487, 3458 (3487) | 3694, 3487, 3458 (3487) | 3694, 3487, 3458 (3487) | — | — |
+| day 1 commands | 16013, 16151, 15916 (16013) | — | — | 16009, 16148, 15913 (16009) | 16013, 16151, 15916 (16013) |
+| day 1 mixed | 16277, 16131, 16173 (16173) | 4881, 4857, 4917 (4881) | 4881, 4857, 4917 (4881) | 16274, 16128, 16170 (16170) | 16277, 16131, 16173 (16173) |
+| day 20 output | 72942, 69770, 73510 (72942) | 72942, 69770, 73510 (72942) | 72289, 68689, 72692 (72289) | — | — |
+| day 20 commands | 323979, 331515, 326187 (326187) | — | — | 323975, 331512, 326184 (326184) | 323979, 331515, 326187 (326187) |
+| day 20 mixed | 324680, 322608, 324361 (324361) | 100712, 99850, 98726 (99850) | 100406, 99718, 98542 (99718) | 324676, 322604, 324358 (324358) | 324680, 322608, 324361 (324361) |
+
+**Rates.** Commands run to the last local answer and rows to the last
+source copied. Groups without either rate are omitted.
+
+| Group | Connected, commands/s | Connected, rows/s | Opening send, commands/s | Opening send, rows/s |
+|---|---:|---:|---:|---:|
+| smoke 1 mixed | 107.53, 78.13, 64.1 (78.13) | 27777.78, 24390.24, 20134.23 (24390.24) | 100, 74.63, 61.35 (74.63) | 26905.83, 23809.52, 19672.13 (23809.52) |
+| file 1 attachment | 4.83, 2.99, 5.29 (4.83) | — | 4.74, 2.94, 5.15 (4.74) | — |
+| hour 1 output | — | 29702.97, 29605.26, 33210.33 (29702.97) | — | 28938.91, 29032.26, 32490.97 (29032.26) |
+| hour 1 commands | 79.89, 79.68, 78.95 (79.68) | — | 79.16, 78.95, 78.02 (78.95) | — |
+| hour 1 mixed | 81.3, 77.92, 99.5 (81.3) | 23316.06, 22613.07, 30927.84 (23316.06) | 80.54, 77.22, 98.52 (80.54) | 22900.76, 22222.22, 30303.03 (22900.76) |
+| hour 20 output | — | 44106.84, 43859.65, 42442.82 (43859.65) | — | 43902.44, 43657.53, 42263.44 (43657.53) |
+| hour 20 commands | 88.35, 87.54, 86.06 (87.54) | — | 88.24, 87.44, 85.96 (87.44) | — |
+| hour 20 mixed | 91.93, 87.79, 89.19 (89.19) | 34728.92, 34032.9, 34883.72 (34728.92) | 91.82, 87.69, 89.09 (89.09) | 34628.7, 33930.25, 34775.89 (34628.7) |
+| day 1 output | — | 58568.33, 62051.13, 62572.42 (62051.13) | — | 58473.2, 61944.36, 62463.85 (61944.36) |
+| day 1 commands | 89.98, 89.22, 90.53 (89.98) | — | 89.93, 89.16, 90.47 (89.93) | — |
+| day 1 mixed | 88.51, 89.3, 89.08 (89.08) | 44316.78, 44526.9, 43991.85 (44316.78) | 88.47, 89.27, 89.04 (89.04) | 44253.23, 44471.9, 43929.23 (44253.23) |
+| day 20 output | — | 59240.57, 61933.71, 58781.91 (59240.57) | — | 59225.14, 61917.73, 58767.51 (59225.14) |
+| day 20 commands | 88.9, 86.88, 88.3 (88.3) | — | 88.89, 86.87, 88.29 (88.29) | — |
+| day 20 mixed | 88.71, 89.28, 88.79 (88.79) | 42900.98, 43271.83, 43763.23 (43271.83) | 88.7, 89.27, 88.79 (88.79) | 42894.59, 43264.9, 43757.47 (43264.9) |
+
+**Resident memory (KiB).** The first reading follows binding and may
+include some replay. Peaks use the Linux kernel’s `VmHWM`.
+
+| Group | Data start | Data peak | Machine start | Machine peak |
+|---|---:|---:|---:|---:|
+| smoke 1 mixed | 16656, 16632, 16640 (16640) | 33480, 33996, 33704 (33704) | 15032, 14944, 14960 (14960) | 29380, 29588, 29700 (29588) |
+| file 1 attachment | 16680, 16672, 16624 (16672) | 80752, 80812, 80764 (80764) | 15444, 15604, 15476 (15476) | 80344, 80164, 80228 (80228) |
+| none 1 output | 16684, 16632, 16684 (16684) | 16684, 16632, 16684 (16684) | 14956, 15064, 15020 (15020) | 15016, 15076, 15080 (15076) |
+| none 1 commands | 16688, 16616, 16624 (16624) | 16688, 16676, 16624 (16676) | 15068, 15004, 15020 (15020) | 15068, 15012, 15076 (15068) |
+| none 1 mixed | 16632, 16616, 16568 (16616) | 16632, 16676, 16568 (16632) | 15012, 14952, 15020 (15012) | 15072, 15012, 15080 (15072) |
+| none 20 output | 16748, 16680, 16752 (16748) | 16748, 16680, 16752 (16748) | 15024, 15036, 15036 (15036) | 15056, 15092, 15088 (15088) |
+| none 20 commands | 16744, 16752, 16688 (16744) | 16744, 16752, 16688 (16744) | 15040, 14964, 14964 (14964) | 15092, 15060, 15016 (15060) |
+| none 20 mixed | 16680, 16680, 16744 (16680) | 16680, 16680, 16744 (16680) | 14976, 14900, 14968 (14968) | 15028, 14996, 15056 (15028) |
+| hour 1 output | 16636, 16556, 16644 (16636) | 33720, 33476, 33600 (33600) | 15016, 15020, 14892 (15016) | 29444, 29604, 29412 (29444) |
+| hour 1 commands | 16640, 16612, 16688 (16640) | 20584, 21556, 20564 (20584) | 14964, 14832, 14960 (14960) | 17420, 17208, 17452 (17420) |
+| hour 1 mixed | 16648, 16644, 16580 (16644) | 35084, 35076, 34948 (35076) | 14960, 14960, 15040 (14960) | 29572, 29572, 29572 (29572) |
+| hour 20 output | 16740, 16744, 16744 (16744) | 90928, 89960, 73844 (89960) | 15032, 15036, 15040 (15036) | 38128, 37876, 37528 (37876) |
+| hour 20 commands | 16744, 16760, 16616 (16744) | 21936, 22776, 22648 (22648) | 14980, 14908, 14976 (14976) | 21912, 22308, 22448 (22308) |
+| hour 20 mixed | 16740, 16748, 16752 (16748) | 84568, 84072, 92312 (84568) | 15044, 15032, 15032 (15032) | 38388, 38008, 38236 (38236) |
+| day 1 output | 16616, 16564, 16628 (16616) | 33908, 33968, 34320 (33968) | 14956, 14956, 15020 (14956) | 29952, 29824, 29732 (29824) |
+| day 1 commands | 16644, 16612, 16692 (16644) | 21700, 22908, 21652 (21700) | 15028, 15020, 15048 (15028) | 17676, 17760, 17784 (17760) |
+| day 1 mixed | 16684, 16628, 16644 (16644) | 36144, 36788, 37172 (36788) | 14828, 14996, 15032 (14996) | 29980, 29892, 30084 (29980) |
+| day 20 output | 16744, 16744, 16664 (16744) | 98008, 81592, 73628 (81592) | 15044, 15036, 14968 (15036) | 37692, 37712, 37808 (37712) |
+| day 20 commands | 16676, 16660, 16740 (16676) | 28348, 30076, 26320 (28348) | 14912, 15044, 15036 (15036) | 23972, 23704, 23924 (23924) |
+| day 20 mixed | 16684, 16748, 16700 (16700) | 85352, 85924, 101964 (85924) | 14908, 15040, 15032 (15032) | 36828, 36836, 37512 (36836) |
+
+**Hour and day peaks (KiB).** Each pair is data / machine. The last
+column subtracts the hour median from the day median for each service,
+as in `comparison.zh-CN.md`.
+
+| Agents and mode | Hour, three rounds | Day, three rounds | Difference |
+|---|---|---|---|
+| 1 output | 33720 / 29444, 33476 / 29604, 33600 / 29412 | 33908 / 29952, 33968 / 29824, 34320 / 29732 | 368 / 380 |
+| 1 commands | 20584 / 17420, 21556 / 17208, 20564 / 17452 | 21700 / 17676, 22908 / 17760, 21652 / 17784 | 1116 / 340 |
+| 1 mixed | 35084 / 29572, 35076 / 29572, 34948 / 29572 | 36144 / 29980, 36788 / 29892, 37172 / 30084 | 1712 / 408 |
+| 20 output | 90928 / 38128, 89960 / 37876, 73844 / 37528 | 98008 / 37692, 81592 / 37712, 73628 / 37808 | -8368 / -164 |
+| 20 commands | 21936 / 21912, 22776 / 22308, 22648 / 22448 | 28348 / 23972, 30076 / 23704, 26320 / 23924 | 5700 / 1616 |
+| 20 mixed | 84568 / 38388, 84072 / 38008, 92312 / 38236 | 85352 / 36828, 85924 / 36836, 101964 / 37512 | 1356 / -1400 |
+
+The prepared queues grew by a factor of 24. Median peaks rose for
+both services with one agent and with twenty sending commands alone.
+With twenty sending output alone both fell. With twenty sending both,
+the data peak rose and the machine peak fell. These samples show no
+proportional rise in resident memory. Three rounds at two sizes cannot
+establish a memory bound or explain the differences.
+
+**Output writer and event file.** Wait and hold are the longest for a
+single copy in each round, in ns. A round with no copies reports zero.
+
+| Group | Copies | Longest wait | Longest hold | Event lines |
+|---|---:|---:|---:|---:|
+| smoke 1 mixed | 18, 17, 17 (17) | 124, 162, 212 (162) | 34658150, 36594295, 34090849 (34658150) | 345, 347, 345 (345) |
+| file 1 attachment | 3, 2, 1 (2) | 80, 51, 83 (80) | 52092542, 3448958, 3116778 (3448958) | 117, 105, 108 (108) |
+| none 1 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 38, 38, 39 (38) |
+| none 1 commands | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 38, 38, 37 (38) |
+| none 1 mixed | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 38, 38, 39 (38) |
+| none 20 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 65, 63, 65 (65) |
+| none 20 commands | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 65, 65, 65 (65) |
+| none 20 mixed | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 65, 65, 65 (65) |
+| hour 1 output | 25, 24, 24 (24) | 240, 93, 80 (93) | 27989998, 28792140, 30526638 (28792140) | 260, 254, 250 (254) |
+| hour 1 commands | 8, 7, 6 (7) | 174, 110, 84 (110) | 5870548, 6018857, 5907059 (5907059) | 1166, 1158, 1144 (1158) |
+| hour 1 mixed | 27, 28, 27 (27) | 134, 130, 201 (134) | 29304889, 29255253, 29038740 (29255253) | 1224, 1239, 1233 (1233) |
+| hour 20 output | 428, 427, 428 (428) | 207, 208, 297 (208) | 34614863, 40331827, 36871977 (36871977) | 3334, 3325, 3336 (3334) |
+| hour 20 commands | 138, 137, 137 (137) | 154, 165, 239 (165) | 12180573, 9287866, 10640284 (10640284) | 21893, 21886, 21911 (21893) |
+| hour 20 mixed | 507, 503, 508 (507) | 268, 252, 16423 (268) | 41551665, 37952940, 42392691 (41551665) | 23156, 23187, 23197 (23187) |
+| day 1 output | 443, 441, 442 (442) | 216, 249, 203 (216) | 44447254, 56147191, 34733199 (44447254) | 3221, 3202, 3207 (3207) |
+| day 1 commands | 76, 77, 76 (76) | 161, 192, 164 (164) | 6104654, 5843904, 6034419 (6034419) | 25168, 25190, 25162 (25168) |
+| day 1 mixed | 494, 491, 493 (493) | 217, 206, 279 (217) | 33084207, 32820260, 37700039 (33084207) | 26812, 26765, 26810 (26810) |
+| day 20 output | 8707, 8709, 8708 (8708) | 24205, 292, 11517 (11517) | 90065508, 72047967, 61407252 (72047967) | 61275, 61291, 61284 (61284) |
+| day 20 commands | 2912, 2909, 2918 (2912) | 241, 210, 297 (241) | 11374407, 11826909, 11551795 (11551795) | 516955, 516984, 517233 (516984) |
+| day 20 mixed | 10727, 10725, 10726 (10726) | 14053, 8056, 6445 (8056) | 123654109, 214599746, 89418897 (123654109) | 544281, 544308, 544313 (544308) |
+
+**Mixed turns.** Count each choice, including a page chosen without a
+copy. A run counts successive choices of that kind.
+
+| Group | Commands | Longest run | Pages | Longest run | Compare batches | Longest run |
+|---|---:|---:|---:|---:|---:|---:|
+| smoke 1 mixed | 10, 10, 10 (10) | 1, 1, 1 (1) | 22, 23, 22 (22) | 13, 10, 13 (13) | 1, 1, 1 (1) | 1, 1, 1 (1) |
+| none 1 mixed | 0, 0, 0 (0) | 0, 0, 0 (0) | 1, 1, 1 (1) | 1, 1, 1 (1) | 1, 1, 1 (1) | 1, 1, 1 (1) |
+| none 20 mixed | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 1, 1, 1 (1) | 1, 1, 1 (1) |
+| hour 1 mixed | 60, 60, 60 (60) | 26, 28, 16 (26) | 33, 33, 33 (33) | 3, 4, 3 (3) | 1, 1, 1 (1) | 1, 1, 1 (1) |
+| hour 20 mixed | 1200, 1200, 1200 (1200) | 171, 161, 171 (171) | 532, 529, 533 (532) | 18, 19, 20 (19) | 1, 1, 1 (1) | 1, 1, 1 (1) |
+| day 1 mixed | 1440, 1440, 1440 (1440) | 28, 28, 26 (28) | 499, 496, 499 (499) | 3, 2, 2 (2) | 1, 1, 1 (1) | 1, 1, 1 (1) |
+| day 20 mixed | 28800, 28800, 28800 (28800) | 174, 172, 174 (174) | 10751, 10749, 10750 (10750) | 20, 20, 20 (20) | 1, 1, 1 (1) | 1, 1, 1 (1) |
+
+**Database growth after shutdown (bytes).** These differences exclude
+WALs. The attachment column is the total size after shutdown, including
+the seed. The file group checked the 31 MiB attachment byte for byte.
+
+| Group | workriver | agents/machine | output | Attachments |
+|---|---:|---:|---:|---:|
+| smoke 1 mixed | 0, 0, 0 (0) | 0, 0, 0 (0) | 6365184, 6365184, 6365184 (6365184) | 463117, 463117, 463117 (463117) |
+| file 1 attachment | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 32968973, 32968973, 32968973 (32968973) |
+| none 1 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| none 1 commands | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| none 1 mixed | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| none 20 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| none 20 commands | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| none 20 mixed | 0, 0, 0 (0) | 0, 0, 0 (0) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| hour 1 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 7421952, 7421952, 7421952 (7421952) | 463117, 463117, 463117 (463117) |
+| hour 1 commands | 53248, 53248, 61440 (53248) | 0, 0, 0 (0) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| hour 1 mixed | 57344, 53248, 61440 (57344) | 0, 0, 0 (0) | 7421952, 7421952, 7421952 (7421952) | 463117, 463117, 463117 (463117) |
+| hour 20 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 146948096, 146915328, 146657280 (146915328) | 463117, 463117, 463117 (463117) |
+| hour 20 commands | 614400, 598016, 598016 (598016) | 110592, 110592, 114688 (110592) | 348160, 339968, 331776 (339968) | 463117, 463117, 463117 (463117) |
+| hour 20 mixed | 598016, 602112, 598016 (598016) | 110592, 114688, 110592 (110592) | 146890752, 146681856, 147038208 (146890752) | 463117, 463117, 463117 (463117) |
+| day 1 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 79872000, 79872000, 79872000 (79872000) | 463117, 463117, 463117 (463117) |
+| day 1 commands | 708608, 696320, 708608 (708608) | 20480, 20480, 20480 (20480) | 0, 0, 0 (0) | 463117, 463117, 463117 (463117) |
+| day 1 mixed | 712704, 708608, 708608 (708608) | 20480, 20480, 20480 (20480) | 79872000, 79872000, 79872000 (79872000) | 463117, 463117, 463117 (463117) |
+| day 20 output | 0, 0, 0 (0) | 0, 0, 0 (0) | 1592938496, 1586495488, 1583751168 (1586495488) | 463117, 463117, 463117 (463117) |
+| day 20 commands | 14016512, 14016512, 14028800 (14016512) | 294912, 294912, 294912 (294912) | 5283840, 5312512, 5230592 (5283840) | 463117, 463117, 463117 (463117) |
+| day 20 mixed | 14323712, 14024704, 14340096 (14323712) | 294912, 294912, 294912 (294912) | 1599815680, 1596542976, 1598066688 (1598066688) | 463117, 463117, 463117 (463117) |
+
+**Regression on the same build machine and commit.** The manager ran
+these stages separately. Times are the stage summaries' wall seconds.
+The Rust tests used the test profile. The product check compared the
+development binary with a release built without default features.
+
+| Stage | Seconds | Result |
+|---|---:|---|
+| dev | 57 | Development build passed |
+| disk | 91 | 4/4 passed |
+| page | 25 | Type check passed, 1058/1058 unit tests passed |
+| product.sh | 125 | 2 passed, 0 failed, 0 ignored, 150 filtered out |
+| links | 1260 | 37 controls and 58 cases passed |
+| workspace | 1567 | 1552 passed including 167 consumer process tests, 101 ignored. Includes the same 4/4 disk cases |
+
+The link counts (controls / cases) were L1 16 / 30, O 6 / 8, report
+3 / 6 and K 12 / 14. Each K entry counts once after both shared and
+separate directories passed. The manager left page end-to-end tests
+out of this run. The rig had Chromium only and lacked the sqlite3
+command. CI runs the suites in Chromium and WebKit.
+
+#### Traffic during replay
 
 **Items 6, 7, 9, 21 and 22 on one computer. Linux full results not measured yet.**
 `bash crates/workriver/tests/approval.sh traffic full` calibrates in
