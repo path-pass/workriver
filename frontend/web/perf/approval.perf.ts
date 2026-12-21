@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { BINARY, freePort } from '../e2e/daemon'
 import { target, OUT } from './measure'
 import { card, untilEvent } from './copyTrace'
+import { check } from './approvalCheck'
 import { history } from './behind'
 
 type Service = Awaited<ReturnType<typeof target>>
@@ -97,12 +98,14 @@ async function sample(page: Page, data: string, out: string) {
     expect(raw.request).toMatchObject({ approval: row.id, seq: row.request, generation: row.generation })
     await until(([, k, n]) => k === 'saved' && n === '1')
     const outcome = JSON.parse(String(one(join(data, 'agents', 'machine.sqlite'), 'SELECT outcome FROM command WHERE seq=1').outcome))
-    const logRows = events()
-    const released = Number(logRows.find(e => e[1] === 'released')![0])
-    const copies = logRows.filter(e => e[1] === 'copy' && e[2] === a.id)
-    const ahead = copies.findIndex(e => Number(e[3]) >= Number(row.request))
-    const copied = Number(copies[ahead][0])
-    return { view, row, released, copied, ahead, outcome, heads: Object.fromEntries(heads), agent: a.id, ms: view.ready - view.first }
+    const message = one(main, "SELECT id,author,count(*) AS n FROM message WHERE text='queued message'")
+    expect(message).toMatchObject({ author: writer.id, n: 1 })
+    const { approval, generation, seq } = raw.request
+    const sample = { view, row: { id: String(row.id), card: String(row.card), request: Number(row.request), generation: Number(row.generation) },
+      request: { approval, generation, seq }, agent: a.id, heads: Object.fromEntries(heads),
+      commands: [outcome], expected: [{ seq: 1, recorded: String(message.id) }] }
+    writeFileSync(join(out, 'raw.json'), JSON.stringify(sample))
+    return check(sample, events())
   } finally {
     await t.stop()
   }
@@ -120,12 +123,11 @@ test('a queued command and a history before the same usable approval', async ({ 
   execFileSync(BINARY, ['seed', '--data', data, '--profile', 'small', '--seed', '1'])
   try {
     const run = await sample(page, data, out)
-    writeFileSync(join(out, 'raw.json'), JSON.stringify(run))
-    expect(run.outcome).toMatchObject({ seq: 1, recorded: expect.any(String) })
-    expect(run.view.card).toBe(run.row.card)
-    expect(run.view.first).toBeLessThanOrEqual(run.released)
-    expect(run.view.ready).toBeGreaterThanOrEqual(run.copied)
     expect(run.ahead).toBeGreaterThan(0)
+    writeFileSync(join(out, 'checked.json'), JSON.stringify(run))
+  } catch (e) {
+    writeFileSync(join(out, 'failure.txt'), String(e))
+    throw e
   } finally {
     writeFileSync(join(out, 'events'), readFileSync(join(data, 'measure', 'events')))
     rmSync(root, { recursive: true })
