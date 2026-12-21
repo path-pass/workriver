@@ -63,6 +63,19 @@ export function check(run: Sample, events: string[][]) {
     if (e[1] === 'data-end') done = Number(e[2])
     if (e[1] === 'saved') assert.equal(done, Number(e[2]), 'early answer')
   }
+  const choices: Record<string, { count: number; longest: number }> = {
+    command: { count: 0, longest: 0 }, page: { count: 0, longest: 0 }, compare: { count: 0, longest: 0 },
+  }
+  let last = '', streak = 0
+  for (const event of events) {
+    if (event === copies[index]) break
+    if (!event[1].startsWith('chose-')) continue
+    const kind = event[1].slice(6)
+    streak = last === kind ? streak + 1 : 1
+    last = kind
+    choices[kind].count++
+    choices[kind].longest = Math.max(choices[kind].longest, streak)
+  }
   const times = {
     ...Object.fromEntries(start.map(e => [e[1], Number(e[0])])),
     card: Number(posted[0]), first: view.first, copied, ready: view.ready,
@@ -73,6 +86,7 @@ export function check(run: Sample, events: string[][]) {
   }
   const since = (origin: number) => Object.fromEntries(Object.entries(times).map(([k, t]) => [k, t - origin]))
   return {
+    choices,
     savedAtPaint: all('saved').filter(e => Number(e[0]) <= view.first).length,
     savedAtReady: all('saved').filter(e => Number(e[0]) <= view.ready).length,
     supply: run.supply && { ...run.supply, beforeEnd: view.ready <= run.supply.end },

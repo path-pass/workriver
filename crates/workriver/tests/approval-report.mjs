@@ -34,6 +34,8 @@ for (const { name, meta: m, r, error } of rounds) {
   lines.push(`## 第 ${times.length} 次，等待 ${r.seconds} 秒`, '',
     `本轮含准备与停止共 ${r.elapsedMs / 1000} 秒。卡片提交时前面有 ${r.backlog} 条命令。首次显示及可以同意时分别已写回 ${r.savedAtPaint}、${r.savedAtReady} 条结果。`,
     `请求前该 agent 有 ${r.prior.n} 行、正文 ${r.prior.bytes} 字节。卡片提交后、原文到达前该 agent 提交了 ${r.ahead} 页。期间有积压的 agent 中实际轮到 ${r.agents} 个，含其他输出共 ${r.allAgents} 个。`)
+  const turns = ({ count, longest }) => `${count} 次（最长连续 ${longest} 次）`
+  lines.push(`截至请求原文写入，选择命令 ${turns(r.choices.command)}、输出页 ${turns(r.choices.page)}、Compare ${turns(r.choices.compare)}。`)
   if (r.supply) lines.push(`另连续写入 ${r.supply.count} 条，其中 ${r.supply.gaps.length} 条直接收到最终答复。供给结束时${r.supply.beforeEnd ? '已经' : '尚未'}可以同意。`)
   lines.push('', '| 事件（毫秒） | 从发出开场算 | 从接通算 | 从放行算 |', '|---|---:|---:|---:|')
   for (const [key, label] of Object.entries({

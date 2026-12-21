@@ -45,6 +45,15 @@ test('measure all three origins, keep piece commits with the same through value'
     fromReleaseMs: { first: -10, copied: 290, stored: 80, ready: 510 },
   })
 })
+test('count turns through request copy in log order, including a whole Compare as one', () => {
+  const extra = [...log]
+  extra.splice(-1, 0, ['1200', 'chose-page'], ['1201', 'copy', 'lead', '50'],
+    ['1202', 'chose-page'], ['1300', 'chose-compare', '24'], ['1350', 'chose-page'])
+  extra.push(['1350', 'chose-page'])
+  expect(check(sample, extra).choices).toEqual({
+    command: { count: 1, longest: 1 }, page: { count: 3, longest: 2 }, compare: { count: 1, longest: 1 },
+  })
+})
 test('no backlog uses the card commit as release', () => {
   expect(check({ ...sample, heads: {} }, log.filter(e => e[1] !== 'released')).fromReleaseMs)
     .toMatchObject({ card: 0, first: 30, copied: 330, ready: 550 })
