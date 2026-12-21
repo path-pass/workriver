@@ -3322,8 +3322,12 @@ fn task_until(s: &Serve, user: &str, id: &str, what: &str, f: impl Fn(&Value) ->
     }
 }
 
+fn lead_launch(fx: &Fx) -> Value {
+    serde_json::from_slice(&std::fs::read(fx.data.join("agents").join(fx.team.lead.id.as_str()).join("launch.json")).unwrap()).unwrap()
+}
+
 fn machine_port(fx: &Fx, s: &Serve) -> u16 {
-    let launch: Value = serde_json::from_slice(&std::fs::read(fx.data.join("agents").join(fx.team.lead.id.as_str()).join("launch.json")).unwrap()).unwrap();
+    let launch = lead_launch(fx);
     assert_ne!(launch["port"], s.port);
     assert_eq!(launch["daemon"], format!("ws://127.0.0.1:{}/api/sidecar", launch["port"]));
     launch["port"].as_u64().unwrap() as u16
@@ -3392,9 +3396,27 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
 }
 
 #[test]
+fn the_launched_port_keeps_a_write_while_the_data_service_is_down() {
+    let (fx, mut s, _) = served_up();
+    let port = lead_launch(&fx)["port"].as_u64().unwrap() as u16;
+    let pid = s.child.id();
+    let start = System.row(pid).unwrap().unwrap().start;
+    assert!(runs(&System, pid, start).unwrap());
+    s.pair.child.kill().unwrap();
+    assert!(!s.pair.child.wait().unwrap().success());
+
+    let body = json!({"place":format!("intent:{}",fx.team.intent),"to":"human","text":"offline"});
+    assert_eq!(ok(post(port, "/api/chat/post", &fx.teamlead, &body)), json!({"kept":1}));
+    let detail = kept(port, &fx.teamlead, &["1"], 0);
+    assert!(detail.starts_with("1 /api/chat/post ") && !detail.contains("offline"));
+    assert!(detail.ends_with(" no answer yet. It may already be recorded.\n"), "{detail}");
+    assert!(!s.log().contains(&fx.teamlead));
+}
+
+#[test]
 fn a_scripted_agents_call_is_authorized_as_that_agent() {
     let (fx, s, user) = served_up();
-    machine_port(&fx,&s);
+    let port = machine_port(&fx,&s);
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
     let free = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "free", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
     tell_the_teamlead(&fx, &s, &[format!("call POST /api/tasks/{free}/start {{}}"), format!("call POST /api/tasks/{free}/evidence {{\"command\": \"make\", \"result\": \"ok\"}}")]);
@@ -3403,6 +3425,10 @@ fn a_scripted_agents_call_is_authorized_as_that_agent() {
     let lead = fx.team.lead.id.as_str();
     let t = task_until(&s, &user, &free, "the scripted teamlead's calls", |t| t["evidence"].as_array().is_some_and(|e| !e.is_empty()));
     assert_eq!((t["state"].clone(), t["agent"].clone(), t["evidence"][0]["by"].clone()), (json!("doing"), json!(lead), json!(lead)), "{t}");
+    // The evidence can be visible before its answer reaches the machine. The
+    // preceding call has already returned to the harness by then.
+    assert_eq!(kept(port, tl, &[], 0), "1 /api/tasks/{id}/start\n2 /api/tasks/{id}/evidence\n");
+    assert!(kept(port, tl, &["1"], 0).ends_with(" recorded\n"));
 }
 
 #[test]
@@ -3424,6 +3450,11 @@ fn is_refused_what_is_not_its_own() {
     let t = task_until(&s, &user, &theirs, "the scripted teamlead's last call", |t| t["notes"].as_array().is_some_and(|n| !n.is_empty()));
     assert_eq!((t["state"].clone(), t["agent"].clone(), t["notes"][0]["by"].clone()), (json!("todo"), json!(fx.worker_id.as_str()), json!(fx.team.lead.id.as_str())), "{t}");
     assert_eq!(ok(get(s.port, &format!("/api/intents/{o}"), &user))["lines"].as_array().unwrap().len(), lines_before);
+    let port = machine_port(&fx,&s);
+    for (n, route) in [("1","/api/tasks/{id}/start"), ("2","/api/tasks/{id}/deliver"), ("3","/api/intents/{id}/lines")] {
+        let detail = kept(port, tl, &[n], 0);
+        assert!(detail.starts_with(&format!("{n} {route} ")) && detail.contains(" refused: "), "{detail}");
+    }
 }
 
 // --- approvals (R10, W27) ---

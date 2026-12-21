@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test'
 import type { Agent, ProjectLine } from '../src/next/api/wire'
-import { daemon, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
+import { daemon, project, signIn, type Daemon, type Forward, type Options, type Profile } from './daemon'
 import { attachInputs, watchInputs } from './inputState'
 
 export const test = base.extend<{ d: Daemon; seeded: { profile: Profile; options: Options } }>({
@@ -95,6 +95,24 @@ function restarted(a: Agent) {
 
 export function running(a: Agent) {
   return restarted(a) && (a.situation.row === 'idle' || a.situation.row === 'working')
+}
+
+/**
+ * An intent of harbor's whose teamlead is idle with nothing waiting for it, once the daemon has
+ * started it again (`small`: each live intent has one): a message sent to it is the first in
+ * line, not behind what the seed left for it.
+ */
+export async function idleTeamlead(d: Daemon) {
+  const harbor = await project(d, 'harbor')
+  let lead: Agent | undefined
+  await expect
+    .poll(async () => {
+      const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
+      lead = agents.items.find(a => a.role === 'teamlead' && running(a) && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
+      return lead !== undefined
+    })
+    .toBe(true)
+  return { project: harbor.id, intent: lead!.intent!, lead: lead!.id }
 }
 
 export async function idleManager(d: Daemon, project: string) {

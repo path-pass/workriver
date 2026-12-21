@@ -4,7 +4,7 @@
 import { watchDeliveredNode } from '../perf/flowChecks'
 import type { Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { expect, settled, test, workersStopped } from './fixtures'
+import { expect, idleTeamlead, settled, test, workersStopped } from './fixtures'
 
 interface Task {
   id: string
@@ -15,7 +15,7 @@ interface Task {
   after: string[]
 }
 
-/** Harbor's delegated intent with the most tasks, its tasks and its teamlead. */
+/** Harbor's delegated intent with the most tasks and the list of those tasks. */
 async function busiest(d: Daemon) {
   const p = await project(d, 'harbor')
   let best: { id: string; no: number; tasks: Task[] } | undefined
@@ -23,8 +23,7 @@ async function busiest(d: Daemon) {
     const tasks = (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items
     if (!best || tasks.length > best.tasks.length) best = { id: i.id, no: i.no, tasks }
   }
-  const parts = await d.api.get<{ team?: { lead: string | null } }>(`/api/intents/${best!.id}`)
-  return { project: p.id, intents: p.intents, ...best!, lead: parts.team?.lead ?? null }
+  return { project: p.id, intents: p.intents, ...best! }
 }
 
 const node = (page: Page, id: string) => page.locator(`.fnode[data-task="${id}"]`)
@@ -129,26 +128,28 @@ for (const [lang, said] of [
     await expect(edge).toHaveAttribute('aria-label', new RegExp(said.edge))
   })
 
-// Needs the user's post, W22 (A2/P2b): no way yet to put text before an agent from the page.
-test.fixme('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d }) => {
-  const i = await busiest(d)
-  expect(i.lead, 'a delegated intent with its teamlead').not.toBeNull()
+test('a_scripted_agents_delivery_redraws_its_node_only', async ({ page, d }) => {
+  const { project, intent: id, lead } = await idleTeamlead(d)
+  const tasks = async () => (await d.api.get<{ items: (Task & { title: string })[] }>(`/api/intents/${id}/tasks`)).items
+  const before = await tasks()
   // A task of the teamlead's own, made and started by it: the scripted teamlead adds it, then
   // delivers it, as its command line would (A8's `call` lines).
-  await openFlow(page, d, i.project, i.id)
-  await settled(page)
-  const post = (text: string) => d.api.post('/api/chat', { place: `intent:${i.id}`, recipient: i.lead, text, draft: `e2e-${Date.now()}` })
-  expect((await post(`call POST /api/intents/${i.id}/tasks {"kind": "implement", "title": "scripted", "text": "x"}`)).status).toBe(200)
-  await expect.poll(async () => (await d.api.get<{ items: Task[] }>(`/api/intents/${i.id}/tasks`)).items.length).toBe(i.tasks.length + 1)
-  const made = (await d.api.get<{ items: (Task & { title: string })[] }>(`/api/intents/${i.id}/tasks`)).items.find(t => t.title === 'scripted')!
-  await expect(node(page, made.id)).toBeVisible()
-  await settled(page)
+  await workersStopped(d, { project, id })
+  const post = (text: string) => d.api.post('/api/chat/post', { place: `intent:${id}`, to: 'teamlead', text })
+  expect((await post(`call POST /api/intents/${id}/tasks {"kind": "implement", "title": "scripted", "text": "x"}`)).status).toBe(200)
+  await expect.poll(tasks).toHaveLength(before.length + 1)
+  const made = (await tasks()).find(t => t.title === 'scripted')!
+  // The graph draws only visible nodes. Open the new task by its address.
+  await openFlow(page, d, project, id, `&task=${made.id}`)
+  await expect(node(page, made.id)).toBeInViewport()
+  expect((await post(`call POST /api/tasks/${made.id}/start {}`)).status).toBe(200)
+  await expect(node(page, made.id)).toHaveAttribute('data-look', 'doing')
   const w = await watchNodes(page)
   const reads: string[] = []
   page.on('request', r => r.url().includes('/api/') && reads.push(new URL(r.url()).pathname))
-  expect((await post(`call POST /api/tasks/${made.id}/start {}\ncall POST /api/tasks/${made.id}/deliver {"note": "done"}`)).status).toBe(200)
+  expect((await post(`call POST /api/tasks/${made.id}/deliver {"note": "done"}`)).status).toBe(200)
   await expect(node(page, made.id)).toHaveAttribute('data-look', 'done')
-  await settled(page)
+  expect((await tasks()).find(t => t.id === made.id)).toMatchObject({ state: 'delivered', agent: lead })
   expect(await w.touched(), 'only its node is drawn again').toEqual([made.id])
   expect(await w.places(), 'nothing moved: nothing was laid out again').toEqual(w.before)
   expect(reads.filter(p => p.includes('/api/intents/') && p.endsWith('/tasks')), "the open intent's tasks, read again").not.toHaveLength(0)
