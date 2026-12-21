@@ -60,7 +60,22 @@ export function check(sample, events) {
     pages: copies.length, maxWaitNs: max(4), maxHoldNs: max(5) }
 }
 
+function compare(hour, day) {
+  for (const [s, rows, each] of [[hour, 9000, 60], [day, 216000, 1440]]) {
+    assert.deepEqual([s.count, s.mode, s.rows, s.each, s.peaks.length],
+      [hour.count, hour.mode, hour.mode === 'commands' ? 0 : rows, hour.mode === 'output' ? 0 : each, 3])
+  }
+  const median = (s, i) => s.peaks.map(pair => pair[i]).sort((a,b) => a-b)[1]
+  return [0, 1].map(i => median(day, i) - median(hour, i))
+}
+
 if (process.argv[2] === 'check') {
+  const hour = { count: 1, mode: 'mixed', rows: 9000, each: 60, peaks: [[9, 2], [8, 7], [15, 4]] }
+  const day = { ...hour, rows: 216000, each: 1440, peaks: [[20, 11], [10, 10], [18, 9]] }
+  test('day minus hour median peaks in KiB', () => assert.deepEqual(compare(hour, day), [9, 6]))
+  test('different agent counts', () => assert.throws(() => compare(hour, { ...day, count: 20 })))
+  test('smoke is not an hour', () => assert.throws(() => compare({ ...hour, rows: 6000 }, day)))
+
   const sample = { count: 2, rows: 1, heads: { a: 1, b: 1 }, target: 'a', commands: [{ seq: 1, recorded: 'x' }, { seq: 2, refused: 'doing' }], notices: ['y'] }
   sample.expected = structuredClone(sample.commands)
   const events = ['opening', 'opening-sent', 'bound', 'confirmed', 'connected', 'walked', 'data-posted 1', 'data-committed 1', 'data-end 1 200', 'stored-answer', 'saved 1', 'data-settling 2', 'message y', 'data-end 2 200', 'stored-answer', 'saved 2', 'copy a 1 4 10', 'copy b 1 2 7'].map((s, i) => [String(i), ...s.split(' ')])
@@ -72,8 +87,7 @@ if (process.argv[2] === 'check') {
   test('refusal counted as success', () => assert.throws(() => check({ ...sample, commands: [sample.commands[0], { seq: 2, recorded: 'x' }] }, events), /outcome/))
 }
 
-if (process.argv[2] !== 'check') {
-  const dir = process.argv[2]
+function report(dir) {
   const file = name => readFileSync(join(dir, name), 'utf8').trim()
   const rounds = readdirSync(dir).filter(n => n.startsWith('round-')).map(name => {
     const s = JSON.parse(file(name + '/raw.json'))
@@ -90,6 +104,7 @@ if (process.argv[2] !== 'check') {
       const flush = Number(s.platform === 'darwin')
       assert.deepEqual(item, { journal_mode: 'wal', synchronous: 2, fullfsync: flush, checkpoint_fullfsync: flush })
     }
+    if (s.mode === 'attachment') assert.equal(s.after.attachments - s.before.attachments, 31 * 1024 * 1024)
     const times = check(s, events)
     writeFileSync(join(dir, name, 'checked.json'), JSON.stringify(times))
     return { name, s, times }
@@ -125,4 +140,20 @@ if (process.argv[2] !== 'check') {
     table.push('|' + k + '|' + values.join('|') + '|' + values.sort((a,b) => a-b)[1] + '|')
   }
   writeFileSync(join(dir, 'summary.zh-CN.md'), table.join('\n') + '\n')
+  return { ...group(s), peaks: rounds.map(r => r.s.peak) }
+}
+
+const [first, second] = process.argv.slice(2)
+if (first !== 'check') {
+  const hour = report(first)
+  if (second) {
+    const day = report(second)
+    const { rows, each, peaks, ...device } = hour
+    for (const k in device) assert.deepEqual(day[k], device[k], k)
+    const delta = compare(hour, day)
+    const line = '同人数同模式，数据、机器服务峰值 KiB。小时 ' + JSON.stringify(peaks) +
+      '，全天 ' + JSON.stringify(day.peaks) + '，各自中位数之差（全天减小时）' + JSON.stringify(delta)
+    console.log(line)
+    writeFileSync(join(second, 'comparison.zh-CN.md'), line + '\n')
+  }
 }

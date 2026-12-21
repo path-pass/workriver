@@ -75,7 +75,13 @@ export async function workload(t: Service, lead: Lead, count: number, each: numb
           const text = 'sample command ' + seq
           const path = i % 10 === 9 ? w.path + '/start' : i % 10 === 8 ? w.path + '/notes' : 'chat/post'
           const body = i % 10 === 9 ? {} : i % 10 === 8 ? { text } : { place: 'intent:' + lead.intent, text }
-          assert.deepEqual(await w.post(path, body), { kept: seq })
+          let form
+          if (process.env.RESEND === 'attachment') {
+            form = new FormData()
+            form.append('post', JSON.stringify(body))
+            form.append('file', new Blob([Buffer.alloc(31 * 1024 * 1024, 0xa5)]), 'large.bin')
+          }
+          assert.deepEqual(await w.post(path, form ?? body), { kept: seq })
           entries.push({ agent: w.id, path, body, seq })
         }
       }

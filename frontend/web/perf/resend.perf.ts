@@ -46,6 +46,13 @@ function requests(file: string, entries: Entry[]) {
       const e = entries[i], bytes = Buffer.from(JSON.stringify(e.body))
       assert(mark && !marks.has(mark) && Number(generation) > 0)
       marks.add(mark)
+      if (process.env.RESEND === 'attachment') {
+        assert.match(String(content_type), /^multipart\/form-data; boundary=/)
+        assert.deepEqual([seq, agent_id, method, path, size, outcome], [1, e.agent, 'POST', '/api/chat/post', (body as Uint8Array).length, null])
+        assert(Buffer.from(body as Uint8Array).includes(bytes))
+        assert(Buffer.from(body as Uint8Array).includes(Buffer.alloc(31 * 1024 * 1024, 0xa5)))
+        return { ...e, mark, generation, size }
+      }
       assert.deepEqual([seq, agent_id, method, path, size, content_type, outcome],
         [e.seq, e.agent, 'POST', '/api/' + e.path, bytes.length, 'application/json', null])
       assert(bytes.equals(body as Uint8Array))
@@ -139,6 +146,10 @@ test('every command, notice and history after reconnect', async () => {
       } finally { clearInterval(interval) }
       const after = disk(data)
       const checks = verify(data, load.entries, writer.intent)
+      if (mode === 'attachment') {
+        const file = one(join(data, 'workriver.sqlite'), "SELECT sha256 FROM attachment WHERE message_id=? AND name='large.bin' AND size=32505856", checks.expected[0].recorded!)
+        assert(readFileSync(join(data, 'attachments', String(file.sha256))).equals(Buffer.alloc(31 * 1024 * 1024, 0xa5)))
+      }
       const histories = ids.map(id => history(data, id, heads[id], rows, id === target))
       save('raw', { mode, count, rows, each, target, heads, ...checks, histories, before, after, initial, peak,
         seedMs: seed - started, prepareMs: prepared - seed, generateMs: generated - generating, startupMs: bound - restart,
