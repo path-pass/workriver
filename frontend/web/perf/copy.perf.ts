@@ -1,13 +1,14 @@
 // Real commits and the first frame showing the corresponding row, on one clock.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { linkSync, closeSync, openSync, readSync, watch, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from "node:timers/promises"
 import { tmpdir, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BINARY, freePort } from '../e2e/daemon'
+import { card, untilEvent } from './copyTrace'
 import { history } from './behind'
 import { own, traffic } from './messages'
 import { target, report, stats, p95, yearData } from './measure'
@@ -133,37 +134,7 @@ async function other(page: Page) {
   return { id: seen.id, at: seen.at, ms: seen.at - Number(marks[0][0]) }
 }
 
-// Observe the successful commit before asking for exactly this row. Watch
-// before checking so the notification cannot be lost between check and wait.
-function untilMark(done: (event: string[]) => boolean) {
-  return new Promise<void>((resolve, reject) => {
-    const path = trace('events')
-    const fd = openSync(path, 'r')
-    const buffer = Buffer.alloc(16384)
-    let partial = ''
-    const changes = watch(path, read)
-    function read() {
-      try {
-        for (;;) {
-          const n = readSync(fd, buffer)
-          if (!n) return
-          const lines = (partial + buffer.toString('utf8', 0, n)).split('\n')
-          partial = lines.pop()!
-          for (const line of lines) {
-            const event = line.split(' ')
-            if (['failed', 'retry'].includes(event[1])) throw Error(line)
-            if (done(event)) {
-              changes.close()
-              closeSync(fd)
-              return resolve()
-            }
-          }
-        }
-      } catch (e) { changes.close(); closeSync(fd); reject(e) }
-    }
-    read()
-  })
-}
+const untilMark = (done: (event: string[]) => boolean) => untilEvent(trace('events'), done)
 
 async function reply(page: Page | undefined, previous?: string) {
   const hold = previous !== undefined
@@ -231,36 +202,6 @@ test('calibrate commits and reject a wrong row', async ({ page, browserName }) =
   expect(blocked.held).toBeGreaterThan(0)
   expect(blocked.copy).toBeGreaterThanOrEqual(blocked.held)
 })
-
-function card(page: Page, kind: string) {
-  return page.evaluate(kind => new Promise<{ card: string; first: number; ready: number }>((ok, fail) => {
-    const existing = new Set([...document.querySelectorAll('[data-message]')].map(e => e.getAttribute('data-message')))
-    let first: number | undefined
-    let id: string | undefined
-    const look = () => {
-      const e = [...document.querySelectorAll('[data-card="approval"]')].find(e => {
-        const m = e.closest<HTMLElement>('[data-message]')!.dataset.message
-        return !existing.has(m!) && (!id || m === id) && e.querySelector('[data-ask="' + kind + '"]')
-      })
-      if (!e && id) return fail(Error('pending card disappeared: ' + id))
-      if (e) {
-        const button = e.querySelector<HTMLButtonElement>('[data-options] button[data-option="accept"]')
-        const r = button?.getBoundingClientRect()
-        const visible = r && button?.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-        const box = e.getBoundingClientRect()
-        if (box.height && e.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
-          first ??= Date.now()
-          id = e.closest<HTMLElement>('[data-message]')!.dataset.message!
-        }
-        if (first !== undefined && id && visible && button) {
-          if (!button.disabled && e.querySelector(kind === 'file' ? '[data-change=""]' : '[data-tool]')) return ok({ card: id, first, ready: Date.now() })
-        }
-      }
-      requestAnimationFrame(look)
-    }
-    requestAnimationFrame(look)
-  }), kind)
-}
 
 async function approval(page: Page | undefined, kind: string) {
   if (page) await open(page, false)

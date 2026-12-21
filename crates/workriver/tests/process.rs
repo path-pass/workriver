@@ -18,6 +18,8 @@
 
 mod node;
 mod link;
+#[path = "process/approval.rs"]
+mod approval;
 #[path = "process/old.rs"]
 mod old;
 #[path = "process/owner.rs"]
@@ -111,6 +113,9 @@ fn connection_log() -> String {
 }
 
 fn main() {
+    if matches!(std::env::args().nth(1).as_deref(), Some("serve" | "machine" | "open")) {
+        return approval::run().unwrap();
+    }
     std::sync::LazyLock::force(&CASE_END);
     // `RUST_LOG` shows what the daemon logs (its failures among it), on standard error; what
     // it logs of its sidecars' connections is kept too (`CONNECTION_LOG`).
