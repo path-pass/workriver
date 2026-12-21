@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { writeFile } from 'node:fs/promises'
 import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { workload, feed, outcomes, one, type Lead, start, leads } from './approvalLoad'
+import { writeSettings, workload, feed, outcomes, one, type Lead, start, leads } from './approvalLoad'
 import { BINARY } from '../e2e/daemon'
 import { OUT } from './measure'
 import { card, untilEvent } from './copyTrace'
@@ -52,6 +52,9 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
   const t = await start(data)
   try {
     await until(([, k]) => k === 'walked')
+    const settings = writeSettings(dir)
+    const meta = join(out, 'run.json')
+    writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, 'utf8')), settings }))
     const scanned = new Set(events().filter(e => e[1] === 'scanned').map(e => e[2]))
     for (const id of heads.keys()) expect(scanned.has(id), 'missing start ' + id).toBeTruthy()
     await leads(t, [a.id, writer.id])
@@ -102,7 +105,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
         if (approval.state === 'pending') continue
         expect(one(join(data, 'output.sqlite'), 'SELECT seq FROM output WHERE agent_id=? AND file=? AND seq=?',
           a.id, String(file), String(row.request))).toBeUndefined()
-        writeFileSync(join(out, 'decline.json'), JSON.stringify(approval))
+        writeFileSync(join(out, 'decline.json'), JSON.stringify({ ...approval, settings }))
         await writeFile(join(dir, 'resume'), 'go')
         await until(([, k]) => k === 'released')
         return
@@ -131,7 +134,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
       if (k === 'copy' && Number(n) >= waiting.get(id)!) waiting.delete(id)
       return !waiting.size && saved === load.entries.length
     })
-    const sample = { kind, backlog, prior, supply, calibration, view, file, reads,
+    const sample = { settings, kind, backlog, prior, supply, calibration, view, file, reads,
       row: { id: String(row.id), card: String(row.card), request: Number(row.request), generation: Number(row.generation) },
       request: { approval, generation, seq }, change: raw.item?.seq, agent: a.id, heads: Object.fromEntries(heads),
       ...outcomes(data, load.entries) }

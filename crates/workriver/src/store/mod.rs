@@ -57,6 +57,8 @@ mod sqlite;
 
 #[cfg(feature = "stand-in")]
 pub use rusqlite;
+#[cfg(feature = "stand-in")]
+pub static OBSERVE_FLUSH: std::sync::OnceLock<fn(&rusqlite::Connection)> = std::sync::OnceLock::new();
 
 /// The time a row is written at, as every adapter writes it in SQL: the one clock on SQLite's
 /// side, which [`clock`] answers in the development build.

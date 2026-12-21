@@ -18,6 +18,8 @@ pub(super) fn flush_settings(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA synchronous = FULL;")?;
     #[cfg(target_os = "macos")]
     conn.execute_batch("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON;")?;
+    #[cfg(feature = "stand-in")]
+    if let Some(observe) = super::OBSERVE_FLUSH.get() { observe(conn) }
     Ok(())
 }
 

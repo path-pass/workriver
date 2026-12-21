@@ -102,7 +102,10 @@ done
 
 Each group prints its own directory under .local/perf/approvals. Keep
 summary.zh-CN.md, wall-seconds and the per-round folders together. run.json
-names the conditions. setup and events are ordered service marks, commands.json
+names the conditions. For cards and write samples, run.json and raw.json
+include journal_mode, synchronous, fullfsync and checkpoint_fullfsync
+queried on each actual writer (main, output and machine) at open. A
+reader's settings would describe a different connection. setup and events are ordered service marks, commands.json
 the generated requests, raw.json the observed identities, times and decisions,
 checked.json the checked measurements. The calibration also writes
 .local/perf/report.jsonl. Keep its calibration row as calibration.json

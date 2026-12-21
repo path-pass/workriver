@@ -12,6 +12,11 @@ import { target } from './measure'
 export type Service = Awaited<ReturnType<typeof target>>
 export type Lead = { id: string; project: string; intent: string }
 
+export function writeSettings(dir: string) {
+  const read = (name: string) => JSON.parse(readFileSync(join(dir, name + '.sqlite.json'), 'utf8'))
+  return { main: read('workriver'), output: read('output'), machine: read('machine') }
+}
+
 export function one(path: string, sql: string, ...args: string[]) {
   const db = new DatabaseSync(path, { readOnly: true })
   try { return db.prepare(sql).get(...args)! } finally { db.close() }

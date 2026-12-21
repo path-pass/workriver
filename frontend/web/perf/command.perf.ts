@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir, cpus, arch, platform, release, totalmem, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { BINARY } from '../e2e/daemon'
-import { leads, sender, start, outcomes, type Entry } from './approvalLoad'
+import { writeSettings, leads, sender, start, outcomes, type Entry } from './approvalLoad'
 import { writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
@@ -91,6 +91,8 @@ test('receipt after both stores and the main commit on a common clock', async ()
   const machine = new DatabaseSync(join(data, 'agents', 'machine.sqlite'), { readOnly: true })
   const main = new DatabaseSync(join(data, 'workriver.sqlite'), { readOnly: true })
   try {
+    const settings = writeSettings(dir)
+    writeFileSync(join(out, 'run.json'), JSON.stringify({ machineInfo, mode, attach, n, settings }))
     const [a] = await leads(t)
     const post = sender(t, a.id)
     const entries: Entry[] = []
@@ -168,8 +170,8 @@ test('receipt after both stores and the main commit on a common clock', async ()
       const sorted = samples.slice(1).map(s => Number(s[key as keyof typeof s])).sort((a, b) => a - b)
       return [key, [0.5, 0.95, 1].map(q => sorted[Math.ceil(q * n) - 1] / 1000)]
     }))
-    writeFileSync(join(out, 'raw.json'), JSON.stringify({ machineInfo, calls, samples, checkpoints, commands }))
-    const result = { mode, attach, n, counts, summary }
+    writeFileSync(join(out, 'raw.json'), JSON.stringify({ machineInfo, settings, calls, samples, checkpoints, commands }))
+    const result = { mode, attach, n, settings, counts, summary }
     writeFileSync(join(out, 'checked.json'), JSON.stringify(result))
     console.log(JSON.stringify(result))
   } finally {

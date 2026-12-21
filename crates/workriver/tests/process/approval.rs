@@ -22,6 +22,18 @@ fn mark(dir: &std::path::Path, timing: bool, event: &str) {
     fs::OpenOptions::new().append(true).open(dir.join("events")).unwrap().write_all(line.as_bytes()).unwrap();
 }
 
+// Read each writer itself. A separate connection has its own synchronous and flush settings.
+fn settings(c: &workriver::store::rusqlite::Connection) {
+    let file = std::path::Path::new(c.path().unwrap()).file_name().unwrap().to_str().unwrap();
+    let mode: String = c.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
+    let get = |key| c.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
+    let values = serde_json::json!({
+        "journal_mode": mode, "synchronous": get("synchronous"),
+        "fullfsync": get("fullfsync"), "checkpoint_fullfsync": get("checkpoint_fullfsync"),
+    });
+    fs::write(DIR.get().unwrap().join(format!("{file}.json")), values.to_string()).unwrap();
+}
+
 pub fn run() -> anyhow::Result<()> {
     let args: Vec<_> = env::args().collect();
     let binary = env::var_os("WORKRIVER_NEXT").unwrap();
@@ -36,6 +48,10 @@ pub fn run() -> anyhow::Result<()> {
     dev::where_seeded(&data)?;
     let timing = dir.join("timing").exists();
     let control = dir.join("control").exists();
+    // Exclude the card's preparation service, which also opens these files.
+    if timing || !dir.join("cut").exists() {
+        workriver::store::OBSERVE_FLUSH.set(settings).unwrap();
+    }
     if args[1] == "machine" {
         let port = env::var("SAMPLE_PORT")?.parse()?;
         let machine = Machine::open_with(&data, port, vec![binary, "host".into()])?;
