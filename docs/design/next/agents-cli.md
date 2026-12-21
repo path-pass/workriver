@@ -8,7 +8,10 @@ guides. It follows
 **Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
 L3 of `machines.md` (the N5 design, on its own branch) builds the transport:
 `cli/client.rs`, the command table, "kept", `workriver kept`, a kept command's exit. This
-unit builds the rest, merges after L3 and takes its outcomes: recorded, refused, kept.
+unit follows L3. The manager kept the small HTTP client for L3. Only
+`kept` is available to agents here. Business commands and their printed
+results, `--attach`, `brief`, role guides, restart notices and the real
+model run of section 9 belong to the following unit.
 
 ## 1. The rules of this design
 

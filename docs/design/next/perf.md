@@ -69,7 +69,8 @@ A "small" set (today's two weeks) is the control: it tells "slow because of volu
 | 7 | "Not delivered" becomes "in progress" (begun), one machine | Send → the mark changes | 100 ms | 300 ms |
 | 8 | The same, across machines | Send → the mark changes | round trip + 100 ms | round trip + 500 ms |
 | 9 | Someone else's new message, written → shown, one machine | The writer's commit → drawn | 300 ms | 1 s |
-| 10 | The same, across machines | The same | 500 ms | 1.5 s |
+| 9a | Approval during replay on one computer (5.1) | First visible card → accept usable on that card with its request and any change | Report each wait and the median | No limit set |
+| 10 | Item 9 across machines | The same as 9 | 500 ms | 1.5 s |
 | 11 | Paging up one page of history (50 messages) | Trigger → drawn, the anchor holding | 300 ms | 1 s |
 | 12 | Scrolling (a long channel, a long thread, the sidebar) | 10 s of scrolling | No dropped frame | Never under 30 frames a second over any 1 s window; no single frame over 100 ms |
 | 13 | First open to usable (cold, signed in) | Navigation start → the sidebar and the current view usable | 2.5 s | 5 s |
@@ -136,7 +137,7 @@ through ssh ([services.md](services.md) 4.1).
 | 18 | Database growth | After generating the year set: each of the two files' size (the main data, the agents' output), rows and bytes per table and index | Measured and reported |
 | 19 | A machine cut off for a day comes back | Reconnect → its kept commands applied, its notices and its output stored up to its machine's last row | Measured and reported |
 | 20 | Write throughput | 200 messages a second on one machine for 60 s | Meanwhile items 6, 7 and 9 hold their blocking tier (the page half is measured in N4) |
-| 21 | Output behind everything else | A day's output held back on a machine, then connected while short messages, a command and a close are given | Items 8 and 10 hold their blocking tier; how far the output falls behind is reported |
+| 21 | Traffic during replay | A day's output held back on a machine, then connected while short messages, a command and a close are given | Items 8 and 10 hold their blocking tier; how far the output falls behind is reported |
 | 22 | A close across the API | The close's commit → the machine service writes it to the sidecar's connection | Measured and reported |
 
 **Item 20, manager's decision, 2026-12-17.** The manager corrected the
@@ -164,7 +165,7 @@ JSON bodies per agent (128 bytes each except one of 4 MiB plus one byte).
 Run `bash crates/workriver/tests/output-day.sh` with the locked crates cached.
 It measures one machine with one agent and then with twenty at once, in
 release mode with the output writer's usual flush settings checked. On the
-same boot clock, time from the machine sending its opening on reconnection
+same boot clock, time from `connected` on reconnection (tests/link/day.rs)
 to the output writer returning from the commit of the preselected agent's
 marked last row. Count ordinary pages, pieces, commits and body bytes across
 all agents up to and including that commit. Each piece takes a commit of
@@ -394,7 +395,7 @@ sidecar had begun and before the main file recorded that fact.
 | 100 writes/s without deliveries, Chromium | 31 | 34 | 82.5 | 280.5 |
 | 100 writes/s without deliveries, WebKit | 69 | 72 | 93 | 278 |
 
-**Linux, one computer.** The build rig has no browser. Use
+**Linux, one computer, HTTP only.** This run used the rig without a browser. Use
 `bash crates/workriver/tests/output-cost.sh` with one case at a time.
 With `ACCEPT_PAGE=1`, `prepare` builds the page and binaries. Node runs
 the HTTP cases without starting a browser. For 14 (`output small` and
@@ -507,7 +508,8 @@ and WebKit, a fixed window and the observed animation frame clock.
   report gives the error bound and the round trip, taken as a ping on the machine
   service's WebSocket itself. A sample whose error bound exceeds its tier's margin is
   void.
-- 50 valid samples an item, 3 warm-ups not counted, p95 the 48th.
+- For items with a p95, 50 valid samples, 3 warm-ups excluded, p95 the 48th.
+  Item 9a has three rounds per group (5.1).
 - A cold first open is reset the same way each time (a new browser context, the data and
   page service restarted, the OS file cache as left by a fixed warm-up read).
 - Two cross-machine environments: a second machine service on the same computer, with its
@@ -528,6 +530,207 @@ reports the first load's Resource Timing by route template, the service logs it,
 `common/diagnostics/`). The route templates are replaced by the new read calls; reporting,
 logging and summary stay; the interaction marks are added. No outside monitoring service.
 
+### 5.1 Approval during replay
+
+**Item 9a, one computer.** The user asked how long the card actually
+waits and chose to alternate commands and output. The manager kept the
+machine's own uplink work first and counted a Compare batch as one output
+turn (services.md 8.1). The pre-switch measurement used the machine entry
+in the process test. Both builds now use it. The two services, development
+hosts, fake harnesses and headless Chromium run together with a fresh
+small seed each round. Run [the offline jobs](accept-ec2.md#102-approval-and-replay-jobs)
+from the checkout root. No model is involved.
+
+- Measure a tool and a file change separately. With zero agents behind,
+  wait for the requesting agent's head to be copied before posting.
+  Output and mixed at zero repeat this control. With one or twenty,
+  give each source the day in section 5. Include the requesting teamlead
+  and other live starts. Retired files already copied need no scan.
+- Output has no prepared commands. Mixed adds 1,440 per writer (28,800
+  for twenty), with a different teamlead and its workers writing to a
+  separate intent in the mix of 5.2. Refusal deliveries add output.
+  Continuous adds one producer of undirected messages, as fast as
+  acknowledged from release, 1,440 more for zero or one and 28,800 for
+  twenty. Count direct answers as gaps and record whether accept worked by
+  its last receipt. Check the work, refusals, deliveries, every saved
+  answer and output independently.
+- Hold the walk until the card commits so the whole backlog precedes the
+  request. Without a backlog use card commit as release. A card partway
+  through replay may wait less. The opening-send and connected intervals
+  include the test's own hold for page load, posting and card commit with
+  a backlog. The product has no such hold. Record binding and receipt of
+  `opened` separately. Count output pages and pieces at commit.
+- In `requestAnimationFrame` use `Date.now()` in ms. Start at the first
+  frame whose centre hit test finds the card. End when accept on **that
+  card** is enabled and hittable, with the matching request and, for a
+  file, its change available. Match the message, pending request, start,
+  copied row and HTTP answer. A zero requires both observations at the
+  same timestamp. Report the delay from first viewport intersection to
+  centre hit and the mean frame interval and rate per round. At 60 Hz
+  resolution is about 16.7 ms, coarser across missed frames.
+- Calibrate commit to paint with a held reply and a wrong pairing.
+  For each kind hold two fresh cards. Release one at first paint and
+  check accept. Decline the other while accept is disabled. Check the
+  recorded decline, its effect and the request still absent from the
+  copy. Save `decline.json` before release. No extra prompt unblocks a
+  card. Exclude calibration and smoke from the three fresh rounds per
+  group. A disappearance, interrupted run, missing or mismatched sample,
+  failed exchange or retry invalidates the group. Never infer readiness
+  from replay finishing or from time passing. Report all three and their
+  median. No p95 applies here.
+
+**Linux on 2026-12-21.** EC2 c7g.2xlarge, arm64, 8 logical cores,
+15.3 GiB available to the system, Chromium 159.0.8154.6, optimized
+`stand-in` build. Main, output and machine writers each reported
+`journal_mode=wal`, `synchronous=2` (FULL), `fullfsync=0`,
+`checkpoint_fullfsync=0`. The independent Chromium calibration at
+02:16:21.389 UTC held 1,124 ms and observed 1,094 ms extra.
+
+The 18 group reports (`summary.zh-CN.md`, `checked.json` and
+`wall-seconds`) give 54 valid samples. Wait is **visible card to usable
+accept** in seconds. Last answer is **release to the data service's last
+command response** (`data-end`) in ms. It includes the extra producer.
+A dash means no commands. Wall time includes preparation and stopping
+for the three rounds.
+
+| Behind | Load | Card | Wait, s in run order | Median, s | Last answer, ms in run order | Wall, s |
+|---:|---|---|---|---:|---|---:|
+| 0 | output | tool | 0.226 / 0.06 / 0.039 | 0.06 | — | 54 |
+| 0 | output | file | 0.027 / 0.229 / 0.229 | 0.229 | — | 55 |
+| 0 | mixed | tool | 0.019 / 0.225 / 0.028 | 0.028 | — | 55 |
+| 0 | mixed | file | 0.227 / 0.23 / 0.215 | 0.227 | — | 56 |
+| 0 | continuous | tool | 0.257 / 0.029 / 0.065 | 0.065 | 27742 / 26382 / 27210 | 135 |
+| 0 | continuous | file | 0.068 / 0.061 / 0.253 | 0.068 | 25690 / 26790 / 26667 | 133 |
+| 1 | output | tool | 3.822 / 3.424 / 3.421 | 3.424 | — | 68 |
+| 1 | output | file | 3.419 / 3.421 / 3.617 | 3.421 | — | 67 |
+| 1 | mixed | tool | 6.059 / 5.65 / 5.842 | 5.842 | 23186 / 20852 / 21057 | 137 |
+| 1 | mixed | file | 5.858 / 5.872 / 5.872 | 5.872 | 21590 / 22410 / 22024 | 138 |
+| 1 | continuous | tool | 6.492 / 6.878 / 6.887 | 6.878 | 44055 / 48690 / 44981 | 211 |
+| 1 | continuous | file | 6.706 / 6.873 / 6.485 | 6.706 | 44421 / 44082 / 44034 | 205 |
+| 20 | output | tool | 75.214 / 77.758 / 76.701 | 76.701 | — | 360 |
+| 20 | output | file | 75.513 / 76.866 / 73.74 | 75.513 | — | 355 |
+| 20 | mixed | tool | 113.246 / 113.429 / 116.75 | 113.429 | 413414 / 405599 / 422843 | 1663 |
+| 20 | mixed | file | 121.303 / 114.784 / 122.904 | 121.303 | 431401 / 401069 / 436756 | 1687 |
+| 20 | continuous | tool | 126.345 / 128.18 / 130.788 | 128.18 | 821025 / 850187 / 821059 | 2913 |
+| 20 | continuous | file | 123.652 / 129.904 / 134.425 | 129.904 | 798268 / 820101 / 854375 | 2894 |
+
+With twenty behind, the mixed groups took 401,069–436,756 ms to the
+last answer and the continuous groups 798,268–854,375 ms. The user saw
+the waits and said «继续吧» (continue). This allowed the switch to the
+machine entry. It set no new blocking tier.
+
+**Mac checks, 2026-12-21.** Apple M4, arm64, 10 cores, 32 GiB, local
+disk, optimized `stand-in` build. The earlier file-card checks used the
+same Chromium version and **6,000 rows** per source, with ten prepared
+commands per writer in mixed and continuous. Continuous supplied ten more at zero or one and 200 at
+twenty. One observation per cell, in seconds from first display to
+accept. A dash marks a group without a sample. The Mac reports give WAL, FULL and both full sync switches on.
+These early card traces lack per-writer settings. The write summary
+below covers the main and machine writers.
+
+| Behind | Output | Mixed | Continuous |
+|---:|---:|---:|---:|
+| 0 | 0.214 | — | 0.201 |
+| 1 | 0.212 | 0.214 | 0.412 |
+| 20 | 2.266 | 4.716 | 5.014 |
+
+**Local write calibration.** `bash crates/workriver/tests/approval.sh writes`
+after prepare. Each group warmed once then measured 201 writes. Each cell
+gives median / p95 / maximum in ms (sorted ranks 101, 191 and 201), from
+the Mac write report. Main and machine used WAL, FULL, `fullfsync=1` and
+`checkpoint_fullfsync=1`. File adds a different 64 KiB attachment each time.
+
+Receipt starts when the machine has the complete request. Local is its
+insert commit, main the decision commit and save the local result commit.
+The empty queue answers after save. With one plain message held before
+its main write, release it after the measured write gets a number. In
+the cut group return every number before reconnecting once. Local to
+main thus includes the wait for reconnection and earlier work. Reject
+a second cut or answers that disagree with work rows.
+
+| Queue | Message | Receipt → local | Local → main | Main → save | Answer ready → caller | Receipt → caller | Receipt → save | Checkpoints main / machine |
+|---|---|---|---|---|---|---|---|---|
+| Empty | Plain | 3.795 / 4.029 / 9.341 | 4.057 / 5.230 / 15.045 | 4.808 / 5.042 / 5.868 | 0.132 / 0.206 / 0.432 | 12.822 / 13.863 / 23.973 | 12.691 / 13.733 / 23.541 | 1 / 0 |
+| Empty | File | 3.633 / 4.317 / 7.804 | 12.209 / 13.703 / 18.104 | 4.839 / 5.259 / 8.852 | 0.148 / 0.261 / 0.347 | 20.790 / 22.891 / 29.748 | 20.631 / 22.668 / 29.602 | 2 / 4 |
+| One ahead | Plain | 3.460 / 4.324 / 8.441 | 12.983 / 14.277 / 19.055 | 4.917 / 5.122 / 5.642 | 0.130 / 0.185 / 0.310 | 3.589 / 4.488 / 8.589 | 21.353 / 23.482 / 30.221 | 3 / 1 |
+| One ahead | File | 4.187 / 4.422 / 8.198 | 21.830 / 25.630 / 34.102 | 4.794 / 5.188 / 10.741 | 0.145 / 0.272 / 1.241 | 4.338 / 4.637 / 8.348 | 30.194 / 34.934 / 45.014 | 4 / 5 |
+| Cut | Plain | 4.012 / 4.970 / 11.613 | 1501.177 / 1823.475 / 1853.948 | 4.051 / 5.767 / 10.888 | 0.451 / 0.726 / 1.760 | 4.525 / 5.580 / 11.776 | 1510.978 / 1831.676 / 1863.356 | 1 / 0 |
+| Cut | File | 4.472 / 7.236 / 23.800 | 4326.831 / 5271.063 / 5375.662 | 4.820 / 5.150 / 11.033 | 0.481 / 0.770 / 1.552 | 5.031 / 7.390 / 24.722 | 4343.626 / 5280.446 / 5384.186 | 2 / 4 |
+
+Read-only NOOP observations count checkpoint advances and WAL restarts,
+including work ahead. A restart after a full checkpoint counts only once.
+Several advances between reads can appear as one. Keep raw microseconds.
+
+Separate empty-queue batches with and without timing, 201 each, gave the
+following caller times including encoding and transfer (ms, same ranks).
+
+| Message | On | Off | Median difference |
+|---|---|---|---:|
+| Plain | 12.93 / 13.971 / 24.14 | 11.122 / 12.996 / 16.006 | +1.808 |
+| File | 20.986 / 23.113 / 29.932 | 21.031 / 25.99 / 34.793 | −0.045 |
+
+Batch drift affects the difference. A positive value gives only a rough
+upper estimate of observation cost. A negative one shows no speedup.
+Neither includes opening, appending and closing the event log for each
+card observation. Subtract nothing from browser waits.
+
+### 5.2 Commands and output together
+
+**Item 19 on one computer. Linux results not measured yet.** After
+prepare, run `bash crates/workriver/tests/output-day.sh SIZE AGENTS MODE`
+for none, hour and day, 1 and 20 agents, output alone (`output`),
+commands alone (`commands`) and both (`mixed`). Use three fresh rounds
+each. Report each and the median. At zero there is still startup and
+system output. An hour adds 9,000 rows and 60 commands per agent, a day
+216,000 and 1,440. The synthetic command rate is one a minute. Interleave
+writers by number while disconnected. Of every ten, send eight short
+intent messages that wake nobody, add one task note and try to start an
+already running task once. Twenty agents a day behind give 4,320,000 rows, 636,843,540
+body bytes, 28,800 commands and 2,880 refusal notices in a mixed round.
+Measure `file 1 attachment` separately with a single 31 MiB attachment,
+no synthetic output and a byte-for-byte read back.
+
+Separate generation, preparation, restart and replay. From **both**
+opening send and connected, report the last main decision, last local
+answer, last due notice written, marked final row and all sources through
+their final rows. Binding and opening overlap startup. Check each original
+request, author, work row, outcome, notice and delivery, cleared payload,
+output rows, pieces, lengths, bytes and end mark. A written notice proves
+no read. Count a success at commit, a refusal by its notice, an answer at
+`stored-answer` and output at the successful copy. The checker must reject
+an omitted final agent, a pre-commit event in place of commit, a wrong
+number, a missing notice and a refusal counted as success.
+
+Report rates, each service's starting and peak resident memory, each
+page's wait and longest writer hold, index and attachment sizes and
+changes in the three databases and their WALs. File differences are
+snapshots, not bytes written. The first sample after binding may already
+include replay. Linux reads VmHWM for peak. Mac sampling every 250 ms and
+at the end can miss peaks. Compare hour and day at fixed mode and agent
+count. If memory grows with the backlog, locate the whole read and report
+it before changing the run. Investigate long holds before reducing a
+page and repeating. There is no separate pass line for either.
+
+**Items 6, 7, 9, 21 and 22 on one computer. Linux results not measured yet.**
+`bash crates/workriver/tests/approval.sh traffic full` calibrates in
+Chromium and gives twenty writers 90,000 rows and 600 commands each.
+During replay send a new command, close a different agent and measure
+short messages in other conversations. Count earlier results still
+unsaved at the new local insert, under the same lock. Time the new call
+to its number and to its saved answer. Give rows still behind at insert,
+close commit, last paint and final answer. Match close by id from commit
+to the completed write to the sidecar.
+
+Use Enter to own paint and to the actual in-progress mark, and the other
+message's commit to its own paint. Discard three warm-ups. Require 50
+valid pairs and take the 48th sorted time for each p95. The limits are
+200, 300 and 1,000 ms respectively. Check both output and saved answers
+advance between the first measured send and last paint, with both
+original backlogs still present at that paint. Check final results and
+all endings. A missing sample invalidates the run. A measured miss keeps
+its report and fails. Earlier exceptions do not cover this run. Items
+19, 21 and 22 over ssh still belong to L8.
+
 ## 6. Where each item is accepted
 
 | Segment | Items |
@@ -535,6 +738,7 @@ logging and summary stay; the interaction marks are added. No outside monitoring
 | N1 | The generator; the write half of item 20; section 3's indexes and curves on the read calls |
 | N4 (page, one machine) | 1–7, 9, 11–13, 15, 16; item 14 on one machine; the page half of item 20; "many things changing at once" |
 | Across machines ([services.md](services.md) 11.3, steps 5 to 8) | 8, 10, 18, 19, 21, 22; items 14 and 15 across machines; the page's items with the application on another computer |
+| L3 (one computer) | 9a, local runs of 19, 21 and 22 with 6, 7 and 9. The across-machine runs remain due |
 | N6 | Everything once more, as the whole system's acceptance |
 
 A segment re-runs the items of the paths it changed. A blocking tier missed fails the

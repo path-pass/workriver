@@ -8,7 +8,7 @@ repeats nothing they settle; it points.
 
 **Status.** The design of N5, with the user's answers of 2026-12-12 written into it.
 L1 runs both services on one computer. Section 12.1 separates its checks from later work. **N5 is built before `next` replaces `main` (decided 2026-12-12)**:
-the cutover is made once, with several machines working. Q9 was answered on 2026-12-14 (section 14). Marks:
+the cutover is made once, with several machines working. The user revised Q9 on 2026-12-16 (sections 3.3 and 14). Marks:
 
 - **(decided)**: a decision of the user, with where it is written.
 - **(proposed)**: this file's own: a form, a name, a way of building what was decided.
@@ -201,7 +201,8 @@ the working binding stays. After a cut the first opening that passes
 the checks binds (services.md 5.3 and section 8).
 
 **At each command (M6).** The user's answer to Q9 («加», 2026-12-14)
-is superseded by the user's choice of row 2 (2026-12-16) in the L3 plan.
+was superseded on 2026-12-16. The user chose row 2 («第二种») and
+accepted the plan for now («先这样»).
 Each command has its own mark. M1 carries no command numbers and there
 is no act to start the always-on machine's record again under its id.
 Changes to the data directory by hand are outside the design (user, 2026-12-16).
@@ -224,8 +225,8 @@ machine has no separate advance notice of a pause. A paused write gets
 A 409 gives the reason in the machine log and on each agent's own pending
 rows. Nothing overtakes the head. On reconnect the machine asks for
 the same number and mark. A reply on the old link cannot answer a new row.
-The manager left measurements of the three instants on reconnect to
-part 6 of L3. The user's turn rule and the manager's count of one Compare
+The measurements keep the opening send, binding, receipt of
+`opened` and connection separate ([perf.md](perf.md) section 5.1). The user's turn rule and the manager's count of one Compare
 batch as one turn are in services.md 8.1.
 
 For the GET routes in permissions.md section 2 the machine opens one
@@ -267,7 +268,7 @@ reason beside the connection state. A connected machine can thus show
 that another opening was refused. A new attempt while the cause holds
 reports it again.
 
-**The way out, and its cost.** For other machines, removal closes the
+**The way out, and its cost.** From L4, removing another machine closes the
 agents and fails pending starts. Supersede the affected intents and
 delegate their successors. Work not pushed stays there. Joining again
 takes a new id and an empty machine directory, including a fresh
@@ -817,9 +818,9 @@ The manager kept M7 out of the pause. It copies history that already exists
 and gives no work. The checks of section 3.4 still apply. The manager confirmed
 on 2026-12-21 that kept commands wait while output pages continue to arrive.
 
-The list above includes later features. Output pages come in L2, kept
-commands in L3, `heard_at` in L4 and password sign-in and account changes
-in C3. L1 checks the pause with the sign-in available in the development build.
+KPause checks both paths with the development sign-in. The list above
+also includes later features, `heard_at` in L4 and password sign-in and
+account changes in C3. An M6 order error alone never raises this pause.
 
 **What it notices.** A start can show the database is behind when the
 machine reports its numbers. A missing delivery shows it only when a sidecar states
@@ -840,12 +841,14 @@ the entry. A result that first comes after binding again can do that.
 - A machine that is cut off gives its proof when it opens again, not before. If it is
   the only one that is ahead, writes are taken until then.
 
-**The three ways out**, by what they cost.
+**The cost of recovery.** These are the outcomes to explain. L3 provides
+no restore procedure. The user excluded changing files by hand on
+2026-12-16 and left machine migration until after the cutover to `main`.
 
 | Way | What the user does | What is lost |
 |---|---|---|
-| (a) The newer files | Stops the data service, puts back the files that are not older, starts it | Nothing |
-| (b) Go on with the older data | The user removes each other machine that gave proof and joins it again with a new id. The always-on machine cannot be removed. | Missing records stay missing. Removal closes agents and fails pending starts. Supersede and delegate the intents again. Unpushed work stays there (services.md 6.5). The mirrors keep the code, including refs with no line left. For the always-on machine only (a) and (c) remain |
+| (a) The newer files | Needs a complete, consistent copy including every later write | Nothing if the copy is complete |
+| (b) Go on with the older data (other machines, L4 and L7) | The user removes each other machine that gave proof and joins it again with a new id. The always-on machine cannot be removed. | Missing records stay missing. Removal closes agents and fails pending starts. Supersede and delegate the intents again. Unpushed work stays there (services.md 6.5). The mirrors keep the code, including refs with no line left. For the always-on machine only (a) and (c) remain |
 | (c) New data | Starts with an empty data directory; registers every project and joins every machine again | Every record |
 
 The user on 2026-12-14: «指引反正也是开agent做，写成个skill就行».
@@ -858,7 +861,7 @@ Each line is what the rules give. "No change" means the file named settles it.
 
 | What happens | What follows | By |
 |---|---|---|
-| The link is cut in the middle of a turn | The turn goes on; its events are in the agent's file; nothing new reaches the agent. Back: a look, what is owed, kept commands in order (L3), the `give` with everything not ended, output behind all else (L2) | services.md 5.3, 6.3; delivery.md section 8 |
+| The link is cut in the middle of a turn | The turn goes on; its events are in the agent's file; nothing new reaches the agent. Back: a look, what is owed, the `give` with everything not ended, then ready commands and output in turn after the machine's own uplink work | services.md 5.3, 6.3; delivery.md section 8 |
 | Cut while a page of output, a command or a report is on its way | The request fails or its answer is lost. It is sent again and answered as the first was: the output by its position, the command by its table, `seq`, mark and the one outcome, the report by the order's id | services.md 5, 7 |
 | Cut in the middle of a push | A push has its own connection (5.4). If that was cut too: git moves a ref only after every object is there, and discards what came of a push that did not end, so the mirror's refs are as before; the next look pushes again, from nothing. If it was not, the push goes on and ends | 5.3, 5.4 |
 | A push whose connection died without closing | Ended after 30 s by its ssh's own probe. The look it held is then free | 5.4 |
@@ -1017,7 +1020,7 @@ Each with what follows either way. None is relied on above.
 | 2 | While a push of about 1 GiB and a backlog of output run: the longest gap between pings, and the p95 of a small request. With the push on its own connection, and on a shared one. Its method on L7's `sshd`; its numbers between two machines | 5.4 | Reported; a shared connection is taken only if item 1 or 3 asks for it and this allows it | The push stays on its own connection | Not measured |
 | 3 | The first push of the user's real repositories to a mirror on another machine: time and size, **against how long that link ordinarily lives**. One more commit: the time from the commit to the mirror's ref, with a connection per push. And a push into a mirror that holds as many refs as the year set has lines | 5.4, 5.5, 5.6 | It sets what the page can say of "soon" | A first push longer than the link lives: 5.5's limit is met, and what to build for it goes to the user. A connection per push too slow: 5.4's shared connection | Not measured |
 | 4 | The cost of a look in a repository with many worktrees and branches; one a minute for each listed repository, and one per turn's end with 20 agents at work | 5.2 | A few milliseconds each: as written | The minute is lengthened | **Measured, on one computer: no.** git 2.49.0; 3,500 branches, 30 worktrees, 200,000 commits, one pack of 1 GiB; one listed line, five git processes a look. 50 looks with the three files out of memory: p50 131 ms, p95 221 ms; 50 warm: p50 100 ms, p95 150 ms. 20 looks asked at once on two git slots: all done in 1.66 s (p50 0.94 s, p95 1.60 s). No push in it. **Taken**: the deadline is five minutes (5.2) |
-| 5 | Peak memory of both services while a day's kept output and commands are sent, and the longest time one page of output holds the output file's writer | 3.4; the user's rule of 2026-11-30 | Reported | The page is made smaller | Linux measurements pending. See perf.md 5 for the three backlogs and the separate count of directories. |
+| 5 | Peak memory of both services while a day's kept output and commands are sent, and the longest time one page of output holds the output file's writer | 3.4; the user's rule of 2026-11-30 | Reported | The page is made smaller | L2 measured output alone. L3 compares an hour and a day at fixed agent count, with empty queues and each queue alone as controls. Linux results pending ([perf.md](perf.md) 5.2). |
 | 6 | Under each harness's own sandbox: can an agent's command reach its machine service's listener, and can the harness read a path under `<data>/agents/<agent id>/files/`? | L3, L6 | As written | A socket file, and the files, under a directory the sandbox allows | **Measured, on one computer, with no model and no sign-in: the connection no, the read yes.** Codex 0.174.0's own sandbox runner under `workspace-write`, and Anthropic's sandbox runtime 0.0.83 run by itself: every connection refused (`EPERM`): to a listener on `127.0.0.1`, to a socket file inside the workspace, to one beside it in the data directory. Both read the file under `agents/<id>/files/`. Without a sandbox all three connected. **"A socket file under a directory the sandbox allows" is therefore no answer**: where the socket is changes nothing. **Taken**: section 3.5, and Q8. **Added, not measured**: can a command in each sandbox write the working repository's `.git/config` (section 9)? |
 | 7 | One request through the forward: p50 and p95, on one computer and between two (it was 13.7 ms p95 for one kept-open hop, in the design of before) | perf.md's across-machines items | Reported | — | Not measured |
 | 8 | **How a rewritten commit stays readable in the mirror**, on a throwaway repository: the ref's log kept for ever (`core.logAllRefUpdates=always`, `gc.reflogExpire=never`, `gc.reflogExpireUnreachable=never`), or `gc.pruneExpire=never` | 5.1, 5.5 | The setting that holds it is written into 5.1 | If neither holds it on a version in use: the oldest version that does is the requirement | **Measured, on one computer: yes, the ref's log.** git 2.49.0 and 2.54.0, the same on both. With the three settings from the mirror's making, the first of 1,000 commits a ref was moved over is read after `gc --prune=now`, `repack -ad`, `gc --aggressive` and an ordinary `gc`, which left one pack (146,474 bytes). With git's defaults, and with `gc.pruneExpire=never` alone, `gc --prune=now` deleted it. Under every setting an explicit expiry of the log and a prune deleted it. A clone or a fetch by refs does not carry such a commit; a fetch that names it does. No oldest version was established. **Taken**: 5.1 |
@@ -1288,8 +1291,18 @@ unanswered. The data service records the refusal of the replay without
 giving out the other result or adding a notice. Check the machine log
 and both agents' own lookups before and after each restart.
 
-**Still to check in L3.** Follow both queues through the last row
-in the combined run. The cuts for later steps are listed below.
+**What the runs cover.** `--link all` lists 37 controls and 58 cases.
+L1 has 16 and 30, output 6 and 8, the lost report answers 3 and 6,
+and the commands above 12 and 14. The two layouts are inside each
+command case. KPause keeps both processes alive. [perf.md](perf.md)
+5.1–5.2 separates the approval wait already measured from the full
+Linux run through every result, notice and last row still due.
+
+L4 still has to check the output tail after power loss, reuse of row
+numbers, continuity across files and the machine of each start. L5
+brings code from another machine, L6 its attachments and the delivery
+cuts below. L3 keeps files submitted with a command. Deployment over
+ssh belongs to L7 and timing between computers to L8.
 
 **With the agent command line** (sections 3.5 and 10). Check the sandbox
 sentence in each adapter's guide at first start, on resume and after a
@@ -1325,15 +1338,16 @@ and above; no line was counted, and L1's is the least sure.
 | Order | Slice | Needs first | A second machine | Lines, about |
 |---|---|---|---|---|
 | 1 | L1 | **The user's probe (section 11 item 1): lines 1 and 3 yes.** The unit that removes the old Rust system and the unit of the retries and the frames' shapes (section 10). Item 12 is measured in it | No | 4,000, with the product's entries |
-| 2 | L2 | L1. Item 5 (memory, the writer held) is measured in it | No | 1,200 |
-| 2 | L3 | L1. The user's later choice is in 3.3. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
+| 2 | L2 | L1. Item 5 for output alone | No | 1,200 |
+| 2 | L3 | L2. The user's later choice is in 3.3. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
 | 3 | L4 | L2 and L3 | No: a third data directory | 2,000, the page's part about half |
 | 4 | L5 | L4. **The probe's line 2 yes** (git on the always-on machine's ssh login), before it is accepted on real machines. Item 9 if `fsckObjects` is wanted | No: local paths | 1,800 |
 | 4 | L6 | L4 | No | 700 |
 | 5 | L7 | L5 (the push over `ssh://`). Item 1's first half and item 2's method are shown by its own `sshd` | No | 1,200 |
 | 6 | L8 | L7 | **Yes: three instances, and one command on the user's own machine** | No product code; the scripts of the acceptance, about 300 |
 
-L2 and L3 may be built in either order or together, and so may L5 and L6. L1 is the one
+On 2026-12-16 the user allowed only the plans for L2 and L3 to run in
+parallel. L3 followed L2. L5 and L6 may be built together. L1 is the one
 that cannot be divided further than its plan finds: the trait and its callers change
 together. **From L1 to L5 the diff is read as built**, at the place on the data
 service's own computer (section 10): a line of another machine has no code on the page
@@ -1407,7 +1421,7 @@ Section 12.1 gives the stage of each change. The rule for command numbers is in 
 
 Q1 to Q8 were answered on 2026-12-12; each is kept as it was asked, with its answer
 under it, and the body above is written by the answers. Q8 came from a measurement and
-is not N5's alone: it holds on one computer, for what is built today. Q9 was answered on 2026-12-14.
+is not N5's alone: it holds on one computer, for what is built today. The user changed the answer to Q9 on 2026-12-16.
 
 **Q1. Should the page show an agent's work before it is committed?** *(**Answered 2026-12-12:
 committed code only; uncommitted work on the page is put aside until after next is on
@@ -1520,25 +1534,14 @@ Measured with a real Codex: without the sentence 3 runs of 3 fail; with it 2 of 
 one call of the review's model for the command. (c) is not chosen now and stays a later
 way. (b) is not taken.***
 
-**Q9. If workriver's own data and what the always-on machine remembers ever disagree,
-may that machine's record be started again by one act of yours?** ***Answered 2026-12-14: «加». Superseded by the user's choice in 3.3. The original question follows.***
-workriver now stops taking writes when its data is older than what a machine has applied
-(your decision of 2026-12-12), and refuses a machine whose own record is older than the
-data (Q4). Any other machine you can then remove and join again. The always-on machine
-cannot be removed, and **when you run everything on one Mac, that Mac is the always-on
-machine**. Example: workriver and its agents all on your Mac. You put the Mac's
-workriver folder back from yesterday's copy, or only part of it. workriver starts, sees
-that the machine has command 412 applied while the data has 398 (or the other way
-round), takes no write and says so. With "yes" there is one act, yours alone, "start
-this machine's record again": the agents on that machine are closed, the commands it had
-kept and not yet sent are lost, work not pushed stays in its folders, and you go on with
-the data you have. With "no", the only ways out are to put back files that are not
-older, if you have them, or to start with new, empty data: every project and machine
-entered again, every record gone. (A loss of power alone is not meant to get you here:
-workriver now makes the disk confirm each write on a Mac. This is for a copy put back.)
-*Recommended: yes. It is one act, small to build (what removing a machine does, for
-that one row, with its id kept), and without it one Mac with an older copy can only
-throw its records away.*
+**Q9. Can the always-on machine start its record again under the same id?**
+No. The user replaced «加» (2026-12-14) with «第二种» (2026-12-16).
+M1 still checks the table identity. It compares neither the highest
+number assigned nor the highest answer saved. A reversal can therefore
+go unnoticed at opening. M6 checks the number and the command's own
+mark on replay (3.3). A gap or another mark at that number blocks this
+machine's queue, including after restart. It gives no evidence for the
+general pause in 7.3. There is no action to reset the table.
 
 ### Told, not asked
 

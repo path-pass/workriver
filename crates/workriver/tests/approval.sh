@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# From the checkout root on the offline machine. See docs/design/next/approval-timing.md.
+# From the checkout root on the offline machine. See docs/design/next/perf.md sections 5.1 and 5.2.
 set -euo pipefail
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}" CARGO_NET_OFFLINE=true

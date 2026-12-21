@@ -41,10 +41,12 @@ and is named where it changes a sentence here.
   come up. Its frames travel as they are between the machine service and the data service.
   An agent and its sidecar are joined by the child's standard input and output.
 - **The sidecar never touches the main database.** **[one-way]**
-- In L3 the agent reaches its own machine service on `127.0.0.1` at
+- In both builds the agent reaches its own machine service on `127.0.0.1` at
   `WORKRIVER_PORT`. The machine answers `workriver kept [N]` itself.
   When the data service cannot be reached, other reads fail and writes
-  wait on the machine until it can send them. No write takes effect locally, so a worker
+  get a local number, as do writes behind an earlier command. A number
+  leaves the result open, even if the main file already holds the decision.
+  No write takes effect locally, so a worker
   and a teamlead of one machine do not reach each other while it is cut off
   ([services.md](services.md) section 7). What its sidecars were given before the cut goes
   on ([delivery.md](delivery.md) section 8).

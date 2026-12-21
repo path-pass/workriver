@@ -483,7 +483,10 @@ that gave it and the number of the start it was given under**, and its outcome w
 has one. The machine service knows both from the token the command came with, since it
 was given each start's tokens with the order to start it; the token itself is not kept.
 
-1. The machine service sends commands one at a time, in `seq` order, each with the
+1. The manager kept the opening order for commands. The service binds the
+   machine and sends `opened`. On receipt the machine marks the link connected
+   and starts the walk. Only then does it send commands, one at a time in
+   `seq` order, each with the
    table's identity, its `seq` and the mark made with the row. The user chose
    a fresh mark per command. Sending the row again keeps it.
 2. The data service applies each once, in its own unit, which also moves the position
@@ -554,7 +557,7 @@ a lost refusal. A success never needs one.
 | What happens | The caller is told | Then |
 |---|---|---|
 | The data service answers | The answer | — |
-| The machine is offline, earlier work is pending, or this attempt gives no saved decision | The local number and an unconfirmed result. The write may already have committed | Sent in order, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
+| The machine cannot reach the data service, earlier work is pending, or this attempt gives no saved decision | The local number and an unconfirmed result. The write may already have committed | Sent in order, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
 | The command itself fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
 | The machine was removed (L4) | "This machine was removed" | Rows already kept are left as they are. One without an outcome shows `no answer yet. It may already be recorded.` |
 | A forwarded read while cut off | The machine returns 503 when it knows the link is down | Nothing is kept |
@@ -643,7 +646,9 @@ a lost refusal. A success never needs one.
   tracks first. Then give each ready agent at work one page or piece and
   take one entry from the old queue. Repeat even if those at work keep
   writing. One page, one piece or one Compare batch of up to 500 starts
-  counts as one output turn. An approval waits with the rest of its file.
+  counts as one output turn. During a pause of work writes, M6 waits and
+  M7 keeps taking pages (manager, 2026-12-21). An approval waits with the
+  rest of its file. See [perf.md](perf.md) 5.1 for the measured wait.
 - While an agent's machine is cut off, its output is shown up to the last row that
   arrived.
 

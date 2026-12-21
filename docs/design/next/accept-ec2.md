@@ -871,7 +871,7 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   `nodejs.org` and `registry.npmjs.org` (setup.sh's Node 24.16.0, pnpm 12.18.0 and the
   frozen web lockfile, install scripts off). The proxy checks the CONNECT name and port.
   It cannot see what passes through a tunnel to a shared CDN.
-- For [approval timing](approval-timing.md) the manager adds `ACCEPT_BROWSER=1` alongside
+- For [approval timing and traffic during replay](perf.md#51-approval-during-replay) the manager adds `ACCEPT_BROWSER=1` alongside
   `ACCEPT_PAGE=1` at creation. The manifest keeps both. Root installs the 21 Chromium
   libraries and 12 shared tools and fonts from Ubuntu's archive. The list in
   [build_setup](../../../crates/workriver-sidecar/tests/accept/machine/ec2.sh) follows
@@ -958,3 +958,124 @@ done; done
    system processes.
 2. Report median, p95, maximum and count ≥500000 µs per cell. This times one listing, not the full look.
 3. Keep the logs with commit and type. Destroy and verify as above even if the probe fails.
+
+### 10.2 Approval and replay jobs
+
+The manager runs one series at a time on one disposable builder. The
+[measurements](perf.md#51-approval-during-replay) use both services on
+that computer. Use the `E`, fresh `W` and `rig` function at the beginning
+of section 10. In place of the example jobs there, run these steps one
+at a time, checking each remote exit and its log. Keep one checkout and
+target throughout the series.
+
+```bash
+ACCEPT_PAGE=1 ACCEPT_BROWSER=1 ACCEPT_INSTANCE_TYPE=c7g.2xlarge ACCEPT_MAX_MIN=420 rig create build
+rig put HEAD
+B=.local/perf/approvals
+A=crates/workriver/tests/approval.sh
+R=crates/workriver/tests/resend-run.sh
+stage() { local seconds=$1; shift; ACCEPT_SECONDS=$seconds rig run -- bash "$R" "$@"; }
+stage 3600 prepare
+```
+
+Check the three browser digests and offline blank page in `steps/put.out`.
+Prepare builds the page, optimized development executable and process
+tests. It saves the test executable's path in `$B/process`. Allow at least
+four cores and 16 GiB of RAM and keep 20 GiB free on both the checkout
+and temporary filesystems after building. These are allowances. One day of source bodies for
+twenty agents use 636,843,540 bytes before the copy, rows,
+indexes, WAL and browser. A group runs one sample at a time.
+
+**Approval series.** Run check and smoke before any full groups. The
+independent calibration comes from the last row of `.local/perf/report.jsonl`.
+Each group has three rounds. Smoke has one with 6,000 rows and ten commands.
+
+```bash
+ACCEPT_SECONDS=900 rig run -- bash "$A" check
+ACCEPT_SECONDS=900 rig run -- bash "$A" smoke mixed 1 tool
+# Repeat for output, mixed, continuous × 0, 1, 20 × tool, file.
+mode=output agents=0 kind=tool seconds=900
+ACCEPT_SECONDS=$seconds rig run -- bash "$A" group "$mode" "$agents" "$kind"
+```
+
+Allow 900 seconds for zero or one behind. For twenty use 1800 for
+output, 3600 for mixed and 5400 for continuous. The 18 groups on
+2026-12-21 took 11,186 seconds in total, beyond the original 30–60
+minute estimate. Count setup, compilation, calibration, transfers and
+teardown separately. Fetch each group's `browser.sha256` and compare
+with put. Keep `calibration.json`, `summary.zh-CN.md`, `wall-seconds` and
+the round directories. Each has conditions in `run.json`, ordered service
+marks in `setup` and `events`, requests in `commands.json`, observations
+in `raw.json` and checked intervals in `checked.json`. To regenerate use
+`node crates/workriver/tests/approval-report.mjs DIR 3`. A missing round
+invalidates the group. Preserve `failure.txt` or `pending.json` on failure.
+
+**Replay and regression series.** On a fresh builder after prepare,
+run these jobs from short to long. Stop on failure and inspect the
+evidence. Fetch each printed result directory before going on.
+
+```bash
+stage 900 smoke
+stage 900 file 1 attachment
+stage 900 traffic smoke
+stage 1800 dev
+stage 900 disk
+stage 1200 page
+# For each of output, commands, mixed at each count (1, 20)
+# run all six empty groups, then all six hours.
+n=1 mode=output
+stage 900 none "$n" "$mode"
+stage 1200 hour "$n" "$mode"
+# Then one day for one agent in each mode.
+stage 1200 day 1 "$mode"
+stage 1200 day 20 output
+```
+
+After that first long group check all three rounds, all twenty histories
+through 4,320,000 added rows, zero synthetic commands, the two clocks,
+write settings, page waits and holds, and each service's peak against
+the matching hour. Keep `requests.json`, `events`, `raw.json`, `checked.json`,
+the summary, wall time and `comparison.zh-CN.md`. The runner compares
+only one complete hour with one complete day. If several exist, select
+the matching pair explicitly with `node crates/workriver/tests/resend.mjs HOUR_DIR DAY_DIR`.
+Check disk and memory and re-estimate the remaining time and cost before
+continuing.
+
+```bash
+ACCEPT_SECONDS=120 rig run -- bash -ec 'df -Pk . /tmp; free -m; du -sh target .local/perf/approvals'
+stage 1800 traffic full
+stage 2400 product
+stage 3600 links
+stage 4200 day 20 commands
+stage 4200 day 20 mixed
+stage 5400 workspace
+```
+
+Keep traffic's calibration, `events`, `traffic.json` and report. Recheck
+with `node crates/workriver/tests/resend-traffic.mjs DIR`. Distinguish
+a reported p95 miss from an invalid run. Check each regression's
+`run.log` against its summary, including four disk cases, two product
+checks and every control and case of machines.md 12.1. Workspace uses
+the CI soft limit of 1024 and no job or thread override.
+
+The manager assigned type checking, unit tests and Chromium traffic to
+this rig. The page stage explicitly skips end-to-end tests. Only Chromium
+is prepared and the rig does not provision the sqlite3 command used by
+`frontend/web/e2e/daemon.ts`. WebKit would also need the matching
+Playwright revision and its Ubuntu libraries. Run both end-to-end suites
+on the Mac before merge and in Linux CI after the merge is pushed
+(`.github/workflows/suite.yml`).
+
+**Both series.** Before a job leave more than its bound plus 420 seconds
+of lifetime, and more than 600 seconds for a fetch. These are job bounds.
+A product wait has no success condition based on the reservation. Fetch
+by checkout-relative path, including on failure. Split a large collection
+by folder to stay within section 10's 200 MiB per fetch. Keep the local
+run logs too. For the stage summaries use `bash "$R" summary STAGE LOG`. Always destroy and verify, even after a failed job.
+
+```bash
+rig fetch "$B/$group"    # group is the printed directory name under B
+# After the last fetch
+rig destroy
+rig verify
+```

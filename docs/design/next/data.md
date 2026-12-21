@@ -552,8 +552,12 @@ header or path to a local file is needed to resend it.
 The first row in number order with a null `outcome?` is pending. Writing the
 serialized result or refusal sets `body` to null in the same statement. The row
 and its metadata remain. A second answer fails and leaves the first intact.
-The file need not shrink. L3 has built these store operations and the data
-service's entry and mark check for a message post. The sender is still to come.
+The file need not shrink. The machine reads one pending body at a time
+and sends all 41 operations this way. The local receipts survive a restart.
+Only the latest position, mark and outcome live on the main file's
+machine row (6.1), including the notice flag on a refusal. The opening
+checks the table identity alone. The user chose the mark check on replay
+on 2026-12-16 ([machines.md](machines.md) 3.3).
 
 **`action`** — the machine service's record of its own acts (services.md 5.2, 6.2), in
 `machine.sqlite`: per order's id, the mark written before the act and the outcome beside it

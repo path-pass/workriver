@@ -326,7 +326,9 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   sidecars before listening and takes no tokens from files. The machine
   listener takes the sidecar upgrade and the agent requests of
   [permissions.md](permissions.md) section 2. A development harness
-  uses the same entry as a product harness.
+  uses the same entry as a product harness. Both get the machine's port.
+  After a restart the new token of the same agent can read its earlier
+  receipts (R25). M-KSave checks this without sending the command again.
 - **Before** it starts the harness the sidecar writes `harness.json` (temporary name,
   renamed) with `generation` (the start number) alone: "a harness of this start is being started". Right
   after the start it writes it again with `generation`, `pid`, `start` (the process's
