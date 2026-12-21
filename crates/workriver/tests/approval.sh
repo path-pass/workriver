@@ -94,6 +94,11 @@ case "${1:-}" in
         SECONDS=0
         for ((i=1;i<=rounds;i++)); do
             if ! (set -e; run approval.perf); then
+                for pending in "$SAMPLE_DIR"/approval-*/pending.json; do
+                    if [[ -f $pending && ! -e ${pending%/*}/failure.txt ]]; then
+                        cp "$tmp/result" "${pending%/*}/failure.txt"
+                    fi
+                done
                 node crates/workriver/tests/approval-report.mjs "$SAMPLE_DIR" "$rounds" || true
                 exit 1
             fi

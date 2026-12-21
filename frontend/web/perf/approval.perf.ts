@@ -1,7 +1,7 @@
 // Run a fresh seed for each card. The browser and both services use the same epoch.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
@@ -26,7 +26,9 @@ async function sample(page: Page, data: string, out: string) {
   const events = () => readFileSync(log, 'utf8').trim().split('\n').map(s => s.split(' '))
   const fifo = (name: string) => execFileSync('mkfifo', [join(dir, name)])
   mkdirSync(dir)
-  writeFileSync(log, '')
+  // Keep appends outside the run unit’s private tmp even if the worker dies.
+  writeFileSync(join(out, 'events'), '')
+  symlinkSync(join(out, 'events'), log)
   fifo('cut')
   const setup = await start(data)
   let a: Lead, writer: Lead, load: Awaited<ReturnType<typeof workload>>
@@ -150,7 +152,6 @@ test('the same approval from first paint to usable during replay', async ({ page
     writeFileSync(join(out, 'failure.txt'), String(e))
     throw e
   } finally {
-    writeFileSync(join(out, 'events'), readFileSync(join(data, 'measure', 'events')))
     rmSync(root, { recursive: true })
   }
 })
