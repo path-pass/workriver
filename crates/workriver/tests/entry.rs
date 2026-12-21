@@ -3343,6 +3343,70 @@ fn kept(port: u16, token: &str, number: &[&str], exit: i32) -> String {
 }
 
 #[test]
+fn kept_stops_when_the_reader_closes_after_one_line() {
+    use std::process::Stdio;
+    let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
+    let page = |body: &str| {
+        let mut stream = listener.accept().unwrap().0;
+        for line in std::io::BufReader::new(&stream).lines() {
+            if line.unwrap().is_empty() { break }
+        }
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept")
+        .env("WORKRIVER_PORT",listener.local_addr().unwrap().port().to_string())
+        .env("WORKRIVER_TOKEN",workriver::access::Secret::sample().expose())
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    page(r#"[[1,"/api/chat/post"]]"#);
+    // Drop the only reader before the next page can be printed.
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    assert_eq!(line,"1 /api/chat/post\n");
+    page(r#"[[2,"/api/chat/post"]]"#);
+    drop(listener);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(),Some(0),"{}",String::from_utf8_lossy(&out.stderr));
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn kept_reports_a_local_output_failure() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let body = json!({"place":format!("intent:{}",fx.team.intent),"to":"human","text":"test"});
+    assert_eq!(ok(post(port,"/api/chat/post",&fx.teamlead,&body))["seq"],1);
+    // A datagram socket without a destination fails a write without a broken pipe.
+    let fd = std::os::fd::OwnedFd::from(std::os::unix::net::UnixDatagram::unbound().unwrap());
+    let out = Command::new(env!("CARGO_BIN_EXE_workriver")).args(["kept","1"])
+        .env("WORKRIVER_PORT",port.to_string()).env("WORKRIVER_TOKEN",&fx.teamlead)
+        .stdout(fd).output().unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(),Some(5),"{error}");
+    assert!(error.starts_with("cannot write to standard output: "),"{error}");
+}
+
+#[test]
+fn kept_refuses_the_same_number_before_and_after_another_agent_writes_it() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let lookup = || get(port,"/api/kept/1",&fx.teamlead);
+    let missing = lookup();
+    let before = kept(port,&fx.teamlead,&["1"],1);
+    let body = json!({"place":format!("intent:{}",fx.other.intent),"to":"human","text":"test"});
+    assert_eq!(ok(post(port,"/api/chat/post",&fx.other_teamlead,&body))["seq"],1);
+    let other = lookup();
+    assert_eq!((missing.status,other.status),(404,404));
+    assert_eq!(missing.body,other.body);
+    assert_eq!(missing.json(),json!({"refused":{
+        "kind":"not_found","code":"kept.unknown","params":{},
+        "message":"no command 1 of yours is kept on this machine"
+    }}));
+    assert_eq!(kept(port,&fx.teamlead,&[],0),"");
+    assert_eq!(kept(port,&fx.teamlead,&["1"],1),before);
+    assert_eq!(before,"refused (not_found, kept.unknown): no command 1 of yours is kept on this machine\n");
+}
+
+#[test]
 fn kept_needs_its_own_credential_and_distinguishes_a_failed_connection() {
     let (fx,s,user) = served_up();
     let port = machine_port(&fx,&s);

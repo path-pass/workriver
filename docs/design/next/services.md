@@ -575,7 +575,9 @@ a lost refusal. A success never needs one.
   is refused as any command of a closed agent is.
 - `workriver kept` lists only the caller's commands, across starts on this
   machine. `workriver kept N` shows the receipt and the whole saved result
-  or the absence of an answer. Neither read returns the request body.
+  or the absence of an answer. If the caller has no such command, the
+  machine returns the same 404 refusal whether anyone else has it or
+  not. Neither read returns the request body.
   The wording and exits are in [agents-cli.md](agents-cli.md) section 3.
 
 ## 8. The output

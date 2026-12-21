@@ -127,8 +127,10 @@ or a page session grants no agent request.
 
 **A read through the machine.** The machine answers `GET /api/kept?after=N`
 and `GET /api/kept/{seq}` (R25) itself. It looks up
-the number under that agent id across starts. Another agent gets the
-same answer as for an absent row. For other reads the machine checks
+the number under that agent id across starts. If that lookup finds no
+row, the machine returns 404 with kind `not_found` and code `kept.unknown`.
+The body is identical whether another agent owns that number or nobody
+does. For other reads the machine checks
 the bearer and local host and passes the token on one connection to
 `/api/v1/read` on the data service's socket. The data service
 requires an agent credential and uses the same handlers and permissions

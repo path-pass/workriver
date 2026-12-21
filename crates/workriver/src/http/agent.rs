@@ -1,5 +1,6 @@
 //! The agent's local requests.
 use std::sync::Arc;
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json, Router, body::{Body, to_bytes}, extract::{MatchedPath, Path, Query, Request, State},
     http::{Method, StatusCode as S, Uri, header}, routing::{get,post}};
 use serde_json::Value;
@@ -42,12 +43,15 @@ async fn numbers(State(m): State<Arc<Machine>>, Query(page): Query<Page>, Extens
     }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)?
 }
 
-async fn kept(State(m): State<Arc<Machine>>, Path(seq): Path<i64>, Extension(token): Extension<Secret>) -> Result<Json<Value>,S> {
+async fn kept(State(m): State<Arc<Machine>>, Path(seq): Path<i64>, Extension(token): Extension<Secret>) -> Result<Response,S> {
     tokio::task::spawn_blocking(move || {
-        let mut row = m.sidecars.sender(&token,|a,_| m.sidecars.record()?.kept(a,seq))
-            .ok_or(S::UNAUTHORIZED)?.map_err(storage)?.ok_or(S::NOT_FOUND)?;
+        let Some(mut row) = m.sidecars.sender(&token,|a,_| m.sidecars.record()?.kept(a,seq))
+            .ok_or(S::UNAUTHORIZED)?.map_err(storage)? else {
+            return Ok(super::answer::Refusal::new(S::NOT_FOUND,"not_found","kept.unknown",
+                format!("no command {seq} of yours is kept on this machine")).into_response())
+        };
         if row["outcome"].is_null() && let Some(reason) = m.blocked() { row["blocked"] = Value::String(reason); }
-        Ok(Json(row))
+        Ok(Json(row).into_response())
     }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)?
 }
 
@@ -79,7 +83,7 @@ async fn keep(State(m): State<Arc<Machine>>, route: MatchedPath, Extension(token
     Ok(Json(receipt.answer().await))
 }
 
-async fn query(State(m): State<Arc<Machine>>, Extension(token): Extension<Secret>, uri: Uri) -> Result<axum::response::Response,S> {
+async fn query(State(m): State<Arc<Machine>>, Extension(token): Extension<Secret>, uri: Uri) -> Result<Response,S> {
     let mut link = m.link.subscribe();
     if link.borrow_and_update().is_none() { return Err(S::SERVICE_UNAVAILABLE) }
     m.sidecars.sender(&token, |_,_| ()).ok_or(S::UNAUTHORIZED)?;

@@ -1,5 +1,6 @@
 //! Commands for an agent started on this machine.
 pub(crate) mod client;
+use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
 
@@ -19,45 +20,57 @@ pub fn kept(n: Option<i64>) -> Result<(),client::Failure> {
     let token = Secret::read(token).ok_or_else(client::ended)?;
     let port = std::env::var("WORKRIVER_PORT").ok().and_then(|s| s.parse().ok()).ok_or_else(missing)?;
     let get = |path: &str| client::request(port,&token,path,None);
+    let mut out = io::stdout().lock();
     if let Some(n) = n {
         let row: Receipt = serde_json::from_value(get(&format!("/api/kept/{n}"))?).map_err(|_|client::failed())?;
-        print!("{n} {} start {} {} bytes",row.operation,row.generation,row.size);
-        for mut name in row.filenames {
-            name.retain(|c| !c.is_control() && !matches!(c,'\u{2028}'|'\u{2029}'));
-            print!(" {name:?}");
-        }
-        let result = &row.outcome;
-        if let Some(reason) = result["refused"].as_str() {
-            println!(" refused: {reason}");
-        } else if let Some(value) = result.get("recorded") {
-            print!(" recorded");
-            fields(value);
-            println!();
-        } else {
-            println!(" no answer yet. It may already be recorded.");
-            if let Some(reason) = row.blocked { println!("{reason}"); }
-        }
-    } else {
-        let mut after = 0;
-        loop {
-            let rows: Vec<(i64,String)> = serde_json::from_value(get(&format!("/api/kept?after={after}"))?).map_err(|_|client::failed())?;
-            if rows.is_empty() { break }
-            for (seq,operation) in rows {
-                println!("{seq} {operation}");
-                after = seq;
-            }
+        return row.write(&mut out,n).or_else(output_error)
+    }
+    let mut after = 0;
+    loop {
+        let rows: Vec<(i64,String)> = serde_json::from_value(get(&format!("/api/kept?after={after}"))?).map_err(|_|client::failed())?;
+        if rows.is_empty() { return Ok(()) }
+        for (seq,operation) in rows {
+            if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
+            after = seq;
         }
     }
-    Ok(())
+}
+
+fn output_error(e: io::Error) -> Result<(),client::Failure> {
+    if e.kind() == io::ErrorKind::BrokenPipe { return Ok(()) }
+    Err((5,format!("cannot write to standard output: {e}")))
+}
+
+impl Receipt {
+    fn write(self, out: &mut impl Write, n: i64) -> io::Result<()> {
+        write!(out,"{n} {} start {} {} bytes",self.operation,self.generation,self.size)?;
+        for mut name in self.filenames {
+            name.retain(|c| !c.is_control() && !matches!(c,'\u{2028}'|'\u{2029}'));
+            write!(out," {name:?}")?;
+        }
+        let result = &self.outcome;
+        if let Some(reason) = result["refused"].as_str() {
+            writeln!(out," refused: {reason}")?;
+        } else if let Some(value) = result.get("recorded") {
+            write!(out," recorded")?;
+            fields(out,value)?;
+            writeln!(out)?;
+        } else {
+            writeln!(out," no answer yet. It may already be recorded.")?;
+            if let Some(reason) = self.blocked { writeln!(out,"{reason}")?; }
+        }
+        Ok(())
+    }
 }
 
 // The saved result is an id, a list of ids, a state or the fields of a receipt.
-fn fields(value: &Value) {
+fn fields(out: &mut impl Write, value: &Value) -> io::Result<()> {
     match value {
         Value::Null => {}
-        Value::String(text) => print!(" {text}"),
-        Value::Array(items) => items.iter().for_each(fields),
-        Value::Object(items) => for (key,v) in items { print!(" {key}"); fields(v); },
-        other => print!(" {other}"),
+        Value::String(text) => write!(out," {text}")?,
+        Value::Array(items) => for item in items { fields(out,item)?; },
+        Value::Object(items) => for (key,v) in items { write!(out," {key}")?; fields(out,v)?; },
+        other => write!(out," {other}")?,
     }
+    Ok(())
 }

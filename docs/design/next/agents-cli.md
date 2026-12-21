@@ -175,6 +175,7 @@ are exercised at the client until the first write command in slice 3.
 | **Kept** (a write behind earlier work or without a confirmed answer, [services.md](services.md) section 7) | `kept on this machine as number N; result not confirmed. Do not repeat it: workriver kept N` | 4 |
 | A forwarded read while cut off or a service fault (5xx) | The service's sentence or `the machine service is unavailable` | 5 |
 | A read without a usable answer | `the machine service did not return an answer` | 5 |
+| A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 
 Only failure to connect gives exit 3. A missing or unreadable port gives
@@ -198,7 +199,15 @@ current outcome.
   cannot proceed follows on its own line when present.
 
 Reading the receipt succeeds (exit 0) in all three cases. A refusal
-notice tells the agent which number to look up.
+notice tells the agent which number to look up. An empty list prints
+nothing and exits 0.
+
+For L3 the manager chose the same 404 for a number nobody has and one
+kept for another agent. Both print
+`refused (not_found, kept.unknown): no command N of yours is kept on this machine`
+on standard error and exit 1. In either form of `kept`, if the reader
+closes the pipe, the command stops printing and fetching pages and exits
+0 without a diagnostic.
 
 ## 4. How a command reaches the service and who it is
 
