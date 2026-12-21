@@ -963,7 +963,7 @@ command. CI runs the suites in Chromium and WebKit.
 
 #### Traffic during replay
 
-**Items 6, 7, 9, 21 and 22 on one computer. Linux full results not measured yet.**
+**Items 6, 7, 9, 21 and 22 on one computer.**
 `bash crates/workriver/tests/approval.sh traffic full` calibrates in
 Chromium and gives twenty writers 324,000 rows and 2,160 commands
 each (6,480,000 rows and 43,200 commands in all). For `traffic smoke`
@@ -1004,6 +1004,59 @@ original backlogs still present at that paint. Check final results and
 all endings. A missing sample invalidates the run. A measured miss keeps
 its report and fails. Earlier exceptions do not cover this run. Items
 19, 21 and 22 over ssh still belong to L8.
+
+**Linux full traffic, 2026-12-22.** Commit `db6577e6`, one EC2
+c7g.2xlarge in us-east-1, Ubuntu 24.04, arm64, eight cores,
+16425918464 bytes of memory, optimized `stand-in` build, headless
+Chromium. Main, output and machine each reported `journal_mode=wal`,
+`synchronous=2` (FULL), `fullfsync=0` and `checkpoint_fullfsync=0`.
+The same whole-millisecond marks open, append to and close the event
+file each time. Calibration held for 1128 ms, observed 1096 ms extra
+and rejected the wrong row.
+
+The full group took 817 wall seconds with 20 writers, each with
+324000 rows and 2160 commands. The overlap check accepted the run.
+After three warm-ups, each item has 50 observations. Times are in ms.
+The median averages the 25th and 26th sorted values. The page helper's
+p50 takes the 25th. The p95 is the 48th.
+
+| Item | Minimum | 25th | 26th | Median | p95 | Maximum | Aim | Blocking |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6, Enter to own message | 9 | 16 | 16 | 16 | 19 | 33 | 100 | 200 |
+| 7, Enter to in progress | 384 | 619 | 624 | 621.5 | 1393 | 1482 | 100 | 300 |
+| 9, other commit to paint | 124 | 177 | 177 | 177 | 192 | 192 | 300 | 1000 |
+
+The checker reported “not passed” solely because item 7 measured
+1393 ms against its 300 ms blocking tier.
+
+For each of the same 50 messages, subtract the first frame showing
+the written message (`written`, no longer a draft) from the first
+frame showing work in progress (`progress`). The differences fell
+near multiples of 200 ms. What causes these steps is unknown.
+
+| Nearest multiple (ms) | Observed range (ms) | Pairs |
+|---:|---:|---:|
+| 200 | 200–277 | 14 |
+| 400 | 399–442 | 20 |
+| 600 | 610–648 | 4 |
+| 800 | 800–816 | 3 |
+| 1000 | 1015–1032 | 4 |
+| 1200 | 1195–1213 | 5 |
+
+The new command had 43196 earlier results outstanding at local insert.
+From the call it took 3 ms to receive its number and 615538 ms to store
+its final result locally. Closing another agent took 215 ms from commit
+to the completed write to its sidecar. Between the first measured send
+and the last paint, replay copied 8406 pages and stored 7399 answers.
+At that paint 35392 of the original commands still awaited local results.
+
+| Observation | Output rows still behind |
+|---|---:|
+| New command inserted locally | 6479507 |
+| Close committed | 6478009 |
+| First measured send | 6248523 |
+| Last paint | 2045523 |
+| New command's result stored locally | 0 |
 
 ## 6. Where each item is accepted
 
