@@ -28,7 +28,7 @@ fn a_cut_read_is_short_even_for_an_http_10_client() {
     let _enter = r.rt.enter();
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     let (_stop,rx) = tokio::sync::oneshot::channel();
-    r.rt.spawn(http::serve_within(listener,http::agent(m),rx,1));
+    r.rt.spawn(http::serve_within(listener,http::sidecar::machine(m),rx,1));
     let mut client = BufReader::new(UnixStream::connect(path).unwrap());
     write!(client.get_mut(),"GET /api/agents HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n",a.1.agent_token.expose()).unwrap();
     let mut peer = BufReader::new(relay.accept().unwrap().0);

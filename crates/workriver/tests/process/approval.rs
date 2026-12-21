@@ -56,7 +56,6 @@ pub fn run() -> anyhow::Result<()> {
         let port = env::var("SAMPLE_PORT")?.parse()?;
         let machine = Machine::open_with(&data, port, vec![binary, "host".into()])?;
         machine.sidecars.gate(Gates {
-            agent_requests: true,
             output: (!control).then(|| Arc::new(move |event: &str| {
                 mark(dir, timing, event);
                 if event == "walked" && dir.join("resume").exists() {

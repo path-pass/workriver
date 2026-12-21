@@ -1,11 +1,11 @@
-//! The agent's local requests. The listener changes only at the CLI cutover.
+//! The agent's local requests.
 use std::sync::Arc;
 use axum::{Extension, Json, Router, body::{Body, to_bytes}, extract::{MatchedPath, Path, Request, State},
     http::{Method, StatusCode as S, Uri, header}, routing::{get,post}};
 use serde_json::Value;
 use crate::{access::Secret, machine::Machine, store::machine::Command};
 
-pub fn agent(m: Arc<Machine>) -> Router {
+pub(super) fn agent(m: Arc<Machine>) -> Router {
     let reads = super::queries().fold(Router::new(), |r,(path,_)| r.route(path,get(query)));
     super::operations().fold(reads, |r,(path,_)| r.route(path,post(keep)))
         .route("/api/kept/{seq}",get(kept))

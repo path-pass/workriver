@@ -81,7 +81,7 @@ async fn sidecar(State(e): State<Arc<Entry>>, axum::Extension(runtime): axum::Ex
 }
 
 pub(crate) fn machine(m: Arc<Machine>) -> Router {
-    Router::new().route("/api/sidecar", get(forward)).with_state(m)
+    Router::new().route("/api/sidecar", get(forward)).with_state(m.clone()).merge(super::agent::agent(m))
 }
 
 async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {

@@ -230,8 +230,6 @@ fn says(h: &HarnessFile, fence: Result<u32, String>, boot: Result<String, String
 /// The real runtime.
 pub struct Sidecars {
     s: Settings,
-    #[cfg(feature = "dev")]
-    pub agent_port: std::sync::OnceLock<fn(&std::path::Path) -> Result<u16, String>>,
     queue: Handle,
     /// The children it holds, until each one's exit is recorded.
     children: Arc<Mutex<Children>>,
@@ -255,7 +253,6 @@ pub type OutputTap = Arc<dyn Fn(&str) + Send + Sync>;
 #[cfg(feature = "stand-in")]
 #[derive(Clone, Default)]
 pub struct Gates {
-    pub agent_requests: bool,
     pub command_socket: Option<PathBuf>,
     pub output: Option<OutputTap>,
     pub connected: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -414,8 +411,6 @@ impl Sidecars {
             gates: Arc::default(),
         });
         Sidecars {
-            #[cfg(feature = "dev")]
-            agent_port: Default::default(),
             s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), graces: Mutex::default(), exec }
     }
 

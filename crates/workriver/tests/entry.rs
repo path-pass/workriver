@@ -3325,6 +3325,9 @@ fn task_until(s: &Serve, user: &str, id: &str, what: &str, f: impl Fn(&Value) ->
 #[test]
 fn a_scripted_agents_call_is_authorized_as_that_agent() {
     let (fx, s, user) = served_up();
+    let launch: Value = serde_json::from_slice(&std::fs::read(fx.data.join("agents").join(fx.team.lead.id.as_str()).join("launch.json")).unwrap()).unwrap();
+    assert_ne!(launch["port"], s.port);
+    assert_eq!(launch["daemon"], format!("ws://127.0.0.1:{}/api/sidecar", launch["port"]));
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
     let free = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "free", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
     tell_the_teamlead(&fx, &s, &[format!("call POST /api/tasks/{free}/start {{}}"), format!("call POST /api/tasks/{free}/evidence {{\"command\": \"make\", \"result\": \"ok\"}}")]);

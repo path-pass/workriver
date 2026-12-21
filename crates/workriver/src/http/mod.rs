@@ -9,7 +9,6 @@
 pub mod answer;
 pub(crate) mod response;
 mod agent;
-pub use agent::agent;
 mod agents;
 mod changes;
 mod chat;

@@ -176,7 +176,7 @@ fn request(method: &str, path: &str, token: &Secret, media: &str, body: impl Int
 }
 
 async fn call(m: &Arc<Machine>, req: Request, status: u16) -> Value {
-    let res = TowerToHyperService::new(http::agent(m.clone())).call(req).await.unwrap();
+    let res = TowerToHyperService::new(http::sidecar::machine(m.clone())).call(req).await.unwrap();
     assert_eq!(res.status(),status);
     let bytes = to_bytes(res.into_body(),usize::MAX).await.unwrap();
     if status != 200 { return Value::Null }
@@ -188,7 +188,7 @@ fn the_machine_checks_each_agent_request_before_handling_it() {
     let r = Rig::new();
     let m = open(&r);
     let a = start(&r,&m,1);
-    let service = TowerToHyperService::new(http::agent(m.clone()));
+    let service = TowerToHyperService::new(http::sidecar::machine(m.clone()));
     let status = |req: Request| r.rt.block_on(service.call(req)).unwrap().status().as_u16();
     let mut seen = Vec::new();
     for (method,path) in [("POST",POST),("GET","/api/kept/1"),("GET","/api/agents")] {
