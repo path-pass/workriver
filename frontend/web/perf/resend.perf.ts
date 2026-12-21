@@ -143,14 +143,15 @@ test('every command, notice and history after reconnect', async () => {
         })
         sample()
       } finally { clearInterval(interval) }
-      const after = disk(data)
+      const running = disk(data)
       const checks = verify(data, load.entries, writer.intent)
       if (mode === 'attachment') {
         const file = one(join(data, 'workriver.sqlite'), "SELECT sha256 FROM attachment WHERE message_id=? AND name='large.bin' AND size=32505856", checks.expected[0].recorded!)
         assert(readFileSync(join(data, 'attachments', String(file.sha256))).equals(Buffer.alloc(31 * 1024 * 1024, 0xa5)))
       }
       const histories = Object.entries(heads).map(([id, head]) => verifyHistory(data, id, head, rows))
-      save('raw', { mode, count, rows, each, target, heads, ...checks, histories, before, after, initial, peak,
+      await t.stop()
+      save('raw', { mode, count, rows, each, target, heads, ...checks, histories, before, running, after: disk(data), initial, peak,
         seedMs: seed - started, prepareMs: prepared - seed, generateMs: generated - generating, startupMs: bound - restart,
         restart, settings: writeSettings(dir), platform: platform(), release: release(), arch: arch(), cpus: cpus().length, memory: totalmem() })
     } finally { await t.stop() }
