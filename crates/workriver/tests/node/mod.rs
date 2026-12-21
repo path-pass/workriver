@@ -47,6 +47,19 @@ pub mod deliver;
 pub mod daemon;
 pub mod procs;
 
+/// Close the server end first. TIME_WAIT keeps the port out of automatic
+/// allocation while the service can still bind it with SO_REUSEADDR.
+pub fn reserve(listener: std::net::TcpListener) {
+    let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let peer = client.local_addr().unwrap();
+    // A reconnecting sidecar can reach the listener before our client.
+    while listener.accept().unwrap().1 != peer {}
+}
+
+pub fn reserve_again(port: u16) -> std::io::Result<()> {
+    std::net::TcpListener::bind(("127.0.0.1", port)).map(reserve)
+}
+
 /// Do what the daemon asks of a login shell (`-l -c command`) without reading a profile.
 pub fn login_shell(dir: &std::path::Path, before: &str) -> std::path::PathBuf {
     let (_, path) = tempfile::Builder::new().prefix("login-shell-").tempfile_in(dir).unwrap().keep().unwrap();

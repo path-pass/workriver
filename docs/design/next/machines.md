@@ -1140,10 +1140,9 @@ and then the same command with `-- --link all`. Both run serially by default.
 On a Mac, set `PROCESS_JOBS=4` for four cases or link points at once. The
 value must be a positive integer. A control and its cuts stay together.
 On a Mac on 2026-12-17 the two runs together took 29 min 20 s serially and
-9 min 11 s with four. On Linux, keep the serial default until the tests
-can reserve ports. Linux picks ports at random, so running cases in parallel
-makes it more likely that another case gets the same port after a test
-releases it and before its service binds to it.
+9 min 11 s with four. On macOS, TIME_WAIT keeps a chosen port out of automatic
+allocation until it expires. Tests renew it after reaping the old service before
+a restart. Keep the serial default on Linux pending verification there.
 
 **L1 process tests.** `tests/process.rs` with `--link all` runs one unbroken
 control at each point in `tests/link/mod.rs` before cutting there. D kills

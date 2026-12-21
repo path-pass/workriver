@@ -1273,6 +1273,7 @@ fn free_port() -> u16 {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let p = l.local_addr().unwrap().port();
         if p != 47820 {
+            node::reserve(l);
             return p;
         }
     }
@@ -1793,6 +1794,7 @@ impl Drop for Owner {
 
 /// A daemon in a process of its own, ended by its guard.
 struct DaemonProcess {
+    port: u16,
     child: Option<Child>,
 }
 
@@ -1806,7 +1808,7 @@ impl DaemonProcess {
         c.arg("--daemon").arg(data).arg(port.to_string());
         c.args(args);
         // Its owner as soon as it exists: whatever fails after this ends it.
-        DaemonProcess { child: Some(c.stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap()) }
+        DaemonProcess { port, child: Some(c.stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap()) }
     }
 
     /// Stops it (SIGSTOP, through its handle): it handles nothing until it is killed.
@@ -1814,9 +1816,15 @@ impl DaemonProcess {
         assert!(signal_own(self.child.as_mut().unwrap(), libc::SIGSTOP), "the daemon stopped");
     }
 
+    fn kill(&mut self) {
+        if self.child.is_none() { return }
+        self.reap();
+        node::reserve_again(self.port).unwrap();
+    }
+
     /// Ends it through its handle (nothing is sent once it is reaped) and waits for it within
     /// the bound; a daemon that did not end is reported.
-    fn kill(&mut self) {
+    fn reap(&mut self) {
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let end = *CASE_END;
@@ -1833,7 +1841,7 @@ impl DaemonProcess {
 
 impl Drop for DaemonProcess {
     fn drop(&mut self) {
-        self.kill();
+        self.reap();
     }
 }
 
@@ -2966,7 +2974,7 @@ fn n1() {
         d.wait(&data, "the child after its fork", End::By(by), || data.with_extension("forked").exists().then_some(()));
         assert!(held(&xdir), "(b) after the fork");
         let launch = std::fs::read(xdir.join("launch.json")).unwrap();
-        d.kill();
+        d.reap();
         // Before its exec the child holds a copy of every descriptor the daemon had, the data
         // directory's lock among them (2.1): a daemon started now is refused.
         match open(&data, port, &Opts::default()) {
@@ -2975,6 +2983,7 @@ fn n1() {
         }
         std::fs::write(data.with_extension("go2"), "").unwrap();
         let sidecar = Fixture.until("the sidecar before its loop", End::By(by), || sidecar_of(&xdir));
+        node::reserve_again(port).unwrap(); // exec closed the inherited listener.
         assert!(held(&xdir), "(b) before the sidecar's first instruction");
         let c = Case::again(&data, port, Some(owner), &Opts::default(), false);
         c.until("(a) the new daemon looked", End::By(by), || (c.spy.not_known_of(&x) > 0).then_some(()));
