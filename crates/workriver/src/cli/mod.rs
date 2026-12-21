@@ -3,17 +3,30 @@ pub(crate) mod client;
 use serde_json::Value;
 use crate::access::Secret;
 
-pub fn kept(n: Option<i64>) -> anyhow::Result<()> {
-    let port = std::env::var("WORKRIVER_PORT")?.parse()?;
-    let token = std::env::var("WORKRIVER_TOKEN").ok().and_then(Secret::read).ok_or_else(|| anyhow::anyhow!("missing token"))?;
+#[derive(serde::Deserialize)]
+struct Receipt {
+    operation: String,
+    generation: u32,
+    size: i64,
+    filenames: Vec<String>,
+    outcome: Value,
+    blocked: Option<String>,
+}
+
+pub fn kept(n: Option<i64>) -> Result<(),client::Failure> {
+    let missing = || (2, "this command is for an agent workriver started; the user acts on the page".to_string());
+    let token = std::env::var("WORKRIVER_TOKEN").ok().filter(|t| !t.is_empty()).ok_or_else(missing)?;
+    let token = Secret::read(token).ok_or_else(client::ended)?;
+    let port = std::env::var("WORKRIVER_PORT").ok().and_then(|s| s.parse().ok()).ok_or_else(missing)?;
+    let get = |path: &str| client::request(port,&token,path,None);
     if let Some(n) = n {
-        let row = client::get(port,&token,&format!("/api/kept/{n}"))?;
-        print!("{n} {} start {} {} bytes",row["operation"].as_str().unwrap(),row["generation"],row["size"]);
-        for name in row["filenames"].as_array().unwrap() {
-            let name: String = name.as_str().unwrap().chars().filter(|c| !c.is_control() && !matches!(c,'\u{2028}'|'\u{2029}')).collect();
+        let row: Receipt = serde_json::from_value(get(&format!("/api/kept/{n}"))?).map_err(|_|client::failed())?;
+        print!("{n} {} start {} {} bytes",row.operation,row.generation,row.size);
+        for mut name in row.filenames {
+            name.retain(|c| !c.is_control() && !matches!(c,'\u{2028}'|'\u{2029}'));
             print!(" {name:?}");
         }
-        let result = &row["outcome"];
+        let result = &row.outcome;
         if let Some(reason) = result["refused"].as_str() {
             println!(" refused: {reason}");
         } else if let Some(value) = result.get("recorded") {
@@ -22,12 +35,12 @@ pub fn kept(n: Option<i64>) -> anyhow::Result<()> {
             println!();
         } else {
             println!(" no answer yet. It may already be recorded.");
-            if let Some(reason) = row["blocked"].as_str() { println!("{reason}"); }
+            if let Some(reason) = row.blocked { println!("{reason}"); }
         }
     } else {
         let mut after = 0;
         loop {
-            let rows: Vec<(i64,String)> = serde_json::from_value(client::get(port,&token,&format!("/api/kept?after={after}"))?)?;
+            let rows: Vec<(i64,String)> = serde_json::from_value(get(&format!("/api/kept?after={after}"))?).map_err(|_|client::failed())?;
             if rows.is_empty() { break }
             for (seq,operation) in rows {
                 println!("{seq} {operation}");

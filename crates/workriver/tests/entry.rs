@@ -3339,6 +3339,22 @@ fn kept(port: u16, token: &str, number: &[&str], exit: i32) -> String {
 }
 
 #[test]
+fn kept_needs_its_own_credential_and_distinguishes_a_failed_connection() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    assert!(kept(port,&user,&[],1).contains("your token ended: stop."));
+    assert!(kept(port,&fx.teamlead,&["1"],1).contains("refused"));
+    kept(port,&fx.teamlead,&["0"],2);
+    let out = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept")
+        .env_remove("WORKRIVER_TOKEN").env("WORKRIVER_USER","1").env("WORKRIVER_HOME",&fx.data)
+        .env("WORKRIVER_PORT",s.port.to_string()).output().unwrap();
+    assert_eq!(out.status.code(),Some(2));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("this command is for an agent workriver started; the user acts on the page"));
+    let unused = std::net::TcpListener::bind(("127.0.0.1",0)).unwrap().local_addr().unwrap().port();
+    assert!(kept(unused,&fx.teamlead,&[],3).contains("not reached: nothing was sent."));
+}
+
+#[test]
 fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     let (fx,s,user) = served_up();
     let port = machine_port(&fx,&s);
