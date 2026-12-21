@@ -59,6 +59,24 @@ binary() {
     test -x "$PERF_BINARY" && test -x "$WORKRIVER_NEXT"
 }
 case "${1:-}" in
+    traffic)
+        browser
+        unset PERF_SMOKE
+        case "${2:-}" in
+            smoke) export PERF_SMOKE=1 AGENTS=6 ROWS=18000 COMMANDS=120 ;;
+            full) export AGENTS=20 ROWS=90000 COMMANDS=600 ;;
+            *) exit 2 ;;
+        esac
+        export SAMPLE_DIR
+        SAMPLE_DIR=$(mktemp -d "$out/traffic-$2.XXXXXX")
+        echo "$SAMPLE_DIR"
+        AGENTS=0 COPY=calibrate run copy.perf -g 'calibrate commits'
+        tail -1 .local/perf/report.jsonl > "$SAMPLE_DIR/calibration.json"
+        SECONDS=0
+        binary
+        COPY=resend run copy.perf -g 'one more command' || { cp "$tmp/result" "$SAMPLE_DIR/failure.txt"; exit 1; }
+        echo "$SECONDS" > "$SAMPLE_DIR/wall-seconds"
+        node crates/workriver/tests/resend-traffic.mjs "$SAMPLE_DIR" ;;
     resend)
         binary
         case "$2-$3-$4" in file-1-attachment) ROWS=0 COMMANDS=1;;
@@ -139,5 +157,5 @@ case "${1:-}" in
         done
         echo "$SECONDS" > "$SAMPLE_DIR/wall-seconds"
         node crates/workriver/tests/approval-report.mjs "$SAMPLE_DIR" "$rounds" ;;
-    *) echo 'prepare | check | writes | group|smoke output|mixed|continuous 0|1|20 tool|file' >&2; exit 2 ;;
+    *) echo 'prepare | check | writes | traffic smoke|full | group|smoke output|mixed|continuous 0|1|20 tool|file' >&2; exit 2 ;;
 esac
