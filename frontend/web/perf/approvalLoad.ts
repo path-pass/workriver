@@ -3,7 +3,11 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import type { target } from './measure'
+import { expect } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { freePort } from '../e2e/daemon'
+import { target } from './measure'
 
 export type Service = Awaited<ReturnType<typeof target>>
 export type Lead = { id: string; project: string; intent: string }
@@ -18,9 +22,10 @@ export function sender(t: Service, id: string, prepare = false) {
     "SELECT secret FROM token WHERE agent_id=? AND kind='agent' AND ended_at IS NULL", id)
   const origin = prepare ? t.d.origin : 'http://127.0.0.1:' + process.env.SAMPLE_PORT
   return async (path: string, body: unknown) => {
+    const payload = body instanceof FormData ? { body } : { body: JSON.stringify(body) }
     const r = await fetch(origin + '/api/' + path, {
-      method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      method: 'POST', headers: { authorization: 'Bearer ' + secret, ...(body instanceof FormData ? {} : { 'content-type': 'application/json' }) },
+      ...payload,
     })
     if (r.status !== 200) throw Error(path + ' HTTP ' + r.status + ' ' + await r.text())
     return r.json() as Promise<any>
@@ -127,4 +132,27 @@ export function outcomes(data: string, entries: Entry[]) {
     db.close()
     machine.close()
   }
+}
+
+export async function start(data: string) {
+  const port = await freePort()
+  expect(port).not.toBe(47820)
+  if (process.platform === 'darwin') expect(spawnSync('lsof', ['-nP', '-iTCP:' + port]).status).toBe(1)
+  process.env.SAMPLE_PORT = String(port)
+  return target(data)
+}
+
+export async function leads(t: Service, ids: string[] = []) {
+  const local = JSON.parse(readFileSync(join(t.dir, 'workriver.json'), 'utf8')).machine_id
+  const found = new Map<string, Lead>()
+  while (found.size < 2) {
+    for (const p of (await t.d.api.get('/api/projects')).items) {
+      const agents = (await t.d.api.get('/api/agents?project=' + p.id + '&state=live')).items
+      for (const x of agents) {
+        if (x.machine === local && (!ids.length || ids.includes(x.id)) && x.role === 'teamlead' && x.intent &&
+          x.situation.row === 'idle' && x.unusable_reason === null && !x.waits.held && !x.waits.waiting) found.set(x.id, x)
+      }
+    }
+  }
+  return [...found.values()]
 }

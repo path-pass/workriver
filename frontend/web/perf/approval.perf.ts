@@ -1,39 +1,16 @@
 // Run a fresh seed for each card. The browser and both services use the same epoch.
 import { expect, test, type Page } from '@playwright/test'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { workload, feed, outcomes, one, type Lead, type Service } from './approvalLoad'
-import { BINARY, freePort } from '../e2e/daemon'
-import { target, OUT } from './measure'
+import { workload, feed, outcomes, one, type Lead, start, leads } from './approvalLoad'
+import { BINARY } from '../e2e/daemon'
+import { OUT } from './measure'
 import { card, untilEvent } from './copyTrace'
 import { check } from './approvalCheck'
 import { history } from './behind'
-
-async function start(data: string) {
-  const port = await freePort()
-  expect(port).not.toBe(47820)
-  if (process.platform === 'darwin') expect(spawnSync('lsof', ['-nP', '-iTCP:' + port]).status).toBe(1)
-  process.env.SAMPLE_PORT = String(port)
-  return target(data)
-}
-
-async function leads(t: Service, ids: string[] = []) {
-  const local = JSON.parse(readFileSync(join(t.dir, 'workriver.json'), 'utf8')).machine_id
-  const found = new Map<string, Lead>()
-  while (found.size < 2) {
-    for (const p of (await t.d.api.get('/api/projects')).items) {
-      const agents = (await t.d.api.get('/api/agents?project=' + p.id + '&state=live')).items
-      for (const x of agents) {
-        if (x.machine === local && (!ids.length || ids.includes(x.id)) && x.role === 'teamlead' && x.intent &&
-          x.situation.row === 'idle' && x.unusable_reason === null && !x.waits.held && !x.waits.waiting) found.set(x.id, x)
-      }
-    }
-  }
-  return [...found.values()]
-}
 
 const count = Number(process.env.AGENTS ?? 1)
 const rows = Number(process.env.ROWS ?? 6000)
