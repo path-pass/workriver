@@ -87,6 +87,8 @@ impl Client {
         use crate::agents::{Conn, Runtime};
         use wire::Down;
         link.send(opening).await?;
+        #[cfg(feature = "stand-in")]
+        if let Some(at) = machine.sidecars.gates().output { at("opening-sent"); }
         opening_confirmation(link, #[cfg(feature = "stand-in")] machine.sidecars.gates().output).await?;
         #[cfg(feature = "stand-in")]
         if let Some(at) = machine.sidecars.gates().connected { at(); }

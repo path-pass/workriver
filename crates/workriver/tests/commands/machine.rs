@@ -380,6 +380,15 @@ fn the_first_online_post_waits_for_its_saved_answer() {
     let (r,m) = pair();
     let a = start(&r,&m,1);
     let token = &a.1.agent_token;
+    let (tx,rx) = mpsc::channel();
+    m.sidecars.gate(crate::agents::sidecars::Gates {
+        output: Some(Arc::new(move |event| {
+            if matches!(event, "body-received" | "kept" | "chose-command" | "command 1" | "stored-answer") {
+                tx.send(event.to_owned()).unwrap();
+            }
+        })),
+        ..Default::default()
+    });
     let _up = m.connected();
     let sender = walk(&r,&m);
     let post = |body| r.rt.block_on(call(&m,request("POST",POST,token,"application/json",body),200));
@@ -387,6 +396,7 @@ fn the_first_online_post_waits_for_its_saved_answer() {
     let one = post(r.post());
     assert!(one["recorded"].is_string(),"{one}");
     assert_eq!(saved(1),one);
+    assert!(rx.try_iter().eq(["body-received","kept","chose-command","command 1","stored-answer"]));
     assert_eq!(r.state(),(1,1,1));
     let two = post("{".into());
     assert!(two["refused"].is_string(),"{two}");

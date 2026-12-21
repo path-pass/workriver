@@ -194,6 +194,14 @@ impl Machine {
                     }
                 }
                 choice = self.next_turn(&mut available, &mut command_first, free, retry) => {
+                    #[cfg(feature = "stand-in")]
+                    if let Some(at) = self.sidecars.gates().output {
+                        match &choice {
+                            Choice::Command => at("chose-command"),
+                            Choice::Output(Turn::Compare { starts, .. }) => at(&format!("chose-compare {}", starts.len())),
+                            Choice::Output(Turn::Page { agent, .. }) => at(&format!("chose-page {agent}")),
+                        }
+                    }
                     match choice {
                         Choice::Command => command = Some(Box::pin(self.send_command(table))),
                         Choice::Output(turn) => {

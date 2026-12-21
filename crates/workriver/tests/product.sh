@@ -16,6 +16,13 @@ for symbol in workriver::dev::serve::seed_pause measure_main_write measure_write
     echo "development control found $symbol"
 done
 
+strings "$dev" > "$target/dev.strings"
+marks='opening-sent body-received chose-command chose-page chose-compare'
+for mark in $marks; do
+    grep -Fq "$mark" "$target/dev.strings" || { echo "invalid control: missing $mark" >&2; exit 1; }
+    echo "development control found $mark"
+done
+
 cargo tree --locked -p workriver --no-default-features -e normal,features > "$target/features"
 grep -q workriver-sidecar "$target/features"
 if grep -E 'workriver feature "(dev|stand-in)"|workriver-sidecar feature "testing"|workriver-unit feature "seeded"' "$target/features"; then
@@ -27,6 +34,7 @@ nm -C "$product" > "$target/product.symbols"
 grep -Fq 'workriver_sidecar::host::' "$target/product.symbols"
 strings "$product" > "$target/product.strings"
 if grep -Eq 'measure_main_write|measure_writer|trace_output_notice|workriver::link::client::hold_output_half|workriver::link::server::command::command_at|workriver::store::machine::Record>?::observe_command|workriver_sidecar::testing::|workriver::dev::|fake_harness|workriver::store::output::Output>?::held_at|workriver::(agents::sidecars|link::server)::(Gates|held_at)' "$target/product.symbols" ||
+   grep -Fq -f <(printf '%s\n' $marks) "$target/product.strings" ||
    grep -Eq -- '--fake-harness|FAKE_END|kept command test point|WORKRIVER_SIDECAR_FAIL|--seed-older' "$target/product.strings"; then
     echo 'development code in product' >&2
     exit 1
