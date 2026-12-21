@@ -17,9 +17,20 @@ for the build cache. The runner retains traces and reports, not the data
 directories of completed runs.
 
 On the [disposable Ubuntu builder](accept-ec2.md#10-build-a-local-commit-on-linux-manager-only)
-use `ACCEPT_PAGE=1 ACCEPT_BROWSER=1` at creation. The rig sets `PLAYWRIGHT_BROWSERS_PATH`.
-`put` installs Chromium and checks a blank page offline. Prefix each `bash` invocation
-below with `rig run --`. Give long groups enough `ACCEPT_SECONDS` (default 30 minutes).
+create with `ACCEPT_PAGE=1 ACCEPT_BROWSER=1 ACCEPT_INSTANCE_TYPE=c7g.2xlarge`
+and `ACCEPT_MAX_MIN=420`. Allow 20 minutes for setup, 15 for put, 60 for
+prepare, 10 for check and smoke together and about 186 for the 18 groups
+below. That leaves 129 minutes for boot, transfers, inspection and drift.
+The rig sets `PLAYWRIGHT_BROWSERS_PATH`. `put` installs Chromium and checks
+a blank page offline.
+
+Prefix each invocation below with `ACCEPT_SECONDS=N rig run --`. Reserve
+3600 seconds for prepare, 900 each for check, smoke and groups with zero
+or one agent behind. For twenty use 1800 for output, 3600 for mixed and
+5400 for continuous. These are job bounds, never a limit on a passing
+approval. Before each run the remaining lifetime must exceed N + 120 + 300
+seconds. A fetch needs more than 180 + 120 + 300 seconds. Leave time to
+fetch the evidence even on failure and always destroy and verify.
 
 From here on use the offline rig. No other listener is required. The script
 owns the services, ports, login, browser and teardown. Do not run groups
@@ -105,15 +116,15 @@ summary.zh-CN.md, wall-seconds and the per-round folders together. run.json
 names the conditions. For cards and write samples, run.json and raw.json
 include journal_mode, synchronous, fullfsync and checkpoint_fullfsync
 queried on each actual writer (main, output and machine) at open. A
-reader's settings would describe a different connection. setup and events are ordered service marks, commands.json
+reader's settings would describe a different connection.
+setup and events are ordered service marks, commands.json
 the generated requests, raw.json the observed identities, times and decisions,
 checked.json the checked measurements. The calibration also writes
 .local/perf/report.jsonl. Keep its calibration row as calibration.json
 with each group. Cite the time, imposed hold and extra observed delay
 from that row. For example the Mac Chromium calibration at
 2026-12-21T01:22:03.111Z held 1,142 ms and measured 1,156 ms extra.
-Record provisioning, compilation and teardown
-separately. An error, disappearance or interruption invalidates the whole
+Record provisioning, compilation and teardown separately. An error, disappearance or interruption invalidates the whole
 group. Preserve failure.txt or pending.json and the actual reason. If the
 outer run was interrupted, regenerate the report with
 `node crates/workriver/tests/approval-report.mjs "$group_directory" 3`.
