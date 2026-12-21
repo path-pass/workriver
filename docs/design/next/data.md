@@ -540,7 +540,7 @@ keeps it open until its process exits.
 **`command`** — the machine's command table ([services.md](services.md) section 7), in
 `machine.sqlite`. It shares the file's identity and write connection. SQLite assigns
 `seq`, the INTEGER primary key, on insert. A rollback consumes no number.
-The user chose a separate mark for each new command. The manager included
+Each new command has a separate mark. The manager included
 `mark` in the table from the start. The same insert stores a fresh id from
 `workriver_unit::new_id`, even for identical requests. Each read of the
 pending row returns its stored mark, including after a restart.
@@ -556,8 +556,8 @@ The file need not shrink. The machine reads one pending body at a time
 and sends all 41 operations this way. The local receipts survive a restart.
 Only the latest position, mark and outcome live on the main file's
 machine row (6.1), including the notice flag on a refusal. The opening
-checks the table identity alone. The user chose the mark check on replay
-on 2026-12-16 ([machines.md](machines.md) 3.3).
+checks the table identity alone. The mark check runs at replay, as in row 2
+of the plan’s first question ([machines.md](machines.md) 3.3).
 
 **`action`** — the machine service's record of its own acts (services.md 5.2, 6.2), in
 `machine.sqlite`: per order's id, the mark written before the act and the outcome beside it

@@ -171,8 +171,8 @@ marked last row. Count ordinary pages, pieces, commits and body bytes across
 all agents up to and including that commit. Each piece takes a commit of
 its own. Check the agents' order in every round and give the times of the
 first and last to finish too. Report the numbers without a pass mark.
-The user also asked how long an approval actually waits on screen. The
-time to drain a file alone cannot answer that question.
+Measure the approval wait on screen separately. The time to drain a
+file alone cannot tell when the card becomes usable.
 
 **Output, approval and messages on one computer.** The manager chose to
 run the page on the Mac in both of the repository's Playwright browsers.
@@ -532,8 +532,11 @@ logging and summary stay; the interaction marks are added. No outside monitoring
 
 ### 5.1 Approval during replay
 
-**Item 9a, one computer.** The user asked how long the card actually
-waits and chose to alternate commands and output. The manager kept the
+**Item 9a, one computer.** The L3 plan proposed alternating commands
+and output (change 10) and showing the user the measured card waits
+before switching the agent entry. On 2026-12-16 the user answered
+question 1 about command identity with «第二种» (a mark per command)
+and accepted the plan as a whole with «先这样». The manager kept the
 machine's own uplink work first and counted a Compare batch as one output
 turn (services.md 8.1). The pre-switch measurement used the machine entry
 in the process test. Both builds now use it. The two services, development
@@ -615,9 +618,9 @@ for the three rounds.
 | 20 | continuous | file | 123.652 / 129.904 / 134.425 | 129.904 | 798268 / 820101 / 854375 | 2894 |
 
 With twenty behind, the mixed groups took 401,069–436,756 ms to the
-last answer and the continuous groups 798,268–854,375 ms. The user saw
-the waits and said «继续吧» (continue). This allowed the switch to the
-machine entry. It set no new blocking tier.
+last answer and the continuous groups 798,268–854,375 ms. After seeing the waits on
+2026-12-21, the user said «继续吧» (continue). The switch followed.
+Item 9a has no blocking tier.
 
 **Mac checks, 2026-12-21.** Apple M4, arm64, 10 cores, 32 GiB, local
 disk, optimized `stand-in` build. The earlier file-card checks used the

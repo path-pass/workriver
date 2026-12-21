@@ -141,7 +141,7 @@ and one whole message. No session or user token works at this entry.
 
 **A kept command's apply is a binding of its own (L3)** ([services.md](services.md) section 7).
 M1 binds the table without exchanging command numbers. M6 checks the
-number and mark as the user chose on 2026-12-16 ([machines.md](machines.md)
+number and mark under row 2 of the L3 plan’s first question ([machines.md](machines.md)
 3.3). A command in that table is authorized as the agent its row
 names, as that agent is at the apply (its role, its scope, the states of the row it
 calls), whatever became of the token it was given with and whichever start of that agent is

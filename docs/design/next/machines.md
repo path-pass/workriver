@@ -8,7 +8,7 @@ repeats nothing they settle; it points.
 
 **Status.** The design of N5, with the user's answers of 2026-12-12 written into it.
 L1 runs both services on one computer. Section 12.1 separates its checks from later work. **N5 is built before `next` replaces `main` (decided 2026-12-12)**:
-the cutover is made once, with several machines working. The user revised Q9 on 2026-12-16 (sections 3.3 and 14). Marks:
+the cutover is made once, with several machines working. Sections 3.3 and 14 give the revised answer to Q9. Marks:
 
 - **(decided)**: a decision of the user, with where it is written.
 - **(proposed)**: this file's own: a form, a name, a way of building what was decided.
@@ -200,12 +200,14 @@ While a machine is connected, another start under its id is refused and
 the working binding stays. After a cut the first opening that passes
 the checks binds (services.md 5.3 and section 8).
 
-**At each command (M6).** The user's answer to Q9 («加», 2026-12-14)
-was superseded on 2026-12-16. The user chose row 2 («第二种») and
-accepted the plan for now («先这样»).
+**At each command (M6).** On 2026-12-14 the user answered «加» to Q9
+about starting the always-on machine's record again. On 2026-12-16
+the user answered question 1 of the L3 plan on mismatched records
+with «第二种» (row 2), superseding that answer, and accepted the plan
+as a whole with «先这样».
 Each command has its own mark. M1 carries no command numbers and there
 is no act to start the always-on machine's record again under its id.
-Changes to the data directory by hand are outside the design (user, 2026-12-16).
+See 7.3 for the scope of recovery.
 
 The machine takes only the same 41 POST routes, without a query. It
 keeps the original bytes, including files, the content type and the
@@ -226,8 +228,8 @@ A 409 gives the reason in the machine log and on each agent's own pending
 rows. Nothing overtakes the head. On reconnect the machine asks for
 the same number and mark. A reply on the old link cannot answer a new row.
 The measurements keep the opening send, binding, receipt of
-`opened` and connection separate ([perf.md](perf.md) section 5.1). The user's turn rule and the manager's count of one Compare
-batch as one turn are in services.md 8.1.
+`opened` and connection separate ([perf.md](perf.md) section 5.1). The plan proposed alternating commands and output. The manager
+counted one Compare batch as one turn (services.md 8.1).
 
 For the GET routes in permissions.md section 2 the machine opens one
 connection to `api.sock`, prefixing the path with `/api/v1/read`. The
@@ -252,7 +254,7 @@ when giving a previous answer.
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |
-| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. The machine sends nothing after such a command. Its agents' later writes stay kept on it, also after a restart (the user's choice of row 2). Other machines and the page can still write |
+| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. The machine sends nothing after such a command. Its agents' later writes stay kept on it, also after a restart (row 2 of question 1 above). Other machines and the page can still write |
 | At the position with the same mark | 200, the original decision. If `kept` is true, add a missing refusal notice in the same unit as its flag |
 | Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the operation's result or `refused` with the reason (services.md 7) |
 
@@ -842,8 +844,9 @@ the entry. A result that first comes after binding again can do that.
   the only one that is ahead, writes are taken until then.
 
 **The cost of recovery.** These are the outcomes to explain. L3 provides
-no restore procedure. The user excluded changing files by hand on
-2026-12-16 and left machine migration until after the cutover to `main`.
+no restore procedure. On 2026-12-16 the user excluded manual changes
+(«直接手动改数据不在考虑范围。有错就报错就可以了。») and proposed migration
+after cutover («人手动复制不如main切换之后提供机器迁移功能，这样就不会有手动的事了»).
 
 | Way | What the user does | What is lost |
 |---|---|---|
@@ -1195,7 +1198,7 @@ A local check does not imply a kill of each service at that point.
   permits local removal. The pause tests hold background work and resume it.
   The page tests use the development sign-in.
 
-**L3 report tests.** The user chose to check each report after commit.
+**L3 report tests.** Part 1 of the plan checks each report after commit.
 `Start`, `End` and `Sweep` are in the same `ROWS` table as the L1 cases
 and run by default. Their three controls and six cuts are in addition to
 the 16 controls and 30 cuts above. Each control forwards the whole answer
@@ -1339,15 +1342,15 @@ and above; no line was counted, and L1's is the least sure.
 |---|---|---|---|---|
 | 1 | L1 | **The user's probe (section 11 item 1): lines 1 and 3 yes.** The unit that removes the old Rust system and the unit of the retries and the frames' shapes (section 10). Item 12 is measured in it | No | 4,000, with the product's entries |
 | 2 | L2 | L1. Item 5 for output alone | No | 1,200 |
-| 2 | L3 | L2. The user's later choice is in 3.3. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
+| 2 | L3 | L2. See 3.3 for question 1 of the plan. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
 | 3 | L4 | L2 and L3 | No: a third data directory | 2,000, the page's part about half |
 | 4 | L5 | L4. **The probe's line 2 yes** (git on the always-on machine's ssh login), before it is accepted on real machines. Item 9 if `fsckObjects` is wanted | No: local paths | 1,800 |
 | 4 | L6 | L4 | No | 700 |
 | 5 | L7 | L5 (the push over `ssh://`). Item 1's first half and item 2's method are shown by its own `sshd` | No | 1,200 |
 | 6 | L8 | L7 | **Yes: three instances, and one command on the user's own machine** | No product code; the scripts of the acceptance, about 300 |
 
-On 2026-12-16 the user allowed only the plans for L2 and L3 to run in
-parallel. L3 followed L2. L5 and L6 may be built together. L1 is the one
+The L3 plan (change 7) allows only planning in parallel for L2 and
+L3. Implementation of L3 followed L2. L5 and L6 may be built together. L1 is the one
 that cannot be divided further than its plan finds: the trait and its callers change
 together. **From L1 to L5 the diff is read as built**, at the place on the data
 service's own computer (section 10): a line of another machine has no code on the page
@@ -1421,7 +1424,7 @@ Section 12.1 gives the stage of each change. The rule for command numbers is in 
 
 Q1 to Q8 were answered on 2026-12-12; each is kept as it was asked, with its answer
 under it, and the body above is written by the answers. Q8 came from a measurement and
-is not N5's alone: it holds on one computer, for what is built today. The user changed the answer to Q9 on 2026-12-16.
+is not N5's alone: it holds on one computer, for what is built today. Q9 records the change of 2026-12-16.
 
 **Q1. Should the page show an agent's work before it is committed?** *(**Answered 2026-12-12:
 committed code only; uncommitted work on the page is put aside until after next is on
@@ -1535,7 +1538,8 @@ one call of the review's model for the command. (c) is not chosen now and stays 
 way. (b) is not taken.***
 
 **Q9. Can the always-on machine start its record again under the same id?**
-No. The user replaced «加» (2026-12-14) with «第二种» (2026-12-16).
+No. The user’s «第二种» on question 1 of the L3 plan (2026-12-16)
+supersedes «加» on Q9 (2026-12-14). See 3.3 for the choices.
 M1 still checks the table identity. It compares neither the highest
 number assigned nor the highest answer saved. A reversal can therefore
 go unnoticed at opening. M6 checks the number and the command's own
