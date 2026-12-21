@@ -23,6 +23,7 @@ if (meta) {
   lines.push(`${meta.kind === 'tool' ? '普通工具' : '文件改动'}，${mode}。${meta.count ? meta.count + ' 个 agent 各积压 ' + meta.rows + ' 行' : '无积压'}。`,
     `${meta.platform} ${meta.arch}，${meta.cpus} 个逻辑核，${(meta.memory / 2 ** 30).toFixed(1)} GiB，Chromium ${meta.browser}。使用带测试入口的优化构建、模拟程序。`,
     '首次显示和同意可用都由浏览器逐帧采样。首次显示要求卡片中心能命中。暂停让全部积压排在卡片前，模拟积压最多的情形。轮换时写入者响应拒绝通知也会增加输出。',
+    '写入校准的两批请求没有交错，批次波动会影响差值，正差只作观测开销的粗略上界，负差不能说明加速。校准未覆盖卡片测试每次记录事件时打开、追加和关闭文件的开销。',
     '有积压时，从发出开场和接通算的两列都含测试主动暂停扫描的时间（加载页面、发消息、等卡片提交），产品不会这样暂停。无积压时从卡片提交算放行。', '')
 }
 const frames = rounds.map(x => x.r?.frameMs).filter(ms => ms > 0)

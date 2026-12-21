@@ -163,3 +163,9 @@ queue returns the final answer directly. Keep the raw microseconds and
 the median, nearest-rank p95 and maximum in milliseconds. NOOP reads
 observe checkpoint progress and WAL restarts without forcing a flush.
 Multiple advances between reads may be indistinguishable.
+
+The control and timed batches are separate. Use a positive difference
+only as a rough upper estimate of observation cost subject to batch drift.
+A negative difference does not establish a speedup. Neither covers the
+open, append and close for every event in the card runs. Do not subtract
+these differences from a browser wait.
