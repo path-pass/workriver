@@ -572,8 +572,13 @@ do_put() {
   fi
   build_ready 900
   if [ "$(m browser)" = 1 ]; then
-    page+=" && node_modules/.bin/playwright install chromium"
+    # Keep the install log out of SSM's bounded stdout ahead of the digests.
+    page="exec >&2; $page && node_modules/.bin/playwright install chromium"
     probe="
+$BUILD_UNIT -- $BUILD_ENV CARGO_NET_OFFLINE=true bash -ec 'mkdir -p .local/perf/approvals
+sha256sum ../pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell \
+  ../pw-browsers/chromium-*/chrome-linux-arm64/chrome ../pw-browsers/ffmpeg-*/ffmpeg-linux > .local/perf/approvals/browser.sha256
+cat .local/perf/approvals/browser.sha256'
 $BUILD_UNIT -- $BUILD_ENV CARGO_NET_OFFLINE=true node -e 'require(\"./frontend/web/node_modules/@playwright/test\").chromium.launch({headless:true}).then(async b=>{await b.newPage(); await b.close()})'"
   fi
   git -C "$repo" archive --format=tar.gz "$commit" -- . ':(glob,exclude)**/.env' ':(glob,exclude)**/.env.*' > "$archive"

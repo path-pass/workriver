@@ -104,7 +104,9 @@ case "${1:-}" in
         if [[ $1 == smoke ]]; then ROWS=6000 COMMANDS=10 rounds=1; fi
         SAMPLE_DIR=$(mktemp -d "$out/$1-$2-$3-$4.XXXXXX")
         echo "$SAMPLE_DIR"
-        if [[ -f $out/calibration.json ]]; then cp "$out/calibration.json" "$SAMPLE_DIR/"; fi
+        for record in calibration.json browser.sha256; do
+            if [[ -f $out/$record ]]; then cp "$out/$record" "$SAMPLE_DIR/"; fi
+        done
         SECONDS=0
         for ((i=1;i<=rounds;i++)); do
             if ! (set -e; run approval.perf); then

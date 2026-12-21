@@ -882,6 +882,10 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   `node_modules/.bin/playwright install chromium` through that proxy. Playwright pins Chrome
   and its headless shell to 159.0.8154.6 (1255) and FFmpeg to 1013. It checks the download
   length for non-chunked replies and unpacks the archives. There is no pinned checksum.
+  Before launch, the offline unit as `wrbuild` prints SHA-256 digests of the installed
+  chrome-headless-shell, chrome and ffmpeg-linux into `steps/put.out` and saves the same
+  list in `.local/perf/approvals/browser.sha256`. The runner copies it into each group.
+  These identify what was installed. They do not authenticate the downloads.
   Before `put` records success the offline run unit opens a blank page and closes Chromium.
   Like the measurement it uses Playwright's default (`--no-sandbox`). Use only our own page.
   A compromised renderer could act as `wrbuild` inside the unit, including writing the checkout.

@@ -159,7 +159,7 @@ s = json.load(open(sys.argv[1]))
 assert s["launch"]["user-data"].endswith("+90") and s["launch"]["instance-type"] == "c7g.2xlarge"
 assert "node-v24.16.0" in s["scripts"][0] and "pnpm@12.18.0" in s["scripts"][0]
 assert "pnpm install --frozen-lockfile" in s["scripts"][-1]
-assert all("playwright" not in cmd.lower() and "storage.googleapis.com" not in cmd for cmd in s["scripts"])
+assert all("browser.sha256" not in cmd and "playwright" not in cmd.lower() and "storage.googleapis.com" not in cmd for cmd in s["scripts"])
 PY
   ok "build: terminate and timer checked, resumed type and lifetime, optional page pins"
   W=$t/browser; export FAKE_AWS_STATE=$t/browser.json
@@ -177,10 +177,14 @@ install, probe = put.split("</root/source.tar.gz\n")
 assert install.index("--uid=wrbuild") < install.index("HTTPS_PROXY=") < install.index("pnpm install") < install.index("node_modules/.bin/playwright install chromium")
 assert "--with-deps" not in put and "chromium.launch" in probe and "newPage()" in probe
 git_probe = next(l for l in setup.splitlines() if l.endswith(" git --no-lazy-fetch version"))
-assert probe.startswith(git_probe.split(" git --")[0] + " node -e ")
+unit = git_probe.split(" git --")[0]
+assert probe.startswith(unit + " bash -ec ") and ("\n" + unit + " node -e ") in probe
+assert "sha256sum " in probe and "cat .local/perf/approvals/browser.sha256" in probe
+for path in ("chrome-headless-shell-linux-arm64/chrome-headless-shell", "chrome-linux-arm64/chrome", "ffmpeg-linux"):
+    assert path in probe
 assert all("PLAYWRIGHT_BROWSERS_PATH=/home/wrbuild/pw-browsers" in cmd for cmd in (install, probe, run))
 PY
-  ok "build: resumed browser option, proxy, packages, install, offline launch and run"
+  ok "build: resumed browser option, proxy, packages, install, executable hashes, offline launch and run"
   if [ -n "${EC2_TEST_RECORD:-}" ]; then
     sed "s|$t|DRY|g" "$FAKE_AWS_LOG" >"$EC2_TEST_RECORD"
   fi

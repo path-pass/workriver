@@ -22,7 +22,8 @@ and `ACCEPT_MAX_MIN=420`. Allow 20 minutes for setup, 15 for put, 60 for
 prepare, 10 for check and smoke together and about 186 for the 18 groups
 below. That leaves 129 minutes for boot, transfers, inspection and drift.
 The rig sets `PLAYWRIGHT_BROWSERS_PATH`. `put` installs Chromium and checks
-a blank page offline.
+a blank page offline. Keep browser.sha256 with each group and compare it
+with the three executable digests in the rig's steps/put.out.
 
 Prefix each invocation below with `ACCEPT_SECONDS=N rig run --`. Reserve
 3600 seconds for prepare, 900 each for check, smoke and groups with zero
