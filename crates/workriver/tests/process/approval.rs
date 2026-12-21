@@ -1,5 +1,5 @@
 //! The two roles for perf/approval.perf.ts. Keep the development seed, hosts,
-//! browser sign-in and shutdown. Only this test enables local agent requests.
+//! browser sign-in and shutdown.
 use std::{env, fs, io::Write, path::PathBuf, sync::{Arc, OnceLock}};
 use workriver::{agents::sidecars::Gates, dev, machine::Machine, node};
 use workriver_sidecar::testing::measure_mark;
@@ -22,16 +22,9 @@ fn mark(dir: &std::path::Path, timing: bool, event: &str) {
     fs::OpenOptions::new().append(true).open(dir.join("events")).unwrap().write_all(line.as_bytes()).unwrap();
 }
 
-// Read each writer itself. A separate connection has its own synchronous and flush settings.
-fn settings(c: &workriver::store::rusqlite::Connection) {
-    let file = std::path::Path::new(c.path().unwrap()).file_name().unwrap().to_str().unwrap();
-    let mode: String = c.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
-    let get = |key| c.pragma_query_value(None, key, |r| r.get::<_, i64>(0)).unwrap();
-    let values = serde_json::json!({
-        "journal_mode": mode, "synchronous": get("synchronous"),
-        "fullfsync": get("fullfsync"), "checkpoint_fullfsync": get("checkpoint_fullfsync"),
-    });
-    fs::write(DIR.get().unwrap().join(format!("{file}.json")), values.to_string()).unwrap();
+fn settings(path: &std::path::Path, values: &workriver::store::FlushSettings) {
+    let file = path.file_name().unwrap().to_str().unwrap();
+    fs::write(DIR.get().unwrap().join(format!("{file}.json")), serde_json::json!(values).to_string()).unwrap();
 }
 
 pub fn run() -> anyhow::Result<()> {
