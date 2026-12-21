@@ -19,7 +19,7 @@ const mode = process.env.APPROVAL
 const kind = process.env.KIND ?? 'tool'
 
 async function sample(page: Page, data: string, out: string, decline: boolean) {
-  const { dir, log, a, writer, load, fifo, until } = await prepare(data, out, count, each, mode === 'output')
+  const { dir, log, a, writer, load, fifo } = await prepare(data, out, count, each, mode === 'output')
   const main = join(data, 'workriver.sqlite')
   const events = () => readFileSync(log, 'utf8').trim().split('\n').map(s => s.split(' '))
   // Only live starts owe output. Other seed files can be finished already.
@@ -28,7 +28,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
   if (count) fifo('resume')
   const t = await start(data)
   try {
-    await until(([, k]) => k === 'walked')
+    await t.until(([, k]) => k === 'walked')
     const settings = writeSettings(dir)
     const meta = join(out, 'run.json')
     writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, 'utf8')), settings }))
@@ -43,7 +43,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
     const previous = count ? heads.get(a.id)! - rows : Number(head)
     if (!count) {
       const position = one(join(data, 'output.sqlite'), 'SELECT seq FROM output_file WHERE agent_id=? AND file=?', a.id, String(file))
-      if (!position || Number(position.seq) < previous) await until(([, k, id, n]) => k === 'copy' && id === a.id && Number(n) >= previous)
+      if (!position || Number(position.seq) < previous) await t.until(([, k, id, n]) => k === 'copy' && id === a.id && Number(n) >= previous)
     }
     const calibration = mode === 'calibrate'
     if (calibration && !decline) await page.exposeFunction('painted', () => writeFile(join(dir, 'resume'), 'go'))
@@ -57,7 +57,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
     expect(posted.status).toBe(200)
     const pending = () => one(main, "SELECT id,card,request,generation FROM approval WHERE agent_id=? AND state='pending' AND kind=? ORDER BY rowid DESC LIMIT 1", a.id, kind)
     let after = false
-    await until(([, k, id]) => {
+    await t.until(([, k, id]) => {
       if (k !== 'message') return false
       if (after) return pending()?.card === id
       after = id === posted.body.message.id
@@ -84,7 +84,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
           a.id, String(file), String(row.request))).toBeUndefined()
         writeFileSync(join(out, 'decline.json'), JSON.stringify({ ...approval, settings }))
         await writeFile(join(dir, 'resume'), 'go')
-        await until(([, k]) => k === 'released')
+        await t.until(([, k]) => k === 'released')
         return
       }
     }
@@ -106,7 +106,7 @@ async function sample(page: Page, data: string, out: string, decline: boolean) {
     const prior = one(source, "SELECT count(*) AS n,sum(length(CAST(body AS BLOB))) AS bytes FROM event WHERE seq<? AND seq>? AND kind<>'frame'", String(seq), String(previous))
     const waiting = new Map(heads)
     let saved = 0
-    await until(([, k, id, n]) => {
+    await t.until(([, k, id, n]) => {
       if (k === 'saved') saved = Number(id)
       if (k === 'copy' && Number(n) >= waiting.get(id)!) waiting.delete(id)
       return !waiting.size && saved === load.entries.length

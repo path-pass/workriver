@@ -152,7 +152,9 @@ export async function start(data: string) {
   expect(port).not.toBe(47820)
   if (process.platform === 'darwin') expect(spawnSync('lsof', ['-nP', '-iTCP:' + port]).status).toBe(1)
   process.env.SAMPLE_PORT = String(port)
-  return target(data)
+  const t = await target(data)
+  const until = (done: (e: string[]) => boolean) => untilEvent(join(data, 'measure/events'), done, t.exited)
+  return { ...t, until }
 }
 
 export async function leads(t: Service, ids: string[] = []) {
@@ -173,7 +175,6 @@ export async function leads(t: Service, ids: string[] = []) {
 export async function prepare(data: string, out: string, count: number, each: number, outputOnly: boolean) {
   const dir = join(data, 'measure')
   const log = join(dir, 'events')
-  const until = (f: (e: string[]) => boolean) => untilEvent(log, f)
   const fifo = (name: string) => execFileSync('mkfifo', [join(dir, name)])
   mkdirSync(dir)
   // Keep appends outside the run unit’s private tmp even if the worker dies.
@@ -186,14 +187,14 @@ export async function prepare(data: string, out: string, count: number, each: nu
     expect(readFileSync(log, 'utf8')).toContain(' bound ')
     ;[a, writer] = await leads(setup)
     load = await workload(setup, writer, count, each, outputOnly)
-    await until(([, k]) => k === 'walked')
+    await setup.until(([, k]) => k === 'walked')
     await writeFile(join(dir, 'cut'), 'go')
-    await until(([, k]) => k === 'left')
+    await setup.until(([, k]) => k === 'left')
     await load.fill()
   } finally {
     await setup.stop()
   }
   rmSync(join(dir, 'cut'))
   writeFileSync(join(out, 'setup'), readFileSync(log))
-  return { dir, log, a, writer, load, fifo, until }
+  return { dir, log, a, writer, load, fifo }
 }

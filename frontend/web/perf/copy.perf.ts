@@ -136,7 +136,7 @@ async function other(page: Page) {
   return { id: seen.id, at: seen.at, ms: seen.at - Number(marks[0][0]) }
 }
 
-const untilMark = (done: (event: string[]) => boolean) => untilEvent(trace('events'), done)
+const untilMark = (done: (event: string[]) => boolean) => untilEvent(trace('events'), done, t.exited)
 
 async function reply(page: Page | undefined, previous?: string) {
   const hold = previous !== undefined
@@ -570,45 +570,48 @@ test('messages, close and one more command during resend', async ({ page, browse
     execFileSync(BINARY, ['seed', '--data', data, '--profile', 'small', '--seed', '1'])
     const each = Number(process.env.COMMANDS)
     const batch = await prepare(data, out, count, each, false)
-    const { writer, load, fifo, until } = batch
+    const { writer, load, fifo } = batch
     heads = history(data, writer.id, count, rows, false, load.workers)
     writeFileSync(batch.log, '')
     writeFileSync(trace('resend'), '')
     fifo('resume')
     t = await restart(data)
     finished = false
-    await until(([, k]) => k === 'walked')
-    await leads(t, [batch.a.id, writer.id])
-    a = (await t.d.api.get('/api/agents/' + batch.a.id)).agent
-    await open(page, false)
-    await writeFile(trace('resume'), 'go')
-    await until(([, k]) => k === 'saved')
-    await until(([, k, id, n]) => k === 'copy' && +n > heads.get(id)! - rows)
-    const seq = count * each + 1
-    const extra = await feed(t, writer, load.entries, 1)
-    expect(extra.gaps).toEqual([])
-    const close = await closeAnother()
-    const pairs = []
-    for (let i = 0; i < (smoke ? 4 : 53); i++) {
-      await idle()
-      const { mine, otherSession } = await messagePair(page)
-      pairs.push({ ...mine, otherSession })
+    await Promise.race([measureTraffic(), t.exited!])
+    async function measureTraffic() {
+      await untilMark(([, k]) => k === 'walked')
+      await leads(t, [batch.a.id, writer.id])
+      a = (await t.d.api.get('/api/agents/' + batch.a.id)).agent
+      await open(page, false)
+      await writeFile(trace('resume'), 'go')
+      await untilMark(([, k]) => k === 'saved')
+      await untilMark(([, k, id, n]) => k === 'copy' && +n > heads.get(id)! - rows)
+      const seq = count * each + 1
+      const extra = await feed(t, writer, load.entries, 1)
+      expect(extra.gaps).toEqual([])
+      const close = await closeAnother()
+      const pairs = []
+      for (let i = 0; i < (smoke ? 4 : 53); i++) {
+        await idle()
+        const { mine, otherSession } = await messagePair(page)
+        pairs.push({ ...mine, otherSession })
+      }
+      const waiting = new Map(heads)
+      let saved = 0
+      await untilMark(([, k, id, n]) => {
+        if (k === 'left') throw Error('unexpected disconnect')
+        if (k === 'saved') expect(+id).toBe(++saved)
+        if (k === 'copy' && +n >= waiting.get(id)!) waiting.delete(id)
+        return !waiting.size && saved === seq
+      })
+      const { commands, expected } = outcomes(data, load.entries)
+      expect(commands).toEqual(expected)
+      writeFileSync(join(out, 'traffic.json'), JSON.stringify({
+        browserName, smoke, settings: writeSettings(trace()), platform: platform(), release: release(),
+        arch: arch(), cpus: cpus().length, memory: totalmem(), heads: Object.fromEntries(heads), rows, count, each,
+        begin: extra.start, received: extra.end, seq, close, pairs, commands, expected,
+      }))
     }
-    const waiting = new Map(heads)
-    let saved = 0
-    await until(([, k, id, n]) => {
-      if (k === 'left') throw Error('unexpected disconnect')
-      if (k === 'saved') expect(+id).toBe(++saved)
-      if (k === 'copy' && +n >= waiting.get(id)!) waiting.delete(id)
-      return !waiting.size && saved === seq
-    })
-    const { commands, expected } = outcomes(data, load.entries)
-    expect(commands).toEqual(expected)
-    writeFileSync(join(out, 'traffic.json'), JSON.stringify({
-      browserName, smoke, settings: writeSettings(trace()), platform: platform(), release: release(),
-      arch: arch(), cpus: cpus().length, memory: totalmem(), heads: Object.fromEntries(heads), rows, count, each,
-      begin: extra.start, received: extra.end, seq, close, pairs, commands, expected,
-    }))
   } finally {
     if (!finished) await t.stop()
     rmSync(dir, { recursive: true })

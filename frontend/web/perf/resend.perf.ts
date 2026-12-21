@@ -111,7 +111,7 @@ test('every command, notice and history after reconnect', async () => {
     mkdirSync(join(root, 'home'))
     execFileSync(BINARY, ['seed', '--data', data, '--profile', 'small', '--seed', '1'])
     const seed = Date.now()
-    const { dir, log, writer, load, until } = await prepare(data, out, count, each, !each)
+    const { dir, log, writer, load } = await prepare(data, out, count, each, !each)
     const prepared = Date.now()
     const machine = join(data, 'agents/machine.sqlite')
     save('requests', requests(machine, load.entries))
@@ -135,7 +135,7 @@ test('every command, notice and history after reconnect', async () => {
       const waiting = new Set(ids)
       let saved = 0, walked = false
       try {
-        await until(([, k, id, n]) => {
+        await t.until(([, k, id, n]) => {
           if (k === 'left') throw Error('unexpected disconnect')
           if (k === 'walked') walked = true
           if (k === 'saved') assert.equal(+id, ++saved)

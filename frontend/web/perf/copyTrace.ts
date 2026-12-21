@@ -3,12 +3,13 @@ import { closeSync, openSync, readSync, watch } from 'node:fs'
 
 // Observe the successful commit before asking for exactly this row. Watch
 // before checking so the notification cannot be lost between check and wait.
-export function untilEvent(path: string, done: (event: string[]) => boolean) {
-  return new Promise<void>((resolve, reject) => {
-    const fd = openSync(path, 'r')
+export function untilEvent(path: string, done: (event: string[]) => boolean, exited?: Promise<never>) {
+  const fd = openSync(path, 'r')
+  let changes: ReturnType<typeof watch>
+  const found = new Promise<void>((resolve, reject) => {
     const buffer = Buffer.alloc(16384)
     let partial = ''
-    const changes = watch(path, read)
+    changes = watch(path, read)
     function read() {
       try {
         for (;;) {
@@ -19,16 +20,16 @@ export function untilEvent(path: string, done: (event: string[]) => boolean) {
           for (const line of lines) {
             const event = line.split(' ')
             if (['failed', 'retry', 'unsaved'].includes(event[1])) throw Error(line)
-            if (done(event)) {
-              changes.close()
-              closeSync(fd)
-              return resolve()
-            }
+            if (done(event)) return resolve()
           }
         }
-      } catch (e) { changes.close(); closeSync(fd); reject(e) }
+      } catch (e) { reject(e) }
     }
     read()
+  })
+  return (exited ? Promise.race([found, exited]) : found).finally(() => {
+    changes?.close()
+    closeSync(fd)
   })
 }
 
