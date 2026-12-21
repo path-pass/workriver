@@ -591,11 +591,9 @@ fn the_machine_gives_its_sidecars_its_own_port_not_the_page_port() {
     assert!(serve.port != 0 && listens(serve.port));
     let id = manager_up(&data, &serve);
     // The sidecar connected (the manager is up), to the port in its launch settings.
-    let launch = std::fs::read_to_string(data.join("agents").join(&id).join("launch.json")).unwrap();
-    let file: serde_json::Value = serde_json::from_str(&launch).unwrap();
-    assert_eq!(file["port"], serve.port);
-    assert!(launch.contains("127.0.0.1:"));
-    assert!(!launch.contains(&format!("127.0.0.1:{}/", serve.port)));
+    let launch = workriver_sidecar::launch::Launch::read(&data.join("agents").join(&id)).unwrap();
+    assert_ne!(launch.port, serve.port);
+    assert_eq!(launch.daemon, format!("ws://127.0.0.1:{}/api/sidecar", launch.port));
 }
 
 #[test]

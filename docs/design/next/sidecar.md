@@ -192,7 +192,7 @@ In this order, without waiting for the child, **and with the agent's lock held f
    | `harness`, `harness_path` | The harness and the executable of `machine_harness.path` |
    | `model?`, `dir`, `resume?` | What it is started with; `resume` is `agent.session` |
    | `daemon` | The machine service's address, `ws://127.0.0.1:<port>/api/sidecar` |
-   | `home`, `port` | The data directory and the local API's port, for the agent's command line. **The port is not changed while an agent runs**: it is in this file and in the harness's environment, and neither is read again. A machine service that starts again, on any port, ends every sidecar of before (2.1), and the agents started again are given its port |
+   | `home`, `port` | The machine's data directory and the same loopback port as `daemon` in both builds. **The port is fixed while an agent runs.** A machine service that starts again, on any port, ends every sidecar of before (2.1), and the agents started again are given its port |
    | `path` | The login shell's PATH of 2.1 |
    | `marker` | `<agent id>/<generation>/<tag>` (section 6.2) |
 3. Start `workriver host --lock-fd N <that directory>`: the machine service's own executable, in a session
@@ -310,7 +310,7 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   | `PATH` | The directory of the sidecar's own executable, then `path` of `launch.json`: `workriver` in the agent's shell is the machine service's own version (measured: a tool found our command only when its directory was on the inherited PATH) |
   | `WORKRIVER_TOKEN` | The agent's token |
   | `WORKRIVER_AGENT` | The marker |
-  | `WORKRIVER_HOME`, `WORKRIVER_PORT` | For the command line; names as `cli` reads them. With `WORKRIVER_TOKEN` **[two-way]**: a shell does not outlive its start, and every start ends with its machine service (2.1) |
+  | `WORKRIVER_HOME`, `WORKRIVER_PORT` | From `home` and `port`. The agent client reads only the port and `WORKRIVER_TOKEN`. These names are **[two-way]** as a shell does not outlive its start, and every start ends with its machine service (2.1) |
   | Removed | `WORKRIVER_SIDECAR_TOKEN`, `WORKRIVER_AGENT_TOKEN`, and what the adapter lists as the harness's own per-session variables (a machine service started from inside an agent's shell must not pass that agent's on) |
 - For L3 the machine keeps the two tokens with the child in memory. Only
   the agent token gives the agent's name and start for a local command.
@@ -323,10 +323,10 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   one without letting a deadline kill miss it. Losing a connection
   alone changes neither. Once accepted, a row goes by the identity in
   the row even after this right ends. A new machine process ends old
-  sidecars before listening and takes no tokens from files. Tests
-  assemble the local routes. The machine listener still takes only the
-  sidecar upgrade. The separate development build still directs agent
-  requests to the data service.
+  sidecars before listening and takes no tokens from files. The machine
+  listener takes the sidecar upgrade and the agent requests of
+  [permissions.md](permissions.md) section 2. A development harness
+  uses the same entry as a product harness.
 - **Before** it starts the harness the sidecar writes `harness.json` (temporary name,
   renamed) with `generation` (the start number) alone: "a harness of this start is being started". Right
   after the start it writes it again with `generation`, `pid`, `start` (the process's

@@ -12,7 +12,7 @@ fn command(home: &Path) -> Command {
 
 #[test]
 #[ignore = "tests/product.sh runs the isolated release build"]
-fn only_the_two_public_entries_and_a_host_with_its_lock() {
+fn only_kept_and_the_two_services_are_public_and_host_needs_its_lock() {
     let tmp = TempDir::new().unwrap();
     let run = |args: &[&str], status| {
         let out = command(tmp.path()).args(args).output().unwrap();
@@ -22,7 +22,8 @@ fn only_the_two_public_entries_and_a_host_with_its_lock() {
     let help = run(&["--help"], 0);
     let commands: Vec<_> = help.split_once("Commands:").unwrap().1.lines()
         .take_while(|line| !line.starts_with("Options:")).filter_map(|line| line.split_whitespace().next()).collect();
-    assert_eq!(commands, ["serve", "machine"]);
+    assert_eq!(commands, ["kept", "serve", "machine"]);
+    assert!(run(&["kept"], 2).contains("this command is for an agent workriver started"));
     for arg in ["seed", "--fake-harness", "open", "status"] {
         assert!(run(&[arg], 2).contains(arg));
     }

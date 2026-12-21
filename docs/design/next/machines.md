@@ -209,9 +209,11 @@ Changes to the data directory by hand are outside the design (user, 2026-12-16).
 The machine takes only the same 41 POST routes, without a query. It
 keeps the original bytes, including files, the content type and the
 sender it found from the running child. No caller headers give the
-sender or travel with the command. A numbered local read returns only
-that agent's metadata and result. The local routes are assembled by
-tests until the port changes.
+sender or travel with the command. The machine serves these routes and
+the reads of permissions.md section 2 beside the sidecar upgrade on
+one loopback port. Both builds give that port to the harness in
+`WORKRIVER_PORT`. The machine answers the caller's list and numbered
+receipt locally, even during a cut (R25).
 
 On 2026-12-20 the manager kept the opening order of section 3.4 for
 commands too. Bind the machine, receive `opened`, mark the link connected,
@@ -404,21 +406,20 @@ the file is. This is not N5's alone: it holds on one computer, for what is built
 
 | | Where |
 |---|---|
-| The command line gives the machine service the agent's token. The machine passes it on for a read. A kept write carries the agent and start from its row | services.md sections 4 and 7 |
+| The command line gives the machine service the agent's token. Only a forwarded read passes it on. A kept write carries the agent and start from its row | services.md sections 4 and 7 |
 | "An agent's command line talks to its own machine's service, which passes it on." | services.md:402; runtime.md:44 |
-| The token is "In its environment (`WORKRIVER_TOKEN`)"; `WORKRIVER_HOME` and `WORKRIVER_PORT` are "For the command line"; the port is "the local API's port, for the agent's command line" | runtime.md:157; sidecar.md:294-296, :180 |
+| The client takes `WORKRIVER_TOKEN` and `WORKRIVER_PORT` from the harness's environment. It does not read `WORKRIVER_HOME` or try the page's sign-in | runtime.md 4.1, sidecar.md 2.4, agents-cli.md 4 |
 | Codex's tool shell is given the five variables by `config.shell_environment_policy`; measured (M19) that they reach the tool | sidecar.md:1178-1179, :4535 |
 | Every Codex agent is started and resumed with `sandbox: "workspace-write"`, `approvalPolicy: "on-request"`, `approvalsReviewer: "auto_review"` | sidecar.md:1205-1206; held by a test of the adapter (`workriver-sidecar`, `tests/codex.rs`) |
 | M16, a command to "a listener of the test on 127.0.0.1": "with no request the sandbox kept the command off the network (exit 7, no connection), and the same command with full access reached the listener" | sidecar.md:4532 |
 | A tool the client registers: "workriver registers none: an agent reaches workriver by its command line". Refused | sidecar.md:1344 |
 | Claude is started with `--permission-mode auto` and no setting of a sandbox; the user's and the project's own Claude settings apply | sidecar.md:1703, :1972 |
 
-So the path is a plain HTTP request from the tool's shell to `127.0.0.1`, and **no file
-says how it leaves a sandbox**. Nothing in the files, the guide or the recipes tells an
-agent to ask for the command to be run outside; no network is allowed by any setting
-workriver gives; M16 recorded that such a connection is refused and was read for the
-approval it tested, not for this. No test, scripted or real, has a harness's tool reach
-the service: the tests that come nearest print the five variables.
+The tool's shell makes a plain HTTP request to `127.0.0.1`. Workriver
+sets no rule allowing the network. M16 measured the refusal. In L3 a
+failed connection gives exit 3 and tells the agent how to run the
+command outside a sandbox. The scripted harness reaches the machine
+listener directly. Its tests do not exercise a model's sandbox.
 
 **What that makes of each harness, measured.**
 
@@ -439,7 +440,7 @@ Nothing else is built now.
 | When the review denies | The page shows the card "approve one retry", open for 1 minute (sidecar.md 5.1). Not answered, the command did not run; the agent sees that it failed and may try again. What it meant to record is missing until it does |
 | When the review cannot answer | Seen in one run: the review's model was not allowed on the account (403), every request was denied, eight cards in 240 s. The account must be allowed the review's model, or no workriver command of a Codex agent arrives. Said where a machine's harnesses are set up |
 | What a compromised agent gains | Nothing: it asks as any command asks, and the review decides. Its token is the same |
-| What was measured, and what was not | The runs are the cases `own_cli` and `own_cli_hint` of accept.md section 3.1, **a file of branch `next` that this branch does not hold** (it was added there after this one was cut); the runs' own archives are kept outside the repository, as that file says. They are with a real Codex 0.174.0 and a real model on one instance. In them the command was a `curl` to the local API and the sentence was in the prompt. **Not measured**: the sentence in the guide, and the workriver command line itself. L3's acceptance runs exactly that (12.1) |
+| What was measured, and what was not | The runs are the cases `own_cli` and `own_cli_hint` of accept.md section 3.1, added on branch `next` after the design was written; the runs' own archives are kept outside the repository, as that file says. They are with a real Codex 0.174.0 and a real model on one instance. In them the command was a `curl` to the local API and the sentence was in the prompt. **Not measured**: the sentence in the guide, and the workriver command line itself. L3's acceptance runs exactly that (12.1) |
 
 **Not chosen now, and kept as a later way (C)**: one tool that each adapter registers
 at a start, whose one argument is a workriver command's argument list; a call of it
@@ -1128,7 +1129,7 @@ the user's ssh is: no key, no host, no configuration, no sign-in of theirs.**
 | **L1** Two processes without ssh | The product entries, local settings and row, project directories, M0 to M5, M8, process lists (O6/M9), O1 to O5 except behaviour tests | The cuts and separate checks below. Both launch orders and a single shared directory too. W33 checks selected programs and confirms again. The product build excludes test code. See [product-path.md](product-path.md) 7 for progress |
 | **C3** Password sign-in | Form, stored sessions and password command over the socket file | While paused, sign in and out and change the password. Z0 checks the first screen |
 | **L2** The output at the data service (step 6) | The sender; the two tables; the page's read from them | A backlog built while the machine service is stopped, then sent; killed in the middle of a page; a row larger than a page; nothing stored twice, nothing missing, in order. Check section 11 item 12. The manager left a new file and a file going back to L4, when the disks can differ |
-| **L3** An agent's commands (step 7) | The command table, M6 for all 41 writes, the mark and one decision, and the refusal notice. The machine sends from its table. Tests assemble the local routes. The port change is still to come | Section 3.3. Check each write and its repeat, a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
+| **L3** An agent's commands (step 7) | The command table, M6 for all 41 writes, the mark and one decision, and the refusal notice. The machine sends from its table. Both builds use the machine listener. The agent can query it with `workriver kept [N]` | Section 3.3. Check each write and its repeat, a post and its delivery in the same commit as the answer, rollback and panic, a disconnected late copy, a pause, the sender's machine and blind thread, a refusal whose first answer was lost, and a repeated number with a different mark |
 | **L4** A second machine | `machine add` and `remove`; an intent delegated to another machine runs there; W2a and its warning; load and `raw`, the removal of the local filter on work reads, refusal on the card; `heard_at` and everything of "cut off" and "not connected yet" on the page; the 2 minutes | A third directory as the second machine. "Cut off" is that machine service stopped, or its connection closed by the test. The page's e2e against the two. Check the two-minute reminder even for work assigned before the first connection. Check `heard_at` at creation, connection, disconnect and restart (7.1), including during a pause |
 | **L5** The mirror | The list of lines; the look and its three askers; the base resolved on the machine; the push; the observation; the page's read from the mirror and its line of 5.6 | Real git, local paths. A commit, an amend, a rebase, a merge into the base; a base that is behind its upstream (A5a's case, the same `from` as before L5); a line with no base; a branch not made yet; a branch and a base named to look like an option; a push stopped in the middle; a shallow clone; two machines pushing lines of one repository; a hook in the account's git configuration that must not run; a mirror removed while the link stays up and no line has a new commit: the page's read of the code makes it and has the list sent again, and every line is there at the next read, with no push having failed and no new opening; an observation of a line of another machine's list changes nothing; git taken off the `PATH`: the service starts, the code view says why, everything else works. **The place (5.8)**: with the line, every mirror is made in the place and nothing under the data directory; with a place that is not there at the start, the service starts, a message is delivered and a task recorded, a push answers `why`, the page's read answers the line, and the place still is not there afterwards (nothing made it); the place then made: the reported failure makes the mirror, the next look pushes, the code is read; a place taken away while mirrors are in it and put back: the read fails with the line, then reads again with no push |
 | **L6** A message's files | Section 6 | A file fetched once and found again; a hash that differs; the machine service stopped in the middle of a file; **a message with files not here yet, and a later message that waits behind it; a stop and a close that do not wait**; a fetch that fails for a full disk is asked again at the minute, with no new binding, and arrives when there is room, and the cuts of 12.1 not cut in L1 |
@@ -1239,6 +1240,13 @@ of findings, a failed local save and a post at the body limit. Hold a
 complete request until the machine times out and the socket closes.
 Wait for that first copy to commit before passing the repeat on.
 
+**L3 agent entry.** The entry tests compare the launch port with the
+sidecar address and the page port. They check the scripted harness's
+own receipts, including refusals, and read an unanswered command with
+the data service stopped. The browser tests follow a teamlead's task
+through delivery and a manager's to-do through its start. The link
+tests and the approval measurement use the same machine listener.
+
 **L3 command commits.** In `--link all` each point runs first with one
 directory and then with separate directories, with its unbroken control
 before the cuts. The tests start the two services, a teamlead and a worker
@@ -1277,9 +1285,8 @@ unanswered. The data service records the refusal of the replay without
 giving out the other result or adding a notice. Check the machine log
 and both agents' own lookups before and after each restart.
 
-**L3 cutover still to check.** Change the port, exercise the agent command
-line including `workriver kept` and check both queues through the last row.
-The cuts for later steps are listed below.
+**Still to check in L3.** Follow both queues through the last row
+in the combined run. The cuts for later steps are listed below.
 
 **With the agent command line** (sections 3.5 and 10). Check the sandbox
 sentence in each adapter's guide at first start, on resume and after a

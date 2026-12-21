@@ -145,7 +145,7 @@ flowchart TB
 | Page service → data service | — | Function calls in one process | The page service passes the caller's session or token; the data service's entry turns it into a principal | — |
 | Machine service → data service | The machine service (U17) | Section 4.1 | The machine's id, which the user gives it at the join (S8). It is not a secret: under U9 nothing here guards against a machine, and the socket file is in the account's private directory | Section 5.3 |
 | Sidecar → machine service | The sidecar | The frames of sidecar.md section 3, as built (U15) | Its token, as built. The machine service passes it to the data service, which decides | The sidecar tries again, as built |
-| Agent's command line → machine service | The command | A request | The agent's token. A read passes it on. A kept write names the agent and start from its row | Section 7 |
+| Agent's command line → machine service | The command | A request | The agent's token. Only a forwarded read passes it on. A kept write names the agent and start from its row | Section 7 |
 
 **Whom the data trusts (user, U9).** A joined machine means the account workriver runs
 under there, and so every process of that account. An ssh login on the always-on machine
@@ -457,10 +457,12 @@ refusal also says that work not pushed stays on the removed machine.
 
 ## 7. An agent's commands
 
-**Built in L3 so far.** The machine keeps and sends the 41 writes in
-permissions.md section 2 (machines.md 3.3, M6). The process tests alone
-can add the local routes to the machine listener in a stand-in build
-(machines.md 12.1). The agent port and command line have yet to change. The page and M6 share those
+**Built in L3.** In both builds the machine listens on loopback for
+its agents and sidecars. It keeps and sends the 41 writes in
+permissions.md section 2 (machines.md 3.3, M6). It passes on the listed
+reads except for R25, which it answers itself. The agent client and
+`workriver kept [N]` are built. The other commands follow in
+[agents-cli.md](agents-cli.md). The page and M6 share the write
 handlers, including the post's file parser, limits and attachment storage.
 The page still takes the caller's credential and reads the row back after
 commit. M6 carries the command in the request's caller, also when the
@@ -473,8 +475,7 @@ a machine restart and the two agents' lookups when a mark differs.
 During a pause they check that M7 stores new output while M6 keeps its
 place and waits for a decision.
 
-**From L3 an agent's command line talks to its own machine's service, which passes
-the command on** ([runtime.md](runtime.md) section 1, S3 above).
+**From L3 an agent's command line talks only to its own machine service** ([runtime.md](runtime.md) section 1, S3 above).
 
 **A command that writes is an event: a row of the machine's command table first, whether
 the data service can be reached or not.** A row holds its `seq`, the request, **the agent
@@ -555,13 +556,14 @@ a lost refusal. A success never needs one.
 | The data service answers | The answer | — |
 | The machine is offline, earlier work is pending, or this attempt gives no saved decision | The local number and an unconfirmed result. The write may already have committed | Sent in order, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
 | The command itself fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
-| The machine was removed | "This machine was removed" | Rows already kept are left as they are; one without an outcome shows "no answer; it may or may not have been recorded" |
-| A read while cut off | It fails at once: "this machine is cut off" | Nothing is kept |
+| The machine was removed (L4) | "This machine was removed" | Rows already kept are left as they are. One without an outcome shows `no answer yet. It may already be recorded.` |
+| A forwarded read while cut off | The machine returns 503 when it knows the link is down | Nothing is kept |
+| A local lookup (R25) | The list or one receipt, even during a cut | The lookup adds no row |
 
 - **No command takes effect locally.** A worker's command given while cut off reaches its
   teamlead when the connection is back, also when both are on the same machine.
 - **What a machine can promise about an agent that is cut off**: a write is kept and its
-  caller told so; a read fails and says why; nothing new is given to it, and what it was
+  caller told so. A read of the data service fails. Nothing new is given to it, and what it was
   given goes on. What the harness
   does with that is its own.
 - **A kept command is authorized at the apply, as the agent that gave it** (S8). A token
@@ -571,8 +573,10 @@ a lost refusal. A success never needs one.
   cut off is applied after an upgrade or a restart of its machine like anything else.
   Whether the agent may do it is judged as it is then: a command of an agent closed since
   is refused as any command of a closed agent is.
-- `workriver kept` shows a caller its own commands only: the rows of the agent whose
-  token it is asked with.
+- `workriver kept` lists only the caller's commands, across starts on this
+  machine. `workriver kept N` shows the receipt and the whole saved result
+  or the absence of an answer. Neither read returns the request body.
+  The wording and exits are in [agents-cli.md](agents-cli.md) section 3.
 
 ## 8. The output
 
