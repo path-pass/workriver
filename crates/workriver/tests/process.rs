@@ -148,12 +148,6 @@ fn main() {
         Some("--output-cost") => link::cost::run(&args[2..]),
         Some("--output-files") => link::cost::files(&args[2..]),
         Some("--output-day") => link::day::measure(args[2].parse().unwrap()),
-        Some("--append-day") => {
-            for (i, path) in args[3..].iter().enumerate() {
-                link::day::append(Path::new(path), i == 0, args[2].parse().unwrap());
-            }
-            0
-        }
         Some("--link") => link::cases(&args[2..], false),
         Some("--case") if args[2] == "--link" => link::cases(&args[3..], true),
         Some("--link-data-service") => link::data_service(&args[2..]),

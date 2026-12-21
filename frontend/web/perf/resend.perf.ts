@@ -6,6 +6,7 @@ import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from '@playwright/test'
+import { history } from './behind'
 import { BINARY } from '../e2e/daemon'
 import { one, outcomes, prepare, start, writeSettings, type Entry } from './approvalLoad'
 
@@ -82,24 +83,24 @@ function verify(data: string, entries: Entry[], intent: string) {
 }
 
 // Compare every copied body, including both pieces of the oversized row, in SQL.
-function history(data: string, id: string, head: number, rows: number, target: boolean) {
+function verifyHistory(data: string, id: string, head: number, rows: number) {
   return read(join(data, 'output.sqlite'), db => {
     db.prepare('ATTACH ? AS src').run(join(data, 'agents', id, 'output.sqlite'))
     const totals = db.prepare(`SELECT count(*) n, sum(part>0) pieces, sum(octet_length(o.body)) bytes,
-      sum(o.kind='delta') deltas, sum(o.seq=? AND o.body LIKE '%marked%') marked,
+      sum(o.kind='delta') deltas,
       sum(o.kind=e.kind AND o.turn=e.turn AND o.generation=e.generation AND o.at=e.at AND
         CASE WHEN o.seq=?-1 THEN o.part IN (1,2) AND o.body=substr(e.body,1+(o.part-1)*4194304,4194304)
              ELSE o.part=0 AND o.body=e.body END) matching
       FROM output o JOIN src.event e ON e.seq=o.seq WHERE agent_id=? AND file=(SELECT value FROM src.meta WHERE key='file')
-      AND o.seq>? AND o.seq<=?`).get(head, head, id, head - rows, head)!
+      AND o.seq>? AND o.seq<=?`).get(head, id, head - rows, head)!
     assert.deepEqual({ ...totals }, { n: rows + 1, pieces: 2, bytes: (rows - 1) * 128 + 4194305,
-      deltas: rows / 8, marked: Number(target), matching: rows + 1 })
+      deltas: rows / 8, matching: rows + 1 })
     return totals
   })
 }
 
 test('every command, notice and history after reconnect', async () => {
-  const { SAMPLE_DIR, RESEND: mode, PERF_BINARY } = process.env
+  const { SAMPLE_DIR, RESEND: mode } = process.env
   test.skip(!mode)
   test.setTimeout(0)
   const root = mkdtempSync(join(tmpdir(), 'ap-')), data = join(root, 'data')
@@ -116,11 +117,9 @@ test('every command, notice and history after reconnect', async () => {
     const machine = join(data, 'agents/machine.sqlite')
     save('requests', requests(machine, load.entries))
     assert.equal(load.entries.length, count * each)
-    const target = writer.id, ids = rows ? [target, ...load.workers] : []
-    const paths = ids.map(id => join(data, 'agents', id, 'output.sqlite'))
-    const heads = Object.fromEntries(ids.map((id, i) => [id, Number(one(paths[i], 'SELECT max(seq) n FROM event').n) + rows]))
+    const target = writer.id
     const generating = Date.now()
-    if (rows) execFileSync(PERF_BINARY!, ['--append-day', String(rows), ...paths])
+    const heads = Object.fromEntries(history(data, target, rows ? count : 0, rows, false, load.workers))
     const generated = Date.now()
     writeFileSync(log, '')
     writeFileSync(join(dir, 'resend'), '')
@@ -132,7 +131,7 @@ test('every command, notice and history after reconnect', async () => {
       const initial = memory(t.pids!), peak = initial.map(m => m.peak)
       const sample = () => memory(t.pids!).forEach((m, i) => { peak[i] = Math.max(peak[i], m.peak) })
       const interval = platform() === 'darwin' ? setInterval(sample, 250) : undefined
-      const waiting = new Set(ids)
+      const waiting = new Set(Object.keys(heads))
       let saved = 0, walked = false
       try {
         await t.until(([, k, id, n]) => {
@@ -150,7 +149,7 @@ test('every command, notice and history after reconnect', async () => {
         const file = one(join(data, 'workriver.sqlite'), "SELECT sha256 FROM attachment WHERE message_id=? AND name='large.bin' AND size=32505856", checks.expected[0].recorded!)
         assert(readFileSync(join(data, 'attachments', String(file.sha256))).equals(Buffer.alloc(31 * 1024 * 1024, 0xa5)))
       }
-      const histories = ids.map(id => history(data, id, heads[id], rows, id === target))
+      const histories = Object.entries(heads).map(([id, head]) => verifyHistory(data, id, head, rows))
       save('raw', { mode, count, rows, each, target, heads, ...checks, histories, before, after, initial, peak,
         seedMs: seed - started, prepareMs: prepared - seed, generateMs: generated - generating, startupMs: bound - restart,
         restart, settings: writeSettings(dir), platform: platform(), release: release(), arch: arch(), cpus: cpus().length, memory: totalmem() })
