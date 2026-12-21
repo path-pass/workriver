@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { checkSettings } from './resend.mjs'
 
 function traffic(s, events) {
   const { heads, rows, begin, received, seq, close, pairs } = s
@@ -70,10 +71,7 @@ else {
   assert.equal(sample.seq, commands.length)
   assert.equal(Object.keys(sample.heads).length, count)
   assert.equal(pairs.length, smoke ? 4 : 53)
-  for (const db of ['main','output','machine']) {
-    const flush = Number(platform === 'darwin')
-    assert.deepEqual(settings[db], { journal_mode: 'wal', synchronous: 2, fullfsync: flush, checkpoint_fullfsync: flush })
-  }
+  checkSettings(settings, platform)
   const x = traffic({ ...sample, rows, pairs }, events)
   const lines = [JSON.stringify({ platform, release, arch, cpus, memory, browserName, settings, count, rows, each }),
     '三次预热，随后 ' + (pairs.length - 3) + ' 对。墙钟 ' + file('wall-seconds') + ' 秒。',
@@ -85,6 +83,7 @@ else {
     lines.push('第 ' + item + ' 项 ' + (smoke ? '小样本 ' + values[0] : 'p95 ' + values[47]) + ' ms，上限 ' + limit + ' ms。')
     if (!smoke && values[47] > limit) process.exitCode = 1
   }
+  lines.push(process.exitCode ? '结论：未通过' : '结论：通过')
   console.log(lines.join('\n'))
   writeFileSync(join(dir, 'summary.zh-CN.md'), lines.join('\n\n') + '\n')
 }

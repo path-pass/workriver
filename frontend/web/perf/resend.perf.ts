@@ -65,21 +65,21 @@ function requests(file: string, entries: Entry[]) {
 function verify(data: string, entries: Entry[], intent: string) {
   const checked = outcomes(data, entries)
   assert.deepEqual(checked.commands, checked.expected)
-  const notices = read(join(data, 'workriver.sqlite'), db => {
+  read(join(data, 'workriver.sqlite'), db => {
     const notice = db.prepare(`SELECT m.id FROM message m JOIN delivery d ON d.thing_id=m.id
       JOIN task t ON t.thread_root=m.thread_root AND t.intent_id=m.intent_id WHERE t.id=? AND m.intent_id=?
-      AND m.author='system' AND d.agent_id=? AND m.recipient='agent:'||d.agent_id AND m.text=?`)
+      AND d.agent_id=? AND m.recipient='agent:'||d.agent_id AND m.id=?`)
     const note = db.prepare('SELECT id FROM note WHERE id=? AND task_id=? AND intent_id=?')
     const message = db.prepare('SELECT id FROM message WHERE id=? AND intent_id=? AND recipient IS NULL AND thread_root IS NULL')
-    return entries.flatMap(({ agent, path, body, seq }, i) => {
+    let refused = 0
+    entries.forEach(({ agent, path, body }, i) => {
       const task = path.split('/')[1], id = checked.expected[i].recorded
-      if (!body.text) return [notice.get(task, intent, agent, 'Command ' + seq + ' was refused. See workriver kept ' + seq + '.')!.id]
-      assert(body.place ? message.get(id!, intent) : note.get(id!, task, intent))
-      return []
+      if (!body.text) assert(notice.get(task, intent, agent, checked.notices[refused++]))
+      else assert(body.place ? message.get(id!, intent) : note.get(id!, task, intent))
     })
   })
   assert.equal(one(join(data, 'agents/machine.sqlite'), 'SELECT count(*) n FROM command WHERE body IS NOT NULL').n, 0)
-  return { ...checked, notices }
+  return checked
 }
 
 // Compare every copied body, including both pieces of the oversized row, in SQL.

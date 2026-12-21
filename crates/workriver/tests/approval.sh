@@ -157,5 +157,5 @@ case "${1:-}" in
         done
         echo "$SECONDS" > "$SAMPLE_DIR/wall-seconds"
         node crates/workriver/tests/approval-report.mjs "$SAMPLE_DIR" "$rounds" ;;
-    *) echo 'prepare | check | writes | traffic smoke|full | group|smoke output|mixed|continuous 0|1|20 tool|file' >&2; exit 2 ;;
+    *) echo 'prepare | check | writes | resend SIZE AGENTS MODE | traffic smoke|full | group|smoke output|mixed|continuous 0|1|20 tool|file' >&2; exit 2 ;;
 esac

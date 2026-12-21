@@ -9,9 +9,6 @@ ready() {
         awk '{ print "one-minute load:", $1; exit !($1<40) }' /proc/loadavg
     fi
 }
-if [[ $# -gt 0 ]]; then
-    exec bash crates/workriver/tests/approval.sh resend "$@"
-fi
 ready
 cargo test --offline --locked --release -p workriver --test process --no-run
 for agents in 1 20; do

@@ -62,7 +62,7 @@ function compare(hour, day) {
   return [0, 1].map(i => median(day, i) - median(hour, i))
 }
 
-if (process.argv[2] === 'check') {
+if (import.meta.main && process.argv[2] === 'check') {
   const hour = { count: 1, mode: 'mixed', rows: 9000, each: 60, peaks: [[9, 2], [8, 7], [15, 4]] }
   const day = { ...hour, rows: 216000, each: 1440, peaks: [[20, 11], [10, 10], [18, 9]] }
   test('day minus hour median peaks in KiB', () => assert.deepEqual(compare(hour, day), [9, 6]))
@@ -86,6 +86,13 @@ if (process.argv[2] === 'check') {
   test('refusal counted as success', () => assert.throws(() => check({ ...sample, commands: [sample.commands[0], { seq: 2, recorded: 'x' }] }, events), /outcome/))
 }
 
+export function checkSettings(settings, platform) {
+  const flush = Number(platform === 'darwin')
+  for (const db of ['main', 'output', 'machine']) {
+    assert.deepEqual(settings[db], { journal_mode: 'wal', synchronous: 2, fullfsync: flush, checkpoint_fullfsync: flush })
+  }
+}
+
 function report(dir) {
   const file = name => readFileSync(join(dir, name), 'utf8').trim()
   const rounds = readdirSync(dir).filter(n => n.startsWith('round-')).map(name => {
@@ -99,10 +106,7 @@ function report(dir) {
     })
     assert.equal(s.commands.length, s.each * s.count)
     assert.equal(s.histories.length, s.rows ? s.count : 0)
-    for (const item of Object.values(s.settings)) {
-      const flush = Number(s.platform === 'darwin')
-      assert.deepEqual(item, { journal_mode: 'wal', synchronous: 2, fullfsync: flush, checkpoint_fullfsync: flush })
-    }
+    checkSettings(s.settings, s.platform)
     if (s.mode === 'attachment') assert.equal(s.after.attachments - s.before.attachments, 31 * 1024 * 1024)
     const times = check(s, events)
     writeFileSync(join(dir, name, 'checked.json'), JSON.stringify(times))
@@ -144,12 +148,13 @@ function report(dir) {
     const values = metrics.map(m => Number(m[k].toFixed(2)))
     table.push('|' + k + '|' + values.join('|') + '|' + values.sort((a,b) => a-b)[1] + '|')
   }
+  table.push('', '结论：通过')
   writeFileSync(join(dir, 'summary.zh-CN.md'), table.join('\n') + '\n')
   return { ...group(s), peaks: rounds.map(r => r.s.peak) }
 }
 
 const [first, second] = process.argv.slice(2)
-if (first !== 'check') {
+if (import.meta.main && first !== 'check') {
   const hour = report(first)
   if (second) {
     const day = report(second)

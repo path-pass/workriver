@@ -128,11 +128,14 @@ export function outcomes(data: string, entries: Entry[]) {
     const byText = new Map(made.map(x => [x.text, x]))
     assert.equal(byText.size, entries.length)
     assert.equal(made.length, entries.length)
+    const notices: string[] = []
     const expected = entries.map(({ seq, agent, body }, i) => {
       if (!body.text) {
         const { refused } = commands[i]
         assert.match(refused, /Doing, not a task to start/)
-        assert(byText.get('Command ' + seq + ' was refused. See workriver kept ' + seq + '.')?.delivery)
+        const notice = byText.get('Command ' + seq + ' was refused. See workriver kept ' + seq + '.')
+        assert(notice?.delivery && notice.agent === 'system')
+        notices.push(String(notice.id))
         return { seq, refused }
       }
       const x = byText.get(body.text)!
@@ -140,7 +143,7 @@ export function outcomes(data: string, entries: Entry[]) {
       assert.equal(x.delivery, null)
       return { seq, recorded: String(x.id) }
     })
-    return { commands, expected }
+    return { commands, expected, notices }
   } finally {
     db.close()
     machine.close()
@@ -185,10 +188,10 @@ export async function prepare(data: string, out: string, count: number, each: nu
   let a: Lead, writer: Lead, load: Awaited<ReturnType<typeof workload>>
   try {
     expect(readFileSync(log, 'utf8')).toContain(' bound ')
-    ;[a, writer] = await leads(setup)
-    load = await workload(setup, writer, count, each, outputOnly)
+    ;[a, writer] = await Promise.race([leads(setup), setup.exited!])
+    load = await Promise.race([workload(setup, writer, count, each, outputOnly), setup.exited!])
     await setup.until(([, k]) => k === 'walked')
-    await writeFile(join(dir, 'cut'), 'go')
+    await Promise.race([writeFile(join(dir, 'cut'), 'go'), setup.exited!])
     await setup.until(([, k]) => k === 'left')
     await load.fill()
   } finally {
