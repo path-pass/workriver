@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { strict as assert } from 'node:assert'
 
-export function history(data: string, first: string, count: number, rows: number, scroll = false) {
-  const ids = readdirSync(join(data, 'agents')).filter(id => id !== first && id.length === 36)
+export function history(data: string, first: string, count: number, rows: number, scroll = false, selected?: string[]) {
+  const ids = selected ?? readdirSync(join(data, 'agents')).filter(id => id !== first && id.length === 36)
   const heads = new Map<string, number>()
   if (!count) return heads
   for (const id of [first, ...ids].slice(0, count)) {

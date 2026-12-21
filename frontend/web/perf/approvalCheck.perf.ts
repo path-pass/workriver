@@ -43,3 +43,24 @@ test('measure both origins, keep piece commits with the same through value', () 
     ahead: 2, agents: 2, fromOpeningSentMs: { first: 60, ready: 580 }, fromConnectedMs: { first: 50, ready: 570 },
   })
 })
+test('do not count a file before its change was copied', () => {
+  expect(() => check({ ...sample, change: 53 }, log)).toThrow('change')
+})
+test('a card visible after release is valid outside calibration', () => {
+  expect(check({ ...sample, view: { ...sample.view, first: 1100 } }, log).seconds).toBe(0.47)
+})
+test('include the end of supply and final reply independently', () => {
+  expect(check({ ...sample, supply: { end: 1500, count: 1 } }, log)).toMatchObject({
+    supply: { beforeEnd: false }, fromOpeningSentMs: { supplyEnd: 510, stored: 150 },
+  })
+})
+test('same millisecond before the card does not count as a page ahead', () => {
+  const extra = [...log]
+  extra.splice(5, 0, ['1020', 'copy', 'lead', '1'])
+  expect(check({ ...sample, heads: {} }, extra).ahead).toBe(1)
+})
+test('reject a reply recorded before the command commit', () => {
+  const extra = [...log]
+  extra.splice(9, 0, ...extra.splice(-2, 1))
+  expect(() => check(sample, extra)).toThrow('early answer')
+})
