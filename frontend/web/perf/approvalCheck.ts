@@ -4,7 +4,7 @@ export type Sample = {
   calibration?: boolean
   change?: number
   supply?: { start?: number; end: number; count: number }
-  view: { card: string; first: number; ready: number }
+  view: { card: string; first: number; ready: number; inView?: number; frameMs?: number }
   row: { id: string; card: string; generation: number; request: number }
   request: { approval: string; generation: number; seq: number }
   agent: string
@@ -86,7 +86,7 @@ export function check(run: Sample, events: string[][]) {
   }
   const since = (origin: number) => Object.fromEntries(Object.entries(times).map(([k, t]) => [k, t - origin]))
   return {
-    choices,
+    choices, frameMs: view.frameMs, toCentreMs: view.inView === undefined ? undefined : view.first - view.inView,
     savedAtPaint: all('saved').filter(e => Number(e[0]) <= view.first).length,
     savedAtReady: all('saved').filter(e => Number(e[0]) <= view.ready).length,
     supply: run.supply && { ...run.supply, beforeEnd: view.ready <= run.supply.end },

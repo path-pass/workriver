@@ -89,3 +89,8 @@ test('a failed read invalidates the card even if the old controls remain', async
   })
   await expect(seen).rejects.toThrow('request read failed')
 })
+
+test('keep the viewport and frame observations separate from the centre time', () => {
+  const view = { ...sample.view, inView: 1005, frameMs: 16.7 }
+  expect(check({ ...sample, view }, log)).toMatchObject({ seconds: 0.52, toCentreMs: 45, frameMs: 16.7 })
+})

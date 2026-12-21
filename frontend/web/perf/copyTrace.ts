@@ -33,11 +33,14 @@ export function untilEvent(path: string, done: (event: string[]) => boolean) {
 }
 
 export function card(page: Page, kind: string, held = false) {
-  return page.evaluate(({ kind, held }) => new Promise<{ card: string; first: number; ready: number }>((ok, fail) => {
+  return page.evaluate(({ kind, held }) => new Promise<{ card: string; first: number; ready: number; inView?: number; frameMs?: number }>((ok, fail) => {
     const existing = new Set([...document.querySelectorAll('[data-message]')].map(e => e.getAttribute('data-message')))
     let first: number | undefined
     let id: string | undefined
-    const look = () => {
+    let inView: number | undefined, start: number | undefined, frames = 0
+    const look = (at: number) => {
+      start ??= at
+      frames++
       const e = [...document.querySelectorAll('[data-card="approval"]')].find(e => {
         const m = e.closest<HTMLElement>('[data-message]')!.dataset.message
         return !existing.has(m!) && (!id || m === id) && e.querySelector('[data-ask="' + kind + '"]')
@@ -51,6 +54,7 @@ export function card(page: Page, kind: string, held = false) {
         const r = button?.getBoundingClientRect()
         const visible = r && button?.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
         const box = e.getBoundingClientRect()
+        if (box.width && box.height && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth) inView ??= Date.now()
         if (box.height && e.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
           if (first === undefined && held) {
             const decline = e.querySelector<HTMLButtonElement>('[data-option="decline"]')
@@ -64,7 +68,9 @@ export function card(page: Page, kind: string, held = false) {
           id = e.closest<HTMLElement>('[data-message]')!.dataset.message!
         }
         if (first !== undefined && id && visible && button) {
-          if (!button.disabled && e.querySelector(kind === 'file' ? '[data-change=""]' : '[data-tool]')) return ok({ card: id, first, ready: Date.now() })
+          if (!button.disabled && e.querySelector(kind === 'file' ? '[data-change=""]' : '[data-tool]')) return ok({
+            card: id, first, ready: Date.now(), inView, frameMs: frames > 1 ? (at - start) / (frames - 1) : undefined,
+          })
         }
       }
       requestAnimationFrame(look)

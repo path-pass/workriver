@@ -84,6 +84,14 @@ done
   same card's enabled, hit-testable accept with the required material.
   A duration of zero is possible only if both observations really share
   a timestamp. No probe sends an extra message to make the card work.
+  Sample both instants in requestAnimationFrame with Date.now in ms.
+  Count the first frame whose centre hit test finds the card. Also give
+  the delay from the first intersection of its box with the viewport.
+  Report the observed mean frame interval and rate for each run (about
+  16.7 ms per frame at 60 Hz, coarser across missed frames). Holding
+  until commit puts the entire backlog ahead of the request, the upper
+  case. A request partway through replay could wait less. In mixed and
+  continuous runs the writers reacting to refusal notices add output.
   The first two milestone columns start at opening send and connection.
   With a backlog both include the test's own pause of the walk while it
   loads the page, posts the message and waits for the card. The product
@@ -97,7 +105,11 @@ summary.zh-CN.md, wall-seconds and the per-round folders together. run.json
 names the conditions. setup and events are ordered service marks, commands.json
 the generated requests, raw.json the observed identities, times and decisions,
 checked.json the checked measurements. The calibration also writes
-.local/perf/report.jsonl. Record provisioning, compilation and teardown
+.local/perf/report.jsonl. Keep its calibration row as calibration.json
+with each group. Cite the time, imposed hold and extra observed delay
+from that row. For example the Mac Chromium calibration at
+2026-12-21T01:22:03.111Z held 1,142 ms and measured 1,156 ms extra.
+Record provisioning, compilation and teardown
 separately. An error, disappearance or interruption invalidates the whole
 group. Preserve failure.txt or pending.json and the actual reason. If the
 outer run was interrupted, regenerate the report with
