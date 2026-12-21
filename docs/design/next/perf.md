@@ -680,12 +680,13 @@ card observation. Subtract nothing from browser waits.
 ### 5.2 Commands and output together
 
 **Item 19 on one computer. Linux results not measured yet.** After
-prepare, run `bash crates/workriver/tests/output-day.sh SIZE AGENTS MODE`
+prepare, run `bash crates/workriver/tests/approval.sh resend SIZE AGENTS MODE`
 for none, hour and day, 1 and 20 agents, output alone (`output`),
 commands alone (`commands`) and both (`mixed`). Use three fresh rounds
-each. Report each and the median. At zero there is still startup and
-system output. An hour adds 9,000 rows and 60 commands per agent, a day
-216,000 and 1,440. The synthetic command rate is one a minute. Interleave
+each. Report each and the median. For a short check use `smoke 1 mixed`
+or `smoke 20 mixed` (6,000 rows and ten commands per agent). At zero
+there is still startup and system output. An hour adds 9,000 rows and
+60 commands per agent, a day 216,000 and 1,440. The synthetic command rate is one a minute. Interleave
 writers by number while disconnected. Of every ten, send eight short
 intent messages that wake nobody, add one task note and try to start an
 already running task once. Twenty agents a day behind give 4,320,000 rows, 636,843,540
@@ -693,23 +694,42 @@ body bytes, 28,800 commands and 2,880 refusal notices in a mixed round.
 Measure `file 1 attachment` separately with a single 31 MiB attachment,
 no synthetic output and a byte-for-byte read back.
 
-Separate generation, preparation, restart and replay. From **both**
-opening send and connected, report the last main decision, last local
-answer, last due notice written, marked final row and all sources through
-their final rows. Binding and opening overlap startup. Check each original
+Generate history in the test process with the same writer as the
+approval and traffic runs. Keep the last sequence it returns for each
+source, including the preselected agent. Separate generation, preparation,
+restart and replay. Binding and opening overlap startup. From **both**
+opening send and connected, report the last main decision (`decided`),
+last local answer (`saved`), last due notice written (`notice`), the
+preselected agent's final row (`target`) and all sources through their
+final rows (`output`). The end is the latest of connection, local answers,
+output and notices. Divide each queue's count by its own time to finish
+for the two rates. Omit a rate when its interval is zero. Check each original
 request, author, work row, outcome, notice and delivery, cleared payload,
-output rows, pieces, lengths, bytes and end mark. A written notice proves
+output rows, pieces, lengths, bytes and final sequences. A written notice proves
 no read. Count a success at commit, a refusal by its notice, an answer at
 `stored-answer` and output at the successful copy. The checker must reject
 an omitted final agent, a pre-commit event in place of commit, a wrong
-number, a missing notice and a refusal counted as success.
+number, a missing notice and a refusal counted as success. An unexpected
+service exit fails the round even after binding.
+
+Both checkers verify startup, command order, outcomes and commits, one
+command choice per command and every history reaching its end. Count
+choices and the longest consecutive run of each kind (command, output
+page, Compare batch) in event order. Use the whole trace here and stop
+at the request copy for approval. Give the event line count per round.
+Marks use whole wall-clock milliseconds. Each opens, appends to and
+closes the event file. Allow for that work and the clock resolution
+when reading short intervals.
 
 Report rates, each service's starting and peak resident memory, each
 page's wait and longest writer hold, index and attachment sizes and
-changes in the three databases and their WALs. File differences are
-snapshots, not bytes written. The first sample after binding may already
-include replay. Linux reads VmHWM for peak. Mac sampling every 250 ms and
-at the end can miss peaks. Compare hour and day at fixed mode and agent
+changes in the three databases and their WALs. Measure growth from
+before restart to after both services stop. Keep the snapshot taken
+while running as well. Some data can still be in the WAL, even at
+shutdown. File differences do not measure cumulative writes. The first
+sample after binding may already include replay. Linux reads VmHWM for
+peak. Mac sampling every 250 ms and at the end can miss peaks.
+Compare hour and day at fixed mode and agent
 count. If memory grows with the backlog, locate the whole read and report
 it before changing the run. Investigate long holds before reducing a
 page and repeating. There is no separate pass line for either.

@@ -884,7 +884,7 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   length for non-chunked replies and unpacks the archives. There is no pinned checksum.
   Before launch, the offline unit as `wrbuild` prints SHA-256 digests of the installed
   chrome-headless-shell, chrome and ffmpeg-linux into `steps/put.out` and saves the same
-  list in `.local/perf/approvals/browser.sha256`. The runner copies it into each group.
+  list in `.local/perf/approvals/browser.sha256`. The runner copies it into each approval group.
   These identify what was installed. They do not authenticate the downloads.
   Before `put` records success the offline run unit opens a blank page and closes Chromium.
   Like the measurement it uses Playwright's default (`--no-sandbox`). Use only our own page.
@@ -1011,8 +1011,14 @@ in `raw.json` and checked intervals in `checked.json`. To regenerate use
 invalidates the group. Preserve `failure.txt` or `pending.json` on failure.
 
 **Replay and regression series.** On a fresh builder after prepare,
-run these jobs from short to long. Stop on failure and inspect the
-evidence. Fetch each printed result directory before going on.
+run these jobs from short to long. Linux results for this series are
+not measured yet. Use the pinned Node 24.16.0, which loads the shared
+TypeScript trace checker directly. Smoke runs both replay checkers
+on constructed inputs, then `approval.sh resend smoke 1 mixed`. File,
+none, hour and day also call `approval.sh resend`. Traffic calls
+`approval.sh traffic`. Stop on failure and inspect the evidence. Fetch
+each printed result directory before going on. For the loops, run each
+stage separately with the same lifetime and exit checks.
 
 ```bash
 stage 900 smoke
@@ -1021,13 +1027,13 @@ stage 900 traffic smoke
 stage 1800 dev
 stage 900 disk
 stage 1200 page
-# For each of output, commands, mixed at each count (1, 20)
-# run all six empty groups, then all six hours.
-n=1 mode=output
-stage 900 none "$n" "$mode"
-stage 1200 hour "$n" "$mode"
-# Then one day for one agent in each mode.
-stage 1200 day 1 "$mode"
+for n in 1 20; do
+  for mode in output commands mixed; do stage 900 none "$n" "$mode" || break 2; done
+done
+for n in 1 20; do
+  for mode in output commands mixed; do stage 1200 hour "$n" "$mode" || break 2; done
+done
+for mode in output commands mixed; do stage 1200 day 1 "$mode" || break; done
 stage 1200 day 20 output
 ```
 
@@ -1036,8 +1042,12 @@ through 4,320,000 added rows, zero synthetic commands, the two clocks,
 write settings, page waits and holds, and each service's peak against
 the matching hour. Keep `requests.json`, `events`, `raw.json`, `checked.json`,
 the summary, wall time and `comparison.zh-CN.md`. The runner compares
-only one complete hour with one complete day. If several exist, select
-the matching pair explicitly with `node crates/workriver/tests/resend.mjs HOUR_DIR DAY_DIR`.
+only one complete hour with one complete day at the same count and mode.
+Exit 3 means the day completed but the runner could not select a unique
+pair. Check the reported group counts and paths. Regenerate a single
+group with `node crates/workriver/tests/resend.mjs DIR`. For a comparison,
+select the matching pair explicitly with
+`node crates/workriver/tests/resend.mjs HOUR_DIR DAY_DIR`.
 Check disk and memory and re-estimate the remaining time and cost before
 continuing.
 
@@ -1051,6 +1061,9 @@ stage 4200 day 20 mixed
 stage 5400 workspace
 ```
 
+For twenty agents check 28,800 commands and 2,880 refusal notices in
+both command runs. Check the mixed run's turn counts, event lines and
+file growth after shutdown against [section 5.2](perf.md#52-commands-and-output-together).
 Keep traffic's calibration, `events`, `traffic.json` and report. Recheck
 with `node crates/workriver/tests/resend-traffic.mjs DIR`. Distinguish
 a reported p95 miss from an invalid run. Check each regression's
@@ -1071,7 +1084,11 @@ of lifetime, and more than 600 seconds for a fetch. These are job bounds.
 A product wait has no success condition based on the reservation. Fetch
 by checkout-relative path, including on failure. Split a large collection
 by folder to stay within section 10's 200 MiB per fetch. Keep the local
-run logs too. For the stage summaries use `bash "$R" summary STAGE LOG`. Always destroy and verify, even after a failed job.
+run logs too. For the regression stage summaries use `bash "$R" summary STAGE LOG`.
+Each summary ends with `结论：通过` or `结论：未通过`. Check the original
+exit too. Recounting a log checks its contents only. A replay round
+that failed before reporting can leave a directory without a summary.
+Always destroy and verify, even after a failed job.
 
 ```bash
 rig fetch "$B/$group"    # group is the printed directory name under B
