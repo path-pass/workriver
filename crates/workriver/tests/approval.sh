@@ -42,8 +42,16 @@ browser() {
 }
 run() {
     ready
-    (cd frontend/web && node_modules/.bin/playwright test -c perf/perf.config.ts --project=chromium "$@") | tee "$tmp/result" || return 1
-    grep -Eq '  [1-9][0-9]* passed' "$tmp/result"
+    local status=0 left
+    (cd frontend/web && node_modules/.bin/playwright test -c perf/perf.config.ts --project=chromium "$@") 2>&1 | tee "$tmp/result" || status=$?
+    # The executable can be shared by other jobs. Only this run owns this data path.
+    if left=$(pgrep -f "$tmp/"); then
+        echo "Round processes still running (pids): $left" | tee -a "$tmp/result" >&2
+        return 1
+    else
+        [[ $? == 1 ]] || return 1
+    fi
+    [[ $status == 0 ]] && grep -Eq '  [1-9][0-9]* passed' "$tmp/result"
 }
 binary() {
     export PERF_BINARY
@@ -71,7 +79,9 @@ case "${1:-}" in
         tail -1 .local/perf/report.jsonl > "$out/calibration.json"
         binary
         for kind in tool file; do
-            APPROVAL=calibrate KIND=$kind AGENTS=1 ROWS=6000 COMMANDS=10 run approval.perf
+            for case_name in 'the same approval' 'decline takes effect'; do
+                APPROVAL=calibrate KIND=$kind AGENTS=1 ROWS=6000 COMMANDS=10 run approval.perf -g "$case_name"
+            done
         done ;;
     writes)
         binary
@@ -98,6 +108,7 @@ case "${1:-}" in
         SECONDS=0
         for ((i=1;i<=rounds;i++)); do
             if ! (set -e; run approval.perf); then
+                cp "$tmp/result" "$SAMPLE_DIR/failure.txt"
                 for pending in "$SAMPLE_DIR"/approval-*/pending.json; do
                     if [[ -f $pending && ! -e ${pending%/*}/failure.txt ]]; then
                         cp "$tmp/result" "${pending%/*}/failure.txt"

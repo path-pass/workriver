@@ -16,6 +16,7 @@ const rounds = readdirSync(dir).filter(name => name.startsWith('approval-')).map
 const meta = rounds[0]?.meta
 const lines = ['# 从卡片首次显示到可以点同意', '']
 const failures = []
+if (existsSync(join(dir, 'failure.txt'))) failures.push('测试进程异常，详见本组 failure.txt。')
 const times = []
 const group = m => JSON.stringify([m.mode, m.kind, m.count, m.rows, m.each])
 if (meta) {
