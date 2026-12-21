@@ -43,6 +43,8 @@ export function card(page: Page, kind: string, held = false) {
         return !existing.has(m!) && (!id || m === id) && e.querySelector('[data-ask="' + kind + '"]')
       })
       if (!e && id) return fail(Error('pending card disappeared: ' + id))
+      const failed = e?.querySelector('[data-failed]')
+      if (failed) return fail(Error('approval read failed: ' + failed.textContent))
       if (e?.querySelector('[data-settled]')) return fail(Error('request settled before accept'))
       if (e) {
         const button = e.querySelector<HTMLButtonElement>('[data-options] button[data-option="accept"]')

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# From the checkout root on the offline machine. See docs/design/next/approval-timing.md.
+set -euo pipefail
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}" CARGO_NET_OFFLINE=true
+export WORKRIVER_NEXT="$CARGO_TARGET_DIR/release/workriver-next" PERF_DIAGNOSTIC=1
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/ac.XXXXXX")
+mkdir "$tmp/h"
+export HOME="$tmp/h" TMPDIR="$tmp" WORKRIVER_E2E_TMP="$tmp"
+unset WORKRIVER_TOKEN WORKRIVER_USER PERF_DATA PERF_BINARY COPY APPROVAL SAMPLE_WRITES
+out="$PWD/.local/perf/approvals"
+mkdir -p "$out"
+cleanup() {
+    # Interrupted workers may have left development hosts watching their end file.
+    for data in "$tmp"/{ap,cp,wr}-*/data; do
+        if [[ -d $data ]]; then
+            touch "$data/end"
+            echo 'Interrupted sample: kept the temporary directory for inspection' >&2
+            return
+        fi
+    done
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+ready() {
+    while :; do
+        if [[ $(uname -s) == Darwin ]]; then load=$(sysctl -n vm.loadavg | awk '{print $2}')
+        else read -r load _ </proc/loadavg; fi
+        [[ $load =~ ^[0-9]+([.][0-9]+)?$ ]]
+        if awk -v l="$load" 'BEGIN { exit !(l<=40) }'; then break; fi
+        sleep 15
+    done
+}
+browser() {
+    ready
+    if [[ ${PLAYWRIGHT_BROWSERS_PATH:-} != /* ]] || ! (cd frontend/web && node -e "
+        require('@playwright/test').chromium.launch({headless:true}).then(b=>b.close()).catch(()=>process.exit(1))
+    ") >/dev/null 2>&1; then
+        echo 'Chromium unavailable. Set PLAYWRIGHT_BROWSERS_PATH to the prepared browser directory and check its dependencies.' >&2
+        exit 1
+    fi
+}
+run() {
+    ready
+    (cd frontend/web && node_modules/.bin/playwright test -c perf/perf.config.ts --project=chromium "$@") | tee "$tmp/result" || return 1
+    grep -Eq '  [1-9][0-9]* passed' "$tmp/result"
+}
+binary() {
+    export PERF_BINARY
+    PERF_BINARY=$(cat "$out/process")
+    test -x "$PERF_BINARY" && test -x "$WORKRIVER_NEXT"
+}
+case "${1:-}" in
+    prepare)
+        browser
+        ready
+        (cd frontend/web && node_modules/.bin/tsc -b && node_modules/.bin/vite build)
+        ready
+        cargo build --offline --locked --release -p workriver --features dev --bin workriver-next
+        ready
+        cargo test --offline --locked --release -p workriver --test process --no-run --message-format=json-render-diagnostics |
+            node -e 'for (const line of require("fs").readFileSync(0,"utf8").trim().split("\n")) {
+              const row=JSON.parse(line)
+              if(row.target?.name==="process" && row.executable) console.log(row.executable)
+            }' > "$out/process"
+        binary ;;
+    check)
+        browser
+        run approvalCheck.perf
+        COPY=calibrate run copy.perf -g 'calibrate commits'
+        binary
+        APPROVAL=calibrate KIND=tool AGENTS=1 ROWS=6000 COMMANDS=10 run approval.perf ;;
+    writes)
+        binary
+        export SAMPLE_DIR
+        SAMPLE_DIR=$(mktemp -d "$out/writes.XXXXXX")
+        for g in 'control 0' 'empty 0' 'empty 1' 'control 1' 'ahead 0' 'ahead 1' 'offline 0' 'offline 1'; do
+            read -r SAMPLE_WRITES ATTACH <<< "$g"
+            export SAMPLE_WRITES ATTACH
+            SAMPLES=201 run command.perf
+        done ;;
+    group|smoke)
+        case "${2:-}" in output|mixed|continuous) ;; *) exit 2;; esac
+        case "${3:-}" in 0|1|20) ;; *) exit 2;; esac
+        case "${4:-}" in tool|file) ;; *) exit 2;; esac
+        browser
+        binary
+        df -Pk "$tmp" . | awk 'NR>1 { print "free KiB:", $4; if ($4<20971520) exit 1 }'
+        export APPROVAL=$2 AGENTS=$3 KIND=$4 ROWS=216000 COMMANDS=1440 SAMPLE_DIR
+        rounds=3
+        if [[ $1 == smoke ]]; then ROWS=6000 COMMANDS=10 rounds=1; fi
+        SAMPLE_DIR=$(mktemp -d "$out/$1-$2-$3-$4.XXXXXX")
+        echo "$SAMPLE_DIR"
+        SECONDS=0
+        for ((i=1;i<=rounds;i++)); do
+            if ! (set -e; run approval.perf); then
+                node crates/workriver/tests/approval-report.mjs "$SAMPLE_DIR" "$rounds" || true
+                exit 1
+            fi
+        done
+        echo "$SECONDS" > "$SAMPLE_DIR/wall-seconds"
+        node crates/workriver/tests/approval-report.mjs "$SAMPLE_DIR" "$rounds" ;;
+    *) echo 'prepare | check | writes | group|smoke output|mixed|continuous 0|1|20 tool|file' >&2; exit 2 ;;
+esac

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { card } from './copyTrace'
 import { check, type Sample } from './approvalCheck'
 
 const sample: Sample = {
@@ -63,4 +64,14 @@ test('reject a reply recorded before the command commit', () => {
   const extra = [...log]
   extra.splice(9, 0, ...extra.splice(-2, 1))
   expect(() => check(sample, extra)).toThrow('early answer')
+})
+
+test('a failed read invalidates the card even if the old controls remain', async ({ page }) => {
+  const seen = card(page, 'tool')
+  await page.evaluate(() => {
+    document.body.innerHTML = `<article data-message="new"><div data-card="approval"><div data-ask="tool"></div>
+      <p data-failed>request read failed</p><span data-tool></span>
+      <div data-options><button data-option="accept">Accept</button></div></div></article>`
+  })
+  await expect(seen).rejects.toThrow('request read failed')
 })
