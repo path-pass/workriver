@@ -1,6 +1,6 @@
 //! The Claude adapter and the real core, a step at a time, fed lines written here (sidecar.md
 //! 5B, the kind "Lines", as `tests/codex.rs` for Codex). Each line is in a shape a checked
-//! point of `tests/claude_real.rs` showed of 2.1.340 (5A.3, the row named in the case's doc),
+//! point of `tests/claude_real.rs` showed of 2.1.340 (5A.3) or the version named in the case,
 //! or the vendor's schema where the doc says so. **A Lines case is evidence of the adapter's
 //! rule, never of Claude**. Each case's doc says the break in the adapter that turns it red.
 
@@ -423,13 +423,16 @@ fn any_result_ends_the_turn_and_releases_the_next_prompt() {
     assert!(ends[1]["usage"].is_null());
 }
 
-/// `compact_boundary` is a compaction (5A.3 row 15, s13). Red: it kept as a frame only.
+/// Both s13's manual boundary (5A.3 row 15) and the automatic one from
+/// `compaction_at_the_automatic_limit` on 2.1.354 count. Red: either kept as a frame only.
 #[test]
 fn a_compact_boundary_is_a_compaction() {
-    let mut x = rig(launch(None, None, None));
-    x.up();
-    x.line(json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual"}}));
-    assert_eq!(x.rows("compacted").len(), 1);
+    for trigger in ["manual", "auto"] {
+        let mut x = rig(launch(None, None, None));
+        x.up();
+        x.line(json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": trigger}}));
+        assert_eq!(x.rows("compacted").len(), 1, "{trigger}");
+    }
 }
 
 // ---- items ------------------------------------------------------------------------------

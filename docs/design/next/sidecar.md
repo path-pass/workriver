@@ -1981,6 +1981,13 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 | Compaction | `system` `compact_boundary`: `Compacted` | 5A.3 row 15 |
 | `leave` | The trait's default: nothing written; the closed input, then the host's TERM and KILL (6.1). A command Claude runs is in a session of its own and can outlive the CLI: the close follows the host's rule as it stands (the user's decision); nothing is added | 5A.3 row 16 |
 
+**Automatic compaction.** In `claude_real`'s `compaction_at_the_automatic_limit` on
+2.1.354, every prompt had the delivery head (agents-cli.md 5.2). The second prompt's
+`/compact` reached the stand-in as chat and gave no boundary. With
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=3` and 60,000 input tokens reported on the third reply,
+the fourth turn gave `system/compact_boundary` with `compact_metadata.trigger` set to
+`auto`. No manual boundary appeared. The fifth turn completed on the same session.
+
 **5.6's three answers, for Claude.** A message begun and not yet started (its `started` not
 read) is begun, never written again (delivery.md R5); the CLI does not run a UUID again
 (s2). The guide: at a resume it is never an argument; the core's table (5.1) puts it before

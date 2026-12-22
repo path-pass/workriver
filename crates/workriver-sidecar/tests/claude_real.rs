@@ -16,7 +16,7 @@
 //! front in parts, and a verdict computed only from what the binary did: found, not found,
 //! unknown (not seen within the window), not triggered. Each case has a pure judge, and
 //! `every_case_can_fail` (not ignored) shows that every judge can fail, on frames written from
-//! what was read: frames written by hand as 2.1.340's were read to be, and frames in which the
+//! what was read: frames written by hand as the measured version sent them, and frames in which the
 //! behaviour is otherwise; the verdict must change. It does not show that a case's gathering
 //! feeds its judge those frames. Every scripted case has two
 //! points more: every request the stand-in got carried the made-up key and no `Authorization`
@@ -277,7 +277,7 @@ fn says_all(n: usize) -> Queue {
 
 // ---- counter-frames ---------------------------------------------------------------------
 
-/// One row of `every_case_can_fail`: a point of 2.1.340's list, its judge's verdict on what
+/// One row of `every_case_can_fail`: a point of a version's list, its judge's verdict on what
 /// was measured, and on what is otherwise, which must be `becomes`.
 struct Counter {
     case: &'static str,
@@ -6287,6 +6287,126 @@ fn counter_s14() -> Vec<Counter> {
     rows_of("s14", base, |b: &B| judge_s14(b), changes)
 }
 
+// ---- Automatic compaction ---------------------------------------------------------------
+
+/// With a delivery head even /compact is chat. Only the third reply reports 60,000 input
+/// tokens. At 3% expect an automatic boundary in the fourth turn, then a fifth turn.
+fn compaction_at_the_automatic_limit(case: &Case) {
+    let message = |id: &str, body: &str| {
+        format!("[workriver] from the user · message {id} · reply: --project P --thread {id} --to human\n\n{body}")
+    };
+    let slash = message("two", "/compact");
+    let high = message("three", "Continue.");
+    let prompt = high.clone();
+    let r = Rig::scripted(case, Box::new(move |call| {
+        if call.main() && call.texts().last().is_some_and(|(role, t)| role == "user" && t.contains(&prompt)) {
+            let mut steps = stream::events(&[text("Done.")], s_at(&call.body, "/model"), call.n, None);
+            let stream::Step::Event(start) = &mut steps[0] else { unreachable!() };
+            start["message"]["usage"]["input_tokens"] = json!(60_000);
+            return Reply::Steps(steps);
+        }
+        says("Done.")
+    }));
+    let session = new_session();
+    let mut c = r.start_with(case, &product(&session), &[("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", Some("3"))]);
+    c.initialize().unwrap_or_else(|| claude::point::broken("no answer to the handshake"));
+    let mut turn = |text: &str| {
+        let from = c.mark();
+        let id = new_session();
+        c.prompt_as(&id, text, json!({"priority": "later"}));
+        c.result(from, STEP, &mut allow).unwrap_or_else(|| claude::point::broken("no result"));
+        id
+    };
+    turn(&message("one", "First."));
+    let second = turn(&slash);
+    let chat = r.stream.main_calls().iter().any(|call| {
+        call.texts().last().is_some_and(|(role, t)| role == "user" && t.contains(&slash))
+    });
+    let ids = [second, turn(&high), turn(&message("four", "Next.")), turn(&message("five", "Again."))];
+    c.close(Duration::from_secs(10));
+    case.points(judge_compaction(&c.frames(), &session, ids.each_ref().map(String::as_str), chat));
+    common(case, &r.stream);
+}
+
+const AUTO: &str = "automatic boundary in the turn after 60000 input tokens";
+const NO_MANUAL: &str = "no manual boundary";
+const FOLLOW: &str = "the following turn completes on the same session";
+const CHAT: &str = "/compact below a delivery head is chat and does not compact";
+
+fn judge_compaction(frames: &[Value], session: &str, ids: [&str; 4], chat: bool) -> Vec<Point> {
+    let boundary = |f: &Value| ty(f) == "system" && sub(f) == "compact_boundary";
+    let trigger = |f: &Value, kind: &str| boundary(f) && s_at(f, "/compact_metadata/trigger") == kind;
+    // As in the adapter, a turn runs from its own lifecycle start to the next result.
+    let [slash, high, compact, next] = ids.map(|id| {
+        let start = first(frames, 0, lifecycle("started", id))?;
+        let end = first(frames, start, |f| ty(f) == "result")?;
+        Some((start, end))
+    });
+    let success = |turn: Option<(usize, usize)>, id: &str| {
+        Seen::eq(turn.map(|(_, end)| {
+            let r = &frames[end];
+            s_at(r, "/user_message_uuid") == id && s_at(r, "/session_id") == session
+                && sub(r) == "success" && r["is_error"] == false
+        }), true)
+    };
+    let usage = high.map(|(_, end)| &frames[end]["usage"]["input_tokens"]);
+    let auto = compact.is_some_and(|(start, end)| frames[start..end].iter().any(|f| {
+        trigger(f, "auto") && s_at(f, "/session_id") == session
+    }));
+    vec![
+        Point::new(AUTO)
+            .part("usage turn", success(high, ids[1]))
+            .part("input tokens", Seen::eq(usage, &json!(60_000)))
+            .part("after usage", Seen::before(high.map(|t| t.1), compact.map(|t| t.0)))
+            .part("compaction turn", success(compact, ids[2]))
+            .part("system/compact_boundary, auto", Seen::is(Some(auto), format!("{compact:?}"))),
+        Point::new(NO_MANUAL).part("manual", Seen::eq(Some(frames.iter().any(|f| trigger(f, "manual"))), false)),
+        Point::new(FOLLOW)
+            .part("after the compaction turn", Seen::before(compact.map(|t| t.1), next.map(|t| t.0)))
+            .part("success on the same session", success(next, ids[3])),
+        Point::new(CHAT)
+            .part("chat turn", success(slash, ids[0]))
+            .part("delivered as user text", Seen::eq(Some(chat), true))
+            .part("no boundary", Seen::eq(slash.map(|(start, end)| frames[start..end].iter().any(boundary)), false)),
+    ]
+}
+
+fn counter_compaction() -> Vec<Counter> {
+    type B = (Vec<Value>, bool);
+    let ids = ["slash", "high", "compact", "next"];
+    let base = || {
+        let mut frames = Vec::new();
+        for id in ids {
+            frames.push(fr_lifecycle("started", id));
+            if id == "compact" {
+                frames.push(json!({"type":"system","subtype":"compact_boundary","session_id":"s","compact_metadata":{"trigger":"auto"}}));
+            }
+            let mut result = fr_result("success", false, json!([]), Some(id), (if id == "high" { 60_000 } else { 11 }, 7));
+            result["session_id"] = json!("s");
+            frames.push(result);
+        }
+        (frames, true)
+    };
+    rows_of("compaction", base, |b: &B| judge_compaction(&b.0, "s", ids, b.1), vec![
+        ch(AUTO, "small usage", NotFound, |b: &mut B| b.0[3]["usage"]["input_tokens"] = json!(11)),
+        ch(AUTO, "boundary in the following turn", NotFound, |b: &mut B| {
+            let boundary = b.0.remove(5);
+            b.0.insert(7, boundary);
+        }),
+        ch(AUTO, "another session", NotFound, |b: &mut B| b.0[5]["session_id"] = json!("other")),
+        ch(AUTO, "manual", NotFound, |b: &mut B| b.0[5]["compact_metadata"]["trigger"] = json!("manual")),
+        ch(NO_MANUAL, "also manual", NotFound, |b: &mut B| {
+            let mut manual = b.0[5].clone();
+            manual["compact_metadata"]["trigger"] = json!("manual");
+            b.0.insert(6, manual);
+        }),
+        ch(FOLLOW, "another session", NotFound, |b: &mut B| b.0[8]["session_id"] = json!("other")),
+        ch(FOLLOW, "failed", NotFound, |b: &mut B| b.0[8]["is_error"] = json!(true)),
+        ch(CHAT, "not sent", NotFound, |b: &mut B| b.1 = false),
+        ch(CHAT, "boundary", NotFound, |b: &mut B| b.0.insert(1, b.0[5].clone())),
+    ])
+}
+
 // ---- the cases, by name -----------------------------------------------------------------
 
 macro_rules! cases {
@@ -6325,6 +6445,7 @@ mod run {
         s10_tool_environment,
         s11_host_close,
         s13_compact,
+        compaction_at_the_automatic_limit,
         s14_interrupt_meets_next,
         f4_inherited,
         s12_mcp_form,
@@ -6810,6 +6931,7 @@ fn counters() -> Vec<Counter> {
         counter_s10(),
         counter_s11(),
         counter_s13(),
+        counter_compaction(),
         counter_s14(),
         counter_f4(),
         counter_s12(),
@@ -6993,14 +7115,17 @@ fn s11_ends_only_what_it_recorded() {
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
 }
 
-/// Every point can fail, by 2.1.340's list: each point has rows; each row's frames as measured
+/// Every point in every version's list can fail: each point has rows; each row's frames as measured
 /// give the list's verdict through the case's own judge, and its frames otherwise give the other
 /// verdict it states. No row names a point the list does not have, and every case has points
 /// in the list.
 #[test]
 fn every_case_can_fail() {
     let rows = counters();
-    let list = claude::expected::every("2.1.340").expect("a list of 2.1.340");
+    let list: Vec<_> = claude::expected::VERSIONS
+        .iter()
+        .flat_map(|(version, _)| claude::expected::every(version).unwrap())
+        .collect();
     let short = |c: &str| c.split('_').next().unwrap_or("").to_string();
     let mut bad = Vec::new();
     for (case, point, verdict) in list.iter() {
