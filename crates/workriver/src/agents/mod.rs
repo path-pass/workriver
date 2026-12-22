@@ -1282,6 +1282,23 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
         Ok((agent, event))
     }
 
+    fn restarted(&self, unit: &mut B::Unit<'_>, a: &Agent) -> Result<(), Error> {
+        let view = B::view(unit);
+        let place = match &a.scope {
+            RoleScope::Teamlead(i) => Place::main(Channel::Intent(i.clone())),
+            RoleScope::Worker(i) if a.blind.is_none() => {
+                let channel = Channel::Intent(i.clone());
+                match work::held_by(self.b, view, &a.id)?.into_iter().min_by_key(|t| t.state != work::TaskState::Doing) {
+                    Some(t) => Place::thread(channel, t.thread_root),
+                    None => Place::main(channel),
+                }
+            }
+            _ => notice_place(self.b, view, a)?,
+        };
+        self.post(unit, &place, Recipient::Agent(a.id.clone()),
+            "You were restarted: run `workriver brief`. workriver tried to end what your previous start left running: check what is still running and start again what you need.", a)
+    }
+
     /// A kept refusal goes to the sender itself, even after a close.
     pub(crate) fn refused_command(&self, unit: &mut B::Unit<'_>, a: &Agent, seq: i64) -> Result<(), Error> {
         let place = notice_place(self.b, B::view(unit), a)?;

@@ -1004,6 +1004,7 @@ fn a_sweep_s_end_that_matches_no_close_handed_changes_nothing() {
     t.k.w.n.raw().execute("UPDATE agent SET generation = 2, state = 'starting' WHERE id = ?1", [x.as_str()]).unwrap();
     t.tell(Event::Changed);
     t.run();
+    finish_restart(&t);
     assert_eq!(t.agent(&x).state, AgentState::Idle, "generation 2 is up");
     started(&t, "h1");
     let m = t.post(t.lead(), &x, "for generation 2");
@@ -2723,6 +2724,7 @@ fn x25_issues_both_tokens_before_the_machine_starts_work() {
     t.handle(Event::Changed);
     assert_eq!(count(), 2);
     t.run();
+    finish_restart(&t);
     assert_eq!(t.agent(&x).state, AgentState::Idle);
     t.no_failures();
 }
@@ -3073,6 +3075,7 @@ fn pause_keeps_a_spawned_harness_not_yet_up_and_reads_its_first_state_at_the_lif
     t.after(handled);
     lift(&t);
     assert_eq!(t.consumer.borrow().bound(&x), Some((conn, 2)));
+    finish_restart(&t);
     assert_eq!(t.agent(&x).state, AgentState::Idle);
     assert_eq!(t.agent(&x).session.as_deref(), Some("s2"));
 }
@@ -3171,4 +3174,227 @@ fn world_directory_goes_with_the_consumer() {
         path
     };
     assert!(!path.exists(), "the consumer left its world behind");
+}
+
+// A restart belongs to the first accepted hello, before the first give.
+const RESTART: &str = "You were restarted: run `workriver brief`. workriver tried to end what your previous start left running: check what is still running and start again what you need.";
+
+fn restarts_for(t: &T, a: &AgentId) -> Vec<node::stand::Msg> {
+    t.k.w.n.messages().into_iter().filter(|m| m.text == RESTART && m.recipient.as_deref() == Some(a.as_str())).collect()
+}
+
+fn finish_restart(t: &T) {
+    let x = t.x();
+    let notices = restarts_for(t, &x);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(written(t), [prompt_id(t, &thing(&notices[0].id))]);
+    t.turn_done(&x, "restart");
+}
+
+fn restart_hello(t: &T) -> Event {
+    t.run_to(|e| matches!(e, Event::Connected { agent, generation, .. } if agent == &t.x() && *generation > 1))
+}
+
+#[test]
+fn restart_once() {
+    let (t, x, g) = resuming();
+    assert!(restarts_for(&t, &x).is_empty());
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), g + 1);
+    let e = restart_hello(&t);
+    let Event::Connected { hello, .. } = &e else { unreachable!() };
+    let old = t.position(&x);
+    t.handle(Event::Connected { conn: agents::Conn(9400), agent: x.clone(), generation: g, hello: hello.clone() });
+    assert_eq!(t.position(&x), old);
+    assert!(restarts_for(&t, &x).is_empty(), "neither a failed spawn nor a stale hello");
+    t.handle(e);
+    assert_eq!(t.position(&x), Some((g + 1, 0)));
+    let first = restarts_for(&t, &x);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].author, "system");
+    assert_eq!(first[0].intent.as_ref(), Some(&t.crew.team.intent));
+    assert!(first[0].root.is_none());
+    assert_eq!(t.state(&thing(&first[0].id)).0, State::Waiting);
+    // No frame has arrived. A reconnect must remember even a position of zero.
+    let conn = agents::Conn(9401);
+    hello_again(&t, &x, conn, 0, None);
+    assert_eq!(t.consumer.borrow().bound(&x), Some((conn, g + 1)));
+    assert_eq!(restarts_for(&t, &x), first);
+    t.handle(Event::Frame { conn, frame: ToDaemon::Compacted { seq: 12 } });
+    hello_again(&t, &x, agents::Conn(9402), 11, None);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, conn);
+    hello_again(&t, &x, agents::Conn(9403), 12, None);
+    assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(9403));
+    assert_eq!(t.position(&x), Some((g + 1, 12)));
+    assert_eq!(restarts_for(&t, &x), first);
+    t.no_failures();
+}
+
+#[test]
+fn restart_once_rolls_back_with_delivery() {
+    let (t, x, _) = resuming();
+    let e = restart_hello(&t);
+    let old = t.position(&x);
+    let sql = t.k.w.n.raw();
+    sql.execute_batch("CREATE TRIGGER fail_notice BEFORE INSERT ON delivery
+        BEGIN SELECT RAISE(ABORT,'cannot deliver'); END").unwrap();
+    t.handle(e.clone());
+    assert!(t.failures.take().iter().any(|s| s.contains("cannot deliver")));
+    assert!(t.consumer.borrow().bound(&x).is_none());
+    assert_eq!(t.position(&x), old);
+    assert!(restarts_for(&t, &x).is_empty());
+    sql.execute_batch("DROP TRIGGER fail_notice").unwrap();
+    t.handle(e);
+    assert_eq!(restarts_for(&t, &x).len(), 1);
+    t.no_failures();
+}
+
+fn written(t: &T) -> Vec<String> {
+    t.rig(&t.x(), |r| r.written.iter().filter(|(v, _)| v["t"] == "prompt")
+        .map(|(v, _)| v["id"].as_str().unwrap().into()).collect())
+}
+
+#[test]
+fn restart_backlog() {
+    let t = up();
+    let x = t.x();
+    let begun = message(&t, "already begun");
+    let later = t.post(t.lead(), &x, "later");
+    let user = t.post(Who::Human, &x, "earlier user");
+    t.kill(&x);
+    t.defer_up.set(true);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
+    t.run();
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    assert_eq!(restarts_for(&t, &x).len(), 1);
+    assert!(written(&t).is_empty());
+    t.kill(&x);
+    t.defer_up.set(false);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 3);
+    t.run();
+    let both = restarts_for(&t, &x);
+    assert_eq!(both.len(), 2);
+    let order = [user, thing(&both[0].id), thing(&both[1].id), later];
+    t.restart(); // a repeated give, including the prompt already begun
+    for (i, m) in order.iter().enumerate() {
+        assert_eq!(written(&t).last(), Some(&prompt_id(&t, m)));
+        t.turn_done(&x, &format!("turn{i}"));
+    }
+    assert_eq!(written(&t), order.map(|m| prompt_id(&t, &m)));
+    assert_eq!(t.writes.borrow()[&prompt_id(&t, &begun)], 1);
+    assert_eq!(restarts_for(&t, &x), both);
+    t.no_failures();
+}
+
+#[test]
+fn restart_backlog_close_goes_first() {
+    let (t, x, g) = resuming();
+    let hello = restart_hello(&t);
+    t.ag().close(&t.k.w.user, &x, g).unwrap();
+    t.handle(hello);
+    t.run();
+    assert_eq!(restarts_for(&t, &x).len(), 1);
+    assert_eq!(t.agent(&x).state, AgentState::Closed);
+    assert!(written(&t).is_empty());
+    t.no_failures();
+}
+
+#[test]
+fn restart_once_prefers_doing_then_assigned() {
+    for doing in [false, true] {
+        let t = up();
+        let w = &t.k.w;
+        let x = t.x();
+        let team = &t.crew.team;
+        let assign = || {
+            let task = w.task(team, workriver::work::Kind::Implement, None);
+            t.work.assign(&team.tl, &task, &x).unwrap();
+            task
+        };
+        let first = assign();
+        let expected = if doing {
+            let second = assign();
+            t.work.start_task(&w.n.caller_of(&t.crew.x), &second).unwrap();
+            second
+        } else { first };
+        let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(expected.as_str())).unwrap().id;
+        t.kill(&x);
+        t.ag().resume(&team.tl, &x).unwrap();
+        t.run();
+        assert_eq!(restarts_for(&t, &x)[0].root.as_ref(), Some(&root));
+        t.no_failures();
+    }
+}
+
+#[test]
+fn guide_after_upgrade() {
+    use workriver_sidecar::testing::{self, Rig};
+    let (t, x, g) = resuming();
+    t.send(t.lead(), Recipient::Agent(x.clone()), "next");
+    t.hold.set(true);
+    t.run();
+    let held = t.held.borrow();
+    let (_, batch) = held.iter().find(|(a, _)| a == &x).unwrap();
+    // Give the actual first batch to a resumed session without a recorded guide.
+    let path = t.dir.path().join("upgrade.sqlite");
+    let mut launch = testing::launch(g, &path, "ws://127.0.0.1:1/api/sidecar", t.dir.path());
+    launch.resume = Some("s1".into());
+    launch.guide = Some(workriver_sidecar::launch::Guide { hash: "v2".into(), text: "new guide".into() });
+    let mut r = Rig::launched(&path, launch, Default::default());
+    r.step(Input::Connected);
+    r.frame(batch.clone());
+    r.frame(p::FromDaemon::Events { after: 0 });
+    r.step(Input::Spawned { pid: 1, start: Some(1), pgid: 1, sid: 1, boot: Some("b".into()) });
+    r.harness(json!({"t":"up","session":"s1"}));
+    let first = &r.written.last().unwrap().0;
+    assert!(first["text"].as_str().unwrap().contains(RESTART));
+    assert_eq!(first["guide"], "new guide");
+    r.harness(json!({"t":"refused","id":first["id"],"error":"no"}));
+    let next = &r.written.last().unwrap().0;
+    assert!(next["text"].as_str().unwrap().contains("next"));
+    assert_eq!(next["guide"], "new guide");
+}
+
+#[test]
+fn restart_once_places_for_roles() {
+    use workriver::work::{Kind, NewTask};
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let manager = manager_up(&t);
+    t.kill(&manager);
+    t.run();
+    let notices = restarts_for(&t, &manager);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].intent.is_none() && notices[0].root.is_none());
+    let task = w.task(team, Kind::Implement, None);
+    t.work.start_task(&team.tl, &task).unwrap();
+    let lead = &team.lead.id;
+    t.sidecar(lead, 1);
+    t.run();
+    t.kill(lead);
+    let notices = restarts_for(&t, lead);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].intent.as_ref(), Some(&team.intent));
+    assert!(notices[0].root.is_none());
+    t.no_failures();
+
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let done = w.delivered(team, Kind::Implement, None, &t.x(), &w.n.caller_of(&t.crew.x), None);
+    let review = t.work.add_task(&team.tl, &team.intent, &NewTask {
+        blind: true, reviews: Some(done), ..node::world::new_task(Kind::Review, "review")
+    }).unwrap();
+    let (blind, _) = w.blind_worker(team, &review, &node::world::model("codex", None));
+    t.sidecar(&blind.id, 1);
+    t.run();
+    t.kill(&blind.id);
+    t.ag().resume(&team.tl, &blind.id).unwrap();
+    t.run();
+    let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(review.as_str())).unwrap().id;
+    assert_eq!(restarts_for(&t, &blind.id)[0].root.as_ref(), Some(&root));
+    t.no_failures();
 }

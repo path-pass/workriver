@@ -5931,6 +5931,7 @@ const CASES: &[(&str, fn())] = &[
     link_case!("link_sweep_confirmation_lost", "D-Sweep", "link_sweep_redispatched"),
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
+    ("link_restart_cut", link::restart_cut),
     ("link_older", link::older),
     ("link_output_boundary", link::output_boundary),
     ("link_output_unreadable", link::unreadable_output),
