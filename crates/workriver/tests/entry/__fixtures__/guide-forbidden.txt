@@ -1,5 +1,4 @@
 manager-work
---attach
 workspace
 unit
 seat

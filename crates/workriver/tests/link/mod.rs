@@ -9,6 +9,7 @@ use workriver::link::SILENCE;
 
 mod local;
 mod commands;
+pub use commands::post_files_reply;
 pub mod day;
 pub mod cost;
 mod output;
@@ -516,6 +517,21 @@ pub fn data_service(args: &[String]) -> i32 {
             WHEN OLD.role='worker' AND OLD.state IN ('working','lost') AND NEW.state='starting'
             AND NEW.generation=OLD.generation+1 BEGIN INSERT INTO stopped VALUES(OLD.id); END;").unwrap();
     }
+    if point == "Restart" {
+        let x = c.start_x_unwaited();
+        up(&c, &x, 1);
+        let dir = root.join("machine/agents").join(x.as_str());
+        crash(&dir, 1);
+        wait_after_crash(&c, &x, 1, "first start died");
+        assert_eq!(upgrade_status(port, Some(access::Secret::sample().expose())), 401);
+        assert!(c.n.messages().iter().all(|m| !m.text.starts_with("You were restarted")));
+        let old = c.post(&x, "reply");
+        fs::write(root.join("Restart"), "").unwrap();
+        fs::write(root.join("A4"), "").unwrap();
+        assert_eq!(c.resume(&x), 2);
+        publish_marker(root.join("prepared"), old.as_str()).unwrap();
+        loop { std::thread::park(); }
+    }
     if point == "T2" { fs::write(root.join("wait-exit"), "").unwrap(); }
     fs::write(root.join(point), "").unwrap();
     let x = c.start_x_unwaited();
@@ -563,6 +579,50 @@ pub fn data_service(args: &[String]) -> i32 {
     loop {
         std::thread::park();
     }
+}
+
+pub fn restart_cut() {
+    scenario("Restart", None, false);
+}
+
+// The first give is still in the data service. Kill it, leaving the
+// sidecar waiting for its batch. The very same message must come back.
+fn first_give(run: &mut Run, root: &Path, data: &Path, port: u16, gate: UnixListener) {
+    let x = Names::read(data).x.unwrap();
+    let dir = root.join("machine/agents").join(x.as_str());
+    let old = ThingId::parse(&fs::read_to_string(root.join("prepared")).unwrap()).unwrap();
+    gate.set_nonblocking(true).unwrap();
+    let _held = run.until("give before send", End::TestAction, || {
+        assert_eq!(ro_agent(data, &x).unwrap(), (2, "starting".into()));
+        incoming(&gate)
+    });
+    let by = End::By(launch_end(&recorded_time(&root.join("machine"), &x, 2)));
+    let notices = || {
+        ro(data).prepare("SELECT id FROM message WHERE recipient=?1 AND author='system'
+            AND text LIKE 'You were restarted%'").unwrap().query_map([Recipient::Agent(x.clone()).code()],
+            |r| r.get::<_,String>(0)).unwrap().collect::<Result<Vec<_>,_>>().unwrap()
+    };
+    let before = notices();
+    assert_eq!(before.len(), 1);
+    let notice = ThingId::parse(&before[0]).unwrap();
+    assert_eq!(ro_position(data, &x), Some((2, 0)));
+    assert_eq!(ro_state(data, &notice).as_deref(), Some("waiting"));
+    run.data.take().unwrap().kill();
+    run.data = Some(Service::start(root, "--link-data-service", port, "Restart"));
+    run.until("the backlog ran", by, || {
+        let (generation, state) = ro_agent(data, &x).unwrap();
+        assert_eq!(generation, 2);
+        assert!(!matches!(state.as_str(), "stopped" | "closed"));
+        (ro_state(data, &old).as_deref() == Some("effect")).then_some(())
+    });
+    assert_eq!(notices(), before);
+    let id = |m| workriver::delivery::prompt_id(m, &Recipient::Agent(x.clone()).code());
+    let first = fs::read_to_string(root.join("first-batch")).unwrap();
+    assert!(first.contains(&id(&notice)) && first.contains(&id(&old)));
+    let log = fs::read_to_string(dir.join("harness.log")).unwrap();
+    let prompts: Vec<_> = log.lines().filter(|l| l.starts_with("whole") && l.contains("\"t\":\"prompt\"")).collect();
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(prompts[0].contains(&id(&notice)) && prompts[1].contains(&id(&old)));
 }
 
 fn prompts(dir: &Path, id: &str) -> usize {
@@ -737,6 +797,7 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
     let point = if working { "A5" } else { point };
     if point.starts_with('K') { return commands::interrupt(&mut run, &root, &data, port, gate, point, cut) }
     if report { return confirmation(&mut run, &root, port, point, cut) }
+    if point == "Restart" { return first_give(&mut run, &root, &data, port, gate) }
     if point == "OSource" { return output::unreadable(&mut run, &root, &gate) }
     if point.starts_with('O') {
         return output::interrupt(&mut run, &root, port, gate, point, cut)

@@ -57,6 +57,10 @@ impl Remote {
             false
         });
         if *guard(&self.worker) == Some(conn) {
+            let batch = self.root.join("first-batch");
+            if self.restarted && self.root.join("Restart").exists() && !batch.exists() {
+                publish_marker(batch, serde_json::to_vec(deliveries).unwrap()).unwrap();
+            }
             hold(&self.root, "A4");
             if deliveries.iter().any(|g| g.id.starts_with("prompt:")) {
                 hold(&self.root, "P1");

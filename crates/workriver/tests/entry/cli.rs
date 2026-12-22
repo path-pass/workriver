@@ -43,6 +43,7 @@ fn guide_offline() {
         assert!(manager.contains(rule), "{rule}");
     }
     assert!(chat.contains("agent:ID") && chat.contains("--to human --file - <<'END'\nI received your message.\nEND"));
+    assert!(chat.contains("Send files with the message.") && chat.contains("--attach \"$FILE\" --file -"));
     for (text, limit) in [(&manager,240),(&chat,250)] {
         assert!(text.split_whitespace().filter(|w| *w != "-").count() <= limit);
         for word in include_str!("__fixtures__/guide-forbidden.txt").lines() {
@@ -177,7 +178,7 @@ fn commands_and_permissions() {
     let table = [
         ("brief", &["R18"][..]),
         ("guide", &[]),
-        ("chat post", &["W23","T18","T19"]),
+        ("chat post", &["W23","T18","T19","W32","T20"]),
         ("todo list", &["R21"]),
         ("todo show", &["R21"]),
         ("todo add", &["W18"]),
@@ -201,7 +202,7 @@ fn commands_and_permissions() {
     ];
     assert_eq!(names,table.map(|(name,_)| name));
     let agent_rows: Vec<_> = rows().iter().filter(|r| {
-        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief
+        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::AttachmentAdd | Action::ReadBrief
             | Action::ReadTodos | Action::TodoWrite | Action::TodoStart | Action::ReadIntent
             | Action::IntentMake | Action::IntentEdit | Action::IntentLeadModel | Action::IntentRank
             | Action::IntentDelegate | Action::IntentStartTeam | Action::IntentAbandon | Action::IntentSupersede
@@ -333,16 +334,18 @@ fn lose_answer(port: u16, token: &str, args: &[&str], oversized: bool) -> String
             let mut stream = std::io::BufReader::new(listener.accept().unwrap().0);
             let mut size = None;
             let mut authorized = false;
+            let mut media = None;
             for line in stream.by_ref().lines() {
                 let line = line.unwrap();
                 if line.is_empty() { break }
                 if let Some(n) = line.strip_prefix("Content-Length: ") { size = Some(n.parse::<usize>().unwrap()); }
+                if let Some(value) = line.strip_prefix("Content-Type: ") { media = Some(value.to_owned()); }
                 authorized |= line == format!("Authorization: Bearer {token}");
             }
             assert!(authorized);
             let mut body = vec![0;size.unwrap()];
             stream.read_exact(&mut body).unwrap();
-            let answer = ok(post(port,POST,token,&serde_json::from_slice(&body).unwrap()));
+            let answer = ok(send(port,POST,token,&media.unwrap(),&body));
             assert!(answer["recorded"].is_string());
             if oversized {
                 write!(stream.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",(5 << 20)+1).unwrap();
@@ -473,6 +476,157 @@ fn oversized_post_answer_is_unknown() {
     let args = ["chat","post","--intent",fx.team.intent.as_str(),"--to","human","--text","an update"];
     assert_eq!(lose_answer(port,&fx.teamlead,&args,true),
         "result unknown. Check workriver kept before sending another command.\n");
+}
+
+#[test]
+fn post_files() {
+    let (fx, s, user) = served_up();
+    let port = machine_port(&fx,&s);
+    let p = fx.w.project.as_str();
+    let dir = tempfile::tempdir().unwrap();
+    let one = dir.path().join("test report.txt");
+    let two = dir.path().join("数据.bin");
+    let three = dir.path().join("other/test report.txt");
+    std::fs::create_dir(three.parent().unwrap()).unwrap();
+    let binary = b"\xff\x00\r\n--wrPartBoundary7MA4YWxk\r\n\x01";
+    for (file, bytes) in [(&one,&b"report"[..]),(&two,binary),(&three,b"")] {
+        std::fs::write(file,bytes).unwrap();
+    }
+    let args = ["chat","post","--project",p,"--to","nobody","--text","with files"];
+    let mut cmd = agent(port,&fx.manager,&args);
+    for path in [&one,&two,&three] { cmd.arg("--attach").arg(path); }
+    let line = run(&mut cmd,0);
+    let m = message(&s,&user,&saved(&fx,1,&fx.w.manager.id));
+    assert_eq!(m["author"]["agent"],fx.w.manager.id.as_str());
+    assert_eq!(m["text"],"with files");
+    let id = m["id"].as_str().unwrap();
+    assert_eq!(line,format!("message {id} to nobody: nobody is prompted\n"));
+    let rows = rows_of(&fx,id);
+    assert_eq!(rows.len(),3);
+    for (row, (name, bytes)) in rows.iter().zip([("test report.txt",&b"report"[..]),("数据.bin",binary),("test report.txt",b"")]) {
+        assert_eq!(row.1,name);
+        assert_eq!(std::fs::read(workriver::files::dir(&fx.data).join(&row.4)).unwrap(),bytes);
+    }
+    assert_eq!(get(s.port,&format!("/api/attachments/{}",rows[0].0),&user).body,"report");
+
+    // The machine has answered. Losing that answer never repeats the post.
+    let lost = ["chat","post","--project",p,"--to","nobody","--text","receipt lost","--attach",one.to_str().unwrap()];
+    assert_eq!(lose_answer(port,&fx.manager,&lost,false),"result unknown. Check workriver kept before sending another command.\n");
+    let recorded = saved(&fx,2,&fx.w.manager.id);
+    assert_eq!(rows_of(&fx,recorded["recorded"].as_str().unwrap())[0].4,rows[0].4);
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM message WHERE text='receipt lost'",[],|r| r.get::<_,i64>(0)).unwrap(),1);
+    assert_eq!(count(&fx),2);
+    assert!(kept(port,&fx.manager,&["2"],0).contains("\"test report.txt\""));
+    // A refused message grants no right to its file.
+    let refused = ["chat","post","--project",p,"--to","human","--text","denied","--attach"];
+    run(agent(port,&fx.teamlead,&refused).arg(&two),1);
+    assert!(saved(&fx,3,&fx.team.lead.id)["refused"].is_string());
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM message WHERE text='denied'",[],|r| r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM attachment WHERE name='数据.bin'",[],|r| r.get::<_,i64>(0)).unwrap(),1);
+}
+
+#[test]
+fn post_files_kept() {
+    let (fx,mut s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let file = fx.data.join("case.txt");
+    std::fs::write(&file,b"original").unwrap();
+    let pid = s.child.id();
+    let start = System.row(pid).unwrap().unwrap().start;
+    assert!(runs(&System,pid,start).unwrap());
+    s.pair.child.kill().unwrap();
+    assert!(!s.pair.child.wait().unwrap().success());
+    let args = ["chat","post","--intent",fx.team.intent.as_str(),"--to","human","--text","offline file","--attach"];
+    assert!(run(agent(port,&fx.teamlead,&args).arg(&file),4).contains("number 1"));
+    assert!(saved(&fx,1,&fx.team.lead.id).is_null());
+    let (media,names,body): (String,String,Vec<u8>) = commands(&fx).query_row(
+        "SELECT content_type, filenames, body FROM command WHERE seq=1",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert!(media.starts_with("multipart/form-data; boundary="));
+    assert_eq!(names,r#"["case.txt"]"#);
+    assert!(body.windows(8).any(|b| b==b"original"));
+    std::fs::write(&file,b"changed").unwrap();
+    s.pair.child = Serve::command(&fx.data).env("WORKRIVER_USER","1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let result = loop {
+        let result = saved(&fx,1,&fx.team.lead.id);
+        if !result.is_null() { break result }
+        assert!(s.pair.child.try_wait().unwrap().is_none(),"data service exited");
+        assert!(Instant::now()<until,"no decision on the kept command");
+    };
+    let rows = rows_of(&fx,result["recorded"].as_str().unwrap());
+    assert_eq!(rows.len(),1);
+    assert_eq!(rows[0].1,"case.txt");
+    assert_eq!(std::fs::read(workriver::files::dir(&fx.data).join(&rows[0].4)).unwrap(),b"original");
+    assert!(commands(&fx).query_row("SELECT body IS NULL FROM command WHERE seq=1",[],|r| r.get::<_,bool>(0)).unwrap());
+    assert_eq!(count(&fx),1);
+}
+
+#[test]
+fn post_files_validation() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let args = ["chat","post","--intent",fx.team.intent.as_str(),"--to","human","--text","test"];
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    let with = |path: &Path, n| {
+        let mut c = agent(port,&fx.teamlead,&args);
+        for _ in 0..n { c.arg("--attach").arg(path); }
+        c
+    };
+    let reject = |path: &Path| run(&mut with(path,1),2);
+    for name in ["\"", "a\\b", "a\nb", "a\rb", "a\u{1b}b", "a\u{0085}b", "a\u{2028}b", "a\u{2029}b","   "] {
+        let path = file(name);
+        std::fs::write(&path,[]).unwrap();
+        let error = reject(&path);
+        assert!(error.starts_with("rename this file before sending it: "),"{error}");
+        assert!(!error.trim_end().contains(|c:char| c.is_control() || matches!(c,'\u{2028}'|'\u{2029}')));
+    }
+    let invalid = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+    assert!(reject(&invalid).starts_with("rename this file before sending it: "));
+    assert!(reject(&file("absent")).starts_with("cannot read "));
+    let unreadable = file("no access");
+    std::fs::write(&unreadable,[]).unwrap();
+    std::fs::set_permissions(&unreadable,std::fs::Permissions::from_mode(0)).unwrap();
+    assert!(reject(&unreadable).starts_with("cannot read "));
+    let fifo = file("fifo");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    for path in [dir.path(),&fifo] {
+        assert_eq!(reject(path),format!("only regular files can be attached: {}\n",path.display()));
+    }
+    let long = file(&"文".repeat(85));
+    std::fs::write(&long,[]).unwrap();
+    assert_eq!(reject(&file(&format!("{}x","文".repeat(85)))),"a file's name has at most 255 bytes\n");
+    assert_eq!(run(&mut with(&long,21),2),"a post has at most 20 files\n");
+    assert_eq!(count(&fx),0);
+    run(&mut with(&long,20),0);
+    let result = saved(&fx,1,&fx.team.lead.id);
+    let rows = rows_of(&fx,result["recorded"].as_str().unwrap());
+    assert_eq!(rows.len(),20);
+    assert!(rows.iter().all(|row| row.1 == "文".repeat(85) && row.3 == 0));
+}
+
+#[test]
+fn post_files_budget_counts_the_envelope() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let path = fx.data.join("large");
+    let file = std::fs::File::create(&path).unwrap();
+    let args = ["chat","post","--project",fx.w.project.as_str(),"--to","nobody","--text","size","--attach"];
+    let mut c = agent(port,&fx.manager,&args);
+    c.arg(&path);
+    run(&mut c,0);
+    // Measure the actual envelope with no bytes in the file.
+    let size = |n| commands(&fx).query_row("SELECT size FROM command WHERE seq=?1",[n],|r| r.get::<_,u64>(0)).unwrap();
+    let fits = (32 << 20) - size(1);
+    file.set_len(fits+1).unwrap();
+    assert_eq!(run(&mut c,2),"the whole post must fit in 32 MiB\n");
+    assert_eq!(count(&fx),1);
+    file.set_len(fits).unwrap();
+    run(&mut c,0);
+    assert_eq!(size(2),32 << 20);
+    let result = saved(&fx,2,&fx.w.manager.id);
+    assert_eq!(rows_of(&fx,result["recorded"].as_str().unwrap())[0].3, fits as i64);
 }
 
 #[path = "manager.rs"]

@@ -265,7 +265,8 @@ pub trait Port: Backend {
 
     /// The event position of an agent's sidecar (sidecar.md 3.5): the generation, the file
     /// and the `seq` of the last event row applied. Not registered (data.md 6.1), one row per
-    /// agent: written in the unit that applied the events.
+    /// agent, written with the events it applied. A restart records zero with its
+    /// first accepted hello and restart message, before it has applied an event.
     fn position(&self, own: Own, view: &Self::View<'_>, agent: &AgentId) -> Result<Option<Position>, Fault>;
     fn put_position(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, position: &Position) -> Result<(), Fault>;
     /// Calls `f` after every commit that changed one of these tables, outside the unit.

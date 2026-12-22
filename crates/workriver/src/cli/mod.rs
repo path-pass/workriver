@@ -50,11 +50,15 @@ impl Command {
 }
 
 fn request(path: &str, body: Option<&[u8]>) -> Result<Value,client::Failure> {
+    request_with_type(path, "application/json", body)
+}
+
+fn request_with_type(path: &str, media: &str, body: Option<&[u8]>) -> Result<Value,client::Failure> {
     let missing = || (2, "this command is for an agent workriver started; the user acts on the page".to_string());
     let token = std::env::var("WORKRIVER_TOKEN").ok().filter(|t| !t.is_empty()).ok_or_else(missing)?;
     let token = Secret::read(token).ok_or_else(client::ended)?;
     let port = std::env::var("WORKRIVER_PORT").ok().and_then(|s| s.parse().ok()).ok_or_else(missing)?;
-    client::request(port, &token, path, body)
+    client::request(port, &token, path, media, body)
 }
 
 fn kept(n: Option<i64>, out: &mut impl Write) -> Result<(),client::Failure> {
@@ -62,15 +66,11 @@ fn kept(n: Option<i64>, out: &mut impl Write) -> Result<(),client::Failure> {
         let row: Receipt = serde_json::from_value(request(&format!("/api/kept/{n}"), None)?).map_err(|_|client::failed())?;
         return row.write(out,n).or_else(output_error)
     }
-    let mut after = 0;
-    loop {
-        let rows: Vec<(i64,String)> = serde_json::from_value(request(&format!("/api/kept?after={after}"), None)?).map_err(|_|client::failed())?;
-        if rows.is_empty() { return Ok(()) }
-        for (seq,operation) in rows {
-            if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
-            after = seq;
-        }
+    let rows: Vec<(i64,String)> = serde_json::from_value(request("/api/kept", None)?).map_err(|_|client::failed())?;
+    for (seq,operation) in rows {
+        if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
     }
+    Ok(())
 }
 
 fn output_error(e: io::Error) -> Result<(),client::Failure> {

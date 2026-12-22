@@ -341,9 +341,11 @@ N3's: ahead of N3, in three resumes the answers did not follow a guide given wit
 resume (sidecar.md 10.1, row 8).
 
 Before the new start, what the dead one left running is ended (the user's decision 94).
-Leftovers are found by workriver's marker, or by the `harness.json` record (section 5). When it is up, the agent is told by one system message in its place
-that it was restarted and that what it had left running was ended where workriver could
-find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both. **The new start opens the agent's
+Leftovers are found by workriver's marker, or by the `harness.json` record (section 5).
+With the first accepted `hello` of the new start (its harness need not be up), the agent
+is given one system message in its place: it was restarted, and workriver tried to end
+what it had left running (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has the
+text. **The new start opens the agent's
 file**: what the dead one had begun without evidence it states `unknown`, and the sender
 is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
@@ -903,7 +905,7 @@ sidecar states each entry again. Then, per kind:
 
 | # | Notice | May change | Must match, besides 7.1 | Never |
 |---|---|---|---|---|
-| S1 | `hello` | The binding. `session`, `runs_model`, `runs_version`, each only when it states one. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows. **The "cannot be used" fact is taken as stated**: a `hello` that says `unusable` sets it with that reason (`unusable_since` kept when it is already set with it, and nothing is posted then); one that does not empties it ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
+| S1 | `hello` | The binding. On a restart the first binding outside a pause records the starting position and the restart message with its delivery (sidecar.md 9). `session`, `runs_model`, `runs_version`, each only when it states one. A row `starting` stays so. Every bound sidecar gets its `give`. Every running row (`idle`, `working`, `blocked`, `lost`) takes the reported state and turn as S2 allows. **The "cannot be used" fact is taken as stated**: a `hello` that says `unusable` sets it with that reason (`unusable_since` kept when it is already set with it, and nothing is posted then); one that does not empties it ([sidecar.md](sidecar.md) section 8.2) | — | Moves a row `stopped`: a start known dead is left only by a new one. Such a `hello` is refused and logged |
 | S2 | First `state` reporting the harness up after the first `give`, with session, model and version | X11 settles the launch and records what the harness reports | Still `starting` in that start, no close of it that is not ended | Completes a launch with a close of it written |
 | S2 | `state` `idle` / `working` / `blocked`, with its turn | `state`, `state_since`, `turn` | The row is `idle`, `working`, `blocked` or `lost`. The notice's turn is not below the row's. With the row's own turn: `working` or `blocked` only while the row does not say that turn has ended (it is not `idle`) | Completes a launch (a row `starting` is X11's alone); revives a row `stopped` |
 | S2 | `state` `stopped`: the harness died and the sidecar knows | `state` to `stopped` | The row is `idle`, `working`, `blocked` or `lost`, with no close written for the start. With one, the close follows 12.2's sweep and records its outcome on `Swept`. A row `starting`: X11 fails the launch | |
