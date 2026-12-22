@@ -97,13 +97,10 @@ test('a refused token goes to the one sign-in path', async ({ page, d }) => {
 // The tests' own sign-in (daemon.ts) is done only when the page keeps the session: the page
 // takes the code out of the address before it posts it, so a test that went on at that point
 // could leave the page while the exchange is in flight and find itself signed out.
-test('the_tests_sign_in_ends_with_the_session_kept', async ({ page, d }) => {
-  await page.route('**/api/sign-in', async r => {
-    await new Promise(ok => setTimeout(ok, 1000))
-    // Under the helper before this test, the page has left: the request is gone.
-    await r.continue().catch(() => {})
-  })
-  await signIn(page, d)
+test('fixture_waits_for_stored_session', async ({ page, d }) => {
+  await signIn(page, d, { path: '/?perf=1' })
+  expect(await page.evaluate(() => localStorage.getItem('workriver.session') !== null)).toBe(true)
+  expect(new URL(page.url()).search).toBe('?perf=1')
   await page.goto(`${d.origin}/`)
   await expect(page.locator('[data-project="harbor"]')).toBeVisible()
   expect(new URL(page.url()).pathname).not.toBe('/sign-in')

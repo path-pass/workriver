@@ -1,5 +1,6 @@
 // The left column (page.md 21.7, P1): its request, its draw and its update (perf.md 2, the
 // sidebar's own checks, timed under items 13 and 15), and item 12 on it (10 s of scrolling).
+import { signIn } from '../e2e/daemon'
 import { expect, test, type Page } from '@playwright/test'
 import { report, samples, stats, target } from './measure'
 
@@ -35,8 +36,7 @@ async function countUnderWay(id: string): Promise<number> {
 }
 
 async function open(page: Page) {
-  const u = new URL(t.d.code())
-  await page.goto(`${u.origin}/?perf=1${u.hash}`)
+  await signIn(page, t.d, { path: '/?perf=1' })
   await expect(page.locator('[data-level="one"] [data-project]').first()).toBeVisible({ timeout: 60_000 })
 }
 

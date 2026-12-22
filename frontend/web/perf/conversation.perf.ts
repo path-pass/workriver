@@ -15,6 +15,7 @@
 // - Items 6, 7 and 9 run together in copy.perf.ts with the writer's commit marks.
 // - Item 13: a new context, signed in, the intent's address → the left column, the flow's nodes
 //   and the channel's newest drawn (from the navigation's start).
+import { signIn } from '../e2e/daemon'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -111,9 +112,8 @@ const HELPERS = () => {
 }
 
 async function open(page: Page, path: string) {
-  const u = new URL(t.d.code())
   await page.addInitScript(HELPERS)
-  await page.goto(`${u.origin}${path}${path.includes('?') ? '&' : '?'}perf=1${u.hash}`)
+  await signIn(page, t.d, { path: `${path}${path.includes('?') ? '&' : '?'}perf=1` })
   await expect(page.locator('[data-level="two"], [data-level="one"]').first()).toBeVisible({ timeout: 60_000 })
 }
 

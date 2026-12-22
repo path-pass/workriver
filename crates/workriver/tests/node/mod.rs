@@ -70,6 +70,11 @@ pub fn login_shell(dir: &std::path::Path, before: &str) -> std::path::PathBuf {
 
 pub type Calling = Caller<'static, Sqlite>;
 
+/// Initial records and in-process callers have no running page to sign in through.
+pub fn fixture_user(b: &Sqlite) -> Result<access::Secret, Error> {
+    access::standing(b, Standing::User)
+}
+
 /// The id of a message nobody posted. Only chat makes a message's id, so a test that needs
 /// one for a record of its own names a fresh UUID.
 pub fn message_id() -> MessageId {
@@ -229,7 +234,7 @@ impl Node {
     }
 
     pub fn user_caller(&self) -> Calling {
-        let secret = access::standing(self.b, Standing::User).unwrap();
+        let secret = fixture_user(self.b).unwrap();
         Caller::new(access::authenticate(self.b, secret.expose()).unwrap(), Connection::default(), self.facts)
     }
 

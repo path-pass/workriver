@@ -1125,9 +1125,12 @@ impl Case {
         self.n.agent_token(&self.n.stand_agent(a))
     }
 
-    /// The user's standing token, as the daemon's first start makes it.
+    /// The page service is in this process. Ask it for a code and exchange it as the page does.
     fn user_token(&self) -> String {
-        access::standing(self.b(), access::Standing::User).unwrap().expose().to_string()
+        let user = access::standing(self.b(), access::Standing::User).unwrap();
+        let code = self.ok("POST", "/api/codes", user.expose(), None);
+        let login = self.ok("POST", "/api/sign-in", "", Some(json!({"code": code["code"]})));
+        login["token"].as_str().unwrap().to_string()
     }
 
     /// The intent's team as the user reads it.
@@ -1880,6 +1883,7 @@ fn x1_delegated() {
     let c = Case::draft();
     let (lead, id) = (c.names.lead.clone(), c.names.intent.clone());
     let user = c.user_token();
+    assert_eq!(access::authenticate(c.b(), &user).unwrap().bound(), &access::Bound::Session);
     c.settle();
     assert_eq!(c.spy.spawns_of(&lead), 0, "a draft starts nothing");
     c.ok("POST", &format!("/api/intents/{id}/delegate"), &user, Some(json!({"machine": node::mid(node::A).as_str()})));

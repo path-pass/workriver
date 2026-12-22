@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { tmpdir, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { BINARY, freePort } from '../e2e/daemon'
+import { BINARY, freePort, signIn } from '../e2e/daemon'
 import { card, untilEvent } from './copyTrace'
 import { prepare, start as restart, leads, feed, outcomes, writeSettings } from './approvalLoad'
 import { arch, cpus, platform, release, totalmem } from 'node:os'
@@ -96,8 +96,7 @@ test.beforeAll(async () => { if (mode && mode !== 'card' && mode !== 'resend') a
 test.afterAll(async () => { if (mode && mode !== 'card' && mode !== 'resend') await finish() })
 
 async function open(page: Page, output: boolean) {
-  const u = new URL(t.d.code())
-  await page.goto(u.origin + '/p/' + a.project + '/i/' + a.intent + '?perf=1' + (output ? '&view=agents&agent=' + a.id : '') + u.hash)
+  await signIn(page, t.d, { path: '/p/' + a.project + '/i/' + a.intent + '?perf=1' + (output ? '&view=agents&agent=' + a.id : '') })
   await expect(page.locator(output ? "[data-output-list]" : "[data-conversation-list] [data-message]").last()).toBeVisible()
 }
 

@@ -51,7 +51,7 @@ fn chat_pages() {
     let generation = agent_row(&s,&user,manager.as_str())["generation"].as_u64().unwrap() as u32;
     drop(s);
     let s = Serve::start(&fx.data);
-    let user = s.standing();
+    let user = session(&s);
     let token = settled(&s,&user,manager,generation);
     let port = launch(&fx,manager)["port"].as_u64().unwrap() as u16;
     let again = run(&mut agent(port,&token,&["chat","read","--project",&p,"--before",&ids[1]]),0);

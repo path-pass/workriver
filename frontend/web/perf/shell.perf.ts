@@ -1,4 +1,5 @@
 // Items 1 and 13 for the shell (page.md 21.7: reported for P1, not P1's to hold).
+import { signIn } from '../e2e/daemon'
 import { expect, test } from '@playwright/test'
 import { report, samples, stats, target } from './measure'
 
@@ -12,8 +13,7 @@ test('item 13: first open to usable (signed in, a new context each time)', async
   // Signed in once; each sample opens the page cold in a new context with that session.
   const first = await browser.newContext()
   const p = await first.newPage()
-  const u = new URL(t.d.code())
-  await p.goto(`${u.origin}/${u.hash}`)
+  await signIn(p, t.d)
   await expect(p.locator('[data-level="one"] [data-project]').first()).toBeVisible()
   const token = await p.evaluate(() => localStorage.getItem('workriver.session'))
   await first.close()
@@ -21,7 +21,7 @@ test('item 13: first open to usable (signed in, a new context each time)', async
     const c = await browser.newContext()
     await c.addInitScript(tk => localStorage.setItem('workriver.session', tk!), token)
     const page = await c.newPage()
-    await page.goto(`${u.origin}/?perf=1`)
+    await page.goto(`${t.d.origin}/?perf=1`)
     await page.waitForFunction(() => performance.getEntriesByName('left:one').length > 0 && document.querySelector('[data-level="one"] [data-project]'))
     const ms = await page.evaluate(() => performance.getEntriesByName('left:one')[0]!.startTime)
     await c.close()
@@ -31,8 +31,7 @@ test('item 13: first open to usable (signed in, a new context each time)', async
 })
 
 test('item 1: a click on an intent → the frame that shows it picked', async ({ page, browserName }) => {
-  const u = new URL(t.d.code())
-  await page.goto(`${u.origin}/${u.hash}`)
+  await signIn(page, t.d)
   await page.locator('[data-level="one"] [data-project] .row-main').first().click()
   await expect(page.locator('[data-level="two"] [data-intent]').nth(1)).toBeVisible()
   const xs = await samples(50, async k =>

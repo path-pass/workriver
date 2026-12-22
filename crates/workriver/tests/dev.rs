@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use node::TestFacts;
 use tempfile::TempDir;
-use workriver::access::{self, Caller, Connection, Standing};
+use workriver::access::{self, Caller, Connection};
 use workriver::ids::IntentId;
 use workriver::dev::seed::profile::{self, Profile};
 use workriver::projects::{self, Here, Model, NewProject};
@@ -129,7 +129,7 @@ fn open(data: &Path) -> Sqlite {
 }
 
 fn user<'a>(b: &Sqlite, facts: &'a TestFacts) -> Caller<'a, Sqlite> {
-    let secret = access::standing(b, Standing::User).unwrap();
+    let secret = node::fixture_user(b).unwrap();
     Caller::new(access::authenticate(b, secret.expose()).unwrap(), Connection::default(), facts)
 }
 

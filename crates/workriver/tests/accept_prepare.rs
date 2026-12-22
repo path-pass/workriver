@@ -21,7 +21,7 @@ fn prepare(root: &Path, data: &Path, port: u16, harness: &str, program: &str, le
         harness: if harness == "codex" { "claude" } else { "codex" }.into(),
         path: lead.into(), version: None, models: None,
     }])?;
-    let user = access::standing(&b, access::Standing::User)?;
+    let user = node::fixture_user(&b)?;
     fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
         .open(data.join("driver"))?.write_all(user.expose().as_bytes())?;
     Ok(())

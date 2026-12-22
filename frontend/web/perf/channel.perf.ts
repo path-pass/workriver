@@ -12,6 +12,7 @@
 //   way: every frame interval, the first included, and every 1 s window starting at a frame;
 //   3 warm-ups and 50 samples.
 // A missed blocking tier fails the script; the aim is reported.
+import { signIn } from '../e2e/daemon'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -79,8 +80,7 @@ const ITEM_11 = { aim: 300, blocking: 1000 }
 
 /** The page signed in, at the long intent's project with `perf=1`. */
 async function open(page: Page) {
-  const u = new URL(t.d.code())
-  await page.goto(`${u.origin}/p/${long.project}?perf=1${u.hash}`)
+  await signIn(page, t.d, { path: `/p/${long.project}?perf=1` })
   await expect(page.locator('[data-level="two"]')).toBeVisible({ timeout: 60_000 })
 }
 

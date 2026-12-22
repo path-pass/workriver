@@ -146,7 +146,7 @@ fn the_child_owns_its_commands_across_a_cut_only_until_it_ends() {
     let _up = m.connected();
     assert_eq!(who(&old), Some((r.w.manager.id.clone(),1)));
     assert_eq!(who(&first.1.sidecar_token), None);
-    assert_eq!(who(&access::standing(r.w.n.b, access::Standing::User).unwrap()), None);
+    assert_eq!(who(&node::fixture_user(r.w.n.b).unwrap()), None);
     m.disconnected();
     assert!(who(&old).is_some());
     drop(first);
@@ -251,7 +251,7 @@ fn only_business_writes_enter_the_table_and_only_the_sender_sees_them() {
         two.headers_mut().append("authorization","Bearer extra".parse().unwrap());
         call(&m,two,401).await;
         call(&m,post(POST,&a.1.sidecar_token),401).await;
-        call(&m,post(POST,&access::standing(r.w.n.b,access::Standing::User).unwrap()),401).await;
+        call(&m,post(POST,&node::fixture_user(r.w.n.b).unwrap()),401).await;
         for path in ["/api/chat/read","/api/machines","/api/v1/command","/api/projects","/api/other"] {
             call(&m,post(path,token),404).await;
         }
@@ -332,7 +332,7 @@ fn queries_stream_the_message_and_list_with_the_agents_rights() {
         call(&m,wrong,400).await;
         assert!(m.sidecars.record().unwrap().pending().unwrap().is_none());
     });
-    let user = access::standing(w.n.b, access::Standing::User).unwrap();
+    let user = node::fixture_user(w.n.b).unwrap();
     let team = w.team("other");
     let (worker,_) = w.worker(&team,&model("claude",None));
     let denied = Secret::read(w.n.agent_token(&worker)).unwrap();

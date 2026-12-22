@@ -324,13 +324,19 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
     await end()
     throw e
   }
+  return { dir, data, port, ...pageClient(BINARY, data, home, origin), stop: end }
+}
+
+/** Browser entry and a separate API session for setup, shared by tests and measurements. */
+export function pageClient(binary: string, data: string, home: string, origin: string) {
   const code = (forward?: number) =>
-    execFileSync(BINARY, ['open', '--data', data, '--print', ...(forward ? ['--port', String(forward)] : [])], { env: env(home), encoding: 'utf8' }).trim()
+    execFileSync(binary, ['open', '--data', data, '--print', ...(forward ? ['--port', String(forward)] : [])], { env: env(home), encoding: 'utf8' }).trim()
   let token: string | null = null
   const auth = async () => {
     if (token) return token
     const c = /#code=([0-9a-f]{64})$/.exec(code())![1]
     const r = await fetch(`${origin}/api/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: c }) })
+    if (!r.ok) throw new Error(`the sign-in was answered ${r.status}`)
     token = ((await r.json()) as { token: string }).token
     return token
   }
@@ -349,15 +355,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
       return { status: r.status, body: await r.json() }
     },
   }
-  return {
-    dir,
-    data,
-    port,
-    origin,
-    code,
-    api,
-    stop: end,
-  }
+  return { origin, code, api }
 }
 
 /** A TCP forward to the daemon on a port of its own: the network between page and daemon. */
@@ -422,9 +420,10 @@ export async function project(d: Daemon, title: string) {
  * before it posts it: a test that went on from there could leave the page with the exchange in
  * flight, and the page it went to would be signed out.
  */
-export async function signIn(page: Page, d: Daemon, through?: Forward) {
+export async function signIn(page: Page, d: Pick<Daemon, 'code'>, { port, path = '/' }: { port?: number; path?: string } = {}) {
   const answered = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sign-in')
-  await page.goto(d.code(through?.port))
+  const { origin, hash } = new URL(d.code(port))
+  await page.goto(`${origin}${path}${hash}`)
   const r = await answered
   if (!r.ok()) throw new Error(`the sign-in was answered ${r.status()}`)
   const { token } = (await r.json()) as { token: string }

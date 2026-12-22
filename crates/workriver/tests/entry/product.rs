@@ -198,7 +198,7 @@ fn the_release_starts_three_agents_and_replaces_them_once_on_machine_restart() {
         let b = db();
         agents::record_harnesses(&b, &me, &[agents::Detected { harness: "claude".into(), path: program.display().to_string(),
             version: Some("2.1.340".into()), models: None }]).unwrap();
-        access::standing(&b, access::Standing::User).unwrap()
+        node::fixture_user(&b).unwrap()
     };
     let user = user.expose();
     fs::write(data.join("end"), "").unwrap();

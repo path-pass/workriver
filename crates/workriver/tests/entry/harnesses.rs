@@ -37,7 +37,7 @@ echo '2.1.340 (Claude Code)'
 {}
 "#, if wait { "wait" } else { "" }));
     let s = start(root);
-    let result = ok(post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"}]})));
+    let result = ok(post(s.port, &route(), &session(&s), &json!({"programs":[{"harness":"claude"}]})));
     let pids = fs::read_to_string(root.join("pids")).unwrap();
     let [parent, child]: [u32; 2] = pids.split_whitespace().map(|p| p.parse().unwrap()).collect::<Vec<_>>().try_into().unwrap();
     // The machine waits for the program. Its group kill stops the child
@@ -101,7 +101,7 @@ fn w33_a_program_that_changes_groups_times_out_without_losing_the_next_version()
     let _release = changes_group(root);
     program(&root.join("codex"), "echo 'codex-cli 0.174.0'");
     let s = start(root);
-    let a = post(s.port, &route(), &s.standing(), &json!({"programs":[{"harness":"claude"},{"harness":"codex"}]}));
+    let a = post(s.port, &route(), &session(&s), &json!({"programs":[{"harness":"claude"},{"harness":"codex"}]}));
     let pid = fs::read_to_string(root.join("pid")).unwrap().parse().unwrap();
     assert!(System.row(pid).unwrap().is_none_or(|r| r.exited), "{pid} still running at {} {}", a.status, a.body);
     let result = ok(a);
@@ -115,7 +115,7 @@ fn w33_a_program_that_changes_groups_ends_within_the_bound_even_offline() {
     let root = tmp.path();
     let _release = changes_group(root);
     let mut s = start(root);
-    let (_reply, mut pipe) = checking(root, s.port, &s.standing(), json!({"programs":[{"harness":"claude"}]}));
+    let (_reply, mut pipe) = checking(root, s.port, &session(&s), json!({"programs":[{"harness":"claude"}]}));
     let pid = fs::read_to_string(root.join("pid")).unwrap().parse().unwrap();
     assert!(!System.row(pid).unwrap().unwrap().exited);
     s.pair.child.kill().unwrap();
@@ -134,7 +134,7 @@ fn w33_a_program_that_changes_groups_ends_within_the_bound_even_offline() {
 fn w33_an_unknown_machine_is_refused_before_lookup() {
     let tmp = TempDir::new().unwrap();
     let s = start(tmp.path());
-    let a = post(s.port, &format!("/api/machines/{B}/harnesses"), &s.standing(), &json!({"programs":[{"harness":"claude"}]}));
+    let a = post(s.port, &format!("/api/machines/{B}/harnesses"), &session(&s), &json!({"programs":[{"harness":"claude"}]}));
     assert_eq!(a.status, 422);
     assert_eq!(a.code(), "projects.machine_not_registered");
 }
@@ -156,7 +156,7 @@ read line <&3 || exit 1
 echo 2.1.340
 "#);
     let port = s.port;
-    let user = s.standing();
+    let user = session(&s);
     let (mut second, _) = checking(root, port, &page, json!({"confirm":first["request"]}));
     if sign_out {
         ok(post(port, "/api/sign-out", &page, &json!({})));
@@ -191,7 +191,7 @@ echo '2.1.340 (Claude Code)'
 "#);
     program(&root.join("codex"), r#"echo wrong > "$PATH/wrong""#);
     let s = start(root);
-    let user = s.standing();
+    let user = session(&s);
     let page = session(&s);
     let rows = || ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"].clone();
     assert_eq!(rows(), json!([]));
@@ -219,8 +219,7 @@ echo '2.1.340 (Claude Code)'
 
 #[test]
 fn w33_only_the_user_can_ask_and_confirm() {
-    let (fx, s, _) = served();
-    let token = session(&s);
+    let (fx, s, token) = served();
     let sidecar: String = store(&fx).query_row("SELECT secret FROM token WHERE kind='sidecar' AND ended_at IS NULL LIMIT 1", [], |r| r.get(0)).unwrap();
     ok(post(s.port, "/api/sign-out", &token, &json!({})));
     let marker = fx.data.join("called");
@@ -244,7 +243,7 @@ fn w33_an_edited_path_is_one_program_and_a_failure_never_writes() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     let s = start(root);
-    let user = s.standing();
+    let user = session(&s);
     let ask = |body: Value| post(s.port, &route(), &user, &body);
     let file = root.join("codex ' ; $(echo wrong)");
     let body = json!({"programs":[{"harness":"codex","path":file}]});
@@ -281,7 +280,7 @@ fn w33_a_failed_second_insert_leaves_neither_program() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     let s = start(root);
-    let user = s.standing();
+    let user = session(&s);
     let ask = |body: Value| post(s.port, &route(), &user, &body);
     program(&root.join("claude"), "echo 2.1.340");
     program(&root.join("codex"), "echo 'codex-cli 0.174.0'");
@@ -312,7 +311,7 @@ fn w33_the_other_programs_version_is_not_a_match() {
     let s = start(root);
     program(&root.join("claude"), "echo 'codex-cli 0.174.0'");
     program(&root.join("codex"), "echo '2.1.340 (Claude Code)'");
-    let user = s.standing();
+    let user = session(&s);
     let answer = ok(post(s.port, &route(), &user, &json!({"programs":[{"harness":"claude"},{"harness":"codex"}]})));
     for item in answer["programs"].as_array().unwrap() {
         assert_eq!(item["reason"], "no_version", "{answer}");

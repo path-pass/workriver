@@ -335,7 +335,7 @@ impl Fx {
     }
 }
 
-/// A served directory of [`Fx`], and the user's standing token.
+/// A served directory of [`Fx`], and a signed-in page's session.
 fn served() -> (Fx, Serve, String) {
     serve_fx(Fx::new())
 }
@@ -347,7 +347,7 @@ fn serve_fx(fx: Fx) -> (Fx, Serve, String) {
 }
 
 fn settled_fx(mut fx: Fx, s: Serve) -> (Fx, Serve, String) {
-    let user = s.standing();
+    let user = session(&s);
     let tokens: Vec<String> = fx.agents.iter().map(|id| settled(&s, &user, id, fx.w.n.row_of(id).generation)).collect();
     [fx.manager, fx.teamlead, fx.worker, fx.blind, fx.other_worker, fx.other_teamlead] = [tokens[0].clone(), tokens[1].clone(), tokens[2].clone(), tokens[3].clone(), tokens[4].clone(), tokens[5].clone()];
     (fx, s, user)
@@ -524,7 +524,8 @@ fn with_an_agents_token_nothing_of_the_users_is_tried() {
 fn a_code_is_used_once_and_ends_in_a_minute() {
     // The minute is the unit test's (`http::session`, a code past 60 s on a set clock); here,
     // once, through the daemon.
-    let (_fx, s, user) = served();
+    let (_fx, s, _) = served();
+    let user = s.standing();
     let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
     let exchange = || request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
     assert_eq!(exchange().status, 200);
@@ -594,7 +595,8 @@ fn in_an_agents_environment_it_touches_nothing() {
 
 #[test]
 fn the_exchange_answers_the_sessions_token_once() {
-    let (_fx, s, user) = served();
+    let (_fx, s, _) = served();
+    let user = s.standing();
     let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
     let first = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
     let body = ok(first);
@@ -609,10 +611,11 @@ fn the_exchange_answers_the_sessions_token_once() {
     assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some("{\"code\": 1}")).status, 422);
 }
 
-/// Every route but the shell and the exchange, as a request with no session.
+/// Every protected page route, as a request with no session.
 fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
     let (p, i, t, m, a) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.implement.as_str(), fx.w.n.me.as_str(), fx.w.manager.id.as_str());
     let r = fx.w.remote.as_str();
+    let (line, merge) = (fx.line.as_str(), fx.requests[0].as_str());
     let todo = TodoId::new();
     vec![
         ("GET", "/api/session".into()),
@@ -671,7 +674,33 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
         ("GET", format!("/api/messages/{i}")),
         ("GET", format!("/api/chat?place=intent:{i}&around={i}")),
         ("GET", "/api/unread".into()),
-        ("GET", format!("/api/lines/{}/diff", fx.line.as_str())),
+        ("GET", format!("/api/attachments/{}", workriver::ids::AttachmentId::new())),
+        ("GET", format!("/api/lines/{line}/diff")),
+        ("GET", format!("/api/lines/{line}/whole")),
+        ("POST", format!("/api/intents/{i}/finish")),
+        ("POST", format!("/api/intents/{i}/lines")),
+        ("POST", format!("/api/lines/{line}/edit")),
+        ("POST", format!("/api/lines/{line}/close")),
+        ("POST", format!("/api/lines/{line}/drop")),
+        ("POST", format!("/api/lines/{line}/reopen")),
+        ("POST", format!("/api/intents/{i}/tasks")),
+        ("POST", format!("/api/tasks/{t}/edit")),
+        ("POST", format!("/api/tasks/{t}/assign")),
+        ("POST", format!("/api/tasks/{t}/assign-new")),
+        ("POST", format!("/api/tasks/{t}/drop")),
+        ("POST", format!("/api/tasks/{t}/start")),
+        ("POST", format!("/api/tasks/{t}/deliver")),
+        ("POST", format!("/api/tasks/{t}/evidence")),
+        ("POST", format!("/api/tasks/{t}/notes")),
+        ("POST", format!("/api/findings/{}/decide", workriver::ids::FindingId::new())),
+        ("POST", format!("/api/lines/{line}/merge-requests")),
+        ("POST", format!("/api/merge-requests/{merge}/withdraw")),
+        ("POST", format!("/api/merge-requests/{merge}/done")),
+        ("POST", format!("/api/merge-requests/{merge}/failed")),
+        ("POST", format!("/api/intents/{i}/agents")),
+        ("POST", format!("/api/agents/{a}/stop")),
+        ("POST", format!("/api/agents/{a}/close")),
+        ("POST", format!("/api/agents/{a}/resume")),
         ("GET", "/api/changes".into()),
         ("POST", format!("/api/tasks/{}/answer", fx.gate.as_str())),
         ("POST", "/api/chat/post".into()),
@@ -688,7 +717,8 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
 
 #[test]
 fn no_session_no_answer() {
-    let (fx, s, _) = served();
+    let (fx, s, user) = served();
+    assert_eq!(ok(get(s.port, "/api/session", &user))["user"], json!(true));
     for (method, path) in every_route(&fx) {
         let a = request(s.port, method, &path, &[], if method == "POST" { Some("{}") } else { None });
         assert_eq!(a.status, 401, "{method} {path}: {}", a.body);
@@ -701,8 +731,8 @@ fn no_session_no_answer() {
 
 #[test]
 fn no_answer_sets_a_cookie_and_none_is_read() {
-    let (fx, s, user) = served();
-    let token = session(&s);
+    let (fx, s, token) = served();
+    let user = s.standing();
     // A cookie carrying a good token is nobody: only the header is read.
     for cookie in [format!("session={token}"), format!("workriver={user}"), token.clone()] {
         let a = request(s.port, "GET", "/api/session", &[("Cookie", &cookie)], None);
@@ -721,14 +751,13 @@ fn no_answer_sets_a_cookie_and_none_is_read() {
 
 #[test]
 fn a_signed_out_token_is_nobody() {
-    let (_fx, s, user) = served();
-    let token = session(&s);
+    let (_fx, s, token) = served();
     let out = ok(post(s.port, "/api/sign-out", &token, &json!({})));
     assert_eq!(out["signed_out"], json!(true));
     let a = get(s.port, "/api/session", &token);
     assert_eq!(a.status, 401);
     // The user's standing token is not a session and stays.
-    assert_eq!(ok(get(s.port, "/api/session", &user))["user"], json!(true));
+    assert_eq!(ok(get(s.port, "/api/session", &s.standing()))["user"], json!(true));
 }
 
 #[test]
@@ -807,7 +836,8 @@ fn every_api_answer_names_the_build_the_stream_names() {
 
 #[test]
 fn status_says_only_what_the_sign_in_page_shows() {
-    let (_fx, s, user) = served();
+    let (_fx, s, _) = served();
+    let user = s.standing();
     let data = s.data.to_str().unwrap().to_string();
     let data = data.as_str();
     // No marker needed: it reads no credential.
@@ -1186,9 +1216,9 @@ fn posted_answer(port: u16, token: &str, intent: &str) -> Answer {
 
 #[test]
 fn nothing_is_written_into_the_html() {
-    let (_fx, s, user) = served();
+    let (_fx, s, token) = served();
     let before = request(s.port, "GET", "/", &[], None).body;
-    let token = session(&s);
+    let user = s.standing();
     let with = request(s.port, "GET", "/", &[("Authorization", &format!("Bearer {token}"))], None).body;
     assert_eq!(before, with, "the same bytes to everyone");
     let built = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/web/dist/next.html"));
@@ -1717,8 +1747,8 @@ fn each_open_has_its_own_page_until_its_code_is_used() {
 
 #[test]
 fn only_the_standing_token_issues_a_code() {
-    let (fx, s, user) = served();
-    let page = session(&s);
+    let (fx, s, page) = served();
+    let user = s.standing();
     let a = post(s.port, "/api/codes", &page, &json!({}));
     assert_eq!((a.status, a.code().as_str()), (403, "http.only_the_standing_token"));
     for agent in [&fx.manager, &fx.worker] {
@@ -2948,7 +2978,7 @@ fn check_old_git(version: &str, unknown: &str) {
     let home = TempDir::new().unwrap();
     let path = format!("{}:{}", home.path().display(), std::env::var("PATH").unwrap());
     let s = Serve::with(&fx.data, &[("WORKRIVER_USER", "1"), ("HOME", home.path().to_str().unwrap()), ("PATH", &path), ("LC_ALL", "zh_CN.UTF-8")]).unwrap();
-    let user = s.standing();
+    let user = session(&s);
     let line = format!("/api/lines/{}", fx.line.as_str());
     let first = ok(get(s.port, &format!("{line}/diff?limit=1"), &user));
     let next = first["files"]["next"].as_str().unwrap();
@@ -3454,7 +3484,7 @@ fn kept_recent_across_starts() {
     }
     drop(s);
     let s = Serve::start(&fx.data);
-    let token = settled(&s,&s.standing(),id,first);
+    let token = settled(&s,&session(&s),id,first);
     let port = machine_port(&fx,&s);
     for n in 12..=22 {
         assert_eq!(ok(post(port,path,&token,&mine))["seq"],n+11);
