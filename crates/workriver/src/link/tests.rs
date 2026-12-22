@@ -147,8 +147,11 @@ fn only_the_highest_launch_acted_on_is_reported_for_each_agent() {
     assert_eq!(r.acted().unwrap(), expected);
 }
 
-async fn pair() -> (wire::Socket, wire::Socket) {
-    let (a, b) = UnixStream::pair().unwrap();
+type MemorySocket = WebSocketStream<wire::Measured<tokio::io::DuplexStream>>;
+
+// A paused clock can advance to a link deadline while waiting for kernel I/O.
+async fn pair() -> (MemorySocket, MemorySocket) {
+    let (a, b) = tokio::io::duplex(64 * 1024);
     let socket = |s, role| WebSocketStream::from_raw_socket(wire::Measured::new(s), role, Some(wire::config()));
     (socket(a, Role::Server).await, socket(b, Role::Client).await)
 }
@@ -236,7 +239,7 @@ async fn the_sender_refuses_one_byte_over_and_can_still_send_the_limit() {
     assert!(got.unwrap().decode::<String>().unwrap() == data);
 }
 
-async fn closed_with(peer: &mut wire::Socket, code: CloseCode) {
+async fn closed_with<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(peer: &mut WebSocketStream<S>, code: CloseCode) {
     match peer.next().await.unwrap().unwrap() {
         Message::Close(Some(close)) => assert_eq!(close.code, code),
         Message::Ping(_) => panic!("no close before the first ping"),
@@ -393,7 +396,43 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_machine_reopens_with_the_same_start_and_backs_off_until_a_long_connection() {
+async fn reconnect_uses_the_lifetime_of_the_connection_to_reset_the_wait() {
+    let opening = Opening {
+        machine: machine().to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![],
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let run = Client::run_with(|| async {
+        let (peer, ours) = pair().await;
+        tx.send(peer).await.unwrap();
+        Ok((Link::new(ours), Frame::encode(&opening)?, opening.command_table.clone()))
+    }, None);
+    let check = async {
+        for (delay, live) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (16, 0), (30, 30), (30, 31), (1, 0)] {
+            let then = Instant::now();
+            let mut peer = rx.recv().await.unwrap();
+            assert_eq!(then.elapsed(), Duration::from_secs(delay));
+            let sent: Opening = serde_json::from_str(&peer.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
+            assert_eq!(sent.start, opening.start);
+            if live > 0 {
+                let connected = Instant::now();
+                while connected.elapsed() < wire::SILENCE {
+                    assert!(matches!(peer.next().await.unwrap().unwrap(), Message::Ping(_)));
+                    peer.flush().await.unwrap();
+                }
+                assert_eq!(connected.elapsed(), Duration::from_secs(30));
+                if live > 30 { tokio::time::advance(Duration::from_secs(1)).await; }
+            }
+            peer.close(None).await.unwrap();
+        }
+    };
+    tokio::select! {
+        r = run => panic!("reconnect loop ended: {r:?}"),
+        _ = check => {}
+    }
+}
+
+#[tokio::test]
+async fn the_machine_reopens_with_the_same_start_and_remaining_agents() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("api.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
@@ -403,25 +442,19 @@ async fn the_machine_reopens_with_the_same_start_and_backs_off_until_a_long_conn
     let b = AgentId::parse(&new_id()).unwrap();
     let remaining = [(a.clone(), Some(7)), (b.clone(), None)];
     let running = tokio::spawn(async move { client.run(&path, &remaining, None).await });
-    let mut start = None;
-    for (delay, live) in [(0, 0), (1, 0), (2, 0), (4, 0), (8, 0), (16, 0), (30, 30), (30, 31), (1, 0)] {
-        let then = Instant::now();
+    let accept = async || {
         let (stream, _) = listener.accept().await.unwrap();
-        assert_eq!(then.elapsed(), Duration::from_secs(delay));
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let opening: Opening = serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
-        assert_eq!(start.get_or_insert(opening.start.clone()), &opening.start);
         assert_eq!(serde_json::to_value(&opening.remaining).unwrap(), serde_json::json!([[a.as_str(), 7], [b.as_str(), null]]));
-        if live > 0 {
-            // Exactly the bound does not reset the wait. Longer does.
-            let connected = Instant::now();
-            while connected.elapsed() < Duration::from_secs(live) {
-                assert!(matches!(socket.next().await.unwrap().unwrap(), Message::Ping(_)));
-                socket.flush().await.unwrap();
-            }
-        }
-        socket.close(None).await.unwrap();
-    }
+        (socket, opening.start)
+    };
+    let (mut first, start) = tokio::time::timeout(wire::SILENCE, accept()).await.unwrap();
+    let closed = Instant::now();
+    first.close(None).await.unwrap();
+    let (_second, again) = tokio::time::timeout(super::RETRY_FIRST + wire::SILENCE, accept()).await.unwrap();
+    assert!(closed.elapsed() >= super::RETRY_FIRST);
+    assert_eq!(again, start);
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
 }
