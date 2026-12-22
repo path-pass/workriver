@@ -316,7 +316,7 @@ fn listing(rows: &[Agent], seen: Seen) -> Listing {
     }
     let mut out = Listing { incomplete: seen.incomplete, ..Listing::default() };
     for (agent, why) in unread {
-        if row(&agent).is_some() {
+        if row(&agent).is_some_and(|a| !ended(a)) {
             out.incomplete_by_agent.entry(agent).or_default().push(why);
         } else {
             out.incomplete.push(why);

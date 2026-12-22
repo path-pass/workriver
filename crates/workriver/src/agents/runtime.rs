@@ -278,7 +278,7 @@ pub type Unread = (AgentId, String);
 pub struct Listing {
     pub entries: Vec<Listed>,
     pub incomplete_by_agent: std::collections::BTreeMap<AgentId, Vec<String>>,
-    /// Failures without a known agent on this machine.
+    /// Failures shown with leftovers, including those of stopped or closed agents.
     pub incomplete: Vec<String>,
 }
 

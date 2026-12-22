@@ -914,9 +914,9 @@ Reached from "machines" at the bottom of the left column. The whole middle's wid
     "could not be checked: not signalled". The amber note and the lines of what could
     not be read go under the agent they concern, even with no process listed (the user,
     2026-12-21). Its instance directory, harness record or a marker of this data directory
-    identifies the agent. When there is no such agent on this machine or the read cannot
-    tell whose process it is (for example, reading its environment failed), they go under
-    leftovers. The machine's sweeps that are not final show
+    identifies the agent. The note and lines go under leftovers when the agent has stopped
+    or closed (the manager, 2026-12-22), when there is no such agent on this machine or
+    when the read cannot tell whose process it is (for example, reading its environment failed). The machine's sweeps that are not final show
     with their words (section 9, a receipt's). All of them, each process with its word (the manager's answer for
     P7). Under the list, always, the one plain sentence (decision 97,
     sidecar.md 6.3): "A process whose environment the system does not show is not listed

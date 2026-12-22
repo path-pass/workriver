@@ -4816,6 +4816,23 @@ fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
 // --- A4: an agent's and a machine's processes, output files and sweeps not final ---
 
 #[test]
+fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
+    let t = node::daemon::T::new();
+    let w = &t.k.w;
+    *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec![], incomplete_of: vec![(t.x(), "lock held".into())],
+    });
+    for state in ["stopped", "closed"] {
+        w.n.set_life(&t.x(), state, true);
+        let machine = views::machine::of_machine(&t.ag(), &w.user, &w.here.me).unwrap();
+        assert!(!machine.listing.complete);
+        assert_eq!(machine.listing.incomplete.unwrap(), ["lock held"], "{state}");
+        assert!(machine.incomplete_by_agent.unwrap().is_empty());
+        assert!(views::machine::of_agent(&t.ag(), &w.user, &t.x()).unwrap().complete);
+    }
+}
+
+#[test]
 fn processes_are_incomplete_only_for_the_agent_whose_record_is_unreadable() {
     let (fx, s, user) = served_up();
     let lead = fx.team.lead.id.as_str();
