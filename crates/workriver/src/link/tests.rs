@@ -239,8 +239,8 @@ async fn the_sender_refuses_one_byte_over_and_can_still_send_the_limit() {
     assert!(got.unwrap().decode::<String>().unwrap() == data);
 }
 
-async fn closed_with<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(peer: &mut WebSocketStream<S>, code: CloseCode) {
-    match peer.next().await.unwrap().unwrap() {
+fn expect_close(message: Message, code: CloseCode) {
+    match message {
         Message::Close(Some(close)) => assert_eq!(close.code, code),
         Message::Ping(_) => panic!("no close before the first ping"),
         _ => panic!("expected the close"),
@@ -253,7 +253,7 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
     let mut receiver = Link::new(b);
     let send = async {
         peer.send(Message::text("x".repeat(64 * 1024 * 1024 + 1))).await.unwrap();
-        closed_with(&mut peer, CloseCode::Size).await;
+        expect_close(peer.next().await.unwrap().unwrap(), CloseCode::Size);
     };
     let read = async {
         let error = receiver.read().await.expect_err("the receiver accepted one byte over");
@@ -262,15 +262,19 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
     tokio::join!(send, read);
 }
 
-async fn opened(socket: &mut wire::Socket) {
+async fn reply(socket: &mut wire::Socket) -> Message {
     tokio::time::timeout(wire::SILENCE, async {
         loop {
             match socket.next().await.unwrap().unwrap() {
                 Message::Ping(_) => socket.flush().await.unwrap(),
-                reply => break assert_eq!(reply, Message::text(r#""opened""#)),
+                reply => break reply,
             }
         }
-    }).await.unwrap();
+    }).await.unwrap()
+}
+
+async fn opened(socket: &mut wire::Socket) {
+    assert_eq!(reply(socket).await, Message::text(r#""opened""#));
 }
 
 async fn answers(socket: &mut wire::Socket) {
@@ -282,8 +286,12 @@ async fn answers(socket: &mut wire::Socket) {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
+    let check_pong = async |socket: &mut wire::Socket| {
+        socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
+        assert_eq!(reply(socket).await, Message::Pong(b"here"[..].to_vec().into()));
+    };
     let d = tempfile::tempdir().unwrap();
     let data = d.path().join("data");
     let path = data.join("api.sock");
@@ -310,7 +318,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     };
     let mut first = open(&client, &old).await;
     opened(&mut first).await;
-    answers(&mut first).await;
+    check_pong(&mut first).await;
     let bound = server.bound(&id).unwrap();
     assert_eq!(serde_json::to_value(bound.as_ref()).unwrap()["command_table"], record.identity().unwrap());
     assert_eq!(bound.remaining, [(a.to_string(), Some(4))]);
@@ -325,15 +333,15 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let mut text = serde_json::to_string(&wrong).unwrap();
     let tail = text.split_off(text.len() - 1);
     other.send(Message::Frame(Fragment::message(text, OpCode::Data(Data::Text), false))).await.unwrap();
-    answers(&mut other).await;
-    answers(&mut first).await;
+    check_pong(&mut other).await;
+    check_pong(&mut first).await;
     let before = SystemTime::now();
     other.send(Message::Frame(Fragment::message(tail, OpCode::Data(Data::Continue), true))).await.unwrap();
-    closed_with(&mut other, CloseCode::Policy).await;
+    expect_close(reply(&mut other).await, CloseCode::Policy);
     let refused = server.refused(&id).unwrap();
     assert!(refused.at >= before && refused.at <= SystemTime::now());
     assert!(refused.reason.contains("another data directory"));
-    answers(&mut first).await;
+    check_pong(&mut first).await;
 
     for (field, bad) in [
         ("machine", serde_json::json!(new_id())),
@@ -347,17 +355,17 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
         invalid[field] = bad;
         let mut attempt = client::connect(&path, &id).await.unwrap();
         attempt.send(Message::text(invalid.to_string())).await.unwrap();
-        closed_with(&mut attempt, CloseCode::Policy).await;
-        answers(&mut first).await;
+        expect_close(reply(&mut attempt).await, CloseCode::Policy);
+        check_pong(&mut first).await;
     }
     // One extra byte on an otherwise valid M1, including its envelope.
     let mut big = serde_json::to_string(bound.as_ref()).unwrap();
     big.push_str(&" ".repeat(64 * 1024 * 1024 + 1 - big.len()));
     let mut attempt = client::connect(&path, &id).await.unwrap();
     attempt.send(Message::text(big)).await.unwrap();
-    closed_with(&mut attempt, CloseCode::Size).await;
+    expect_close(reply(&mut attempt).await, CloseCode::Size);
     assert!(Arc::ptr_eq(&server.bound(&id).unwrap(), &bound));
-    answers(&mut first).await;
+    check_pong(&mut first).await;
     let last = server.refused(&id).unwrap();
     assert!(last.reason.contains("64 MiB"));
 
@@ -368,8 +376,8 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     record.mark(&a, 5).unwrap();
     let mut next = open(&client, &old).await;
     opened(&mut next).await;
-    answers(&mut next).await;
-    closed_with(&mut first, CloseCode::Normal).await;
+    check_pong(&mut next).await;
+    expect_close(reply(&mut first).await, CloseCode::Normal);
     drop(first);
     let current = server.bound(&id).unwrap();
     assert_eq!(current.start, bound.start);
@@ -377,7 +385,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let reason = write().unwrap_err().to_string();
     assert!(reason.contains("This data is older than what machines have applied: here started an agent this data does not have"), "{reason}");
     assert_eq!(server.refused(&id).unwrap().at, last.at);
-    answers(&mut next).await;
+    check_pong(&mut next).await;
 
     next.close(None).await.unwrap();
     tokio::time::timeout(wire::SILENCE, async {
@@ -390,7 +398,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let mut third = open(&restarted, &[]).await;
     opened(&mut third).await;
     assert_ne!(server.bound(&id).unwrap().start, current.start);
-    answers(&mut third).await;
+    check_pong(&mut third).await;
     service.abort();
     assert!(service.await.unwrap_err().is_cancelled());
 }
@@ -616,7 +624,7 @@ async fn socket_records_only_a_known_machines_rejected_opening() {
     assert!(r.server.refused(&unknown).is_none());
     let mut peer = client::connect(&r.path, &r.id).await.unwrap();
     peer.send(Message::text("{}")).await.unwrap();
-    closed_with(&mut peer, CloseCode::Policy).await;
+    expect_close(peer.next().await.unwrap().unwrap(), CloseCode::Policy);
     let last = r.server.refused(&r.id).unwrap();
     let mut peer = client::connect(&r.path, &r.id).await.unwrap();
     peer.close(None).await.unwrap();
@@ -869,7 +877,7 @@ async fn a_copy_of_the_directory_cannot_replace_a_live_machine_start() {
     assert_ne!(start, other);
     tokio::select! {
         r = first.next() => panic!("the original connection was disturbed: {r:?}"),
-        () = closed_with(&mut second, CloseCode::Policy) => {}
+        frame = second.next() => expect_close(frame.unwrap().unwrap(), CloseCode::Policy),
     }
     assert_eq!(r.server.refused(&r.id).unwrap().reason, "this machine is connected from another start");
     assert_eq!(r.server.bound(&r.id).unwrap().start, start);
