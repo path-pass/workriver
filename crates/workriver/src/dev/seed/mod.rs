@@ -50,7 +50,7 @@ use crate::store::Sqlite;
 use workriver_unit::Backend;
 
 use crate::access::chat::Routed;
-use crate::access::{self, AgentRef, Bound, Caller, Connection, Standing};
+use crate::access::{self, AgentRef, Bound, Caller, Connection};
 use crate::agents::{self, AccessFacts, Agent, AgentState, AgentThings, By, Detected, RoleScope, Start, WorkFacts};
 use crate::delivery::{self, ChatNotices, Deliveries, New, Order, Origin, Sender, State as DState, Statement};
 use crate::ids::{AgentId, IntentId, LineId, MachineId, MessageId, ProjectId, RepositoryId, TaskId, ThingId};
@@ -344,9 +344,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
         let me = MachineId::parse(&workriver_unit::new_id()).expect("a UUIDv7 is a machine id");
         machines.push(Mach::open(&shared, data, me, words::MACHINES[i], false)?);
     }
-    let a = &machines[0];
-    let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
-    let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.facts);
+    let user = Caller::seed_user();
     let output = crate::store::output::Output::fixture(data)?;
     let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, launches: Vec::new(), output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
     g.setup(local)?;

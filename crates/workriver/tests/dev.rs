@@ -1124,6 +1124,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     let c = peek(&data);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM account"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM session"), 0);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM token WHERE kind NOT IN ('agent', 'sidecar')"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE command_seq = 0 AND command_mark IS NULL AND command_outcome IS NULL"), 2);
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.

@@ -472,6 +472,8 @@ pub struct Caller<'a, B: Backend> {
 enum Calling<B: Backend> {
     Credential(Credential, Connection),
     Kept(Arc<dyn Command<B>>),
+    #[cfg(feature = "dev")]
+    SeedUser,
     Workriver,
 }
 
@@ -480,6 +482,8 @@ impl<B: Backend> Clone for Caller<'_, B> {
         let who = match &self.who {
             Calling::Credential(c, connection) => Calling::Credential(c.clone(), connection.clone()),
             Calling::Kept(command) => Calling::Kept(command.clone()),
+            #[cfg(feature = "dev")]
+            Calling::SeedUser => Calling::SeedUser,
             Calling::Workriver => Calling::Workriver,
         };
         Caller { who, facts: self.facts }
@@ -496,8 +500,17 @@ impl<'a, B: Backend> Caller<'a, B> {
     pub fn bound(&self) -> Option<&Bound> {
         match &self.who {
             Calling::Credential(c, _) => Some(c.bound()),
+            #[cfg(feature = "dev")]
+            Calling::SeedUser => None,
             Calling::Workriver | Calling::Kept(_) => None,
         }
+    }
+
+    /// Only while generating sample records. The seed can span more than
+    /// thirty days and must leave no page credential behind.
+    #[cfg(feature = "dev")]
+    pub(crate) fn seed_user() -> Self {
+        Self { who: Calling::SeedUser, facts: None }
     }
 
     /// The caller of reactions (code.md section 2 rule 5). Never through the entry.
@@ -530,6 +543,8 @@ impl<'a, B: Backend> Caller<'a, B> {
     pub fn principal<'v>(&self, view: &'v B::View<'_>) -> Result<Principal<'v>, Error> {
         let (c, connection) = match &self.who {
             Calling::Workriver => return Ok(Principal::workriver()),
+            #[cfg(feature = "dev")]
+            Calling::SeedUser => return Ok(Principal::new(Inner::User)),
             Calling::Kept(command) => {
                 let id = command.agent();
                 let facts = self.facts.expect("kept agent facts");
