@@ -164,10 +164,17 @@ impl Codex {
             _ => return refuse(id, method, native, "not supported", out),
         };
         let instance = self.requests.asked(id.clone(), kind);
-        vec![Fact::Request(Box::new(Asked {
+        let turn = text(params, "turnId");
+        let mut facts = Vec::new();
+        // Codex reports these tool calls only as requests. Commands and file changes
+        // already have their own item/started (5.2).
+        if matches!(kind, Kind::Question | Kind::Permissions) && let Some(turn) = &turn && !turn.is_empty() {
+            facts.push(Fact::ModelOutput { turn: turn.clone() });
+        }
+        facts.push(Fact::Request(Box::new(Asked {
             instance,
             id: Some(id.clone()),
-            turn: text(params, "turnId"),
+            turn,
             kind: kind.name().into(),
             item: text(params, "itemId"),
             summary,
@@ -182,7 +189,8 @@ impl Codex {
             // adapter's cautious choice (14.1.3, rule C): `isBlocking` is not read.
             holds: true,
             expires: None,
-        }))]
+        })));
+        facts
     }
 
     /// `serverRequest/resolved`: `Resolved` for the request it names, when exactly one of its id
