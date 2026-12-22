@@ -45,27 +45,36 @@ impl Message {
     /// is, line breaks kept. `role` is the author's role as workriver's records say, for an
     /// author that is an agent; never what the author claims.
     pub fn form(&self, role: Option<Role>) -> String {
-        let who = match &self.author {
-            Author::Human => "the user".to_string(),
-            Author::System => "workriver".to_string(),
-            Author::Agent(id) => match role {
-                Some(r) => format!("agent {id}, the {}", r.as_str()),
-                None => format!("agent {id}"),
-            },
+        let (who, to) = match &self.author {
+            Author::Human => ("the user".to_string(), " --to human".to_string()),
+            Author::System => ("workriver".to_string(), String::new()),
+            Author::Agent(id) => {
+                let who = match role {
+                    Some(r) => format!("agent {id} ({})", r.as_str()),
+                    None => format!("agent {id}"),
+                };
+                (who, format!(" --to agent:{id}"))
+            }
         };
         let channel = match &self.place.channel {
-            Channel::Project(p) => format!("the project channel {p}"),
-            Channel::Intent(i) => format!("the intent channel {i}"),
+            Channel::Project(p) => format!("--project {p}"),
+            Channel::Intent(i) => format!("--intent {i}"),
         };
-        let place = match &self.place.root {
-            Some(root) => format!("{channel}, the thread of message {root}"),
-            None => channel,
+        let thread = match (&self.place.root, &self.author) {
+            (Some(root), _) => format!(" --thread {root}"),
+            (None, Author::System) => String::new(),
+            (None, _) => format!(" --thread {}", self.id),
         };
-        let notice = match &self.record {
-            Some(r) => format!("; a notice of {} {}", r.kind, r.id),
-            None => String::new(),
-        };
-        format!("[workriver: message {} from {who} in {place}{notice}]\n{}", self.id, self.text)
+        let mut about = String::new();
+        if let Some(record) = &self.record {
+            // Task cards distinguish events on the page. Each names the same kind of record.
+            let kind = match record.kind.as_str() {
+                "assigned" | "delivered" | "gate" | "gate_answered" => "task",
+                other => other,
+            };
+            about = format!(" · about {kind} {}", record.id);
+        }
+        format!("[workriver] from {who} · message {}{about} · reply: {channel}{thread}{to}\n\n{}", self.id, self.text)
     }
 }
 

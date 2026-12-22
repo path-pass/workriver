@@ -308,21 +308,27 @@ a card on the user's page for a minute when it denies.
 
 ### 5.2 With each message: the head, and the system's sentences
 
-A message reaches an agent as one head line, then its text unchanged
-([chat.md](chat.md) 3.2). `Chat::form` today writes `From agent ID (worker), in the
-channel of intent ID, in the thread of message ID; message ID.`: no record of a notice,
-no recipient. It becomes:
+A message reaches an agent as one head line, a blank line and its text unchanged
+([chat.md](chat.md) 3.2). In part 1 of the plan the user confirmed, `Chat::form`
+reads the message and uses `Message::form` for that one line and its body:
 
 ```
-[workriver] from agent ID (worker) · message ID · about task ID · reply: --intent ID --thread ID --to agent:ID
+[workriver] from the user · message ID · reply: --project P --thread ROOT --to human
+[workriver] from agent A (teamlead) · message ID · about task T · reply: --intent I --thread ROOT --to agent:A
+[workriver] from workriver · message ID · about intent I · reply: --intent I
 ```
 
 - `from` is `the user`, `workriver` or `agent ID (role)`, the role from the records.
+- The place is `--project P` or `--intent I`. In a thread, `--thread ROOT` always
+  names its root. In the channel, a user's or agent's message gives its own id to
+  start a thread (omit that option to answer in the channel). A system notice in
+  the channel gives only the channel.
 - **`reply:` is the place and the recipient as `chat post` takes them**: `--to human` for
   the user's message, `--to agent:ID` for an agent's, and for a system notice the place
   alone (its `--to` is the agent's to choose).
-- `about <kind> ID` is there for a notice only (`record_kind`, `record_id`): "Assigned to
-  you." names its task.
+- Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
+  The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
+  task as `about task ID`. The stored kind and the page's card stay as they were.
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.
 
 **Every system message is a fixed sentence with no text an agent wrote** (the user,
