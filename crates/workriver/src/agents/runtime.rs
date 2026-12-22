@@ -274,7 +274,9 @@ impl Listed {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     pub entries: Vec<Listed>,
-    pub incomplete: Vec<String>,
+    pub incomplete_by_agent: std::collections::BTreeMap<AgentId, Vec<String>>,
+    /// Failures shown with leftovers. Keep the owner for R19, even after a stop or close.
+    pub incomplete: Vec<(Option<AgentId>, String)>,
 }
 
 /// What one read of the table showed of an instance directory, read with the processes as
@@ -311,7 +313,11 @@ pub struct Seen {
     /// Each process taken, how, and its command's name.
     pub procs: Vec<(workriver_sidecar::process::Identity, SeenBy, String)>,
     pub dirs: Vec<DirSeen>,
+    /// Every failure, including those whose owners an older data service cannot read.
     pub incomplete: Vec<String>,
+    /// One owner per line of `incomplete`, unknown for all if the lengths differ.
+    #[serde(default)]
+    pub owners: Vec<Option<AgentId>>,
 }
 
 /// What a sweep did to one process (inputs.md 1.2).
@@ -559,6 +565,23 @@ pub enum Observed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_listing_uses_owners_only_when_every_line_has_a_slot() {
+        use crate::ids::Fresh;
+        use serde_json::json;
+        let agent = AgentId::new();
+        let mut frame = json!({"boot": "b", "procs": [], "dirs": [], "incomplete": ["lock held", "unknown"]});
+        let read = |frame| crate::agents::listing(&[], serde_json::from_value(frame).unwrap()).incomplete;
+        let unknown = vec![(None, "lock held".to_string()), (None, "unknown".to_string())];
+        assert_eq!(read(frame.clone()), unknown, "old machine");
+        for owners in [json!([agent]), json!([agent, null, agent])] {
+            frame["owners"] = owners;
+            assert_eq!(read(frame.clone()), unknown, "{frame}");
+        }
+        frame["owners"] = json!([agent, null]);
+        assert_eq!(read(frame), [(Some(agent), "lock held".into()), (None, "unknown".into())]);
+    }
 
     fn p(pid: u32, why: Option<&str>) -> Process {
         Process { pid, start: "7".into(), marker: String::new(), why: why.map(str::to_string) }

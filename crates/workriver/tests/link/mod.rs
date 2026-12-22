@@ -1491,7 +1491,7 @@ pub fn processes_other_table() {
         let read = scope.spawn(|| server.processes());
         let frame = down(&c, "processes request", End::Input, &mut ws);
         let request = frame["Processes"]["request"].as_str().unwrap();
-        let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![] };
+        let seen = agents::Seen { boot: new_id(), procs: vec![], dirs: vec![], incomplete: vec![], owners: vec![] };
         let answer = |table: &str| post(&c, "processes", node::A, table, json!({"request":request,"result":{"Ok":seen}}));
         assert!(answer(&new_id()).starts_with("HTTP/1.1 401"));
         assert!(answer(&table).starts_with("HTTP/1.1 200"));

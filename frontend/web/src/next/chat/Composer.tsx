@@ -54,6 +54,8 @@ interface Seen {
   error?: unknown
 }
 
+const NONE: Seen = { mentioned: [], typed: [] }
+
 /** One entry of the "#" completion. */
 interface Option {
   name: string
@@ -85,7 +87,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const [failed, setFailed] = useState<unknown>(undefined)
   const [tried, setTried] = useState(false)
   const [hash, setHash] = useState<{ at: number; query: string; on: number } | null>(null)
-  const [seen, setSeen] = useState<Seen>({ mentioned: [], typed: [] })
+  const [seen, setSeen] = useState<Seen>(NONE)
   const box = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   // Where a pick puts the caret: set in the same commit as the pick's text, before the browser
@@ -120,11 +122,17 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   // The project's agents by name, for the names in the text (an agent named is a reference);
   // undefined until read: the post reads them then (compose.ts `made`).
   const named = useMemo(() => agents.byId && [...agents.byId.values()].filter(a => a.project === place.project), [agents.byId, place.project])
+  // A fresh list can arrive faster than the lookup delay. Only the ids and names affect a mention.
+  const namesKey = useMemo(() => JSON.stringify(named?.map(a => [a.id, a.name])), [named])
 
   // The names in the text's prose, for the line under the box, as the user types: the agents
   // named, and the names typed, looked up (one read for those not looked up yet). A failed
   // lookup says nothing here: the post looks them up again when it is sent.
   useEffect(() => {
+    if (text === '') {
+      if (seen !== NONE) setSeen(NONE)
+      return
+    }
     let gone = false
     const timer = setTimeout(async () => {
       const parser = await import('@/content/proseSpans').catch(error => {
@@ -141,8 +149,8 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       gone = true
       clearTimeout(timer)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- by the text, not by what was resolved
-  }, [text, named, place.project])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- namesKey covers named, resolved is a cache, seen is only reset on empty
+  }, [text, namesKey, place.project])
 
   const recipient = to === null ? undefined : to.startsWith('agent:') ? agents.byId?.get(to.slice(6)) : undefined
   // Who gets it: the role or the agent picked, or the channel's owner.
@@ -159,6 +167,8 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     const handed = { to: conversation, recipient: to ?? undefined, text, draft, files, project: place.project, agents: named, known: resolved }
     outbox.add({ draft, message: drawn(place, text, to ?? owner, draft), post: () => made(handed) })
     setText('')
+    // Clear in this commit so the empty-text effect needs no second render after send.
+    setSeen(NONE)
     setFiles([])
     setTried(false)
     close()
@@ -273,7 +283,8 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     setFiles(f => [...f, ...pasted])
   }
 
-  const unresolved = seen.typed.filter(n => resolved.get(n)?.kind === 'not_here')
+  const shown = text === '' ? NONE : seen
+  const unresolved = shown.typed.filter(n => resolved.get(n)?.kind === 'not_here')
   return (
     <div className="relative flex-none border-t border-line px-3 py-2" data-composer="">
       {hash !== null && options.length > 0 && (
@@ -350,8 +361,8 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
         />
       </div>
       {files.length > 0 && <AttachedFiles files={files} remove={k => setFiles(f => f.filter((_, j) => j !== k))} />}
-      <Under who={who} mentioned={seen.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
-      {seen.error !== undefined && <RefusalLine error={seen.error} />}
+      <Under who={who} mentioned={shown.mentioned.filter(m => `agent:${m.id}` !== to).map(m => m.name)} unresolved={unresolved} />
+      {shown.error !== undefined && <RefusalLine error={shown.error} />}
       {tried && stop !== null && (
         <p role="alert" className="mt-1 text-xs text-del" data-problem={stop.kind}>
           {stop.kind === 'noText' ? t('compose.noText') : stop.kind === 'tooMany' ? t('compose.tooMany', { most: stop.most }) : stop.kind === 'longName' ? t('compose.longName', { name: stop.name, most: stop.most }) : t('compose.tooLarge', { most: stop.most / 1024 / 1024 })}
