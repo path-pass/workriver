@@ -1082,6 +1082,10 @@ conversation stays the one that was open.
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
   the same two acts: send again, remove. An unsent post does not survive a reload; the
   browser's leave warning asks first (section 11).
+- **A new message in a channel** opens its thread in the right column (the user,
+  2026-12-13). The manager's reading: enter when the post's answer or the list first
+  shows the user's own new message written. Do not enter on a failed send, after the
+  user has left that conversation or started another draft, or for a reply in a thread.
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
@@ -1110,7 +1114,9 @@ conversation stays the one that was open.
 - **Adding to a message by clicking the place** (the user, 2026-12-02: «能不能做成默认没有chip，
   点击对应的地方追加», then «文件引用太复杂了 代码比如说选中之后可以直接贴到对话里这样？»). **The
   input box starts empty, and nothing is added from what is on screen.** The user adds by
-  clicking the thing itself, **in the code view only**, where nothing else names lines:
+  clicking the thing itself, **in the code view only**, where nothing else names lines.
+  It goes to the box open in the right column at that moment, the thread's when a thread
+  is open, the channel's when the channel is open (the user, 2026-12-13).
 
   | Where | "Add to message" puts into the box | After that |
   |---|---|---|

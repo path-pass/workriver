@@ -1032,6 +1032,8 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   await page.locator('[data-box]').press('Enter')
   const drawn = await list(page).locator('[data-row^="draft:"]').elementHandle()
   expect(drawn, 'the row drawn from the draft').not.toBeNull()
+  // A new draft keeps the channel open when the first post is confirmed.
+  await page.locator('[data-box]').fill('A second topic')
   release()
   // The message written, as the service answered the post (others may come after it: the
   // service's own word that it did not reach the manager, for one).
@@ -1041,6 +1043,7 @@ test('the_row_drawn_for_a_message_sent_is_the_row_of_the_message_written', async
   await expect.poll(async () => (await drawn!.getAttribute('data-row'))?.startsWith('draft:')).toBe(false)
   expect(await drawn!.evaluate(r => r.isConnected)).toBe(true)
   expect(await drawn!.getAttribute('data-row')).toBe(written)
+  await expect(page.locator('[data-box]')).toHaveValue('A second topic')
 })
 
 test('a_list_gone_far_up_goes_back_to_the_newest', async ({ page, d }) => {
@@ -1097,6 +1100,7 @@ test('a_list_away_from_the_newest_goes_back_to_it_and_a_message_sent_there_is_dr
   await expect(list(page)).not.toHaveAttribute('data-end', '')
   await page.locator('[data-box]').fill('Made-up message sent from a list away from the newest')
   await page.locator('[data-box]').press('Enter')
+  await expect(page.locator('[data-back]')).toBeVisible()
   await expect(list(page)).toHaveAttribute('data-end', '')
   await settled(page)
   await expect(list(page).locator('[data-message]', { hasText: 'Made-up message sent from a list away from the newest' })).toBeInViewport()

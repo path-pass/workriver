@@ -24,6 +24,7 @@ import { size } from '../attachments/Files'
 import type { Agents } from './agents'
 import type { ChannelOf } from './Channel'
 import { made, namedAgents, problem, typedNames } from './compose'
+import { RowContext } from './Message'
 import { pendingId, type Outbox } from './outbox'
 import { useChatText } from './text'
 import { appended, OpenBoxContext } from './openBox'
@@ -89,6 +90,18 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   const [hash, setHash] = useState<{ at: number; query: string; on: number } | null>(null)
   const [seen, setSeen] = useState<Seen>(NONE)
   const box = useRef<HTMLTextAreaElement>(null)
+  // Follow only the last new channel post from this box. Starting another draft cancels
+  // the jump, and leaving the conversation unmounts the box that would have opened it.
+  const { openThread } = useContext(RowContext)
+  const follow = useRef<string | null>(null)
+  const [written, setWritten] = useState<{ draft: string; id: string }>()
+  useLayoutEffect(() => {
+    if (text || files.length || picking) follow.current = null
+    if (written && written.draft === follow.current) {
+      follow.current = null
+      openThread?.(written.id)
+    }
+  }, [text, files, picking, written, openThread])
   const fileInput = useRef<HTMLInputElement>(null)
   // Where a pick puts the caret: set in the same commit as the pick's text, before the browser
   // takes the next key, so a letter typed at once lands after the name.
@@ -165,7 +178,9 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     const draft = crypto.randomUUID()
     const conversation: calls.Conversation = { channel: place.intent ? 'intent' : 'project', id: place.intent ?? place.project, root: place.root }
     const handed = { to: conversation, recipient: to ?? undefined, text, draft, files, project: place.project, agents: named, known: resolved }
-    outbox.add({ draft, message: drawn(place, text, to ?? owner, draft), post: () => made(handed) })
+    const outgoing = { draft, message: drawn(place, text, to ?? owner, draft), post: () => made(handed) }
+    follow.current = place.root ? null : draft
+    outbox.add(outgoing, id => setWritten({ draft, id }))
     setText('')
     // Clear in this commit so the empty-text effect needs no second render after send.
     setSeen(NONE)
