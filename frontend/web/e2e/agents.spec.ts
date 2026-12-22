@@ -269,7 +269,8 @@ test('the output opens at its end, reads older pages above as it is scrolled up,
   const shown = all.filter(x => x.kind !== 'frame' && x.kind !== 'delta')
   await expect(block(page, shown.at(-1)!.seq)).toBeVisible()
   const scroller = output(page).locator('[data-virtuoso-scroller]')
-  expect(await scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
+  // The notice above the output can still grow after the last row is visible.
+  await expect.poll(() => scroller.evaluate(e => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThanOrEqual(2)
   // Scrolled up to its start, page by page: the launch row is the first.
   const launch = block(page, all[0]!.seq)
   await expect.poll(async () => {

@@ -90,7 +90,7 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   // It holds its bottom while the reader has not moved it away (lib/place.ts): an output reaches its newest.
   const place = useRef<Place>({ at: 'bottom', reaches: true })
-  usePlace(scroller, place)
+  const measured = usePlace(scroller, place)
   // Keep the reason inside the last measured block so it scrolls with the output.
   const stopped = held.stopped !== undefined && held.newer === undefined && (
     <p data-output-stopped="" className="px-4 py-1.5 text-xs wrap-anywhere text-ink-2">
@@ -113,6 +113,7 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
         // place, a reply that comes meanwhile included (Channel.tsx).
         initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
         alignToBottom
+        totalListHeightChanged={measured}
         scrollerRef={e => setScroller(e instanceof HTMLElement ? e : null)}
         computeItemKey={(_, b) => blockId(b)}
         rangeChanged={r => {
