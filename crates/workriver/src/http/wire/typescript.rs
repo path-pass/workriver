@@ -24,7 +24,7 @@ fn export(cfg: &Config) -> Result<(), ts_rs::ExportError> {
     use crate::{delivery, inputs, merges, projects, views, work};
     // What the routes answer.
     answer::RefusalBody::export_all(cfg)?;
-    super::super::brief::ManagerBrief::export_all(cfg)?;
+    super::super::brief::Brief::export_all(cfg)?;
     Items::<Agent>::export_all(cfg)?;
     Page::<FilePatch>::export_all(cfg)?;
     a::AgentOne::export_all(cfg)?;

@@ -1,4 +1,4 @@
-//! What a manager reads. Decode the whole reply before printing anything.
+//! The brief of the authenticated role. Decode the whole reply before printing anything.
 use std::{io::Write, time::{Duration, UNIX_EPOCH}};
 use serde::Deserialize;
 use super::{client, output_error, quoted};
@@ -56,11 +56,22 @@ impl<T> Rows<T> {
     }
 }
 
-fn optional(value: Option<String>) -> String {
-    value.map(|s| format!(" {}", quoted(s))).unwrap_or_default()
+// The service already bounded these fields in JSON. Bound the printed
+// form as well, as debug quoting can expand an invisible character.
+fn short(name: String) -> String {
+    let mut s = quoted(name);
+    if s.len() > 256 {
+        s.truncate(s.floor_char_boundary(250));
+        s.push_str("[cut]\"");
+    }
+    s
 }
 
-fn model(m: Model) -> String { format!("{}{}", quoted(m.harness), optional(m.model)) }
+fn optional(value: Option<String>) -> String {
+    value.map(|s| format!(" {}", short(s))).unwrap_or_default()
+}
+
+fn model(m: Model) -> String { format!("{}{}", short(m.harness), optional(m.model)) }
 fn cut(off: bool) -> &'static str { if off { " cut off" } else { "" } }
 
 fn message(m: Message) -> String {
@@ -78,11 +89,11 @@ fn body(text: &mut String, raw: &str) {
 
 fn merge(m: Merge) -> String {
     let mut row = format!("{} intent {} repository {} line {} {} sha {} {}", m.id, m.intent,
-        m.repository, m.line, quoted(m.branch), quoted(m.head_sha), m.state);
+        m.repository, m.line, short(m.branch), short(m.head_sha), m.state);
     if let Some(d) = m.result {
-        row += &format!(" result for {}", quoted(d.request_sha));
+        row += &format!(" result for {}", short(d.request_sha));
         match d.outcome {
-            Outcome::Merged { sha, how } => row += &format!(" merged {} {how}", quoted(sha)),
+            Outcome::Merged { sha, how } => row += &format!(" merged {} {how}", short(sha)),
             Outcome::Failed { note } => {
                 row += " failed";
                 body(&mut row, &note);
@@ -94,7 +105,7 @@ fn merge(m: Merge) -> String {
 
 fn harness(h: Harness) -> String {
     let installed = if h.installed { "installed" } else { "not installed" };
-    let mut row = format!("{} {} {installed}{}", h.machine, quoted(h.harness), optional(h.version));
+    let mut row = format!("{} {} {installed}{}", h.machine, short(h.harness), optional(h.version));
     if let Some(ms) = h.quota_seen_at_ms {
         let at = humantime::format_rfc3339_seconds(UNIX_EPOCH + Duration::from_millis(ms)).to_string();
         row += &format!(" Quota {}Z", &at[..16]);
@@ -103,38 +114,196 @@ fn harness(h: Harness) -> String {
 }
 
 pub(super) fn print(value: serde_json::Value, out: &mut impl Write) -> Result<(),client::Failure> {
-    let b: Brief = serde_json::from_value(value).map_err(|_|client::failed())?;
-    let (a,p) = (b.agent,b.project);
-    let mut text = format!("You are agent {} {}, the manager of project {} {}.\ngeneration {} turn {}. Your start guide: workriver guide manager\n",
-        a.id, quoted(a.name), p.id, quoted(p.title), a.generation, a.turn);
-    let mut section = |label: &str, rows: Vec<String>| {
+    let mut text = String::new();
+    let answer: Answer = serde_json::from_value(value).map_err(|_|client::failed())?;
+    match answer {
+        Answer::Manager(b) => manager(b,&mut text),
+        Answer::Teamlead(b) => lead(b,&mut text),
+        Answer::Worker(b) => worker(b,&mut text)?,
+        Answer::Handoff { handoff } => {
+            body(&mut text,&handoff);
+            text.remove(0);
+            text.push('\n');
+        }
+    }
+    out.write_all(text.as_bytes()).or_else(output_error)
+}
+
+fn sections(text: &mut String) -> impl FnMut(&str,Vec<String>) + '_ {
+    |label,rows| {
         text.push_str(label);
         text.push(':');
         for (i,row) in rows.into_iter().enumerate() {
-            text.push_str(if i == 0 { " " } else { "\n  " });
+            text.push_str(if i != 0 { "\n  " } else if row.starts_with('\n') { "" } else { " " });
             text.push_str(&row);
         }
         text.push('\n');
-    };
+    }
+}
+
+fn manager(b: Brief,text: &mut String) {
+    let (a,p) = (b.agent,b.project);
+    *text = format!("You are agent {} {}, the manager of project {} {}.\ngeneration {} turn {}. Your start guide: workriver guide manager\n",
+        a.id, short(a.name), p.id, short(p.title), a.generation, a.turn);
+    let mut section = sections(text);
     section("Model settings", vec![format!("manager {}  teamlead {}",model(p.manager),model(p.lead))]);
     section("Repositories", b.repositories.lines(|r| {
         let source = match r.source {
-            Source::Remote { url } => format!("remote {}", quoted(url)),
-            Source::Local { path, machine } => format!("local {} machine {machine}", quoted(path)),
+            Source::Remote { url } => format!("remote {}", short(url)),
+            Source::Local { path, machine } => format!("local {} machine {machine}", short(path)),
         };
-        format!("{} {} {} {source}",r.id,quoted(r.name),r.state)
+        format!("{} {} {} {source}",r.id,short(r.name),r.state)
     }).collect());
     section("Intents under way", b.intents.lines(|i| {
         let machine = i.machine.map(|m| format!(" machine {m}{}",cut(i.cut_off == Some(true)))).unwrap_or_default();
-        format!("{} {} {}{machine}",i.id,i.state,quoted(i.title))
+        format!("{} {} {}{machine}",i.id,i.state,short(i.title))
     }).collect());
     section("Merge requests", b.merges.lines(merge).collect());
-    section("Open to-dos", b.todos.lines(|t| format!("{} {}",t.id,quoted(t.title))).collect());
-    section("Waiting on the user", b.gates.lines(|g| format!("gate {} intent {} {}",g.id,g.intent,quoted(g.title)))
+    section("Open to-dos", b.todos.lines(|t| format!("{} {}",t.id,short(t.title))).collect());
+    section("Waiting on the user", b.gates.lines(|g| format!("gate {} intent {} {}",g.id,g.intent,short(g.title)))
         .chain(b.approvals.lines(|a| format!("approval {} of agent {}",a.id,a.agent))).collect());
-    section("Machines", b.machines.lines(|m| format!("{} {} {}{}",m.id,quoted(m.name),m.state,cut(m.cut_off))).collect());
+    section("Machines", b.machines.lines(|m| format!("{} {} {}{}",m.id,short(m.name),m.state,cut(m.cut_off))).collect());
     section("Harnesses", b.harnesses.lines(harness).collect());
     section("Waiting for you", b.waiting.lines(message).collect());
     section("Channel (last 10)", b.recent.into_iter().map(message).collect());
-    out.write_all(text.as_bytes()).or_else(output_error)
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Answer { Manager(Brief), Teamlead(Lead), Worker(Worker), Handoff { handoff:String } }
+
+#[derive(Deserialize)]
+struct Body { text:String, cut:bool }
+#[derive(Deserialize)]
+struct Assigned { id:String, title:String, state:String, kind:String, thread:String, #[serde(flatten)] body:Body }
+#[derive(Deserialize)]
+struct Dependency { task:String, after:String, message:String, #[serde(flatten)] body:Body }
+#[derive(Deserialize)]
+struct Thread { task:String, message:Message }
+#[derive(Deserialize)]
+struct Worker {
+    agent:Agent, intent:String, project:Option<String>, tasks:Rows<Assigned>,
+    dependencies:Option<Rows<Dependency>>, waiting:Option<Rows<Message>>, recent:Vec<Thread>,
+}
+
+impl Body {
+    fn write(self, mut text:String, command:Option<&str>) -> String {
+        body(&mut text,&self.text);
+        if self.cut {
+            if let Some(cmd) = command { text += &format!("\n[cut: {cmd}]") }
+            else { text += "\n[cut]" }
+        }
+        text
+    }
+}
+
+fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
+    let a = b.agent;
+    let place = if let Some(p) = b.project {
+        format!("in project {p}.")
+    } else {
+        let task = &b.tasks.items.first().ok_or_else(client::failed)?.id;
+        format!("on task {task}.\nYou are a blind reviewer: you see this task and its thread only.")
+    };
+    *text = format!("You are agent {} {}, a worker of intent {} {place}\ngeneration {} turn {}. Your start guide: workriver guide worker\n",
+        a.id,short(a.name),b.intent,a.generation,a.turn);
+    let mut section = sections(text);
+    section("Tasks",b.tasks.lines(|t| t.body.write(format!("task {} {} {} {} Thread {}",t.id,t.state,t.kind,short(t.title),t.thread),None)).collect());
+    if let Some(deps) = b.dependencies {
+        section("Delivery",deps.lines(|d| d.body.write(format!("task {} After task {} message {}",d.task,d.after,d.message),None)).collect());
+    }
+    if let Some(waiting) = b.waiting { section("Waiting for you",waiting.lines(message).collect()); }
+    section("Thread",b.recent.into_iter().map(|r| format!("task {} {}",r.task,message(r.message))).collect());
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Paths { id:String,name:String,base:Option<String>,worktrees:Option<String> }
+#[derive(Deserialize)]
+struct Preview { id:String,text:String }
+#[derive(Deserialize)]
+struct Line { id:String,title:String,state:String,repository:Option<String>,branch:Option<String>,handoff:Option<Preview> }
+#[derive(Deserialize)]
+struct Task { id:String,title:String,state:String,kind:String,agent:Option<String>,blind:bool,line:Option<String>,delivery:Option<Preview> }
+#[derive(Deserialize)]
+struct Finding { id:String,task:String,level:String,body:Body }
+#[derive(Deserialize)]
+struct Member { #[serde(flatten)] agent:Agent,state:String }
+#[derive(Deserialize)]
+struct Note { task:String,text:String }
+#[derive(Deserialize)]
+struct Lead {
+    agent:Agent,state:String,project:String,project_title:String,intent:String,title:String,goal:Body,brief:Option<Body>,
+    model:Model,source:Option<Body>,supersedes:Option<String>,split_from:Option<String>,
+    repositories:Rows<Paths>,local:String,harnesses:Rows<Harness>,team:String,lines:Rows<Line>,tasks:Rows<Task>,
+    findings:Rows<Finding>,finding_tasks:Rows<String>,gates:Rows<Gate>,approvals:Rows<Approval>,merges:Rows<Merge>,
+    agents:Rows<Member>,waiting:Rows<Message>,recent:Vec<Message>,notes:Vec<Note>,
+}
+
+fn preview(mut row:String,label:&str,m:Option<Preview>) -> String {
+    if let Some(m) = m {
+        row += &format!(" {label} message {}",m.id);
+        body(&mut row,&m.text);
+    }
+    row
+}
+
+fn lead(b: Lead,text: &mut String) {
+    let a = b.agent;
+    *text = format!("You are agent {} {}, the teamlead of intent {} {} in project {} {}.\ngeneration {} turn {}. Your start guide: workriver guide teamlead\n",
+        a.id,short(a.name),b.intent,short(b.title),b.project,short(b.project_title),a.generation,a.turn);
+    let mut section = sections(text);
+    section("Goal",vec![b.goal.write(String::new(),None)]);
+    if let Some(brief) = b.brief { section("Brief (the project's rules)",vec![brief.write(String::new(),None)]); }
+    if let Some(source) = b.source {
+        let from = b.supersedes.map(|id|format!("Supersedes intent {id}"))
+            .or_else(|| b.split_from.map(|id|format!("Split from intent {id}"))).unwrap_or_default();
+        section(&format!("{from}; its handoff"),vec![source.write(String::new(),Some("workriver brief --handoff"))]);
+    }
+    section("Model settings",vec![model(b.model)]);
+    section("Repositories",b.repositories.lines(|r| {
+        let places = match (r.base,r.worktrees) {
+            (Some(base),Some(w)) => format!("base {}  worktrees {}",short(base),short(w)),
+            _ => "not usable here (a local path on another machine)".to_owned(),
+        };
+        format!("{} {}  {places}",r.id,short(r.name))
+    }).collect());
+    section("Local files",vec![short(b.local)]);
+    section("Harnesses here",b.harnesses.lines(harness).collect());
+    section("Team",vec![format!("{}  teamlead {}",b.team,b.state)]);
+    section("Lines",b.lines.lines(|l| {
+        let repo = l.repository.map(|id| format!(" repository {id}")).unwrap_or_default();
+        let handoff = l.handoff.as_ref().map(|m|format!(" handoff {}",m.id)).unwrap_or_default();
+        let mut row = format!("line {} {}{repo}{handoff} {}{}",l.id,l.state,short(l.title),optional(l.branch));
+        if let Some(m) = l.handoff { body(&mut row,&m.text); }
+        row
+    }).collect());
+    section("Tasks",b.tasks.lines(|t| {
+        let by = t.agent.map(|id| format!(" agent {id}")).unwrap_or_default();
+        let blind = if t.blind { " blind" } else { "" };
+        let line = t.line.map(|id|format!(" line {id}")).unwrap_or_default();
+        preview(format!("task {} {} {}{blind}{line}{by} {}",t.id,t.state,t.kind,short(t.title)),"Delivery",t.delivery)
+    }).collect());
+    let mut findings:Vec<_> = b.findings.items.into_iter().map(|f|
+        f.body.write(format!("{} {} on task {}",f.id,f.level.to_uppercase(),f.task),None)).collect();
+    if b.findings.more > 0 {
+        let mut tail = format!("{} more findings on tasks {}",b.findings.more,b.finding_tasks.items.join(" "));
+        if b.finding_tasks.more > 0 { tail += &format!(" and {} more tasks",b.finding_tasks.more); }
+        findings.push(tail);
+    }
+    section("Findings to decide",findings);
+    section("Waiting on the user",b.gates.lines(|g|format!("gate {} {}",g.id,short(g.title)))
+        .chain(b.approvals.lines(|a|format!("approval {} of agent {}",a.id,a.agent))).collect());
+    section("Merge requests",b.merges.lines(merge).collect());
+    section("Agents",b.agents.lines(|r| {
+        let a = r.agent;
+        format!("agent {} worker {} generation {} turn {} {}",a.id,r.state,a.generation,a.turn,short(a.name))
+    }).collect());
+    section("Waiting for you",b.waiting.lines(message).collect());
+    section("Channel (last 10)",b.recent.into_iter().map(message).collect());
+    section("Your notes (last 5)",b.notes.into_iter().map(|n| {
+        let mut row = format!("task {}",n.task);
+        body(&mut row,&n.text);
+        row
+    }).collect());
 }

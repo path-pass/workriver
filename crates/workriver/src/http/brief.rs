@@ -2,7 +2,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use axum::{Extension, Json, extract::State};
+use axum::{Extension, Json, extract::{Query,State}};
+use crate::{agents, work, projects};
 use serde::Serialize;
 use ts_rs::TS;
 use workriver_unit::Backend;
@@ -15,18 +16,26 @@ use crate::link::server::Server;
 use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId, TaskId, TodoId};
 use crate::{merges::{Outcome, RequestState, Way}, projects::{MachineState, Model, RepositoryState, Source}, views::brief, work::IntentState};
 
-pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>) -> Answer<ManagerBrief> {
+pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>, Query(q): super::projects::Params) -> Answer<Brief> {
     blocking(move || {
         let b = e.parts.b;
         b.read(|v| {
-            let manager = brief::manager(b, v, e.parts.chat, &called.caller)?;
-            Ok(Json(ManagerBrief::new(manager, &link.connected())))
+            Ok(Json(match brief::read(b,v,e.parts.chat,&called.caller,q.contains_key("handoff"))? {
+                brief::Brief::Manager(m) => Brief::Manager(ManagerBrief::new(m,&link.connected())),
+                brief::Brief::Lead(l) => Brief::Teamlead(LeadBrief::new(l)),
+                brief::Brief::Worker(w) => Brief::Worker(WorkerBrief::new(w)),
+                brief::Brief::Handoff(handoff) => Brief::Handoff { handoff },
+            }))
         })
     }).await
 }
 
-// Every free text field is Short. A reply Head has only ids and fixed words. The remaining String fields are machine ids assigned
-// by the service, canonical UUIDs of 36 bytes. MachineId has no Serialize impl.
+#[derive(Serialize, TS)]
+#[serde(untagged)]
+#[ts(export_to = "wire.ts")]
+pub(super) enum Brief {
+    Manager(ManagerBrief), Teamlead(LeadBrief), Worker(WorkerBrief), Handoff { handoff: String },
+}
 
 /// Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
 /// 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
@@ -157,6 +166,7 @@ struct BriefHarness {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefMessage {
+    id: String,
     head: Head,
     text: Short,
 }
@@ -187,21 +197,25 @@ mod short {
 
     // Count the bytes serde_json writes, including both quotes. Keep whole characters
     // and reserve space for the mark only when a cut is needed.
-    fn preview(s: &str, long: bool) -> String {
-        let mark = "[cut]";
+    pub(super) fn prefix(s: &str, limit: usize, line: bool) -> (&str,bool) {
         let mut bytes = 2;
-        let mut end = 0;
-        for (at, c) in s.char_indices() {
-            if matches!(c, '\r' | '\n') { return format!("{}{mark}", &s[..end]); }
+        for (at,c) in s.char_indices() {
+            if line && matches!(c, '\r' | '\n') { return (&s[..at],true) }
             bytes += match c {
-                '"' | '\\' | '\x08' | '\x0c' | '\t' => 2,
+                '"' | '\\' | '\x08' | '\x0c' | '\t' | '\n' | '\r' => 2,
                 '\x00'..='\x1f' => 6,
                 _ => c.len_utf8(),
             };
-            if bytes > 256 { return format!("{}{mark}", &s[..end]); }
-            if bytes + mark.len() <= 256 { end = at + c.len_utf8(); }
+            if bytes > limit { return (&s[..at],true) }
         }
-        if long { format!("{}{mark}", &s[..end]) } else { s.to_owned() }
+        (s,false)
+    }
+
+    fn preview(s: &str, long: bool) -> String {
+        let mark = "[cut]";
+        if long || prefix(s,256,true).1 {
+            format!("{}{mark}", prefix(s,256-mark.len(),true).0)
+        } else { s.to_owned() }
     }
 }
 
@@ -214,15 +228,34 @@ struct Head(String);
 
 fn message((m, role): (chat::Message, Option<chat::Role>)) -> BriefMessage {
     BriefMessage {
-        head: Head(m.head(role)),
+        id: m.id.to_string(), head: Head(m.head(role)),
         text: Short::text(&m.text, m.long),
+    }
+}
+
+fn merge(v: crate::merges::MergeView) -> BriefMerge {
+    let r = v.request;
+    let result = v.result.map(|x| BriefResult {
+        request_sha: Short::new(&x.request_sha),
+        outcome: match x.outcome {
+            Outcome::Merged { sha, how } => BriefOutcome::Merged { sha: Short::new(&sha), how },
+            Outcome::Failed { note } => BriefOutcome::Failed { note: Short::new(&note) },
+        },
+    });
+    BriefMerge { id: r.id, intent: r.intent, repository: r.repository, line: r.line,
+        branch: Short::new(&r.branch), head_sha: Short::new(&r.head_sha), state: r.state, result }
+}
+
+fn harness(h: &agents::Harness) -> BriefHarness {
+    BriefHarness {
+        machine: h.machine.to_string(), harness: Short::new(&h.harness), installed: h.installed(),
+        version: h.version.as_deref().map(Short::new), quota_seen_at_ms: h.quota_seen_at.as_ref().map(ms),
     }
 }
 
 impl ManagerBrief {
     fn new(m: brief::Manager, connected: &HashSet<MachineId>) -> Self {
-        let a = m.agent;
-        let agent = BriefAgent { id: a.id, name: Short::new(&a.name), generation: a.generation, turn: a.turn };
+        let agent = identity(&m.agent);
         let model = |m: &Model| BriefModel {
             harness: Short::new(&m.harness), model: m.model.as_deref().map(Short::new),
         };
@@ -243,30 +276,16 @@ impl ManagerBrief {
             machine: i.machine.as_ref().map(ToString::to_string),
             cut_off: i.machine.as_ref().map(|id| !connected.contains(id)),
         });
-        let merges = list(m.merges, |v| {
-            let r = v.request;
-            let result = v.result.map(|x| BriefResult {
-                request_sha: Short::new(&x.request_sha),
-                outcome: match x.outcome {
-                    Outcome::Merged { sha, how } => BriefOutcome::Merged { sha: Short::new(&sha), how },
-                    Outcome::Failed { note } => BriefOutcome::Failed { note: Short::new(&note) },
-                },
-            });
-            BriefMerge { id: r.id, intent: r.intent, repository: r.repository, line: r.line,
-                branch: Short::new(&r.branch), head_sha: Short::new(&r.head_sha), state: r.state, result }
-        });
+        let merges = list(m.merges, merge);
         let todos = list(m.todos, |t| BriefTodo { id: t.id, title: Short::new(&t.title) });
         let gates = list(m.gates, |t| BriefGate { id: t.id, intent: t.intent, title: Short::new(&t.title) });
         let approvals = list(m.approvals, |a| BriefApproval { id: a.id, agent: a.agent });
         let machines = list(m.machines.iter().map(|x| &x.machine), |x| BriefMachine {
             id: x.id.to_string(), name: Short::new(&x.name), state: x.state, cut_off: !connected.contains(&x.id),
         });
-        let harnesses = list(m.machines.iter().flat_map(|x| &x.harnesses), |h| BriefHarness {
-            machine: h.machine.to_string(), harness: Short::new(&h.harness), installed: h.installed(),
-            version: h.version.as_deref().map(Short::new), quota_seen_at_ms: h.quota_seen_at.as_ref().map(ms),
-        });
-        let waiting = BriefList { items: m.waiting.into_iter().map(message).collect(), more: m.more_waiting };
-        let recent = m.recent.into_iter().map(message).collect();
+        let harnesses = list(m.machines.iter().flat_map(|x| &x.harnesses), harness);
+        let waiting = BriefList { items: m.messages.waiting.into_iter().map(message).collect(), more: m.messages.more_waiting };
+        let recent = m.messages.recent.into_iter().map(message).collect();
         Self { agent, project, repositories, intents, merges, todos, gates, approvals, machines, harnesses, waiting, recent }
     }
 }
@@ -310,4 +329,166 @@ fn a_full_reply_head_is_never_cut() {
     assert_eq!(m.form(role), format!("{want}\n\nbody"));
     let row = serde_json::to_value(message((m, role))).unwrap();
     assert_eq!(row["head"], want);
+}
+
+// A worker has at most 30 tasks and 30 deliveries. A lead has three bodies
+// besides at most 30 findings. Each body is bounded separately from its row.
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefBody { text: String, cut: bool }
+
+fn body(s: &str) -> BriefBody {
+    let (text,cut) = short::prefix(s,16*1024,false);
+    BriefBody { text: text.into(), cut }
+}
+
+fn identity(a: &agents::Agent) -> BriefAgent {
+    BriefAgent { id:a.id.clone(), name:Short::new(&a.name), generation:a.generation, turn:a.turn }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct AssignedTask {
+    id: TaskId, title: Short, kind: work::Kind, state: work::TaskState, thread: String,
+    #[serde(flatten)]
+    body: BriefBody,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefDependency {
+    task: TaskId, after: TaskId, message: String,
+    #[serde(flatten)]
+    body: BriefBody,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct ThreadMessage { task: TaskId, message: BriefMessage }
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct WorkerBrief {
+    agent: BriefAgent, intent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    project: Option<String>,
+    tasks: BriefList<AssignedTask>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    dependencies: Option<BriefList<BriefDependency>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    waiting: Option<BriefList<BriefMessage>>,
+    recent: Vec<ThreadMessage>,
+}
+
+impl WorkerBrief {
+    fn new(w: brief::Worker) -> Self {
+        let ordinary = w.agent.blind.is_none();
+        let recent = w.messages.recent.into_iter().map(|(m,role)| {
+            let root = m.place.root.as_ref().unwrap_or(&m.id);
+            let task = w.tasks.iter().find(|t| t.thread_root == *root).expect("one of the threads read").id.clone();
+            ThreadMessage { task, message:message((m,role)) }
+        }).collect();
+        Self {
+            agent: identity(&w.agent), intent:w.intent.to_string(), project:ordinary.then(|| w.agent.project.to_string()),
+            tasks:list(w.tasks,|t| AssignedTask { id:t.id, title:Short::new(&t.title), kind:t.kind,
+                state:t.state, thread:t.thread_root.to_string(), body:body(&t.text) }),
+            dependencies:ordinary.then(|| BriefList {
+                items:w.dependencies.into_iter().map(|(task,after,m)| BriefDependency {
+                    task,after,message:m.id.to_string(),body:body(&m.text)
+                }).collect(), more:w.more_dependencies,
+            }),
+            waiting:ordinary.then(|| BriefList { items:w.messages.waiting.into_iter().map(message).collect(),more:w.messages.more_waiting }),
+            recent,
+        }
+    }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefPaths { id: RepositoryId, name: Short, base: Option<Short>, worktrees: Option<Short> }
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefPreview { id: String, text: Short }
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefLine {
+    id: LineId, title: Short, state: work::LineState, repository: Option<RepositoryId>,
+    branch: Option<Short>, handoff: Option<BriefPreview>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefTask {
+    id: TaskId, title: Short, kind: work::Kind, state: work::TaskState,
+    agent: Option<String>, blind: bool, line: Option<LineId>, delivery: Option<BriefPreview>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefFinding { id: String, task: TaskId, level: work::Level, body: BriefBody }
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefNote { task: TaskId, text: Short }
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefMember { #[serde(flatten)] agent: BriefAgent, state: agents::AgentState }
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+pub(super) struct LeadBrief {
+    agent: BriefAgent, state: agents::AgentState, project: String, project_title: Short,
+    intent: String, title: Short, goal: BriefBody, brief: Option<BriefBody>, model: BriefModel,
+    source: Option<BriefBody>, supersedes: Option<String>, split_from: Option<String>,
+    repositories: BriefList<BriefPaths>, local: Short, harnesses: BriefList<BriefHarness>,
+    team: work::TeamState, lines: BriefList<BriefLine>, tasks: BriefList<BriefTask>,
+    findings: BriefList<BriefFinding>, finding_tasks: BriefList<TaskId>,
+    gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, merges: BriefList<BriefMerge>,
+    agents: BriefList<BriefMember>, waiting: BriefList<BriefMessage>, recent: Vec<BriefMessage>, notes: Vec<BriefNote>,
+}
+
+impl LeadBrief {
+    fn new(l: brief::Lead) -> Self {
+        let i = l.intent;
+        let dir = std::path::Path::new(&l.agent.start.as_ref().expect("a caller has a start").dir);
+        let path = |p: &std::path::Path| Short::new(&p.to_string_lossy());
+        let repositories = list(l.repositories,|r| {
+            let places = projects::places_in(dir,&r,&l.team.machine);
+            BriefPaths { id:r.id, name:Short::new(&r.name), base:places.as_ref().map(|p| path(&p.base)),
+                worktrees:places.as_ref().map(|p| path(&p.worktrees)) }
+        });
+        let preview = |id: chat::MessageId| {
+            let m = &l.previews[&id];
+            BriefPreview { id:id.to_string(), text:Short::text(&m.text,m.long) }
+        };
+        let mut tail: Vec<_> = l.findings.iter().skip(brief::ROWS).map(|f| f.task.clone()).collect();
+        tail.dedup(); // Findings of a task are consecutive.
+        Self {
+            agent:identity(&l.agent), state:l.agent.state, project:i.project.to_string(), project_title:Short::new(&l.project),
+            intent:i.id.to_string(), title:Short::new(&i.title), goal:body(&i.goal), brief:i.brief.as_deref().map(body),
+            model:BriefModel { harness:Short::new(&i.lead.harness),model:i.lead.model.as_deref().map(Short::new) },
+            supersedes:i.supersedes.map(|s| s.to_string()), split_from:i.split_from.map(|s| s.to_string()),
+            source:l.source.as_deref().map(body), repositories, local:path(&dir.join(".local")),
+            harnesses:list(l.harnesses.iter(), harness), team:l.team.state,
+            lines:list(l.lines,|r| BriefLine { id:r.id, title:Short::new(&r.title), state:r.state,
+                repository:r.repository, branch:r.branch.as_deref().map(Short::new), handoff:r.handoff.map(preview) }),
+            tasks:list(l.tasks,|t| BriefTask { id:t.id,title:Short::new(&t.title),kind:t.kind,state:t.state,
+                agent:t.agent.map(|a| a.to_string()),blind:t.blind,line:t.line,delivery:t.delivery.map(preview) }),
+            findings:list(l.findings,|f| BriefFinding { id:f.id.to_string(),task:f.task,level:f.level,body:body(&f.text) }),
+            finding_tasks:list(tail,|t|t),
+            gates:list(l.gates,|t| BriefGate { id:t.id,intent:t.intent,title:Short::new(&t.title) }),
+            approvals:list(l.approvals,|a| BriefApproval { id:a.id,agent:a.agent }),
+            merges:list(l.merges,merge),
+            agents:list(l.agents,|a| BriefMember { agent:identity(&a),state:a.state }),
+            waiting:BriefList { items:l.messages.waiting.into_iter().map(message).collect(),more:l.messages.more_waiting },
+            recent:l.messages.recent.into_iter().map(message).collect(),
+            notes:l.notes.into_iter().map(|n| BriefNote { task:n.task.expect("task notes only"),text:Short::new(&n.text) }).collect(),
+        }
+    }
 }

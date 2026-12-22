@@ -335,6 +335,13 @@ impl Port for Sqlite {
         messages(view.conn(), &page_sql(root.is_some(), true), &page_args(channel, root, after, n, cut))
     }
 
+    fn threads(&self, _: Own, view: &View<'_>, key: &ChannelKey, roots: &[MessageId], n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
+        let [prefix, whole] = cut_args(cut);
+        messages(view.conn(), &format!("SELECT {COLUMNS} FROM message m WHERE m.project_id = ?3 AND m.intent_id IS ?4
+            AND coalesce(m.thread_root,m.id) IN (SELECT value FROM json_each(?5)) ORDER BY m.pos DESC LIMIT ?6"),
+            &[prefix, whole, text(key.project.as_str()), opt(key.intent.as_ref().map(|i| i.as_str())), text(&json(roots)), int(n.into())])
+    }
+
     fn replies(&self, _: Own, view: &View<'_>, channel: &ChannelKey, roots: &[MessageId]) -> Result<Vec<(MessageId, u32)>, Fault> {
         let mut st = view.conn().prepare_cached(REPLIES).map_err(fault)?;
         let rows = st

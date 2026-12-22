@@ -71,7 +71,7 @@ fn guide_on_launch() {
     assert!(lead_launch(&fx).get("guide").is_none());
 }
 
-// R18. GET /api/brief without a selector, manager only in this version.
+// R18. GET /api/brief without a selector, the manager's answer.
 #[test]
 fn brief_cli() {
     let (fx,s,user) = serve_fx(Fx::with(|w,_,worker| {
@@ -124,8 +124,6 @@ fn brief_cli() {
     }
     assert!(rest.contains(&format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}\n  | hello[cut]\n")));
     assert!(!text.contains("second line") && !text.contains(fx.ended_project.as_str()));
-    let refusal = run(&mut agent(port,&fx.teamlead,&["brief"]),1);
-    assert!(refusal.contains("brief.manager_only") && !refusal.contains(p.as_str()));
     assert_eq!(run(&mut agent(port,"not a token",&["brief"]),1), ENDED);
     assert_eq!(run(&mut agent(port,&user,&["brief"]),1), ENDED);
     assert_eq!(run(&mut cli(&["brief"]).env("WORKRIVER_PORT",port.to_string()),2), MISSING);
@@ -451,3 +449,6 @@ fn oversized_post_answer_is_unknown() {
     assert_eq!(lose_answer(port,&fx.teamlead,&args,true),
         "result unknown. Check workriver kept before sending another command.\n");
 }
+
+#[path = "roles.rs"]
+mod roles;
