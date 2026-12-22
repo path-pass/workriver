@@ -4842,6 +4842,7 @@ fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
     *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
         boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec![], incomplete_of: vec![(t.x(), "lock held".into())],
     });
+    let other = w.team("other");
     for state in ["stopped", "closed"] {
         w.n.set_life(&t.x(), state, true);
         let machine = views::machine::of_machine(&t.ag(), &w.user, &w.here.me).unwrap();
@@ -4849,6 +4850,11 @@ fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
         assert_eq!(machine.listing.incomplete.unwrap(), ["lock held"], "{state}");
         assert!(machine.incomplete_by_agent.unwrap().is_empty());
         assert!(views::machine::of_agent(&t.ag(), &w.user, &t.x()).unwrap().complete);
+        for (reader, complete) in [(&t.crew.team.tl, false), (&other.tl, true)] {
+            let read = views::machine::of_machine(&t.ag(), reader, &w.here.me).unwrap();
+            assert_eq!(read.listing.complete, complete, "{state}");
+            assert!(read.listing.incomplete.is_none() && read.incomplete_by_agent.is_none() && read.names.is_empty());
+        }
     }
 }
 
@@ -4864,6 +4870,7 @@ fn processes_are_incomplete_only_for_the_agent_whose_record_is_unreadable() {
     let other = read(fx.other.lead.id.as_str());
     let path = format!("/api/machines/{}/processes", fx.w.here.me);
     let machine = ok(get(s.port, &path, &user));
+    let ours = ok(get(s.port, &path, &fx.teamlead));
     let theirs = ok(get(s.port, &path, &fx.other_teamlead));
     std::fs::set_permissions(&file, mode).unwrap();
     assert_eq!(affected["complete"], false, "{affected}");
@@ -4873,7 +4880,9 @@ fn processes_are_incomplete_only_for_the_agent_whose_record_is_unreadable() {
     assert_eq!(machine["complete"], false, "{machine}");
     assert!(machine["incomplete_by_agent"][lead].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{machine}");
     assert!(!machine["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{machine}");
-    assert_eq!(theirs["complete"], false, "{theirs}");
+    assert_eq!(ours["complete"], false, "{ours}");
+    assert!(ours.get("incomplete").is_none() && ours.get("incomplete_by_agent").is_none(), "{ours}");
+    assert_eq!(theirs["complete"], true, "{theirs}");
     assert!(theirs.get("incomplete").is_none() && theirs.get("incomplete_by_agent").is_none() && !theirs.to_string().contains(lead), "{theirs}");
 }
 
@@ -4934,8 +4943,7 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
     }
-    // What the read could not read names any agent of the machine: whole for the user; for
-    // anyone else only that the list is not complete (P3-1).
+    // A known id with no row is the user's alone, including its effect on completeness.
     let stranger = workriver::ids::AgentId::new();
     let dir = fx.data.join("agents").join(stranger.as_str());
     std::fs::create_dir_all(&dir).unwrap();
@@ -4947,11 +4955,12 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     let all = ok(get(s.port, &path, &user));
     assert_eq!(all["complete"], json!(false), "{all}");
     assert!(all["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(stranger.as_str())), "{all}");
-    for (got, complete) in [(ok(get(s.port, &path, &fx.teamlead)), false), (ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead)), true)] {
-        assert_eq!(got["complete"], json!(complete), "{got}");
-        assert!(got.get("incomplete").is_none() && !got.to_string().contains(stranger.as_str()), "{got}");
-    }
+    let reads = [ok(get(s.port, &path, &fx.teamlead)), ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))];
     std::fs::remove_dir_all(&dir).unwrap();
+    for got in reads {
+        assert_eq!(got["complete"], true, "{got}");
+        assert!(got.get("incomplete").is_none() && got.get("incomplete_by_agent").is_none() && !got.to_string().contains(stranger.as_str()), "{got}");
+    }
     // Another machine is read on it (N5); one that is not there is not found.
     let other = "0193a000-0000-7000-8000-0000000000fe";
     ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));

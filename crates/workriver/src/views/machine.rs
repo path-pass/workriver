@@ -73,12 +73,19 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
         let user = p.who() == Who::User;
         let incomplete_by_agent = user.then(|| all.incomplete_by_agent.clone());
         // An agent may have no listed processes precisely because the read failed.
-        let owners = incomplete_by_agent.iter().flat_map(|m| m.keys());
+        let owners = all.incomplete_by_agent.keys().chain(all.incomplete.iter().filter_map(|(owner, _)| owner.as_ref()));
         let mut ids: Vec<AgentId> = all.entries.iter().map(|l| &l.entry.agent).chain(files.iter().map(|(a, _)| a)).chain(owners.clone()).cloned().collect();
         ids.sort();
         ids.dedup();
         let rows: HashMap<AgentId, Agent> = agents::agents_in(b, v, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
         let may = |action: Action, agent: &AgentId| -> Result<bool, Error> { Ok(part(authorize(&p, action, &target(&rows, agent)).map(|_| ()))?.is_some()) };
+        let mut complete = all.incomplete.iter().all(|(owner, _)| owner.is_some());
+        for owner in owners {
+            if user || may(Action::ReadLeftovers, owner)? {
+                complete = false;
+                break;
+            }
+        }
         let mut entries = Vec::new();
         for l in &all.entries {
             if may(Action::ReadLeftovers, &l.entry.agent)? {
@@ -92,11 +99,11 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
             }
         }
         let sweeps = part(inputs::open_sweeps(b, v, c, machine))?;
-        let mut listed: Vec<&AgentId> = entries.iter().map(|l| &l.entry.agent).chain(shown.iter().map(|(a, _)| a)).chain(owners).collect();
+        let named = incomplete_by_agent.iter().flat_map(|m| m.keys());
+        let mut listed: Vec<&AgentId> = entries.iter().map(|l| &l.entry.agent).chain(shown.iter().map(|(a, _)| a)).chain(named).collect();
         listed.sort();
         listed.dedup();
         let names = listed.into_iter().filter_map(|a| rows.get(a).map(|r| (a.clone(), r.name.clone()))).collect();
-        let complete = all.incomplete.is_empty() && all.incomplete_by_agent.is_empty();
         let listing = Shown { entries, complete, incomplete: user.then(|| all.incomplete.iter().map(|(_, why)| why.clone()).collect()) };
         Ok(MachineProcesses { listing, incomplete_by_agent, files: shown, sweeps, names })
     })
