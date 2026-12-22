@@ -279,19 +279,11 @@ async fn opened(socket: &mut wire::Socket) {
 
 async fn answers(socket: &mut wire::Socket) {
     socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
-    match socket.next().await.unwrap().unwrap() {
-        Message::Pong(data) => assert_eq!(data, b"here"[..]),
-        Message::Ping(_) => panic!("no pong before the first ping"),
-        _ => panic!("no pong on the bound connection"),
-    }
+    assert_eq!(reply(socket).await, Message::Pong(b"here"[..].to_vec().into()));
 }
 
 #[tokio::test]
 async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
-    let check_pong = async |socket: &mut wire::Socket| {
-        socket.send(Message::Ping(b"here"[..].to_vec().into())).await.unwrap();
-        assert_eq!(reply(socket).await, Message::Pong(b"here"[..].to_vec().into()));
-    };
     let d = tempfile::tempdir().unwrap();
     let data = d.path().join("data");
     let path = data.join("api.sock");
@@ -318,7 +310,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     };
     let mut first = open(&client, &old).await;
     opened(&mut first).await;
-    check_pong(&mut first).await;
+    answers(&mut first).await;
     let bound = server.bound(&id).unwrap();
     assert_eq!(serde_json::to_value(bound.as_ref()).unwrap()["command_table"], record.identity().unwrap());
     assert_eq!(bound.remaining, [(a.to_string(), Some(4))]);
@@ -333,15 +325,15 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let mut text = serde_json::to_string(&wrong).unwrap();
     let tail = text.split_off(text.len() - 1);
     other.send(Message::Frame(Fragment::message(text, OpCode::Data(Data::Text), false))).await.unwrap();
-    check_pong(&mut other).await;
-    check_pong(&mut first).await;
+    answers(&mut other).await;
+    answers(&mut first).await;
     let before = SystemTime::now();
     other.send(Message::Frame(Fragment::message(tail, OpCode::Data(Data::Continue), true))).await.unwrap();
     expect_close(reply(&mut other).await, CloseCode::Policy);
     let refused = server.refused(&id).unwrap();
     assert!(refused.at >= before && refused.at <= SystemTime::now());
     assert!(refused.reason.contains("another data directory"));
-    check_pong(&mut first).await;
+    answers(&mut first).await;
 
     for (field, bad) in [
         ("machine", serde_json::json!(new_id())),
@@ -356,16 +348,23 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
         let mut attempt = client::connect(&path, &id).await.unwrap();
         attempt.send(Message::text(invalid.to_string())).await.unwrap();
         expect_close(reply(&mut attempt).await, CloseCode::Policy);
-        check_pong(&mut first).await;
+        answers(&mut first).await;
     }
     // One extra byte on an otherwise valid M1, including its envelope.
     let mut big = serde_json::to_string(bound.as_ref()).unwrap();
     big.push_str(&" ".repeat(64 * 1024 * 1024 + 1 - big.len()));
     let mut attempt = client::connect(&path, &id).await.unwrap();
-    attempt.send(Message::text(big)).await.unwrap();
+    // Tungstenite moves the unsent bytes after each partial write. With 8 KiB
+    // writes a single 64 MiB frame can exhaust the opening deadline. The
+    // message limit still applies across these 1 MiB fragments.
+    let mut parts = big.as_bytes().chunks(1 << 20).enumerate().peekable();
+    while let Some((i, part)) = parts.next() {
+        let op = OpCode::Data(if i == 0 { Data::Text } else { Data::Continue });
+        attempt.send(Message::Frame(Fragment::message(part.to_vec(), op, parts.peek().is_none()))).await.unwrap();
+    }
     expect_close(reply(&mut attempt).await, CloseCode::Size);
     assert!(Arc::ptr_eq(&server.bound(&id).unwrap(), &bound));
-    check_pong(&mut first).await;
+    answers(&mut first).await;
     let last = server.refused(&id).unwrap();
     assert!(last.reason.contains("64 MiB"));
 
@@ -376,7 +375,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     record.mark(&a, 5).unwrap();
     let mut next = open(&client, &old).await;
     opened(&mut next).await;
-    check_pong(&mut next).await;
+    answers(&mut next).await;
     expect_close(reply(&mut first).await, CloseCode::Normal);
     drop(first);
     let current = server.bound(&id).unwrap();
@@ -385,7 +384,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let reason = write().unwrap_err().to_string();
     assert!(reason.contains("This data is older than what machines have applied: here started an agent this data does not have"), "{reason}");
     assert_eq!(server.refused(&id).unwrap().at, last.at);
-    check_pong(&mut next).await;
+    answers(&mut next).await;
 
     next.close(None).await.unwrap();
     tokio::time::timeout(wire::SILENCE, async {
@@ -398,7 +397,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     let mut third = open(&restarted, &[]).await;
     opened(&mut third).await;
     assert_ne!(server.bound(&id).unwrap().start, current.start);
-    check_pong(&mut third).await;
+    answers(&mut third).await;
     service.abort();
     assert!(service.await.unwrap_err().is_cancelled());
 }
