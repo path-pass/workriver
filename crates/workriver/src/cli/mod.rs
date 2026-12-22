@@ -59,15 +59,11 @@ fn kept(n: Option<i64>, out: &mut impl Write) -> Result<(),client::Failure> {
         let row: Receipt = serde_json::from_value(request(&format!("/api/kept/{n}"), None)?).map_err(|_|client::failed())?;
         return row.write(out,n).or_else(output_error)
     }
-    let mut after = 0;
-    loop {
-        let rows: Vec<(i64,String)> = serde_json::from_value(request(&format!("/api/kept?after={after}"), None)?).map_err(|_|client::failed())?;
-        if rows.is_empty() { return Ok(()) }
-        for (seq,operation) in rows {
-            if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
-            after = seq;
-        }
+    let rows: Vec<(i64,String)> = serde_json::from_value(request("/api/kept", None)?).map_err(|_|client::failed())?;
+    for (seq,operation) in rows {
+        if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
     }
+    Ok(())
 }
 
 fn output_error(e: io::Error) -> Result<(),client::Failure> {

@@ -1,7 +1,7 @@
 //! The agent's local requests.
 use std::sync::Arc;
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, Json, Router, body::{Body, to_bytes}, extract::{MatchedPath, Path, Query, Request, State},
+use axum::{Extension, Json, Router, body::{Body, to_bytes}, extract::{MatchedPath, Path, Request, State},
     http::{Method, StatusCode as S, Uri, header}, routing::{get,post}};
 use serde_json::Value;
 use crate::{access::Secret, machine::Machine, store::machine::Command};
@@ -33,12 +33,9 @@ async fn checked(mut req: Request) -> Result<Request,S> {
 
 fn storage(error: String) -> S { tracing::warn!(%error, "cannot access the local command record"); S::SERVICE_UNAVAILABLE }
 
-#[derive(serde::Deserialize)]
-struct Page { #[serde(default)] after: i64 }
-
-async fn numbers(State(m): State<Arc<Machine>>, Query(page): Query<Page>, Extension(token): Extension<Secret>) -> Result<Json<Vec<(i64,String)>>,S> {
+async fn numbers(State(m): State<Arc<Machine>>, Extension(token): Extension<Secret>) -> Result<Json<Vec<(i64,String)>>,S> {
     tokio::task::spawn_blocking(move || {
-        m.sidecars.sender(&token,|a,_| m.sidecars.record()?.numbers(a,page.after))
+        m.sidecars.sender(&token,|a,_| m.sidecars.record()?.numbers(a))
             .ok_or(S::UNAUTHORIZED)?.map(Json).map_err(storage)
     }).await.map_err(|_| S::INTERNAL_SERVER_ERROR)?
 }

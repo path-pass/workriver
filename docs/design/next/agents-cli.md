@@ -42,7 +42,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 |---|---|---|
 | `brief` | `GET /api/brief` (manager's answer built) | R18 |
 | `guide [NAME]` | none: printed from the binary (section 7) | — |
-| `kept [N]` | `GET /api/kept?after=N` or `GET /api/kept/{seq}` on the machine | R25 |
+| `kept [N]` | `GET /api/kept` or `GET /api/kept/{seq}` on the machine | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` (**a new way of the route**) | R14 |
 | `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
@@ -191,10 +191,13 @@ saved decision gives `refused: REASON` and exit 1 even though HTTP succeeded.
 The client sets no deadline of its own on an answer; a write that is the
 head waits for the machine's one attempt, which has its own limits.
 
-`workriver kept` lists this agent's commands across starts in local number
-order, one `N OPERATION` per row. It fetches 20 at a time, starting after
-zero and continuing after the last number until the page is empty.
-`workriver kept N` takes a positive number and prints
+The manager chose one `GET /api/kept` for `workriver kept`. It lists this
+agent's newest 20 commands across starts, highest local number first, one
+`N OPERATION` per row. Unknown parameters, including the former `after`,
+are ignored. The host puts the service's own binary first on the agent's PATH.
+Numbers can have gaps. When concurrent commands have an unknown result,
+check the receipts before sending again. The first row alone cannot identify a command.
+`workriver kept N` takes any positive number, even one older than the list, and prints
 `N OPERATION start G SIZE bytes` followed by the quoted file names
 under rule 5. The operation is the route pattern. Neither form shows
 request text or file contents. The last part of the line gives the
@@ -213,7 +216,7 @@ For L3 the manager chose the same 404 for a number nobody has and one
 kept for another agent. Both print
 `refused (not_found, kept.unknown): no command N of yours is kept on this machine`
 on standard error and exit 1. In either form of `kept`, if the reader
-closes the pipe, the command stops printing and fetching pages and exits
+closes the pipe, the command stops printing and exits
 0 without a diagnostic.
 
 ## 4. How a command reaches the service and who it is

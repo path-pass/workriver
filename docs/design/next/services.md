@@ -590,8 +590,10 @@ a lost refusal. A success never needs one.
   cut off is applied after an upgrade or a restart of its machine like anything else.
   Whether the agent may do it is judged as it is then: a command of an agent closed since
   is refused as any command of a closed agent is.
-- `workriver kept` lists only the caller's commands, across starts on this
-  machine. `workriver kept N` shows the receipt and the whole saved result
+- `workriver kept` lists the caller's newest 20 commands across starts on
+  this machine, highest number first. The machine indexes `command` by
+  agent id and number. `workriver kept N` shows any one of the caller's
+  receipts, even an older one, and the whole saved result
   or the absence of an answer. Neither read returns the request body.
   See [R25](permissions.md#6-reads) for a missing receipt and
   [agents-cli.md section 3](agents-cli.md#3-what-a-command-prints) for wording and exits.
