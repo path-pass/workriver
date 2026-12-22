@@ -484,12 +484,15 @@ is saved, **the agent that gave it and the number of the start it was given unde
 and its outcome when it has one. The machine service knows both from the token the command came with, since it
 was given each start's tokens with the order to start it; the token itself is not kept.
 
-1. The manager kept the opening order for commands. The service binds the
-   machine and sends `opened`. On receipt the machine marks the link connected
+1. On 2026-12-20 the manager kept the opening order of machines.md 3.4
+   for commands. The service binds the machine and sends `opened`. On receipt the machine marks the link connected
    and starts the walk. Only then does it send commands, one at a time in
    `seq` order, each with the
    table's identity, its `seq` and the mark made with the row. Each command gets a fresh mark
-   (machines.md 3.3). Sending the row again keeps it.
+   (machines.md 3.3). Sending the row again keeps it. Until the link
+   is connected a write gets its local number. The measurements keep
+   the opening send, binding, receipt of `opened` and connection separate
+   ([perf.md section 5.1](perf.md#51-approval-during-replay)).
 2. The data service applies each once, in its own unit, which also moves the position
    and writes the outcome beside it: `recorded` with the result, or `refused` with the
    reason. The answer is the outcome. **Asked again for the command at the position, it
@@ -517,6 +520,15 @@ commands for the rest of that connection. Output continues. The machine
 tries the same head again on a new connection. A 401 (wrong machine,
 table or agent) is retried like a temporary failure; the head stays first.
 No one waits for an agent to write another row.
+
+The machine has no separate advance notice of a pause. A 503 during
+a pause or a 404 from an older service leaves the same command first.
+A 409 gives the reason in the machine log and on each agent's own pending
+rows. While a gap or a different mark blocks the head, later writes stay
+kept on this machine, even after restart. Other machines and the page
+can still write. On reconnect the machine asks for the same number and
+mark. A reply on the old link cannot answer a new row. See the
+[table of answers](machines.md#33-how-the-machine-is-known-and-the-two-checks-c2).
 
 The server checks the machine, table, sender's machine and position before
 dispatch and again in the write, under the writer's pause check. Only the
@@ -580,10 +592,9 @@ a lost refusal. A success never needs one.
   is refused as any command of a closed agent is.
 - `workriver kept` lists only the caller's commands, across starts on this
   machine. `workriver kept N` shows the receipt and the whole saved result
-  or the absence of an answer. If the caller has no such command, the
-  machine returns the same 404 refusal whether anyone else has it or
-  not. Neither read returns the request body.
-  The wording and exits are in [agents-cli.md](agents-cli.md) section 3.
+  or the absence of an answer. Neither read returns the request body.
+  See [R25](permissions.md#6-reads) for a missing receipt and
+  [agents-cli.md section 3](agents-cli.md#3-what-a-command-prints) for wording and exits.
 
 ## 8. The output
 

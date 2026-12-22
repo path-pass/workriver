@@ -1011,15 +1011,9 @@ in `raw.json` and checked intervals in `checked.json`. To regenerate use
 invalidates the group. Preserve `failure.txt` or `pending.json` on failure.
 
 **Replay and regression series.** On a fresh builder after prepare,
-run these jobs from short to long. The first Linux run passed prepare,
-smoke and file, then stopped at traffic smoke. On 2026-12-22 the second
-run at `4a0de212` completed [replay and regression](perf.md#linux-replay-and-regression-2026-12-22).
-Traffic smoke completed its method check with one measured pair and
-judged no tier (its one item 7 sample was 499 ms against the 300 ms tier).
-Traffic full lacked overlap and gave no result.
-The [full rerun](perf.md#traffic-during-replay) at `db6577e6` on the
-same date had overlap. Its checker returned 1 for item 7 alone
-(1393 ms at p95 against 300 ms).
+run these jobs from short to long. See [the Linux runs](perf.md#linux-replay-and-regression-2026-12-22)
+and [traffic during replay](perf.md#traffic-during-replay) for the
+results, including which runs lacked overlap.
 Use the pinned Node 24.16.0, which loads the shared
 TypeScript trace checker directly. Smoke runs both replay checkers
 on constructed inputs, then `approval.sh resend smoke 1 mixed`. File,
@@ -1048,10 +1042,8 @@ stage 1200 day 20 output
 Check the traffic summary for six agents with 72,000 rows and 480
 commands each in smoke and twenty with 324,000 rows and 2,160 commands
 each in full. Both queues must last through the last measured pair.
-Linux rejected smoke at 6 × 18,000 rows (output caught up at 3.419 s,
-last paint at 6.278 s) and full at 20 × 216,000 (115.409 s against
-122.975 s). Allow about 173 s of output for the same 53 pairs at the
-second run's rate ([sizing and evidence](perf.md#52-commands-and-output-together)).
+See [traffic during replay](perf.md#traffic-during-replay) for the
+earlier sizes, the estimate for full and the measured overlap.
 
 After the first long group check all three rounds, all twenty histories
 through 4,320,000 added rows, zero synthetic commands, the two clocks,

@@ -216,20 +216,13 @@ sender or travel with the command. The machine serves these routes and
 the reads of permissions.md section 2 beside the sidecar upgrade on
 one loopback port. Both builds give that port to the harness in
 `WORKRIVER_PORT`. The machine answers the caller's list and numbered
-receipt locally, even during a cut (R25). A number outside the caller's
-list gives the same 404 refusal as a number never issued.
+receipt locally, even during a cut. See [R25](permissions.md#6-reads)
+for a missing receipt and [the command line](agents-cli.md#3-what-a-command-prints)
+for what it prints.
 
-On 2026-12-20 the manager kept the opening order of section 3.4 for
-commands too. Bind the machine, receive `opened`, mark the link connected,
-then start the walk. Until then a write gets its local number. The
-machine has no separate advance notice of a pause. A paused write gets
-503 and stays first. A 404 from an older service also leaves it there.
-A 409 gives the reason in the machine log and on each agent's own pending
-rows. Nothing overtakes the head. On reconnect the machine asks for
-the same number and mark. A reply on the old link cannot answer a new row.
-The measurements keep the opening send, binding, receipt of
-`opened` and connection separate ([perf.md](perf.md) section 5.1). The plan proposed alternating commands and output. The manager
-counted one Compare batch as one turn (services.md 8.1).
+See [services.md section 7](services.md#7-an-agents-commands) for
+the opening order, answers, retries and what a 409 stops, and
+[section 8.1](services.md#81-its-path-u4-u5) for turns with output.
 
 For the GET routes in permissions.md section 2 the machine opens one
 connection to `api.sock`, prefixing the path with `/api/v1/read`. The
@@ -254,7 +247,7 @@ when giving a previous answer.
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |
-| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. The machine sends nothing after such a command. Its agents' later writes stay kept on it, also after a restart. Other machines and the page can still write |
+| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4 (see [what stops](services.md#7-an-agents-commands)) |
 | At the position with the same mark | 200, the original decision. If `kept` is true, add a missing refusal notice in the same unit as its flag |
 | Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the operation's result or `refused` with the reason (services.md 7) |
 

@@ -532,13 +532,12 @@ logging and summary stay; the interaction marks are added. No outside monitoring
 
 ### 5.1 Approval during replay
 
-**Item 9a, one computer.** The step's plan proposed alternating commands
-and output and showing the user the measured card waits before switching
-the agent entry. On 2026-12-16 the user chose a mark per command and
-reporting a mismatch without repair («第二种») and accepted the plan
-as a whole with «先这样». The manager kept the
-machine's own uplink work first and counted a Compare batch as one output
-turn (services.md 8.1). The pre-switch measurement used the machine entry
+**Item 9a, one computer.** The step's plan proposed showing the user
+the measured card waits before switching the agent entry. See
+[machines.md section 3.3](machines.md#33-how-the-machine-is-known-and-the-two-checks-c2)
+for the user's decisions and [services.md section 8.1](services.md#81-its-path-u4-u5)
+for how commands and output take turns.
+The pre-switch measurement used the machine entry
 in the process test. Both builds now use it. The two services, development
 hosts, fake harnesses and headless Chromium run together with a fresh
 small seed each round. Run [the offline jobs](accept-ec2.md#102-approval-and-replay-jobs)
@@ -988,7 +987,8 @@ Both queues must outlast the pairs. In the first Linux smoke run
 commands each. From the new command's start, all six histories caught
 up in 3.366–3.419 s. The four pairs ended at 1.003, 2.842, 4.663 and
 6.278 s. The last of 721 answers including the new one was stored at
-10.953 s.
+10.953 s. This run had passed prepare, smoke and file before stopping
+at traffic smoke.
 
 In the next Linux run (commit `4a0de212`), full used twenty writers
 with 216,000 rows and 1,440 commands each. From the same start, output caught up in
@@ -999,6 +999,10 @@ gives a p95. At the observed rate of about 37,432 rows per second,
 increasing both queues by half would give about 173 s of output.
 This is a sizing estimate. Check actual progress and remaining work
 on every run.
+
+That second run completed replay and regression on 2026-12-22.
+Traffic smoke completed its method check with one measured pair and
+judged no tier (its one item 7 sample was 499 ms against the 300 ms tier).
 
 During replay send a new command, close a different agent and measure
 short messages in other conversations. Count earlier results still
@@ -1027,8 +1031,8 @@ The same whole-millisecond marks open, append to and close the event
 file each time. Calibration held for 1128 ms, observed 1096 ms extra
 and rejected the wrong row.
 
-The full group took 817 wall seconds with 20 writers, each with
-324000 rows and 2160 commands. The overlap check found both queues
+The full rerun returned exit code 1. The group took 817 wall
+seconds with 20 writers, each with 324000 rows and 2160 commands. The overlap check found both queues
 still behind at the last paint (2045523 rows and 35392 commands).
 After three warm-ups, each item has 50 observations. Times are in ms.
 The median averages the 25th and 26th sorted values. The page helper's

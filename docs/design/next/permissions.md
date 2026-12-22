@@ -127,11 +127,8 @@ the current child's agent token in memory. A sidecar token, a user token
 or a page session grants no agent request.
 
 **A read through the machine.** The machine answers `GET /api/kept?after=N`
-and `GET /api/kept/{seq}` (R25) itself. It looks up
-the number under that agent id across starts. If that lookup finds no
-row, the machine returns 404 with kind `not_found` and code `kept.unknown`.
-The body is identical whether another agent owns that number or nobody
-does. For other reads the machine checks
+and `GET /api/kept/{seq}` itself ([R25](#6-reads)). For other reads
+the machine checks
 the bearer and local host and passes the token on one connection to
 `/api/v1/read` on the data service's socket. The data service
 requires an agent credential and uses the same handlers and permissions
@@ -289,7 +286,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R22 | Change notices | The kind of what changed, for the page ([services.md](services.md) 4.3) | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
 | R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), in the page's words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it; for an agent the user may read (R12): every delivery of it that has not ended, whoever sent it, with its kind, its sender, its first line, how long it has waited and its state (no place: page.md 5.3); and the user's last stop and last close of it that ended | user | — |
-| R25 | `workriver kept [N]` (L3) | The machine lists up to 20 local numbers and operations after the given number (default zero), in increasing order, or returns one receipt with its saved outcome if any ([services.md](services.md) section 7) | manager; teamlead; worker; blind worker | itself across starts |
+| R25 | `workriver kept [N]` (L3) | The machine lists up to 20 local numbers and operations after the given number (default zero), in increasing order, or returns one receipt with its saved outcome if any ([services.md](services.md) section 7). It looks up the number under that agent id across starts. If that lookup finds no row, the machine returns 404 with kind `not_found` and code `kept.unknown`. The body is identical whether another agent owns that number or nobody does | manager; teamlead; worker; blind worker | itself across starts |
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.
 
