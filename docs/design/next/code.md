@@ -162,10 +162,11 @@ the other layers; a module otherwise. Each says what state it owns and who may c
    does not read or write the owner's tables, files or memory.
 2. **The store owns the mechanism and all SQL; the domains own their records.** All SQL
    of the binary is in the store, `store/`, a module tree of the binary (the store package
-   of [services.md](services.md) U6): every table of the data service's two files and of
-   `machine.sqlite`, with its columns and key per `schema_version`, and every port's SQLite
-   implementation, chat's included (section 4.5). An owner's records are reached only
-   through its port. The store checks from its registry and holds no business rule.
+   of [services.md](services.md) U6). It holds every port's SQLite implementation,
+   chat's included (section 4.5). For the data service's two files it registers and checks
+   each table's columns and key per `schema_version`. The machine service's `Record`
+   creates missing tables in `machine.sqlite` at open (data.md 6.3). An owner's records
+   are reached only through its port. The store holds no business rule.
 3. **Reads go through the owner too.** A module gets another's data from that module's read
    functions, not from a read connection of its own on the other's tables.
    In the store, each owner's adapter is its own file, and no adapter's SQL names a table
@@ -223,7 +224,7 @@ the page service, and the machine service on every machine. Every module below b
 
 | Module | State it owns | Outward | Called by |
 |---|---|---|---|
-| `store` | The data service's two files, the main data and the output ([data.md](data.md) section 1), `meta` in each; the machine service's `machine.sqlite` (data.md section 6.3), a schema of its own. Why apart: the write rule must exist once and be unavoidable, and all SQL is in one place ([services.md](services.md) U6) | Open, with the checks of [data.md](data.md) section 4 item 4; every table's registered shape; a write giving a unit; a read handle; the tables each commit changed. **Every port's SQLite implementation**, chat's included, with its SQL. **And the SQLite backend**: `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | The owners, through their ports; `node` (section 4.5) |
+| `store` | The data service's main and output files ([data.md](data.md) section 1), `meta` in each, and the machine service's unversioned `machine.sqlite` (data.md section 6.3). One place holds the write rule and all SQL ([services.md](services.md) U6) | The data files open with the registered shape checks of [data.md](data.md) section 4 item 4. The machine record creates missing tables at open. The store holds every port's SQLite implementation, chat's included, and the SQLite backend `Sqlite`, its unit, its view and its `on_commit` hook (section 4.5 item 3) | The owners through their ports and `node` (section 4.5) |
 | `access` | `token`, `account`, `session` | A session or a token → principal: the user is whoever holds a session of the page ([services.md](services.md) 4.2); an agent by its token (a blind worker from `agent.blind_task_id`, never from a task's state); a machine by its id. `authorize` over the inventory of [permissions.md](permissions.md); builds chat's `Scope` and the routing (`Routed`); the one function that says what a blind worker may reach | The entry; every module's write and read |
 | `projects` | `machine`, `project`, `repository`, `todo` | The project-level commands; the machines: joined, removed, last heard, the start of a machine service last handled, how far its kept commands are applied and their one outcome ([services.md](services.md) 5.1); reads for the sidebar and the machine page | The entry |
 | `work` | `intent`, `team`, `line`, `task`, `task_dep`, `evidence`, `finding`, `note` (`commit_link` is not in N1) | One function per command; the reads of the workflow and a task's detail; its reactions X1, X2's first target and X17, for the machine the caller names | The entry; `agents`' consumer (its pass runs the reactions) |
@@ -382,6 +383,10 @@ impl InputsStore for Sqlite { … }
   (`Refused`). None of these faults is replaced by a value. When work is paused
   ([machines.md](machines.md) 7.3), the writer gives the reason with `Unavailable`.
   Only this explicit reason may go to the caller. Storage diagnostics stay in the log.
+  If SQLite rolls back the transaction while the closure runs and the
+  closure returns success, the store reports `TransactionLost`. The
+  manager classified it as `Unavailable` because nothing was committed
+  and the same call can succeed later.
 - **Ports are synchronous [one-way].** Every port method and both closures are plain
   functions; none is `async`, and no port may become so alone. A module function that opens
   a unit or a view is synchronous too; the entry and the reactions, which are asynchronous,
@@ -394,10 +399,10 @@ impl InputsStore for Sqlite { … }
   changed for the notices; `node` never sees them. `Sqlite::read` opens a
   reader through `ReadHandle::reader()` and builds the view inside a read transaction,
   so a consistent read can run alongside a write.
-- **Under the backend, the store is one database file and its one write connection.** It
-  runs the migrations of the registered schema, and when it opens it refuses a database
-  whose tables are not the registered shapes: their columns and key, no `WITHOUT ROWID`
-  table ([data.md](data.md) section 4 item 4). What a unit
+- **Each of the data service's two files has one write connection.** For each, the store
+  runs the migrations of the registered schema and checks columns, keys and the absence
+  of `WITHOUT ROWID` at open ([data.md](data.md) section 4 item 4). The machine service
+  opens its own file through `Record::open`, outside this registry. What a unit
   changed is noted, table by table, from SQLite's update hook. Nothing else of a write is
   captured or checked: there are no streams, no packets and no changesets.
 - An owner's logic can do nothing with a `B::Unit` or a `B::View` but hand it to a port's

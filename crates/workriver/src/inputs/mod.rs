@@ -150,7 +150,7 @@ pub struct Post {
 /// posted, its files once (page.md P5, 21.2): nothing is routed or written. Returns the
 /// message's id.
 pub fn post<B: InputsStore + WorkStore + AgentsStore + ChatStore + FilesStore>(b: &B, chat: &Chat<B>, c: &Caller<'_, B>, p: &Post) -> Result<MessageId, Error> {
-    b.write(|unit| {
+    c.write(b, |unit| {
         let view = B::view(unit);
         let pr = c.principal(view)?;
         let project = match &p.place.channel {

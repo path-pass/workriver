@@ -1,0 +1,324 @@
+//! One request at a time on a private store without a consumer. Count actual
+//! transactions, including rollbacks. Settlement is a separate write on a
+//! refusal or repeat, even when it has no notification to add.
+use super::*;
+use crate::ids::AgentId;
+use std::collections::BTreeSet;
+use std::sync::atomic::Ordering::Relaxed;
+
+fn id(v: Value) -> String { v.as_str().unwrap().to_owned() }
+
+impl Rig {
+    fn command(&self, by: &AgentId, path: &str) -> Value {
+        let mut h = self.head(self.state().0 + 1);
+        h["path"] = json!(path);
+        h["agent"] = json!(by);
+        h
+    }
+
+    #[track_caller]
+    fn twice(&self, h: &Value, body: &str, media: &str, business: usize) -> Value {
+        let n = &self.w.n;
+        let count = || n.b.writes.load(Relaxed);
+        let send = || Self::answer(self.begin_as(h, media, body), h, 200);
+        let before = count();
+        let a = send();
+        let first = count();
+        assert_eq!(send(), a, "{h}");
+        assert_eq!(count() - first, 1, "repeat needs settlement alone: {h}");
+        assert_eq!(first - before, business + usize::from(a.get("refused").is_some()), "{h} -> {a}");
+        let (seq, mark, stored) = n.b.read(|v| projects::last_command(n.b, v, &n.me)).unwrap();
+        let decision: Value = serde_json::from_str(&stored.unwrap()).unwrap();
+        assert_eq!((json!(seq), json!(mark)), (h["seq"].clone(), h["mark"].clone()));
+        if let Some(reason) = a.get("refused") {
+            assert_eq!(&decision["refused"]["reason"], reason);
+        } else {
+            assert_eq!(decision, json!({"recorded":a.get("recorded").unwrap()}));
+        }
+        a
+    }
+
+    fn json(&self, by: &AgentId, path: &str, body: Value) -> Value {
+        let a = self.twice(&self.command(by, path), &body.to_string(), "application/json", 1);
+        a.get("recorded").unwrap_or_else(|| panic!("{path}: {a}")).clone()
+    }
+
+    fn one(&self, sql: &str, args: &[&str]) {
+        let count: i64 = self.w.n.raw().query_row(sql, crate::store::rusqlite::params_from_iter(args), |r| r.get(0)).unwrap();
+        assert_eq!(count, 1, "{sql} {args:?}");
+    }
+}
+
+// Hold the first copy after its pre-read until the second commits the same number.
+#[test]
+fn same_number_copies_recheck_the_decision_in_the_write() {
+    let r = Rig::new();
+    let h = r.command(&r.w.manager.id, &format!("/api/projects/{}/todos", r.w.project));
+    let body = r#"{"title":"once"}"#;
+    let (ready, reached) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let first = std::sync::atomic::AtomicBool::new(true);
+    r.server.gates.command_test.set(Box::new(move |_, stage, _| {
+        if stage == "ready" && first.swap(false, Relaxed) {
+            ready.send(()).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+        }
+    })).ok().unwrap();
+    let held = r.begin(&h, body);
+    reached.recv().unwrap();
+    let second = r.send(&h, body, 200);
+    let n = &r.w.n;
+    let decision = || n.b.read(|v| projects::last_command(n.b, v, &n.me)).unwrap();
+    let saved = decision();
+    r.one("SELECT count(*) FROM todo WHERE id=?1", &[second["recorded"].as_str().unwrap()]);
+    assert_eq!(serde_json::from_str::<Value>(saved.2.as_ref().unwrap()).unwrap(), json!({"recorded":second["recorded"]}));
+    resume.send(()).unwrap();
+    assert_eq!(Rig::answer(held, &h, 200), second);
+    r.one("SELECT count(*) FROM todo", &[]);
+    assert_eq!(decision(), saved);
+}
+
+#[test]
+fn todo_start_and_answer_roll_back_together() {
+    let r = Rig::new();
+    let w = &r.w;
+    let todo = projects::add_todo(w.n.b, &w.mc, &w.project, &projects::NewTodo { title:"start".into(), text:"goal".into(), size:None }).unwrap();
+    let path = format!("/api/todos/{todo}/start");
+    let h = r.command(&w.manager.id, &path);
+    let c = w.n.raw();
+    c.execute_batch("CREATE TRIGGER full BEFORE UPDATE OF command_seq ON machine BEGIN SELECT RAISE(ABORT,'full'); END").unwrap();
+    r.send(&h, "{}", 503);
+    r.one("SELECT count(*) FROM todo WHERE state='open' AND intent_id IS NULL AND NOT EXISTS(SELECT 1 FROM intent)
+           AND NOT EXISTS(SELECT 1 FROM message) AND (SELECT max(command_seq) FROM machine)=0", &[]);
+    c.execute_batch("DROP TRIGGER full").unwrap();
+    let a = r.twice(&h, "{}", "application/json", 1);
+    assert!(a["recorded"].is_object(), "{path}: {a}");
+    r.one("SELECT count(*) FROM intent", &[]);
+}
+
+#[test]
+fn delivery_returns_one_set_of_findings() {
+    let r = Rig::new();
+    let w = &r.w;
+    let t = w.team("review");
+    let task = w.task(&t, work::Kind::Review, None);
+    w.work().start_task(&t.tl, &task).unwrap();
+    let result = r.json(&t.lead.id, &format!("/api/tasks/{task}/deliver"),
+        json!({"note":"seen","reviewed_sha":"abc","findings":[{"level":"p1","text":"broken"}]}));
+    assert_eq!(result.as_array().unwrap().len(), 1);
+    r.one("SELECT count(*) FROM finding", &[]);
+    r.one("SELECT count(*) FROM task t JOIN finding f ON f.task_id=t.id JOIN message m ON m.id=t.delivery_message_id
+           WHERE f.id=?1 AND t.state='delivered' AND m.author=?2 AND m.text='seen' AND m.thread_root=t.thread_root",
+          &[result[0].as_str().unwrap(), t.lead.id.as_str()]);
+}
+
+#[test]
+fn close_answers_for_that_start_before_execution() {
+    let r = Rig::new();
+    let w = &r.w;
+    let t = w.team("agents");
+    let (a, _) = w.worker(&t, &model("claude", None));
+    let path = format!("/api/agents/{}/close", a.id);
+    let close = json!({"generation":a.generation});
+    let h = r.command(&t.lead.id, &path);
+    let future = json!({"generation":a.generation+1});
+    let refused = r.twice(&h, &future.to_string(), "application/json", 1);
+    assert!(refused["refused"].as_str().is_some_and(|why| why.contains("no generation")), "{refused}");
+    assert_eq!(r.json(&t.lead.id, &path, close.clone()), "waits");
+    r.one("SELECT count(*) FROM delivery WHERE kind='close' AND agent_id=?1 AND generation=?2 AND by=?3 AND state='waiting'",
+          &[a.id.as_str(), &a.generation.to_string(), t.lead.id.as_str()]);
+    w.n.set_life(&a.id, "closed", false);
+    assert_eq!(r.json(&t.lead.id, &path, close), "already_closed");
+}
+
+#[test]
+fn ordinary_page_writes_keep_their_identity_during_and_after_a_panic() {
+    use hyper::service::Service;
+    let r = Rig::new();
+    let page = hyper_util::service::TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let user = access::standing(r.w.n.b, access::Standing::User).unwrap();
+    let path = format!("/api/projects/{}/todos", r.w.project);
+    let add = |title| {
+        let req = axum::extract::Request::post(&path).header("host","localhost")
+            .header("authorization", format!("Bearer {}", user.expose()))
+            .body(axum::body::Body::from(json!({"title":title}).to_string())).unwrap();
+        let reply = r.rt.block_on(page.call(req)).unwrap();
+        assert_eq!(reply.status(), 200);
+        r.one("SELECT count(*) FROM todo WHERE title=?1 AND added_by='human'", &[title]);
+    };
+    let (tx, rx) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    r.server.gates.command_test.set(Box::new(move |_, stage, _| match stage {
+        "ready" => { tx.send(()).unwrap(); wait.lock().unwrap().recv().unwrap(); }
+        "posted" => panic!("rollback"),
+        _ => {}
+    })).ok().unwrap();
+    let h = r.command(&r.w.manager.id, &path);
+    let socket = r.begin(&h, r#"{"title":"rollback"}"#);
+    rx.recv().unwrap();
+    add("concurrent");
+    resume.send(()).unwrap();
+    let a = Rig::answer(socket, &h, 200);
+    assert!(a["refused"].as_str().unwrap().contains("without an answer"), "{a}");
+    add("after");
+    assert_eq!(r.state().0, 1);
+    r.one("SELECT count(*)=2 FROM todo", &[]);
+}
+
+#[test]
+fn parse_failures_and_user_only_operations_never_enter_a_business_unit() {
+    let r = Rig::new();
+    let w = &r.w;
+    for path in [format!("/api/projects/{}/todos", w.project), format!("/api/intents/{}/edit", new_id()),
+                 format!("/api/tasks/{}/deliver", new_id()), POST.to_owned()] {
+        let a = r.twice(&r.command(&w.manager.id, &path), "{", "application/json", 0);
+        assert_ne!(a["refused"], "no such route", "{path}");
+        assert!(a["refused"].is_string(), "{a}");
+    }
+    for route in ["chat/read", "messages/{}/take-back", "projects", "projects/{}/edit", "projects/{}/archive",
+                  "projects/{}/start-again", "projects/{}/repositories", "repositories/{}/edit", "repositories/{}/remove",
+                  "machines", "machines/{}/remove", "machines/{}/harnesses", "machines/{}/sweep", "approvals/{}/answer",
+                  "tasks/{}/answer", "codes", "sign-in", "sign-out"] {
+        let path = format!("/api/{}", route.replace("{}", w.project.as_str()));
+        let a = r.twice(&r.command(&w.manager.id, &path), "{}", "application/json", 0);
+        assert_eq!(a["refused"], "no such route", "{path}");
+    }
+}
+
+// Compare the same inventory as tests/inventory.rs with successful requests.
+// A row may name several routes, and a post with a file exercises two rows.
+#[test]
+fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scope() {
+    use access::{Role, Section, Who};
+    let r = Rig::new();
+    let w = &r.w;
+    let p = &w.project;
+    let m = &w.manager.id;
+    let other = w.team("other");
+    let foreign = projects::add_project(w.n.b, &w.here, &w.user, &crate::agents::RoleRows(w.n.b),
+        &projects::NewProject { title:"elsewhere".into(), manager:model("claude", None), lead:model("codex", None) }).unwrap();
+    let outside = w.n.put_agent(Role::Manager, &foreign, None, &w.n.me, &model("claude", None));
+    let mut seen = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    let mut call = |rows: &'static str, by: &AgentId, route: &'static str, target: &str, body: Value| {
+        let path = format!("/api/{}", route.replace("{}", target));
+        let (media, body) = if path == POST {
+            ("multipart/form-data; boundary=B", format!("--B\r\nContent-Disposition: form-data; name=\"post\"\r\n\r\n{body}\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc\r\n--B--\r\n"))
+        } else { ("application/json", body.to_string()) };
+        let send = |agent| r.twice(&r.command(agent, &path), &body, media, 1);
+        let denied = send(if by == m { &outside.id } else { &other.lead.id });
+        assert!(denied["refused"].as_str().is_some_and(|s| s.contains("outside")), "{rows} {route}: {denied}");
+        let a = send(by);
+        let result = a.get("recorded").unwrap_or_else(|| panic!("{rows} {route}: {a}"));
+        seen.extend(rows.split_whitespace());
+        paths.insert(route);
+        result.clone()
+    };
+
+    let todo = id(call("W18", m, "projects/{}/todos", p.as_str(), json!({"title":"todo"})));
+    call("W18", m, "todos/{}/edit", &todo, json!({"text":"goal"}));
+    call("W18", m, "todos/{}/rank", &todo, json!({"rank":7}));
+    r.one("SELECT count(*) FROM todo WHERE id=?1 AND rank=7", &[&todo]);
+    call("W18", m, "todos/{}/archive", &todo, json!({}));
+    call("W18", m, "todos/{}/restore", &todo, json!({}));
+    let start = call("W18a", m, "todos/{}/start", &todo, json!({}));
+    r.one("SELECT count(*) FROM todo t JOIN intent i ON t.intent_id=i.id JOIN message c ON c.record_id=t.id
+           WHERE t.id=?1 AND t.added_by=?2 AND t.state='started' AND i.id=?3 AND i.no=?4 AND i.goal='goal' AND c.id=?5",
+          &[&todo, m.as_str(), &id(start["intent"].clone()), &start["no"].to_string(), &id(start["card"].clone())]);
+
+    let new = json!({"title":"intent","goal":"test"});
+    let i = id(call("W8", m, "projects/{}/intents", p.as_str(), new.clone()));
+    call("W9", m, "intents/{}/edit", &i, json!({"title":"edited"}));
+    call("W10", m, "intents/{}/lead", &i, json!({"harness":"codex","model":"chosen"}));
+    call("W11", m, "intents/{}/rank", &i, json!({"rank":9}));
+    call("W12", m, "intents/{}/delegate", &i, json!({"machine":node::A}));
+    r.one("SELECT count(*) FROM intent WHERE id=?1 AND title='edited' AND lead_model='chosen' AND rank=9 AND state='delegated'", &[&i]);
+    let split = id(call("W16", m, "intents/{}/split", &i, new.clone()));
+    r.one("SELECT count(*) FROM intent WHERE id=?1 AND split_from=?2", &[&split, &i]);
+    let next = id(call("W15", m, "intents/{}/supersede", &split, new));
+    call("W14", m, "intents/{}/abandon", &next, json!({}));
+    r.one("SELECT count(*) FROM intent WHERE id=?1 AND supersedes=?2 AND state='abandoned'", &[&next, &split]);
+    let retry = w.team("retry");
+    w.n.set_life(&retry.lead.id, "stopped", false);
+    assert_eq!(call("W13", m, "intents/{}/start-again", retry.intent.as_str(), json!({})), 1);
+    r.one("SELECT count(*) FROM intent WHERE id=?1 AND start_by=?2", &[retry.intent.as_str(), m.as_str()]);
+    let done = w.team("done");
+    let handoff = id(call("T1", &done.lead.id, "intents/{}/finish", done.intent.as_str(), json!({"handoff":"done"})));
+    w.n.set_life(&done.lead.id, "closed", false);
+    call("W17", m, "intents/{}/done", done.intent.as_str(), json!({}));
+    r.one("SELECT count(*) FROM team t JOIN intent i ON t.intent_id=i.id WHERE handoff_message_id=?1 AND i.state='done'", &[&handoff]);
+
+    let t = w.team("team");
+    let (lead, intent) = (&t.lead.id, t.intent.as_str());
+    w.installed(&["claude"]);
+    let line = id(call("T2", lead, "intents/{}/lines", intent, json!({"title":"line","repository":w.remote,"branch":"feat/a"})));
+    call("T2", lead, "lines/{}/edit", &line, json!({"title":"changed"}));
+    let closed = id(call("T3", lead, "lines/{}/close", &line, json!({"handoff":"ready"})));
+    r.one("SELECT count(*) FROM line WHERE title='changed' AND handoff_message_id=?1", &[&closed]);
+    for end in ["withdraw", "done", "failed"] {
+        let req = id(call("T12", lead, "lines/{}/merge-requests", &line, json!({"branch":"feat/a","head_sha":"abc"})));
+        match end {
+            "withdraw" => call("T13", lead, "merge-requests/{}/withdraw", &req, json!({})),
+            "done" => call("T13a", lead, "merge-requests/{}/done", &req, json!({"sha":"xyz","how":"fast_forward"})),
+            _ => call("T13a", lead, "merge-requests/{}/failed", &req, json!({"text":"conflict"})),
+        };
+    }
+    r.one("SELECT count(*) FROM merge_request WHERE state='withdrawn'", &[]);
+    r.one("SELECT count(*) FROM merge_result WHERE merged_sha='xyz'", &[]);
+    r.one("SELECT count(*) FROM merge_result WHERE note='conflict'", &[]);
+    call("T4", lead, "lines/{}/reopen", &line, json!({}));
+    call("T3", lead, "lines/{}/drop", &line, json!({}));
+    r.one("SELECT count(*) FROM line WHERE id=?1 AND state='dropped'", &[&line]);
+
+    let worker = id(call("T14", lead, "intents/{}/agents", intent, json!({"name":"worker","harness":"claude"})));
+    let a = AgentId::parse(&worker).unwrap();
+    r.one("SELECT count(*) FROM agent WHERE id=?1 AND started_by=?2 AND state='starting'", &[&worker, lead.as_str()]);
+    w.n.set_life(&a, "stopped", false);
+    assert_eq!(call("T17", lead, "agents/{}/resume", &worker, json!({})), 2);
+    w.n.set_life(&a, "running", false);
+    let task = id(call("T5", lead, "intents/{}/tasks", intent, json!({"kind":"implement","title":"first","text":"make"})));
+    call("T5", lead, "tasks/{}/edit", &task, json!({"title":"edited"}));
+    call("T6", lead, "tasks/{}/assign", &task, json!({"agent":worker}));
+    call("T8", &a, "tasks/{}/start", &task, json!({}));
+    r.one("SELECT count(*) FROM task WHERE id=?1 AND title='edited' AND agent_id=?2 AND state='doing'", &[&task, &worker]);
+    let e = id(call("T10", &a, "tasks/{}/evidence", &task, json!({"command":"test","result":"pass"})));
+    r.one("SELECT count(*) FROM evidence WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&e, &worker, &task]);
+    assert_eq!(call("T9", &a, "tasks/{}/deliver", &task, json!({"note":"made"})), json!([]));
+    let drop = w.task(&t, work::Kind::Implement, None);
+    call("T7", lead, "tasks/{}/drop", drop.as_str(), json!({}));
+    r.one("SELECT count(*) FROM task WHERE id=?1 AND state='dropped'", &[drop.as_str()]);
+    let rev = id(call("T5", lead, "intents/{}/tasks", intent, json!({"kind":"review","title":"r","text":"review","reviews":task,"blind":true})));
+    let reviewer = id(call("T6a", lead, "tasks/{}/assign-new", &rev, json!({"name":"reviewer","harness":"claude"})));
+    let blind = AgentId::parse(&reviewer).unwrap();
+    r.one("SELECT count(*) FROM agent WHERE id=?1 AND blind_task_id=?2 AND started_by=?3", &[&reviewer, &rev, lead.as_str()]);
+    w.n.set_life(&blind, "running", false);
+    call("T8", &blind, "tasks/{}/start", &rev, json!({}));
+    let f = call("T9", &blind, "tasks/{}/deliver", &rev, json!({"note":"seen","reviewed_sha":"abc","findings":[{"level":"p1","text":"bad"}]}));
+    call("T11", lead, "findings/{}/decide", &id(f[0].clone()), json!({"decision":"accepted"}));
+    r.one("SELECT count(*) FROM finding WHERE task_id=?1 AND state='accepted'", &[&rev]);
+    let note = id(call("T10", &blind, "tasks/{}/notes", &rev, json!({"text":"detail"})));
+    r.one("SELECT count(*) FROM note WHERE id=?1 AND agent_id=?2 AND task_id=?3", &[&note, &reviewer, &rev]);
+    let wrong = r.command(&blind, &format!("/api/tasks/{task}/notes"));
+    assert!(r.twice(&wrong, r#"{"text":"wrong"}"#, "application/json", 1)["refused"].as_str().unwrap().contains("outside"));
+
+    let draft = json!({"place":format!("project:{p}"),"text":"draft","draft":new_id()});
+    let message = call("W23 W32", m, "chat/post", "", draft.clone());
+    assert_eq!(call("W23 W32", m, "chat/post", "", draft), message);
+    let root: String = w.n.raw().query_row("SELECT thread_root FROM task WHERE id=?1", [&rev], |r| r.get(0)).unwrap();
+    for (by, rows, thread) in [(lead,"T18 T20",None), (&a,"T18 T20",None), (&blind,"T19 T20",Some(root))] {
+        let msg = id(call(rows, by, "chat/post", "", json!({"place":format!("intent:{intent}"),"root":thread,"text":"attached"})));
+        r.one("SELECT count(*) FROM message m JOIN attachment f ON f.message_id=m.id WHERE m.id=?1 AND author=?2 AND f.size=3", &[&msg, by.as_str()]);
+    }
+    r.one("SELECT count(*)=4 FROM attachment", &[]);
+    let stop = id(call("T15", lead, "agents/{}/stop", &worker, json!({"generation":2,"turn":1})));
+    r.one("SELECT count(*) FROM delivery WHERE 'order:'||thing_id=?1 AND by=?2 AND generation=2 AND turn=1", &[&stop, lead.as_str()]);
+    assert_eq!(call("T16", lead, "agents/{}/close", &worker, json!({"generation":2})), "waits");
+    r.one("SELECT count(*) FROM delivery WHERE agent_id=?1 AND generation=2 AND by=?2 AND kind='close'", &[&worker, lead.as_str()]);
+
+    let expected = access::rows().iter().filter(|row| matches!(row.section, Section::TeamMachine | Section::UserAndManagers)
+        && row.allowed.iter().any(|(who, _)| *who != Who::User)).map(|row| row.id).collect::<BTreeSet<_>>();
+    assert_eq!(seen, expected);
+    assert_eq!(paths.len(), 41, "{paths:?}");
+}

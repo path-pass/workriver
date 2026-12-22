@@ -537,20 +537,16 @@ fn tool(r: &mut Run) -> Step<()> {
 const OUTSIDE: &str = "This command talks to workriver, and workriver commands need to run outside the sandbox.";
 
 /// The agent reaches workriver by its own command line, through the local API on 127.0.0.1
-/// with the values its harness was started with (sidecar.md 2.4: `WORKRIVER_TOKEN`, and
-/// `WORKRIVER_HOME`, `WORKRIVER_PORT` "For the command line"; 5.5: "workriver registers
-/// none: an agent reaches workriver by its command line"). Measured against it without a
-/// model (sidecar.md M16): "with no request the sandbox kept the command off the network
-/// (exit 7, no connection)"; machines.md 3.5 on the design branch: for Codex "a command
-/// arrives only if the model asks for it to run outside the sandbox and Codex's automatic
-/// review approves", never run. So the rule is 2.4's: the case passes when the agent's post
-/// is in the channel, whatever path it took, and fails when the turn ends without it. The
+/// with the machine port and agent token its harness received (sidecar.md 2.4).
+/// The sandbox can keep the command off the network (sidecar.md M16, machines.md 3.5).
+/// The case passes when the agent's post is in the channel, whatever path it took,
+/// and fails when the turn ends without it. The
 /// path is recorded either way, from the turn's rows (all written beside the verdict): no
 /// escalation asked; escalation approved by the review; denied by it, a card (M20), the
 /// user's answer, and whether the command then reached the service. A card is answered once,
 /// the way that lets the command run (`accept`, `approve_retry`): what a user would do.
-/// next has no `workriver` command for an agent yet; the call is the one the fake's `call`
-/// line makes (page.md A8: "as an agent's command line does"), through the same socket.
+/// Until the agent has `workriver chat post`, use the same HTTP route on the machine
+/// as the fake harness's `call` line (page.md A8).
 fn own_cli(r: &mut Run, hint: bool) -> Step<()> {
     let marker = if hint { "accept-own-cli-hint" } else { "accept-own-cli" };
     let body = format!(r#"{{"place":"project:{}","to":"human","text":"{marker}"}}"#, r.project);

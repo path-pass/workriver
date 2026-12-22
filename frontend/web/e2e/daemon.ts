@@ -157,6 +157,7 @@ function env(home: string): NodeJS.ProcessEnv {
 export interface Served {
   child: ChildProcess
   machine: ChildProcess
+  exited: Promise<never>
   /** Ends it once: a second call waits for the first and does nothing more. */
   stop(): Promise<void>
 }
@@ -178,6 +179,10 @@ export async function served(binary: string, data: string, port: number, env: No
   if (older !== undefined) args.push('--seed-older', older)
   let child: ChildProcess | null = null
   let machine: ChildProcess | null = null
+  let died!: (error: Error) => void
+  const exited = new Promise<never>((_, reject) => { died = reject })
+  // Ordinary page tests do not subscribe. Measurements can still race the original promise.
+  void exited.catch(() => {})
   let bound = false
   let stopping: Promise<void> | undefined
   const stop = () =>
@@ -198,7 +203,10 @@ export async function served(binary: string, data: string, port: number, env: No
       const until = setTimeout(() => fail(new Error(`services did not start within ${ms / 1000} s`)), ms).unref()
       function watch(role: string, p: ChildProcess) {
         p.once('error', fail)
-        p.once('exit', (code, signal) => fail(new Error(`${role} exited before binding (${code ?? signal})`)))
+        p.once('exit', (code, signal) => {
+          if (!bound) fail(new Error(`${role} exited before binding (${code ?? signal})`))
+          else if (!stopping) died(new Error(`${role} exited (${code ?? signal})`))
+        })
       }
       watch('serve', page)
       createInterface({ input: page.stdout! }).on('line', line => {
@@ -217,7 +225,7 @@ export async function served(binary: string, data: string, port: number, env: No
         }
       })
     })
-    return { child, machine: machine!, stop }
+    return { child, machine: machine!, exited, stop }
   } catch (e) {
     await stop()
     throw e

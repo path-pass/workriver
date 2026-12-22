@@ -3322,9 +3322,165 @@ fn task_until(s: &Serve, user: &str, id: &str, what: &str, f: impl Fn(&Value) ->
     }
 }
 
+fn lead_launch(fx: &Fx) -> Value {
+    serde_json::from_slice(&std::fs::read(fx.data.join("agents").join(fx.team.lead.id.as_str()).join("launch.json")).unwrap()).unwrap()
+}
+
+fn machine_port(fx: &Fx, s: &Serve) -> u16 {
+    let launch = lead_launch(fx);
+    assert_ne!(launch["port"], s.port);
+    assert_eq!(launch["daemon"], format!("ws://127.0.0.1:{}/api/sidecar", launch["port"]));
+    launch["port"].as_u64().unwrap() as u16
+}
+
+fn kept(port: u16, token: &str, number: &[&str], exit: i32) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept").args(number)
+        .env("WORKRIVER_PORT", port.to_string()).env("WORKRIVER_TOKEN", token).output().unwrap();
+    let (text, error) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+    assert!(token.is_empty() || (!text.contains(token) && !error.contains(token)));
+    assert_eq!(out.status.code(), Some(exit), "{error}");
+    if exit == 0 { assert!(error.is_empty()); text } else { assert!(text.is_empty()); error }
+}
+
+#[test]
+fn kept_stops_when_the_reader_closes_after_one_line() {
+    use std::process::Stdio;
+    let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
+    let page = |body: &str| {
+        let mut stream = listener.accept().unwrap().0;
+        for line in std::io::BufReader::new(&stream).lines() {
+            if line.unwrap().is_empty() { break }
+        }
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept")
+        .env("WORKRIVER_PORT",listener.local_addr().unwrap().port().to_string())
+        .env("WORKRIVER_TOKEN",workriver::access::Secret::sample().expose())
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    page(r#"[[1,"/api/chat/post"]]"#);
+    // Drop the only reader before the next page can be printed.
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    assert_eq!(line,"1 /api/chat/post\n");
+    page(r#"[[2,"/api/chat/post"]]"#);
+    drop(listener);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(),Some(0),"{}",String::from_utf8_lossy(&out.stderr));
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn kept_reports_a_local_output_failure() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let body = json!({"place":format!("intent:{}",fx.team.intent),"to":"human","text":"test"});
+    assert_eq!(ok(post(port,"/api/chat/post",&fx.teamlead,&body))["seq"],1);
+    // A datagram socket without a destination fails a write without a broken pipe.
+    let fd = std::os::fd::OwnedFd::from(std::os::unix::net::UnixDatagram::unbound().unwrap());
+    let out = Command::new(env!("CARGO_BIN_EXE_workriver")).args(["kept","1"])
+        .env("WORKRIVER_PORT",port.to_string()).env("WORKRIVER_TOKEN",&fx.teamlead)
+        .stdout(fd).output().unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(),Some(5),"{error}");
+    assert!(error.starts_with("cannot write to standard output: "),"{error}");
+}
+
+#[test]
+fn kept_refuses_the_same_number_before_and_after_another_agent_writes_it() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let lookup = || get(port,"/api/kept/1",&fx.teamlead);
+    let missing = lookup();
+    let before = kept(port,&fx.teamlead,&["1"],1);
+    let body = json!({"place":format!("intent:{}",fx.other.intent),"to":"human","text":"test"});
+    assert_eq!(ok(post(port,"/api/chat/post",&fx.other_teamlead,&body))["seq"],1);
+    let other = lookup();
+    assert_eq!((missing.status,other.status),(404,404));
+    assert_eq!(missing.body,other.body);
+    assert_eq!(missing.json(),json!({"refused":{
+        "kind":"not_found","code":"kept.unknown","params":{},
+        "message":"no command 1 of yours is kept on this machine"
+    }}));
+    assert_eq!(kept(port,&fx.teamlead,&[],0),"");
+    assert_eq!(kept(port,&fx.teamlead,&["1"],1),before);
+    assert_eq!(before,"refused (not_found, kept.unknown): no command 1 of yours is kept on this machine\n");
+}
+
+#[test]
+fn kept_needs_its_own_credential_and_distinguishes_a_failed_connection() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    assert!(kept(port,&user,&[],1).contains("your token ended: stop."));
+    assert!(kept(port,&fx.teamlead,&["1"],1).contains("refused"));
+    kept(port,&fx.teamlead,&["0"],2);
+    let out = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept")
+        .env_remove("WORKRIVER_TOKEN").env("WORKRIVER_USER","1").env("WORKRIVER_HOME",&fx.data)
+        .env("WORKRIVER_PORT",s.port.to_string()).output().unwrap();
+    assert_eq!(out.status.code(),Some(2));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("this command is for an agent workriver started; the user acts on the page"));
+    let unused = std::net::TcpListener::bind(("127.0.0.1",0)).unwrap().local_addr().unwrap().port();
+    assert!(kept(unused,&fx.teamlead,&[],3).contains("not reached: nothing was sent."));
+}
+
+#[test]
+fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let review = ok(post(s.port,&format!("/api/intents/{}/tasks",fx.team.intent),&fx.teamlead,
+        &json!({"kind":"review","title":"review","text":"x","reviews":fx.implement.as_str()})));
+    let b = review["task"]["id"].as_str().unwrap();
+    let start = format!("/api/tasks/{b}/start");
+    assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
+    let body = json!({"note":"private note","reviewed_sha":"a1","findings":vec![json!({"level":"p1","text":"x"});2000]});
+    let answer = ok(post(port,&format!("/api/tasks/{b}/deliver"),&fx.teamlead,&body));
+    let ids: Vec<String> = store(&fx).prepare("SELECT id FROM finding WHERE task_id=?1 ORDER BY no").unwrap()
+        .query_map([b],|r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
+    assert_eq!(ids.len(),2000);
+    assert_eq!(answer["recorded"],json!(ids));
+    let detail = kept(port,&fx.teamlead,&["2"],0);
+    assert!(detail.len()>65536 && !detail.contains("private note"));
+    assert!(detail.contains("/deliver") && detail.contains(&format!("{} bytes",body.to_string().len())));
+    assert_eq!(detail.split_whitespace().filter(|word| word.len()==36).collect::<Vec<_>>(),ids);
+    let message = json!({"place":format!("intent:{}",fx.other.intent),"to":"human","text":"private post"});
+    let file = ok(post_files(port,&fx.other_teamlead,&message,&[("a\tb.txt",b"private bytes")]));
+    let shown = kept(port,&fx.other_teamlead,&["3"],0);
+    assert!(shown.contains("\"ab.txt\"") && !shown.contains("private") && shown.contains(file["recorded"].as_str().unwrap()));
+    for n in 4..=23 {
+        let a = ok(post(port,&start,&fx.teamlead,&json!({})));
+        assert_eq!(a["seq"],n);
+        assert!(a["refused"].is_string());
+    }
+    let list = kept(port,&fx.teamlead,&[],0);
+    assert_eq!(list.lines().map(|l|l.split_whitespace().next().unwrap().parse::<i64>().unwrap()).collect::<Vec<_>>(),
+        (1..=23).filter(|n| *n!=3).collect::<Vec<_>>());
+    assert!(kept(port,&fx.teamlead,&["4"],0).contains("refused"));
+    assert_eq!(get(port,"/api/kept/3",&fx.teamlead).status,404);
+    assert_eq!(get(port,"/api/kept",&user).status,401);
+    assert!(!s.log().contains(&fx.teamlead) && !s.log().contains(&fx.other_teamlead));
+}
+
+#[test]
+fn the_launched_port_keeps_a_write_while_the_data_service_is_down() {
+    let (fx, mut s, _) = served_up();
+    let port = lead_launch(&fx)["port"].as_u64().unwrap() as u16;
+    let pid = s.child.id();
+    let start = System.row(pid).unwrap().unwrap().start;
+    assert!(runs(&System, pid, start).unwrap());
+    s.pair.child.kill().unwrap();
+    assert!(!s.pair.child.wait().unwrap().success());
+
+    let body = json!({"place":format!("intent:{}",fx.team.intent),"to":"human","text":"offline"});
+    assert_eq!(ok(post(port, "/api/chat/post", &fx.teamlead, &body)), json!({"kept":1}));
+    let detail = kept(port, &fx.teamlead, &["1"], 0);
+    assert!(detail.starts_with("1 /api/chat/post ") && !detail.contains("offline"));
+    assert!(detail.ends_with(" no answer yet. It may already be recorded.\n"), "{detail}");
+    assert!(!s.log().contains(&fx.teamlead));
+}
+
 #[test]
 fn a_scripted_agents_call_is_authorized_as_that_agent() {
     let (fx, s, user) = served_up();
+    let port = machine_port(&fx,&s);
     let (tl, i) = (&fx.teamlead, fx.team.intent.as_str());
     let free = ok(post(s.port, &format!("/api/intents/{i}/tasks"), tl, &json!({"kind": "implement", "title": "free", "text": "x"})))["task"]["id"].as_str().unwrap().to_string();
     tell_the_teamlead(&fx, &s, &[format!("call POST /api/tasks/{free}/start {{}}"), format!("call POST /api/tasks/{free}/evidence {{\"command\": \"make\", \"result\": \"ok\"}}")]);
@@ -3333,6 +3489,10 @@ fn a_scripted_agents_call_is_authorized_as_that_agent() {
     let lead = fx.team.lead.id.as_str();
     let t = task_until(&s, &user, &free, "the scripted teamlead's calls", |t| t["evidence"].as_array().is_some_and(|e| !e.is_empty()));
     assert_eq!((t["state"].clone(), t["agent"].clone(), t["evidence"][0]["by"].clone()), (json!("doing"), json!(lead), json!(lead)), "{t}");
+    // The evidence can be visible before its answer reaches the machine. The
+    // preceding call has already returned to the harness by then.
+    assert_eq!(kept(port, tl, &[], 0), "1 /api/tasks/{id}/start\n2 /api/tasks/{id}/evidence\n");
+    assert!(kept(port, tl, &["1"], 0).ends_with(" recorded\n"));
 }
 
 #[test]
@@ -3354,6 +3514,11 @@ fn is_refused_what_is_not_its_own() {
     let t = task_until(&s, &user, &theirs, "the scripted teamlead's last call", |t| t["notes"].as_array().is_some_and(|n| !n.is_empty()));
     assert_eq!((t["state"].clone(), t["agent"].clone(), t["notes"][0]["by"].clone()), (json!("todo"), json!(fx.worker_id.as_str()), json!(fx.team.lead.id.as_str())), "{t}");
     assert_eq!(ok(get(s.port, &format!("/api/intents/{o}"), &user))["lines"].as_array().unwrap().len(), lines_before);
+    let port = machine_port(&fx,&s);
+    for (n, route) in [("1","/api/tasks/{id}/start"), ("2","/api/tasks/{id}/deliver"), ("3","/api/intents/{id}/lines")] {
+        let detail = kept(port, tl, &[n], 0);
+        assert!(detail.starts_with(&format!("{n} {route} ")) && detail.contains(" refused: "), "{detail}");
+    }
 }
 
 // --- approvals (R10, W27) ---

@@ -192,7 +192,7 @@ In this order, without waiting for the child, **and with the agent's lock held f
    | `harness`, `harness_path` | The harness and the executable of `machine_harness.path` |
    | `model?`, `dir`, `resume?` | What it is started with; `resume` is `agent.session` |
    | `daemon` | The machine service's address, `ws://127.0.0.1:<port>/api/sidecar` |
-   | `home`, `port` | The data directory and the local API's port, for the agent's command line. **The port is not changed while an agent runs**: it is in this file and in the harness's environment, and neither is read again. A machine service that starts again, on any port, ends every sidecar of before (2.1), and the agents started again are given its port |
+   | `home`, `port` | The machine's data directory and the same loopback port as `daemon` in both builds. **The port is fixed while an agent runs.** A machine service that starts again, on any port, ends every sidecar of before (2.1), and the agents started again are given its port |
    | `path` | The login shell's PATH of 2.1 |
    | `marker` | `<agent id>/<generation>/<tag>` (section 6.2) |
 3. Start `workriver host --lock-fd N <that directory>`: the machine service's own executable, in a session
@@ -310,8 +310,25 @@ The sidecar finds its machine service by `launch.json`'s `daemon`, at every conn
   | `PATH` | The directory of the sidecar's own executable, then `path` of `launch.json`: `workriver` in the agent's shell is the machine service's own version (measured: a tool found our command only when its directory was on the inherited PATH) |
   | `WORKRIVER_TOKEN` | The agent's token |
   | `WORKRIVER_AGENT` | The marker |
-  | `WORKRIVER_HOME`, `WORKRIVER_PORT` | For the command line; names as `cli` reads them. With `WORKRIVER_TOKEN` **[two-way]**: a shell does not outlive its start, and every start ends with its machine service (2.1) |
+  | `WORKRIVER_HOME`, `WORKRIVER_PORT` | From `home` and `port`. The agent client reads only the port and `WORKRIVER_TOKEN`. These names are **[two-way]** as a shell does not outlive its start, and every start ends with its machine service (2.1) |
   | Removed | `WORKRIVER_SIDECAR_TOKEN`, `WORKRIVER_AGENT_TOKEN`, and what the adapter lists as the harness's own per-session variables (a machine service started from inside an agent's shell must not pass that agent's on) |
+- For L3 the machine keeps the two tokens with the child in memory. Only
+  the agent token gives the agent's name and start for a local command.
+  A stopped or closed report on that sidecar's authenticated connection
+  ends this right. A failed spawn gives none. A signal that ends the
+  child, its exit or a later start ends the right too. The machine checks
+  the right and inserts the row under that child's lock. Only a successful
+  later start of the same agent can hold the child table while waiting
+  for that insert, to revoke the old start before registering the new
+  one without letting a deadline kill miss it. Losing a connection
+  alone changes neither. Once accepted, a row goes by the identity in
+  the row even after this right ends. A new machine process ends old
+  sidecars before listening and takes no tokens from files. The machine
+  listener takes the sidecar upgrade and the agent requests of
+  [permissions.md](permissions.md) section 2. A development harness
+  uses the same entry as a product harness. Both get the machine's port.
+  After a restart the new token of the same agent can read its earlier
+  receipts (R25). M-KSave checks this without sending the command again.
 - **Before** it starts the harness the sidecar writes `harness.json` (temporary name,
   renamed) with `generation` (the start number) alone: "a harness of this start is being started". Right
   after the start it writes it again with `generation`, `pid`, `start` (the process's
@@ -4068,7 +4085,7 @@ on either side of the read. A first read after expiry must already return zero.
 |---|---|---|
 | R1 | **The data service's process killed (SIGKILL) while a turn runs**, a data service started on that directory and port | The sidecar and the harness are the same processes; the row never was `stopped` and its start number is the same; the harness read the prompt once; the delivery is in the state it had |
 | R2 | As R1, and the turn ends while no data service runs | After the start, `turn_ended` and what followed are applied once from `events {after}`: one end for the turn, one system message at most, the position at the file's head; a second restart with nothing new applies nothing |
-| R1m | **The machine service's process killed (SIGKILL) while a turn runs**, with a command of its agent kept, a machine service started on that directory and port | Every sidecar of before is ended by KILL at the start, before the WebSocket opens, and its harness goes with it; the data service records each death once, by the new start's identity ([services.md](services.md) 5.3); what was begun is stated `unknown` by the new start ([delivery.md](delivery.md) R7); each agent that may be started is started once, as a new start that resumes its session, after the sweep before its spawn; the kept command is applied once (L3) |
+| R1m | **The machine service's process killed (SIGKILL) while a turn runs**, with a command of its agent kept, a machine service started on that directory and port | Every sidecar of before is ended by KILL at the start, before the WebSocket opens, and its harness goes with it; the data service records each death once, by the new start's identity ([services.md](services.md) 5.3); what was begun is stated `unknown` by the new start ([delivery.md](delivery.md) R7); each agent that may be started is started once, as a new start that resumes its session, after the sweep before its spawn; the kept command is applied once (L3). `M-KWork` uses the running turn of A5. It counts a worker's death at the direct claim of its next start and the manager's and teamlead's at their transitions to `stopped`. It checks the three old process pairs, ended tokens, session ids and actual starts |
 | R3 | A second machine service on the directory of a running one | It says so and exits; the first is untouched |
 | C1 | **Every connection cut, no process killed** (`hang_up_all`) | Each sidecar says `hello` again; no row becomes `stopped`; no start is claimed; nothing is written to a harness twice |
 | C2 | The sidecar's loop frozen past the silence bound, then released | The machine service ends the connection. The row is `lost`, never `stopped`. After release the sidecar binds again and the row takes its `hello`'s state |

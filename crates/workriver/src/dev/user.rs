@@ -8,11 +8,11 @@
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::io::Write;
+use crate::cli::client::Direct;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+
 
 use anyhow::{Context, anyhow, bail};
 use subtle::ConstantTimeEq;
@@ -160,55 +160,6 @@ pub fn daemon(data: &Path) -> anyhow::Result<Daemon> {
     Ok(Daemon::Serving { port, tag: lines.next().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) })
 }
 
-/// How long the command line waits for each answer of the daemon, from sending its request to
-/// the answer's last byte: one deadline, however the answer comes.
-const ANSWER_WITHIN: Duration = Duration::from_secs(10);
-
-/// One plain HTTP/1.1 connection to 127.0.0.1:`port`, opened directly: no proxy, whatever the
-/// environment says, and nothing of it logged at any level (rule 2: no log carries the
-/// credential or the code). One request at a time, each answered within `within`, framed one
-/// way; any other answer ends the connection (it is dropped with the error).
-struct Direct {
-    stream: TcpStream,
-    within: Duration,
-}
-
-impl Direct {
-    fn open(port: u16) -> anyhow::Result<Direct> {
-        Direct::with(port, ANSWER_WITHIN)
-    }
-
-    fn with(port: u16, within: Duration) -> anyhow::Result<Direct> {
-        let stream = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), within).with_context(|| format!("nothing answers on 127.0.0.1:{port}"))?;
-        Ok(Direct { stream, within })
-    }
-
-    /// What is left of the exchange's time at `until`, or the error that it is spent.
-    fn left(&self, until: Instant) -> anyhow::Result<Duration> {
-        match until.checked_duration_since(Instant::now()) {
-            Some(d) if !d.is_zero() => Ok(d),
-            _ => bail!("the daemon did not answer within {} s", self.within.as_secs_f32()),
-        }
-    }
-
-    /// Sends `head` (the request line and its headers, without the blank line) and reads one
-    /// answer: its status and its body. The answer is HTTP/1.1, final (not 1xx), framed by one
-    /// `Content-Length` of digits alone and no `Transfer-Encoding`, and nothing follows it.
-    fn ask(&mut self, head: &str, port: u16) -> anyhow::Result<(u16, Vec<u8>)> {
-        let until = Instant::now() + self.within;
-        let text = format!("{head}\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\n\r\n");
-        self.stream.set_write_timeout(Some(self.left(until)?))?;
-        self.stream.write_all(text.as_bytes()).context("the request could not be sent")?;
-        let mut reader = crate::http::response::Reader::default();
-        let mut buf = [0; 4096];
-        loop {
-            self.stream.set_read_timeout(Some(self.left(until)?))?;
-            let n = self.stream.read(&mut buf)?;
-            if let Some(answer) = reader.push(&buf[..n])? { return Ok(answer) }
-        }
-    }
-}
-
 /// Whether `shown` (a listener's answer, hex) is this start's proof for `port` and `nonce`:
 /// decoded to its 32 bytes and compared in constant time.
 fn proved(shown: Option<&str>, secret: &str, port: u16, nonce: &str) -> bool {
@@ -304,7 +255,7 @@ pub fn status(data: &Path) -> anyhow::Result<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
+    use std::{io::Read, net::TcpListener, time::{Duration,Instant}};
 
     use super::*;
 

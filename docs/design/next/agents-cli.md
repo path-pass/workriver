@@ -1,13 +1,17 @@
 # next: the agents' command line, the brief and the guides
 
-**Status: a design, revised after its review; nothing of it is built.** It is the unit
-for what an agent is told and what it can type, and follows
+**L3 implements the local client, its outcomes and `workriver kept [N]`.**
+The rest of this design covers the other commands, the brief and the
+guides. It follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
 
 **Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
 L3 of `machines.md` (the N5 design, on its own branch) builds the transport:
 `cli/client.rs`, the command table, "kept", `workriver kept`, a kept command's exit. This
-unit builds the rest, merges after L3 and takes its outcomes: recorded, refused, kept.
+unit follows L3. The manager kept the small HTTP client for L3. Only
+`kept` is available to agents here. Business commands and their printed
+results, `--attach`, `brief`, role guides, restart notices and the real
+model run of section 9 belong to the following unit.
 
 ## 1. The rules of this design
 
@@ -17,7 +21,7 @@ unit builds the rest, merges after L3 and takes its outcomes: recorded, refused,
 2. **Every word of the start guide is paid at every start.** It holds no command's
    options, no recipe and no state. Its budget is 240 words for a role.
 3. **The command line knows no role**: one tree; the service refuses (permissions rule 2).
-4. **A command is one row and one request**; keeping one is the machine service's (L3).
+4. **One write is one row and one request.** The machine service keeps it (L3).
 5. **Standing facts are in the brief; commands are for acting and for what changes.**
 6. **What can be the service's answer is not a rule for the model** (2.1 `--to`; 5.2).
 
@@ -38,7 +42,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 |---|---|---|
 | `brief` | `GET /api/brief` (**new**) | R18 |
 | `guide [NAME]` | none: printed from the binary (section 7) | R23 |
-| `kept [N]` | L3's | R25 |
+| `kept [N]` | `GET /api/kept?after=N` or `GET /api/kept/{seq}` on the machine | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` (**a new way of the route**) | R14 |
 | `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
@@ -161,21 +165,54 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
 7. `chat show` lists a message's files: size, type, name (quoted). Which output rows
    `agent read` prints is settled in slice 4, from a real agent's output file.
 
-**The outcomes.** Exit numbers 0 to 2 are this unit's; the others are L3's to fix and are
-proposed here.
+**The outcomes.** L3 implements these exits in the client. The write cases
+are exercised at the client until the first write command in slice 3.
 
 | Outcome | Printed | Exit |
 |---|---|---|
 | Recorded | Rule 1's line. A write whose row could not be read back (`{written, not_read}`): `task ID written`, the same exit | 0 |
 | Refused (any 4xx) | Standard error: `refused (invalid, work.approval_pending): T1: an approval of the intent's agents is pending`: the service's kind, code and sentence, nothing added. Nothing was written | 1 |
-| `not_authenticated` | The same line, and `your token ended: stop.` (never the service's "sign in", which is for the page) | 1 |
+| `not_authenticated` | `refused (not_authenticated)`, then `your token ended: stop.` (never the service's "sign in", which is for the page) | 1 |
 | The command could not be read; or no token in the environment | The argument parser's message; `this command is for an agent workriver started; the user acts on the page` | 2 |
 | This machine's service not reached | `not reached: nothing was sent. If your shell is sandboxed, run workriver commands outside the sandbox.` | 3 |
-| **Kept** (a write; the data service not reached, [services.md](services.md) section 7) | `kept on this machine as number N; not recorded yet. Do not repeat it: workriver kept N` | 4 |
-| A read while cut off; the service's fault (500, 503) | The service's sentence. Nothing was written | 5 |
+| **Kept** (a write behind earlier work or without a confirmed answer, [services.md](services.md) section 7) | `kept on this machine as number N; result not confirmed. Do not repeat it: workriver kept N` | 4 |
+| A forwarded read while cut off or a service fault (5xx) | The service's sentence or `the machine service is unavailable` | 5 |
+| A read without a usable answer | `the machine service did not return an answer` | 5 |
+| A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
+| A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 
-`workriver kept N` prints the command and, once it has one, its outcome: rule 1's line
-with the ids, or the refusal, which L3's notice also tells its agent.
+Only failure to connect gives exit 3. A missing or unreadable port gives
+the same exit and sentence as a missing token. A malformed token or 401
+gives `refused (not_authenticated)` and the stop line. Other 4xx answers
+without a structured reason give `refused (STATUS)`. A write refused in a
+saved decision gives `refused: REASON` and exit 1 even though HTTP succeeded.
+The client sets no deadline of its own on an answer; a write that is the
+head waits for the machine's one attempt, which has its own limits.
+
+`workriver kept` lists this agent's commands across starts in local number
+order, one `N OPERATION` per row. It fetches 20 at a time, starting after
+zero and continuing after the last number until the page is empty.
+`workriver kept N` takes a positive number and prints
+`N OPERATION start G SIZE bytes` followed by the quoted file names
+under rule 5. The operation is the route pattern. Neither form shows
+request text or file contents. The last part of the line gives the
+current outcome.
+
+- `recorded` and the entire saved result, including every id
+- `refused: REASON`
+- `no answer yet. It may already be recorded.` A reason the machine
+  cannot proceed follows on its own line when present.
+
+Reading the receipt succeeds (exit 0) in all three cases. A refusal
+notice tells the agent which number to look up. An empty list prints
+nothing and exits 0.
+
+For L3 the manager chose the same 404 for a number nobody has and one
+kept for another agent. Both print
+`refused (not_found, kept.unknown): no command N of yours is kept on this machine`
+on standard error and exit 1. In either form of `kept`, if the reader
+closes the pipe, the command stops printing and fetching pages and exits
+0 without a diagnostic.
 
 ## 4. How a command reaches the service and who it is
 
@@ -193,8 +230,8 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
   through its own ways, the API and this command line. It does not defend against an
   agent of the user's own account that reads workriver's files or another process's
   environment directly: that is the harness's sandbox's work. No token is hidden here.
-- The client is L3's. `--attach` needs a multipart body of it (`ureq`, already a
-  dependency, has the feature).
+- The client opens a direct loopback connection for each request. The
+  later `--attach` option needs a multipart body.
 - For Codex the five values are set through the thread's shell environment policy
   ([sidecar.md](sidecar.md) 5.1). A shell start-up file that replaces `PATH` or one of
   the names wins over it, and that agent's first command fails: a stated limit until the

@@ -77,6 +77,8 @@ impl Drop for Callback {
 
 /// The daemon's main database as a backend.
 pub struct Sqlite {
+    #[cfg(test)]
+    pub(crate) writes: std::sync::atomic::AtomicUsize,
     /// The write connection and everything that writes through it.
     store: Mutex<Store>,
     pub(super) pause: Mutex<super::access::Pause>,
@@ -196,6 +198,8 @@ impl Sqlite {
             }
             let done = match store.write(#[cfg(feature = "stand-in")] timing.as_mut().map(|t| &mut t.2), |conn| {
                 let _callback = Callback::enter();
+                #[cfg(test)]
+                self.writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let mut unit = Unit { view: View { conn }, raised: Raised::default() };
                 let out = f(&mut unit).map_err(Carried::Caller)?;
                 raised = unit.raised;
@@ -230,6 +234,8 @@ impl Sqlite {
     fn from_store(store: Store) -> Sqlite {
         let (read, version) = (store.read_handle(), store.schema_version());
         Sqlite {
+            #[cfg(test)]
+            writes: Default::default(),
             #[cfg(feature = "stand-in")]
             writer_times: Default::default(),
             pause: Default::default(), store: Mutex::new(store), read, version, listeners: RwLock::new(Vec::new()),

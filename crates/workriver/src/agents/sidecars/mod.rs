@@ -19,6 +19,7 @@
 //! the record of the executions, `<data>/agents/machine.sqlite`, the store's `machine`.
 
 use std::collections::HashMap;
+use crate::access::Secret;
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
@@ -148,12 +149,15 @@ pub trait Attach: Runtime {
 struct Held {
     pid: i32,
     child: ChildId,
+    agent: Secret,
+    sidecar: Secret,
     state: Mutex<ChildState>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum ChildState {
     Running,
+    Ended,
     Signalled,
     Exited,
 }
@@ -226,8 +230,6 @@ fn says(h: &HarnessFile, fence: Result<u32, String>, boot: Result<String, String
 /// The real runtime.
 pub struct Sidecars {
     s: Settings,
-    #[cfg(feature = "dev")]
-    pub agent_port: std::sync::OnceLock<fn(&std::path::Path) -> Result<u16, String>>,
     queue: Handle,
     /// The children it holds, until each one's exit is recorded.
     children: Arc<Mutex<Children>>,
@@ -251,6 +253,7 @@ pub type OutputTap = Arc<dyn Fn(&str) + Send + Sync>;
 #[cfg(feature = "stand-in")]
 #[derive(Clone, Default)]
 pub struct Gates {
+    pub command_socket: Option<PathBuf>,
     pub output: Option<OutputTap>,
     pub connected: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Called in the daemon after `launch.json` is written, before the fork.
@@ -408,8 +411,6 @@ impl Sidecars {
             gates: Arc::default(),
         });
         Sidecars {
-            #[cfg(feature = "dev")]
-            agent_port: Default::default(),
             s, queue, children: Arc::default(), next_child: AtomicU64::new(1), conns: Mutex::default(), next_conn: AtomicU64::new(1), pauses: Mutex::default(), graces: Mutex::default(), exec }
     }
 
@@ -469,6 +470,34 @@ pub fn holding(dir: &Path) -> Holding {
 }
 
 impl Sidecars {
+
+    #[cfg(test)]
+    pub(crate) fn children_unlocked(&self) -> bool {
+        self.children.try_lock().is_ok()
+    }
+
+    // Find the start under the map, then wait only for that child's state.
+    // Keep the check and the local insert on the same side of an exit,
+    // a close or a change of generation. Losing the link changes none of them.
+    pub(crate) fn sender<T>(&self, token: &Secret, f: impl FnOnce(&AgentId,u32) -> T) -> Option<T> {
+        let ((id,g),h) = lock(&self.children).iter().find(|(_,h)| &h.agent == token)
+            .map(|(key,h)| (key.clone(), Arc::clone(h)))?;
+        #[cfg(test)]
+        self.exec.at("state_lock", &ActionId::launch(&id,g));
+        let state = lock(&h.state);
+        (*state == ChildState::Running).then(|| f(&id,g))
+    }
+
+    // The authenticated sidecar, never a name in its frames, ends its own start.
+    pub(crate) fn ending(&self, token: &Secret, frame: &ToDaemon) {
+        if !matches!(frame, ToDaemon::Closed { .. } | ToDaemon::Stopped { .. }) { return }
+        let Some((_key,h)) = lock(&self.children).iter().find(|(_,h)| &h.sidecar == token)
+            .map(|(key,h)| (key.clone(), Arc::clone(h))) else { return };
+        #[cfg(test)]
+        self.exec.at("state_lock", &ActionId::launch(&_key.0,_key.1));
+        let mut state = lock(&h.state);
+        if *state == ChildState::Running { *state = ChildState::Ended; }
+    }
 
     /// The port selected by the machine listener, before any launch.
     pub(crate) fn set_port(&mut self, port: u16) {
@@ -715,7 +744,20 @@ impl Sidecars {
         drop(held);
         let child = spawned.map_err(|e| Fail::Failed(format!("the sidecar cannot be started: {e}")))?;
         let id = ChildId(self.next_child.fetch_add(1, Ordering::SeqCst));
-        let held = Arc::new(Held { pid: child.id() as i32, child: id, state: Mutex::new(ChildState::Running) });
+        let held = Arc::new(Held {
+            pid: child.id() as i32, child: id, agent: l.agent_token.clone(),
+            sidecar: l.sidecar_token.clone(), state: Mutex::new(ChildState::Running),
+        });
+        // Only here can the map wait for a child's state, through an earlier
+        // start's insert for this agent. A failed spawn must not revoke it.
+        // Revoke before publishing the new child, without letting a deadline
+        // kill miss the child between the last clock read and registration.
+        for ((id,g), old) in children.iter() {
+            if id == &l.agent && *g < l.generation {
+                let mut state = lock(&old.state);
+                if *state == ChildState::Running { *state = ChildState::Ended; }
+            }
+        }
         children.insert((l.agent.clone(), l.generation), Arc::clone(&held));
         drop(children);
         lock(&self.pauses).remove(&(l.agent.clone(), l.generation));
@@ -788,7 +830,7 @@ impl Local for Sidecars {
         match *state {
             ChildState::Exited => return Killed::NoChild,
             ChildState::Signalled => return Killed::Signalled,
-            ChildState::Running => {}
+            ChildState::Running | ChildState::Ended => {}
         }
         // Its identity, shown just before the signal: still this process's child (not reaped
         // while this lock is held, and no system reaping, checked at its
@@ -858,7 +900,7 @@ impl Local for Sidecars {
                 drop(turn);
                 // A child of this daemon that has not exited: its exit is the event (2.2).
                 // Anything else: the lock's one waiter.
-                if !lock(&self.children).get(&key).is_some_and(|h| *lock(&h.state) != ChildState::Exited) && !self.exec.hands.wait(agent, dir) {
+                if self.child_pid(agent, generation).is_none() && !self.exec.hands.wait(agent, dir) {
                     // No waiter could start: the repeated look takes its place.
                     self.look_again(agent, generation, Look::Uncertain);
                 }
@@ -1168,7 +1210,10 @@ mod tests {
         let agent = AgentId::new();
         // Keep our unreaped child in the table until both orders have come.
         let mut child = std::process::Command::new("/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
-        let held = Arc::new(Held { pid: child.id() as i32, child: ChildId(1), state: Mutex::new(ChildState::Running) });
+        let held = Arc::new(Held {
+            pid: child.id() as i32, child: ChildId(1), agent: Secret::sample(),
+            sidecar: Secret::sample(), state: Mutex::new(ChildState::Ended),
+        });
         lock(&rt.children).insert((agent.clone(), 1), held);
         let first = rt.kill(&agent, 1);
         NO_PARENT.with(|n| n.set(true));

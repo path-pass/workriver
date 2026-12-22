@@ -41,9 +41,13 @@ and is named where it changes a sentence here.
   come up. Its frames travel as they are between the machine service and the data service.
   An agent and its sidecar are joined by the child's standard input and output.
 - **The sidecar never touches the main database.** **[one-way]**
-- From L3 an agent's commands reach its own machine's service only, which passes them on. A
-  command that writes is kept on the machine when the data service cannot be reached and
-  is applied when it is back; a read fails; no command takes effect locally, so a worker
+- In both builds the agent reaches its own machine service on `127.0.0.1` at
+  `WORKRIVER_PORT`. The machine answers `workriver kept [N]` itself.
+  When the data service cannot be reached, other reads fail and writes
+  get a local number, as do writes behind an earlier command and a write
+  whose one attempt gives no saved decision. A number
+  leaves the result open, even if the main file already holds the decision.
+  No write takes effect locally, so a worker
   and a teamlead of one machine do not reach each other while it is cut off
   ([services.md](services.md) section 7). What its sidecars were given before the cut goes
   on ([delivery.md](delivery.md) section 8).
@@ -154,7 +158,7 @@ operation's own transaction, not at the entry.
 | Principal | Credential | Bound to | Carried |
 |---|---|---|---|
 | The user | A session of the page, got with the account's password ([services.md](services.md) 4.2) | The user | By the application; the page service passes it |
-| Agent | A token, issued when workriver starts it | Agent id, role, project, intent, start number | In its environment (`WORKRIVER_TOKEN`); its machine service passes it on |
+| Agent | A token, issued when workriver starts it | Agent id, role, project, intent, start number | In its environment (`WORKRIVER_TOKEN`). The machine passes it on only for a forwarded read. A write carries the agent and start from the local record |
 | Sidecar | A token, issued when it is started | Agent id, start number; the sidecar's frames only | In its environment |
 | Machine | Its id, a value of its configuration file ([services.md](services.md) section 10); no token | A joined machine; `/api/v1/` only | On the WebSocket's opening request ([services.md](services.md) 4.1) |
 
@@ -526,6 +530,9 @@ reference only, never to refuse.
 
 ## 11. Commands — FIXED NOW
 
+L3 builds `workriver kept [N]` and the client. The rest of the agent
+commands below are planned in [agents-cli.md](agents-cli.md).
+
 One set for managers, teamleads and workers. Full ids only. Names are **[two-way]**; that
 each write is one command with one transaction is not. What only the user may do is done
 on the page and is not here ([services.md](services.md) 4.2), except setting the account's
@@ -546,7 +553,7 @@ workriver merge done ID --sha S --how H | failed ID --note …                 #
 workriver agent start NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
 workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
 workriver note …     workriver todo …
-workriver kept N                                                             # the caller's own kept commands (L3)
+workriver kept [N]                                                           # list this agent's commands or show one receipt (L3)
 ```
 
 - `chat post` takes **at most one** `--to`. A post names its place; one that names none is refused. Every operation and who may run it is a row of

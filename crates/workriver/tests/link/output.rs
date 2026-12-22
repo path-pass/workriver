@@ -135,7 +135,7 @@ pub fn output_boundary() {
     assert!(rx.try_recv().is_err(), "the same reason was published twice");
 }
 
-fn copy(data: &Path) -> Connection {
+pub(super) fn copy(data: &Path) -> Connection {
     Connection::open_with_flags(data.join("output.sqlite"), workriver::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
 }
 
@@ -1252,8 +1252,9 @@ pub fn opening_output() {
         // The output thread may be scheduled late. Check the synchronous
         // publication that wakes it against receipt of the confirmation too.
         let log = reached(run, root, "walked\n");
-        assert!(log.starts_with("confirmed\nconnected\nwalk\n"), "{log}");
-        reached(run, root, &format!("idle {} 1\n", w.manager.id));
+        assert!(log.starts_with("opening-sent\nconfirmed\nconnected\nwalk\n"), "{log}");
+        let log = reached(run, root, &format!("idle {} 1\n", w.manager.id));
+        assert!(log.contains("chose-compare ") && log.contains(&format!("chose-page {}\n", w.manager.id)), "{log}");
         assert!(server.gates.output_requested.get().is_some());
     });
 }

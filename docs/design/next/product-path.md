@@ -169,7 +169,7 @@ the design only in Chinese, or not at all, is marked [O8].
     "Read notes.txt" (a double frame), an edge between them; the line key
     `feat/second-line`, `notes`, open (page.md 5.1); in the channel the card "i1#1
     implement: Add the second line", "assigned to w-impl" (page.md 8.1) · 60 s · C2 slices
-    2 to 4 on L3 · *today*: no agents' command line and no `GET /api/brief`; the routes
+    2 to 4 on L3 · *today*: only `workriver kept [N]` for agents and no `GET /api/brief`; the routes
     exist (`http/team.rs:33`).
 12. **Worker** · rule W1 · the card "i1#1 delivered by w-impl" with its note; `i1#1` in
     water (page.md 8.1, 5.1) · 60 s · C2 slice 4 · *today*: as step 11.
@@ -261,7 +261,7 @@ supplies records directly and does not count as step 8 or step 10.
 | 8 the manager starts | L1, C2 s1, RX | X12 runs. Guide in C2 |
 | 9 new intent | page W8, P8, W1 | Built but size; state word from the row |
 | 10 delegate, team starts | L1, RX, R4, W1 | X1 runs. R4 owns the notice |
-| 11 lines, tasks, a worker | C2 s2-4, L3 | No command line, no brief; routes exist |
+| 11 lines, tasks, a worker | C2 s2-4, L3 | Only `kept` on the agent command line. The brief is pending. The routes exist |
 | 12 the worker delivers | C2 s4 | As 11 |
 | 13 the gate waits | RX (X17), W1 | X17 runs in the consumer |
 | 14 the worker closed | C2 s4 | Route exists |

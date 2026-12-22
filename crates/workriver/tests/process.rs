@@ -18,6 +18,8 @@
 
 mod node;
 mod link;
+#[path = "process/approval.rs"]
+mod approval;
 #[path = "process/old.rs"]
 mod old;
 #[path = "process/owner.rs"]
@@ -111,6 +113,9 @@ fn connection_log() -> String {
 }
 
 fn main() {
+    if matches!(std::env::args().nth(1).as_deref(), Some("serve" | "machine" | "open")) {
+        return approval::run().unwrap();
+    }
     std::sync::LazyLock::force(&CASE_END);
     // `RUST_LOG` shows what the daemon logs (its failures among it), on standard error; what
     // it logs of its sidecars' connections is kept too (`CONNECTION_LOG`).
@@ -1121,11 +1126,18 @@ impl Case {
 
     /// The service's answer to `method path` with `body`, as `token`'s holder: (status, JSON).
     fn http(&self, method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -> (u16, serde_json::Value) {
-        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        Self::response(Self::request(self.port, method, path, token, body))
+    }
+
+    fn request(port: u16, method: &str, path: &str, token: &str, body: Option<serde_json::Value>) -> TcpStream {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.set_read_timeout(Some(remaining())).unwrap();
         let body = body.map(|b| b.to_string()).unwrap_or_default();
-        let port = self.port;
         write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        s
+    }
+
+    fn response(mut s: TcpStream) -> (u16, serde_json::Value) {
         let mut raw = Vec::new();
         s.read_to_end(&mut raw).unwrap();
         let split = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("an answer's head");
@@ -5903,15 +5915,18 @@ fn close_unconfirmed() {
     std::fs::remove_file(dir.join("linger")).unwrap();
 }
 
-// A cut runs its own control first.
+// Each entry runs one control before its cuts.
 // Keep the three launch deadline cases behind --link.
 macro_rules! link_case {
-    ($name:literal) => {
-        ($name, || assert_eq!(link::cases(&[$name.into()], true), 0))
+    ($name:literal $(, $second:literal)?) => {
+        ($name, || assert_eq!(link::cases(&[$name.into() $(, $second.into())?], true), 0))
     };
 }
 
 const CASES: &[(&str, fn())] = &[
+    link_case!("link_start_confirmation_lost", "D-Start"),
+    link_case!("link_end_confirmation_lost", "D-End"),
+    link_case!("link_sweep_confirmation_lost", "D-Sweep"),
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
     ("link_older", link::older),

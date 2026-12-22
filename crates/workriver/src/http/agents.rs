@@ -27,10 +27,18 @@ use crate::views;
 use workriver_sidecar::file::PAGE_ROWS;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new().route("/api/agents", get(list)).route("/api/agents/{id}", get(one)).route("/api/agents/{id}/output", get(output)).route("/api/agents/{id}/waiting", get(waiting))
+    Router::new().route("/api/agents/{id}/waiting", get(waiting))
         .route("/api/agents/{id}/processes", get(processes))
         .route("/api/machines/{id}/processes", get(machine_processes))
         .route("/api/machines/{id}/load", get(load))
+}
+
+pub(super) fn reads() -> super::Operations {
+    vec![
+        ("/api/agents", get(list)),
+        ("/api/agents/{id}", get(one)),
+        ("/api/agents/{id}/output", get(output)),
+    ]
 }
 
 /// `GET /api/agents?project=&intent=&state=live|closed` (R12): a project's agents, or an

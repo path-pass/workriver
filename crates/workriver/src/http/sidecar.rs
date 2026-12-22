@@ -1,4 +1,4 @@
-//! The machine service routes only `GET /api/sidecar`. The data service
+//! The machine serves agent requests alongside `GET /api/sidecar`. The data service
 //! checks the caller over HTTP, then authenticates each forwarded frame.
 //! The combined development daemon still uses the same route on the
 //! local listener (sidecar.md 3.1, 14.1.1). Before the upgrade the bearer token goes through
@@ -81,7 +81,7 @@ async fn sidecar(State(e): State<Arc<Entry>>, axum::Extension(runtime): axum::Ex
 }
 
 pub(crate) fn machine(m: Arc<Machine>) -> Router {
-    Router::new().route("/api/sidecar", get(forward)).with_state(m)
+    Router::new().route("/api/sidecar", get(forward)).with_state(m.clone()).merge(super::agent::agent(m))
 }
 
 async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
@@ -105,7 +105,11 @@ async fn forward(State(m): State<Arc<Machine>>, headers: HeaderMap, upgrade: Res
     if status != StatusCode::OK { return status.into_response() }
     let bound = m.sidecars.bounds().frame;
     upgrade.max_message_size(bound).max_frame_size(bound).on_upgrade(move |socket| async move {
-        let forward: Authenticate = Box::new(|conn, frame| Ok(Event::Frame { conn, frame }));
+        let sidecars = m.sidecars;
+        let forward: Authenticate = Box::new(move |conn, frame| {
+            sidecars.ending(&token, &frame);
+            Ok(Event::Frame { conn, frame })
+        });
         tokio::select! {
             biased;
             _ = link.changed() => {}

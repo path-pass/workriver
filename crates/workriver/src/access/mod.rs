@@ -22,7 +22,10 @@ pub(crate) mod store;
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
+use serde_json::Value;
+use subtle::ConstantTimeEq;
 use workriver_unit::{Backend, Fault, FaultKind};
 
 pub use inventory::{Action, AgentRef, Each, Reaction, Row, Scope, Section, TaskRef, Target, authorize, reactions, rows};
@@ -184,8 +187,14 @@ impl fmt::Display for Who {
 }
 
 /// A token's secret: 64 lower-case hex digits. Its `Debug` shows nothing of it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct Secret(String);
+
+impl PartialEq for Secret {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(self.0.as_bytes().ct_eq(other.0.as_bytes()))
+    }
+}
 
 impl Secret {
     fn new() -> Secret {
@@ -439,23 +448,37 @@ pub struct Connection {
     pub on_hello: bool,
 }
 
+/// A kept write checks its position under the writer and saves the answer
+/// in that unit. Only the committed run can publish a result to its caller.
+pub(crate) trait Command<B: Backend>: Send + Sync {
+    fn agent(&self) -> &AgentId;
+    fn begin(&self, view: &B::View<'_>) -> Result<(), Error>;
+    fn record(&self, unit: &mut B::Unit<'_>, result: &Value) -> Result<(), Fault>;
+    fn committed(&self, result: Value);
+}
+
 /// Who calls, not yet bound: the entry makes one from the token, an operation binds it in
 /// its own unit or view with [`Caller::principal`], so a close, a new generation or a blind
 /// assignment committed before that unit is seen.
 pub struct Caller<'a, B: Backend> {
-    who: Calling,
+    who: Calling<B>,
     facts: Option<&'a dyn Facts<B>>,
 }
 
-#[derive(Clone)]
-enum Calling {
+enum Calling<B: Backend> {
     Credential(Credential, Connection),
+    Kept(Arc<dyn Command<B>>),
     Workriver,
 }
 
 impl<B: Backend> Clone for Caller<'_, B> {
     fn clone(&self) -> Self {
-        Caller { who: self.who.clone(), facts: self.facts }
+        let who = match &self.who {
+            Calling::Credential(c, connection) => Calling::Credential(c.clone(), connection.clone()),
+            Calling::Kept(command) => Calling::Kept(command.clone()),
+            Calling::Workriver => Calling::Workriver,
+        };
+        Caller { who, facts: self.facts }
     }
 }
 
@@ -469,7 +492,7 @@ impl<'a, B: Backend> Caller<'a, B> {
     pub fn bound(&self) -> Option<&Bound> {
         match &self.who {
             Calling::Credential(c, _) => Some(c.bound()),
-            Calling::Workriver => None,
+            Calling::Workriver | Calling::Kept(_) => None,
         }
     }
 
@@ -478,11 +501,40 @@ impl<'a, B: Backend> Caller<'a, B> {
         Caller { who: Calling::Workriver, facts: None }
     }
 
+    /// The machine has already identified the agent. Its old token need not
+    /// survive, but the current row and its blind assignment still govern.
+    pub(crate) fn kept(command: Arc<dyn Command<B>>, facts: &'a dyn Facts<B>) -> Self {
+        Self { who: Calling::Kept(command), facts: Some(facts) }
+    }
+
+    pub(crate) fn write<T: serde::Serialize>(&self, b: &B,
+        f: impl Fn(&mut B::Unit<'_>) -> Result<T, Error>) -> Result<T, Error> {
+        let Calling::Kept(command) = &self.who else { return b.write(f) };
+        let (value, answer) = b.write(|unit| {
+            command.begin(B::view(unit))?;
+            let value = f(unit)?;
+            let answer = serde_json::to_value(&value).expect("a command returns ids, numbers or a status");
+            command.record(unit, &answer)?;
+            Ok::<_, Error>((value, answer))
+        })?;
+        command.committed(answer);
+        Ok(value)
+    }
+
     /// The principal, bound to the records as `view` holds them, its facts read through
     /// [`Facts`] in that view. It lives no longer than the view: it decides only there.
     pub fn principal<'v>(&self, view: &'v B::View<'_>) -> Result<Principal<'v>, Error> {
         let (c, connection) = match &self.who {
             Calling::Workriver => return Ok(Principal::workriver()),
+            Calling::Kept(command) => {
+                let id = command.agent();
+                let facts = self.facts.expect("kept agent facts");
+                let row = facts.agent(view, id)?.ok_or_else(|| no_such_agent(id))?;
+                let agent = live(id, row.agent.generation, Some(&row))?;
+                let blind = row.blind.as_ref().map(|t| facts.blind(view, t)).transpose()?;
+                consistent(agent, blind.as_ref())?;
+                return Ok(Principal::new(Inner::Agent { agent: agent.clone(), blind }));
+            }
             Calling::Credential(c, connection) => (c, connection),
         };
         let facts = self.facts.ok_or_else(|| Error::NotAuthenticated(Why::new("access.no_facts", "no facts to bind with")))?;

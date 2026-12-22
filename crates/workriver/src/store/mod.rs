@@ -58,6 +58,18 @@ mod sqlite;
 #[cfg(feature = "stand-in")]
 pub use rusqlite;
 
+#[cfg(feature = "stand-in")]
+#[derive(serde::Serialize)]
+pub struct FlushSettings {
+    journal_mode: String,
+    synchronous: i64,
+    fullfsync: i64,
+    checkpoint_fullfsync: i64,
+}
+
+#[cfg(feature = "stand-in")]
+pub static OBSERVE_FLUSH: std::sync::OnceLock<fn(&std::path::Path, &FlushSettings)> = std::sync::OnceLock::new();
+
 /// The time a row is written at, as every adapter writes it in SQL: the one clock on SQLite's
 /// side, which [`clock`] answers in the development build.
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";

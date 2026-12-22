@@ -90,8 +90,8 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     /// A team's write of one request: binds, resolves, authorizes, checks that the caller's
     /// agent row is on this machine. `f` gets the author's scope: the principal
     /// stays in its view.
-    fn team_side<T>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Author, &Row, Intent, MergeRequest) -> Result<T, Error>) -> Result<T, Error> {
-        self.b.write(|unit| {
+    fn team_side<T: serde::Serialize>(&self, c: &Caller<'_, B>, id: &MergeRequestId, action: Action, f: impl Fn(&mut B::Unit<'_>, Author, &Row, Intent, MergeRequest) -> Result<T, Error>) -> Result<T, Error> {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let request = found("merge request", id, self.b.request(O, view, id)?)?;
@@ -108,7 +108,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     /// Names one exact candidate commit; a line that moved is a new request. Posts it to the
     /// manager in the intent's channel. Returns the request.
     pub fn request(&self, c: &Caller<'_, B>, line: &LineId, branch: &str, head_sha: &str) -> Result<MergeRequestId, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let l = found("line", line, work::line(self.b, view, line)?)?;

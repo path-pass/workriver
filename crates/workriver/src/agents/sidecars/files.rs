@@ -136,12 +136,6 @@ pub(crate) fn project_places(data: &Path, project: &crate::ids::ProjectId) -> Re
 
 impl Sidecars {
     pub(super) fn launch_file(&self, l: &Launch, harness_path: PathBuf, dir: &File) -> Result<(), String> {
-        let port = self.s.port;
-        #[cfg(feature = "dev")]
-        let port = match self.agent_port.get() {
-            Some(read) => read(&self.s.data)?,
-            None => port,
-        };
         let (manager, repo) = project_places(&self.s.data, &l.project)?;
         let file = wl::Launch {
             protocol: PROTOCOL,
@@ -160,7 +154,7 @@ impl Sidecars {
             resume: l.resume.clone(),
             daemon: format!("ws://127.0.0.1:{}/api/sidecar", self.s.port),
             home: self.s.data.clone(),
-            port,
+            port: self.s.port,
             path: self.s.path.clone(),
             marker: self.marker(l),
             guide: None,

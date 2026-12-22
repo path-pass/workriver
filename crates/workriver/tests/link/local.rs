@@ -86,7 +86,10 @@ impl Remote {
 pub fn machine_service(args: &[String]) -> i32 {
     let root = PathBuf::from(&args[0]);
     let data = root.join("machine");
-    let command = vec![std::env::current_exe().unwrap().into_os_string(), "--host".into(), "--link-host".into()];
+    // A successful spawn can be acknowledged without writing a row. Make the
+    // actual spawn fail so it is the Start report that settles the launch.
+    let program = if args[2] == "Start" { root.join("absent") } else { std::env::current_exe().unwrap() };
+    let command = vec![program.into_os_string(), "--host".into(), "--link-host".into()];
     let machine = workriver::machine::Machine::open_with(&data, args[1].parse().unwrap(), command).unwrap();
     // Check before a replacement can take the same lock. A dying sidecar
     // can still appear to be running after the kernel freed its lock.
@@ -106,6 +109,7 @@ pub fn machine_service(args: &[String]) -> i32 {
     let read = root.clone();
     let table = Arc::new(Held::default());
     rt.gate(sidecars::Gates {
+        command_socket: matches!(args[2].as_str(),"KHalf"|"KMark").then(|| root.join("relay")),
         connected: matches!(args[2].as_str(), "day" | "cost").then(|| {
             let dir = root.clone();
             Arc::new(move || {
@@ -118,7 +122,7 @@ pub fn machine_service(args: &[String]) -> i32 {
         }),
         output: if args[2]=="directories" { Some(cost::count(root.clone())) }
                 else if args[2]=="cost" { Some(cost::positions(root.clone())) }
-                else { (args[2].starts_with('O') || args[2]=="check").then(|| output::observe(root.clone())) },
+                else { (args[2].starts_with(['O','K']) || args[2]=="check").then(|| output::observe(root.clone())) },
         table: Some(table.clone()),
         listing: Some(Arc::new(move || {
             table.unlistable.store(read.join("unreadable").exists(), Ordering::SeqCst);
@@ -168,6 +172,23 @@ pub fn machine_service(args: &[String]) -> i32 {
         })),
         ..Default::default()
     });
+    if matches!(args[2].as_str(), "Start" | "End" | "Sweep") {
+        let end = args[2] == "End";
+        let record = output::observe(root.clone());
+        let path = root.clone();
+        rt.gate(sidecars::Gates { sweep_at: Some(Arc::new(move |p, a| {
+            record(&format!("{p} {a}"));
+            // O2 must find the launch pending. A signal alone does not
+            // settle a launch. Advance just this launch's clock before O1 returns.
+            if end && let Some((agent, generation)) = a.launch_of() {
+                if p == "guarded" {
+                    rt.gate(sidecars::Gates { advance: Some((agent, generation, Bounds::default().launch)), ..rt.gates() });
+                } else if p == "lock" {
+                    output::reached(&Fixture, &path, &format!("confirmed end:{agent}/{generation}"));
+                }
+            }
+        })), ..rt.gates() });
+    }
     fs::write(root.join("ready"), "").unwrap();
     machine.run().unwrap();
     unreachable!()

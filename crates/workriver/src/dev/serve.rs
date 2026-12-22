@@ -68,6 +68,12 @@ pub fn start(data: &Path, port: Option<u16>, seed_older: Option<&str>) -> anyhow
     listen(opened, held, seed_older)
 }
 
+#[inline(never)]
+pub fn seed_pause(db: &crate::store::Sqlite, machine: &crate::ids::MachineId, id: &crate::ids::AgentId, generation: u32) -> anyhow::Result<()> {
+    db.write(|u| crate::link::server::ahead(db,u,machine,id,generation))?;
+    Ok(())
+}
+
 pub fn listen(opened: Opened, held: super::Held, seed_older: Option<&str>) -> anyhow::Result<Served> {
     if let Some(id) = seed_older {
         // Two facts a seed cannot leave in SQLite: this start's file went
@@ -76,7 +82,7 @@ pub fn listen(opened: Opened, held: super::Held, seed_older: Option<&str>) -> an
         let id = crate::ids::AgentId::parse(id)?;
         let a = p.b.read(|v| agents::agent(p.b, v, &id))?.context("no such seeded agent")?;
         let machine = a.machine.context("the seeded agent has no machine")?;
-        p.b.write(|u| crate::link::server::ahead(p.b, u, &machine, &id, a.generation + 1))?;
+        seed_pause(p.b, &machine, &id, a.generation + 1)?;
         p.agents.looks.file_older(&id, a.generation);
     }
     let node = opened.start()?;

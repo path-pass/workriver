@@ -591,11 +591,9 @@ fn the_machine_gives_its_sidecars_its_own_port_not_the_page_port() {
     assert!(serve.port != 0 && listens(serve.port));
     let id = manager_up(&data, &serve);
     // The sidecar connected (the manager is up), to the port in its launch settings.
-    let launch = std::fs::read_to_string(data.join("agents").join(&id).join("launch.json")).unwrap();
-    let file: serde_json::Value = serde_json::from_str(&launch).unwrap();
-    assert_eq!(file["port"], serve.port);
-    assert!(launch.contains("127.0.0.1:"));
-    assert!(!launch.contains(&format!("127.0.0.1:{}/", serve.port)));
+    let launch = workriver_sidecar::launch::Launch::read(&data.join("agents").join(&id)).unwrap();
+    assert_ne!(launch.port, serve.port);
+    assert_eq!(launch.daemon, format!("ws://127.0.0.1:{}/api/sidecar", launch.port));
 }
 
 #[test]
@@ -846,6 +844,10 @@ const LATER_COLUMNS: &[(&str, &str)] = &[
     ("machine", "local"),
     ("machine", "command_table"),
     ("machine", "service_start"),
+    // The last command's position, mark and answer (data.md 6.1; multi-machine step 3, part 2).
+    ("machine", "command_seq"),
+    ("machine", "command_mark"),
+    ("machine", "command_outcome"),
     // An agent's machine as a column (data.md 2; services.md 11.3 step 1).
     ("agent", "machine_id"),
     // A message's place in its channel, given at the post (services.md 11.3 step 2).
@@ -1120,6 +1122,7 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     let differ: Vec<String> = before.keys().chain(now.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|k| before.get(*k) != now.get(*k)).map(|k| format!("{k}: {:?} then, {:?} now", before.get(k), now.get(k))).collect();
     assert!(differ.is_empty(), "{}", differ.join("\n"));
     let c = peek(&data);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE command_seq = 0 AND command_mark IS NULL AND command_outcome IS NULL"), 2);
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.
     assert_eq!(one::<i64>(&c, "SELECT next FROM counter WHERE name = 'delivery'"), one::<i64>(&c, "SELECT MAX(no) + 1 FROM delivery"), "delivery's counter");

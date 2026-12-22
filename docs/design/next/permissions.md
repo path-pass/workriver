@@ -118,12 +118,60 @@ connection; no flag of a connection stands for it.
 fails (X11), when its close is accounted for, when a later start is claimed or when
 the machine service starts again and names this start as one it could not end (M1).
 
+**The machine's agent entry (L3).** Besides the sidecar upgrade
+(`GET /api/sidecar`), the machine's listener admits in both builds only
+the reads below and the 41 writes listed here. The shared check requires a single loopback
+`Host`, one bearer and a request target without an authority. Reads take
+no body and writes take no query. The machine identifies the sender by
+the current child's agent token in memory. A sidecar token, a user token
+or a page session grants no agent request.
+
+**A read through the machine.** The machine answers `GET /api/kept?after=N`
+and `GET /api/kept/{seq}` itself ([R25](#6-reads)). For other reads
+the machine checks
+the bearer and local host and passes the token on one connection to
+`/api/v1/read` on the data service's socket. The data service
+requires an agent credential and uses the same handlers and permissions
+as at the ordinary entry, including the blind worker's scope. The shared
+GET routes are one task, one intent, its tasks, a project's intents or
+to-dos, one to-do, agents, one agent, its output, chat, message beginnings
+and one whole message. No session or user token works at this entry.
+
 **A kept command's apply is a binding of its own (L3)** ([services.md](services.md) section 7).
-A command that is a row of its machine's command table is authorized as the agent that row
+M1 binds the table without exchanging command numbers. M6 checks the
+number and mark and reports a mismatch without repairing it
+([machines.md](machines.md) 3.3). A command in that table is authorized as the agent its row
 names, as that agent is at the apply (its role, its scope, the states of the row it
 calls), whatever became of the token it was given with and whichever start of that agent is
 present then. The machine's word for the row is taken ([services.md](services.md) U9). A
 command of an agent closed since is refused as any command of a closed agent is.
+
+Only the machine socket can supply this binding. The server checks the
+agent's machine before dispatch, in the write and before giving an earlier
+answer. The handler receives the command in a request extension made by
+the server. No ordinary header or parameter can supply it. M6 cannot bind
+the user. It shares 41 POST routes with the ordinary listener. Each uses
+the scope and state checks of its row in sections 3 and 5.
+The ordinary listener still takes an agent's token on these routes,
+unkept and outside the machine's order; the agent's command line never
+uses it (agents-cli.md 4).
+
+| Writes through M6 | Who may write | Rows |
+|---|---|---|
+| Intent add, edit, lead model, rank, delegate, start again, abandon, supersede, split, done | Project manager | W8–W17 |
+| To-do add, edit, rank, archive, restore, start | Project manager | W18, W18a |
+| Finish the team and hand off | Teamlead | T1 |
+| Line add, edit, close, drop, reopen | Teamlead | T2–T4 |
+| Task add, edit, assign, assign a new blind reviewer, drop | Teamlead | T5, T6, T6a, T7 |
+| Task start, deliver, add evidence, add a note | Teamlead, worker or blind worker, each on the tasks its row allows | T8–T10 |
+| Decide a finding | Teamlead | T11 |
+| Request a merge, withdraw it, report success or failure | Teamlead | T12, T13, T13a |
+| Start a worker, stop a turn, close, resume | Teamlead | T14–T17 |
+| Post a message with or without files | Manager in its project, teamlead or worker in its intent, blind worker in its task thread | W23, W32, T18–T20 |
+
+The shared stop and close handlers take T15 and T16 for an agent.
+W28 and W29 need the user. User-only routes, including mark read and
+take back, are absent from M6.
 
 `access::scope_of` builds a chat scope from the agent's row, for a caller or a recipient
 ([chat.md](chat.md) section 5). A blind worker's is the thread of the task its row names;
@@ -238,7 +286,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R22 | Change notices | The kind of what changed, for the page ([services.md](services.md) 4.3) | user | — (agents: refused) |
 | R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
 | R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), in the page's words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it; for an agent the user may read (R12): every delivery of it that has not ended, whoever sent it, with its kind, its sender, its first line, how long it has waited and its state (no place: page.md 5.3); and the user's last stop and last close of it that ended | user | — |
-| R25 | `workriver kept`. **Not built yet: no route; it comes with an agent's commands through its machine's service (L3)** | The caller's own kept commands: the rows of its machine's command table of the agent whose token it is asked with, each with its outcome; answered by that machine service ([services.md](services.md) section 7) | manager; teamlead; worker; blind worker | itself |
+| R25 | `workriver kept [N]` (L3) | The machine lists up to 20 local numbers and operations after the given number (default zero), in increasing order, or returns one receipt with its saved outcome if any ([services.md](services.md) section 7). It looks up the number under that agent id across starts. If that lookup finds no row, the machine returns 404 with kind `not_found` and code `kept.unknown`. The body is identical whether another agent owns that number or nobody does | manager; teamlead; worker; blind worker | itself across starts |
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.
 
@@ -308,7 +356,7 @@ What a machine sends:
 | M3 | That a sidecar's connection to the machine service ended | the machine | — | X18, by [runtime.md](runtime.md) 12.3: the binding is gone. The row is found by agent and start; one for a start the row has left changes nothing |
 | M4 | A start looked at: running, ended or not known; while it launches, the time left | the machine | — | X18 and X11, by runtime.md 12.3. The row is found by agent and start; one for a start the row has left changes nothing |
 | M5 | The harnesses found | the machine | The machine, command table and request on this connection | Show a path and version or a reason per selection. A repeated answer has no second effect |
-| M6 | An agent's command (L3) | the machine | — | The row of sections 3 to 6 that it is, as that agent. Kept (with the command table's identity and its `seq`): applied once, in `seq` order, in a unit that also moves the position and writes the outcome beside it; asked again for the command at the position, that outcome. A kept command refused: its agent is told by one notice ([services.md](services.md) section 7) |
+| M6 | An agent's command (L3) | the machine | Active local machine, registered table and an agent of that machine | Its own agent, under the row of sections 3 to 6 for the operation. The unit that applies it also records the position, mark and outcome. Only the same table, position and mark get the outcome again. A refusal of a command reported as kept tells its agent once ([services.md](services.md) section 7) |
 | M7 | A page of output | the machine | — | Kept by agent and file, appended in one transaction that moves the output's position ([services.md](services.md) 8.1) |
 | M8 | What came of an order | the machine | — | By the order's row below, found by the order's id. Check a reported start as at M1. A proof pauses work and M8 itself is refused during the pause (machines.md 7.3) |
 | M9 | The answer to a read | the machine | — | The reader's answer (O6), found by the read's id |

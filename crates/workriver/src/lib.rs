@@ -19,6 +19,7 @@ mod alone;
 
 pub mod access;
 pub mod agents;
+pub mod cli;
 pub mod delivery;
 #[cfg(feature = "dev")]
 pub mod dev;
@@ -36,3 +37,9 @@ pub mod settings;
 pub mod store;
 pub mod views;
 pub mod work;
+
+#[cfg(test)]
+extern crate self as workriver;
+#[cfg(test)]
+#[path = "../tests/commands/mod.rs"]
+mod commands;

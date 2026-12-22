@@ -36,14 +36,24 @@ use crate::inputs;
 
 pub(super) fn routes() -> Router<Arc<Entry>> {
     Router::new()
-        .route("/api/chat", get(read))
         .route("/api/chat/read", post(mark_read))
         .route("/api/unread", get(unread))
-        .route("/api/messages", get(beginnings))
-        .route("/api/messages/{id}", get(full))
-        // The guard bounds the post's body (`answer::POST_BUDGET`), not the framework.
-        .route(POST_ROUTE, post(write).layer(DefaultBodyLimit::disable()))
         .route("/api/messages/{id}/take-back", post(take_back))
+}
+
+pub(super) fn reads() -> super::Operations {
+    vec![
+        ("/api/chat", get(read)),
+        ("/api/messages", get(beginnings)),
+        ("/api/messages/{id}", get(full)),
+    ]
+}
+
+pub(super) fn posts() -> super::Operations {
+    vec![
+        // The guard bounds the post's body (`answer::POST_BUDGET`), not the framework.
+        (POST_ROUTE, post(write).layer(DefaultBodyLimit::disable())),
+    ]
 }
 
 fn place(kind_id: Option<&String>, root: Option<&String>) -> Result<Place, Refusal> {
@@ -325,15 +335,23 @@ async fn with_files(mut m: Multipart) -> Result<(PostIn, Sent), Refusal> {
     Ok((post, files))
 }
 
+fn multipart(headers: &axum::http::HeaderMap) -> bool {
+    headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("multipart/form-data")))
+}
+
+pub(super) async fn filenames(request: Request) -> Result<Vec<String>, Refusal> {
+    if !multipart(request.headers()) { return Ok(vec![]) }
+    let m = Multipart::from_request(request, &()).await.map_err(|r| Refusal::invalid("http.bad_body", r.to_string()))?;
+    Ok(with_files(m).await?.1.into_iter().map(|(name,_)| name).collect())
+}
+
 /// `POST /api/chat/post` (W22, W23, T18, T19; W32, T20 as its files): the one post function,
 /// the post as JSON, or with files as `multipart/form-data` (page.md 14.2), under the post's
 /// own budget (`answer::POST_BUDGET`). The files' bytes are stored before the post's unit;
 /// answers the message as the caller reads it.
 async fn write(State(e): State<Arc<Entry>>, called: Called, request: Request) -> Answer<Receipt<MessageOne>> {
-    // The media type alone, whole and in any case (RFC 9110 8.3.1); its boundary is the
-    // multipart reader's.
-    let multipart = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("multipart/form-data")));
-    let (p, sent) = if multipart {
+    let (p, sent) = if multipart(request.headers()) {
         let m = Multipart::from_request(request, &()).await.map_err(|r| Refusal::invalid("http.bad_body", format!("the post's parts cannot be read: {r}")))?;
         with_files(m).await?
     } else {

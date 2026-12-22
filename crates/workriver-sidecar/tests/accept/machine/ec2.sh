@@ -195,6 +195,7 @@ send() {
 load() {
   [ -f "$M" ] || die "no manifest in $WORK: create first"
   RUN=$(m run) NAME=$(m name) BUCKET=$(m bucket) ID=$(m instance)
+  if [ "$(m browser)" = 1 ]; then BUILD_ENV+=" PLAYWRIGHT_BROWSERS_PATH=/home/wrbuild/pw-browsers"; fi
   the_account
   case "$verb" in destroy|verify) ;; *) no_managed ;; esac
 }
@@ -230,7 +231,7 @@ check_bundle() {
 }
 
 do_create() {
-  local mode=${1:-} sha="" disk=16 type page
+  local mode=${1:-} sha="" disk=16 type page browser
   if [ -f "$M" ]; then
     [ "$(m mode)" = "$mode" ] || die "this run's mode is $(m mode)"
   fi
@@ -238,12 +239,14 @@ do_create() {
     codex|claude|signin) check_bundle "$mode" ;;
     build)
       disk=64
-      type=$(m type); page=$(m page); LIFETIME_MIN=$(m minutes)
+      type=$(m type); page=$(m page); browser=$(m browser); LIFETIME_MIN=$(m minutes)
       if [ ! -f "$M" ]; then
         type=${ACCEPT_INSTANCE_TYPE:-c7g.xlarge} page=${ACCEPT_PAGE:-0} LIFETIME_MIN=${ACCEPT_MAX_MIN:-240}
+        browser=${ACCEPT_BROWSER:-0}
       fi
       case "$type" in c7g.xlarge|c7g.2xlarge) ;; *) die "ACCEPT_INSTANCE_TYPE: c7g.xlarge or c7g.2xlarge" ;; esac
       [[ "$page" =~ ^[01]$ ]] || die "ACCEPT_PAGE: 0 or 1"
+      case "${browser:-0}/$page" in 0/*|1/1) ;; *) die "ACCEPT_BROWSER: 0 or 1 (requires ACCEPT_PAGE=1)" ;; esac
       [[ "$LIFETIME_MIN" =~ ^[1-9][0-9]{1,3}$ && "$LIFETIME_MIN" -ge 30 && "$LIFETIME_MIN" -le 1440 ]] || die "ACCEPT_MAX_MIN: 30 to 1440"
       ;;
     *) die "create codex, create claude, create signin or create build" ;;
@@ -258,7 +261,7 @@ do_create() {
     { echo "# wr-accept manifest: what this run made, recorded as it was made"
       echo "account=$ACCOUNT"; echo "region=$AWS_REGION"; echo "run=$run"; echo "mode=$mode"
       echo "name=wr-accept-$run"; echo "bucket=wr-accept-$run"; echo "bundle_sha=$sha"
-      if [ "$mode" = build ]; then echo "type=$type"; echo "minutes=$LIFETIME_MIN"; echo "page=$page"; fi
+      if [ "$mode" = build ]; then echo "type=$type"; echo "minutes=$LIFETIME_MIN"; echo "page=$page"; echo "browser=$browser"; fi
     } > "$M"
   fi
   load
@@ -459,7 +462,7 @@ BUILD_ENV="/usr/bin/env -i HOME=/home/wrbuild PATH=/home/wrbuild/.cargo/bin:/hom
 # The quoted programs expand on the instance.
 # shellcheck disable=SC2016
 build_setup() {
-  local page=$1 hosts="static.rust-lang.org index.crates.io static.crates.io" tools=true
+  local page=$1 hosts="static.rust-lang.org index.crates.io static.crates.io" tools=true packages=""
   if [ "$page" = 1 ]; then
     hosts="$hosts nodejs.org registry.npmjs.org"
     tools='file=node-v24.16.0-linux-arm64.tar.xz
@@ -472,9 +475,19 @@ npm install --ignore-scripts --no-fund --no-audit --prefix "$HOME/node" -g pnpm@
 test "$(node -v)" = v24.16.0
 test "$(pnpm -v)" = 12.18.0'
   fi
+  # Playwright 1.65.2 install-deps chromium on ubuntu24.04-arm64 (chromium and tools).
+  if [ "$(m browser)" = 1 ]; then
+    hosts="$hosts cdn.playwright.dev storage.googleapis.com playwright.download.prss.microsoft.com"
+    packages='
+apt-get install -y -qq --no-install-recommends libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+  libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
+  libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 xvfb fonts-noto-color-emoji fonts-unifont \
+  libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei \
+  fonts-tlwg-loma-otf fonts-freefont-ttf >/dev/null'
+  fi
   send build-setup 1200 'set -e; export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev zlib1g-dev >/dev/null
+apt-get install -y -qq build-essential curl python3-boto3 iptables xz-utils openssl pkg-config libssl-dev zlib1g-dev >/dev/null'"$packages"'
 # Ubuntu 24.04 ships Git 2.43. The code reader needs --no-lazy-fetch (2.45).
 curl -fsS https://www.kernel.org/pub/software/scm/git/git-2.55.1.tar.xz -o /opt/git.tar.xz
 echo "7bc345dba23c9089fa71bcf4e793d13d204fdc99b96abc118b3a29c18159eb16  /opt/git.tar.xz" | sha256sum -c -
@@ -548,7 +561,7 @@ build_ready() {
 }
 
 do_put() {
-  local repo commit archive=$WORK/source.tar.gz page=true
+  local repo commit archive=$WORK/source.tar.gz page=true probe=""
   repo=$(git -C "$HERE" rev-parse --show-toplevel)
   commit=$(git -C "$repo" rev-parse --verify --end-of-options "${1:?put COMMIT}^{commit}") || die "no such commit"
   git -C "$repo" show "$commit:mise.toml" | grep -qx 'rust = "1.100.0"' || die "this build needs mise.toml's rust 1.100.0"
@@ -558,6 +571,16 @@ do_put() {
     page='cd frontend/web && pnpm install --frozen-lockfile --ignore-scripts --store-dir=./.pnpm-store'
   fi
   build_ready 900
+  if [ "$(m browser)" = 1 ]; then
+    # Keep the install log out of SSM's bounded stdout ahead of the digests.
+    page="exec >&2; $page && node_modules/.bin/playwright install chromium"
+    probe="
+$BUILD_UNIT -- $BUILD_ENV CARGO_NET_OFFLINE=true bash -ec 'mkdir -p .local/perf/approvals
+sha256sum ../pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell \
+  ../pw-browsers/chromium-*/chrome-linux-arm64/chrome ../pw-browsers/ffmpeg-*/ffmpeg-linux > .local/perf/approvals/browser.sha256
+cat .local/perf/approvals/browser.sha256'
+$BUILD_UNIT -- $BUILD_ENV CARGO_NET_OFFLINE=true node -e 'require(\"./frontend/web/node_modules/@playwright/test\").chromium.launch({headless:true}).then(async b=>{await b.newPage(); await b.close()})'"
+  fi
   git -C "$repo" archive --format=tar.gz "$commit" -- . ':(glob,exclude)**/.env' ':(glob,exclude)**/.env.*' > "$archive"
   local sha; sha=$(sha256 "$archive")
   rec commit ""
@@ -568,7 +591,7 @@ do_put() {
     'systemd-run -qG --wait --pipe --uid=wrbuild -p NoNewPrivileges=yes -p RuntimeMaxSec=870 \
   '"$BUILD_ENV"' \
   CARGO_HTTP_PROXY=http://127.0.0.1:8899 HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899 \
-  bash -ec "cd /home/wrbuild; rm -rf src; mkdir src; cd src; tar --no-same-owner -xzf -; cargo fetch --locked; '"$page"'" </root/source.tar.gz'
+  bash -ec "cd /home/wrbuild; rm -rf src; mkdir src; cd src; tar --no-same-owner -xzf -; cargo fetch --locked; '"$page"'" </root/source.tar.gz'"$probe"
   [ "$STATUS" = Success ] || die "put failed: read $WORK/steps/put.out"
   rec commit "$commit"
   say "ready: $commit"

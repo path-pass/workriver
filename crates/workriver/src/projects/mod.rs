@@ -382,6 +382,16 @@ pub fn local_machine<B: ProjectsStore>(b: &B, id: &MachineId, name: &str) -> Res
     })
 }
 
+/// Read the last answer only for command processing, never for a list of machines.
+pub(crate) fn last_command<B: ProjectsStore>(b: &B, view: &B::View<'_>, id: &MachineId) -> Result<(i64, Option<String>, Option<String>), Fault> {
+    b.last_command(O, view, id)
+}
+
+/// The caller's unit commits the change and its answer together.
+pub(crate) fn record_command<B: ProjectsStore>(b: &B, unit: &mut B::Unit<'_>, id: &MachineId, seq: i64, mark: &str, outcome: &str) -> Result<(), Fault> {
+    b.record_command(O, unit, id, seq, mark, outcome)
+}
+
 /// M1 (machines.md 3.3). A first opening claims its command table for good,
 /// including after removal. A reconnect writes nothing.
 /// Returns true only when a previously handled machine start changed.
@@ -504,7 +514,7 @@ fn in_state(row: &Row, todo: &Todo, state: TodoState) -> Result<(), Error> {
 /// W18 `todo add`: the user or the project's manager; the project open. The to-do goes at
 /// the end of the project's open to-dos.
 pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &ProjectId, new: &NewTodo) -> Result<TodoId, Error> {
-    b.write(|unit| {
+    caller.write(b, |unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
         found("project", project, b.project(O, view, project)?)?;
@@ -533,7 +543,7 @@ pub fn add_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, project: &Proje
 /// One W18 write of a to-do that is here: binds, resolves, authorizes, checks that
 /// its project is open, then `f` changes it (or says no) and it is written.
 fn todo_write<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, f: impl Fn(&B::View<'_>, &Row, &mut Todo) -> Result<(), Error>) -> Result<(), Error> {
-    b.write(|unit| {
+    caller.write(b, |unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
         let mut todo = found("to-do", id, b.todo(O, view, id)?)?;
@@ -611,7 +621,7 @@ pub trait TodoStarts<B: Backend>: Send + Sync {
 }
 
 /// What W18a made.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Started {
     pub intent: IntentId,
     /// The intent's display number.
@@ -625,7 +635,7 @@ pub struct Started {
 /// project channel, saying who started it (`<@human>` or `<@agent:ID>`, chat.md 2's
 /// references). Whatever part is refused, nothing of it is written.
 pub fn start_todo<B: ProjectsStore>(b: &B, caller: &Caller<'_, B>, id: &TodoId, starts: &dyn TodoStarts<B>) -> Result<Started, Error> {
-    b.write(|unit| {
+    caller.write(b, |unit| {
         let view = B::view(unit);
         let p = &caller.principal(view)?;
         let mut todo = found("to-do", id, b.todo(O, view, id)?)?;

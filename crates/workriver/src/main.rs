@@ -1,4 +1,4 @@
-//! The two services and the sidecar started by the machine service.
+//! The two services, the sidecar and the agent command line.
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -14,6 +14,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show your commands kept on this machine.
+    Kept {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        n: Option<i64>,
+    },
     /// Run the data and page service.
     Serve {
         #[arg(long)]
@@ -34,7 +39,7 @@ enum Command {
 
 fn main() {
     let command = Cli::parse().command;
-    if !matches!(command, Command::Host { .. }) {
+    if matches!(command, Command::Serve { .. } | Command::Machine { .. }) {
         // SAFETY: neither service has started another thread.
         unsafe { node::clear_environment() };
         tracing_subscriber::fmt().with_writer(std::io::stderr).with_max_level(tracing::Level::WARN).init();
@@ -47,6 +52,13 @@ fn main() {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
+        Command::Kept { n } => {
+            if let Err((code, message)) = workriver::cli::kept(n) {
+                eprintln!("{message}");
+                std::process::exit(code.into());
+            }
+            Ok(())
+        }
         Command::Serve { data } => {
             let data = std::path::absolute(data)?;
             let mut service = node::Node::data(&data, node::serve_lock(&data)?, None, None)?.start()?;

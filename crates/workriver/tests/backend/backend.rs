@@ -193,6 +193,7 @@ fn a_unit_whose_transaction_ended_inside_it_fails_and_commits_nothing() {
         });
         let f = r.unwrap_err();
         assert_eq!(f.detail, Error::TransactionLost.to_string(), "{sql}: {f}");
+        assert_eq!(f.kind, FaultKind::Unavailable, "{sql}: {f}");
         assert_eq!(a.notes(), vec![("n0".into(), Some("kept".into()))], "{sql}");
         assert!(calls(&hook).is_empty(), "{sql}");
         // The backend goes on.

@@ -8,6 +8,7 @@
 
 pub mod answer;
 pub(crate) mod response;
+mod agent;
 mod agents;
 mod changes;
 mod chat;
@@ -191,22 +192,56 @@ pub(crate) fn data_router(entry: Arc<Entry>, link: Arc<crate::link::server::Serv
     routes(projects::harnesses(link), entry)
 }
 
+pub(crate) fn commands(entry: Arc<Entry>) -> Router {
+    // Share only the operations a machine may submit. No user or session routes.
+    guarded(writes(), entry)
+}
+
+type Operations = Vec<(&'static str, axum::routing::MethodRouter<Arc<Entry>>)>;
+
+fn operations() -> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<Arc<Entry>>)> {
+    chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes())
+}
+
+fn queries() -> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<Arc<Entry>>)> {
+    intents::reads().into_iter().chain(projects::reads()).chain(todos::reads()).chain(agents::reads()).chain(chat::reads())
+}
+
+fn reads() -> Router<Arc<Entry>> {
+    queries().fold(Router::new(), |r,(path,method)| r.route(path,method))
+}
+
+#[derive(Clone)]
+struct AgentRead;
+
+pub(crate) fn agent_reads(entry: Arc<Entry>) -> Router {
+    guarded(reads().layer(axum::Extension(AgentRead)), entry)
+}
+
+fn writes() -> Router<Arc<Entry>> {
+    operations().fold(Router::new(), |r,(path,method)| r.route(path,method))
+}
+
 fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
-    router
+    let router = router
         .merge(session::routes())
         .merge(projects::routes())
         .merge(inputs::routes())
-        .merge(intents::routes())
-        .merge(todos::routes())
+        .merge(reads())
         .merge(agents::routes())
         .merge(chat::routes())
         .merge(changes::routes())
         .merge(diff::routes())
         .merge(files::routes())
-        .merge(team::routes())
+        .merge(writes())
         .merge(names::routes())
         .merge(needs::routes())
-        .merge(shell::routes())
+        .merge(shell::routes());
+    guarded(router, entry)
+}
+
+fn guarded(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
+    router
         .layer(from_fn_with_state(Arc::clone(&entry), answer::guard))
         .with_state(entry)
 }

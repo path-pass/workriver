@@ -389,8 +389,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// A write of one intent by the user or a manager: binds, resolves, authorizes.
-    fn intent_write<T>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
-        self.b.write(|unit| {
+    fn intent_write<T: serde::Serialize>(&self, c: &Caller<'_, B>, id: &IntentId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent) -> Result<T, Error>) -> Result<T, Error> {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let intent = self.intent(view, id)?;
@@ -448,7 +448,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W8 `intent add`: the user or the project's manager; the project open. The teamlead's
     /// harness and model are the project's unless given.
     pub fn add_intent(&self, c: &Caller<'_, B>, project: &ProjectId, new: &NewIntent) -> Result<IntentId, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let proj = found("project", project, projects::project(self.b, view, project)?)?;
@@ -582,7 +582,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// with W14's message, and the new one made in its project, with `supersedes`. Returns
     /// the new one.
     pub fn supersede(&self, c: &Caller<'_, B>, old: &IntentId, new: &NewIntent, note: Option<&str>) -> Result<IntentId, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let before = self.intent(view, old)?;
@@ -601,7 +601,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// W16 `intent split`: a new intent made in the source's project with `split_from`; the
     /// source delegated. Nothing more is recorded or checked (README 7.2).
     pub fn split(&self, c: &Caller<'_, B>, source: &IntentId, new: &NewIntent) -> Result<IntentId, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let from = self.intent(view, source)?;
@@ -655,7 +655,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// intent's channel to the manager and finishes the team, in one unit. Returns the
     /// handoff.
     pub fn finish_team(&self, c: &Caller<'_, B>, id: &IntentId, handoff: &str) -> Result<MessageId, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let intent = self.intent(view, id)?;
@@ -693,7 +693,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// must be of the intent's project and active, and for a local path on this machine; a
     /// line with no repository produces no code and names no branch, base or worktree.
     pub fn add_line(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewLine) -> Result<LineId, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = self.intent(view, intent)?;
@@ -750,8 +750,8 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     }
 
     /// A line of this machine's team, its intent, and the row that allows `action` on it.
-    fn line_unit<T>(&self, c: &Caller<'_, B>, id: &LineId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent, Line) -> Result<T, Error>) -> Result<T, Error> {
-        self.b.write(|unit| {
+    fn line_unit<T: serde::Serialize>(&self, c: &Caller<'_, B>, id: &LineId, action: Action, f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent, Line) -> Result<T, Error>) -> Result<T, Error> {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let line = found("line", id, self.b.line(O, view, id)?)?;
@@ -845,7 +845,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// reviews are of its intent; only a review is blind or reviews; a cause is an accepted
     /// finding of its intent, which names this task as its fix when it names none yet.
     pub fn add_task(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewTask) -> Result<TaskId, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = self.intent(view, intent)?;
@@ -922,7 +922,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
 
     /// A task of this machine's team, its intent, and the row that allows `action` on
     /// `target`, made from them.
-    fn task_unit<T>(
+    fn task_unit<T: serde::Serialize>(
         &self,
         c: &Caller<'_, B>,
         id: &TaskId,
@@ -930,7 +930,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         target: impl Fn(&B::View<'_>, &Intent, &Task) -> Result<Target, Error>,
         f: impl Fn(&mut B::Unit<'_>, Acting, &Row, Intent, Task) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let task = found("task", id, self.b.task(O, view, id)?)?;
@@ -1135,7 +1135,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
     /// T11 `finding decide`: the teamlead; the finding `open`; accepted, rejected or deferred.
     /// A fix is a task added with the finding as its cause.
     pub fn decide(&self, c: &Caller<'_, B>, id: &FindingId, decision: FindingState, note: Option<&str>) -> Result<(), Error> {
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let mut finding = found("finding", id, self.b.finding(O, view, id)?)?;

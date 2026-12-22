@@ -4,15 +4,8 @@
 // reader moves the view by real input (the wheel), never by a set scrollTop.
 import type { Locator, Page } from '@playwright/test'
 import { project, signIn, type Daemon } from './daemon'
-import { atFirstMeasured, expect, managersRestarted, placeOf, positioned, test } from './fixtures'
+import { atFirstMeasured, expect, idleTeamlead, managersRestarted, placeOf, positioned, test } from './fixtures'
 
-interface Agent {
-  id: string
-  intent: string | null
-  role: string
-  state: string
-  waits?: { held: { message: string } | null; waiting: number }
-}
 interface Message {
   id: string
   pos: number
@@ -22,24 +15,6 @@ interface Message {
   place: { channel: { kind: string; id: string }; root: string | null }
   delivery?: { word: string; take_back: string | null }
   attachments: { name: string }[]
-}
-
-/**
- * An intent of harbor's whose teamlead is idle with nothing waiting for it, once the daemon has
- * started it again (`small`: each live intent has one): a message sent to it is the first in
- * line, not behind what the seed left for it.
- */
-async function busy(d: Daemon) {
-  const harbor = await project(d, 'harbor')
-  let lead: Agent | undefined
-  await expect
-    .poll(async () => {
-      const agents = await d.api.get<{ items: Agent[] }>(`/api/agents?project=${harbor.id}&state=live`)
-      lead = agents.items.find(a => a.role === 'teamlead' && a.state === 'idle' && a.waits?.held == null && (a.waits?.waiting ?? 0) === 0)
-      return lead !== undefined
-    })
-    .toBe(true)
-  return { project: harbor.id, intent: lead!.intent!, lead: lead!.id }
 }
 
 async function open(page: Page, d: Daemon, at: string) {
@@ -76,7 +51,7 @@ const box = (page: Page) => page.locator('[data-box]')
 const row = (page: Page, text: string) => page.locator('[data-conversation-list] [data-message]', { hasText: text }).last()
 
 test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async ({ page, d }) => {
-  const b = await busy(d)
+  const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
   // The fake harness holds a turn open on a message that ends in "hold" (its script).
   await box(page).fill('keep this turn open: hold')
@@ -110,7 +85,7 @@ test('W22_and_W25_a_post_shows_at_once_waits_its_turn_and_is_taken_back', async 
 })
 
 test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_drawn_there', async ({ page, d }) => {
-  const b = await busy(d)
+  const b = await idleTeamlead(d)
   await signIn(page, d)
   await expect(page.locator('[data-level="one"]')).toBeVisible()
   // The channel's first read is held while the message is typed; once it is let go, the message
@@ -149,7 +124,7 @@ test('the_users_own_message_sent_while_the_list_puts_itself_at_its_bottom_is_dra
 })
 
 test('W32_files_go_with_their_message_and_open_without_running', async ({ page, d }) => {
-  const b = await busy(d)
+  const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
   const opened: string[] = []
   page.context().on('page', p => opened.push(p.url()))
@@ -180,7 +155,7 @@ test('W32_files_go_with_their_message_and_open_without_running', async ({ page, 
 })
 
 test("a_picture's_URL_opens_nothing_once_it_has_loaded", async ({ page, d }) => {
-  const b = await busy(d)
+  const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
   // An agent's SVG with a script: in <img> it runs nothing; opened as a document it would.
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/><script>document.title="ran"</script></svg>'
@@ -291,7 +266,7 @@ test.describe('a row taller than the list', () => {
 })
 
 test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
-  const b = await busy(d)
+  const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
   // Each message ends in "reply": the fake harness's turn says something, so its delivery takes
   // effect whenever it comes. One that did not take effect would bring the system's message where
@@ -321,7 +296,7 @@ test('a_thread_replaces_the_channel_and_Esc_goes_back', async ({ page, d }) => {
 })
 
 test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ page, d }) => {
-  const b = await busy(d)
+  const b = await idleTeamlead(d)
   const tasks = await d.api.get<{ items: { id: string; no: number; title: string }[] }>(`/api/intents/${b.intent}/tasks`)
   test.skip(tasks.items.length === 0, 'the intent at work has no task in small')
   const task = tasks.items[0]!
@@ -353,7 +328,7 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
 })
 
 test('a service of another build stops the page: what is on screen and the draft stay, nothing more is sent, one line says so, and only its reload loads the page again (wire.md 3)', async ({ page, d }) => {
-  const b = await busy(d)
+  const b = await idleTeamlead(d)
   await open(page, d, `/p/${b.project}/i/${b.intent}`)
   await box(page).fill('a draft the stop keeps')
   const rows = await page.locator('[data-conversation-list] [data-message]').count()

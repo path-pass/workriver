@@ -1,0 +1,76 @@
+//! Commands for an agent started on this machine.
+pub(crate) mod client;
+use std::io::{self, Write};
+use serde_json::Value;
+use crate::access::Secret;
+
+#[derive(serde::Deserialize)]
+struct Receipt {
+    operation: String,
+    generation: u32,
+    size: i64,
+    filenames: Vec<String>,
+    outcome: Value,
+    blocked: Option<String>,
+}
+
+pub fn kept(n: Option<i64>) -> Result<(),client::Failure> {
+    let missing = || (2, "this command is for an agent workriver started; the user acts on the page".to_string());
+    let token = std::env::var("WORKRIVER_TOKEN").ok().filter(|t| !t.is_empty()).ok_or_else(missing)?;
+    let token = Secret::read(token).ok_or_else(client::ended)?;
+    let port = std::env::var("WORKRIVER_PORT").ok().and_then(|s| s.parse().ok()).ok_or_else(missing)?;
+    let get = |path: &str| client::request(port,&token,path,None);
+    let mut out = io::stdout().lock();
+    if let Some(n) = n {
+        let row: Receipt = serde_json::from_value(get(&format!("/api/kept/{n}"))?).map_err(|_|client::failed())?;
+        return row.write(&mut out,n).or_else(output_error)
+    }
+    let mut after = 0;
+    loop {
+        let rows: Vec<(i64,String)> = serde_json::from_value(get(&format!("/api/kept?after={after}"))?).map_err(|_|client::failed())?;
+        if rows.is_empty() { return Ok(()) }
+        for (seq,operation) in rows {
+            if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
+            after = seq;
+        }
+    }
+}
+
+fn output_error(e: io::Error) -> Result<(),client::Failure> {
+    if e.kind() == io::ErrorKind::BrokenPipe { return Ok(()) }
+    Err((5,format!("cannot write to standard output: {e}")))
+}
+
+impl Receipt {
+    fn write(self, out: &mut impl Write, n: i64) -> io::Result<()> {
+        write!(out,"{n} {} start {} {} bytes",self.operation,self.generation,self.size)?;
+        for mut name in self.filenames {
+            name.retain(|c| !c.is_control() && !matches!(c,'\u{2028}'|'\u{2029}'));
+            write!(out," {name:?}")?;
+        }
+        let result = &self.outcome;
+        if let Some(reason) = result["refused"].as_str() {
+            writeln!(out," refused: {reason}")?;
+        } else if let Some(value) = result.get("recorded") {
+            write!(out," recorded")?;
+            fields(out,value)?;
+            writeln!(out)?;
+        } else {
+            writeln!(out," no answer yet. It may already be recorded.")?;
+            if let Some(reason) = self.blocked { writeln!(out,"{reason}")?; }
+        }
+        Ok(())
+    }
+}
+
+// The saved result is an id, a list of ids, a state or the fields of a receipt.
+fn fields(out: &mut impl Write, value: &Value) -> io::Result<()> {
+    match value {
+        Value::Null => {}
+        Value::String(text) => write!(out," {text}")?,
+        Value::Array(items) => for item in items { fields(out,item)?; },
+        Value::Object(items) => for (key,v) in items { write!(out," {key}")?; fields(out,v)?; },
+        other => write!(out," {other}")?,
+    }
+    Ok(())
+}

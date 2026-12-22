@@ -1,13 +1,16 @@
 // Real commits and the first frame showing the corresponding row, on one clock.
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { linkSync, closeSync, openSync, readSync, watch, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from "node:timers/promises"
 import { tmpdir, loadavg } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BINARY, freePort } from '../e2e/daemon'
+import { card, untilEvent } from './copyTrace'
+import { prepare, start as restart, leads, feed, outcomes, writeSettings } from './approvalLoad'
+import { arch, cpus, platform, release, totalmem } from 'node:os'
 import { history } from './behind'
 import { own, traffic } from './messages'
 import { target, report, stats, p95, yearData } from './measure'
@@ -89,8 +92,8 @@ async function finish() {
     if (!shared) rmSync(join(data, '..'), { recursive: true })
   }
 }
-test.beforeAll(async () => { if (mode && mode !== 'card') await setup() })
-test.afterAll(async () => { if (mode && mode !== 'card') await finish() })
+test.beforeAll(async () => { if (mode && mode !== 'card' && mode !== 'resend') await setup() })
+test.afterAll(async () => { if (mode && mode !== 'card' && mode !== 'resend') await finish() })
 
 async function open(page: Page, output: boolean) {
   const u = new URL(t.d.code())
@@ -133,37 +136,7 @@ async function other(page: Page) {
   return { id: seen.id, at: seen.at, ms: seen.at - Number(marks[0][0]) }
 }
 
-// Observe the successful commit before asking for exactly this row. Watch
-// before checking so the notification cannot be lost between check and wait.
-function untilMark(done: (event: string[]) => boolean) {
-  return new Promise<void>((resolve, reject) => {
-    const path = trace('events')
-    const fd = openSync(path, 'r')
-    const buffer = Buffer.alloc(16384)
-    let partial = ''
-    const changes = watch(path, read)
-    function read() {
-      try {
-        for (;;) {
-          const n = readSync(fd, buffer)
-          if (!n) return
-          const lines = (partial + buffer.toString('utf8', 0, n)).split('\n')
-          partial = lines.pop()!
-          for (const line of lines) {
-            const event = line.split(' ')
-            if (['failed', 'retry'].includes(event[1])) throw Error(line)
-            if (done(event)) {
-              changes.close()
-              closeSync(fd)
-              return resolve()
-            }
-          }
-        }
-      } catch (e) { changes.close(); closeSync(fd); reject(e) }
-    }
-    read()
-  })
-}
+const untilMark = (done: (event: string[]) => boolean) => untilEvent(trace('events'), done, t.exited)
 
 async function reply(page: Page | undefined, previous?: string) {
   const hold = previous !== undefined
@@ -231,36 +204,6 @@ test('calibrate commits and reject a wrong row', async ({ page, browserName }) =
   expect(blocked.held).toBeGreaterThan(0)
   expect(blocked.copy).toBeGreaterThanOrEqual(blocked.held)
 })
-
-function card(page: Page, kind: string) {
-  return page.evaluate(kind => new Promise<{ card: string; first: number; ready: number }>((ok, fail) => {
-    const existing = new Set([...document.querySelectorAll('[data-message]')].map(e => e.getAttribute('data-message')))
-    let first: number | undefined
-    let id: string | undefined
-    const look = () => {
-      const e = [...document.querySelectorAll('[data-card="approval"]')].find(e => {
-        const m = e.closest<HTMLElement>('[data-message]')!.dataset.message
-        return !existing.has(m!) && (!id || m === id) && e.querySelector('[data-ask="' + kind + '"]')
-      })
-      if (!e && id) return fail(Error('pending card disappeared: ' + id))
-      if (e) {
-        const button = e.querySelector<HTMLButtonElement>('[data-options] button[data-option="accept"]')
-        const r = button?.getBoundingClientRect()
-        const visible = r && button?.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-        const box = e.getBoundingClientRect()
-        if (box.height && e.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
-          first ??= Date.now()
-          id = e.closest<HTMLElement>('[data-message]')!.dataset.message!
-        }
-        if (first !== undefined && id && visible && button) {
-          if (!button.disabled && e.querySelector(kind === 'file' ? '[data-change=""]' : '[data-tool]')) return ok({ card: id, first, ready: Date.now() })
-        }
-      }
-      requestAnimationFrame(look)
-    }
-    requestAnimationFrame(look)
-  }), kind)
-}
 
 async function approval(page: Page | undefined, kind: string) {
   if (page) await open(page, false)
@@ -400,10 +343,10 @@ async function closeAnother() {
   const { thing_id } = one(main(), "SELECT thing_id FROM delivery WHERE kind='close' AND agent_id=? AND generation=?", recipient.id, String(recipient.generation))
   const at = (k: string, key: string) => Number(events().find(([,kind,id]) => kind === k && key === id)?.[0])
   const sent = () => at('close', 'close:' + thing_id)
-  await expect.poll(sent).toBeGreaterThan(0)
+  await untilMark(([, k, id]) => k === 'close' && id === 'close:' + thing_id)
   const commit = at('closing', String(thing_id))
   expect(sent()).toBeGreaterThanOrEqual(commit)
-  return { commit, ms: sent() - commit }
+  return { id: thing_id, commit, ms: sent() - commit }
 }
 
 async function overlap() {
@@ -515,7 +458,7 @@ test('main writes', async () => {
 // Under load a fixed-length turn can end before the page draws its first
 // working frame. Stop the held turn only after both observations.
 async function messagePair(page: Page, end = Infinity) {
-  const hold = mode === 'traffic'
+  const hold = mode === 'traffic' || mode === 'resend'
   const mine = await own(page, end, hold)
   const otherSession = Date.now() < end ? await other(page) : undefined
   if (hold && mine.id) {
@@ -614,4 +557,63 @@ test('short message and close during catch-up', async () => {
   expect(h.pages.some(e => Number(e[0]) > before && Number(e[0]) < done)).toBeTruthy()
   report({ item: 'overlap', count, rows, close, sentToCommit: commit - sent, sentToAnswer: done - sent,
     rowsBehindAtClose: h.lag(close.commit), rowsBehindAtPost: h.lag(commit), catchUpMs: h.catchUpMs, remainingMs: h.last - done })
+})
+
+test('messages, close and one more command during resend', async ({ page, browserName }) => {
+  test.skip(mode !== 'resend')
+  test.setTimeout(0)
+  const dir = mkdtempSync(join(tmpdir(), 'cp-'))
+  data = join(dir, 'data')
+  const out = process.env.SAMPLE_DIR!
+  try {
+    mkdirSync(join(dir, 'home'))
+    execFileSync(BINARY, ['seed', '--data', data, '--profile', 'small', '--seed', '1'])
+    const each = Number(process.env.COMMANDS)
+    const batch = await prepare(data, out, count, each, false)
+    const { writer, load, fifo } = batch
+    heads = history(data, writer.id, count, rows, false, load.workers)
+    writeFileSync(batch.log, '')
+    writeFileSync(trace('resend'), '')
+    fifo('resume')
+    t = await restart(data)
+    finished = false
+    await Promise.race([measureTraffic(), t.exited!])
+    async function measureTraffic() {
+      await untilMark(([, k]) => k === 'walked')
+      await leads(t, [batch.a.id, writer.id])
+      a = (await t.d.api.get('/api/agents/' + batch.a.id)).agent
+      await open(page, false)
+      await writeFile(trace('resume'), 'go')
+      await untilMark(([, k]) => k === 'saved')
+      await untilMark(([, k, id, n]) => k === 'copy' && +n > heads.get(id)! - rows)
+      const seq = count * each + 1
+      const extra = await feed(t, writer, load.entries, 1)
+      expect(extra.gaps).toEqual([])
+      const close = await closeAnother()
+      const pairs = []
+      for (let i = 0; i < (smoke ? 4 : 53); i++) {
+        await idle()
+        const { mine, otherSession } = await messagePair(page)
+        pairs.push({ ...mine, otherSession })
+      }
+      const waiting = new Map(heads)
+      let saved = 0
+      await untilMark(([, k, id, n]) => {
+        if (k === 'left') throw Error('unexpected disconnect')
+        if (k === 'saved') expect(+id).toBe(++saved)
+        if (k === 'copy' && +n >= waiting.get(id)!) waiting.delete(id)
+        return !waiting.size && saved === seq
+      })
+      const { commands, expected } = outcomes(data, load.entries)
+      expect(commands).toEqual(expected)
+      writeFileSync(join(out, 'traffic.json'), JSON.stringify({
+        browserName, smoke, settings: writeSettings(trace()), platform: platform(), release: release(),
+        arch: arch(), cpus: cpus().length, memory: totalmem(), heads: Object.fromEntries(heads), rows, count, each,
+        begin: extra.start, received: extra.end, seq, close, pairs, commands, expected,
+      }))
+    }
+  } finally {
+    if (!finished) await t.stop()
+    rmSync(dir, { recursive: true })
+  }
 })

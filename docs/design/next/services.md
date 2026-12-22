@@ -145,7 +145,7 @@ flowchart TB
 | Page service → data service | — | Function calls in one process | The page service passes the caller's session or token; the data service's entry turns it into a principal | — |
 | Machine service → data service | The machine service (U17) | Section 4.1 | The machine's id, which the user gives it at the join (S8). It is not a secret: under U9 nothing here guards against a machine, and the socket file is in the account's private directory | Section 5.3 |
 | Sidecar → machine service | The sidecar | The frames of sidecar.md section 3, as built (U15) | Its token, as built. The machine service passes it to the data service, which decides | The sidecar tries again, as built |
-| Agent's command line → machine service | The command | A request | The agent's token, passed on to the data service | Section 7 |
+| Agent's command line → machine service | The command | A request | The agent's token. Only a forwarded read passes it on. A kept write names the agent and start from its row | Section 7 |
 
 **Whom the data trusts (user, U9).** A joined machine means the account workriver runs
 under there, and so every process of that account. An ssh login on the always-on machine
@@ -273,7 +273,7 @@ is never a second way in.
 |---|---|
 | The machine: id, name, `active` or `removed`, when it was last heard | Made by the user's act. Only an `active` machine is served |
 | The start of its machine service that was last handled | S8; section 5.3 |
-| How far its kept commands are applied: the command table's identity and a `seq`; and beside it the outcome of that last command | S3, S8; section 7 (L3) |
+| How far its kept commands are applied, by table and `seq`, with the last command's mark and outcome | S3, S8, section 7 (L3) |
 | Per agent, how far its sidecar's notices are applied: the file's identity and a `seq` | S3; sidecar.md 3.5, with one position per agent |
 | Per agent and file, how far its output is stored | S3, S8. Kept in the output file, beside the rows it guards |
 | What is owed to the machine | No table: read from the rows each time (S4) |
@@ -457,37 +457,130 @@ refusal also says that work not pushed stays on the removed machine.
 
 ## 7. An agent's commands
 
-**From L3 an agent's command line talks to its own machine's service, which passes
-the command on** ([runtime.md](runtime.md) section 1, S3 above).
+**Built in L3.** In both builds the machine listens on loopback for
+its agents and sidecars. It keeps and sends the 41 writes in
+permissions.md section 2 (machines.md 3.3, M6). It passes on the listed
+reads except for R25, which it answers itself. The agent client and
+`workriver kept [N]` are built. The other commands follow in
+[agents-cli.md](agents-cli.md). The page and M6 share the write
+handlers, including the post's file parser, limits and attachment storage.
+The page still takes the caller's credential and reads the row back after
+commit. M6 carries the command in the request's caller, also when the
+handler goes to a blocking thread.
+
+The two-service tests in machines.md 12.1 exercise this path through
+a disconnect, an incomplete request and restarts on either side of the
+commits. They check a closed sender at replay, the original author after
+a machine restart and the two agents' lookups when a mark differs.
+During a pause they check that M7 stores new output while M6 keeps its
+place and waits for a decision.
+
+**From L3 an agent's command line talks only to its own machine service** ([runtime.md](runtime.md) section 1, S3 above).
 
 **A command that writes is an event: a row of the machine's command table first, whether
-the data service can be reached or not.** A row holds its `seq`, the request, **the agent
-that gave it and the number of the start it was given under**, and its outcome when it
-has one. The machine service knows both from the token the command came with, since it
+the data service can be reached or not.** A row holds its `seq`, a fresh mark, the request's
+operation, method, path, content type, size and file names, its body until the outcome
+is saved, **the agent that gave it and the number of the start it was given under**,
+and its outcome when it has one. The machine service knows both from the token the command came with, since it
 was given each start's tokens with the order to start it; the token itself is not kept.
 
-1. The machine service sends commands one at a time, in `seq` order, each with the
-   table's identity and its `seq`.
+1. On 2026-12-20 the manager kept the opening order of machines.md 3.4
+   for commands. The service binds the machine and sends `opened`. On receipt the machine marks the link connected
+   and starts the walk. Only then does it send commands, one at a time in
+   `seq` order, each with the
+   table's identity, its `seq` and the mark made with the row. Each command gets a fresh mark
+   (machines.md 3.3). Sending the row again keeps it. Until the link
+   is connected a write gets its local number. The measurements keep
+   the opening send, binding, receipt of `opened` and connection separate
+   ([perf.md section 5.1](perf.md#51-approval-during-replay)).
 2. The data service applies each once, in its own unit, which also moves the position
    and writes the outcome beside it: `recorded` with the result, or `refused` with the
    reason. The answer is the outcome. **Asked again for the command at the position, it
-   gives that outcome.** One outcome is kept per machine: the next command's unit
+   gives that outcome if the mark matches.** One outcome is kept per machine: the next command's unit
    replaces it, and that the machine sends the next command says it holds this one's.
-3. The machine service writes the outcome into the row and answers the caller if it
-   still waits.
+3. The machine service writes the outcome into the row and clears the body
+   in the same commit. Only then may it send the next number.
+
+The insert, the choice of who waits, a cut and the local save take turns
+under one lock. The caller of a new head on a connected machine waits
+for one attempt. A cut before the save gives it the number. A cut after
+the save cannot take the answer back. A later caller behind that head
+gets its own number at once. Losing the machine itself before it answers
+can leave the caller without even a number. The result is unknown.
+The caller should check its kept commands before doing anything more.
+
+The machine watches the link and listens for new rows before looking for
+work. Only one command is in flight. The machine reads its original body
+from the first unanswered row. A new connection starts there too. Without
+a waiting caller, including after restart, the machine sends `kept: true`.
+An unfinished exchange or a failed local save leaves that same row first.
+For a temporary failure the next attempt uses the link's backoff and the
+output walk's wait for the earliest retry. An order error (409) stops
+commands for the rest of that connection. Output continues. The machine
+tries the same head again on a new connection. A 401 (wrong machine,
+table or agent) is retried like a temporary failure; the head stays first.
+No one waits for an agent to write another row.
+
+The machine has no separate advance notice of a pause. A 503 during
+a pause or a 404 from an older service leaves the same command first.
+A 409 gives the reason in the machine log and on each agent's own pending
+rows. While a gap or a different mark blocks the head, later writes stay
+kept on this machine, even after restart. Other machines and the page
+can still write. On reconnect the machine asks for the same number and
+mark. A reply on the old link cannot answer a new row. See the
+[table of answers](machines.md#33-how-the-machine-is-known-and-the-two-checks-c2).
+
+The server checks the machine, table, sender's machine and position before
+dispatch and again in the write, under the writer's pause check. Only the
+next command runs. Each operation opens one unit. For M6 the same unit
+saves the position, mark and the operation's return value as JSON. This
+can be null for a change with no return value, an id, a number, a status,
+the finding ids of a delivery, or the intent id, display number and card
+id of a started to-do. A repeated draft returns its message id, and a
+close already accounted for returns `already_closed`, even though neither
+writes another delivery. Stop and close answer when the order is recorded,
+without waiting for execution. Only a committed result is given to M6.
+The page read cannot change it. A repeat needs no live token or second
+business write, even after the sender closes.
+
+Any fault that may pass (503) leaves the command without a decision.
+This includes a pause, a failed read, a full disk and a file that could
+not be stored. The manager classified a transaction lost to SQLite's
+own rollback the same way. Nothing committed, so the same command can
+still succeed. A decision already committed stands even if readback fails.
+
+If the command itself fails, including a bad body, a missing operation,
+a refused write or a handler that panics, another unit checks again. It
+records a refusal only for the next number. A copy that committed first
+wins. If this unit cannot commit, the sender still needs an answer.
+
+A refusal goes straight back to a waiting caller. If the caller has left
+or a cut has given it the number by the time the machine takes the lock
+to save that direct refusal, the machine leaves the row unanswered and
+sends it again with `kept: true`. A checked success can still be saved
+after a cut. Once the machine hands the answer to the caller's request,
+losing the HTTP reply leaves the result unknown to the caller.
+
+With `kept: true`, a refusal also posts one system
+message addressed to that agent, even if closed. It says which number
+was refused and how to read the reason. A blind reviewer's message stays
+in the review thread. The notice, its delivery and the fact it was sent
+commit together. The same unit can add just this notice on a repeat after
+a lost refusal. A success never needs one.
 
 | What happens | The caller is told | Then |
 |---|---|---|
 | The data service answers | The answer | — |
-| It cannot be reached, or the answer does not come | **"kept on this machine as number N; not recorded yet"**, with an exit status of its own | Sent when the connection is back, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
-| The command's unit fails | The outcome below | At once another unit moves the position and writes the outcome `refused`, "could not be applied", with the error; the commands after it go on. If that unit cannot commit either, the store commits nothing: nothing is promised, every command waits, and each is tried again when the machine sends it again |
-| The machine was removed | "This machine was removed" | Rows already kept are left as they are; one without an outcome shows "no answer; it may or may not have been recorded" |
-| A read while cut off | It fails at once: "this machine is cut off" | Nothing is kept |
+| The machine cannot reach the data service, earlier work is pending, or this attempt gives no saved decision | The local number and an unconfirmed result. The write may already have committed | Sent in order, marked as kept. Recorded: nothing more; the result is read with `workriver kept N`. **Refused: its agent is told by one notice** (U3) |
+| The command itself fails | Its decision once saved | The second unit described above records the reason or finds an earlier decision. If neither can be returned, the machine still needs the answer to this command |
+| The machine was removed (L4) | "This machine was removed" | Rows already kept are left as they are. One without an outcome shows `no answer yet. It may already be recorded.` |
+| A forwarded read while cut off | The machine returns 503 when it knows the link is down | Nothing is kept |
+| A local lookup (R25) | The list or one receipt, even during a cut | The lookup adds no row |
 
 - **No command takes effect locally.** A worker's command given while cut off reaches its
   teamlead when the connection is back, also when both are on the same machine.
 - **What a machine can promise about an agent that is cut off**: a write is kept and its
-  caller told so; a read fails and says why; nothing new is given to it, and what it was
+  caller told so. A read of the data service fails. Nothing new is given to it, and what it was
   given goes on. What the harness
   does with that is its own.
 - **A kept command is authorized at the apply, as the agent that gave it** (S8). A token
@@ -497,8 +590,11 @@ was given each start's tokens with the order to start it; the token itself is no
   cut off is applied after an upgrade or a restart of its machine like anything else.
   Whether the agent may do it is judged as it is then: a command of an agent closed since
   is refused as any command of a closed agent is.
-- `workriver kept` shows a caller its own commands only: the rows of the agent whose
-  token it is asked with.
+- `workriver kept` lists only the caller's commands, across starts on this
+  machine. `workriver kept N` shows the receipt and the whole saved result
+  or the absence of an answer. Neither read returns the request body.
+  See [R25](permissions.md#6-reads) for a missing receipt and
+  [agents-cli.md section 3](agents-cli.md#3-what-a-command-prints) for wording and exits.
 
 ## 8. The output
 
@@ -552,17 +648,21 @@ was given each start's tokens with the order to start it; the token itself is no
   accepted the review's rule for the walk. An unavailable old batch
   retries as one batch. Both it and a retried old page stay in the old
   queue and leave other turns free during backoff.
-- **Output yields to everything else**. Before each turn the sender waits for
-  the machine's report queue to be empty. It compares the sidecar children
-  the machine tracks first. Then each agent at work gets one page or piece
-  and the old queue gets one entry, either a compare batch or a page or
-  piece of an old file. Repeat even if the agents at work keep writing.
-  Commands, closes and notices go first between turns. A compare already
-  in flight costs at most one batch before that check, including up to
-  500 local reads, one comparison request, a commit and one report per
-  unreadable file. This gives no time bound. There is no bound on how
-  far output can fall behind. An approval waits its turn
-  with the rest of the file.
+- **One ready command, one page in turn** (proposed by the step's plan,
+  accepted with it as a whole, machines.md 3.3). The manager
+  kept reports, heartbeats, closes and sidecar frames ahead of both on
+  2026-12-20. Before either turn the machine checks its uplink queue.
+  Choosing a turn gives the other side the next choice, even on failure.
+  A transfer in progress or waiting to retry has no claim on that choice.
+  A command can go during a page and pages can go while the command waits
+  for its answer. Neither interrupts the other. There is no time bound.
+- The manager kept the order within output. Compare the children the machine
+  tracks first. Then give each ready agent at work one page or piece and
+  take one entry from the old queue. Repeat even if those at work keep
+  writing. One page, one piece or one Compare batch of up to 500 starts
+  counts as one output turn. During a pause of work writes, M6 waits and
+  M7 keeps taking pages (manager, 2026-12-21). An approval waits with the
+  rest of its file. See [perf.md](perf.md) 5.1 for the measured wait.
 - While an agent's machine is cut off, its output is shown up to the last row that
   arrived.
 
@@ -584,7 +684,7 @@ output of every agent of every machine.
 | Case | What happens | What is lost |
 |---|---|---|
 | A laptop closes that only shows the page, or its ssh forward ends | Nothing. Agents work on; what needs the user gathers. The client says in its own bar that it cannot reach the page service; the page stays and recovers by itself when it can (U25) | Nothing |
-| A machine with agents is cut off (a laptop closed, a network gone) | Section 6.3 for the data service, section 5.3 for its sidecars, section 7 for its agents. When it is back: kept commands in order (L3), notices from their position, output behind everything else (L2) | Nothing recorded. Agents on that machine do not reach each other meanwhile |
+| A machine with agents is cut off (a laptop closed, a network gone) | Section 6.3 for the data service, section 5.3 for its sidecars, section 7 for its agents. When it is back: notices from their position, kept commands in order alternating with output (sections 7 and 8.1) | Nothing recorded. Agents on that machine do not reach each other meanwhile |
 | A machine restarts while cut off | Its sidecars and harnesses end with it. Its files stay. From L3 these include kept commands, applied when it is back. When its machine service is back it is a machine service that started again (section 5.3) | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
 | A machine service restarts (an upgrade, a crash) | Its sidecars restart with it and resume their sessions (U15). From L3 commands kept before the restart are applied as before | The turns that were running there; an entry begun and without its evidence ends `unknown` when the agent's next start opens the file |
 | **A machine's ssh authentication has expired** (every 20 hours on the working machines, U24) | Its machine service cannot open a new connection: it is a machine cut off, the row above, and after 2 minutes a line under "needs you". The user authenticates on that machine; the machine service's next try connects. Whether a connection already open outlives the expiry is not known | Nothing recorded |

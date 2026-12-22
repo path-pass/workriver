@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
@@ -24,21 +23,27 @@ use crate::ids::{IntentId, MachineId, ProjectId, TaskId};
 use crate::views;
 use crate::work::{self, IntentEdit, NewIntent};
 
-pub(super) fn routes() -> Router<Arc<Entry>> {
-    Router::new()
-        .route("/api/intents/{id}", get(one))
-        .route("/api/intents/{id}/tasks", get(tasks))
-        .route("/api/tasks/{id}", get(task))
-        .route("/api/projects/{id}/intents", post(add))
-        .route("/api/intents/{id}/edit", post(edit))
-        .route("/api/intents/{id}/lead", post(lead))
-        .route("/api/intents/{id}/rank", post(rank))
-        .route("/api/intents/{id}/delegate", post(delegate))
-        .route("/api/intents/{id}/start-again", post(start_again))
-        .route("/api/intents/{id}/abandon", post(abandon))
-        .route("/api/intents/{id}/supersede", post(supersede))
-        .route("/api/intents/{id}/split", post(split))
-        .route("/api/intents/{id}/done", post(done))
+pub(super) fn reads() -> super::Operations {
+    vec![
+        ("/api/intents/{id}", get(one)),
+        ("/api/intents/{id}/tasks", get(tasks)),
+        ("/api/tasks/{id}", get(task)),
+    ]
+}
+
+pub(super) fn writes() -> super::Operations {
+    vec![
+        ("/api/projects/{id}/intents", post(add)),
+        ("/api/intents/{id}/edit", post(edit)),
+        ("/api/intents/{id}/lead", post(lead)),
+        ("/api/intents/{id}/rank", post(rank)),
+        ("/api/intents/{id}/delegate", post(delegate)),
+        ("/api/intents/{id}/start-again", post(start_again)),
+        ("/api/intents/{id}/abandon", post(abandon)),
+        ("/api/intents/{id}/supersede", post(supersede)),
+        ("/api/intents/{id}/split", post(split)),
+        ("/api/intents/{id}/done", post(done)),
+    ]
 }
 
 fn intent_id(s: &str) -> Result<IntentId, Refusal> {

@@ -240,17 +240,21 @@ fn post<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mu
 pub fn card<B: AgentsStore + WorkStore + ChatStore>(b: &B, chat: &Chat<B>, unit: &mut B::Unit<'_>, agent: &AgentId, approval: &ApprovalId, text: &str) -> Result<MessageId, Error> {
     let view = B::view(unit);
     let a = b.agent(O, view, agent)?.ok_or_else(|| broken(format!("agent {agent} is not here")))?;
-    let place = match &a.blind {
+    let place = notice_place(b, view, &a)?;
+    let record = crate::work::RecordKind::Approval.record(approval);
+    post(b, chat, unit, &place, Recipient::Human, text, record)
+}
+
+fn notice_place<B: WorkStore>(b: &B, view: &B::View<'_>, a: &Agent) -> Result<Place, Fault> {
+    Ok(match &a.blind {
         // Its review's thread, from the task its row names, as access reads it: whatever the
         // task's state, it is the one place a blind worker's things live.
         Some(task) => {
             let t = work::blind_review(b, view, task)?;
             Place::thread(Channel::Intent(t.intent), t.thread_root)
         }
-        None => place_for(b, view, &a)?.0,
-    };
-    let record = crate::work::RecordKind::Approval.record(approval);
-    post(b, chat, unit, &place, Recipient::Human, text, record)
+        None => place_for(b, view, a)?.0,
+    })
 }
 
 /// `agents` over one backend, with what `node` gives it.
@@ -938,7 +942,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// Writes the worker's row `starting`, the launch's claim; X25 spawns it. Assigns no task.
     pub fn start_worker(&self, c: &Caller<'_, B>, intent: &IntentId, new: &NewWorker) -> Result<AgentId, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let i = found("intent", intent, work::intent(self.b, view, intent)?)?;
@@ -956,7 +960,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// generation.
     pub fn resume(&self, c: &Caller<'_, B>, id: &AgentId) -> Result<u32, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
@@ -984,7 +988,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// returns. Whether that turn runs is the sidecar's to say (delivery.md 7).
     pub fn stop_turn(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32, turn: u32) -> Result<ActionId, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
@@ -1015,7 +1019,7 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
     /// delivery written, and its arrival is all there is of it (delivery.md section 4).
     pub fn close(&self, c: &Caller<'_, B>, id: &AgentId, generation: u32) -> Result<CloseAccepted, Error> {
         let me = self.me();
-        self.b.write(|unit| {
+        c.write(self.b, |unit| {
             let view = B::view(unit);
             let p = c.principal(view)?;
             let a = self.row(view, id)?;
@@ -1262,6 +1266,13 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + ProjectsStore + Ch
             frame => Event::Frame { conn, frame },
         };
         Ok((agent, event))
+    }
+
+    /// A kept refusal goes to the sender itself, even after a close.
+    pub(crate) fn refused_command(&self, unit: &mut B::Unit<'_>, a: &Agent, seq: i64) -> Result<(), Error> {
+        let place = notice_place(self.b, B::view(unit), a)?;
+        self.post(unit, &place, Recipient::Agent(a.id.clone()),
+            &format!("Command {seq} was refused. See workriver kept {seq}."), a)
     }
 
     /// A system message about `a` to the one who decides (chat.md 7: an agent stopped,

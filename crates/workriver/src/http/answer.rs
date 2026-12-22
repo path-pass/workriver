@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 use crate::store::Sqlite;
+use crate::link::server::command::Kept;
 use workriver_unit::{Fault, FaultKind};
 
 use super::Entry;
@@ -198,9 +199,9 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim)
 }
 
-/// Who calls: a caller made from the request's bearer token at the entry, not yet bound; the
-/// module function it is handed binds it in its own unit or view. A request with no token, or
-/// a token that is nobody, is refused here.
+/// A caller made from the bearer token or the machine entry's kept command.
+/// The module binds it in its own unit or view. Only a kept command can
+/// reach a handler without a token.
 pub struct Called {
     pub caller: Caller<'static, Sqlite>,
     /// The token as given: signing out names it.
@@ -211,12 +212,18 @@ impl FromRequestParts<Arc<Entry>> for Called {
     type Rejection = Refusal;
 
     async fn from_request_parts(head: &mut Head, e: &Arc<Entry>) -> Result<Called, Refusal> {
+        if let Some(k) = head.extensions.get::<Arc<Kept>>() {
+            return Ok(Called { caller: Caller::kept(k.clone(), e.parts.facts), token: String::new() })
+        }
         let Some(token) = bearer(&head.headers).map(str::to_string) else {
             return Err(Refusal::not_authenticated("http.no_bearer", "this needs a bearer token: sign in"));
         };
         let (b, facts) = (e.parts.b, e.parts.facts);
         let given = token.clone();
         let credential = blocking(move || access::authenticate(b, &given).map_err(Refusal::from)).await?;
+        if head.extensions.get::<super::AgentRead>().is_some() && !matches!(credential.bound(), access::Bound::Agent { .. }) {
+            return Err(Refusal::not_authenticated("http.no_bearer", "this needs an agent token"));
+        }
         Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token })
     }
 }
@@ -247,6 +254,11 @@ pub const POST_ROUTE: &str = "/api/chat/post";
 /// A post's budget, files and all: its most bytes and how long its body may take (page.md
 /// 14.2). The user is asked; until answered, this one constant.
 pub const POST_BUDGET: (usize, Duration) = (32 << 20, Duration::from_secs(60));
+
+pub(crate) fn command_budget(path: &str) -> (usize, Duration) {
+    if path == POST_ROUTE { POST_BUDGET } else { (BODY_MOST, BODY_WITHIN) }
+}
+
 /// The most files a post has, and the most bytes of a file's name (page.md 14.2): a message's
 /// files are read whole with it in every page. Provisional until the user says the numbers.
 pub const MOST_FILES: usize = 20;
@@ -256,7 +268,8 @@ pub const MOST_NAME: usize = 255;
 /// check [`Called`] makes, made here before any of the body is read), every route's for any
 /// other request, a post without a token included. A token that names nobody is refused as
 /// [`Called`] refuses it.
-async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap) -> Result<(usize, Duration), Refusal> {
+async fn budget(e: &Arc<Entry>, path: &str, headers: &HeaderMap, kept: bool) -> Result<(usize, Duration), Refusal> {
+    if path == POST_ROUTE && kept { return Ok(POST_BUDGET) }
     let Some(token) = bearer(headers).filter(|_| path == POST_ROUTE).map(str::to_string) else {
         return Ok((BODY_MOST, BODY_WITHIN));
     };
@@ -312,7 +325,7 @@ async fn checked(State(e): State<Arc<Entry>>, request: Request, next: Next) -> R
         return Refusal::new(StatusCode::FORBIDDEN, "not_allowed", "http.host_not_loopback", "this service answers only to 127.0.0.1, localhost or [::1]").into_response();
     }
     let api = is_api(request.uri().path());
-    let (most, within) = match budget(&e, request.uri().path(), request.headers()).await {
+    let (most, within) = match budget(&e, request.uri().path(), request.headers(), request.extensions().get::<Arc<Kept>>().is_some()).await {
         Ok(b) => b,
         Err(refused) => return refused.into_response(),
     };

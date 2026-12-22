@@ -870,7 +870,25 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   `static.crates.io` (`cargo fetch --locked`). Only `ACCEPT_PAGE=1` at creation adds
   `nodejs.org` and `registry.npmjs.org` (setup.sh's Node 24.16.0, pnpm 12.18.0 and the
   frozen web lockfile, install scripts off). The proxy checks the CONNECT name and port.
-  It cannot see what passes through a tunnel to a shared CDN. No browser installation.
+  It cannot see what passes through a tunnel to a shared CDN.
+- For [approval timing and traffic during replay](perf.md#51-approval-during-replay) the manager adds `ACCEPT_BROWSER=1` alongside
+  `ACCEPT_PAGE=1` at creation. The manifest keeps both. Root installs the 21 Chromium
+  libraries and 12 shared tools and fonts from Ubuntu's archive. The list in
+  [build_setup](../../../crates/workriver-sidecar/tests/accept/machine/ec2.sh) follows
+  Playwright 1.65.2's `ubuntu24.04-arm64` groups `chromium` and `tools`.
+  The proxy adds `cdn.playwright.dev`, [Chrome for Testing's redirect](https://github.com/microsoft/playwright/issues/39934)
+  to `storage.googleapis.com` and the FFmpeg mirror `playwright.download.prss.microsoft.com`.
+  On each `put`, once pnpm has installed the checkout's own CLI, `wrbuild` runs
+  `node_modules/.bin/playwright install chromium` through that proxy. Playwright pins Chrome
+  and its headless shell to 159.0.8154.6 (1255) and FFmpeg to 1013. It checks the download
+  length for non-chunked replies and unpacks the archives. There is no pinned checksum.
+  Before launch, the offline unit as `wrbuild` prints SHA-256 digests of the installed
+  chrome-headless-shell, chrome and ffmpeg-linux into `steps/put.out` and saves the same
+  list in `.local/perf/approvals/browser.sha256`. The runner copies it into each approval group.
+  These identify what was installed. They do not authenticate the downloads.
+  Before `put` records success the offline run unit opens a blank page and closes Chromium.
+  Like the measurement it uses Playwright's default (`--no-sandbox`). Use only our own page.
+  A compromised renderer could act as `wrbuild` inside the unit, including writing the checkout.
 - The manager kept the proxy and chose to test isolation on the guest. Each build create
   ends setup with a root DNS and direct HTTPS control for `static.crates.io`. Given that
   same IPv4 address, `wrbuild` must fail to connect directly. It must also fail to
@@ -881,8 +899,9 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   the build user's home directory (`/home/wrbuild`). Failure stops creation with `destroy now`.
 - `run --` takes literal arguments. Use Bash explicitly for a script. SSM retains the
   arguments. The build user runs offline with a private loopback. The command starts
-  with only `HOME=/home/wrbuild`, `CARGO_NET_OFFLINE=true` and `PATH` (the build user's
-  Cargo, Node and Git bin directories, then `/usr/bin` and `/bin`). No login shell
+  with `HOME=/home/wrbuild`, `CARGO_NET_OFFLINE=true` and `PATH` (the build user's
+  Cargo, Node and Git bin directories, then `/usr/bin` and `/bin`). Only the browser option
+  adds `PLAYWRIGHT_BROWSERS_PATH=/home/wrbuild/pw-browsers`, read-only here. No login shell
   supplies `SHELL` or `USER`. The unit leaves the open-file limit at systemd's default.
   `ACCEPT_SECONDS` defaults to 1800. GNU timeout sends TERM, then KILL after 5 s.
   A transient systemd service bounds the whole group and removes stragglers on exit.
@@ -900,8 +919,8 @@ failure run **destroy then verify** (section 5), until `verified=` is in the man
   section 3's extraction checks into `$W/open/fetch-*` (regular files and directories,
   200 MiB total). Keep secrets out of inputs and outputs.
 - `EC2_TEST_RECORD=/absolute/path bash "${E%.sh}_test.sh"` records the stand-in's build
-  calls. The stand-in cannot run the guest checks. They sample setup and the run unit
-  at creation only. They do not test each put, later changes to the rules, cron or at,
+  calls. The stand-in cannot run the guest checks. The isolation checks sample setup
+  and the run unit at creation only. They do not test later changes to the rules, cron or at,
   or distinguish a missing IPv6 route from a blocked connection. A second put after
   a build and process cleanup still need checking on the guest.
 
@@ -939,3 +958,149 @@ done; done
    system processes.
 2. Report median, p95, maximum and count ≥500000 µs per cell. This times one listing, not the full look.
 3. Keep the logs with commit and type. Destroy and verify as above even if the probe fails.
+
+### 10.2 Approval and replay jobs
+
+The manager runs one series at a time on one disposable builder. The
+[measurements](perf.md#51-approval-during-replay) use both services on
+that computer. Use the `E`, fresh `W` and `rig` function at the beginning
+of section 10. In place of the example jobs there, run these steps one
+at a time, checking each remote exit and its log. Keep one checkout and
+target throughout the series.
+
+```bash
+ACCEPT_PAGE=1 ACCEPT_BROWSER=1 ACCEPT_INSTANCE_TYPE=c7g.2xlarge ACCEPT_MAX_MIN=420 rig create build
+rig put HEAD
+B=.local/perf/approvals
+A=crates/workriver/tests/approval.sh
+R=crates/workriver/tests/resend-run.sh
+stage() { local seconds=$1; shift; ACCEPT_SECONDS=$seconds rig run -- bash "$R" "$@"; }
+stage 3600 prepare
+```
+
+Check the three browser digests and offline blank page in `steps/put.out`.
+Prepare builds the page, optimized development executable and process
+tests. It saves the test executable's path in `$B/process`. Allow at least
+four cores and 16 GiB of RAM and keep 20 GiB free on both the checkout
+and temporary filesystems after building. These are allowances. One day of source bodies for
+twenty agents use 636,843,540 bytes before the copy, rows,
+indexes, WAL and browser. A group runs one sample at a time.
+
+**Approval series.** Run check and smoke before any full groups. The
+independent calibration comes from the last row of `.local/perf/report.jsonl`.
+Each group has three rounds. Smoke has one with 6,000 rows and ten commands.
+
+```bash
+ACCEPT_SECONDS=900 rig run -- bash "$A" check
+ACCEPT_SECONDS=900 rig run -- bash "$A" smoke mixed 1 tool
+# Repeat for output, mixed, continuous × 0, 1, 20 × tool, file.
+mode=output agents=0 kind=tool seconds=900
+ACCEPT_SECONDS=$seconds rig run -- bash "$A" group "$mode" "$agents" "$kind"
+```
+
+Allow 900 seconds for zero or one behind. For twenty use 1800 for
+output, 3600 for mixed and 5400 for continuous. The 18 groups on
+2026-12-21 took 11,186 seconds in total, beyond the original 30–60
+minute estimate. Count setup, compilation, calibration, transfers and
+teardown separately. Fetch each group's `browser.sha256` and compare
+with put. Keep `calibration.json`, `summary.zh-CN.md`, `wall-seconds` and
+the round directories. Each has conditions in `run.json`, ordered service
+marks in `setup` and `events`, requests in `commands.json`, observations
+in `raw.json` and checked intervals in `checked.json`. To regenerate use
+`node crates/workriver/tests/approval-report.mjs DIR 3`. A missing round
+invalidates the group. Preserve `failure.txt` or `pending.json` on failure.
+
+**Replay and regression series.** On a fresh builder after prepare,
+run these jobs from short to long. See [the Linux runs](perf.md#linux-replay-and-regression-2026-12-22)
+and [traffic during replay](perf.md#traffic-during-replay) for the
+results, including which runs lacked overlap.
+Use the pinned Node 24.16.0, which loads the shared
+TypeScript trace checker directly. Smoke runs both replay checkers
+on constructed inputs, then `approval.sh resend smoke 1 mixed`. File,
+none, hour and day also call `approval.sh resend`. Traffic calls
+`approval.sh traffic`. Stop on failure and inspect the evidence. Fetch
+each printed result directory before going on. For the loops, run each
+stage separately with the same lifetime and exit checks.
+
+```bash
+stage 900 smoke
+stage 900 file 1 attachment
+stage 900 traffic smoke
+stage 1800 dev
+stage 900 disk
+stage 1200 page
+for n in 1 20; do
+  for mode in output commands mixed; do stage 900 none "$n" "$mode" || break 2; done
+done
+for n in 1 20; do
+  for mode in output commands mixed; do stage 1200 hour "$n" "$mode" || break 2; done
+done
+for mode in output commands mixed; do stage 1200 day 1 "$mode" || break; done
+stage 1200 day 20 output
+```
+
+Check the traffic summary for six agents with 72,000 rows and 480
+commands each in smoke and twenty with 324,000 rows and 2,160 commands
+each in full. Both queues must last through the last measured pair.
+See [traffic during replay](perf.md#traffic-during-replay) for the
+earlier sizes, the estimate for full and the measured overlap.
+
+After the first long group check all three rounds, all twenty histories
+through 4,320,000 added rows, zero synthetic commands, the two clocks,
+write settings, page waits and holds, and each service's peak against
+the matching hour. Keep `requests.json`, `events`, `raw.json`, `checked.json`,
+the summary, wall time and `comparison.zh-CN.md`. The runner compares
+only one complete hour with one complete day at the same count and mode.
+Exit 3 means the day completed but the runner could not select a unique
+pair. Check the reported group counts and paths. Regenerate a single
+group with `node crates/workriver/tests/resend.mjs DIR`. For a comparison,
+select the matching pair explicitly with
+`node crates/workriver/tests/resend.mjs HOUR_DIR DAY_DIR`.
+Check disk and memory and re-estimate the remaining time and cost before
+continuing.
+
+```bash
+ACCEPT_SECONDS=120 rig run -- bash -ec 'df -Pk . /tmp; free -m; du -sh target .local/perf/approvals'
+stage 1800 traffic full
+stage 2400 product
+stage 3600 links
+stage 4200 day 20 commands
+stage 4200 day 20 mixed
+stage 5400 workspace
+```
+
+For twenty agents check 28,800 commands and 2,880 refusal notices in
+both command runs. Check the mixed run's turn counts, event lines and
+file growth after shutdown against [section 5.2](perf.md#52-commands-and-output-together).
+Keep traffic's calibration, `events`, `traffic.json` and report. Recheck
+with `node crates/workriver/tests/resend-traffic.mjs DIR`. Distinguish
+a reported p95 miss from an invalid run. Check each regression's
+`run.log` against its summary, including four disk cases, two product
+checks and every control and case of machines.md 12.1. Workspace uses
+the CI soft limit of 1024 and no job or thread override.
+
+The manager assigned type checking, unit tests and Chromium traffic to
+this rig. The page stage explicitly skips end-to-end tests. Only Chromium
+is prepared and the rig does not provision the sqlite3 command used by
+`frontend/web/e2e/daemon.ts`. WebKit would also need the matching
+Playwright revision and its Ubuntu libraries. Run both end-to-end suites
+on the Mac before merge and in Linux CI after the merge is pushed
+(`.github/workflows/suite.yml`).
+
+**Both series.** Before a job leave more than its bound plus 420 seconds
+of lifetime, and more than 600 seconds for a fetch. These are job bounds.
+A product wait has no success condition based on the reservation. Fetch
+by checkout-relative path, including on failure. Split a large collection
+by folder to stay within section 10's 200 MiB per fetch. Keep the local
+run logs too. For the regression stage summaries use `bash "$R" summary STAGE LOG`.
+Each summary ends with `结论：通过` or `结论：未通过`. Check the original
+exit too. Recounting a log checks its contents only. A replay round
+that failed before reporting can leave a directory without a summary.
+Always destroy and verify, even after a failed job.
+
+```bash
+rig fetch "$B/$group"    # group is the printed directory name under B
+# After the last fetch
+rig destroy
+rig verify
+```

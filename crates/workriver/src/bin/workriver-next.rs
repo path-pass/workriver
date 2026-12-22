@@ -122,12 +122,6 @@ fn main() {
                         ..Default::default()
                     });
                 }
-                // Local development tests the data service's agent API.
-                // Forwarding a command through the machine is M6 in L3.
-                machine.sidecars.agent_port.set(|data| match dev::user::daemon(data).map_err(|e| e.to_string())? {
-                    dev::user::Daemon::Serving { port, .. } => Ok(port),
-                    _ => Err("the data service is not serving".into()),
-                }).unwrap();
                 machine.run()
             });
             match start {

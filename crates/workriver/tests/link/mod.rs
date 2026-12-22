@@ -9,6 +9,7 @@ use workriver_sidecar::process::start;
 use workriver::link::SILENCE;
 
 mod local;
+mod commands;
 pub mod day;
 pub mod cost;
 mod output;
@@ -17,7 +18,7 @@ pub use local::machine_service;
 
 fn data_node(data: &Path) -> Opened {
     let opened = daemon_node::Node::data(data, daemon_node::serve_lock(data).unwrap(), None, None).unwrap();
-    assert!(daemon_node::take_lock(data).is_ok(), "the data service took the machine lock");
+    assert_eq!(daemon_node::take_lock(data).is_ok(), !data.ends_with("machine"), "machine lock");
     assert!(daemon_node::serve_lock(data).is_err(), "the data service did not keep serve.lock");
     opened
 }
@@ -37,6 +38,21 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
+    Row { point: "KClose", step: 3, data: Some("D-KClose"), machine: None },
+    Row { point: "KOrder", step: 3, data: Some("D-KOrder"), machine: None },
+    Row { point: "KInsert", step: 3, data: None, machine: Some("M-KInsert") },
+    Row { point: "KKeep", step: 3, data: None, machine: Some("M-KKeep") },
+    Row { point: "KPause", step: 3, data: Some("link_pause_commands"), machine: None },
+    Row { point: "KWork", step: 3, data: None, machine: Some("M-KWork") },
+    Row { point: "KMark", step: 3, data: Some("D-KMark"), machine: Some("M-KMark") },
+    Row { point: "KHalf", step: 3, data: Some("D-KHalf"), machine: None },
+    Row { point: "KPost", step: 3, data: Some("D-KPost"), machine: None },
+    Row { point: "KReply", step: 3, data: Some("D-KReply"), machine: Some("M-KReply") },
+    Row { point: "KUpdate", step: 3, data: None, machine: Some("M-KUpdate") },
+    Row { point: "KSave", step: 3, data: None, machine: Some("M-KSave") },
+    Row { point: "Start", step: 3, data: Some("D-Start"), machine: None },
+    Row { point: "End", step: 3, data: Some("D-End"), machine: None },
+    Row { point: "Sweep", step: 3, data: Some("D-Sweep"), machine: None },
     Row { point: "O5", step: 2, data: Some("D-O5"), machine: None },
     Row { point: "O1", step: 2, data: Some("D-O1"), machine: None },
     Row { point: "O1M", step: 2, data: None, machine: Some("M-O1") },
@@ -67,7 +83,13 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
     let mut points = Vec::new();
     for row in ROWS {
         let selected = |name: &str| args.iter().any(|a| a == name || a == "all");
-        let cuts: Vec<_> = [row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
+        let lost = match row.point {
+            "Start" => Some("link_start_confirmation_lost"),
+            "End" => Some("link_end_confirmation_lost"),
+            "Sweep" => Some("link_sweep_confirmation_lost"),
+            _ => None,
+        };
+        let cuts: Vec<_> = [lost, row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
         if cuts.is_empty() && !selected(row.point) && !selected("control") {
             continue;
         }
@@ -79,7 +101,7 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
         println!("control {} ... {}", row.point, if control { "ok" } else { "FAILED" });
         results.push(control);
         for name in cuts {
-            let step = if row.point.starts_with('O') { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
+            let step = if row.point.starts_with(['O','K']) { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
             let ok = control && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
             println!(
                 "test {name} (step {step}) ... {}",
@@ -119,7 +141,12 @@ impl Service {
     }
 
     fn start_with(root: &Path, role: &str, port: u16, point: &str, old: &[&str]) -> Self {
-        let child = Command::new(std::env::current_exe().unwrap()).arg(role).arg(root).arg(port.to_string()).arg(point)
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        if point=="KMark" && role=="--link-machine-service" {
+            cmd.env("RUST_LOG","workriver::machine::command=warn")
+                .stderr(fs::OpenOptions::new().append(true).create(true).open(root.join("warnings")).unwrap());
+        }
+        let child = cmd.arg(role).arg(root).arg(port.to_string()).arg(point)
             .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let machine_port = (role == "--link-machine-service").then_some(port);
         let service = Self { machine_port, born: start(child.id()), child };
@@ -319,12 +346,24 @@ pub fn replaced_during_check() {
 
 pub fn data_service(args: &[String]) -> i32 {
     let root = Path::new(&args[0]);
-    let data = root.join("data");
+    let data = if root.join("shared").exists() { root.join("machine") } else { root.join("data") };
     let port = args[1].parse().unwrap();
     let point = args[2].as_str();
     let opened = data_up(&data);
     local::Remote::observe(root, &opened.opened);
     let bound = opened.opened.link().clone();
+    if point.starts_with('K') {
+        let log = output::observe(root.to_owned());
+        let server = Arc::downgrade(&bound);
+        assert!(bound.gates.command_test.set(Box::new(move |n, stage, status| {
+            if status==409 && let Some(r) = server.upgrade().unwrap().refused(&node::mid(node::A)) {
+                log(&format!("refusal {}",r.reason));
+            }
+            log(&format!("data-{stage} {n} {status}"));
+        })).is_ok());
+    }
+    let working = point=="KWork";
+    let point = if working { "A5" } else { point };
     if point.starts_with('O') {
         let dir = root.to_owned();
         assert!(opened.opened.parts().output.at_commit.set(Box::new(move |committed,_,_| {
@@ -346,11 +385,37 @@ pub fn data_service(args: &[String]) -> i32 {
         });
     }
     if data.join("names.json").exists() {
-        let _case = Case::from_up(opened, &data, port);
+        let mut case = Case::from_up(opened, &data, port);
         fs::write(root.join("reopened"), "").unwrap();
+        if point == "KClose" {
+            case.until("replay held",End::TestAction,|| root.join("held").exists().then_some(()));
+            case.port = case.node.as_ref().unwrap().addr().port();
+            let x = case.x();
+            let by = End::By(close_deadline());
+            case.ok("POST",&format!("/api/agents/{x}/close"),&case.user_token(),Some(json!({"generation":1})));
+            case.closed(&x,1,by);
+            fs::write(root.join("closed"),"").unwrap();
+        }
         loop {
             std::thread::park();
         }
+    }
+    if matches!(point, "Start" | "End" | "Sweep") {
+        let c = Case::build(opened, data, port, None, false, false);
+        let u = c.users.as_ref().unwrap();
+        publish_marker(root.join("prepared"), u.manager.as_str()).unwrap();
+        c.until("machine registered", End::Input, || bound.bound(&c.n.me));
+        if point == "Sweep" {
+            c.n.raw().execute_batch(
+                "CREATE TABLE receipts(id TEXT);
+                 CREATE TRIGGER saw_receipt AFTER UPDATE OF result ON sweep
+                 BEGIN INSERT INTO receipts VALUES(NEW.id); END;"
+            ).unwrap();
+            user_sweep(&c);
+        } else {
+            workriver::projects::start_manager_again(c.b(), &u.user, &u.project, |_| Ok(true)).unwrap();
+        }
+        loop { std::thread::park(); }
     }
     if point.starts_with('O') {
         let mut case = Case::build(opened, data, port, None, false, false);
@@ -369,6 +434,18 @@ pub fn data_service(args: &[String]) -> i32 {
         loop { std::thread::park(); }
     }
     let mut c = Case::build(opened, data, port, None, false, true);
+    if point.starts_with('K') {
+        let x = c.start_x_unwaited();
+        up(&c, &x, 1);
+        if point=="KPause" { commands::page(&mut c,root,&bound,&x); }
+        if point == "KOrder" {
+            let w = &c.parts().work;
+            let task = w.add_task(&c.tl(), &c.names.intent, &node::world::new_task(workriver::work::Kind::Implement, "queued")).unwrap();
+            w.assign(&c.tl(), &task, &x).unwrap();
+        }
+        fs::write(root.join("prepared"), "").unwrap();
+        loop { std::thread::park(); }
+    }
     if point == "A5" {
         let u = c.users.as_ref().unwrap();
         workriver::projects::start_manager_again(c.n.b, &u.user, &u.project, |_| Ok(true)).unwrap();
@@ -417,6 +494,13 @@ pub fn data_service(args: &[String]) -> i32 {
          BEGIN INSERT INTO settled VALUES(NEW.thing_id); END;",
         )
         .unwrap();
+    if working {
+        // A worker's death and new claim are one update (services.md 5.3).
+        // Only the manager and lead pass through a stored stopped state.
+        c.n.raw().execute_batch("CREATE TRIGGER saw_worker_claim AFTER UPDATE OF generation ON agent
+            WHEN OLD.role='worker' AND OLD.state IN ('working','lost') AND NEW.state='starting'
+            AND NEW.generation=OLD.generation+1 BEGIN INSERT INTO stopped VALUES(OLD.id); END;").unwrap();
+    }
     if point == "T2" { fs::write(root.join("wait-exit"), "").unwrap(); }
     fs::write(root.join(point), "").unwrap();
     let x = c.start_x_unwaited();
@@ -596,18 +680,28 @@ pub fn late_holder() {
 }
 
 fn run(point: &str, cut: Option<&str>) {
+    if point.starts_with('K') { scenario(point, cut, true); }
+    scenario(point, cut, false);
+}
+
+fn scenario(point: &str, cut: Option<&str>, shared: bool) {
     let mut owner = Owner::new();
     let root = owner.data.parent().unwrap().to_owned();
-    let data = owner.data.clone();
+    let data = if shared {
+        fs::write(root.join("shared"), "").unwrap();
+        root.join("machine")
+    } else { owner.data.clone() };
     owner.data = root.join("machine");
     let machine_dir = &owner.data;
     node::here(&data, &data, 0);
-    node::here(machine_dir, &data, 0);
+    let report = matches!(point, "Start" | "End" | "Sweep");
+    if !shared { node::here(machine_dir, if report { &root } else { &data }, 0); }
     let port = free_port();
     #[cfg(target_os = "macos")]
     assert_eq!(Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).status().unwrap().code(), Some(1));
     let gate = UnixListener::bind(root.join("gate")).unwrap();
 
+    if cut==Some("link_pause_commands") { fs::write(root.join("pause"),"").unwrap(); }
     if point.starts_with('O') { fs::write(root.join("walk"), "").unwrap(); }
     let _shapes = (point == "C4").then(|| ShapeGuard(machine_dir.clone()));
     let mut run = Run {
@@ -620,6 +714,11 @@ fn run(point: &str, cut: Option<&str>) {
     run.until("machine listening", End::TestAction, || root.join("ready").exists().then_some(()));
     run.data = Some(Service::start(&root, "--link-data-service", port, point));
     run.until("worker named", End::TestAction, || root.join("prepared").exists().then_some(()));
+    let service_point = point;
+    let working = point=="KWork";
+    let point = if working { "A5" } else { point };
+    if point.starts_with('K') { return commands::interrupt(&mut run, &root, &data, port, gate, point, cut) }
+    if report { return confirmation(&mut run, &root, port, point, cut) }
     if point == "OSource" { return output::unreadable(&mut run, &root, &gate) }
     if point.starts_with('O') {
         return output::interrupt(&mut run, &root, port, gate, point, cut)
@@ -756,8 +855,15 @@ fn run(point: &str, cut: Option<&str>) {
             .query_row("SELECT deadline FROM beside WHERE id=?1", [&action.0], |r| r.get::<_, i64>(0))
             .unwrap()
     };
+    let finish = working.then(|| {
+        let (s,check) = commands::working(&run,&root,&data,port,&gate,[&x,&names.lead,&manager],&names.intent);
+        held = Some(s);
+        assert_eq!(state(),"begun");
+        assert_eq!(current().1,"working");
+        check
+    });
     let at = (point == "A4").then(deadline);
-    println!("{point} reached");
+    println!("{service_point} reached");
     let machine_kill = cut.is_some_and(|n| n.starts_with('M'));
     let late = cut == Some("M-late");
     let mut reconnect = None;
@@ -792,7 +898,8 @@ fn run(point: &str, cut: Option<&str>) {
         fs::remove_file(root.join("ready")).unwrap();
         let mut old_roles = vec![names.lead.as_str()];
         if manager_pid.is_some() { old_roles.push(manager.as_str()); }
-        run.machine = Service::start_with(&root, "--link-machine-service", port, point, &old_roles);
+        if working { old_roles.push(x.as_str()); }
+        run.machine = Service::start_with(&root, "--link-machine-service", port, service_point, &old_roles);
         run.until("machine listening again", End::TestAction, || root.join("ready").exists().then_some(()));
         // The listener opens before M1. Only after the new start has
         // been handled does the old deadline no longer name this row.
@@ -838,7 +945,7 @@ fn run(point: &str, cut: Option<&str>) {
         }
     };
     // D-C5 holds only the old report, until the new service applies the record.
-    if cut != Some("D-C5") && let Some(s) = held.take() {
+    if cut != Some("D-C5") && !(working && machine_kill) && let Some(s) = held.take() {
         release(s);
     }
     if let Some(by) = reconnect {
@@ -1003,6 +1110,7 @@ fn run(point: &str, cut: Option<&str>) {
         assert!(!matches!(state.as_str(), "stopped" | "closed"), "teamlead {generation} {state}");
         (state == "idle").then_some(())
     });
+    if let Some(check) = finish { check(&run,machine_kill); }
     if late {
         // The worker's death can precede the teamlead's second launch.
         // Check the worker again after the teamlead has actually come up.
@@ -1314,6 +1422,16 @@ pub fn outcome_failed_commit() {
     sweep_report(Refusal::FailedCommit);
 }
 
+fn user_sweep(c: &Case) -> workriver::inputs::Sweep {
+    let user = &c.users.as_ref().unwrap().user;
+    let entry = agents::Entry {
+        pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()),
+        agent: c.names.lead.clone(), sidecar: false, fence: None, command: "none".into(),
+    };
+    let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
+    workriver::inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap()
+}
+
 fn sweep_report(first: Refusal) {
     use workriver::inputs::{self, InputView};
     use workriver_unit::new_id;
@@ -1321,12 +1439,7 @@ fn sweep_report(first: Refusal) {
     let table = new_id();
     let mut ws = bind(&c, &server, node::A, &table, &new_id(), json!([]));
     let user = &c.users.as_ref().unwrap().user;
-    let entry = agents::Entry {
-        pid: 999_999, start: 1, boot: "not this boot".into(), found: agents::Found::Marker("WORKRIVER_AGENT=none".into()),
-        agent: c.names.lead.clone(), sidecar: false, fence: None, command: "none".into(),
-    };
-    let listed = agents::Listed { entry, listed: agents::ListedAs::Leftover };
-    let sweep = inputs::sweep(c.b(), user, &c.n.me, vec![listed]).unwrap();
+    let sweep = user_sweep(&c);
     let order = inputs::order(&sweep.id);
     let frame = down(&c, "sweep order", End::Input, &mut ws);
     assert_eq!(frame["Order"]["Sweep"][0], json!(order));
@@ -1368,6 +1481,160 @@ pub fn processes_other_table() {
         c.until("the process list returned", End::Input, || read.is_finished().then_some(()));
         assert_eq!(read.join().unwrap(), Ok(seen));
     });
+}
+
+// Pass the link and unrelated traffic through unchanged. Hand the test the
+// whole outcome before forwarding it, so it can check both sides of the commit.
+fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<&str>) {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{UnixListener, UnixStream};
+    let data = root.join("data");
+    let manager = AgentId::parse(&fs::read_to_string(root.join("prepared")).unwrap()).unwrap();
+    let socket = data.join("api.sock");
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let listener = Arc::new(rt.block_on(async { UnixListener::bind(root.join("api.sock")).unwrap() }));
+    let confirmed = {
+        let root = root.to_owned();
+        move || output::trace(&root).lines().any(|s| s.starts_with("confirmed "))
+    };
+    let next = |released: bool| {
+        let listener = listener.clone();
+        let socket = socket.clone();
+        let confirmed = confirmed.clone();
+        let point = point.to_owned();
+        rt.spawn(async move {
+            loop {
+                let mut client = BufReader::new(listener.accept().await.unwrap().0);
+                let mut head = String::new();
+                assert_ne!(client.read_line(&mut head).await.unwrap(), 0);
+                if head != "POST /api/v1/outcome HTTP/1.1\r\n" {
+                    let mut server = UnixStream::connect(&socket).await.unwrap();
+                    server.write_all(head.as_bytes()).await.unwrap();
+                    tokio::spawn(async move { let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await; });
+                    continue
+                }
+                if released {
+                    // End's confirmation frees the launch to send its own report.
+                    assert!(confirmed(), "{point} sent again after its answer was released");
+                    return None
+                }
+                while !head.ends_with("\r\n\r\n") { assert_ne!(client.read_line(&mut head).await.unwrap(), 0); }
+                let n = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
+                let mut body = vec![0; n];
+                client.read_exact(&mut body).await.unwrap();
+                assert!(client.buffer().is_empty(), "bytes after the outcome");
+                // The sender may have given up while data reopened. Ask the kernel
+                // directly: Tokio can report WouldBlock before it sees the EOF.
+                let mut client = client.into_inner().into_std().unwrap();
+                match client.read(&mut [0]) {
+                    Ok(0) => continue,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    other => panic!("expected the sender to wait for the answer, got {other:?}"),
+                }
+                let client = UnixStream::from_std(client).unwrap();
+                let server = UnixStream::connect(&socket).await.unwrap();
+                return Some((client, server, head, body))
+            }
+        })
+    };
+    let receive = |run: &Run| {
+        let task = next(false);
+        run.until("same outcome before sender completion", End::Event, || {
+            assert!(!confirmed(), "{point} sender ended without confirmation");
+            task.is_finished().then_some(())
+        });
+        rt.block_on(task).unwrap().unwrap()
+    };
+    let send = |run: &Run, mut server: UnixStream, head: &str, body: &[u8]| {
+        let request = [head.as_bytes(), body].concat();
+        let task = rt.spawn(async move {
+            server.write_all(&request).await.unwrap();
+            let mut answer = String::new();
+            server.read_to_string(&mut answer).await.unwrap();
+            answer
+        });
+        run.until("complete outcome answer", End::Event, || task.is_finished().then_some(()));
+        let answer = rt.block_on(task).unwrap();
+        let (headers, bytes) = answer.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("HTTP/1.1 200 ") && headers.lines().any(|h| h.eq_ignore_ascii_case("content-length: 2")));
+        assert_eq!(bytes, "ok");
+        assert!(!confirmed(), "{point} sender ended before the answer was released");
+        answer
+    };
+
+    let (mut client, server, head, body) = receive(run);
+    assert!(head.contains(&format!("x-workriver-machine: {}\r\n", node::A)));
+    let message: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let result = &message[point];
+    let (action, execution, expected) = if point == "Sweep" {
+        let swept: agents::Swept = serde_json::from_value(result.clone()).unwrap();
+        assert_eq!(swept.as_close().unverifiable[0].pid, 999_999);
+        let id = swept.action.0.strip_prefix("order:").unwrap();
+        let progress: String = ro(&data).query_row("SELECT progress FROM sweep WHERE id=?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(progress, "accepted");
+        (swept.action.clone(), "termed", swept.as_close().json())
+    } else {
+        assert_eq!(result["agent"], manager.as_str());
+        assert_eq!(result["generation"], 2);
+        assert_eq!(ro_agent(&data, &manager).unwrap(), (2, "starting".into()));
+        if point == "Start" {
+            let error = result["result"]["Err"]["Failed"].as_str().unwrap();
+            assert!(error.contains("sidecar cannot be started"));
+            (ActionId::launch(&manager, 2), "marked", error.to_owned())
+        } else {
+            assert_eq!(result["result"], "NoChild");
+            assert_eq!(result["not_started"], true);
+            (ActionId(format!("end:{manager}/2")), "end:done", "the launch deadline passed before its sidecar was started".into())
+        }
+    };
+    let check = || {
+        let db = ro(&data);
+        let stored: String = if let Some(id) = action.0.strip_prefix("order:") {
+            let count: u32 = db.query_row("SELECT count(*) FROM receipts WHERE id=?1", [id], |r| r.get(0)).unwrap();
+            assert_eq!(count, 1, "{point}: expected one sweep receipt");
+            db.query_row("SELECT result FROM sweep WHERE id=?1 AND progress='confirmed'", [id], |r| r.get(0)).unwrap()
+        } else {
+            let count: u32 = db.query_row("SELECT count(*) FROM message WHERE text=?1",
+                [format!("Agent {manager} could not start.")], |r| r.get(0)).unwrap();
+            assert_eq!(count, 1, "{point}: expected one start failure message");
+            db.query_row("SELECT start_error FROM agent WHERE id=?1 AND generation=2 AND state='stopped'",
+                [manager.as_str()], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(stored, expected);
+        let log = output::trace(root);
+        let event = format!("{execution} {action}");
+        assert_eq!(log.lines().filter(|s| *s == event).count(), 1, "{log}");
+        assert!(!log.contains("signalled "), "{log}");
+    };
+    let mut answer = send(run, server, &head, &body);
+    check();
+    if let Some(cut) = cut {
+        if cut.starts_with("D-") {
+            run.data.as_mut().unwrap().kill();
+            run.data = Some(Service::start(root, "--link-data-service", port, point));
+            run.until("data reopened", End::TestAction, || root.join("reopened").exists().then_some(()));
+        }
+        drop(client);
+        let (again, server, repeated, bytes) = receive(run);
+        assert!(repeated == head && bytes == body, "the {point} identity or report changed");
+        client = again;
+        answer = send(run, server, &head, &body);
+    }
+    rt.block_on(client.write_all(answer.as_bytes())).unwrap();
+    drop(client);
+    let watch = next(true);
+    run.until("machine confirmed the order", End::Event, || (watch.is_finished() || confirmed()).then_some(()));
+    watch.abort();
+    if let Err(e) = rt.block_on(watch) && !e.is_cancelled() {
+        std::panic::resume_unwind(e.into_panic());
+    }
+    if point == "End" {
+        output::reached(run, root, &format!("reported launch:{manager}/2"));
+    }
+    let log = output::trace(root);
+    assert!(log.lines().any(|s| s == format!("confirmed {action}")));
+    assert_eq!(log.lines().filter(|s| s.starts_with("marked ")).count(), usize::from(point == "Start"));
+    check();
 }
 
 /// Either the first post fails, or it succeeds but its confirmation is lost.
