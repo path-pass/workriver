@@ -1402,9 +1402,10 @@ the `seq` of its `request` event** **[one-way]** (it is in `approval.request`).
   id alone: a network amendment (the schema's "a persistent network policy rule
   (allow/deny) for this host") is `amend_network_` and the action its payload carries,
   `allow` or `deny`, so that a deny is never worded as an allow. 0.174.0's own list
-  offers at most the allow (codex-rs/protocol/src/approvals.rs at rust-v0.174.0,
-  `default_available_decisions`), and no case triggered one (M16). **A list the card
-  cannot show as it is, is malformed**: two options of one id (the schema puts no rule
+  offers at most the allow (codex-rs/protocol/src/approvals.rs at rust-v0.174.0 and,
+  unchanged, at rust-v0.179.0, `default_available_decisions`), and no case triggered one
+  (M16). **A list the card cannot show as it is, is malformed**: two options of one id (the
+  schema puts no rule
   on the list against it), an amendment whose action is neither of the two, or an
   `availableDecisions` that is there and neither a list nor null (the schema's
   `["array", "null"]`; absent or null, the card offers a file's four). **A command request
@@ -1648,8 +1649,9 @@ on. No request of Codex's is open.
   values of its `type`, `source` and `protocol`, in snake_case (Codex's
   `GuardianAssessmentAction` is `#[serde(tag = "type", rename_all = "snake_case")]`, and
   its command source and network protocol are snake_case too: codex-rs/protocol/src/approvals.rs
-  at rust-v0.174.0). It is a call of ours with an id, not a reply to a request of the
-  harness. Measured (D6: the call the adapter builds of each of the schema's seven
+  at rust-v0.174.0, unchanged at rust-v0.179.0). It is a call of ours with an id, not a
+  reply to a request of the harness. Measured (D6: the call the adapter builds of each of the
+  schema's seven
   actions, written to 0.174.0 on a thread of its own): accepted for a command, an
   execve, a patch, a network access (https), an MCP tool call and a permissions request.
   **Not verified**: `writeStdin`, refused ("invalid URI: relative URL without a base";
