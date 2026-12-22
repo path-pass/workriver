@@ -1,5 +1,5 @@
 //! R18. Resolve the caller and all the parts of its brief in the supplied view.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use workriver_chat::{Channel, Chat, Message, Place};
 use workriver_unit::{Fault, FaultKind};
 
@@ -43,11 +43,10 @@ pub fn manager(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sql
     let project = projects::show_project(b, v, c, id)?;
     let repositories = projects::repositories(b, v, c, id)?;
     let intents = work::intents_of(b, v, c, id, Some(work::Phase::UnderWay))?;
-    let ranks: HashMap<_, _> = intents.iter().map(|i| (&i.id, i.rank)).collect();
-    let mut merges = merges::of_project(b, v, c, id)?;
-    merges.retain(|m| ranks.contains_key(&m.request.intent));
-    // R9 starts in request order. Keep it within equal ranks as the page does.
-    merges.sort_by_key(|m| ranks[&m.request.intent]);
+    let mut merges = Vec::new();
+    for i in &intents {
+        merges.extend(merges::of_intent(b, v, c, &i.id)?);
+    }
     let todos = projects::open_todos(b, v, c, id)?.items;
     let machines = machines(b, v, c)?;
 

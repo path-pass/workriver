@@ -127,6 +127,9 @@ fn manager_scope_merge_results() {
     assert_eq!(requests[0]["head_sha"], "a1");
     assert_eq!(requests[0]["result"]["outcome"], json!({"merged":{"sha":"m1","how":"fast_forward"}}));
     assert_eq!(requests[1]["result"]["outcome"], json!({"failed":{"note":"conflict"}}));
+    // Put the later request's intent first. Request order alone would give the reverse.
+    ok(post(s.port, &format!("/api/intents/{}/rank", fx.other.intent), &fx.manager, &json!({"rank":-100})));
+    assert_eq!(ids(read().as_array().unwrap()), [second.as_str(), first.as_str()]);
     ok(post(s.port, &format!("/api/intents/{}/abandon", fx.other.intent), &fx.manager, &json!({"note":"stop"})));
     assert_eq!(ids(read().as_array().unwrap()), [first.as_str()]);
 }
