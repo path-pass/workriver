@@ -18,7 +18,8 @@ done
 
 strings "$dev" > "$target/dev.strings"
 grep -Fq "/api/kept/{seq}" "$target/dev.strings"
-marks='opening-sent body-received chose-command chose-page chose-compare'
+grep -Fq 'kept command test point' "$target/dev.strings" || { echo "invalid control: missing kept command test point" >&2; exit 1; }
+marks='opening-sent body-received chose-command chose-page chose-compare stored-answer'
 for mark in $marks; do
     grep -Fq "$mark" "$target/dev.strings" || { echo "invalid control: missing $mark" >&2; exit 1; }
     echo "development control found $mark"

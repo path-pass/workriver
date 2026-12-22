@@ -185,19 +185,22 @@ export async function prepare(data: string, out: string, count: number, each: nu
   symlinkSync(join(out, 'events'), log)
   fifo('cut')
   const setup = await start(data)
-  let a: Lead, writer: Lead, load: Awaited<ReturnType<typeof workload>>
+  let prepared
   try {
     expect(readFileSync(log, 'utf8')).toContain(' bound ')
-    ;[a, writer] = await Promise.race([leads(setup), setup.exited!])
-    load = await Promise.race([workload(setup, writer, count, each, outputOnly), setup.exited!])
-    await setup.until(([, k]) => k === 'walked')
-    await Promise.race([writeFile(join(dir, 'cut'), 'go'), setup.exited!])
-    await setup.until(([, k]) => k === 'left')
-    await load.fill()
+    prepared = await Promise.race([(async () => {
+      const [a, writer] = await leads(setup)
+      const load = await workload(setup, writer, count, each, outputOnly)
+      await setup.until(([, k]) => k === 'walked')
+      await writeFile(join(dir, 'cut'), 'go')
+      await setup.until(([, k]) => k === 'left')
+      await load.fill()
+      return { a, writer, load }
+    })(), setup.exited!])
   } finally {
     await setup.stop()
   }
   rmSync(join(dir, 'cut'))
   writeFileSync(join(out, 'setup'), readFileSync(log))
-  return { dir, log, a, writer, load, fifo }
+  return { dir, log, ...prepared, fifo }
 }
