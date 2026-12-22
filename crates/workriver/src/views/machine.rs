@@ -36,7 +36,8 @@ pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -
     output::here(&a, ag.me())?;
     let mut all = ag.processes()?;
     let entries = all.entries.into_iter().filter(|l| &l.entry.agent == id).collect();
-    let incomplete = all.incomplete_by_agent.remove(id).unwrap_or_default();
+    let mut incomplete = all.incomplete_by_agent.remove(id).unwrap_or_default();
+    incomplete.extend(all.incomplete.iter().filter(|(owner, _)| owner.as_ref() == Some(id)).map(|(_, why)| why.clone()));
     let complete = incomplete.is_empty() && all.incomplete.iter().all(|(owner, _)| owner.is_some());
     Ok(Shown { entries, complete, incomplete: (who == Who::User).then_some(incomplete) })
 }

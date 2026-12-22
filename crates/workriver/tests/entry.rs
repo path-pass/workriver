@@ -4849,7 +4849,12 @@ fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
         assert!(!machine.listing.complete);
         assert_eq!(machine.listing.incomplete.unwrap(), ["lock held"], "{state}");
         assert!(machine.incomplete_by_agent.unwrap().is_empty());
-        assert!(views::machine::of_agent(&t.ag(), &w.user, &t.x()).unwrap().complete);
+        let own = views::machine::of_agent(&t.ag(), &w.user, &t.x()).unwrap();
+        assert!(!own.complete, "{state}");
+        assert_eq!(own.incomplete.unwrap(), ["lock held"], "{state}");
+        let own = views::machine::of_agent(&t.ag(), &t.crew.team.tl, &t.x()).unwrap();
+        assert!(!own.complete, "{state}");
+        assert!(own.incomplete.is_none(), "{state}");
         for (reader, complete) in [(&t.crew.team.tl, false), (&other.tl, true)] {
             let read = views::machine::of_machine(&t.ag(), reader, &w.here.me).unwrap();
             assert_eq!(read.listing.complete, complete, "{state}");
