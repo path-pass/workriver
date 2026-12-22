@@ -90,6 +90,10 @@ fn worker_dependencies() {
             if name == "alpha" { w.work().start_task(&worker.1,&id).unwrap() }
             pairs.push((id,before,name));
         }
+        let done = w.work().add_task(&t.tl,&t.intent,&new_task(Kind::Implement,"gamma")).unwrap();
+        w.work().assign(&t.tl,&done,&worker.0.id).unwrap();
+        w.work().start_task(&worker.1,&done).unwrap();
+        w.work().deliver(&worker.1,&done,&note("gamma delivered")).unwrap();
     }));
     resume(&mut fx,&s,&user,false);
     for n in 0..12 {
@@ -104,6 +108,7 @@ fn worker_dependencies() {
         assert_eq!(row["message"]["text"],format!("row-{}",n+2));
     }
     assert_eq!(b["tasks"]["items"].as_array().unwrap().len(),2);
+    check(&b,&text,&[],&["do gamma"]);
     for (idx,(id,before,name)) in pairs.iter().enumerate() {
         let d = &b["dependencies"]["items"][idx];
         assert_eq!(d["task"],id.as_str());

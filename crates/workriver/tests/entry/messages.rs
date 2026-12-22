@@ -115,6 +115,9 @@ fn blind_reply() {
             assert!(!text.contains("--to human") && !text.contains(&format!("--to agent:{}",fx.worker_id)));
         }
     }
+    let text = run(&mut agent(port,&fx.blind,&["chat","show",&root]),0);
+    assert!(text.starts_with("[workriver] from workriver") && text.lines().next().unwrap()
+        .ends_with(&format!("reply: --intent {i} --thread {root} --to teamlead")), "{text}");
     run(&mut agent(port,&fx.blind,&["chat","read","--intent",i]),1);
     run(&mut agent(port,&fx.blind,&["chat","post","--intent",i,"--thread",&root,"--to","teamlead","--text","received"]),0);
 }
