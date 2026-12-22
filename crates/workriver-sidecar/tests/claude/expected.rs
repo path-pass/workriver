@@ -6,11 +6,21 @@ use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 
 pub type Entry = (&'static str, &'static str, Verdict);
 
-/// All three versions gave the same verdicts on the 31 scripted cases on macOS.
+/// All three versions gave the same verdicts on the original 31 scripted cases on macOS.
+/// Automatic compaction was measured only on 2.1.354.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("2.1.340", &[V2_1_340]),
     ("2.1.346", &[V2_1_340]),
-    ("2.1.354", &[V2_1_340]),
+    ("2.1.354", &[V2_1_340, COMPACTION]),
+];
+
+const COMPACTION: &[Entry] = &[
+    ("compaction_at_the_automatic_limit", "automatic boundary in the turn after 60000 input tokens", Found),
+    ("compaction_at_the_automatic_limit", "no manual boundary", Found),
+    ("compaction_at_the_automatic_limit", "the following turn completes on the same session", Found),
+    ("compaction_at_the_automatic_limit", "/compact below a delivery head is chat and does not compact", Found),
+    ("compaction_at_the_automatic_limit", "every request: a key sent is the made-up one", Found),
+    ("compaction_at_the_automatic_limit", "every request: no Authorization header", Found),
 ];
 
 /// The points `case` expects of `version`, in order, from the scripted list and the live one;

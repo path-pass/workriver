@@ -265,7 +265,8 @@ Codex 0.174.0 or Claude Code 2.1.340. Before using a version that differs from
 
 1. Codex 0.179.0: `codex_real` collected, list in `codex/expected.rs` (the 199 points
    of 0.174.0 unchanged, plus compaction). Claude Code 2.1.354: `claude_real` collected
-   on macOS, list in `claude/expected.rs` (all 237 scripted points of 2.1.340 unchanged).
+   on macOS, list in `claude/expected.rs` (the 237 scripted points of 2.1.340 unchanged,
+   plus six for automatic compaction).
    Until item 2 is done, use neither pin for acceptance.
 2. Recheck the readings of Codex 0.174.0 at `rust-v0.179.0`. Check the automatic
    review model against `ec2.sh`'s `REVIEW_MODEL_ID` and the two models allowed by
