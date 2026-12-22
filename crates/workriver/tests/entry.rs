@@ -1855,7 +1855,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
         let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &r).unwrap();
         let findings = (0..51).map(|n| NewFinding { level: Level::P3, text: format!("finding {n}") }).collect();
-        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some("abc".into()) }).unwrap();
+        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some(sha("abc")) }).unwrap();
         for _ in 0..500 {
             w.task(team, Kind::Implement, None);
         }
@@ -3180,7 +3180,7 @@ fn t8_to_t11_a_tasks_work_through_http() {
     // The blind reviewer starts and delivers its review, with a finding.
     let b = fx.blind_task.as_str();
     assert_eq!(ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})))["task"]["state"], json!("doing"));
-    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": "a1"})));
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": sha("a1")})));
     let finding = a["findings_made"][0].as_str().unwrap().to_string();
     assert_eq!(a["task"]["state"], json!("delivered"), "{a}");
     // T11 finding decide.
@@ -3487,7 +3487,7 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     let b = review["task"]["id"].as_str().unwrap();
     let start = format!("/api/tasks/{b}/start");
     assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
-    let body = json!({"note":"private note","reviewed_sha":"a1","findings":vec![json!({"level":"p1","text":"x"});2000]});
+    let body = json!({"note":"private note","reviewed_sha":sha("a1"),"findings":vec![json!({"level":"p1","text":"x"});2000]});
     let answer = ok(post(port,&format!("/api/tasks/{b}/deliver"),&fx.teamlead,&body));
     let ids: Vec<String> = store(&fx).prepare("SELECT id FROM finding WHERE task_id=?1 ORDER BY no").unwrap()
         .query_map([b],|r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
@@ -4326,7 +4326,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let review = w.task(&team, Kind::Review, None);
     let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
     let _ = w.work().start_task(&worker_caller, &review).unwrap();
-    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some("a1".into()) }).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
     let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();

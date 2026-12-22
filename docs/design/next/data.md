@@ -299,7 +299,7 @@ line whose branch is `spike/…` is a spike. No column says either.
 | `agent_id?` | An agent of the intent's team; empty for a gate. A blind review's: set once, to the worker made for it (`agent.blind_task_id` is this task), and kept after close or drop |
 | `blind` INTEGER | Set when the task is made and fixed thereafter. It decides which form of `task assign` the task takes ([permissions.md](permissions.md) T6, T6a) |
 | `thread_root` | The system message posted when the task was made; its thread is the task's thread |
-| `reviews?`, `reviewed_sha?` | A review: which task, which commit |
+| `reviews?`, `reviewed_sha?` | A review: which task and the full id of the reviewed commit (40 or 64 lowercase hex digits) |
 | `cause?` | The finding that led to it |
 | `asked_harness?`, `asked_model?`, `ran_model?` | Copied from its agent at delivery: what it was started with, and what the harness reported it ran (empty when not reported) |
 | `delivery_message_id?` | Set by `task deliver` only |

@@ -1088,7 +1088,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
             }
             nonempty("the delivery note", &d.note)?;
             match task.kind {
-                Kind::Review => nonempty("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?,
+                Kind::Review => require_commit("the reviewed commit", d.reviewed_sha.as_deref().unwrap_or(""))?,
                 _ if !d.findings.is_empty() || d.reviewed_sha.is_some() => {
                     return Err(Error::Invalid(format!("{row}: only a review delivers findings and a reviewed commit").into()));
                 }

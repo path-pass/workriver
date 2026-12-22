@@ -52,7 +52,7 @@ fn task_round_trip() {
     assert_eq!(count(&fx),4);
     let delivery = (1..=13).map(|n| format!("sent {n}")).collect::<Vec<_>>().join("\n");
     let deliver = ["task","deliver",&t,"--text",&delivery];
-    for extra in [["--reviewed","abc"],["--finding","P1 misplaced"]] {
+    for extra in [["--reviewed",&sha("abc")],["--finding","P1 misplaced"]] {
         assert!(run(agent(port,&fx.teamlead,&deliver).args(extra),1).starts_with("refused: "));
         assert_eq!(detail()["state"],"doing");
     }
@@ -105,7 +105,8 @@ fn blind_review() {
     let file = fx.data.join("finding");
     let issue = format!("{}last","界".repeat(5600));
     std::fs::write(&file,format!("P2 {issue}")).unwrap();
-    let deliver = ["task","deliver",t,"--text","checked","--reviewed","a123"];
+    let reviewed = sha("a123");
+    let deliver = ["task","deliver",t,"--text","checked","--reviewed",&reviewed];
     let before = count(&fx);
     for bad in [&["--finding","P2"][..],&["--finding","P0 no"],&["--finding-file","-","--finding-file","-"]] {
         run(agent(port,&token,&deliver).args(bad),2);
@@ -119,9 +120,9 @@ fn blind_review() {
     assert_eq!(f[0]["level"],"p1");
     assert_eq!(f[0]["text"],"use `a`");
     assert_eq!(f[1]["text"],issue);
-    assert_eq!(row["task"]["reviewed_sha"],"a123");
+    assert_eq!(row["task"]["reviewed_sha"],reviewed);
     let show = scope();
-    assert!(show.contains("saw code") && show.contains("use `a`") && show.contains("a123"));
+    assert!(show.contains("saw code") && show.contains("use `a`") && show.contains(&reviewed));
     assert!(show.contains(&format!("[cut: workriver task show {t} --full]")) && !show.contains("last"));
     let full = call(&["task","show",t,"--full"]);
     assert!(full.contains(&issue) && !full.contains("[cut"));

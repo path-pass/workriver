@@ -587,7 +587,9 @@ stateDiagram-v2
   the task's thread (`task.thread_root`).
 - **`task deliver --note`** writes the note as a message in the task's thread to the
   teamlead and stores its id. Refused without a note. A review's delivery carries its
-  findings (possibly none) and the commit it reviewed.
+  findings (possibly none) and the full id of the commit it reviewed. The manager
+  chose the same spelling as for a merge request (section 5.6) because the two ids
+  are compared as text.
 - A gate: `todo` → `waiting` (every task it comes after is delivered) → `answered` (the
   user's answer); the teamlead may drop it at any time. When a task it waits on was dropped,
   the workflow marks the gate "its predecessor was dropped"; the teamlead deals with it.

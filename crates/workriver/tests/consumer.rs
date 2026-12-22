@@ -3446,7 +3446,7 @@ fn restart_once_keeps_a_delivered_blind_reviewer_in_its_thread() {
     let (blind, c) = w.blind_worker(team, &review, &node::world::model("codex", None));
     // Delivered, it holds no task: only the blind guard keeps it in its thread.
     t.work.start_task(&c, &review).unwrap();
-    t.work.deliver(&c, &review, &workriver::work::Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: Some("abc1234".into()) }).unwrap();
+    t.work.deliver(&c, &review, &workriver::work::Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: Some(node::world::sha("abc1234")) }).unwrap();
     t.sidecar(&blind.id, 1);
     t.run();
     t.kill(&blind.id);

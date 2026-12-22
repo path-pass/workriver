@@ -57,6 +57,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
+- A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
+  digits). No other task takes it.
 - A finding's first word is its level (`P1`, `P2`, `P3`), the rest its text. The `task`
   recipe shows `--finding-file`, one file a finding, by a here-document: a finding quotes
   code, and a backtick in a shell argument would run. `--finding` is for one plain line.
