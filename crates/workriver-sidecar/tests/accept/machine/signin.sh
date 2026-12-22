@@ -36,9 +36,8 @@
 set -euo pipefail
 
 ROOT=/opt/accept
-# The versions measured: the pinned one setup.sh installs (sidecar.md 5A.1's), and the one npm
-# named latest on 2026-12-13.
-PINNED=2.1.340
+# Compare the version setup.sh installs with the one npm named latest on 2026-12-13.
+PINNED=2.1.354
 CURRENT=2.1.346
 # The fixture's port, in the rig's range (setup.sh's rule lets the rig's user reach it).
 FIXTURE_PORT=47943

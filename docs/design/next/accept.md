@@ -256,6 +256,7 @@ started the run. This table is what the repository keeps of them.
 
 ## 4. Versions
 
-Codex 0.174.0, Claude Code 2.1.340: the versions the adapters' cases were measured with. The
-rig says which version came up; a different one is run only after the adapter's own cases
-were run against it.
+`setup.sh` pins Codex 0.179.0 and Claude Code 2.1.354. The rig reports the version that
+ran (`runs_version`) alongside the version the cases were written against (`written_against`),
+Codex 0.174.0 or Claude Code 2.1.340. Before using a version that differs from
+`written_against` for acceptance, run the adapter's own cases on that version.
