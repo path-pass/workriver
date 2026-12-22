@@ -246,7 +246,7 @@ impl Server {
         place
     }
 
-    async fn connection(&self, id: MachineId, mut link: Link, until: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
+    pub(super) async fn connection(&self, id: MachineId, mut link: Link, until: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
         // Only a complete M1 (or a frame rejected for size) is an
         // opening. EOF, silence and a failed upgrade are transport ends.
         let frame = tokio::select! {
