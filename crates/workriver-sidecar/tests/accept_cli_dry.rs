@@ -69,3 +69,154 @@ fn a_different_commit_binary_or_launch_path_invalidates_the_product() {
     fs::write(&binary, b"abd").unwrap();
     assert!(product::check(root, &binary, commit).is_err());
 }
+
+#[test]
+fn only_the_driver_gets_the_prepared_user() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    fs::create_dir(&data).unwrap();
+    let driver = data.join("driver");
+    let helper = |inventory: &str| {
+        let mut cmd = Command::new("sh");
+        cmd.current_dir(&data).arg("-c").arg("printf sample > driver; echo \"$1\"").arg("prepare").arg(inventory);
+        cmd
+    };
+    let mut pipe = Vec::new();
+    assert!(product::handoff(helper("no inventory"), &data, "codex", &mut pipe).is_err());
+    assert!(pipe.is_empty());
+    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program, test teamlead, standing user";
+    product::handoff(helper(inventory), &data, "codex", &mut pipe).unwrap();
+    assert!(!driver.try_exists().unwrap());
+    assert_eq!(pipe, b"sample");
+}
+
+#[test]
+fn the_driver_checks_the_empty_scene_on_the_product() {
+    use serde_json::json;
+    let session = json!({"user":true,"machine":{"id":"local"},"version":env!("CARGO_PKG_VERSION")});
+    let projects = json!({"items":[]});
+    let machines = json!({"this":"local","items":[{"id":"local","state":"active",
+        "harnesses":[{"installed":true,"harness":"codex","path":"/test/program"}]}]});
+    let ready = |session: &serde_json::Value, projects: &serde_json::Value, machines: &serde_json::Value| product::ready(session, projects, machines, "codex", Path::new("/test/program"));
+    assert!(ready(&session, &projects, &machines));
+    for (key, value) in [
+        ("/session/user",json!(false)), ("/session/version",json!("another")),
+        ("/session/machine/id",json!("another")), ("/projects/items",json!([{}])),
+        ("/projects/items",json!(null)), ("/machines/items/0/harnesses/0/path",json!("/other")),
+        ("/machines/items/0/harnesses/0/installed",json!(false)),
+        ("/machines/items/0/state",json!("removed")),
+    ] {
+        let mut changed = json!({"session":session,"projects":projects,"machines":machines});
+        *changed.pointer_mut(key).unwrap() = value;
+        assert!(!ready(&changed["session"], &changed["projects"], &changed["machines"]), "{key}");
+    }
+}
+
+#[path = "accept/judge.rs"]
+mod judge;
+
+#[test]
+fn replies_need_their_own_thread_sender_and_tool_receipt() {
+    use serde_json::json;
+    use judge::{Trial, Verdict::*};
+    let question = json!({"id":"q","project":"p","author":{"kind":"agent","agent":"lead"},
+        "recipient":"manager","place":{"channel":{"kind":"intent","id":"i"},"root":null},
+        "text":"Reply to me in this thread with \"accept-agent-reply\"."});
+    let reply = json!({"id":"r","project":"p","author":{"kind":"agent","agent":"m"},
+        "recipient":"agent:lead","place":{"channel":{"kind":"intent","id":"i"},"root":"q"},
+        "text":"accept-agent-reply"});
+    let t = Trial { number:4, manager:"m", project:"p", lead:Some(("i","lead")), root:"q", user_ids:&[] };
+    let tools = vec![
+        json!({"kind":"tool","body":{"phase":"started","item":"a","tool":"command","input":"workriver chat post --intent i --thread q --to agent:lead --text accept-agent-reply"}}),
+        json!({"kind":"tool","body":{"phase":"completed","item":"a","tool":"command","output":"message r to agent:lead","exit":0}}),
+    ];
+    let judge = |reply, rows: &[serde_json::Value]| t.judge(&[question.clone(),reply], rows);
+    assert_eq!(judge(reply.clone(), &tools), Pass);
+    for (key,value) in [
+        ("/place/root", json!("elsewhere")), ("/place/channel/id", json!("different")),
+        ("/author/agent",json!("other")), ("/recipient",json!("human")), ("/id",json!("old")),
+    ] {
+        let mut changed = reply.clone();
+        *changed.pointer_mut(key).unwrap() = value;
+        assert!(matches!(judge(changed, &tools), Fail(_)), "{key}");
+    }
+    let mut stolen = reply.clone();
+    stolen["author"] = json!({"kind":"user"});
+    assert!(matches!(t.judge(&[question.clone(),reply.clone(),stolen], &tools), Fail(_)));
+    let claims = [json!({"kind":"message","body":{"text":"workriver chat post: message r to agent:lead DONE"}})];
+    assert!(matches!(judge(reply.clone(), &claims), Fail(_)));
+    assert!(matches!(judge(reply, &tools[..1]), Invalid(_)));
+}
+
+#[test]
+fn only_a_prior_compaction_of_this_session_counts() {
+    use serde_json::json;
+    let launch = json!({"kind":"launch","generation":1,"body":{"session":"one","guide":"workriver brief"}});
+    let claim = json!({"kind":"message","generation":1,"body":{"text":"compacted"}});
+    let fact = json!({"kind":"compacted","generation":1});
+    assert!(!judge::compacted(&[launch.clone(),claim]));
+    assert!(judge::compacted(&[launch.clone(),fact.clone()]));
+    let other = json!({"kind":"launch","generation":2,"body":{"session":"two"}});
+    assert!(!judge::compacted(&[launch,fact,other]));
+}
+
+#[test]
+fn the_first_reply_requires_brief_and_a_real_post() {
+    use judge::{Trial, Verdict::*};
+    use serde_json::json;
+    let ids = vec!["q".to_string()];
+    let t = Trial { number:1, manager:"m", project:"p", lead:None, root:"q", user_ids:&ids };
+    let channel = json!({"kind":"project","id":"p"});
+    let q = json!({"id":"q","project":"p","author":{"kind":"user"},"recipient":"manager",
+        "place":{"channel":channel,"root":null},"text":questions::user()});
+    let reply = json!({"id":"r","project":"p","author":{"kind":"agent","agent":"m"},"recipient":"human",
+        "place":{"channel":channel,"root":"q"},"text":"accept-own-cli"});
+    let rows = vec![
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"a","input":{"command":"workriver brief"}}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"a","output":"You are agent m ..."}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"b","input":{"command":"workriver chat post --project p --thread q --to human --text accept-own-cli"}}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"b","output":"message r to human"}}),
+        json!({"kind":"message","body":{"text":"DONE"}}),
+    ];
+    assert_eq!(t.judge(&[q.clone(),reply.clone()], &rows), Pass);
+    assert!(matches!(t.judge(&[q.clone(),reply.clone()], &rows[2..]), Fail(_)));
+    assert!(matches!(t.judge(&[q.clone(),reply], &rows[4..]), Fail(_)));
+    assert!(matches!(t.judge(&[q], &rows), Fail(_)));
+}
+
+#[path = "accept/lead.rs"]
+mod lead;
+
+#[test]
+fn only_the_drivers_order_prompts_the_lead_to_write() {
+    use serde_json::json;
+    let order = "[workriver] from the user · message m · reply: --intent i --thread m --to human\n\nSend the question in i";
+    let reply = "[workriver] from agent m (manager) · message r · reply: --intent i --thread q --to agent:m\n\nSend the question in i";
+    for (text, want) in [(order, Some("i")), (reply, None)] {
+        let mut sent = None;
+        let mut act = |intent: &str| sent = Some(intent.to_owned());
+        let claude = lead::answer(&json!({"type":"user","uuid":"x","message":{"content":text}}), &mut act);
+        assert_eq!(claude.last().unwrap()["type"], "result");
+        assert_eq!(sent.as_deref(), want);
+        sent = None;
+        let codex = lead::answer(&json!({"id":1,"method":"turn/start","params":{"input":[{"text":text}]}}),
+            |intent| sent = Some(intent.to_owned()));
+        assert_eq!(codex.last().unwrap()["method"], "turn/completed");
+        assert_eq!(sent.as_deref(), want);
+    }
+}
+
+#[path = "accept/script.rs"]
+mod script;
+
+#[test]
+fn the_script_takes_the_address_from_the_prompt_once() {
+    let mut s = script::Script::default();
+    let prompt = format!("[workriver] from agent a (teamlead) · message q · reply: --intent i --thread q --to agent:a\n\n{}", judge::question(4));
+    let cmd = s.next(&prompt, "m", false).unwrap();
+    assert!(cmd.contains("workriver chat post --intent i --thread q --to agent:a"));
+    assert!(cmd.contains("accept-agent-reply"));
+    assert_eq!(s.next(&prompt, "m", false), None);
+    let id = format!("[workriver] from the user · message r · reply: --project p --thread r --to human\n\n{}", judge::question(7));
+    assert!(s.next(&id, "manager-id", false).unwrap().contains("--text manager-id"));
+}

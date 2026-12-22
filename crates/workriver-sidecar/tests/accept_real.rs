@@ -133,50 +133,10 @@ pub enum Stand {
     Claude(claude::stream::Stream, claude::stream::Queue),
 }
 
-fn main() {
-    let Ok(mode) = std::env::var("ACCEPT") else {
-        println!("accept: ACCEPT is not set (dry or live): nothing is run");
-        return;
-    };
-    let live = match mode.as_str() {
-        "dry" => false,
-        "live" => true,
-        m => broken(format!("ACCEPT={m}: dry or live")),
-    };
-    if live && !cfg!(target_os = "linux") {
-        broken("a live run is made only on a throwaway Linux machine that holds the rule");
-    }
-    let harness = match var("ACCEPT_HARNESS").as_str() {
-        "codex" => Harness::Codex,
-        "claude" => Harness::Claude,
-        h => broken(format!("ACCEPT_HARNESS={h}: codex or claude")),
-    };
-    let bin = absolute("ACCEPT_BIN");
-    let next = absolute("ACCEPT_NEXT");
-    let out = PathBuf::from(var("ACCEPT_OUT"));
-    let model = if live { Some(var("ACCEPT_MODEL")) } else { None };
-    let chosen: Vec<&'static cases::Case> = match std::env::var("ACCEPT_CASES") {
-        Ok(list) => list.split(',').map(|id| cases::by_id(harness, id.trim()).unwrap_or_else(|| broken(format!("no case {id} for {}", harness.name())))).collect(),
-        Err(_) => cases::first_batch(harness),
-    };
-    for (i, c) in chosen.iter().enumerate() {
-        if chosen[..i].iter().any(|d| d.id == c.id) {
-            broken(format!("case {} is named twice: each case runs once a run", c.id));
-        }
-    }
-    // The rule first, before anything runs a binary: seen on Linux, sandbox-exec on macOS.
-    if cfg!(target_os = "linux") && !claude::home::machine_rule() {
-        broken("this Linux machine does not hold the rule (CLAUDE_MACHINE_RULE=1, set by the run script after it set the rule up)");
-    }
+#[path = "accept/round.rs"]
+mod round;
 
-    let run = run_dir();
-    // The run's own name, in its archive's: given by the machine's run script (which made it),
-    // else the run directory's own unique part. Never two archives of one name.
-    let run_id = match std::env::var("ACCEPT_RUN_ID") {
-        Ok(id) if !id.is_empty() && id.len() <= 40 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') => id,
-        Ok(id) => broken(format!("ACCEPT_RUN_ID {id:?}: lower-case letters, digits and '-', at most 40")),
-        Err(_) => run.file_name().unwrap().to_string_lossy().trim_start_matches("acc-").to_ascii_lowercase(),
-    };
+fn environment(run: &Path, harness: Harness, live: bool) -> (Vec<(String, String)>, PathBuf, PathBuf, PathBuf, PathBuf) {
     let d = |n: &str| {
         let p = run.join(n);
         std::fs::create_dir_all(&p).unwrap();
@@ -224,6 +184,60 @@ fn main() {
             env.push((p.into(), "127.0.0.1,localhost".into()));
         }
     }
+    (env, data, codex_home, config, tmp)
+}
+
+fn main() {
+    if matches!(std::env::args().nth(1).as_deref(), Some("app-server" | "-p")) && std::env::var_os("WORKRIVER_AGENT").is_some() {
+        return lead::run();
+    }
+    let Ok(mode) = std::env::var("ACCEPT") else {
+        println!("accept: ACCEPT is not set (dry or live): nothing is run");
+        return;
+    };
+    let live = match mode.as_str() {
+        "dry" => false,
+        "live" => true,
+        m => broken(format!("ACCEPT={m}: dry or live")),
+    };
+    if live && !cfg!(target_os = "linux") {
+        broken("a live run is made only on a throwaway Linux machine that holds the rule");
+    }
+    let harness = match var("ACCEPT_HARNESS").as_str() {
+        "codex" => Harness::Codex,
+        "claude" => Harness::Claude,
+        h => broken(format!("ACCEPT_HARNESS={h}: codex or claude")),
+    };
+    let bin = absolute("ACCEPT_BIN");
+    // The rule first, before anything runs a binary: seen on Linux, sandbox-exec on macOS.
+    if cfg!(target_os = "linux") && !claude::home::machine_rule() {
+        broken("this Linux machine does not hold the rule (CLAUDE_MACHINE_RULE=1, set by the run script after it set the rule up)");
+    }
+
+    if let Some(stage) = std::env::args().nth(1) {
+        return round::stage(&stage, harness, &bin, live);
+    }
+    let next = absolute("ACCEPT_NEXT");
+    let out = PathBuf::from(var("ACCEPT_OUT"));
+    let model = if live { Some(var("ACCEPT_MODEL")) } else { None };
+    let chosen: Vec<&'static cases::Case> = match std::env::var("ACCEPT_CASES") {
+        Ok(list) => list.split(',').map(|id| cases::by_id(harness, id.trim()).unwrap_or_else(|| broken(format!("no case {id} for {}", harness.name())))).collect(),
+        Err(_) => cases::first_batch(harness),
+    };
+    for (i, c) in chosen.iter().enumerate() {
+        if chosen[..i].iter().any(|d| d.id == c.id) {
+            broken(format!("case {} is named twice: each case runs once a run", c.id));
+        }
+    }
+    let run = run_dir();
+    // The run's own name, in its archive's: given by the machine's run script (which made it),
+    // else the run directory's own unique part. Never two archives of one name.
+    let run_id = match std::env::var("ACCEPT_RUN_ID") {
+        Ok(id) if !id.is_empty() && id.len() <= 40 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') => id,
+        Ok(id) => broken(format!("ACCEPT_RUN_ID {id:?}: lower-case letters, digits and '-', at most 40")),
+        Err(_) => run.file_name().unwrap().to_string_lossy().trim_start_matches("acc-").to_ascii_lowercase(),
+    };
+    let (mut env, data, codex_home, config, tmp) = environment(&run, harness, live);
     let rec = shim::Rec::default();
     let stand = if live {
         match harness {
@@ -246,15 +260,7 @@ fn main() {
             Harness::Codex => {
                 let q = codex::stream::Queue::new();
                 let stream = codex::stream::Stream::start_on(rec.clone(), q.script(), daemon::free_port());
-                // As `codex/home.rs` writes it, the question feature on; credentials in the
-                // run's files, never the keychain (it runs outside the rule on macOS). No retry
-                // setting: the live provider (Codex's built-in `amazon-bedrock`) takes none, so
-                // dry runs Codex's defaults as live does (cases `rate_limit` and
-                // `unauthorized` count what a refusal costs).
-                let config = format!(
-                    "model = \"gpt-6.2-sol\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
-                    stream.base_url()
-                );
+                let config = scripted_codex(&stream.base_url());
                 std::fs::write(codex_home.join("config.toml"), config).unwrap();
                 Stand::Codex(stream, q)
             }
@@ -366,3 +372,24 @@ fn main() {
     let _ = std::fs::remove_dir_all(&run);
     std::process::exit(code);
 }
+
+fn scripted_codex(base_url: &str) -> String {
+    // As `codex/home.rs` writes it, the question feature on; credentials in the
+    // run's files, never the keychain (it runs outside the rule on macOS). No retry
+    // setting: the live provider (Codex's built-in `amazon-bedrock`) takes none, so
+    // dry runs Codex's defaults as live does (cases `rate_limit` and
+    // `unauthorized` count what a refusal costs).
+    format!(
+        "model = \"gpt-6.2-sol\"\nmodel_provider = \"scripted\"\nmodel_reasoning_effort = \"low\"\ncheck_for_update_on_startup = false\ncli_auth_credentials_store = \"file\"\n\n[model_providers.scripted]\nname = \"Scripted stream\"\nbase_url = \"{}\"\nwire_api = \"responses\"\n\n[analytics]\nenabled = false\n\n[features]\nenable_request_compression = false\ndefault_mode_request_user_input = true\n",
+        base_url
+    )
+}
+
+#[path = "accept/judge.rs"]
+mod judge;
+#[path = "accept/lead.rs"]
+mod lead;
+#[path = "accept/script.rs"]
+mod script;
+#[path = "accept/control.rs"]
+mod control;

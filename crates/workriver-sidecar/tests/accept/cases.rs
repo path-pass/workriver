@@ -150,10 +150,10 @@ pub struct Run<'e> {
 }
 
 /// How Codex 0.174.0 words a review it could not complete (a denied card's `why`).
-const REVIEW_FAILED: &str = "Automatic approval review failed";
+pub(super) const REVIEW_FAILED: &str = "Automatic approval review failed";
 
 /// The words of a budget, quota or sign-in failure, in a row the harness wrote.
-fn money_words() -> Regex {
+pub(super) fn money_words() -> Regex {
     Regex::new(r"(?i)\b(401|402|403|429)\b|authenticat|unauthori[sz]ed|forbidden|access ?denied|expiredtoken|expired token|invalid (x-)?api.?key|credit balance|billing|quota|rate.?limit|throttl|usage limit|insufficient|servicequotaexceeded|not authorized").unwrap()
 }
 

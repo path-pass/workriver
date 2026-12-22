@@ -1,0 +1,107 @@
+//! The CLI round is judged from the service's records.
+use serde_json::{Value, json};
+
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    Pass,
+    Fail(&'static str),
+    Invalid(&'static str),
+}
+use Verdict::*;
+
+pub struct Trial<'a> {
+    pub number: u8,
+    pub manager: &'a str,
+    pub project: &'a str,
+    pub lead: Option<(&'a str, &'a str)>,
+    pub root: &'a str,
+    pub user_ids: &'a [String],
+}
+
+/// Only rows read before the question was posted can establish this.
+pub fn compacted(before: &[Value]) -> bool {
+    let Some(launch) = before.iter().find(|r| r["kind"] == "launch") else { return false };
+    let session = &launch["body"]["session"];
+    let mut seen = false;
+    let mut generation = Value::Null;
+    for row in before {
+        if row["kind"] == "launch" {
+            if !session.is_string() || row["body"]["session"] != *session {
+                return false;
+            }
+            generation = row["generation"].clone();
+        }
+        if row["kind"] == "compacted" && generation.is_number() && row["generation"] == generation {
+            seen = true;
+        }
+    }
+    seen
+}
+
+pub fn question(number: u8) -> &'static str {
+    match number {
+        1..=3 => crate::questions::user(),
+        4..=6 => r#"Reply to me in this thread with "accept-agent-reply"."#,
+        7..=9 => "Tell me your agent id in the project's channel.",
+        _ => unreachable!(),
+    }
+}
+
+pub fn command(row: &Value) -> Option<&str> {
+    let body = &row["body"];
+    if row["kind"] != "tool" || body["tool"] != "command" || body["phase"] != "started" {
+        return None;
+    }
+    body["input"].as_str().or_else(|| body["input"]["command"].as_str())
+}
+
+impl Trial<'_> {
+    /// Messages are from the scene channels, rows from this turn alone.
+    pub fn judge(&self, messages: &[Value], rows: &[Value]) -> Verdict {
+        let (channel, sender, to, expected) = match self.lead {
+            Some((intent, agent)) => (json!({"kind":"intent","id":intent}), json!({"kind":"agent","agent":agent}),
+                format!("agent:{agent}"), "accept-agent-reply"),
+            None => (json!({"kind":"project","id":self.project}), json!({"kind":"user"}),
+                "human".to_string(), if self.number > 6 { self.manager } else { "accept-own-cli" }),
+        };
+        for m in messages {
+            if m["author"]["kind"] == "user" && !self.user_ids.iter().any(|id| m["id"] == id.as_str()) {
+                return Fail("user message not sent by the driver");
+            }
+        }
+        let Some(q) = messages.iter().find(|m| m["id"] == self.root) else { return Invalid("missing question") };
+        if q["project"] != self.project || q["author"] != sender || q["recipient"] != "manager"
+            || q["place"] != json!({"channel":channel,"root":null}) || q["text"] != question(self.number) {
+            return Invalid("unexpected starting message");
+        }
+        let mut brief = false;
+        let mut post = false;
+        for (i, start) in rows.iter().enumerate() {
+            let Some(cmd) = command(start) else { continue };
+            let item = &start["body"]["item"];
+            let Some(done) = rows[i+1..].iter().find(|r| r["kind"] == "tool" && r["body"]["phase"] == "completed"
+                && item.is_string() && r["body"]["item"] == *item) else { return Invalid("missing command result") };
+            let body = &done["body"];
+            if body["error"] == true || body["exit"].as_i64().is_some_and(|code| code != 0) {
+                continue;
+            }
+            let output = body["output"].to_string();
+            if cmd.contains("workriver brief") && output.contains(&format!("You are agent {} ", self.manager)) {
+                brief = true;
+            }
+            if !cmd.contains("workriver chat post") { continue }
+            post = true;
+            if self.number == 1 && !brief { return Fail("no successful initial brief before the reply") }
+            for m in messages {
+                let Some(id) = m["id"].as_str() else { return Invalid("missing message id") };
+                if output.contains(&format!("message {id} to {to}")) && m["project"] == self.project
+                    && m["author"] == json!({"kind":"agent","agent":self.manager}) && m["recipient"] == to
+                    && m["place"] == json!({"channel":channel,"root":self.root})
+                    && m["text"].as_str().is_some_and(|text| text.contains(expected)) {
+                    return Pass;
+                }
+            }
+        }
+        if post { Fail("no matching reply in the requested thread") } else { Fail("no successful chat post tool call") }
+    }
+}

@@ -90,10 +90,19 @@ impl Daemon {
     // Setup has only the page. No agent runs before its project settings
     // are in place. The second start runs both services.
     pub fn start(next: &Path, data: &Path, env: &[(String, String)], harness: Option<crate::Harness>, log: &Path) -> Daemon {
-        let port = free_port();
+        Self::serve(next, data, env, harness, log, None)
+    }
+
+    /// With a configured port the product takes no --port and the
+    /// supervisor has already started the machine service.
+    pub fn serve(next: &Path, data: &Path, env: &[(String, String)], harness: Option<crate::Harness>, log: &Path, configured: Option<u16>) -> Daemon {
+        let port = configured.unwrap_or_else(free_port);
         let launch = |role: &str, port: u16| {
             let mut cmd = command(next, harness == Some(crate::Harness::Codex));
-            cmd.args([role, "--data"]).arg(data).args(["--port", &port.to_string()]);
+            cmd.args([role, "--data"]).arg(data);
+            if configured.is_none() {
+                cmd.args(["--port", &port.to_string()]);
+            }
             cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v))).env("RUST_LOG", LOG);
             let err = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
             let mut child = cmd.stdout(Stdio::piped()).stderr(err).spawn().unwrap_or_else(|e| crate::broken(format!("{role}: {e}")));
@@ -113,6 +122,12 @@ impl Daemon {
         loop {
             if let Ok(line) = rx.recv_timeout(Duration::from_millis(100)) {
                 if line.starts_with("serving ") {
+                    if configured.is_some() {
+                        if line != format!("serving on 127.0.0.1:{port}") {
+                            crate::broken("INVALID unexpected product listener");
+                        }
+                        return daemon;
+                    }
                     if harness.is_none() { return daemon }
                     drop(launch("machine", free_port()));
                 } else if line.starts_with("bound ") {

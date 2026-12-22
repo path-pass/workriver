@@ -66,4 +66,28 @@ with tempfile.TemporaryDirectory() as tmp:
                 except InterruptedError:
                     assert abort
                 assert not rules.read_text(), "rule left behind"
+# A pipe between two unprivileged stages. No copy in the supervisor,
+# no read end inherited through the intervening machine exec.
+import subprocess
+with tempfile.TemporaryDirectory() as tmp:
+    opts = dict(stdin=subprocess.DEVNULL, cwd=tmp)
+    helper = Path(tmp) / "helper"
+    helper.write_text("#!/bin/sh\n[ \"$1\" = prepare ] && printf sample\n")
+    helper.chmod(0o700)
+    with port.prepared(helper, opts) as reader:
+        fd = reader.fileno()
+        assert not os.get_inheritable(fd)
+        subprocess.run([sys.executable, "-c",
+                        "import os; assert os.read(0,1)==b''"
+                        + f"\ntry: os.fstat({fd})\nexcept OSError: pass\nelse: raise AssertionError()"],
+                       **opts, check=True)
+        subprocess.run([sys.executable, "-c", "import sys; assert sys.stdin.read()=='sample'"],
+                       **dict(opts, stdin=reader), check=True)
+    assert reader.closed
+    helper.write_text("#!/bin/sh\nexit 1\n")
+    try:
+        with port.prepared(helper, opts):
+            raise AssertionError("ran after failed preparation")
+    except subprocess.CalledProcessError:
+        pass
 print("port_test: all passed")

@@ -63,6 +63,16 @@ def listening(machine, uid, before):
     raise ValueError("no machine listener")
 
 
+@contextmanager
+def prepared(exe, opts):
+    # One short standing token fits in the pipe. Wait for the file's
+    # removal before starting either service. Never read it here.
+    with subprocess.Popen([exe, "prepare"], stdout=subprocess.PIPE, **opts) as child:
+        if child.wait():
+            raise subprocess.CalledProcessError(child.returncode, child.args)
+        yield child.stdout
+
+
 def run():
     import os
     import pwd
@@ -89,41 +99,41 @@ def run():
     opts = dict(user=user.pw_uid, group=user.pw_gid, extra_groups=[], cwd=rig,
                 stdin=subprocess.DEVNULL, env=env)
     exe = root / "bin/accept_real"
-    subprocess.run([exe, "prepare"], check=True, **opts)
-    if mode == "live":
-        if harness == "codex":
-            env.update(AWS_REGION="us-east-1", AWS_BEARER_TOKEN_BEDROCK=sys.stdin.readline().strip(),
-                       ACCEPT_CODEX_CONFIG=rt + "/codex.toml")
-        else:
-            env.update(ANTHROPIC_API_KEY=placeholder, ANTHROPIC_BASE_URL="http://127.0.0.1:8898")
+    with prepared(exe, opts) as reader:
+        if mode == "live":
+            if harness == "codex":
+                env.update(AWS_REGION="us-east-1", AWS_BEARER_TOKEN_BEDROCK=sys.stdin.readline().strip(),
+                           ACCEPT_CODEX_CONFIG=rt + "/codex.toml")
+            else:
+                env.update(ANTHROPIC_API_KEY=placeholder, ANTHROPIC_BASE_URL="http://127.0.0.1:8898")
 
-    # The unprivileged launcher execs the product. Both children remain ours
-    # until wait, and a machine exit at any point invalidates the step.
-    before = listeners(user.pw_uid)
-    machine = subprocess.Popen([exe, "machine"], **opts)
-    try:
-        port = listening(machine, user.pw_uid, before)
-        with opened(user.pw_uid, port):
-            if not 47900 <= port <= 47999:
-                control = 47898 if port == 47899 else 47899
-                subprocess.run(["bash", root / "machine/check.sh", rt, mode, harness, proxy_host, str(control)], check=True)
-            if machine.poll() is not None:
-                raise ValueError("machine lost before drive")
-            driver = subprocess.Popen([exe, "drive"], **opts)
-            with selectors.DefaultSelector() as sel:
-                for child in (machine, driver):
-                    sel.register(os.pidfd_open(child.pid), selectors.EVENT_READ)
-                try:
-                    sel.select()
-                    if machine.poll() is not None:
-                        raise ValueError("machine lost during drive")
-                    return driver.wait()
-                finally:
-                    for key in list(sel.get_map().values()):
-                        os.close(key.fd)
-    finally:
-        machine.kill()
-        machine.wait()
+        # The unprivileged launcher execs the product. Both children remain ours
+        # until wait, and a machine exit at any point invalidates the step.
+        before = listeners(user.pw_uid)
+        machine = subprocess.Popen([exe, "machine"], **opts)
+        try:
+            port = listening(machine, user.pw_uid, before)
+            with opened(user.pw_uid, port):
+                if not 47900 <= port <= 47999:
+                    control = 47898 if port == 47899 else 47899
+                    subprocess.run(["bash", root / "machine/check.sh", rt, mode, harness, proxy_host, str(control)], check=True)
+                if machine.poll() is not None:
+                    raise ValueError("machine lost before drive")
+                driver = subprocess.Popen([exe, "drive"], **dict(opts, stdin=reader))
+                with selectors.DefaultSelector() as sel:
+                    for child in (machine, driver):
+                        sel.register(os.pidfd_open(child.pid), selectors.EVENT_READ)
+                    try:
+                        sel.select()
+                        if machine.poll() is not None:
+                            raise ValueError("machine lost during drive")
+                        return driver.wait()
+                    finally:
+                        for key in list(sel.get_map().values()):
+                            os.close(key.fd)
+        finally:
+            machine.kill()
+            machine.wait()
 
 
 if __name__ == "__main__":
