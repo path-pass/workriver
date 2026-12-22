@@ -387,11 +387,18 @@ fn a_new_start_ends_what_the_last_began_unknown() {
     assert_eq!(r.prompt_writes(M1), 0);
 }
 
-/// Perform only the effects before the cut. In particular a received Echo
-/// whose mark never reached disk must not change the next launch.
+/// Interrupt the first prompt at each boundary. The next start uses only the result on disk.
 #[test]
-fn a_restart_resumes_only_after_the_first_prompts_echo_is_durable() {
-    for (cut, used) in [("before write", false), ("before echo commit", false), ("after echo commit", true)] {
+fn a_restart_resumes_only_after_a_prompt_result_proves_input() {
+    for (cut, outcome) in [
+        ("before write", "unknown"),
+        ("before echo effects", "unknown"),
+        ("after echo effects", "unknown"),
+        ("before output commit", "unknown"),
+        ("after model output", "effect"),
+        ("turn ended without output", "not_done:no_output"),
+    ] {
+        let used = outcome != "unknown";
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("output.sqlite");
         let hosted = |generation, requested: &str, expected: Option<&str>| {
@@ -420,10 +427,18 @@ fn a_restart_resumes_only_after_the_first_prompts_echo_is_durable() {
             second.wrote(M1);
             second.harness(json!({"t": "started", "turn": "h1"}));
             let echo = json!({"t": "echo", "turn": "h1", "id": M1});
-            if used {
-                second.harness(echo);
-            } else {
+            if cut == "before echo effects" {
                 second.feed(Input::Line(echo.to_string().into_bytes()));
+            } else {
+                second.harness(echo);
+                let output = json!({"t": "output", "turn": "h1", "text": "ok"});
+                match cut {
+                    "before output commit" => { second.feed(Input::Line(output.to_string().into_bytes())); }
+                    "after model output" => { second.harness(output); }
+                    "turn ended without output" => { second.harness(json!({"t": "ended", "turn": "h1", "how": "completed"})); }
+                    "after echo effects" => {}
+                    _ => unreachable!(),
+                }
             }
         }
         drop(second);
@@ -434,9 +449,9 @@ fn a_restart_resumes_only_after_the_first_prompts_echo_is_durable() {
         let launch = rows_of(&third, false).into_iter().find(|r| r.generation == 3 && r.kind == "launch").expect("generation three is up");
         assert_eq!(launch.body["session"], session, "{cut}");
         assert_eq!(launch.body["resumed"], used, "{cut}");
-        assert_eq!(kept(&third, M1), "unknown", "{cut}");
+        assert_eq!(kept(&third, M1), outcome, "{cut}");
         third.give(vec![notice, prompt(M2, 2, "Next restart notice")]);
-        assert_eq!(third.states(M1).last().map(String::as_str), Some("unknown"), "{cut}");
+        assert_eq!(third.states(M1).last().map(String::as_str), Some(outcome), "{cut}");
         assert_eq!(prompts(&third), vec![M2], "{cut}");
     }
 }
@@ -517,25 +532,6 @@ fn one_settling_for_every_way_the_process_went() {
 }
 
 // ---- a message (sidecar.md 4.4; delivery.md section 5) ----------------------------------
-
-#[test]
-fn only_the_first_matching_echo_marks_a_generation() {
-    let mut r = Rig::new(2);
-    r.up();
-    r.give(vec![prompt(M1, 1, "one"), prompt(M2, 2, "two")]);
-    let marks = |r: &Rig| r.effects.iter().filter_map(|e| match e {
-        Effect::MarkInput(g) => Some(*g),
-        _ => None,
-    }).collect::<Vec<_>>();
-    r.harness(json!({"t": "echo", "id": M2, "turn": "h1"}));
-    assert!(marks(&r).is_empty());
-    r.runs("h1");
-    assert_eq!(marks(&r), [2]);
-    runs(&mut r, "h1", M1);
-    runs(&mut r, "h2", M2);
-    assert_eq!(kept(&r, M2), "effect");
-    assert_eq!(marks(&r), [2]);
-}
 
 /// N4.
 #[test]

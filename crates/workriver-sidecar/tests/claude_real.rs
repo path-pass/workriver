@@ -779,7 +779,7 @@ fn counter_f1() -> Vec<Counter> {
     )
 }
 
-// ---- F2, F3, F6: session ids ----------------------------------------------------------------
+// ---- F2, F3, F6, F7: session ids ----------------------------------------------------------------
 
 /// What one start of a session run showed.
 #[derive(Clone, Debug)]
@@ -890,6 +890,30 @@ fn init_session(run: &SRun) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+fn failed_resume(name: &str, run: &SRun) -> Point {
+    let res = result_of(run);
+    Point::new(name)
+        .part(
+            "no handshake answer",
+            Seen::is(Some(!run.hello), format!("answered {}", run.hello)),
+        )
+        .part(
+            "a result error_during_execution",
+            Seen::eq(res.map(sub), "error_during_execution"),
+        )
+        .part(
+            "its errors: no conversation found",
+            Seen::is(
+                res.map(|r| {
+                    r.get("errors")
+                        .is_some_and(|e| e.to_string().contains("No conversation found"))
+                }),
+                format!("{:?}", res.and_then(|r| r.get("errors"))),
+            ),
+        )
+        .part("status 1", Seen::eq(run.exit.code, 1))
+}
+
 fn judge_f2(x: &str, runs: &[SRun]) -> Vec<Point> {
     let [
         never,
@@ -904,29 +928,6 @@ fn judge_f2(x: &str, runs: &[SRun]) -> Vec<Point> {
     ] = runs
     else {
         panic!("nine runs")
-    };
-    let failed_resume = |name: &str, run: &SRun| {
-        let res = result_of(run);
-        Point::new(name)
-            .part(
-                "no handshake answer",
-                Seen::is(Some(!run.hello), format!("answered {}", run.hello)),
-            )
-            .part(
-                "a result error_during_execution",
-                Seen::eq(res.map(sub), "error_during_execution"),
-            )
-            .part(
-                "its errors: no conversation found",
-                Seen::is(
-                    res.map(|r| {
-                        r.get("errors")
-                            .is_some_and(|e| e.to_string().contains("No conversation found"))
-                    }),
-                    format!("{:?}", res.and_then(|r| r.get("errors"))),
-                ),
-            )
-            .part("status 1", Seen::eq(run.exit.code, 1))
     };
     let refused = |name: &str, run: &SRun, words: &str| {
         Point::new(name)
@@ -1153,6 +1154,81 @@ fn counter_f2() -> Vec<Counter> {
             ),
         ],
     )
+}
+
+/// On 2.1.354, started can precede the session file (5B.2). Check the file in
+/// the stand-in itself, before it answers the first model request. On a second
+/// session kill at the matching started, with the model reply held.
+fn f7_session_file_at_start(case: &Case) {
+    let home = Arc::new(Home::new(&case.rec, "f7"));
+    let live = new_session();
+    let at_request = Arc::new(std::sync::OnceLock::new());
+    let gate = stream::Gate::new();
+    let hold = gate.clone();
+    let (dir, session, seen) = (home.clone(), live.clone(), at_request.clone());
+    let stream = Stream::start(case.rec.clone(), Box::new(move |call| {
+        if call.main() && seen.set(dir.session_file(&session)).is_err() {
+            return Reply::Held(hold.clone(), Box::new(says("NEVER SENT")));
+        }
+        says("OK")
+    }));
+    let start = |args: &[String]| Claude::start(&case.binary, &home, &stream, &case.rec, args, &[]);
+    let up = |id: &str| {
+        let mut c = start(&product(id));
+        c.initialize().unwrap_or_else(|| claude::point::broken("no handshake"));
+        let from = c.mark();
+        let uuid = c.prompt("Say anything.");
+        c.wait(from, STEP, lifecycle("started", &uuid))
+            .unwrap_or_else(|| claude::point::broken("no started for the prompt"));
+        (c, from)
+    };
+    let (mut c, from) = up(&live);
+    c.result(from, STEP, &mut allow).unwrap_or_else(|| claude::point::broken("no result"));
+    c.close(STEP);
+    let file_at_request = *at_request.get().unwrap_or_else(|| claude::point::broken("no model request"));
+
+    let x = new_session();
+    let (mut c, _) = up(&x);
+    let killed = c.kill();
+    gate.release();
+    if killed.signal != Some(libc::SIGKILL) {
+        claude::point::broken("the CLI was not killed at started");
+    }
+    let file = home.session_file(&x);
+    let mut c = start(&product_resume(&x));
+    let hello = c.initialize().is_some();
+    let exit = c.close(STEP);
+    let resume = SRun { hello, exit, frames: c.frames(), stderr: c.stderr(), file: home.session_file(&x) };
+    case.points(judge_f7(file, &resume, file_at_request));
+    common(case, &stream);
+}
+
+const KILLED_FILE: &str = "killed at started leaves no session file";
+const KILLED_RESUME: &str = "resume after the kill reports no conversation";
+const REQUEST_FILE: &str = "the session file exists at the first model request";
+
+fn judge_f7(file: bool, resume: &SRun, at_request: bool) -> Vec<Point> {
+    vec![
+        Point::new(KILLED_FILE).part("no file", Seen::eq(Some(file), false)),
+        failed_resume(KILLED_RESUME, resume),
+        Point::new(REQUEST_FILE).part("file present", Seen::eq(Some(at_request), true)),
+    ]
+}
+
+fn counter_f7() -> Vec<Counter> {
+    type B = (bool, SRun, bool);
+    let base = || (false, SRun {
+        hello: false,
+        frames: vec![fr_result("error_during_execution", true, json!(["No conversation found"]), None, (0, 0))],
+        stderr: String::new(),
+        exit: Exit { code: Some(1), signal: None, ms: 0, by_test: false },
+        file: false,
+    }, true);
+    rows_of("f7", base, |b| judge_f7(b.0, &b.1, b.2), vec![
+        ch(KILLED_FILE, "file already written", NotFound, |b: &mut B| b.0 = true),
+        ch(KILLED_RESUME, "handshake answered", NotFound, |b: &mut B| b.1.hello = true),
+        ch(REQUEST_FILE, "no file yet", NotFound, |b: &mut B| b.2 = false),
+    ])
 }
 
 // ---- S1: the order of a turn ------------------------------------------------------------------
@@ -6429,6 +6505,7 @@ mod run {
         c0_the_rule_kills,
         f1_handshake_and_idle,
         f2_session_ids,
+        f7_session_file_at_start,
         s0_auto_line,
         s1_turn_order,
         sa_auto_unchecked,
@@ -6915,6 +6992,7 @@ fn counters() -> Vec<Counter> {
         counter_c0(),
         counter_f1(),
         counter_f2(),
+        counter_f7(),
         counter_s1(),
         counter_s0(),
         counter_sa(),

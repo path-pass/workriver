@@ -444,12 +444,6 @@ impl Host {
 
     fn perform(&mut self, e: Effect) {
         match e {
-            Effect::MarkInput(generation) => {
-                if let Err(e) = self.writer.mark_input(generation) {
-                    self.log(&format!("recording the first input failed, the sidecar ends: {e}"));
-                    self.exit = Some(EXIT_FILE);
-                }
-            }
             Effect::Commit(mut tx) => {
                 processes_of_tools(&mut tx, self.harness.as_ref().map(|h| h.pid));
                 let step = self.step_of(&tx);

@@ -864,7 +864,6 @@ impl Rig {
     pub fn perform(&mut self, e: &Effect) {
         match e {
             Effect::Commit(tx) => self.writer.commit(tx).expect("every transaction the core makes commits"),
-            Effect::MarkInput(generation) => self.writer.mark_input(*generation).expect("the first input is recorded"),
             Effect::Send(f) => {
                 self.handed += 1;
                 self.sent.push(f.clone());

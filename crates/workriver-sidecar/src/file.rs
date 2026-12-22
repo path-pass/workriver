@@ -2,7 +2,7 @@
 //! **[one-way]**, one per agent across its generations, written by its sidecar alone and read
 //! by anyone through [`Reader`], read-only.
 //!
-//! `meta`: the format, the file's identity and which generations took input.
+//! `meta`: the format and the file's identity.
 //! `event`: what the harness did and what the sidecar decided, in `seq` order,
 //! which is the order of what the sidecar reports (D9); beside each row's mapped `body`, the
 //! harness's frame as it came (`raw`, decision 98). `entry`: one row per delivery of the
@@ -393,12 +393,6 @@ impl Writer {
         Ok((Writer { conn }, loaded))
     }
 
-    /// Like the file's identity, a single committed insert. No event or entry changes.
-    pub(crate) fn mark_input(&mut self, generation: u32) -> rusqlite::Result<()> {
-        self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('input:' || ?1, '1')", [generation])?;
-        Ok(())
-    }
-
     /// Commits one transaction: durable when this returns `Ok`.
     pub fn commit(&mut self, tx: &Tx) -> rusqlite::Result<()> {
         let t = self.conn.transaction()?;
@@ -513,20 +507,16 @@ fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::R
     Ok(Loaded { head: head as u64, file, first, entries, rows, guide, fresh })
 }
 
-/// A prompt row precedes the write. Only a matching echo shows the harness took it.
-/// Before the mark existed, two prompt results required that echo (5.1).
+/// Neither a prompt row nor its echo proves the session can be resumed (5.1).
+/// Only model output or the end of the matching turn proves input was taken.
 fn fresh(conn: &Connection, session: &str, entries: &[Entry]) -> rusqlite::Result<bool> {
     let mut launches = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'launch' ORDER BY seq DESC")?;
-    let mut marked = conn.prepare("SELECT EXISTS(SELECT 1 FROM meta WHERE key = 'input:' || ?1)")?;
     let mut created = false;
     let mut generations = std::collections::HashSet::new();
     for row in launches.query_map([], row_of)? {
         let Some(row) = row? else { continue };
         if row.body.get("session").and_then(Value::as_str) != Some(session) {
             continue;
-        }
-        if marked.query_row([row.generation], |r| r.get::<_, bool>(0))? {
-            return Ok(false);
         }
         generations.insert(row.generation);
         created |= row.body.get("resumed") == Some(&Value::Bool(false));
@@ -1066,10 +1056,9 @@ mod tests {
         assert_eq!(guide(&conn, "other").unwrap(), None);
     }
 
-    /// In a file from before the first Echo was recorded, only prompt results that
-    /// needed a matching Echo show that the harness took input, even in an older start.
+    /// A prompt result in any generation of the session can prove it took input (5.1).
     #[test]
-    fn a_session_started_here_and_never_prompted_is_fresh() {
+    fn a_session_created_here_is_fresh_until_a_prompt_result_proves_input() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("output.sqlite");
         drop(Writer::open(&path, 1).unwrap());
@@ -1089,7 +1078,7 @@ mod tests {
         insert(4, "launch", serde_json::json!({"session": "s3", "resumed": true}));
         // A `launch` row whose body is no object names nothing.
         conn.execute("INSERT INTO event (generation, turn, kind, at, body) VALUES (5, 0, 'launch', 't', 'not json')", []).unwrap();
-        // A session that came from elsewhere: resumed here, never given a prompt here; and one
+        // A session that came from elsewhere: resumed here, no proof it took input here. Also one
         // whose row does not say how it began.
         insert(6, "launch", serde_json::json!({"session": "moved", "resumed": true}));
         insert(7, "launch", serde_json::json!({"session": "unsaid"}));

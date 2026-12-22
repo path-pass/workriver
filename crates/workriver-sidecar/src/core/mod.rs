@@ -131,8 +131,6 @@ pub enum Retry {
 pub enum Effect {
     /// One transaction, durable before anything after it is performed.
     Commit(Tx),
-    /// Keep the first matching echo of this generation in the file's metadata (5.1).
-    MarkInput(u32),
     /// Bytes to the harness's input; `entry`: the entry they carry out, if any, whose
     /// [`Input::Written`] follows when they are written whole.
     Write { bytes: Vec<u8>, entry: Option<String> },
@@ -349,8 +347,6 @@ pub struct Core {
     settled_before: bool,
     /// The message begun and without its result.
     message: Option<Message>,
-    /// This generation has had a matching echo, even if the message never ended.
-    took_input: bool,
     /// While the note stands, an ask or a try is due (the minute, or a message's arrival).
     asking: bool,
     minute_set: bool,
@@ -424,7 +420,6 @@ impl Core {
             live: BTreeSet::new(),
             settled_before: false,
             message: None,
-            took_input: false,
             asking: false,
             minute_set: false,
             open: BTreeMap::new(),

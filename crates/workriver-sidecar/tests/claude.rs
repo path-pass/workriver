@@ -203,19 +203,22 @@ fn the_command_at_a_start_and_at_a_resume() {
     assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--resume", "s-old"]));
 }
 
-/// A queued prompt alone gives no session to resume (5B.2). Once Claude names our
-/// write as started, keep the session even if no model output followed.
+/// Claude can resume the session once the first prompt produces model output.
 #[test]
-fn only_a_started_prompt_gives_claude_a_session_to_resume() {
-    for started in [true, false] {
+fn claude_resumes_after_model_output_and_starts_fresh_after_queued_or_started() {
+    for cut in ["queued", "started", "content_block_start"] {
         let mut x = rig(launch(None, None, None));
         x.up();
         let session = x.rows("launch")[0].body["session"].as_str().unwrap().to_owned();
         x.prompt("prompt:m1/human", "hello");
         let uuid = x.uuid();
         x.lifecycle("queued", &uuid);
-        if started {
+        if cut != "queued" {
             x.lifecycle("started", &uuid);
+        }
+        if cut == "content_block_start" {
+            x.message_start("m");
+            x.line(ev(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})));
         }
         let Lines { r, _dir } = x;
         drop(r);
@@ -227,11 +230,11 @@ fn only_a_started_prompt_gives_claude_a_session_to_resume() {
             Effect::StartHarness(c) => Some(args(&c)),
             _ => None,
         }).expect("the next start");
-        if started {
-            assert_eq!(command, line_with(&["--resume", &session]));
+        if cut == "content_block_start" {
+            assert_eq!(command, line_with(&["--resume", &session]), "{cut}");
         } else {
             let id = command.last().unwrap();
-            assert_eq!(command, line_with(&["--session-id", id]));
+            assert_eq!(command, line_with(&["--session-id", id]), "{cut}");
             assert_ne!(id, &session);
         }
     }
