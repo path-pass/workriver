@@ -263,6 +263,8 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
 }
 
 async fn reply(socket: &mut wire::Socket) -> Message {
+    // While waiting for a reply or a binding change, SILENCE only guards
+    // against a hang. The product sets no deadline here. Expiry can only fail the test.
     tokio::time::timeout(wire::SILENCE, async {
         loop {
             match socket.next().await.unwrap().unwrap() {
@@ -444,7 +446,8 @@ async fn the_machine_reopens_with_the_same_start_and_remaining_agents() {
     let path = d.path().join("api.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
     fs::create_dir(d.path().join("agents")).unwrap();
-    let client = Client::new(machine(), Arc::new(Record::open(d.path()).unwrap()));
+    let record = Arc::new(Record::open(d.path()).unwrap());
+    let client = Client::new(machine(), record.clone());
     let a = AgentId::parse(&new_id()).unwrap();
     let b = AgentId::parse(&new_id()).unwrap();
     let remaining = [(a.clone(), Some(7)), (b.clone(), None)];
@@ -454,14 +457,18 @@ async fn the_machine_reopens_with_the_same_start_and_remaining_agents() {
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let opening: Opening = serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
         assert_eq!(serde_json::to_value(&opening.remaining).unwrap(), serde_json::json!([[a.as_str(), 7], [b.as_str(), null]]));
-        (socket, opening.start)
+        (socket, opening.start, opening.acted)
     };
-    let (mut first, start) = tokio::time::timeout(wire::SILENCE, accept()).await.unwrap();
+    let (mut first, start, acted) = tokio::time::timeout(wire::SILENCE + Duration::from_secs(1), accept()).await.unwrap();
+    assert!(acted.is_empty());
+    record.accept(&ActionId::launch(&a, 5).0, "launch", 5, a.as_str(), Some(&a), None).unwrap();
+    record.mark(&a, 5).unwrap();
     let closed = Instant::now();
     first.close(None).await.unwrap();
-    let (_second, again) = tokio::time::timeout(super::RETRY_FIRST + wire::SILENCE, accept()).await.unwrap();
+    let (_second, again, acted) = tokio::time::timeout(super::RETRY_FIRST + wire::SILENCE, accept()).await.unwrap();
     assert!(closed.elapsed() >= super::RETRY_FIRST);
     assert_eq!(again, start);
+    assert_eq!(acted, [(a.to_string(), 5)]);
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
 }
@@ -790,6 +797,24 @@ fn the_link_doubles_the_retry_delay_until_a_long_connection_resets_it() {
     assert_eq!(retry.after(Duration::from_secs(31)), super::RETRY_FIRST);
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_report_retries_after_one_two_and_four_seconds_until_confirmed() {
+    use axum::http::StatusCode;
+    let attempts = std::cell::RefCell::new(Vec::new());
+    client::until_confirmed_with(|| {
+        let mut times = attempts.borrow_mut();
+        times.push(Instant::now());
+        std::future::ready(match times.len() {
+            1..=3 => StatusCode::SERVICE_UNAVAILABLE,
+            4 => StatusCode::OK,
+            _ => panic!("retried after confirmation"),
+        })
+    }).await;
+    let times = attempts.into_inner();
+    let gaps: Vec<_> = times.windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(gaps, [1, 2, 4].map(Duration::from_secs));
+}
+
 #[tokio::test]
 async fn a_lost_confirmation_repeats_the_same_outcome_after_the_pause() {
     use crate::agents::{CloseOutcome, Killed, Swept};
@@ -812,6 +837,7 @@ async fn repeat_after_loss(result: wire::Outcome) {
     let m = machine();
     let table = new_id();
     let expected = serde_json::to_vec(&result).unwrap();
+    let within = crate::http::HEAD_WITHIN + Duration::from_secs(1);
     let serve = async {
         let receive = async || {
             let (socket, _) = listener.accept().await.unwrap();
@@ -826,10 +852,10 @@ async fn repeat_after_loss(result: wire::Outcome) {
             assert_eq!(body, expected);
             read.into_inner()
         };
-        let first = tokio::time::timeout(crate::http::HEAD_WITHIN, receive()).await.unwrap();
+        let first = tokio::time::timeout(within, receive()).await.unwrap();
         let lost = Instant::now();
         drop(first);
-        let mut again = tokio::time::timeout(super::RETRY_FIRST + crate::http::HEAD_WITHIN, receive()).await.unwrap();
+        let mut again = tokio::time::timeout(super::RETRY_FIRST + within, receive()).await.unwrap();
         assert!(lost.elapsed() >= super::RETRY_FIRST);
         again.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
     };
@@ -839,7 +865,7 @@ async fn repeat_after_loss(result: wire::Outcome) {
         _ = &mut report => panic!("the request ended without confirmation"),
         _ = serve => {}
     }
-    tokio::time::timeout(crate::http::HEAD_WITHIN, report).await.unwrap();
+    tokio::time::timeout(within, report).await.unwrap();
 }
 
 #[tokio::test]
