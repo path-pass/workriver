@@ -39,7 +39,20 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
   const out: Block[] = []
   const thinking = new Map<string, Text>()
   const starts = new Map<string, Tool>()
-  const live = new Map<string, Text | Tool>()
+  const live = new Map<string, { turn: number; block: Text | Tool }>()
+  let generation: number | undefined
+  function flush(turn?: number) {
+    for (const [key, start] of starts) {
+      if (turn !== undefined && start.row?.turn !== turn) continue
+      start.state = 'noEnd'
+      starts.delete(key)
+    }
+    for (const [id, part] of live) {
+      if (turn !== undefined && part.turn !== turn) continue
+      out.push(part.block)
+      live.delete(id)
+    }
+  }
   const tool = (x: Read, key: string, part: 'input' | 'output'): Tool => ({
     kind: 'tool', id: `${part}:${key}`, from: x.seq, raw: null,
     start: starts.get(key)?.row ?? null, row: null, text: '', diff: '', state: part,
@@ -49,6 +62,11 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
     if ('unreadable' in row) {
       out.push({ kind: 'unreadable', from })
       continue
+    }
+    // Rows are in generation order. A killed sidecar can leave its last turn without an end.
+    if (generation !== row.generation) {
+      flush()
+      generation = row.generation
     }
     if ('large' in row) {
       out.push({ kind: 'large', from, row })
@@ -76,12 +94,15 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
           case 'output':
           case 'message': {
             if (x.kind === 'message') {
-              out.push({ kind: 'text', id, from: live.get(id)?.from ?? from, text: piece, raw: from })
+              out.push({ kind: 'text', id, from: live.get(id)?.block.from ?? from, text: piece, raw: from })
               live.delete(id)
             } else {
-              const b = live.get(id) ?? (of === 'message' ? { kind: 'text' as const, id, from, text: '', raw: null } : tool(x, key, of))
+              let b = live.get(id)?.block
+              if (!b) {
+                b = of === 'message' ? { kind: 'text', id, from, text: '', raw: null } : tool(x, key, of)
+                live.set(id, { turn: x.turn, block: b })
+              }
               b.text += piece
-              live.set(id, b)
             }
             continue
           }
@@ -106,7 +127,7 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
       case 'tool': {
         const done = x.fields.phase === 'completed'
         const b = tool(x, key, done ? 'output' : 'input')
-        b.text = live.get(b.id)?.text ?? ''
+        b.text = live.get(b.id)?.block.text ?? ''
         live.delete(b.id)
         b.row = x
         b.raw = from
@@ -129,20 +150,14 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
         continue
       }
       case 'turn':
-        if (x.fields.phase === 'ended') {
-          for (const b of starts.values()) b.state = 'noEnd'
-          starts.clear()
-          // Preserve interrupted text in its turn, before its end.
-          for (const b of live.values()) out.push(b)
-          live.clear()
-        }
+        if (x.fields.phase === 'ended') flush(x.turn)
         out.push({ kind: 'row', from, row: x as OwnRow })
         continue
       default:
         out.push({ kind: 'row', from, row: x as OwnRow })
     }
   }
-  if (newest) for (const b of live.values()) out.push(b)
+  if (newest) for (const part of live.values()) out.push(part.block)
   return out
 }
 

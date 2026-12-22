@@ -93,6 +93,47 @@ describe('blocks (5.3: each item of a turn, a tool in two rows)', () => {
     expect(again).toHaveLength(2)
   })
 
+  it('keeps the fragments of a killed start before the next start, even without a turn end', () => {
+    const old = [
+      at(1, 'tool', codex.command('c', 'started')),
+      at(1, 'delta', codex.outDelta('c', 'partial output')),
+      at(1, 'delta', codex.msgDelta('m', 'unfinished')),
+    ]
+    const next = [
+      { ...at(1, 'turn', { phase: 'started' }), generation: 2 },
+      { ...at(1, 'message', codex.message('m', 'new reply')), generation: 2 },
+      { ...at(1, 'turn', { phase: 'ended', how: 'finished' }), generation: 2 },
+    ]
+    const b = blocks([...old, ...next])
+    expect(b).toMatchObject([
+      { kind: 'tool', state: 'noEnd' },
+      { kind: 'tool', state: 'output', text: 'partial output' },
+      { kind: 'text', text: 'unfinished' },
+      { kind: 'row', from: next[0]!.seq },
+      { kind: 'text', text: 'new reply' },
+      { kind: 'row', from: next[2]!.seq },
+    ])
+    expect(blocks([...old, next[0]!], false).map(blockId)).toEqual(b.slice(0, 4).map(blockId))
+  })
+
+  it('ends only the named turn, leaving other tools and replies live in the same start', () => {
+    const b = blocks([
+      at(1, 'tool', codex.command('c/2', 'started')),
+      at(1, 'delta', codex.msgDelta('m/2', 'first')),
+      at(2, 'tool', codex.command('c/2', 'started')),
+      at(2, 'delta', codex.msgDelta('m/2', 'second')),
+      at(1, 'turn', { phase: 'ended', how: 'interrupted' }),
+      at(2, 'delta', codex.msgDelta('m/2', ' reply')),
+    ])
+    expect(b).toMatchObject([
+      { kind: 'tool', state: 'noEnd' },
+      { kind: 'tool', state: 'running' },
+      { kind: 'text', text: 'first' },
+      { kind: 'row' },
+      { kind: 'text', text: 'second reply' },
+    ])
+  })
+
   it("keeps the start and result on either side of a notice, each with its own frame", () => {
     n = 0
     const b = blocks([row('tool', codex.command('t', 'started')), row('notice', { text: 'n', level: 'info' }), row('tool', codex.command('t', 'completed', { exit: 0 }))])
