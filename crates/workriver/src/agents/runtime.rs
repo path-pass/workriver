@@ -278,8 +278,8 @@ pub type Unread = (AgentId, String);
 pub struct Listing {
     pub entries: Vec<Listed>,
     pub incomplete_by_agent: std::collections::BTreeMap<AgentId, Vec<String>>,
-    /// Failures shown with leftovers, including those of stopped or closed agents.
-    pub incomplete: Vec<String>,
+    /// Failures shown with leftovers. Keep the owner for R19, even after a stop or close.
+    pub incomplete: Vec<(Option<AgentId>, String)>,
 }
 
 /// What one read of the table showed of an instance directory, read with the processes as

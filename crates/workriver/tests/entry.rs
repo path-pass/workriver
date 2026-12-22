@@ -4816,6 +4816,26 @@ fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
 // --- A4: an agent's and a machine's processes, output files and sweeps not final ---
 
 #[test]
+fn an_unknown_owner_marks_every_list_but_only_the_user_reads_why_on_the_machine() {
+    let t = node::daemon::T::new();
+    let w = &t.k.w;
+    *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["environment unreadable".into()], incomplete_of: vec![],
+    });
+    for (caller, user) in [(&w.user, true), (&t.crew.team.tl, false)] {
+        for id in [&t.crew.x.id, &t.crew.y.id] {
+            let agent = views::machine::of_agent(&t.ag(), caller, id).unwrap();
+            assert!(!agent.complete, "{id}");
+            assert_eq!(agent.incomplete, user.then(Vec::new));
+        }
+        let machine = views::machine::of_machine(&t.ag(), caller, &w.here.me).unwrap();
+        assert!(!machine.listing.complete);
+        assert_eq!(machine.listing.incomplete, user.then(|| vec!["environment unreadable".into()]));
+        assert_eq!(machine.incomplete_by_agent, user.then(Default::default));
+    }
+}
+
+#[test]
 fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
     let t = node::daemon::T::new();
     let w = &t.k.w;

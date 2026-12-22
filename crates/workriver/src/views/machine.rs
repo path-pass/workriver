@@ -37,7 +37,8 @@ pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -
     let mut all = ag.processes()?;
     let entries = all.entries.into_iter().filter(|l| &l.entry.agent == id).collect();
     let incomplete = all.incomplete_by_agent.remove(id).unwrap_or_default();
-    Ok(Shown { entries, complete: incomplete.is_empty(), incomplete: (who == Who::User).then_some(incomplete) })
+    let complete = incomplete.is_empty() && all.incomplete.iter().all(|(owner, _)| owner.is_some());
+    Ok(Shown { entries, complete, incomplete: (who == Who::User).then_some(incomplete) })
 }
 
 /// `machines/{id}/processes`: R19, its agents' processes and leftovers, each by the row of
@@ -96,7 +97,7 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
         listed.dedup();
         let names = listed.into_iter().filter_map(|a| rows.get(a).map(|r| (a.clone(), r.name.clone()))).collect();
         let complete = all.incomplete.is_empty() && all.incomplete_by_agent.is_empty();
-        let listing = Shown { entries, complete, incomplete: user.then(|| all.incomplete.clone()) };
+        let listing = Shown { entries, complete, incomplete: user.then(|| all.incomplete.iter().map(|(_, why)| why.clone()).collect()) };
         Ok(MachineProcesses { listing, incomplete_by_agent, files: shown, sweeps, names })
     })
 }

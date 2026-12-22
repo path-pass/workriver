@@ -314,12 +314,12 @@ fn listing(rows: &[Agent], seen: Seen) -> Listing {
             unread.push((d.agent.clone(), format!("the fence of agent {} cannot be read: {why}", d.agent)));
         }
     }
-    let mut out = Listing { incomplete: seen.incomplete, ..Listing::default() };
+    let mut out = Listing { incomplete: seen.incomplete.into_iter().map(|why| (None, why)).collect(), ..Listing::default() };
     for (agent, why) in unread {
         if row(&agent).is_some_and(|a| !ended(a)) {
             out.incomplete_by_agent.entry(agent).or_default().push(why);
         } else {
-            out.incomplete.push(why);
+            out.incomplete.push((Some(agent), why));
         }
     }
     let entry = |id: &workriver_sidecar::process::Identity, agent: &AgentId, found: Found, listed: ListedAs, command: &str| {
