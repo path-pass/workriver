@@ -3,6 +3,7 @@ mod team;
 mod plan;
 mod finish;
 mod guides;
+mod whole_path;
 use super::*;
 use std::process::Output;
 
