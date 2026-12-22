@@ -128,7 +128,7 @@ const en = {
       folder: 'Copy original working directory',
       permissions: 'Copy original permissions summary',
       path: 'Copy original path {{path}}',
-      grant: 'Copy original terms for “{{option}}”',
+      terms: 'Copy original terms for “{{option}}”',
     },
     cwd: 'in',
     whole: 'show the whole request',

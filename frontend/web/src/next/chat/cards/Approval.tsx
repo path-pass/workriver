@@ -178,7 +178,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
         <span className={TONE.you}>· {t('head.states.waiting')}</span>
       </div>
       <Body a={a} kind={kind} request={request} />
-      <MarkNote texts={[a.cwd ?? '', summary ? a.summary : '', ...details.filter(d => d.grant).map(d => d.text)]} />
+      <MarkNote texts={[a.cwd ?? '', summary ? a.summary : '', ...details.map(d => d.text)]} />
       {a.why !== null && kind !== 'denied' && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('ask.why', { why: visible(a.why) })}</p>}
       {kind === 'question' && <p className="text-xs text-ink-2">{t('ask.stored')}</p>}
       {kind !== null && (
@@ -319,8 +319,7 @@ function optionTerms(a: Approval, r: RequestWhole) {
   return (a.options ?? []).filter(withTerms).flatMap(option => {
     const terms = termsOf(r, option.id)
     if (!terms) return []
-    const grant = a.kind === 'permissions' && option.id.startsWith('grant_')
-    return [{ option, grant, text: JSON.stringify(terms.payload, null, 2) ?? String(terms.payload) }]
+    return [{ option, text: JSON.stringify(terms.payload, null, 2) ?? String(terms.payload) }]
   })
 }
 
@@ -328,11 +327,11 @@ function Terms({ details }: { details: ReturnType<typeof optionTerms> }) {
   const words = useOptionWords()
   return (
     <dl className="flex flex-col gap-1 text-xs" data-terms="">
-      {details.map(({ option, grant, text }) => (
+      {details.map(({ option, text }) => (
         <div key={option.id}>
           <dt className="text-ink-2">{words(option)}</dt>
           <dd>
-            <Code text={text} mark={grant ? { grant: words(option) } : undefined} />
+            <Code text={text} mark={{ terms: words(option) }} />
           </dd>
         </div>
       ))}

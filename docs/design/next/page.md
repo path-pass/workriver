@@ -1302,12 +1302,12 @@ still answerable.
   letter) has the same red label. Each run and label is isolated for direction so
   the text around it stays in order. One line explains the marks when
   present. Copy gives the original. The manager's reading: each copy button's
-  accessible name says what it copies, naming the path or grant when there are several.
+  accessible name says what it copies, naming the path or option when there are several.
   Nothing is blocked. The diff body stays as in 5.3.
-  The manager reads the user's rule for paths to include the permissions summary
-  and the paths in each grant's terms. Both show the same marks and count toward
-  the card's one line, even when the summary gives only a reason and the paths
-  appear only in the grants. A tool's JSON input, other terms and the whole request use `visibleStrict`
+  The manager reads the user's rule for commands and paths to include the permissions
+  summary and each option's terms. Both show the same marks and count toward the
+  card's one line, even when a command or path appears only in the terms.
+  A tool's JSON input and the whole request use `visibleStrict`
   (no emoji exception). The reason when given; "show the whole
   request" (R11, as text, from the data service; "not arrived yet" until the output row
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never

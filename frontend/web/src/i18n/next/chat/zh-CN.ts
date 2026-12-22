@@ -123,7 +123,7 @@ const zhCN: OneForm<typeof en> = {
       folder: '复制原始工作目录',
       permissions: '复制权限摘要原文',
       path: '复制原始路径 {{path}}',
-      grant: '复制“{{option}}”的授权条款原文',
+      terms: '复制“{{option}}”的条款原文',
     },
     cwd: '运行目录：',
     whole: '查看完整请求',

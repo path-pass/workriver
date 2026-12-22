@@ -1,4 +1,4 @@
-// Only for the command and paths on an approval card (page.md 8.3).
+// Only for commands, paths, summaries and option terms on approval cards (page.md 8.3).
 import { visibleStrict } from '@/content/visible'
 import { CopyButton } from '@/ui/CopyButton'
 import { useChatText } from '../text'
@@ -26,13 +26,13 @@ export function MarkNote({ texts }: { texts: string[] }) {
   return texts.some(text => outside.test(text)) ? <p className="text-xs text-ink-2">{t('ask.marked')}</p> : null
 }
 
-export type OriginalOf = 'command' | 'tool' | 'folder' | 'permissions' | 'path' | { grant: string }
+export type OriginalOf = 'command' | 'tool' | 'folder' | 'permissions' | 'path' | { terms: string }
 
 export function Original({ text, what }: { text: string; what: OriginalOf }) {
   const { t } = useChatText()
   if (!outside.test(text)) return null
   const name = typeof what === 'object'
-    ? t('ask.originalOf.grant', { option: what.grant })
+    ? t('ask.originalOf.terms', { option: what.terms })
     : what === 'path' ? t('ask.originalOf.path', { path: visibleStrict(text) }) : t(`ask.originalOf.${what}`)
   return <CopyButton className="self-start" text={text} label={t('ask.original')} aria={name} />
 }

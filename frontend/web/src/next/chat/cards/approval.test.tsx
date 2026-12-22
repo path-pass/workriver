@@ -474,6 +474,23 @@ describe('an approval (8.3)', () => {
     expect(text().match(/Non-ASCII/g)).toHaveLength(1)
   })
 
+  it('marks a lookalike in an exec policy amendment even when the command is ASCII', async () => {
+    const whole = f.asks.command.request
+    const payload = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['/bin/\u0435cho'] } }
+    const options = [
+      { id: 'accept', label: null, payload: 'accept' },
+      { id: 'amend_exec_policy', label: null, payload },
+      { id: 'cancel', label: null, payload: 'cancel' },
+    ]
+    svc.request = () => ({ ...whole, request: { ...whole.request, body: { ...fieldsOf(whole.request.body), options } } })
+    await draw(cardOf('command'))
+    const terms = card().querySelector('[data-terms] pre')!
+    expect(terms.textContent).toContain('/bin/\u0435cho')
+    expect(terms.querySelector('mark')?.textContent).toBe('\u0435')
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+    expect(copyNames()).toEqual(['Copy original terms for “amend the exec policy”'])
+  })
+
   it('gives no approval option priority and prevents Enter from activating a focused option', async () => {
     await draw(cardOf('command'))
     expect(text()).not.toContain('Non-ASCII')

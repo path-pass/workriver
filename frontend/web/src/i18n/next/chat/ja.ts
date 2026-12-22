@@ -123,7 +123,7 @@ const ja: OneForm<typeof en> = {
       folder: '元の作業ディレクトリをコピー',
       permissions: '権限の概要の原文をコピー',
       path: '元のパス {{path}} をコピー',
-      grant: '「{{option}}」の許可内容の原文をコピー',
+      terms: '「{{option}}」の条件の原文をコピー',
     },
     cwd: '実行ディレクトリ：',
     whole: 'リクエスト全体を見る',
