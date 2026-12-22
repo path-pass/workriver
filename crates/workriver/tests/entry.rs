@@ -2110,15 +2110,18 @@ fn a3a_pages_are_read_part_by_part_by_each_principal() {
             assert_eq!(m, &alone, "a message of a page is the message read alone");
         }
     }
-    // The same parts for the user and the intent's worker, but R24's, the user's alone (page.md
-    // 21.2 rule 1): what became of a message sent to an agent, and a gate card's answers.
+    // Only the worker gets the reply head. Only the user gets R24's delivery
+    // outcome and a gate card's answers (page.md 21.2 rule 1).
     let mut users = ok(get(s.port, &around, &user))["messages"].clone();
-    let workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
+    let mut workers = ok(get(s.port, &around, &fx.worker))["messages"].clone();
     let delivered = users.as_array_mut().unwrap().iter_mut().filter_map(|m| m.as_object_mut().unwrap().remove("delivery")).count();
     assert!(delivered > 0, "the page holds a message sent to an agent");
     assert!(workers.as_array().unwrap().iter().all(|m| m.get("delivery").is_none()));
     let mut gates = 0;
-    for (u, w) in users.as_array_mut().unwrap().iter_mut().zip(workers.as_array().unwrap()) {
+    for (u, w) in users.as_array_mut().unwrap().iter_mut().zip(workers.as_array_mut().unwrap()) {
+        assert!(u.get("head").is_none());
+        let head = w.as_object_mut().unwrap().remove("head").unwrap();
+        assert!(head.as_str().unwrap().contains(&format!(" · message {} · ", w["id"].as_str().unwrap())));
         if u["record"]["task"]["kind"] == json!("gate") {
             gates += 1;
             assert!(u["record"]["task"]["answers"].is_array() && w["record"]["task"].get("answers").is_none(), "{u} {w}");
