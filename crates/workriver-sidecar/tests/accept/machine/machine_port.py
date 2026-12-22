@@ -46,12 +46,20 @@ def listening(machine, uid, before):
     deadline = time.monotonic() + 60
     while machine.poll() is None and time.monotonic() < deadline:
         after = listeners(uid)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         if after - before:
             port = only_new(before, after)
-            with socket.create_connection(("127.0.0.1", port), timeout=3):
+            with socket.create_connection(("127.0.0.1", port), timeout=min(3, remaining)):
                 if machine.poll() is None and listeners(uid) - before == after - before:
                     return port
             break
+        try:
+            machine.wait(timeout=min(0.05, remaining))
+            break
+        except subprocess.TimeoutExpired:
+            continue
     raise ValueError("no machine listener")
 
 

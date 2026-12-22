@@ -29,6 +29,21 @@ with tempfile.TemporaryDirectory() as tmp:
     rules.write_text("")
     with patch.object(port, "NET", net):
         before = port.listeners(123)
+        # A machine without a listener exits during the wait. Do not poll
+        # the kernel table again until the bounded wait has expired.
+        from unittest.mock import Mock
+        machine = Mock()
+        machine.poll.side_effect = [None, 1]
+        machine.wait.return_value = 1
+        with patch.object(port, "listeners", return_value=before) as read:
+            try:
+                port.listening(machine, 123, before)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted an exited machine")
+            assert read.call_count == 1 and machine.wait.call_count == 1
+            assert 0 < machine.wait.call_args.kwargs["timeout"] <= 1
         for extra in ("", row(43422, 9, 124), row(45321, 10, state="01"), row(44444, 11) + row(44555, 12)):
             tcp.write_text(old + extra)
             try:
