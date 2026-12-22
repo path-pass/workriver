@@ -5419,3 +5419,5 @@ fn every_read_of_messages_carries_their_files() {
 
 #[path = "entry/cli.rs"]
 mod cli;
+#[path = "entry/command_inventory.rs"]
+mod command_inventory;
