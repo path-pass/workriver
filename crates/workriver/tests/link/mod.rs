@@ -407,10 +407,11 @@ pub fn data_service(args: &[String]) -> i32 {
             // The machine receives the opening answer after LinkOpened
             // was queued. The binding alone is visible before that enqueue.
             output::reached(&c, root, "connected\n");
-            // A disconnect for an unbound connection has no effect. Taking
-            // it from the FIFO proves the consumer finished the opening.
+            // Neither connection counter reaches u64::MAX in this test,
+            // so the disconnect has no effect. Taking it from the FIFO
+            // proves the consumer finished the opening.
             let queue = c.node.as_ref().unwrap().handle();
-            let conn = Conn(0);
+            let conn = Conn(u64::MAX);
             queue.put(Event::Disconnected { conn });
             c.until("opening handled", End::Event, || (queue.ends_waiting(conn) == 0).then_some(()));
         }

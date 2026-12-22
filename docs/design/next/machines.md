@@ -1193,10 +1193,11 @@ A local check does not imply a kill of each service at that point.
 
 **L3 report tests.** The tests check each report after commit.
 `Start`, `End` and `Sweep` are in the same `ROWS` table as the L1 cases
-and run by default. Their three controls and six cuts are in addition to
-the 16 controls and 30 cuts above. Each waits for the consumer to finish
-the opening before asking for the order, so the opening cannot order it
-again. Each control forwards the whole answer after commit.
+and run by default. Their three controls and eight cuts are in addition to
+the 16 controls and 30 cuts above. Each control, and its loss and D- cuts,
+waits for the consumer to finish the opening before asking for the order,
+so the opening cannot order it again.
+Each control forwards the whole answer after commit.
 `link_start_confirmation_lost`, `link_end_confirmation_lost`
 and `link_sweep_confirmation_lost` drop it. `D-Start`, `D-End` and `D-Sweep`
 also kill and restart the data service at that point. The machine stays up. Before

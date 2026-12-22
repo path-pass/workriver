@@ -36,6 +36,8 @@ pub fn watch() {
 
 /// A control and its cuts share a process. Keep the old file for the final
 /// check, including any late write through a descendant's open descriptor.
+/// A late panic of a thread of this process lands in the next cell's file:
+/// the case still fails, the cell named may be the next one.
 pub fn cell(name: &str, run: impl FnOnce() + panic::UnwindSafe) -> bool {
     let ok = panic::catch_unwind(run).is_ok();
     let Some(dir) = std::env::var_os(FAULTS) else { return ok };
