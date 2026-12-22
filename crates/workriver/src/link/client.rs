@@ -266,8 +266,12 @@ pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcom
 }
 
 async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
+    until_confirmed_with(|| post(path, request, body)).await
+}
+
+pub(super) async fn until_confirmed_with<F: Future<Output = StatusCode>>(post: impl Fn() -> F) {
     let mut retry = backoff();
-    while post(path, request, body).await != StatusCode::OK {
+    while post().await != StatusCode::OK {
         time::sleep(retry.after(Duration::ZERO)).await;
     }
 }
