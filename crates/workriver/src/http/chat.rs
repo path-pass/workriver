@@ -96,11 +96,12 @@ fn cursor(text: &str, list: &str, of: &str) -> Result<Cursor, Refusal> {
 /// forward from `after`.
 enum Way {
     Back(Option<Cursor>),
+    Older(MessageId),
     Around(MessageId),
     After(Cursor),
 }
 
-/// `GET /api/chat?place=&root=&limit=` and at most one of `before=`, `around=<message
+/// `GET /api/chat?place=&root=&limit=` and at most one of `before=`, `older_than=<id>`, `around=<message
 /// id>`, `after=` (R14): a page back from the newest (none of them), back from an `older`,
 /// around a message wherever it is, or forward from a `newer` or an `upto`; 50 by default,
 /// clamped to 1..200. `older` and `newer` are there only when more remains that way; `upto`,
@@ -108,12 +109,13 @@ enum Way {
 async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> Answer<ChatPage> {
     let at = place(q.get("place"), q.get("root"))?;
     let of = conversation(&at);
-    let way = match (q.get("before"), q.get("around"), q.get("after")) {
-        (None, None, None) => Way::Back(None),
-        (Some(c), None, None) => Way::Back(Some(cursor(c, OLDER, &of)?)),
-        (None, Some(m), None) => Way::Around(id(m, MessageId::parse, "message id")?),
-        (None, None, Some(c)) => Way::After(cursor(c, FORWARD, &of)?),
-        _ => return Err(Refusal::invalid("http.two_ways", "a page is read one way: at most one of `before`, `around` and `after`")),
+    let way = match (q.get("before"), q.get("older_than"), q.get("around"), q.get("after")) {
+        (None, None, None, None) => Way::Back(None),
+        (Some(c), None, None, None) => Way::Back(Some(cursor(c, OLDER, &of)?)),
+        (None, Some(m), None, None) => Way::Older(id(m, MessageId::parse, "message id")?),
+        (None, None, Some(m), None) => Way::Around(id(m, MessageId::parse, "message id")?),
+        (None, None, None, Some(c)) => Way::After(cursor(c, FORWARD, &of)?),
+        _ => return Err(Refusal::invalid("http.two_ways", "a page is read one way: at most one of `before`, `older_than`, `around` and `after`")),
     };
     let limit = if q.contains_key("limit") { limit(&q, wc::MOST_PER_PAGE)? } else { 50 };
     blocking(move || {
@@ -123,6 +125,7 @@ async fn read(State(e): State<Arc<Entry>>, called: Called, Query(q): Params) -> 
             let (c, place) = (&e.parts.chat, at.clone());
             let page = match &way {
                 Way::Back(before) => c.read(v, &scope, place, before.clone(), limit)?,
+                Way::Older(m) => c.read_older_than(v, &scope, place, m.clone(), limit)?,
                 Way::Around(m) => c.read_around(v, &scope, place, m.clone(), limit)?,
                 Way::After(from) => c.read_after(v, &scope, place, from.clone(), limit)?,
             };

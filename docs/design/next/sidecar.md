@@ -5321,7 +5321,7 @@ L3. The way for `guide`, `usage`, `diff`, `expires`: G1 to G3, H2.
 | The agent's row while its harness cannot be used (runtime.md section 6), its message, the reminders, harness detection and the caller of `models` | N2.6 |
 | The case table's cells end to end with both services; the file's size with `raw`; a sidecar's memory | N2.7 |
 | The product's `workriver host`, which calls `host::run` with the table | The cutover |
-| The guide's text, and the data service's writing of `Launch.guide` | The slice of the command line and the guides; until then no guide is given |
+| The guide's text and the machine service's writing of `Launch.guide` | [agents-cli.md](agents-cli.md) section 5.1, one guide per role |
 | Linux | 14.2, on EC2, with N2.3's and N2.7's |
 | An MCP form answered; history read to settle anything (5.6); `harness check` | Not planned |
 | Claude | N3 |

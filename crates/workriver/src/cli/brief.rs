@@ -46,7 +46,7 @@ struct Machine { id: String, name: String, state: String, cut_off: bool }
 #[derive(Deserialize)]
 struct Harness { machine: String, harness: String, installed: bool, version: Option<String>, quota_seen_at_ms: Option<u64> }
 #[derive(Deserialize)]
-struct Message { head: String, text: String }
+struct Message { head: String, #[serde(flatten)] preview: Preview }
 #[derive(Deserialize)]
 struct Rows<T> { items: Vec<T>, more: usize }
 
@@ -76,12 +76,14 @@ fn cut(off: bool) -> &'static str { if off { " cut off" } else { "" } }
 
 fn message(m: Message) -> String {
     let mut text = m.head;
-    body(&mut text, &m.text);
+    m.preview.write(&mut text);
     text
 }
 
-fn body(text: &mut String, raw: &str) {
-    for line in raw.split(['\n','\r','\u{85}','\u{2028}','\u{2029}']) {
+pub(super) const BREAKS: [char; 5] = ['\n','\r','\u{85}','\u{2028}','\u{2029}'];
+
+pub(super) fn body(text: &mut String, raw: &str) {
+    for line in raw.split(BREAKS) {
         text.push_str("\n  | ");
         text.extend(line.chars().filter(|c| !c.is_control() || *c == '\t'));
     }
@@ -210,7 +212,7 @@ fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
     let mut section = sections(text);
     section("Tasks",b.tasks.lines(|t| t.body.write(format!("task {} {} {} {} Thread {}",t.id,t.state,t.kind,short(t.title),t.thread),None)).collect());
     if let Some(deps) = b.dependencies {
-        section("Delivery",deps.lines(|d| d.body.write(format!("task {} After task {} message {}",d.task,d.after,d.message),None)).collect());
+        section("Delivery",deps.lines(|d| d.body.write(format!("task {} After task {} message {}",d.task,d.after,d.message),Some(&format!("workriver chat show {}",d.message)))).collect());
     }
     if let Some(waiting) = b.waiting { section("Waiting for you",waiting.lines(message).collect()); }
     section("Thread",b.recent.into_iter().map(|r| format!("task {} {}",r.task,message(r.message))).collect());
@@ -220,7 +222,18 @@ fn worker(b: Worker,text: &mut String) -> Result<(),client::Failure> {
 #[derive(Deserialize)]
 struct Paths { id:String,name:String,base:Option<String>,worktrees:Option<String> }
 #[derive(Deserialize)]
-struct Preview { id:String,text:String }
+struct Preview { id:String,text:String,cut:bool }
+
+impl Preview {
+    fn write(self, out: &mut String) {
+        if self.cut {
+            body(out, self.text.strip_suffix("[cut]").unwrap_or(&self.text));
+            *out += &format!("\n[cut: workriver chat show {}]", self.id);
+        } else {
+            body(out, &self.text);
+        }
+    }
+}
 #[derive(Deserialize)]
 struct Line { id:String,title:String,state:String,repository:Option<String>,branch:Option<String>,handoff:Option<Preview> }
 #[derive(Deserialize)]
@@ -243,7 +256,7 @@ struct Lead {
 fn preview(mut row:String,label:&str,m:Option<Preview>) -> String {
     if let Some(m) = m {
         row += &format!(" {label} message {}",m.id);
-        body(&mut row,&m.text);
+        m.write(&mut row);
     }
     row
 }
@@ -275,7 +288,7 @@ fn lead(b: Lead,text: &mut String) {
         let repo = l.repository.map(|id| format!(" repository {id}")).unwrap_or_default();
         let handoff = l.handoff.as_ref().map(|m|format!(" handoff {}",m.id)).unwrap_or_default();
         let mut row = format!("line {} {}{repo}{handoff} {}{}",l.id,l.state,short(l.title),optional(l.branch));
-        if let Some(m) = l.handoff { body(&mut row,&m.text); }
+        if let Some(m) = l.handoff { m.write(&mut row); }
         row
     }).collect());
     section("Tasks",b.tasks.lines(|t| {

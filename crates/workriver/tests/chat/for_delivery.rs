@@ -69,13 +69,16 @@ fn a_take_back_shows_on_the_message_read_by_its_id() {
 fn a_message_is_handed_in_one_form_with_a_head_workriver_wrote() {
     let n = node(X);
     let id = n.post(&lead(), intent_main(), "line one\nline two", to(WORKER)).unwrap();
-    let form = n.read(|v| n.chat.form(v, &id, Some(Role::Teamlead))).unwrap().unwrap();
+    let form = n.read(|v| n.chat.form(v, &id, Some(Role::Teamlead), false)).unwrap().unwrap();
     assert!(form.contains(&format!("agent {LEAD}")), "{form}");
     assert!(form.contains("teamlead"), "{form}");
     assert!(form.contains(id.as_str()), "{form}");
     assert!(form.ends_with("line one\nline two"), "{form}");
+    let root = n.post(&user(), intent_main(), "for review", to_lead()).unwrap();
+    let blind = n.read(|v| n.chat.form(v, &root, None, true)).unwrap().unwrap();
+    assert!(blind.ends_with(&format!("--thread {root} --to teamlead\n\nfor review")));
     let gone = MessageId::parse("0193a000-0000-7000-8000-000000000999").unwrap();
-    assert_eq!(n.read(|v| n.chat.form(v, &gone, None)).unwrap(), None);
+    assert_eq!(n.read(|v| n.chat.form(v, &gone, None, false)).unwrap(), None);
 }
 
 #[test]

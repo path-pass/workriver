@@ -29,7 +29,7 @@ pub struct Manager {
     pub messages: Messages,
 }
 
-pub type Post = (Message, Option<chat::Role>);
+pub type Post = (Message, String);
 pub struct Messages {
     pub waiting: Vec<Post>,
     pub more_waiting: usize,
@@ -195,18 +195,9 @@ fn messages(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, me: Option<&access::A
     let more_waiting = rows.count();
     let waiting = chat.beginnings(v,scope,&ids)?;
     if waiting.len() != ids.len() { return Err(missing().into()) }
-    let authors: Vec<_> = waiting.iter().chain(&recent).filter_map(|m| match &m.author {
-        chat::Author::Agent(id) => Some(id.clone()), _ => None,
-    }).collect();
-    let roles: HashMap<_,_> = agents::agents_in(b,v,&authors)?.into_iter().map(|a| (a.id.clone(),a.role())).collect();
-    let with_role = |m: Message| -> Result<_, Fault> {
-        let role = match &m.author {
-            chat::Author::Agent(id) => Some(*roles.get(id).ok_or_else(missing)?),
-            _ => None,
-        };
-        Ok((m,role))
-    };
-    let waiting = waiting.into_iter().map(with_role).collect::<Result<_, _>>()?;
-    let recent = recent.into_iter().map(with_role).collect::<Result<_, _>>()?;
+    let head = super::heads(b, v, waiting.iter().chain(&recent), matches!(scope.read, chat::Places::Thread { .. }))?;
+    let with_head = |m: Message| head.of(&m).map(|h| (m,h));
+    let waiting = waiting.into_iter().map(with_head).collect::<Result<_, _>>()?;
+    let recent = recent.into_iter().map(with_head).collect::<Result<_, _>>()?;
     Ok(Messages { waiting, more_waiting, recent })
 }

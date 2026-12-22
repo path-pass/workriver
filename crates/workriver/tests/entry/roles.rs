@@ -5,11 +5,15 @@ use super::*;
 // live start can read through the machine, as the installed CLI does.
 pub(super) fn resume(f: &mut Fx,s: &Serve,user: &str,blind: bool) {
     let id = if blind { &f.agents[3] } else { &f.worker_id };
+    let token = resume_id(f,s,user,id);
+    if blind { f.blind = token } else { f.worker = token }
+}
+
+fn resume_id(f:&Fx,s:&Serve,user:&str,id:&AgentId) -> String {
     let row = agent_row(s,user,id.as_str());
     assert_eq!(row["state"],"stopped");
     ok(post(s.port,&format!("/api/agents/{id}/resume"),&f.teamlead,&json!({})));
-    let token = settled(s,user,id,row["generation"].as_u64().unwrap() as u32);
-    if blind { f.blind = token } else { f.worker = token }
+    settled(s,user,id,row["generation"].as_u64().unwrap() as u32)
 }
 
 fn both(f: &Fx, s: &Serve, token: &str) -> (Value, String) {
@@ -125,9 +129,7 @@ fn blind_stays_blind() {
         ids = Some((agent,task,before));
     }));
     let (agent,t,other) = &ids.unwrap();
-    let row = agent_row(&s,&user,agent.as_str());
-    ok(post(s.port,&format!("/api/agents/{agent}/resume"),&fx.teamlead,&json!({})));
-    let blind = settled(&s,&user,agent,row["generation"].as_u64().unwrap() as u32);
+    let blind = resume_id(&fx,&s,&user,agent);
     let task = |id: &TaskId,op: &str,by: &str,data: Value| ok(post(s.port,&format!("/api/tasks/{id}/{op}"),by,&data));
     task(other,"start",&fx.teamlead,json!({}));
     task(other,"deliver",&fx.teamlead,json!({"note":"hidden delivery"}));
@@ -155,7 +157,7 @@ fn blind_stays_blind() {
 fn source_handoff() {
     let mut cases = vec![];
     let full = format!("shared\n{}final words","文".repeat(6000));
-    let (fx,s,user) = serve_fx(Fx::with(|w,_,_| {
+    let (mut fx,s,user) = serve_fx(Fx::with(|w,_,_| {
         for split in [true,false] {
             let old = w.team("previous");
             let m = w.work().finish_team(&old.tl,&old.intent,&full).unwrap();
@@ -170,6 +172,8 @@ fn source_handoff() {
         }
     }));
     let port = machine_port(&fx,&s);
+    resume(&mut fx,&s,&user,true);
+    resume(&mut fx,&s,&user,false);
     for (lead,old,m,split) in cases {
         let token = settled(&s,&user,&lead,0);
         let (b,text) = both(&fx,&s,&token);
@@ -177,12 +181,14 @@ fn source_handoff() {
         assert!(text.contains(if split { "Split from intent" } else { "Supersedes intent" }));
         assert!(text.contains("[cut: workriver brief --handoff]"));
         assert_eq!(get(s.port,&format!("/api/messages/{m}"),&token).status,403);
+        run(&mut agent(port,&token,&["chat","show",m.as_str()]),1);
         let read = run(&mut agent(port,&token,&["brief","--handoff"]),0);
         assert_eq!(read, format!("  | {}\n", full.replace('\n',"\n  | ")));
         assert_eq!(ok(get(s.port,"/api/brief?handoff=true",&token)),json!({"handoff":full}));
         run(&mut agent(port,&token,&["brief","--handoff",old.as_str()]),2);
     }
     for token in [&fx.teamlead,&fx.worker,&fx.blind,&fx.manager] {
+        assert_eq!(get(s.port,"/api/brief?handoff=true",token).code(),"brief.no_handoff");
         run(&mut agent(port,token,&["brief","--handoff"]),1);
     }
 }
@@ -237,6 +243,15 @@ fn brief_max() {
     check(&b,&text,&[ids[0].as_str(),ids[29].as_str()],&["終","mine-30"]);
     assert_eq!(text.lines().filter(|line| line.trim()=="1 more").count(),2);
     assert!(!text.contains('\u{1b}'));
+    let deps = b["dependencies"]["items"].as_array().unwrap();
+    for row in &deps[1..] {
+        let m = row["message"].as_str().unwrap();
+        assert!(text.contains(&format!("[cut: workriver chat show {m}]")));
+    }
+    let m = deps[29]["message"].as_str().unwrap();
+    let full = run(&mut agent(machine_port(&fx,&s),&fx.worker,&["chat","show",m]),0);
+    assert!(full.contains("界終"));
+    assert_eq!(get(s.port,&format!("/api/messages/{m}"),&fx.blind).status,403);
 }
 
 #[test]

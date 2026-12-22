@@ -168,7 +168,8 @@ struct BriefHarness {
 struct BriefMessage {
     id: String,
     head: Head,
-    text: Short,
+    #[serde(flatten)]
+    preview: BriefText,
 }
 
 #[derive(Serialize, TS)]
@@ -191,8 +192,15 @@ mod short {
     pub(super) struct Short(String);
 
     impl Short {
-        pub(super) fn new(s: &str) -> Self { Self::text(s, false) }
-        pub(super) fn text(s: &str, long: bool) -> Self { Self(preview(s, long)) }
+        pub(super) fn new(s: &str) -> Self { Self::text(s, false).0 }
+        pub(super) fn text(s: &str, long: bool) -> (Self,bool) {
+            let cut = long || prefix(s,256,true).1;
+            let text = if cut {
+                let mark = "[cut]";
+                format!("{}{mark}", prefix(s,256-mark.len(),true).0)
+            } else { s.to_owned() };
+            (Self(text),cut)
+        }
     }
 
     // Count the bytes serde_json writes, including both quotes. Keep whole characters
@@ -210,13 +218,6 @@ mod short {
         }
         (s,false)
     }
-
-    fn preview(s: &str, long: bool) -> String {
-        let mark = "[cut]";
-        if long || prefix(s,256,true).1 {
-            format!("{}{mark}", prefix(s,256-mark.len(),true).0)
-        } else { s.to_owned() }
-    }
 }
 
 // Never cut a reply address. The maximum is 331 bytes before JSON quotes:
@@ -226,10 +227,10 @@ mod short {
 #[ts(type = "string", export_to = "wire.ts")]
 struct Head(String);
 
-fn message((m, role): (chat::Message, Option<chat::Role>)) -> BriefMessage {
+fn message((m, head): brief::Post) -> BriefMessage {
     BriefMessage {
-        id: m.id.to_string(), head: Head(m.head(role)),
-        text: Short::text(&m.text, m.long),
+        id: m.id.to_string(), head: Head(head),
+        preview: BriefText::of(&m),
     }
 }
 
@@ -293,7 +294,7 @@ impl ManagerBrief {
 #[test]
 fn short_json_edges() {
     let check = |s: &str, long: bool, expected: &str| {
-        let json = serde_json::to_string(&Short::text(s, long)).unwrap();
+        let json = serde_json::to_string(&Short::text(s, long).0).unwrap();
         assert_eq!(json, serde_json::to_string(expected).unwrap());
         assert!(json.len() <= 256);
     };
@@ -326,8 +327,9 @@ fn a_full_reply_head_is_never_cut() {
     let want = format!("[workriver] from agent {agent} (teamlead) · message {id} · about delivery_failed {record} · reply: --project {project} --thread {root} --to agent:{agent}");
     assert_eq!(want.len(), 331);
     let role = Some(chat::Role::Teamlead);
-    assert_eq!(m.form(role), format!("{want}\n\nbody"));
-    let row = serde_json::to_value(message((m, role))).unwrap();
+    assert_eq!(m.form(role, false), format!("{want}\n\nbody"));
+    let head = m.head(role, false);
+    let row = serde_json::to_value(message((m, head))).unwrap();
     assert_eq!(row["head"], want);
 }
 
@@ -386,10 +388,10 @@ pub(super) struct WorkerBrief {
 impl WorkerBrief {
     fn new(w: brief::Worker) -> Self {
         let ordinary = w.agent.blind.is_none();
-        let recent = w.messages.recent.into_iter().map(|(m,role)| {
+        let recent = w.messages.recent.into_iter().map(|(m,head)| {
             let root = m.place.root.as_ref().unwrap_or(&m.id);
             let task = w.tasks.iter().find(|t| t.thread_root == *root).expect("one of the threads read").id.clone();
-            ThreadMessage { task, message:message((m,role)) }
+            ThreadMessage { task, message:message((m,head)) }
         }).collect();
         Self {
             agent: identity(&w.agent), intent:w.intent.to_string(), project:ordinary.then(|| w.agent.project.to_string()),
@@ -412,7 +414,18 @@ struct BriefPaths { id: RepositoryId, name: Short, base: Option<Short>, worktree
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-struct BriefPreview { id: String, text: Short }
+struct BriefText { text: Short, cut: bool }
+
+impl BriefText {
+    fn of(m: &chat::Message) -> Self {
+        let (text,cut) = Short::text(&m.text,m.long);
+        Self { text, cut }
+    }
+}
+
+#[derive(Serialize, TS)]
+#[ts(export_to = "wire.ts")]
+struct BriefPreview { id: String, #[serde(flatten)] preview: BriefText }
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -465,7 +478,7 @@ impl LeadBrief {
         });
         let preview = |id: chat::MessageId| {
             let m = &l.previews[&id];
-            BriefPreview { id:id.to_string(), text:Short::text(&m.text,m.long) }
+            BriefPreview { id:id.to_string(), preview:BriefText::of(m) }
         };
         let mut tail: Vec<_> = l.findings.iter().skip(brief::ROWS).map(|f| f.task.clone()).collect();
         tail.dedup(); // Findings of a task are consecutive.

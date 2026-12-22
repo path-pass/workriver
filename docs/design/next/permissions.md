@@ -279,7 +279,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R11 | An approval's full request | The request's text, from the agent's output at the data service ([services.md](services.md) 6.4); "not arrived yet" until its row has come (8.1) | user | — |
 | R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |
 | R13 | An agent's output | Pages of its output at the data service, after the position the reader has (its file and `seq`, [services.md](services.md) 8.1). A row's `raw` is answered by the agent's machine (O6), while it can be reached | user; teamlead | teamlead: a worker of its intent |
-| R14 | A channel or thread, one page; one message whole | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
+| R14 | A channel or thread, one page (`chat read`) or one message whole (`chat show`) | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
 | R15 | Unread counts, and which messages those are, in pages; each is then read by R14 | Per channel | user | — |
 | R16 | An attachment: its row, its bytes | The row; the bytes, kept at the data service ([services.md](services.md) 6.4) | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
 | R17 | A code diff | For a line or a commit of it, **in that line's repository**, read on the data service's computer, from the mirror in L5 | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |

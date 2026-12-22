@@ -145,7 +145,7 @@ export type BriefMember = { state: AgentState, id: string, name: Short, generati
 
 export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: Short, head_sha: Short, state: MergeRequestState, result: BriefResult | null, };
 
-export type BriefMessage = { id: string, head: Head, text: Short, };
+export type BriefMessage = { id: string, head: Head, text: Short, cut: boolean, };
 
 export type BriefModel = { harness: Short, model: Short | null, };
 
@@ -155,7 +155,7 @@ export type BriefOutcome = { "merged": { sha: Short, how: MergeHow, } } | { "fai
 
 export type BriefPaths = { id: RepositoryId, name: Short, base: Short | null, worktrees: Short | null, };
 
-export type BriefPreview = { id: string, text: Short, };
+export type BriefPreview = { id: string, text: Short, cut: boolean, };
 
 export type BriefProject = { id: string, title: Short, manager: BriefModel, lead: BriefModel, };
 
@@ -592,7 +592,7 @@ export type Message = { id: string, project: string, place: Place, author: Autho
 /**
  * `human`, `manager`, `teamlead` or `agent:<id>`.
  */
-recipient: string | null, created_at: string, pos: number, replies: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, };
+recipient: string | null, created_at: string, pos: number, replies: number | null, draft: string | null, attachments: Array<Attachment>, delivery?: Said, head?: string, };
 
 /**
  * A list of messages with the names its texts use.

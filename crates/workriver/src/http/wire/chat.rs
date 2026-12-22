@@ -138,6 +138,9 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery: Option<Said>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub head: Option<String>,
 }
 
 impl From<&MessageParts> for Message {
@@ -163,6 +166,7 @@ impl From<&MessageParts> for Message {
         });
         Message {
             id: m.id.to_string(),
+            head: p.head.clone(),
             project: m.project.to_string(),
             place: (&m.place).into(),
             author,

@@ -411,9 +411,9 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   restart, and is started again after its machine service's restart by X10, from the row
   as it then is ([services.md](services.md) 5.3).
 - The user chose to leave where long-term rules are kept out of the guide.
-  The machine service writes the manager's start guide and the SHA-256 of its exact
-  bytes to `launch.json`. It tells the manager to put the team's rules in the
-  intent brief. Other roles get no guide until their commands are available.
+  The machine service writes each role's start guide and the SHA-256 of its exact
+  bytes to `launch.json`. The manager puts the team's rules in the intent brief.
+  A blind reviewer gets the worker guide. Its brief gives the restriction.
 
 ## 8. Claude and Codex (direction, N3)
 

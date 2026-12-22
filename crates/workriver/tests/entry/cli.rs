@@ -33,7 +33,7 @@ const ENDED: &str = "refused (not_authenticated)\nyour token ended: stop.\n";
 
 #[test]
 fn guide_offline() {
-    assert_eq!(run(&mut cli(&["guide"]), 0), "manager\nchat\n");
+    assert_eq!(run(&mut cli(&["guide"]), 0), "manager\nteamlead\nworker\nchat\n");
     let manager = run(&mut cli(&["guide", "manager"]), 0);
     let chat = run(&mut cli(&["guide", "chat"]), 0);
     assert!(manager.starts_with("workriver started you."));
@@ -49,9 +49,7 @@ fn guide_offline() {
             assert!(!text.to_lowercase().contains(word), "{word}");
         }
     }
-    for name in ["teamlead","worker","../Cargo.toml"] {
-        run(&mut cli(&["guide", name]), 2);
-    }
+    run(&mut cli(&["guide", "../Cargo.toml"]), 2);
     assert_eq!(run(&mut cli(&["brief"]), 2), MISSING);
     assert_eq!(run(&mut agent(1, "invalid", &["guide","manager"]), 0), manager);
 }
@@ -68,7 +66,7 @@ fn guide_on_launch() {
     assert_eq!(guide["text"], text);
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(guide["hash"], hash);
-    assert!(lead_launch(&fx).get("guide").is_none());
+    assert_eq!(lead_launch(&fx)["guide"]["text"],run(&mut cli(&["guide","teamlead"]),0));
 }
 
 // R18. GET /api/brief without a selector, the manager's answer.
@@ -122,7 +120,7 @@ fn brief_cli() {
         fx.team.intent.as_str(), "delegated", fx.gate.as_str(), fx.requests[0].as_str(), "cut off", fx.w.n.me.as_str()] {
         assert!(text.contains(expected), "missing {expected}");
     }
-    assert!(rest.contains(&format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}\n  | hello[cut]\n")));
+    assert!(rest.contains(&format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}\n  | hello\n[cut: workriver chat show {id}]\n")));
     assert!(!text.contains("second line") && !text.contains(fx.ended_project.as_str()));
     assert_eq!(run(&mut agent(port,"not a token",&["brief"]),1), ENDED);
     assert_eq!(run(&mut agent(port,&user,&["brief"]),1), ENDED);
@@ -151,7 +149,7 @@ fn quoted_text() {
     assert!(!text.contains('\u{1b}') && text.contains(&format!("  | esc[2K[1G{forged}\n  | next\n")), "{text}");
     assert!(text.contains(&format!("\"a\\\"b{forged}z[cut]\"")));
     assert!(text.contains(&format!("\"{prefix}[cut]\"")));
-    assert!(text.contains(&format!("  | quoted \"word\"\n  | {forged}\n  | 終[cut]\n")));
+    assert!(text.contains(&format!("  | quoted \"word\"\n  | {forged}\n  | 終\n[cut: workriver chat show ")));
     assert!(!text.contains(['\u{2028}','\u{2029}','\r']) && !text.contains("not shown"));
     assert!(!text.lines().any(|line| line.starts_with(forged)));
 }
@@ -175,12 +173,14 @@ fn commands_and_permissions() {
     let table = [
         ("brief", &["R18"][..]),
         ("guide", &[]),
+        ("chat read", &["R14"]),
+        ("chat show", &["R14"]),
         ("chat post", &["W23","T18","T19"]),
         ("kept", &["R25"]),
     ];
     assert_eq!(names,table.map(|(name,_)| name));
     let agent_rows: Vec<_> = rows().iter().filter(|r| {
-        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief))
+        r.actions.iter().any(|a| matches!(a,Action::ReadChat | Action::ChatPost | Action::ReadBrief))
             && r.allowed.iter().any(|(who,_)| *who != Who::User)
     }).map(|r| r.id).collect();
     let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();
@@ -452,3 +452,6 @@ fn oversized_post_answer_is_unknown() {
 
 #[path = "roles.rs"]
 mod roles;
+
+#[path = "messages.rs"]
+mod messages;
