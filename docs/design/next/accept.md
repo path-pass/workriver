@@ -124,11 +124,12 @@ tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/co
   curl to the data service's port, before this switch; it now reaches the
   machine (M6).
 - The separate CLI round (agents-cli.md 9.3, accept-ec2.md 4.2) checks the guide
-  and the real commands. On 2026-12-22 the user decided that on the acceptance
-  machine only, the rig allows `workriver brief` and `workriver chat post` in
-  Claude's temporary user settings, live as well as offline except for the
-  refusal control. This leaves open whether Claude Code's safety check would
-  allow those commands under a real sign-in.
+  and the real commands. The offline controls `cli_dry` and `cli_faults` have
+  allowed `workriver brief` and `workriver chat post` in Claude's temporary user
+  settings since the CLI rig was built; on 2026-12-22 the user decided that the
+  live round on the acceptance machine allows them too. The refusal control has
+  neither. The live round therefore leaves open whether Claude Code's safety
+  check would allow those commands under a real sign-in.
 - It signs in through the page's own sign-in (`workriver-next open --print`, then
   `POST /api/sign-in`), makes the project, and runs the cases through the API only.
 - It writes one tarball per run, named `accept-<harness>-<mode>-<run id>.tar.gz` (the run id is
@@ -312,4 +313,10 @@ Codex 0.174.0 or Claude Code 2.1.340. Before using a version that differs from
    groups (2.1.354 as the product starts it, 2.1.346 quiet: neither an OK nor a
    failure within the case's bound) and gave the rate limit error in the other
    two. Measure it again before the sign-in notices are built on it.
+   Against the local fixture with made-up logins: this is what the CLI does with
+   the fixture's guessed answers (accept-ec2.md 9.4); the real service's bodies
+   and words, the real limit's semantics and reset, and whether a real refresh
+   token is refused this way are not learnt. 250 requests to routes the fixture
+   does not serve were refused 404 and counted; the controls passed, so none was
+   needed.
    Keep the version of each past measurement with its result.
