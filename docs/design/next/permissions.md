@@ -242,7 +242,7 @@ operation that adds work, agents or turns is fenced by it.**
 | T7 | `task drop` | task.drop · the task | teamlead | its intent | team working; not delivered |
 | T8 | `task start` | task.start · the task | worker: its task. blind worker: its blind task. **teamlead: any task of its intent that is its own or unassigned, never a blind review** | as said | team working; the task `todo` |
 | T9 | `task deliver` | task.deliver · the task | worker: its task. blind worker: its blind task. **teamlead: a task of its intent whose `agent_id` it is** | as said | team working (a closed teamlead does not change that: its workers deliver what they hold); `doing`; a note; a review: its findings and the commit |
-| T10 | `evidence add`, `note add` | task.annotate · the task | worker: its task. blind worker: its blind task, also after it delivered. teamlead: any task of its intent | as said | not dropped |
+| T10 | `task evidence`, `task note` | task.annotate · the task | worker: its task. blind worker: its blind task, also after it delivered. teamlead: any task of its intent | as said | not dropped |
 | T11 | `finding decide` | finding.decide · the finding | teamlead | the finding's task is in its intent | `open` |
 | T12 | `merge request` | merge.request · the line | teamlead | its intent | team working; the line closed; **the line names a repository**; **its branch is not `spike/…`** (a spike is never merged) |
 | T13 | `merge withdraw` | merge.withdraw · the merge request | teamlead | its intent | `requested`; no result |
@@ -272,8 +272,8 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R4 | An intent | The `intent` row. A teamlead also: the row of the intent it supersedes or was split from | user; manager; teamlead; worker | its project / its intent |
 | R5 | A team | The `team` row | user; manager; teamlead; worker | its project / its intent |
 | R6 | Lines of an intent; one line | The `line` rows; the handoff message's id | user; manager; teamlead; worker | its project / its intent |
-| R7 | Tasks of an intent; one task | Text, state, agent, models, the delivery note's text, evidence, findings, dependencies, thread root | user; manager; teamlead; worker | its project / its intent |
-| R8 | Its blind task | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, the finding that caused it, and anything a card refers to: the id only** (the id is returned, never left out). A list returns that one task | blind worker | its blind task |
+| R7 | Tasks of an intent; one task (`task list`, `task show`) | Text, state, agent, models, the delivery note's text, evidence, findings, dependencies, thread root | user; manager; teamlead; worker | its project / its intent |
+| R8 | Its blind task (`task list`, `task show`) | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, the finding that caused it, and anything a card refers to: the id only** (the id is returned, never left out). A list returns that one task | blind worker | its blind task |
 | R9 | A merge request and its result | `merge_request`, `merge_result`, each with its repository, and what the request shows | user; manager; teamlead; worker | its project / its intent |
 | R10 | An approval's summary | The `approval` row and its answers' deliveries | user; manager; teamlead; worker; blind worker | manager: an agent of its project; teamlead: an agent of its intent; any agent: an approval it raised |
 | R11 | An approval's full request | The request's text, from the agent's output at the data service ([services.md](services.md) 6.4); "not arrived yet" until its row has come (8.1) | user | — |

@@ -47,7 +47,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` (**a new way of the route**) | R14 |
 | `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
-| `task list INTENT [--state todo\|doing\|waiting\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
+| `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
 | `task deliver TASK TEXT [--finding 'P1 …']… [--finding-file PATH]… [--reviewed SHA]` | `POST /api/tasks/{id}/deliver` | T9 |
 | `task evidence TASK --command C --result R` | `POST /api/tasks/{id}/evidence` | T10 |
@@ -61,7 +61,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
   code, and a backtick in a shell argument would run. `--finding` is for one plain line.
 - `--before MESSAGE` reads the page strictly older than that message. `before=` takes a
   signed position (300 characters, void after a restart); `around=` holds the message.
-- A manager is refused the five `task` writes by their rows. A blind worker has this
+- A manager is refused the four `task` writes above by their rows. A blind worker has this
   table and nothing else, before its delivery and after.
 
 ### 2.2 Manager, teamlead, worker (not a blind worker)
@@ -148,9 +148,16 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    show` and `chat show` theirs. Past 16 KiB in all it is cut, and `--full` prints all
    of it, the findings too (`chat show` is always whole). **A message inside another
    read** (a delivery note, a handoff, a message in `chat read`) prints its first 12
-   lines, then `[cut: workriver chat show ID]`. No cut names the command it is in.
-3. **A list the route answers whole is printed whole**, one line a row, with no cap:
+   lines, then `[cut: workriver chat show ID]`. The manager chose to carry the chat's
+   `long` flag as `delivery_long` in the task detail only when true. Even a shorter
+   beginning then names the message to read. No cut names the command it is in.
+3. **A list the route answers whole is printed whole**, one line a row, with no row count limit:
    `task list` (`--state` narrows it), `agent list`, `todo list`, `intent list`.
+   The manager chose the same order and quoting for a row as in the brief. Each
+   line fits in 2 KiB. A quoted value fits in 256 bytes including escapes, quotes and
+   `[cut]` when shortened. A task reads `task ID STATE KIND [blind] [line L] [agent A] "TITLE"`.
+   Only `task show` lists the tasks it comes after. The gate result is `answered pass`
+   or `answered fail`, without the user's receipt.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
@@ -179,6 +186,7 @@ are exercised at the client until the first write command in slice 3.
 | A read without a usable answer | `the machine service did not return an answer` | 5 |
 | An answer over the client's limit | `the answer is larger than 5 MiB: read it in parts` | 5 |
 | A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
+| A team command over its route’s body budget, measured as encoded | `a body holds at most 1048576 bytes` | 2 |
 | A post over the request budget, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |

@@ -1,4 +1,5 @@
 //! The product CLI as a child process, against the machine that launched these agents.
+mod team;
 use super::*;
 use std::process::Output;
 
@@ -178,11 +179,19 @@ fn commands_and_permissions() {
         ("brief", &["R18"][..]),
         ("guide", &[]),
         ("chat post", &["W23","T18","T19"]),
+        ("task list", &["R7","R8"]),
+        ("task show", &["R7","R8"]),
+        ("task start", &["T8"]),
+        ("task deliver", &["T9"]),
+        ("task evidence", &["T10"]),
+        ("task note", &["T10"]),
+        ("task add", &["T5"]),
         ("kept", &["R25"]),
     ];
     assert_eq!(names,table.map(|(name,_)| name));
     let agent_rows: Vec<_> = rows().iter().filter(|r| {
-        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief))
+        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief
+            | Action::ReadTasks | Action::TaskStart | Action::TaskDeliver | Action::TaskAnnotate | Action::TaskWrite))
             && r.allowed.iter().any(|(who,_)| *who != Who::User)
     }).map(|r| r.id).collect();
     let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();

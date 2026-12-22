@@ -232,6 +232,10 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub answers: Option<Vec<GateAnswer>>,
+    // The delivery is longer than the beginning returned with the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivery_long: Option<bool>,
 }
 
 impl From<&work::TaskDetail> for TaskDetail {
@@ -249,6 +253,7 @@ impl From<&work::TaskDetail> for TaskDetail {
             delivery: t.delivery.as_ref().map(ToString::to_string),
             result: t.result,
             delivery_note: d.delivery_note.clone(),
+            delivery_long: d.delivery_long.then_some(true),
             evidence: d.evidence.iter().map(Evidence::from).collect(),
             findings: d.findings.iter().map(Finding::from).collect(),
             notes: d.notes.iter().map(Note::from).collect(),

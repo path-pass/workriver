@@ -139,7 +139,7 @@ pub trait Others<B: Backend>: Send + Sync {
     /// The chat crate, under the reader's `scope`: the texts of those of `messages` that are
     /// here and that it may read, as a page of a channel gives them, a long one as its
     /// beginning (`beginnings`, in batches of its bound).
-    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault>;
+    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, (String, bool))>, Fault>;
     /// `agents`, X1: claims the launch of an intent's teamlead, in the caller's unit: the row
     /// made with the intent, `starting` with a new generation. Spawns nothing:
     /// `agents` finds the claim (X25). Returns its id.
@@ -1503,6 +1503,7 @@ pub struct TaskDetail {
     pub after: Vec<TaskId>,
     /// The delivery note's text, when it is here.
     pub delivery_note: Option<String>,
+    pub delivery_long: bool,
     pub evidence: Vec<Evidence>,
     pub findings: Vec<Finding>,
     pub notes: Vec<Note>,
@@ -1565,13 +1566,15 @@ fn details<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn
         let evidence = evidence.remove(&task.id).unwrap_or_default();
         let findings = findings.remove(&task.id).unwrap_or_default();
         let notes = notes.remove(&task.id).unwrap_or_default();
-        let delivery_note = task.delivery.as_ref().and_then(|m| texts.get(m).cloned());
+        let delivery = task.delivery.as_ref().and_then(|m| texts.get(m));
+        let delivery_note = delivery.map(|(text, _)| text.clone());
+        let delivery_long = delivery.is_some_and(|(_, long)| *long);
         if blind {
             task.asked = None;
             task.ran_model = None;
             task.delivery = None;
         }
-        out.push(TaskDetail { task, after, delivery_note, evidence, findings, notes, predecessor_dropped });
+        out.push(TaskDetail { task, after, delivery_note, delivery_long, evidence, findings, notes, predecessor_dropped });
     }
     Ok(out)
 }

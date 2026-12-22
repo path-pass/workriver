@@ -37,7 +37,7 @@ fn too_large() -> client::Failure {
     (2,format!("the whole post must fit in {} MiB", POST_BUDGET.0 >> 20))
 }
 
-fn read(path: &Path) -> Result<String,client::Failure> {
+pub(super) fn read(path: &Path, limit: usize, too_large: fn() -> client::Failure) -> Result<String,client::Failure> {
     let failed = |e: io::Error| (2,format!("cannot read {}: {e}",path.display()));
     let input: Box<dyn Read> = if path == Path::new("-") {
         Box::new(io::stdin().lock())
@@ -45,8 +45,8 @@ fn read(path: &Path) -> Result<String,client::Failure> {
         Box::new(std::fs::File::open(path).map_err(failed)?)
     };
     let mut bytes = Vec::new();
-    input.take(POST_BUDGET.0 as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
-    if bytes.len() > POST_BUDGET.0 { return Err(too_large()) }
+    input.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
+    if bytes.len() > limit { return Err(too_large()) }
     String::from_utf8(bytes).map_err(|e| failed(io::Error::new(io::ErrorKind::InvalidData,e)))
 }
 
@@ -59,7 +59,7 @@ impl Command {
         };
         let text = match text {
             Some(text) => text,
-            None => read(&file.expect("clap requires text or a file"))?,
+            None => read(&file.expect("clap requires text or a file"), POST_BUDGET.0, too_large)?,
         };
         // A post by an agent with no recipient prompts nobody.
         let recipient = (to != "nobody").then_some(to.as_str());

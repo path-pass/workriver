@@ -22,7 +22,7 @@ fn the_agent_commands_and_the_two_services_are_public_and_host_needs_its_lock() 
     let help = run(&["--help"], 0);
     let commands: Vec<_> = help.split_once("Commands:").unwrap().1.lines()
         .take_while(|line| !line.starts_with("Options:")).filter_map(|line| line.split_whitespace().next()).collect();
-    assert_eq!(commands, ["brief", "guide", "chat", "kept", "serve", "machine"]);
+    assert_eq!(commands, ["brief", "guide", "chat", "task", "kept", "serve", "machine"]);
     assert!(run(&["kept"], 2).contains("this command is for an agent workriver started"));
     for arg in ["seed", "--fake-harness", "open", "status"] {
         assert!(run(&[arg], 2).contains(arg));

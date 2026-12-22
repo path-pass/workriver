@@ -969,7 +969,7 @@ export type TaskDetail = { text: string, thread_root: string, reviews: TaskId | 
 /**
  * A gate's answers, each with its receipt, when they are its part (R24).
  */
-answers?: Array<GateAnswer>, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
+answers?: Array<GateAnswer>, delivery_long?: boolean, id: TaskId, intent: string, no: number, line: LineId | null, kind: TaskKind, title: string, state: TaskState, agent: string | null, blind: boolean, 
 /**
  * The tasks it comes after.
  */
