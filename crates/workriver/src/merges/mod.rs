@@ -124,7 +124,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
                 return Err(Error::Invalid(format!("{row}: line {} names no repository: it has nothing to merge", l.no).into()));
             };
             nonempty("the branch", branch)?;
-            nonempty("the candidate commit", head_sha)?;
+            work::require_commit("the candidate commit", head_sha)?;
             // A spike is an experiment: never merged, by its line's branch or the one named.
             if let Some(spike) = [l.branch.as_deref(), Some(branch)].into_iter().flatten().find(|b| work::is_spike(b)) {
                 return Err(Error::Invalid(format!("{row}: {spike} is a spike's branch; a spike is never merged").into()));
@@ -163,7 +163,7 @@ impl<B: MergesStore + WorkStore + ProjectsStore> Merges<'_, B> {
     /// T13a `merge done --sha --how`: the teamlead records that the team merged the
     /// request's commit, with the commit that resulted. Keyed by the request: the same result again records nothing more.
     pub fn done(&self, c: &Caller<'_, B>, id: &MergeRequestId, sha: &str, how: Way) -> Result<(), Error> {
-        nonempty("the resulting commit", sha)?;
+        work::require_commit("the resulting commit", sha)?;
         self.record(c, id, Outcome::Merged { sha: sha.to_string(), how })
     }
 

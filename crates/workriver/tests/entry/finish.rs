@@ -127,10 +127,11 @@ fn gate_results() {
 }
 
 #[test]
-fn merge_receipt_is_one_line() {
+fn a_commit_with_a_newline_is_refused_in_one_line() {
     let (fx,s,_) = served_up();
     let port = machine_port(&fx,&s);
     let q = fx.requests[0].as_str();
-    let text = run(&mut agent(port,&fx.teamlead,&["merge","done",q,"--sha","head\nsecond","--how","other"]),0);
-    assert_eq!(text,format!("merge request {q} merged \"headsecond\"\n"));
+    let text = run(&mut agent(port,&fx.teamlead,&["merge","done",q,"--sha","head\nsecond","--how","other"]),1);
+    assert_eq!(text.lines().count(),1);
+    assert!(text.starts_with("refused: ") && text.contains("resulting commit") && text.contains("40 or 64 lowercase hex digits"),"{text}");
 }

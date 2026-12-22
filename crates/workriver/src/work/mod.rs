@@ -218,6 +218,19 @@ fn nonempty(what: &str, s: &str) -> Result<(), Error> {
     if s.trim().is_empty() { Err(Error::Invalid(Why::new("empty", format!("{what} is empty")).with("what", &what))) } else { Ok(()) }
 }
 
+/// Git's full id in lowercase. A review and a merge request match by exact text.
+pub(crate) fn is_commit_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(crate) fn require_commit(what: &str, s: &str) -> Result<(), Error> {
+    nonempty(what, s)?;
+    if !is_commit_id(s) {
+        return Err(Error::Invalid(Why::new("work.bad_commit", format!("{what} must be a full id (40 or 64 lowercase hex digits)")).with("what", what)));
+    }
+    Ok(())
+}
+
 fn model(m: &Model) -> Result<(), Error> {
     nonempty("the teamlead's harness", &m.harness)?;
     if let Some(name) = &m.model {

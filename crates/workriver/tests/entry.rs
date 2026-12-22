@@ -2484,7 +2484,7 @@ fn one_commits_diff() {
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
     }
     // A commit is named by its full id: anything else, an empty one too, is no parameter.
-    for bad in ["", "main", "--all", &r.c1[..9]] {
+    for bad in ["", "main", "--all", &r.c1[..9], &"A".repeat(40)] {
         let a = get(s.port, &format!("{path}?commit={bad}"), &user);
         assert_eq!((a.status, a.code().as_str()), (422, "http.bad_commit"), "{bad:?}: {}", a.body);
     }

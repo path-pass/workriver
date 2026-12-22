@@ -340,7 +340,8 @@ changes: a project's requests are read without the intent), **`repository_id`** 
 candidate that was merged or tried),
 `outcome`: `merged` / `failed`, `merged_sha?` (the resulting commit), `how?`
 (`fast-forward` / `merge-commit` / `other`), `note?` (why it failed). At most one per
-request.
+request. `request_sha` copies `head_sha`. Both the candidate and the resulting commit
+are named by their full ids (40 or 64 lowercase hex digits).
 
 **`delivery`** `+u` — one row per thing sent to an agent: its whole state
 ([delivery.md](delivery.md)). Key: `thing_id`. **[one-way]** for: one row per thing, one

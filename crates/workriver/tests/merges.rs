@@ -42,6 +42,37 @@ fn closed_line(w: &World, t: &Team, repository: &RepositoryId) -> LineId {
 }
 
 #[test]
+fn both_merge_commits_need_full_ids() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = closed_line(&w, &t, &w.remote);
+    let m = w.merges();
+    let id = m.request(&t.tl, &line, "feat/x", &sha("candidate")).unwrap();
+    for bad in ["abc123", "HEAD", &"A".repeat(40), &"z".repeat(40), &format!("{}\n", "a".repeat(40))] {
+        invalid(m.request(&t.tl, &line, "feat/x", bad), "candidate commit must be a full id (40 or 64 lowercase hex digits)");
+        invalid(m.done(&t.tl, &id, bad, Way::Other), "resulting commit must be a full id (40 or 64 lowercase hex digits)");
+    }
+    assert_eq!(w.n.posted("merge_requested").len(), 1);
+    assert!(w.n.posted("merge_result").is_empty());
+}
+
+#[test]
+fn both_merge_commits_take_40_or_64_hex_digits() {
+    let w = World::new();
+    let t = w.team("one");
+    let line = closed_line(&w, &t, &w.remote);
+    for length in [40, 64] {
+        let candidate = "ab01".repeat(length / 4);
+        let result = "f9".repeat(length / 2);
+        let id = w.merges().request(&t.tl, &line, "feat/x", &candidate).unwrap();
+        w.merges().done(&t.tl, &id, &result, Way::Other).unwrap();
+        let recorded = shown(&w, &w.user, &id).result.unwrap();
+        assert_eq!(recorded.request_sha, candidate);
+        assert_eq!(recorded.outcome, Outcome::Merged { sha: result, how: Way::Other });
+    }
+}
+
+#[test]
 fn the_whole_path_request_done_and_who_writes_what() {
     let w = World::new();
     let t = w.team("one");

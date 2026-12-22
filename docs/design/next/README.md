@@ -653,10 +653,11 @@ remote, and the teamlead records what happened.
   has nothing to merge and is closed; [data.md](data.md) `line`, not built yet), **is not a spike**
   (section 5.3; refused with "a spike is never merged: close the line with what was
   learned; work that is to be merged goes on a line whose branch is `feat/`, `fix/` or
-  `chore/`"), and the team is working. Nothing else is required.
+  `chore/`"), and the team is working.
 - **A merge request names an exact candidate commit** (`head_sha`).
   `merge_result.request_sha` is the one the team merged or tried; `merged_sha` and `how`
-  are what resulted. A line that moved (after taking the new trunk in) is a new request.
+  are what resulted. The teamlead gives the full id for each commit, 40 or 64
+  lowercase hex digits. A line that moved (after taking the new trunk in) is a new request.
 - **Every step is one message with its one recipient**, written in the same transaction as
   its row: a request, and a result, to the manager. In the intent's channel.
 - **On a conflict between intents** the manager says in the channel what the later team
