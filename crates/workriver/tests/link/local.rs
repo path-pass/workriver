@@ -26,6 +26,18 @@ impl Remote {
 
     fn before_order(&self, order: &MachineOrder) {
         match order {
+            MachineOrder::Start(_) | MachineOrder::Sweep(..) if self.root.join("redispatch").exists() => {
+                if !self.root.join("ordered").exists() {
+                    // Keep the first order in flight until the link can carry it.
+                    fs::write(self.root.join("ordered"), "").unwrap();
+                    output::reached(&Fixture, &self.root, "connected\n");
+                } else {
+                    // Let the execution finish, then ask for its stored answer
+                    // while the proxy still holds the first request.
+                    fs::write(self.root.join("again"), "").unwrap();
+                    Fixture.until("first outcome held", End::Event, || self.root.join("captured").exists().then_some(()));
+                }
+            }
             MachineOrder::Start(l) if l.role == Role::Worker => {
                 publish_marker(self.root.join("worker"), l.agent.as_str()).unwrap();
                 hold(&self.root, "A1");
@@ -175,9 +187,16 @@ pub fn machine_service(args: &[String]) -> i32 {
     if matches!(args[2].as_str(), "Start" | "End" | "Sweep") {
         let end = args[2] == "End";
         let record = output::observe(root.clone());
+        let connected = record.clone();
         let path = root.clone();
-        rt.gate(sidecars::Gates { sweep_at: Some(Arc::new(move |p, a| {
+        let mut gates = rt.gates();
+        gates.connected = Some(Arc::new(move || connected("connected")));
+        gates.sweep_at = Some(Arc::new(move |p, a| {
             record(&format!("{p} {a}"));
+            // Keep the first execution pending through the opening's look.
+            if p == "lock" && path.join("redispatch").exists() {
+                Fixture.until("opening repeated the order", End::Event, || path.join("again").exists().then_some(()));
+            }
             // O2 must find the launch pending. A signal alone does not
             // settle a launch. Advance just this launch's clock before O1 returns.
             if end && let Some((agent, generation)) = a.launch_of() {
@@ -187,7 +206,8 @@ pub fn machine_service(args: &[String]) -> i32 {
                     output::reached(&Fixture, &path, &format!("confirmed end:{agent}/{generation}"));
                 }
             }
-        })), ..rt.gates() });
+        }));
+        rt.gate(gates);
     }
     fs::write(root.join("ready"), "").unwrap();
     machine.run().unwrap();

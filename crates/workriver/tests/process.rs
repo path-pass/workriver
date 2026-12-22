@@ -5918,15 +5918,15 @@ fn close_unconfirmed() {
 // Each entry runs one control before its cuts.
 // Keep the three launch deadline cases behind --link.
 macro_rules! link_case {
-    ($name:literal $(, $second:literal)?) => {
-        ($name, || assert_eq!(link::cases(&[$name.into() $(, $second.into())?], true), 0))
+    ($name:literal $(, $other:literal)*) => {
+        ($name, || assert_eq!(link::cases(&[$name.into() $(, $other.into())*], true), 0))
     };
 }
 
 const CASES: &[(&str, fn())] = &[
-    link_case!("link_start_confirmation_lost", "D-Start"),
+    link_case!("link_start_confirmation_lost", "D-Start", "link_start_redispatched"),
     link_case!("link_end_confirmation_lost", "D-End"),
-    link_case!("link_sweep_confirmation_lost", "D-Sweep"),
+    link_case!("link_sweep_confirmation_lost", "D-Sweep", "link_sweep_redispatched"),
     ("link_late_holder", link::late_holder),
     ("link_restart_rows", link::restart_rows),
     ("link_older", link::older),

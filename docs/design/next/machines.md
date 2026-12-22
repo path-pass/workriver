@@ -1194,8 +1194,10 @@ A local check does not imply a kill of each service at that point.
 **L3 report tests.** The tests check each report after commit.
 `Start`, `End` and `Sweep` are in the same `ROWS` table as the L1 cases
 and run by default. Their three controls and six cuts are in addition to
-the 16 controls and 30 cuts above. Each control forwards the whole answer
-after commit. `link_start_confirmation_lost`, `link_end_confirmation_lost`
+the 16 controls and 30 cuts above. Each waits for the consumer to finish
+the opening before asking for the order, so the opening cannot order it
+again. Each control forwards the whole answer after commit.
+`link_start_confirmation_lost`, `link_end_confirmation_lost`
 and `link_sweep_confirmation_lost` drop it. `D-Start`, `D-End` and `D-Sweep`
 also kill and restart the data service at that point. The machine stays up. Before
 dropping the answer the test reads back the failed spawn, the launch
@@ -1204,6 +1206,13 @@ receipt. A signal alone would leave the launch for a later observation.
 After a loss the same request must come again, byte for byte. Once the
 answer is released the sender must confirm without another outcome POST.
 Check the machine's execution count and the stored result again after confirmation.
+
+`link_start_redispatched` and `link_sweep_redispatched` hold the first order
+through the opening. The opening asks again while execution is pending.
+The second order reaches the machine after it has stored the result and
+before the first report goes to the data service. Both senders get confirmation.
+The reports agree except for the launch time left. The machine acts once
+and the data service records one failure message or one sweep receipt.
 
 **L3 command storage tests.** The machine tests interleave two agents, roll back an
 insert and interrupt an answer before commit. Identical commands get distinct
