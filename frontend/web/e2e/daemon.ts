@@ -50,6 +50,7 @@ export interface Daemon {
   origin: string
   /** A fresh sign-in address: the origin (or a forward's port) with a one-time code in its fragment. */
   code(port?: number): string
+  restart(): Promise<void>
   stop(): Promise<void>
   /** The API as the user, with a session of its own (for what the test sets up or checks). */
   api: Api
@@ -292,6 +293,7 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
   const port = await freePort()
   const origin = `http://127.0.0.1:${port}`
   let run: Served
+  let start: () => Promise<Served>
   try {
     const older = o.older ? lostWorker(data) : undefined
     const service = env(home)
@@ -304,7 +306,9 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
       service.SHELL = join(home, 'login')
       writeFileSync(service.SHELL, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 })
     }
-    run = await served(BINARY, data, port, service, openSync(join(dir, 'serve.log'), 'a'), 30_000, older)
+    const log = openSync(join(dir, 'serve.log'), 'a')
+    start = () => served(BINARY, data, port, service, log, 30_000, older)
+    run = await start()
   } catch (e) {
     rmSync(dir, { recursive: true, force: true })
     throw e
@@ -324,7 +328,11 @@ export async function daemon(profile: Profile = 'demo', o: Options = {}): Promis
     await end()
     throw e
   }
-  return { dir, data, port, ...pageClient(BINARY, data, home, origin), stop: end }
+  const restart = async () => {
+    await run.stop()
+    run = await start()
+  }
+  return { dir, data, port, ...pageClient(BINARY, data, home, origin), restart, stop: end }
 }
 
 /** Browser entry and a separate API session for setup, shared by tests and measurements. */

@@ -1,9 +1,9 @@
 // The page's session (page.md 21.2 rule 2): a token in this origin's storage, sent as a
 // header to this origin's /api alone.
 import { createServer, type Server } from 'node:http'
-import type { Request } from '@playwright/test'
-import { daemon, freePort, signIn } from './daemon'
-import { expect, test } from './fixtures'
+import type { Request, Response } from '@playwright/test'
+import { daemon, forward, freePort, project, signIn } from './daemon'
+import { enter, expect, fixedTest, test } from './fixtures'
 
 test('with_no_session_the_shell_shows_sign_in_and_no_data', async ({ page, d }) => {
   const api: string[] = []
@@ -104,4 +104,37 @@ test('fixture_waits_for_stored_session', async ({ page, d }) => {
   await page.goto(`${d.origin}/`)
   await expect(page.locator('[data-project="harbor"]')).toBeVisible()
   expect(new URL(page.url()).pathname).not.toBe('/sign-in')
+})
+
+fixedTest('restart_keeps_login_and_refreshes_positions', async ({ page, d }) => {
+  const net = await forward(d)
+  try {
+    await enter(page, d, 'harbor', net)
+    const chat = page.locator('[data-conversation-list]')
+    await expect(chat).toHaveAttribute('data-end', '')
+    net.cut()
+    await expect(page.locator('[data-connection="lost"]')).toBeVisible()
+    await d.restart()
+    // The old stream could not have announced this card.
+    const harbor = await project(d, 'harbor')
+    const add = await d.api.post(`/api/projects/${harbor.id}/todos`, { title: 'After restart' })
+    expect(add.status).toBe(200)
+    const start = await d.api.post(`/api/todos/${add.body.todo.id}/start`)
+    expect(start.status).toBe(200)
+    const opening = page.waitForResponse(r => new URL(r.url()).pathname === '/api/changes')
+    const resumed: Response[] = []
+    page.on('response', r => {
+      const url = new URL(r.url())
+      if (url.pathname === '/api/chat' && url.searchParams.has('after')) resumed.push(r)
+    })
+    net.restore()
+    expect((await opening).status()).toBe(200)
+    // The session outlives the process. Its positions use a process key.
+    await expect(chat).toHaveAttribute('data-last', start.body.card)
+    expect(resumed[0]?.status()).toBe(422)
+    expect((await resumed[0]!.json()).refused.code).toBe('position.invalid')
+    await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
+  } finally {
+    await net.close()
+  }
 })
