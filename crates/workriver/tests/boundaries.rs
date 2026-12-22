@@ -431,6 +431,27 @@ fn sql_of(text: &str) -> Vec<String> {
     literals(&text).into_iter().map(|l| consts.iter().fold(l, |l, (name, value)| l.replace(&format!("{{{name}}}"), value))).collect()
 }
 
+/// data.md section 3: neither the name check nor the generator may pick a row by
+/// a clock or an id. Listing agents for display is a different read.
+#[test]
+fn no_clock_or_id_picks_an_agent_or_a_seed_row() {
+    let mut found = Vec::new();
+    for file in ["agents.rs", "seed.rs"] {
+        let source = std::fs::read_to_string(root().join("crates/workriver/src/store").join(file)).unwrap();
+        for sql in sql_of(&source) {
+            let w = words(&sql);
+            for (n, pair) in w.windows(2).enumerate() {
+                if pair == ["limit", "1"] && let Some(order) = w[..n].windows(2).rposition(|p| p == ["order", "by"])
+                    && matches!(w[order + 2].as_str(), "id" | "created_at" | "updated_at")
+                {
+                    found.push(format!("{file}: {sql}"));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "ordered picks:\n{}", found.join("\n"));
+}
+
 /// The tables `sql` creates.
 fn created(sql: &[String]) -> Vec<String> {
     sql.iter()

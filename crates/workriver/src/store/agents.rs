@@ -139,6 +139,8 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
 
 // --- agent ---
 
+const NAME_TAKEN: &str = "SELECT EXISTS(SELECT 1 FROM agent WHERE intent_id = ?1 AND name = ?2)";
+
 const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn";
 
 struct AgentRow(Vec<Value>);
@@ -372,15 +374,8 @@ impl Port for Sqlite {
         agents(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 ORDER BY created_at, id"), [intent.as_str()])
     }
 
-    fn named(&self, _: Own, view: &View<'_>, project: &ProjectId, intent: Option<&IntentId>, name: &str) -> Result<Option<Agent>, Fault> {
-        match intent {
-            Some(i) => first_agent(view, &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 AND name = ?2 ORDER BY created_at, id LIMIT 1"), params![i.as_str(), name]),
-            None => first_agent(
-                view,
-                &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE project_id = ?1 AND intent_id IS NULL AND name = ?2 ORDER BY created_at, id LIMIT 1"),
-                params![project.as_str(), name],
-            ),
-        }
+    fn name_taken(&self, _: Own, view: &View<'_>, intent: &IntentId, name: &str) -> Result<bool, Fault> {
+        view.conn().query_row(NAME_TAKEN, params![intent.as_str(), name], |r| r.get(0)).map_err(fault)
     }
 
     fn in_states(&self, _: Own, view: &View<'_>, machine: &MachineId, states: &[AgentState]) -> Result<Vec<Agent>, Fault> {
@@ -555,6 +550,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         v1(&conn).unwrap();
         for sql in [
+            NAME_TAKEN.to_string(),
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE intent_id = ?1 ORDER BY created_at, id"),
             format!("SELECT {AGENT_COLUMNS} FROM agent WHERE machine_id = ?1 AND state IN (?2, ?3) ORDER BY created_at, id"),
             "SELECT id FROM agent WHERE machine_id = ?1 AND NOT (closed_generation IS generation AND close_outcome IS NOT NULL) ORDER BY created_at, id".to_string(),

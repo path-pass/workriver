@@ -604,6 +604,24 @@ fn x13_adding_one_program_leaves_the_other_row_intact() {
 }
 
 #[test]
+fn a_worker_claim_reserves_the_name_in_just_its_intent() {
+    let w = World::new();
+    let (one, two) = (w.team("one"), w.team("two"));
+    w.installed(&["codex"]);
+    let row = workriver::access::rows().iter().find(|r| r.id == "T14").unwrap();
+    let claim = |t: &node::world::Team, name: &str| {
+        let new = NewWorker { name: name.into(), harness: "codex".into(), model: None, dir: None };
+        w.n.b.write(|u| workriver::agents::claim_worker(w.n.b, u, &w.n.me, &w.n.data, row, &w.project, &t.intent, &new, &t.lead.id, None))
+    };
+    invalid(claim(&one, "teamlead"), "is taken");
+    let id = claim(&one, "builder").unwrap();
+    invalid(claim(&one, "builder"), "is taken");
+    claim(&two, "builder").unwrap();
+    w.n.set_life(&id, "closed", false);
+    invalid(claim(&one, "builder"), "is taken");
+}
+
+#[test]
 fn t6a_makes_a_blind_reviews_worker_and_gives_it_the_review_in_one_unit() {
     let w = World::new();
     let t = w.team("one");

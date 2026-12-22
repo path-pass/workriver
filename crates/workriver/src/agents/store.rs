@@ -229,9 +229,9 @@ pub trait Port: Backend {
     fn agents_of(&self, own: Own, view: &Self::View<'_>, intent: &IntentId) -> Result<Vec<Agent>, Fault>;
     /// The agents of these ids, those that are here, in no order.
     fn agents_in(&self, own: Own, view: &Self::View<'_>, ids: &[AgentId]) -> Result<Vec<Agent>, Fault>;
-    /// The agent named `name` in `intent` (or, with none, among the project's managers).
+    /// Whether any agent in the intent, even a closed one, holds the name.
     /// Needs: read in a unit, no other unit takes the name before it commits.
-    fn named(&self, own: Own, view: &Self::View<'_>, project: &ProjectId, intent: Option<&IntentId>, name: &str) -> Result<Option<Agent>, Fault>;
+    fn name_taken(&self, own: Own, view: &Self::View<'_>, intent: &IntentId, name: &str) -> Result<bool, Fault>;
     /// The agents of `machine` in one of `states`, in the order they were made. A list says
     /// where to look; each is decided from its row read again in the unit that acts.
     fn in_states(&self, own: Own, view: &Self::View<'_>, machine: &MachineId, states: &[AgentState]) -> Result<Vec<Agent>, Fault>;

@@ -69,19 +69,24 @@ names it. **[one-way]**
   given when the row is written: `pos` for messages ([chat.md](chat.md) section 3.1); for
   deliveries the order number and the written number ([delivery.md](delivery.md) section
   5); for an agent's output the order of its files and the `seq` in each (section 6.2).
-  There is no tie-break by `created_at` or `id` anywhere. **[one-way]**
+  **[one-way]**
 
-  **Open, the user's to decide; the rule above stands until then.** As built the rule is
-  not held: 43 `ORDER BY` in the store's SQL name `created_at`, `updated_at` or `id`.
-  Eight of them end in `LIMIT 1`. In two of those a stored number leads (`ORDER BY no,
-  id`): the number picks the row and `id` only breaks a tie between equal numbers. In the other six the clock or the id picks the row (`created_at, id`;
-  `id`; `created_at DESC, id DESC`; `created_at, secret`). The rule was
-  written for several writers, and there is one now (section 4). Two readings:
+  **Held, the user's decision of 2026-12-13 («a»).** Even with one writer, an id
+  or a clock must never decide which row to use. Display orders stand.
+  `gate_answer.no` and `sweep.no` stay.
 
-  | Reading | What it says | What follows |
-  |---|---|---|
-  | **Held** | As written: an order that matters is a stored integer, and neither an id nor a clock orders anything | Each of those reads gets a stored number or is shown not to matter; `gate_answer.no` and `sweep.no` stay |
-  | **Relaxed** | With one writer, the order of ids is the order of writing, and a read may order by `id` | The reads stand as built; `gate_answer.no` and `sweep.no` can go. The first bullet's limit then matters: across a restart of the data service while the clock steps back, an id made later can sort before an earlier one. `created_at` and `updated_at` are clocks under either reading |
+  Of the six reads that used to pick a row by id or time:
+
+  - A waiting gate names its card by `task.card_message_id`.
+  - A worker claim asks only whether the name is taken in the intent. The check
+    and the insert share one write unit (T14 and T6a). A closed agent keeps its
+    name. There is no such check for a manager, one per project by a unique index.
+  - The development generator can put its three workers with unusable harnesses
+    in any live intent on the first machine. It reuses the one whose teamlead
+    received `HOLD`. Only one worker has restarted without a close. The generator
+    finds it among the live workers it already has.
+  - The read of the user's standing token still orders by creation time and
+    secret. It goes with the standing token.
 
 ## 4. Transactions
 

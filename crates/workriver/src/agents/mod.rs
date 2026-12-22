@@ -682,7 +682,7 @@ pub fn claim_worker<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, me: &MachineI
         let list = if installed.is_empty() { "none".to_string() } else { installed.join(", ") };
         return Err(Error::Invalid(format!("{row}: harness {} is not installed on this machine; installed: {list}", new.harness).into()));
     }
-    if b.named(O, view, project, Some(intent), &new.name)?.is_some() {
+    if b.name_taken(O, view, intent, &new.name)? {
         return Err(Error::Invalid(format!("{row}: the name {} is taken in intent {intent}", new.name).into()));
     }
     let dir = new.dir.clone().unwrap_or_else(|| projects::project_dir(data, project).display().to_string());
