@@ -17,6 +17,13 @@ fn failed() -> Error {
     Fault::new(FaultKind::Unavailable, "could not compute the password hash").into()
 }
 
+fn hash(password: &str, #[cfg(test)] hold: Option<tests::Hold>) -> Result<String, Error> {
+    let hash = Argon2::default().hash_password(password.as_bytes()).map_err(|_| failed())?;
+    #[cfg(test)]
+    if let Some(hold) = hold { hold.wait(); }
+    Ok(hash.to_string())
+}
+
 async fn job<T: Send + 'static>(f: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
     let permit = SLOT.acquire().await.expect("the password semaphore stays open");
     tokio::task::spawn_blocking(move || {
@@ -39,8 +46,10 @@ pub(crate) async fn replace<B: AccessStore + 'static>(b: &Arc<B>, name: &str, pa
     }
     let b = b.clone();
     let name = name.to_owned();
+    #[cfg(test)]
+    let hold = tests::take_hold();
     job(move || {
-        let hash = Argon2::default().hash_password(password.as_bytes()).map_err(|_| failed())?.to_string();
+        let hash = hash(&password, #[cfg(test)] hold.take())?;
         reaching(&*b, |unit| {
             let account = b.account(O, B::view(unit))?;
             if let Some((current, _)) = &account && current != &name {
@@ -63,6 +72,29 @@ mod tests {
     use workriver_unit::Backend;
 
     const FIFTEEN: &str = " 四五六七八九十 abcde ";
+
+    use tokio::sync::oneshot;
+
+    pub(super) struct Hold {
+        reached: oneshot::Sender<std::thread::ThreadId>,
+        resume: oneshot::Receiver<()>,
+    }
+
+    impl Hold {
+        pub(super) fn wait(self) {
+            self.reached.send(std::thread::current().id()).unwrap();
+            let _ = self.resume.blocking_recv();
+        }
+    }
+
+    // Only this operation takes the hold, even when other tests hash in parallel.
+    tokio::task_local! {
+        static AFTER_HASH: std::cell::Cell<Option<Hold>>;
+    }
+
+    pub(super) fn take_hold() -> std::cell::Cell<Option<Hold>> {
+        AFTER_HASH.try_with(std::cell::Cell::take).ok().flatten().into()
+    }
 
     fn db() -> (tempfile::TempDir, Arc<Sqlite>) {
         let dir = tempfile::tempdir().unwrap();
@@ -92,14 +124,21 @@ mod tests {
     #[tokio::test]
     async fn hash_does_not_hold_writer() {
         let (_dir, db) = db();
-        let worker = std::thread::current().id();
-        let other = db.clone();
-        let session = job(move || {
-            assert_ne!(worker, std::thread::current().id());
+        let (reached, hashed) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        let operation = AFTER_HASH.scope(Some(Hold { reached, resume }).into(), replace(&db, "case", FIFTEEN.into()));
+        let (result, session) = tokio::join!(operation, async {
+            assert_ne!(hashed.await.expect("hash held"), std::thread::current().id());
             assert!(SLOT.try_acquire().is_err());
-            sign_in(&*other)
-        }).await.unwrap();
-        assert!(authenticate(&*db, session.expose()).is_ok());
+            // The counter advances on entry to the writer, before its closure.
+            assert_eq!(db.writes.load(std::sync::atomic::Ordering::Relaxed), 0, "hash inside writer");
+            let session = sign_in(&*db).unwrap();
+            assert!(authenticate(&*db, session.expose()).is_ok());
+            release.send(()).unwrap();
+            session
+        });
+        assert_eq!(result.unwrap().ended, 1);
+        assert!(authenticate(&*db, session.expose()).is_err());
     }
 
     #[tokio::test]
