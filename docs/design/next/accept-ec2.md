@@ -490,16 +490,17 @@ get approval for that run. Agree on a compaction threshold and a maximum
 number of neutral prompts. These are experimental inputs, not measured
 settings for live models.
 
-Use Codex first, then Claude on a new machine with a new folder, after
-destroy and verify. For Claude also follow 4.1's key requirements and get
-the user's decision on the safety check in 2.2 first. If the key is
-unavailable, report the nine Claude results as unrun. One machine runs
-only one harness in this round. Use the same reviewed commit throughout.
+Before the run the manager asks the user which harness to run first and,
+if the Claude key is unavailable, whether to wait for it or run Codex first.
+For Claude also follow 4.1's key requirements and get the user's decision
+on the safety check in 2.2. Each machine runs one harness. After `destroy`
+and `verify`, use a new folder and a new machine for the other harness.
+Use the same reviewed commit throughout.
 Run one line at a time, inspecting the result before continuing.
 
 ```bash
 E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
-H=codex                         # claude on the second machine
+H=${harness:?}                  # codex or claude, in the agreed order
 W=.local/accept/runs/cli-$H-$(date -u +%Y%m%d-%H%M%S)
 rig() { bash "$E" "$W" "$@"; }
 rig bundle
