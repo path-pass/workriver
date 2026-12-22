@@ -270,8 +270,8 @@ impl Listed {
     }
 }
 
-/// What a process read could not read, with its agent when known.
-pub type Unread = (Option<AgentId>, String);
+/// What a process read could not read for a known agent.
+pub type Unread = (AgentId, String);
 
 /// The list (sidecar.md 6.3): its entries, and what it needed and could not read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -316,7 +316,10 @@ pub struct Seen {
     /// Each process taken, how, and its command's name.
     pub procs: Vec<(workriver_sidecar::process::Identity, SeenBy, String)>,
     pub dirs: Vec<DirSeen>,
-    pub incomplete: Vec<Unread>,
+    /// Failures without an owner, or all failures from an older machine.
+    pub incomplete: Vec<String>,
+    #[serde(default)]
+    pub incomplete_of: Vec<Unread>,
 }
 
 /// What a sweep did to one process (inputs.md 1.2).
