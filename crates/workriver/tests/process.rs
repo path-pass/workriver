@@ -208,7 +208,7 @@ fn host(args: &[String]) -> i32 {
             std::env::set_var("FAKE_OTHER_AGENT", other.trim());
         }
         // Its loop holds while `freeze-<generation>` exists (the case's `freeze`).
-        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
+        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun:2" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
         std::env::set_var("FAKE_END", data.join("end"));
         std::env::set_var("FAKE_LOG", dir.join("harness.log"));
         std::env::set_var("FAKE_RELEASE", dir.join("release"));
@@ -948,6 +948,17 @@ impl Case {
         let d = self.delivery(t);
         assert!(d.state == want || !d.state.ended(), "{t}: expected {want:?}, got {:?} ({:?})", d.state, d.reason);
         (d.state == want).then_some(d)
+    }
+
+    /// The fake harness echoes a restart notice and ends its turn without model output.
+    fn restart_turn(&self, a: &AgentId, generation: u32, notice: &ThingId) -> agents::Agent {
+        self.until("the restart turn ended", End::Input, || {
+            let row = self.start_row(a, generation)?;
+            let d = self.reached(notice, State::NotDone)?;
+            assert_eq!(d.reason.as_deref(), Some(reason::NO_OUTPUT));
+            assert_eq!((d.generation, d.turn), (Some(generation), Some(1)));
+            (row.state == AgentState::Idle && row.ended_turn == Some(1)).then_some(row)
+        })
     }
 
     fn in_state(&self, a: &AgentId, want: AgentState) -> Option<agents::Agent> {
@@ -5236,8 +5247,8 @@ fn v9() {
 /// V5: a launch's worker held, then released after a later start of the same agent, on the
 /// manager. The sweep before its recovery's generation is held before it takes the lock; the
 /// launch deadline passes: the launch fails once, on time, its worker still held. Then:
-/// - the user starts it again; the next generation comes up on a new session (the first was
-///   never given a message). O2 has already told the old worker off. Released beside
+/// - the user starts it again; the next generation resumes the session that took the
+///   restart notice. O2 has already told the old worker off. Released beside
 ///   the live start it ends superseded without waiting for the lock. Nothing is sent,
 ///   its Swept changes no row and starts nothing, and the new processes live;
 /// - a close accepted in place of the new start, before the release and after it: the row
@@ -5250,7 +5261,12 @@ fn v5() {
             let m = c.manager();
             let (g, _s) = c.start_manager(&[]);
             c.spy.full_window(&m, g);
-            let session = c.agent(&m).session.clone().expect("its session");
+            // The manager was closed at generation 1. Each restart gets a turn (sidecar.md 9).
+            let restarted = |generation| {
+                let notice = c.n.restarts(&m).pop().expect("a restart notice");
+                c.restart_turn(&m, generation, &thing(&notice.id))
+            };
+            let session = restarted(g).session.expect("its session");
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
             let (go, wait) = hold_until_released();
             let (go_next, wait_next) = hold_until_released();
@@ -5281,13 +5297,11 @@ fn v5() {
                     let (g3, s3) = c.start_manager(&["far", "second"]);
                     assert_eq!(g3, g + 2);
                     c.spy.full_window(&m, g3);
-                    // Its session was never given a message: it is not resumed, and the next
-                    // generation comes up on a new one (sidecar.md 5B.2).
-                    let next = c.agent(&m).session.clone();
-                    assert!(next.is_some() && next.as_deref() != Some(session.as_str()), "a new session: {next:?}, was {session}");
+                    // The restart prompt made this session resumable (sidecar.md 5.1).
+                    let row = restarted(g3);
+                    assert_eq!(row.session.as_ref(), Some(&session));
                     let up = rows(&c, &m).into_iter().find(|r| r.kind == "launch" && r.generation == g3).map(|r| r.body);
-                    assert_eq!(up.as_ref().map(|b| (&b["session"], &b["resumed"])), Some((&serde_json::json!(next), &serde_json::json!(false))), "its launch row: {up:?}");
-                    let row = c.agent(&m);
+                    assert_eq!(up.as_ref().map(|b| (&b["session"], &b["resumed"])), Some((&json!(session), &json!(true))), "its launch row: {up:?}");
                     let spawns = c.spy.spawns_of(&m);
                     let (pid, born) = sidecar_of(&c.dir(&m)).unwrap();
                     drop(go);

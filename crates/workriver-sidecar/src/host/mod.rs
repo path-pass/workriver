@@ -5,7 +5,7 @@
 //! harness's exit; the WebSocket's reader and writer are tasks of the same thread.
 //!
 //! A fail point named in the environment ([`FAIL`]) kills this process (SIGKILL) at one
-//! step of the first prompt's record (4.2), so the order of the steps can be tested with
+//! step of a prompt's record (4.2), so the order of the steps can be tested with
 //! the real process killed. **Only where the tests' controls are built** (the `testing`
 //! feature): a product build reads no such variable ([`fail_point`]).
 
@@ -45,7 +45,8 @@ pub const EXIT_SECOND: i32 = 76;
 
 /// The fail point's variable: `before:todo`, `after:todo`, `after:begun`, `after:write`,
 /// `before:ended`, `after:ended`, each for the entry of the first message the sidecar is
-/// given; or `pause:close`, which holds the loop right after the first commit that begins a
+/// given; `after:begun:N` selects the Nth prompt made in this start instead.
+/// Or `pause:close`, which holds the loop right after the first commit that begins a
 /// close entry, until a file `resume` is in the instance directory (at most 60 s), so a test can see
 /// what reaches the harness in that moment; or `early:drained`, with which the connection's
 /// writer, before it sends the frame of `closed`, acknowledges what it sent before it (an
@@ -205,6 +206,8 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         sidecar_token,
         environment,
         fail: fail_point(),
+        #[cfg(feature = "testing")]
+        prompts: 0,
         target: None,
         closes: Vec::new(),
         tx,
@@ -244,7 +247,9 @@ struct Host {
     sidecar_token: String,
     environment: Environment,
     fail: Option<String>,
-    /// The first message's entry: the fail point's target.
+    #[cfg(feature = "testing")]
+    prompts: usize,
+    /// The prompt entry selected for the fail point.
     target: Option<String>,
     /// The close entries made: `pause:close` holds after the first commit that begins one.
     closes: Vec<String>,
@@ -423,6 +428,14 @@ impl Host {
             if let EntryWrite::Make { id, kind, .. } = e {
                 match kind {
                     EntryKind::Prompt => {
+                        #[cfg(feature = "testing")]
+                        if let Some(n) = self.fail.as_deref().and_then(|f| f.strip_prefix("after:begun:")) {
+                            self.prompts += 1;
+                            if n.parse() != Ok(self.prompts) {
+                                continue;
+                            }
+                            self.fail = Some("after:begun".into());
+                        }
                         if self.target.is_none() {
                             self.target = Some(id.clone());
                         }
@@ -848,6 +861,8 @@ mod tests {
             sidecar_token: String::new(),
             environment: Environment::new(Vec::new()),
             fail: None,
+            #[cfg(feature = "testing")]
+            prompts: 0,
             target: None,
             closes: Vec::new(),
             tx,

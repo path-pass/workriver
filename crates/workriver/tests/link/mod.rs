@@ -524,7 +524,7 @@ pub fn data_service(args: &[String]) -> i32 {
         crash(&dir, 1);
         wait_after_crash(&c, &x, 1, "first start died");
         assert_eq!(upgrade_status(port, Some(access::Secret::sample().expose())), 401);
-        assert!(c.n.messages().iter().all(|m| !m.text.starts_with("You were restarted")));
+        assert!(c.n.restarts(&x).is_empty());
         let old = c.post(&x, "reply");
         fs::write(root.join("Restart"), "").unwrap();
         fs::write(root.join("A4"), "").unwrap();
@@ -599,7 +599,7 @@ fn first_give(run: &mut Run, root: &Path, data: &Path, port: u16, gate: UnixList
     let by = End::By(launch_end(&recorded_time(&root.join("machine"), &x, 2)));
     let notices = || {
         ro(data).prepare("SELECT id FROM message WHERE recipient=?1 AND author='system'
-            AND text LIKE 'You were restarted%'").unwrap().query_map([Recipient::Agent(x.clone()).code()],
+            AND text=?2").unwrap().query_map((Recipient::Agent(x.clone()).code(), node::stand::RESTART),
             |r| r.get::<_,String>(0)).unwrap().collect::<Result<Vec<_>,_>>().unwrap()
     };
     let before = notices();

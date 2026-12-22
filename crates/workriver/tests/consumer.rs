@@ -9,9 +9,8 @@
 mod node;
 
 use node::daemon::*;
-
-
 use node::deliver::thing;
+use node::stand::RESTART;
 use serde_json::json;
 use workriver::access::Role;
 use workriver::agents::{self, AgentState, Event};
@@ -3180,16 +3179,9 @@ fn world_directory_goes_with_the_consumer() {
     assert!(!path.exists(), "the consumer left its world behind");
 }
 
-// A restart belongs to the first accepted hello, before the first give.
-const RESTART: &str = "You were restarted: run `workriver brief`. workriver tried to end what your previous start left running: check what is still running and start again what you need.";
-
-fn restarts_for(t: &T, a: &AgentId) -> Vec<node::stand::Msg> {
-    t.k.w.n.messages().into_iter().filter(|m| m.text == RESTART && m.recipient.as_deref() == Some(a.as_str())).collect()
-}
-
 fn finish_restart(t: &T) {
     let x = t.x();
-    let notices = restarts_for(t, &x);
+    let notices = t.k.w.n.restarts(&x);
     assert_eq!(notices.len(), 1);
     assert_eq!(written(t), [prompt_id(t, &thing(&notices[0].id))]);
     t.turn_done(&x, "restart");
@@ -3202,7 +3194,7 @@ fn restart_hello(t: &T) -> Event {
 #[test]
 fn restart_once() {
     let (t, x, g) = resuming();
-    assert!(restarts_for(&t, &x).is_empty());
+    assert!(t.k.w.n.restarts(&x).is_empty());
     *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Failed("no child".into()));
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Stopped);
@@ -3212,10 +3204,10 @@ fn restart_once() {
     let old = t.position(&x);
     t.handle(Event::Connected { conn: agents::Conn(9400), agent: x.clone(), generation: g, hello: hello.clone() });
     assert_eq!(t.position(&x), old);
-    assert!(restarts_for(&t, &x).is_empty(), "neither a failed spawn nor a stale hello");
+    assert!(t.k.w.n.restarts(&x).is_empty(), "neither a failed spawn nor a stale hello");
     t.handle(e);
     assert_eq!(t.position(&x), Some((g + 1, 0)));
-    let first = restarts_for(&t, &x);
+    let first = t.k.w.n.restarts(&x);
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].author, "system");
     assert_eq!(first[0].intent.as_ref(), Some(&t.crew.team.intent));
@@ -3225,14 +3217,14 @@ fn restart_once() {
     let conn = agents::Conn(9401);
     hello_again(&t, &x, conn, 0, None);
     assert_eq!(t.consumer.borrow().bound(&x), Some((conn, g + 1)));
-    assert_eq!(restarts_for(&t, &x), first);
+    assert_eq!(t.k.w.n.restarts(&x), first);
     t.handle(Event::Frame { conn, frame: ToDaemon::Compacted { seq: 12 } });
     hello_again(&t, &x, agents::Conn(9402), 11, None);
     assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, conn);
     hello_again(&t, &x, agents::Conn(9403), 12, None);
     assert_eq!(t.consumer.borrow().bound(&x).unwrap().0, agents::Conn(9403));
     assert_eq!(t.position(&x), Some((g + 1, 12)));
-    assert_eq!(restarts_for(&t, &x), first);
+    assert_eq!(t.k.w.n.restarts(&x), first);
     t.no_failures();
 }
 
@@ -3248,16 +3240,54 @@ fn restart_once_rolls_back_with_delivery() {
     assert!(t.failures.take().iter().any(|s| s.contains("cannot deliver")));
     assert!(t.consumer.borrow().bound(&x).is_none());
     assert_eq!(t.position(&x), old);
-    assert!(restarts_for(&t, &x).is_empty());
+    assert!(t.k.w.n.restarts(&x).is_empty());
     sql.execute_batch("DROP TRIGGER fail_notice").unwrap();
     t.handle(e);
-    assert_eq!(restarts_for(&t, &x).len(), 1);
+    assert_eq!(t.k.w.n.restarts(&x).len(), 1);
     t.no_failures();
 }
 
 fn written(t: &T) -> Vec<String> {
     t.rig(&t.x(), |r| r.written.iter().filter(|(v, _)| v["t"] == "prompt")
         .map(|(v, _)| v["id"].as_str().unwrap().into()).collect())
+}
+
+/// A launch can fail after its hello. Its notice stays and the next start gets its own (sidecar.md 9).
+#[test]
+fn restart_notice_begun_before_the_launch_fails() {
+    let (t, x, g) = resuming();
+    t.defer_up.set(true);
+    t.run();
+    let [notice]: [_; 1] = t.k.w.n.restarts(&x).try_into().expect("one restart notice");
+    let id = prompt_id(&t, &thing(&notice.id));
+    // Let the sidecar begin the notice, but lose the connection before the daemon sees "up".
+    let child = {
+        let mut cars = t.cars.borrow_mut();
+        let car = cars.get_mut(&x).unwrap();
+        car.r.harness(json!({"t":"up", "session":"s2"}));
+        car.child.take().unwrap()
+    };
+    assert_eq!(t.rig(&x, |r| r.kept(&id)), Some(("begun".into(), Some(g), Some(1))));
+    assert_eq!(written(&t), [id]);
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    let why = "the sidecar exited before reporting up";
+    t.tell(Event::ChildExited { agent: x.clone(), generation: g, child, error: Some(why.into()) });
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some(why));
+    let failed = format!("Agent {x} could not start.");
+    assert_eq!(t.k.w.n.posted("agent").iter().filter(|m| m.text == failed).count(), 1);
+
+    t.defer_up.set(false);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), g + 1);
+    t.run();
+    let [old, new]: [_; 2] = t.k.w.n.restarts(&x).try_into().expect("two restart notices");
+    assert_eq!(old, notice);
+    let new = thing(&new.id);
+    assert_eq!(t.state(&thing(&old.id)).0, State::Unknown);
+    assert_eq!(t.state(&new).0, State::Begun);
+    assert_eq!(written(&t), [prompt_id(&t, &new)]);
+    t.no_failures();
 }
 
 #[test]
@@ -3272,13 +3302,13 @@ fn restart_backlog() {
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 2);
     t.run();
     assert_eq!(t.agent(&x).state, AgentState::Starting);
-    assert_eq!(restarts_for(&t, &x).len(), 1);
+    assert_eq!(t.k.w.n.restarts(&x).len(), 1);
     assert!(written(&t).is_empty());
     t.kill(&x);
     t.defer_up.set(false);
     assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), 3);
     t.run();
-    let both = restarts_for(&t, &x);
+    let both = t.k.w.n.restarts(&x);
     assert_eq!(both.len(), 2);
     let order = [user, thing(&both[0].id), thing(&both[1].id), later];
     t.restart(); // a repeated give, including the prompt already begun
@@ -3288,7 +3318,7 @@ fn restart_backlog() {
     }
     assert_eq!(written(&t), order.map(|m| prompt_id(&t, &m)));
     assert_eq!(t.writes.borrow()[&prompt_id(&t, &begun)], 1);
-    assert_eq!(restarts_for(&t, &x), both);
+    assert_eq!(t.k.w.n.restarts(&x), both);
     t.no_failures();
 }
 
@@ -3299,7 +3329,7 @@ fn restart_backlog_close_goes_first() {
     t.ag().close(&t.k.w.user, &x, g).unwrap();
     t.handle(hello);
     t.run();
-    assert_eq!(restarts_for(&t, &x).len(), 1);
+    assert_eq!(t.k.w.n.restarts(&x).len(), 1);
     assert_eq!(t.agent(&x).state, AgentState::Closed);
     assert!(written(&t).is_empty());
     t.no_failures();
@@ -3327,7 +3357,7 @@ fn restart_once_prefers_doing_then_assigned() {
         t.kill(&x);
         t.ag().resume(&team.tl, &x).unwrap();
         t.run();
-        assert_eq!(restarts_for(&t, &x)[0].root.as_ref(), Some(&root));
+        assert_eq!(t.k.w.n.restarts(&x)[0].root.as_ref(), Some(&root));
         t.no_failures();
     }
 }
@@ -3370,7 +3400,7 @@ fn restart_once_places_for_roles() {
     let manager = manager_up(&t);
     t.kill(&manager);
     t.run();
-    let notices = restarts_for(&t, &manager);
+    let notices = t.k.w.n.restarts(&manager);
     assert_eq!(notices.len(), 1);
     assert!(notices[0].intent.is_none() && notices[0].root.is_none());
     let task = w.task(team, Kind::Implement, None);
@@ -3379,7 +3409,7 @@ fn restart_once_places_for_roles() {
     t.sidecar(lead, 1);
     t.run();
     t.kill(lead);
-    let notices = restarts_for(&t, lead);
+    let notices = t.k.w.n.restarts(lead);
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].intent.as_ref(), Some(&team.intent));
     assert!(notices[0].root.is_none());
@@ -3399,7 +3429,7 @@ fn restart_once_places_for_roles() {
     t.ag().resume(&team.tl, &blind.id).unwrap();
     t.run();
     let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(review.as_str())).unwrap().id;
-    assert_eq!(restarts_for(&t, &blind.id)[0].root.as_ref(), Some(&root));
+    assert_eq!(t.k.w.n.restarts(&blind.id)[0].root.as_ref(), Some(&root));
     t.no_failures();
 }
 
@@ -3423,6 +3453,6 @@ fn restart_once_keeps_a_delivered_blind_reviewer_in_its_thread() {
     t.ag().resume(&team.tl, &blind.id).unwrap();
     t.run();
     let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(review.as_str())).unwrap().id;
-    assert_eq!(restarts_for(&t, &blind.id)[0].root.as_ref(), Some(&root));
+    assert_eq!(t.k.w.n.restarts(&blind.id)[0].root.as_ref(), Some(&root));
     t.no_failures();
 }

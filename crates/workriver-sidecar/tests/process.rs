@@ -155,8 +155,10 @@ impl Instance {
 
     /// What the harness itself received: one entry a line, whole or cut short, with its size.
     fn received(&self) -> Vec<(bool, usize, String)> {
-        std::fs::read_to_string(self.dir.join("harness.log"))
-            .unwrap_or_default()
+        // The harness may still be appending the last line, even in the middle of a field.
+        let log = std::fs::read(self.dir.join("harness.log")).unwrap_or_default();
+        let Some(end) = log.iter().rposition(|&b| b == b'\n') else { return Vec::new() };
+        std::str::from_utf8(&log[..=end]).unwrap()
             .lines()
             .map(|l| {
                 let mut p = l.splitn(3, ' ');
@@ -407,6 +409,20 @@ fn still(pid: u32, start: u64) -> bool {
 }
 
 // ---- the tests --------------------------------------------------------------------------
+
+/// Keep the writer between fields, then just before the newline, while the test reads.
+fn the_harness_log_is_read_only_through_its_last_newline() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let i = Instance { dir: tmp.path().to_owned(), _tmp: tmp };
+    let mut log = std::fs::File::create(i.dir.join("harness.log")).unwrap();
+    log.write_all(b"whole 1 x\ncut ").unwrap();
+    assert_eq!(heads(&i), [(true, "x".into())]);
+    log.write_all(b"42 drained").unwrap();
+    assert_eq!(heads(&i), [(true, "x".into())]);
+    log.write_all(b"\n").unwrap();
+    assert_eq!(i.received(), [(true, 1, "x".into()), (false, 42, "drained".into())]);
+}
 
 /// The order of 4.2 and R5 under a kill at each step: the real sidecar killed (SIGKILL) at a
 /// fail point of the entry of its first message; its file says how far the entry went, its
@@ -1615,6 +1631,7 @@ fn main() {
         ("a_sidecar_takes_its_lock_once_and_only_its_own", a_sidecar_takes_its_lock_once_and_only_its_own),
         ("a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one", a_new_generation_of_a_real_sidecar_sends_no_row_of_an_earlier_one),
         ("the_file_is_read_after_its_writer_is_killed_mid_write", the_file_is_read_after_its_writer_is_killed_mid_write),
+        ("the_harness_log_is_read_only_through_its_last_newline", the_harness_log_is_read_only_through_its_last_newline),
         ("nothing_reaches_the_harness_after_its_close_was_read", nothing_reaches_the_harness_after_its_close_was_read),
         ("a_close_ends_by_its_deadline_whatever_the_harness_does", a_close_ends_by_its_deadline_whatever_the_harness_does),
         ("a_harness_that_closes_its_input_is_ended", a_harness_that_closes_its_input_is_ended),
@@ -1782,12 +1799,8 @@ fn l2_leave_never_holds_the_close() {
     d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })).expect("closed");
     assert_eq!(exits(&mut child, WAIT).and_then(|s| s.code()), Some(0));
-    let until = Instant::now() + WAIT;
-    while !heads(&i).iter().any(|(_, h)| h == "drained") {
-        assert!(Instant::now() < until, "the harness never drained its input");
-        std::thread::sleep(Duration::from_millis(20));
-    }
     let got = heads(&i);
+    assert!(got.iter().any(|(_, h)| h == "drained"), "the harness never drained its input: {got:?}");
     assert!(!got.iter().any(|(_, h)| h == "left"), "leave written behind a torn line: {got:?}");
 }
 
