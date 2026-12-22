@@ -478,9 +478,10 @@ place and waits for a decision.
 **From L3 an agent's command line talks only to its own machine service** ([runtime.md](runtime.md) section 1, S3 above).
 
 **A command that writes is an event: a row of the machine's command table first, whether
-the data service can be reached or not.** A row holds its `seq`, the request, **the agent
-that gave it and the number of the start it was given under**, and its outcome when it
-has one. The machine service knows both from the token the command came with, since it
+the data service can be reached or not.** A row holds its `seq`, a fresh mark, the request's
+operation, method, path, content type, size and file names, its body until the outcome
+is saved, **the agent that gave it and the number of the start it was given under**,
+and its outcome when it has one. The machine service knows both from the token the command came with, since it
 was given each start's tokens with the order to start it; the token itself is not kept.
 
 1. The manager kept the opening order for commands. The service binds the
@@ -513,8 +514,9 @@ An unfinished exchange or a failed local save leaves that same row first.
 For a temporary failure the next attempt uses the link's backoff and the
 output walk's wait for the earliest retry. An order error (409) stops
 commands for the rest of that connection. Output continues. The machine
-tries the same head again on a new connection. No one waits for an agent
-to write another row.
+tries the same head again on a new connection. A 401 (wrong machine,
+table or agent) is retried like a temporary failure; the head stays first.
+No one waits for an agent to write another row.
 
 The server checks the machine, table, sender's machine and position before
 dispatch and again in the write, under the writer's pause check. Only the

@@ -1014,7 +1014,9 @@ invalidates the group. Preserve `failure.txt` or `pending.json` on failure.
 run these jobs from short to long. The first Linux run passed prepare,
 smoke and file, then stopped at traffic smoke. On 2026-12-22 the second
 run at `4a0de212` completed [replay and regression](perf.md#linux-replay-and-regression-2026-12-22).
-Traffic smoke passed. Traffic full lacked overlap and gave no result.
+Traffic smoke completed its method check with one measured pair and
+judged no tier (its one item 7 sample was 499 ms against the 300 ms tier).
+Traffic full lacked overlap and gave no result.
 The [full rerun](perf.md#traffic-during-replay) at `db6577e6` on the
 same date had overlap. Its checker returned 1 for item 7 alone
 (1393 ms at p95 against 300 ms).

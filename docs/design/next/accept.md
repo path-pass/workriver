@@ -120,8 +120,9 @@ tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/co
 - It starts the data service (`workriver-next serve`) alone for setup, without the run's secrets.
   For the cases it starts both `serve` and `machine`, each on its own free port on 127.0.0.1,
   never 47820. It waits for the page and the binding. Both builds now give the harness
-  the machine port. The earlier `own_cli` and `own_cli_hint` runs used curl
-  before this switch. The scripted harness now reaches M6. The real
+  the machine port. The earlier `own_cli` and `own_cli_hint` runs sent the same
+  curl to the data service's port, before this switch; it now reaches the
+  machine (M6). The real
   `workriver chat post` and guide check follows L3 (agents-cli.md 9.3).
 - It signs in through the page's own sign-in (`workriver-next open --print`, then
   `POST /api/sign-in`), makes the project, and runs the cases through the API only.

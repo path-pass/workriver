@@ -582,12 +582,18 @@ from the checkout root. No model is involved.
   from replay finishing or from time passing. Report all three and their
   median. No p95 applies here.
 
-**Linux on 2026-12-21.** EC2 c7g.2xlarge, arm64, 8 logical cores,
-15.3 GiB available to the system, Chromium 159.0.8154.6, optimized
-`stand-in` build. Main, output and machine writers each reported
+**Linux on 2026-12-21.** Commit `3df44f41`, one EC2 c7g.2xlarge in
+us-east-1, Ubuntu 24.04, arm64, 8 logical cores, optimized development
+build (`--release --features dev`, which includes the `stand-in` test
+entry; never the product). The system had 15.3 GiB available and ran
+Chromium 159.0.8154.6. Main, output and machine writers each reported
 `journal_mode=wal`, `synchronous=2` (FULL), `fullfsync=0`,
 `checkpoint_fullfsync=0`. The independent Chromium calibration at
 02:16:21.389 UTC held 1,124 ms and observed 1,094 ms extra.
+Mean frame intervals per round were 15.4–25.6 ms (39–65 Hz) with zero
+behind and 16.7–17.2 ms (58–60 Hz) with one or twenty. First viewport
+intersection to centre hit took 0 or 1 ms. With zero behind a wait spans
+a few frames, so its resolution is about one frame interval.
 
 The 18 group reports (`summary.zh-CN.md`, `checked.json` and
 `wall-seconds`) give 54 valid samples. Wait is **visible card to usable
@@ -637,7 +643,7 @@ below covers the main and machine writers.
 | 1 | 0.212 | 0.214 | 0.412 |
 | 20 | 2.266 | 4.716 | 5.014 |
 
-**Local write calibration.** `bash crates/workriver/tests/approval.sh writes`
+**Local write calibration (Mac).** `bash crates/workriver/tests/approval.sh writes`
 after prepare. Each group warmed once then measured 201 writes. Each cell
 gives median / p95 / maximum in ms (sorted ranks 101, 191 and 201), from
 the Mac write report. Main and machine used WAL, FULL, `fullfsync=1` and
@@ -736,10 +742,13 @@ page and repeating. There is no separate pass line for either.
 
 #### Linux replay and regression, 2026-12-22
 
+Dates in this section are Japan time; the records' UTC times fall on 2026-12-21.
 One EC2 c7g.2xlarge in us-east-1 ran both services on Ubuntu 24.04
 (arm64, eight cores, 16425922560 bytes of memory), commit `4a0de212`.
-Replay used the optimized `stand-in` build and the rig's headless
-Chromium. In all groups the main, output and machine writers each
+Replay used an optimized development build (`cargo build --release --features dev`,
+which turns on the `stand-in` test entry and is never the product),
+simulated writers on the fake harness and the rig's headless Chromium.
+No model ran. In all groups the main, output and machine writers each
 reported `journal_mode=wal`, `synchronous=2` (FULL), `fullfsync=0` and
 `checkpoint_fullfsync=0`. Each wall-clock mark has whole-millisecond
 resolution and pays for opening, appending to and closing the event
@@ -872,7 +881,10 @@ The prepared queues grew by a factor of 24. Median peaks rose for
 both services with one agent and with twenty sending commands alone.
 With twenty sending output alone both fell. With twenty sending both,
 the data peak rose and the machine peak fell. These samples show no
-proportional rise in resident memory. Three rounds at two sizes cannot
+proportional rise in resident memory. Within one size the rounds spread
+more than the medians moved: with twenty sending output, the data service
+peaked at 73844–90928 KiB for an hour and 73628–98008 KiB for a day.
+Three rounds at two sizes cannot
 establish a memory bound or explain the differences.
 
 **Output writer and event file.** Wait and hold are the longest for a
@@ -971,15 +983,15 @@ use six writers with 72,000 rows and 480 commands each. Report the
 actual sizes with the samples. Smoke uses
 three warm-ups and one measured pair to check the method.
 
-Both queues must outlast the pairs. In the first Linux smoke run on
-eight cores without fullfsync, six writers had 18,000 rows and 120
+Both queues must outlast the pairs. In the first Linux smoke run
+(commit `cc46850a`) on eight cores without fullfsync, six writers had 18,000 rows and 120
 commands each. From the new command's start, all six histories caught
 up in 3.366–3.419 s. The four pairs ended at 1.003, 2.842, 4.663 and
 6.278 s. The last of 721 answers including the new one was stored at
 10.953 s.
 
-In the next Linux run, full used twenty writers with 216,000 rows and
-1,440 commands each. From the same start, output caught up in
+In the next Linux run (commit `4a0de212`), full used twenty writers
+with 216,000 rows and 1,440 commands each. From the same start, output caught up in
 115.258–115.409 s. The 53 pairs took 122.975 s (about 2.3 s each).
 The last four started with no output behind. The last of 28,801 answers
 was stored at 408.463 s. The overlap check rejected both runs. Neither
@@ -1007,18 +1019,24 @@ its report and fails. Earlier exceptions do not cover this run. Items
 
 **Linux full traffic, 2026-12-22.** Commit `db6577e6`, one EC2
 c7g.2xlarge in us-east-1, Ubuntu 24.04, arm64, eight cores,
-16425918464 bytes of memory, optimized `stand-in` build, headless
-Chromium. Main, output and machine each reported `journal_mode=wal`,
+16425918464 bytes of memory, the same optimized development build (never the
+product), simulated writers on the fake harness and headless Chromium.
+No model ran. Main, output and machine each reported `journal_mode=wal`,
 `synchronous=2` (FULL), `fullfsync=0` and `checkpoint_fullfsync=0`.
 The same whole-millisecond marks open, append to and close the event
 file each time. Calibration held for 1128 ms, observed 1096 ms extra
 and rejected the wrong row.
 
 The full group took 817 wall seconds with 20 writers, each with
-324000 rows and 2160 commands. The overlap check accepted the run.
+324000 rows and 2160 commands. The overlap check found both queues
+still behind at the last paint (2045523 rows and 35392 commands).
 After three warm-ups, each item has 50 observations. Times are in ms.
 The median averages the 25th and 26th sorted values. The page helper's
 p50 takes the 25th. The p95 is the 48th.
+Minimum, 25th, 26th, median and maximum, the differences below, the rows
+behind at the first measured send and the commands still waiting at the
+last paint come from `traffic.json` and `events` (pairs 4–53). The summary
+gives only each p95.
 
 | Item | Minimum | 25th | 26th | Median | p95 | Maximum | Aim | Blocking |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1028,6 +1046,7 @@ p50 takes the 25th. The p95 is the 48th.
 
 The checker reported “not passed” solely because item 7 measured
 1393 ms against its 300 ms blocking tier.
+What follows from this figure has not been decided.
 
 For each of the same 50 messages, subtract the first frame showing
 the written message (`written`, no longer a draft) from the first

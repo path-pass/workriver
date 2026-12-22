@@ -118,8 +118,9 @@ connection; no flag of a connection stands for it.
 fails (X11), when its close is accounted for, when a later start is claimed or when
 the machine service starts again and names this start as one it could not end (M1).
 
-**The machine's agent entry (L3).** Both builds admit only the reads below
-and the 41 writes listed here. The shared check requires a single loopback
+**The machine's agent entry (L3).** Besides the sidecar upgrade
+(`GET /api/sidecar`), the machine's listener admits in both builds only
+the reads below and the 41 writes listed here. The shared check requires a single loopback
 `Host`, one bearer and a request target without an authority. Reads take
 no body and writes take no query. The machine identifies the sender by
 the current child's agent token in memory. A sidecar token, a user token
@@ -154,6 +155,9 @@ answer. The handler receives the command in a request extension made by
 the server. No ordinary header or parameter can supply it. M6 cannot bind
 the user. It shares 41 POST routes with the ordinary listener. Each uses
 the scope and state checks of its row in sections 3 and 5.
+The ordinary listener still takes an agent's token on these routes,
+unkept and outside the machine's order; the agent's command line never
+uses it (agents-cli.md 4).
 
 | Writes through M6 | Who may write | Rows |
 |---|---|---|

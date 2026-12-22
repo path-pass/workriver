@@ -44,7 +44,8 @@ and is named where it changes a sentence here.
 - In both builds the agent reaches its own machine service on `127.0.0.1` at
   `WORKRIVER_PORT`. The machine answers `workriver kept [N]` itself.
   When the data service cannot be reached, other reads fail and writes
-  get a local number, as do writes behind an earlier command. A number
+  get a local number, as do writes behind an earlier command and a write
+  whose one attempt gives no saved decision. A number
   leaves the result open, even if the main file already holds the decision.
   No write takes effect locally, so a worker
   and a teamlead of one machine do not reach each other while it is cut off
