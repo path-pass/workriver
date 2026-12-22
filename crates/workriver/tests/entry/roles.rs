@@ -145,7 +145,7 @@ fn blind_stays_blind() {
     }
     for after in [false,true] {
         if after {
-            task(t,"deliver",&blind,json!({"note":"delivered","reviewed_sha":"sha",
+            task(t,"deliver",&blind,json!({"note":"delivered","reviewed_sha":sha("sha"),
                 "findings":[{"level":"p1","text":"a finding"}]}));
         }
         let (b,text) = both(&fx,&s,&blind);
@@ -272,7 +272,7 @@ fn brief_edges() {
             let findings = (0..if n==0 { 32 } else { 1 }).map(|j| NewFinding {
                 level: Level::P2, text: format!("issue-{n}-{j}\n{}",large())
             }).collect();
-            w.work().deliver(&t.tl,&id,&Delivery {note:"reported".into(),findings,reviewed_sha:Some("sha".into())}).unwrap();
+            w.work().deliver(&t.tl,&id,&Delivery {note:"reported".into(),findings,reviewed_sha:Some(sha("sha"))}).unwrap();
             ids.push(id);
         }
     }));
@@ -311,7 +311,7 @@ fn brief_edges_across_lists() {
             w.n.ask(&worker.0.id,n);
             let line = w.line(t,Some(&w.remote));
             w.work().close_line(&t.tl,&line,&title).unwrap();
-            w.merges().request(&t.tl,&line,&format!("feat/{n}"),"sha").unwrap();
+            w.merges().request(&t.tl,&line,&format!("feat/{n}"),&sha("sha")).unwrap();
             w.task(t,Kind::Gate,None);
         }
         w.pass();

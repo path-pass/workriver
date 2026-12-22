@@ -297,10 +297,10 @@ impl Fx {
         let (worker_row, worker_caller) = w.worker(&team, &model("codex", None));
         let (blind_row, blind_caller) = w.blind_worker(&team, &blind_task, &model("claude", None));
         let _ = w.work().close_line(&team.tl, &line, "the line's handoff").unwrap();
-        let a = w.merges().request(&team.tl, &line, "feat/a", "a1").unwrap();
+        let a = w.merges().request(&team.tl, &line, "feat/a", &sha("a1")).unwrap();
         let other_line = w.line(&other, Some(&w.remote));
         let _ = w.work().close_line(&other.tl, &other_line, "handoff").unwrap();
-        let q = w.merges().request(&other.tl, &other_line, "feat/q", "q1").unwrap();
+        let q = w.merges().request(&other.tl, &other_line, "feat/q", &sha("q1")).unwrap();
         let (other_row, _) = w.worker(&other, &model("codex", None));
         let gate = w.task(&team, Kind::Gate, None);
         // X17, in a pass.
@@ -1855,7 +1855,7 @@ fn an_intents_tasks_come_whole_with_every_nested_list() {
         let _ = w.work().assign(&team.tl, &r, &worker.id).unwrap();
         let _ = w.work().start_task(wc, &r).unwrap();
         let findings = (0..51).map(|n| NewFinding { level: Level::P3, text: format!("finding {n}") }).collect();
-        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some("abc".into()) }).unwrap();
+        let _ = w.work().deliver(wc, &r, &Delivery { note: "found".into(), findings, reviewed_sha: Some(sha("abc")) }).unwrap();
         for _ in 0..500 {
             w.task(team, Kind::Implement, None);
         }
@@ -2484,7 +2484,7 @@ fn one_commits_diff() {
         assert_eq!((a.status, a.code().as_str()), (404, "diff.not_in_line"), "{other}: {}", a.body);
     }
     // A commit is named by its full id: anything else, an empty one too, is no parameter.
-    for bad in ["", "main", "--all", &r.c1[..9]] {
+    for bad in ["", "main", "--all", &r.c1[..9], &"A".repeat(40), &"a".repeat(41)] {
         let a = get(s.port, &format!("{path}?commit={bad}"), &user);
         assert_eq!((a.status, a.code().as_str()), (422, "http.bad_commit"), "{bad:?}: {}", a.body);
     }
@@ -3180,7 +3180,7 @@ fn t8_to_t11_a_tasks_work_through_http() {
     // The blind reviewer starts and delivers its review, with a finding.
     let b = fx.blind_task.as_str();
     assert_eq!(ok(post(s.port, &format!("/api/tasks/{b}/start"), &fx.blind, &json!({})))["task"]["state"], json!("doing"));
-    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": "a1"})));
+    let a = ok(post(s.port, &format!("/api/tasks/{b}/deliver"), &fx.blind, &json!({"note": "seen", "findings": [{"level": "p1", "text": "it breaks"}], "reviewed_sha": sha("a1")})));
     let finding = a["findings_made"][0].as_str().unwrap().to_string();
     assert_eq!(a["task"]["state"], json!("delivered"), "{a}");
     // T11 finding decide.
@@ -3205,26 +3205,26 @@ fn t12_to_t13a_merges_through_http() {
     refused_in_state(post(s.port, &path, tl, &json!({})), "is withdrawn");
     // T12 merge request: the closed line again; never an open line.
     let path = format!("/api/lines/{}/merge-requests", fx.line.as_str());
-    let new = json!({"branch": "feat/a", "head_sha": "a2"});
+    let new = json!({"branch": "feat/a", "head_sha": sha("a2")});
     refused_but(&fx, &s, &user, &path, &new, &lead, "T12");
     let r = ok(post(s.port, &path, tl, &new));
     let b = r["merge_request"]["id"].as_str().unwrap().to_string();
-    assert_eq!((r["merge_request"]["state"].clone(), r["merge_request"]["head_sha"].clone(), r["merge_request"]["line"].clone()), (json!("requested"), json!("a2"), json!(fx.line.as_str())), "{r}");
+    assert_eq!((r["merge_request"]["state"].clone(), r["merge_request"]["head_sha"].clone(), r["merge_request"]["line"].clone()), (json!("requested"), json!(sha("a2")), json!(fx.line.as_str())), "{r}");
     let open = ok(post(s.port, &format!("/api/intents/{}/lines", fx.team.intent.as_str()), tl, &json!({"title": "open"})))["line"]["id"].as_str().unwrap().to_string();
     refused_in_state(post(s.port, &format!("/api/lines/{open}/merge-requests"), tl, &new), "not closed");
     // T13a merge done, merge failed.
     let path = format!("/api/merge-requests/{b}/done");
-    let done = json!({"sha": "m1", "how": "fast_forward"});
+    let done = json!({"sha": sha("m1"), "how": "fast_forward"});
     refused_but(&fx, &s, &user, &path, &done, &lead, "T13a");
     let r = ok(post(s.port, &path, tl, &done));
-    assert_eq!(r["merge_request"]["result"]["outcome"], json!({"merged": {"sha": "m1", "how": "fast_forward"}}), "{r}");
+    assert_eq!(r["merge_request"]["result"]["outcome"], json!({"merged": {"sha": sha("m1"), "how": "fast_forward"}}), "{r}");
     // The same result again records nothing more; another is refused.
     assert_eq!(ok(post(s.port, &path, tl, &done))["merge_request"]["result"], r["merge_request"]["result"]);
-    refused_in_state(post(s.port, &path, tl, &json!({"sha": "m9", "how": "fast_forward"})), "has a result already");
+    refused_in_state(post(s.port, &path, tl, &json!({"sha": sha("m9"), "how": "fast_forward"})), "has a result already");
     let path = format!("/api/merge-requests/{a}/failed");
     refused_but(&fx, &s, &user, &path, &json!({"text": "conflict"}), &lead, "T13a");
     refused_in_state(post(s.port, &path, tl, &json!({"text": "conflict"})), "is withdrawn");
-    assert_eq!(post(s.port, &format!("/api/merge-requests/{b}/done"), tl, &json!({"sha": "m1", "how": "squash"})).code(), "http.bad_body");
+    assert_eq!(post(s.port, &format!("/api/merge-requests/{b}/done"), tl, &json!({"sha": sha("m1"), "how": "squash"})).code(), "http.bad_body");
 }
 
 #[test]
@@ -3297,7 +3297,7 @@ fn t14_to_t17_and_t1_a_teamleads_agents_and_its_finish_through_http() {
         std::thread::sleep(Duration::from_millis(100));
     }
     refused_in_state(post(s.port, &path, otl, &json!({"handoff": "all done"})), "has no result");
-    ok(post(s.port, &format!("/api/merge-requests/{}/done", fx.requests[1].as_str()), otl, &json!({"sha": "q2", "how": "merge_commit"})));
+    ok(post(s.port, &format!("/api/merge-requests/{}/done", fx.requests[1].as_str()), otl, &json!({"sha": sha("q2"), "how": "merge_commit"})));
     let f = ok(post(s.port, &path, otl, &json!({"handoff": "all done"})));
     assert_eq!((f["team"]["state"].clone(), f["team"]["intent"].clone(), f["handoff"].is_string()), (json!("finished"), json!(o), true), "{f}");
     // A finished team: nothing of T1, T2, T5, T12 or T14 is done for it any more.
@@ -3487,7 +3487,7 @@ fn kept_lists_only_my_numbers_and_reads_the_whole_saved_result() {
     let b = review["task"]["id"].as_str().unwrap();
     let start = format!("/api/tasks/{b}/start");
     assert_eq!(ok(post(port,&start,&fx.teamlead,&json!({})))["seq"],1);
-    let body = json!({"note":"private note","reviewed_sha":"a1","findings":vec![json!({"level":"p1","text":"x"});2000]});
+    let body = json!({"note":"private note","reviewed_sha":sha("a1"),"findings":vec![json!({"level":"p1","text":"x"});2000]});
     let answer = ok(post(port,&format!("/api/tasks/{b}/deliver"),&fx.teamlead,&body));
     let ids: Vec<String> = store(&fx).prepare("SELECT id FROM finding WHERE task_id=?1 ORDER BY no").unwrap()
         .query_map([b],|r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
@@ -4326,7 +4326,7 @@ fn a_task_s_card_names_its_event_and_a_finding_s_card_carries_the_finding() {
     let review = w.task(&team, Kind::Review, None);
     let _ = w.work().assign(&team.tl, &review, &worker.id).unwrap();
     let _ = w.work().start_task(&worker_caller, &review).unwrap();
-    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some("a1".into()) }).unwrap();
+    let _ = w.work().deliver(&worker_caller, &review, &Delivery { note: "seen".into(), findings: vec![NewFinding { level: Level::P1, text: "it breaks".into() }], reviewed_sha: Some(sha("a1")) }).unwrap();
     let gate = w.task(&team, Kind::Gate, None);
     w.pass();
     let _ = workriver::inputs::answer_gate(w.n.b, &w.work(), &w.user, &gate, workriver::work::Verdict::Pass).unwrap();

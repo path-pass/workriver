@@ -477,6 +477,25 @@ fn t6_to_t9_a_task_is_assigned_started_and_delivered_with_a_note() {
 }
 
 #[test]
+fn a_review_names_a_full_lowercase_commit() {
+    let w = World::new();
+    let t = w.team("one");
+    let work = w.work();
+    let review = w.task(&t, Kind::Review, None);
+    work.start_task(&t.tl, &review).unwrap();
+    let deliver = |id: &str| work.deliver(&t.tl, &review, &Delivery { reviewed_sha: Some(id.into()), ..note("checked") });
+    for bad in [
+        "abc123", "HEAD", &"A".repeat(64), &"g".repeat(40), &format!("{}\n", "a".repeat(40)),
+        &"a".repeat(39), &"a".repeat(41), &"a".repeat(63), &"a".repeat(65),
+    ] {
+        invalid(deliver(bad), "reviewed commit must be a full id (40 or 64 lowercase hex digits)");
+    }
+    let id = "abcd1234".repeat(5);
+    deliver(&id).unwrap();
+    assert_eq!(task_of(&w, &w.user, &review).unwrap().task.reviewed_sha, Some(id));
+}
+
+#[test]
 fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     let w = World::new();
     let t = w.team("one");
@@ -491,11 +510,11 @@ fn t9_a_review_delivers_its_findings_and_commit_and_t11_decides_them() {
     let d = Delivery {
         note: "three findings".into(),
         findings: vec![NewFinding { level: Level::P1, text: "a".into() }, NewFinding { level: Level::P2, text: "b".into() }, NewFinding { level: Level::P3, text: "c".into() }],
-        reviewed_sha: Some("abc123".into()),
+        reviewed_sha: Some(sha("abc123")),
     };
     let found = w.work().deliver(&rc, &review, &d).unwrap();
     let detail = task_of(&w, &w.user, &review).unwrap();
-    assert_eq!((detail.task.reviewed_sha.as_deref(), detail.findings.len(), detail.findings[2].no), (Some("abc123"), 3, 3));
+    assert_eq!((detail.task.reviewed_sha, detail.findings.len(), detail.findings[2].no), (Some(sha("abc123")), 3, 3));
     // T11: the teamlead only; open only; the three decisions.
     not_allowed(w.work().decide(&rc, &found[0], FindingState::Accepted, None));
     not_allowed(w.work().decide(&w.mc, &found[0], FindingState::Accepted, None));
@@ -566,7 +585,7 @@ fn a_blind_review_reaches_its_own_task_and_thread_only() {
     let mine = task_of(&w, &rc, &blind).unwrap();
     assert_eq!(mine.evidence.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), vec!["read the diff"]);
     assert_eq!(mine.task.reviews.as_ref(), Some(&implement));
-    let _ = w.work().deliver(&rc, &blind, &Delivery { reviewed_sha: Some("abc".into()), ..note("done") }).unwrap();
+    let _ = w.work().deliver(&rc, &blind, &Delivery { reviewed_sha: Some(sha("abc")), ..note("done") }).unwrap();
     // After delivering, still a blind worker: the same answers (permissions.md 2).
     assert_eq!(w.n.bind(&rc).unwrap(), workriver::access::Who::BlindWorker);
     not_allowed(task_of(&w, &rc, &implement));
@@ -751,7 +770,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // A merge request with no result and not withdrawn.
     let code = w.line(&t, Some(&w.remote));
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
-    let request = w.merges().request(&t.tl, &code, "feat/x", "c0ffee").unwrap();
+    let request = w.merges().request(&t.tl, &code, "feat/x", &sha("c0ffee")).unwrap();
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "merge request");
     w.merges().withdraw(&t.tl, &request).unwrap();
     // Only the teamlead.
@@ -787,7 +806,7 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     w.installed(&["codex"]);
     invalid(w.work().assign_new(&t.tl, &review, &NewWorker { name: "late".into(), harness: "codex".into(), model: None, dir: None }), "not working");
     invalid(w.work().start_task(&t.tl, &todo), "not working");
-    invalid(w.merges().request(&t.tl, &code, "feat/x", "c0ffee"), "not working");
+    invalid(w.merges().request(&t.tl, &code, "feat/x", &sha("c0ffee")), "not working");
     invalid(w.work().finish_team(&t.tl, &t.intent, "again"), "not working");
     // Nothing starts a finished team again.
     w.n.set_life(&t.lead.id, "stopped", false);
@@ -1098,7 +1117,7 @@ fn the_posts_the_text_requires_are_made_with_their_records() {
     let assigned = w.n.posted("assigned");
     assert_eq!((assigned.len(), assigned[0].recipient.as_deref(), assigned[0].record.as_deref()), (1, Some(reviewer.id.as_str()), Some(review.as_str())));
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let found = w.work().deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some("c".into()) }).unwrap();
+    let found = w.work().deliver(&rc, &review, &Delivery { note: "one".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some(sha("c")) }).unwrap();
     let (delivered, cards) = (w.n.posted("delivered"), w.n.posted("finding"));
     assert_eq!((delivered.len(), delivered[0].author.as_str()), (1, reviewer.id.as_str()));
     assert_eq!((cards.len(), cards[0].recipient.as_deref(), cards[0].record.as_deref()), (1, None, Some(found[0].as_str())));
@@ -1129,7 +1148,7 @@ fn r8_returns_the_causing_findings_id_to_a_blind_reviewer() {
     let review = w.task(&t, Kind::Review, None);
     let _ = w.work().assign(&t.tl, &review, &reviewer.id).unwrap();
     let _ = w.work().start_task(&rc, &review).unwrap();
-    let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some("c1".into()) }).unwrap();
+    let f = w.work().deliver(&rc, &review, &Delivery { note: "n".into(), findings: vec![NewFinding { level: Level::P2, text: "x".into() }], reviewed_sha: Some(sha("c1")) }).unwrap();
     w.work().decide(&t.tl, &f[0], FindingState::Accepted, None).unwrap();
     let blind = w.work().add_task(&t.tl, &t.intent, &NewTask { blind: true, cause: Some(f[0].clone()), ..new_task(Kind::Review, "b") }).unwrap();
     let (_, oc) = w.blind_worker(&t, &blind, &model("codex", None));
@@ -1143,12 +1162,12 @@ fn r6_and_r7_read_a_line_and_the_commit_and_delivery_note_of_its_review() {
     let t = w.team("one");
     let line = w.line(&t, Some(&w.remote));
     let (a, ac) = w.worker(&t, &model("codex", None));
-    let review = w.delivered(&t, Kind::Review, Some(&line), &a.id, &ac, Some("c1"));
+    let review = w.delivered(&t, Kind::Review, Some(&line), &a.id, &ac, Some(&sha("c1")));
     let one: Line = w.n.b.read(|v| work::show_line(w.n.b, v, &t.tl, &line)).unwrap();
     assert_eq!(one.id, line);
     assert_eq!(w.n.b.read(|v| work::lines(w.n.b, v, &w.mc, &t.intent)).unwrap(), [one]);
     let detail = task_of(&w, &w.user, &review).unwrap();
-    assert_eq!((detail.task.reviewed_sha.as_deref(), detail.delivery_note.as_deref()), (Some("c1"), Some("done")));
+    assert_eq!((detail.task.reviewed_sha, detail.delivery_note.as_deref()), (Some(sha("c1")), Some("done")));
     let u = w.team("two");
     not_allowed(w.n.b.read(|v| work::show_line(w.n.b, v, &u.tl, &line)));
 }

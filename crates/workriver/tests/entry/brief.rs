@@ -176,15 +176,15 @@ fn manager_scope_messages() {
 fn manager_scope_merge_results() {
     let (fx, s, _) = served();
     let [first, second] = [&fx.requests[0], &fx.requests[1]];
-    ok(post(s.port, &format!("/api/merge-requests/{first}/done"), &fx.teamlead, &json!({"sha":"m1","how":"fast_forward"})));
+    ok(post(s.port, &format!("/api/merge-requests/{first}/done"), &fx.teamlead, &json!({"sha":sha("m1"),"how":"fast_forward"})));
     ok(post(s.port, &format!("/api/merge-requests/{second}/failed"), &fx.other_teamlead, &json!({"text":"conflict"})));
     let read = || ok(get(s.port, "/api/brief", &fx.manager))["merges"]["items"].clone();
     let requests = read();
     assert_eq!(ids(requests.as_array().unwrap()), [first.as_str(), second.as_str()]);
     assert_eq!(requests[0]["repository"], fx.w.remote.as_str());
     assert_eq!(requests[0]["intent"], fx.team.intent.as_str());
-    assert_eq!(requests[0]["head_sha"], "a1");
-    assert_eq!(requests[0]["result"]["outcome"], json!({"merged":{"sha":"m1","how":"fast_forward"}}));
+    assert_eq!(requests[0]["head_sha"], sha("a1"));
+    assert_eq!(requests[0]["result"]["outcome"], json!({"merged":{"sha":sha("m1"),"how":"fast_forward"}}));
     assert_eq!(requests[1]["result"]["outcome"], json!({"failed":{"note":"conflict"}}));
     // Put the later request's intent first. Request order alone would give the reverse.
     ok(post(s.port, &format!("/api/intents/{}/rank", fx.other.intent), &fx.manager, &json!({"rank":-100})));

@@ -83,7 +83,7 @@ fn brief_cli() {
     let port = machine_port(&fx,&s);
     let p = &fx.w.project;
     ok(post(s.port, &format!("/api/merge-requests/{}/done",fx.requests[0]), &fx.teamlead,
-        &json!({"sha":"m1","how":"fast_forward"})));
+        &json!({"sha":sha("m1"),"how":"fast_forward"})));
     ok(post(s.port, &format!("/api/merge-requests/{}/failed",fx.requests[1]), &fx.other_teamlead,
         &json!({"text":"conflict\u{2028}second"})));
     let msg = ok(post(s.port, "/api/chat/post", &fx.manager, &json!({"place":format!("project:{p}"),"text":"hello\nsecond line"})));
@@ -112,7 +112,7 @@ fn brief_cli() {
     assert!((a["turn"].as_u64().unwrap()..=after["turn"].as_u64().unwrap()).contains(&turn));
     assert!(text.contains("Waiting for you: [workriver] from the user"));
     assert!(text.contains("Quota 2026-01-01T00:00Z"));
-    assert!(text.contains("merged \"m1\" fast_forward"));
+    assert!(text.contains(&format!("merged \"{}\" fast_forward",sha("m1"))));
     assert!(text.contains("failed\n  | conflict\n  | second\n"));
     assert!(text.contains(&format!("of agent {}",fx.worker_id)));
     let mut rest = text.as_str();
@@ -159,103 +159,6 @@ fn quoted_text() {
 }
 
 const POST: &str = "/api/chat/post";
-
-// Only commands already shipped. R25 is local to the machine, outside the data service's inventory.
-#[test]
-fn commands_and_permissions() {
-    use clap::{Command, Subcommand};
-    use workriver::access::{Action, Who, rows};
-    let tree = workriver::cli::Command::augment_subcommands(Command::new("workriver"));
-    let mut names = Vec::new();
-    for command in tree.get_subcommands() {
-        if command.has_subcommands() {
-            for sub in command.get_subcommands() {
-                names.push(format!("{} {}",command.get_name(),sub.get_name()));
-            }
-        } else { names.push(command.get_name().to_owned()); }
-    }
-    let table = [
-        ("brief", &["R18"][..]),
-        ("guide", &[]),
-        ("chat read", &["R14"]),
-        ("chat show", &["R14"]),
-        ("chat post", &["W23","T18","T19","W32","T20"]),
-        ("todo list", &["R21"]),
-        ("todo show", &["R21"]),
-        ("todo add", &["W18"]),
-        ("todo edit", &["W18"]),
-        ("todo rank", &["W18"]),
-        ("todo archive", &["W18"]),
-        ("todo restore", &["W18"]),
-        ("todo start", &["W18a"]),
-        ("intent list", &["R4"]),
-        ("intent add", &["W8"]),
-        ("intent edit", &["W9"]),
-        ("intent lead", &["W10"]),
-        ("intent rank", &["W11"]),
-        ("intent delegate", &["W12"]),
-        ("intent start-again", &["W13"]),
-        ("intent abandon", &["W14"]),
-        ("intent supersede", &["W15"]),
-        ("intent split", &["W16"]),
-        ("intent done", &["W17"]),
-        ("intent show", &["R4","R5","R6","R9"]),
-        ("task list", &["R7","R8"]),
-        ("task show", &["R7","R8"]),
-        ("task start", &["T8"]),
-        ("task deliver", &["T9"]),
-        ("task evidence", &["T10"]),
-        ("task note", &["T10"]),
-        ("task add", &["T5"]),
-        ("task edit", &["T5"]),
-        ("task assign", &["T6","T6a"]),
-        ("task drop", &["T7"]),
-        ("line add", &["T2"]),
-        ("line edit", &["T2"]),
-        ("line close", &["T3"]),
-        ("line drop", &["T3"]),
-        ("line reopen", &["T4"]),
-        ("agent show", &["R12","R19"]),
-        ("agent list", &["R12","R19"]),
-        ("agent start", &["T14"]),
-        ("agent stop", &["T15"]),
-        ("agent close", &["T16"]),
-        ("agent resume", &["T17"]),
-        ("agent read", &["R13"]),
-        ("finding decide", &["T11"]),
-        ("merge request", &["T12"]),
-        ("merge withdraw", &["T13"]),
-        ("merge done", &["T13a"]),
-        ("merge failed", &["T13a"]),
-        ("team finish", &["T1"]),
-        ("kept", &["R25"]),
-    ];
-    assert_eq!(names,table.map(|(name,_)| name));
-    let agent_rows: Vec<_> = rows().iter().filter(|r| {
-        r.actions.iter().any(|a| matches!(a,Action::ReadChat | Action::ChatPost | Action::AttachmentAdd | Action::ReadBrief
-            | Action::ReadTodos | Action::TodoWrite | Action::TodoStart | Action::ReadIntent
-            | Action::IntentMake | Action::IntentEdit | Action::IntentLeadModel | Action::IntentRank
-            | Action::IntentDelegate | Action::IntentStartTeam | Action::IntentAbandon | Action::IntentSupersede
-            | Action::IntentSplit | Action::IntentDone
-            | Action::ReadTasks | Action::TaskStart | Action::TaskDeliver | Action::TaskAnnotate | Action::TaskWrite
-            | Action::TaskAssign | Action::TaskAssignNew | Action::TaskDrop
-            | Action::ReadTeam | Action::ReadLines | Action::ReadMerges
-            | Action::LineWrite | Action::LineEnd | Action::LineReopen
-            | Action::ReadAgent | Action::ReadLeftovers | Action::ReadOutput
-            | Action::AgentStartWorker | Action::AgentStop | Action::AgentClose | Action::AgentResume
-            | Action::FindingDecide | Action::MergeRequest | Action::MergeWithdraw | Action::MergeResult | Action::TeamFinish))
-            && r.allowed.iter().any(|(who,_)| *who != Who::User)
-    }).map(|r| r.id).collect();
-    let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();
-    assert_eq!(agent_rows.into_iter().collect::<BTreeSet<_>>(),expected);
-    for (name,ids) in table {
-        for id in ids {
-            let row = include_str!("../../../../docs/design/next/permissions.md").lines()
-                .find(|line| line.starts_with(&format!("| {id} |"))).unwrap();
-            assert!(row.contains(name),"{id} does not name {name}");
-        }
-    }
-}
 
 fn commands(fx: &Fx) -> workriver::store::rusqlite::Connection {
     use workriver::store::rusqlite::{Connection, OpenFlags};

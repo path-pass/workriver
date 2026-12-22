@@ -57,6 +57,8 @@ model and its text. This replaces `--note` and `--handoff-file` of
 - **`--to` is required**: `human`, `manager`, `teamlead`, `agent:ID`, or `nobody`. The
   argument parser refuses a post without it, so a post that prompts no one is never an
   accident (README 9.1 item 15 stays: `nobody` prompts no one).
+- A review requires `--reviewed` with the full commit id (40 or 64 lowercase hex
+  digits). No other task takes it.
 - A finding's first word is its level (`P1`, `P2`, `P3`), the rest its text. The `task`
   recipe shows `--finding-file`, one file a finding, by a here-document: a finding quotes
   code, and a backtick in a shell argument would run. `--finding` is for one plain line.
@@ -71,7 +73,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 |---|---|---|
 | `intent show INTENT [--full]` | `GET /api/intents/{id}`: the intent, its team, its lines, its merge requests with results | R4, R5, R6, R9 |
 | `agent show AGENT` | `GET /api/agents/{id}`: the row, and what its last close left (the route's own part) | R12; R19's part |
-| `agent list --project P [--intent I] [--closed]` | `GET /api/agents` | R12 |
+| `agent list --project P [--intent I] [--closed]` | `GET /api/agents` | R12; R19's part |
 
 ### 2.3 The manager
 
@@ -150,8 +152,9 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    ids it made: `task ID doing`; `task ID delivered; findings ID ID`. A post's line says
    who is prompted: `message ID to agent:ID`, or `message ID to nobody: nobody is prompted`.
    The manager chose `merge request ID merged "SHA"` with the same short quoted value
-   as a list. This is the actual commit, not the candidate. Both writes still take
-   any non-empty text for a commit. Checking full commit ids is separate work.
+   as a list. This is the actual commit. For both `merge request` and `merge done`,
+   the manager chose the rule used for a diff. `--sha` takes a full commit id
+   (40 or 64 lowercase hex digits).
 2. **A read of one record prints its own text whole**: `task show` the task's text, its
    evidence and **each of its findings**; `intent show` the goal and the brief; `todo
    show` and `chat show` theirs. Past 16 KiB in all it is cut, and `--full` prints all

@@ -130,8 +130,8 @@ fn merges_are_told_of_a_request_and_a_result_and_not_of_others() {
         &commits,
         workriver::store::merges::V1,
         || {
-            let id = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
-            let _ = w.merges().done(&t.tl, &id, "bbb222", Way::MergeCommit).unwrap();
+            let id = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
+            let _ = w.merges().done(&t.tl, &id, &sha("bbb222"), Way::MergeCommit).unwrap();
         },
         || {
             projects::add_repository(w.n.b, &w.user, &w.project, "docs", &Source::Remote { url: "https://example.org/docs.git".into() }).unwrap();

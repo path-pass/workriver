@@ -11,7 +11,7 @@ fn review_to_finish() {
     let refused = |args: &[&str]| assert!(run(&mut agent(port,&fx.manager,args),1).starts_with("refused: "));
     let review = made(&lead(&["task","add",i,"--kind","review","--title","check","--reviews",fx.implement.as_str(),"--text","read"]),"task ");
     lead(&["task","start",&review]);
-    lead(&["task","deliver",&review,"--text","found","--reviewed","abc","--finding","P1 one","--finding","P2 two","--finding","P3 three"]);
+    lead(&["task","deliver",&review,"--text","found","--reviewed",&sha("abc"),"--finding","P1 one","--finding","P2 two","--finding","P3 three"]);
     let findings = task_row(&s,&user,&review)["findings"].take();
     let mut accepted = "";
     for (n,(decision,state)) in [("accept","accepted"),("reject","rejected"),("defer","deferred")].into_iter().enumerate() {
@@ -33,7 +33,9 @@ fn review_to_finish() {
     let withdraw = ["merge","withdraw",q];
     refused(&withdraw);
     assert_eq!(lead(&withdraw),format!("merge request {q} withdrawn\n"));
-    let request = ["merge","request",fx.line.as_str(),"--branch","feat/a","--sha","candidate"];
+    let candidate = sha("candidate");
+    let actual = sha("actual");
+    let request = ["merge","request",fx.line.as_str(),"--branch","feat/a","--sha",&candidate];
     refused(&request);
     let ask = || {
         let receipt = lead(&request);
@@ -46,21 +48,21 @@ fn review_to_finish() {
     refused(&fail);
     assert_eq!(lead(&fail),format!("merge request {failed} failed\n"));
     let ok_id = ask();
-    let done = ["merge","done",&ok_id,"--sha","actual","--how","merge_commit"];
+    let done = ["merge","done",&ok_id,"--sha",&actual,"--how","merge_commit"];
     refused(&done);
-    assert_eq!(lead(&done),format!("merge request {ok_id} merged \"actual\"\n"));
+    assert_eq!(lead(&done),format!("merge request {ok_id} merged \"{actual}\"\n"));
     let text = lead(&["intent","show",i]);
     let line = |id: &str| text.lines().find(|l|l.starts_with(id)).unwrap();
     let withdrawn = line(q).contains("withdrawn") && !line(q).contains("merged");
-    let merged = line(&ok_id).contains("sha \"candidate\"") && line(&ok_id).contains("merged \"actual\" merge_commit");
+    let merged = line(&ok_id).contains(&format!("sha \"{candidate}\"")) && line(&ok_id).contains(&format!("merged \"{actual}\" merge_commit"));
     assert_eq!((withdrawn,merged),(true,true),"{}\n{}",line(q),line(&ok_id));
     assert!(line(&failed).contains("failed \"push failed\""));
     let rows = ok(get(s.port,&format!("/api/intents/{i}"),&user));
     let result = |id: &str| rows["merge_requests"].as_array().unwrap().iter().find(|r|r["id"]==id).unwrap()["result"].clone();
     assert!(result(q).is_null());
     assert_eq!(result(&failed)["outcome"]["failed"]["note"],"push failed");
-    assert_eq!(result(&ok_id)["request_sha"],"candidate");
-    assert_eq!(result(&ok_id)["outcome"]["merged"]["sha"],"actual");
+    assert_eq!(result(&ok_id)["request_sha"],candidate);
+    assert_eq!(result(&ok_id)["outcome"]["merged"]["sha"],actual);
 
     let finish = ["team","finish",i,"--text","handover"];
     refused(&finish);
@@ -125,10 +127,11 @@ fn gate_results() {
 }
 
 #[test]
-fn merge_receipt_is_one_line() {
+fn a_commit_with_a_newline_is_refused_in_one_line() {
     let (fx,s,_) = served_up();
     let port = machine_port(&fx,&s);
     let q = fx.requests[0].as_str();
-    let text = run(&mut agent(port,&fx.teamlead,&["merge","done",q,"--sha","head\nsecond","--how","other"]),0);
-    assert_eq!(text,format!("merge request {q} merged \"headsecond\"\n"));
+    let text = run(&mut agent(port,&fx.teamlead,&["merge","done",q,"--sha","head\nsecond","--how","other"]),1);
+    assert_eq!(text.lines().count(),1);
+    assert!(text.starts_with("refused: ") && text.contains("resulting commit") && text.contains("40 or 64 lowercase hex digits"),"{text}");
 }

@@ -234,7 +234,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     assert_eq!((card(w, &m).0, card(w, &m).1), ("assigned", review.as_str()));
     let _ = w.work().start_task(&rc, &review).unwrap();
     let findings = vec![NewFinding { level: Level::P2, text: "a finding".into() }];
-    let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some("aaa111".into()) }).unwrap().remove(0);
+    let finding = w.work().deliver(&rc, &review, &Delivery { note: "reviewed".into(), findings, reviewed_sha: Some(sha("aaa111")) }).unwrap().remove(0);
     // After it delivers it is still a blind worker: its scope is its thread.
     assert!(matches!(&scope_of(w, &reviewer.id).read, chat::Places::Thread { root, .. } if *root == task(w, &review).thread_root));
 
@@ -245,9 +245,9 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // The line closes with its handoff; its merge is requested, the manager answers in the
     // channel (README 5.6), and its result is recorded.
     let _ = w.work().close_line(&tl, &line, "the line's handoff").unwrap();
-    let request = w.merges().request(&tl, &line, "feat/x", "aaa111").unwrap();
+    let request = w.merges().request(&tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&intent, None, manager(w), Recipient::Teamlead, "Merge now.");
-    let _ = w.merges().done(&tl, &request, "bbb222", Way::MergeCommit).unwrap();
+    let _ = w.merges().done(&tl, &request, &sha("bbb222"), Way::MergeCommit).unwrap();
 
     let (t_impl, t_review, t_gate) = (task(w, &implement), task(w, &review), task(w, &gate));
     let system = Author::System;
@@ -318,7 +318,7 @@ fn every_card_and_notice_of_a_team_s_work_is_posted_routed_and_handed_over_as_ch
     // The manager: the handoff, the request, the result.
     let to_manager = handed(&k, &w.manager.id);
     assert_eq!(to_manager.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), vec![main[4].id.clone(), main[5].id.clone(), main[7].id.clone()]);
-    assert_eq!(to_manager[1].1, format!("[workriver] from agent {lead} (teamlead) · message {0} · about merge_request {request} · reply: --intent {intent} --thread {0} --to agent:{lead}\n\nMerge request: branch feat/x at aaa111.", main[5].id));
+    assert_eq!(to_manager[1].1, format!("[workriver] from agent {lead} (teamlead) · message {0} · about merge_request {request} · reply: --intent {intent} --thread {0} --to agent:{lead}\n\nMerge request: branch feat/x at {1}.", main[5].id, sha("aaa111")));
     // Nothing more waits for anyone; the user's is not a delivery.
     for a in [&lead, &worker.id, &reviewer.id, &w.manager.id] {
         assert!(hand_over(&k, a).is_none());
@@ -341,7 +341,7 @@ fn the_manager_s_answers_reach_a_live_teamlead_in_the_order_they_were_posted() {
     // its delivery row.
     let line = w.line(&t, Some(&w.remote));
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    let _ = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
+    let _ = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Merge now.");
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
 
@@ -365,7 +365,7 @@ fn a_superseded_intent_s_teamlead_is_handed_nothing_once_its_team_is_settled() {
     let t = w.team("first");
     let line = w.line(&t, Some(&w.remote));
     let _ = w.work().close_line(&t.tl, &line, "the handoff").unwrap();
-    let _ = w.merges().request(&t.tl, &line, "feat/x", "aaa111").unwrap();
+    let _ = w.merges().request(&t.tl, &line, "feat/x", &sha("aaa111")).unwrap();
     k.post_at(&t.intent, None, manager(w), Recipient::Teamlead, "Wait: take main in first.");
     let next = w.work().supersede(&w.user, &t.intent, &new_intent("second"), None).unwrap();
     let main = all(w, &intent_channel(&t.intent));

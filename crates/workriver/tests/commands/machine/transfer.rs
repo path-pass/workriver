@@ -436,7 +436,7 @@ fn only_a_saved_whole_finding_list_releases_the_next_number() {
     let findings = vec![json!({"level":"p1","text":"x"});2000];
     let cmd = crate::store::machine::Command {
         agent:team.lead.id.clone(),path:format!("/api/tasks/{task}/deliver"),operation:"deliver".into(),
-        body:json!({"note":"seen","reviewed_sha":"abc","findings":findings}).to_string().into_bytes(),
+        body:json!({"note":"seen","reviewed_sha":node::world::sha("abc"),"findings":findings}).to_string().into_bytes(),
         ..row(&r)
     };
     let _up = m.connected();

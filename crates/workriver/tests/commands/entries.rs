@@ -2,6 +2,7 @@
 //! transactions, including rollbacks. Settlement is a separate write on a
 //! refusal or repeat, even when it has no notification to add.
 use super::*;
+use super::node::world::sha;
 use crate::ids::AgentId;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering::Relaxed;
@@ -105,7 +106,7 @@ fn delivery_returns_one_set_of_findings() {
     let task = w.task(&t, work::Kind::Review, None);
     w.work().start_task(&t.tl, &task).unwrap();
     let result = r.json(&t.lead.id, &format!("/api/tasks/{task}/deliver"),
-        json!({"note":"seen","reviewed_sha":"abc","findings":[{"level":"p1","text":"broken"}]}));
+        json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"broken"}]}));
     assert_eq!(result.as_array().unwrap().len(), 1);
     r.one("SELECT count(*) FROM finding", &[]);
     r.one("SELECT count(*) FROM task t JOIN finding f ON f.task_id=t.id JOIN message m ON m.id=t.delivery_message_id
@@ -258,15 +259,15 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let closed = id(call("T3", lead, "lines/{}/close", &line, json!({"handoff":"ready"})));
     r.one("SELECT count(*) FROM line WHERE title='changed' AND handoff_message_id=?1", &[&closed]);
     for end in ["withdraw", "done", "failed"] {
-        let req = id(call("T12", lead, "lines/{}/merge-requests", &line, json!({"branch":"feat/a","head_sha":"abc"})));
+        let req = id(call("T12", lead, "lines/{}/merge-requests", &line, json!({"branch":"feat/a","head_sha":sha("abc")})));
         match end {
             "withdraw" => call("T13", lead, "merge-requests/{}/withdraw", &req, json!({})),
-            "done" => call("T13a", lead, "merge-requests/{}/done", &req, json!({"sha":"xyz","how":"fast_forward"})),
+            "done" => call("T13a", lead, "merge-requests/{}/done", &req, json!({"sha":sha("xyz"),"how":"fast_forward"})),
             _ => call("T13a", lead, "merge-requests/{}/failed", &req, json!({"text":"conflict"})),
         };
     }
     r.one("SELECT count(*) FROM merge_request WHERE state='withdrawn'", &[]);
-    r.one("SELECT count(*) FROM merge_result WHERE merged_sha='xyz'", &[]);
+    r.one("SELECT count(*) FROM merge_result WHERE merged_sha=?1", &[&sha("xyz")]);
     r.one("SELECT count(*) FROM merge_result WHERE note='conflict'", &[]);
     call("T4", lead, "lines/{}/reopen", &line, json!({}));
     call("T3", lead, "lines/{}/drop", &line, json!({}));
@@ -295,7 +296,7 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     r.one("SELECT count(*) FROM agent WHERE id=?1 AND blind_task_id=?2 AND started_by=?3", &[&reviewer, &rev, lead.as_str()]);
     w.n.set_life(&blind, "running", false);
     call("T8", &blind, "tasks/{}/start", &rev, json!({}));
-    let f = call("T9", &blind, "tasks/{}/deliver", &rev, json!({"note":"seen","reviewed_sha":"abc","findings":[{"level":"p1","text":"bad"}]}));
+    let f = call("T9", &blind, "tasks/{}/deliver", &rev, json!({"note":"seen","reviewed_sha":sha("abc"),"findings":[{"level":"p1","text":"bad"}]}));
     call("T11", lead, "findings/{}/decide", &id(f[0].clone()), json!({"decision":"accepted"}));
     r.one("SELECT count(*) FROM finding WHERE task_id=?1 AND state='accepted'", &[&rev]);
     let note = id(call("T10", &blind, "tasks/{}/notes", &rev, json!({"text":"detail"})));
