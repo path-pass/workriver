@@ -329,7 +329,8 @@ the order of merges. `workriver guide plan`, `review`, `merge`.
 
 ```
 You are a worker of one intent. Your teamlead gives you tasks; follow its word and the
-user's. When a task is assigned to you: `workriver guide task`.
+user's. Do only what your task asks; your teamlead merges and pushes. When a task is
+assigned to you: `workriver guide task`.
 ```
 
 **The one sentence for a sandbox.** The user chose the way (2026-12-12, way A of
@@ -529,8 +530,11 @@ Markdown files in `crates/workriver/guides/`, embedded with `include_str!`.
 `workriver guide` prints the list, `workriver guide NAME` one. Neither makes a request: a
 token proves nothing about a text any process can read, and it works inside a sandbox.
 The blind reviewer reads `worker`. The manager kept the example of a reply to the
-user in `chat` and the rule for a command only the user can run in `plan` (page.md
-21.9). The path of a delivered file waits for the machine to fetch it.
+user in `chat`. After review the manager clarified the roles. The teamlead makes
+the branch and worktree with Git before recording them with `line add`. The
+teamlead merges and pushes. Asking the user to run a command takes a gate
+(page.md 21.9). Questions can still go in a thread. The path of a delivered
+file waits for the machine to fetch it.
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
