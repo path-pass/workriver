@@ -1,7 +1,66 @@
 //! Schedule child processes. Only the runner shares a queue.
+use std::fs;
 use std::io::{self, Seek, Write};
-use std::process::{Command, Stdio};
-use std::sync::{Barrier, Mutex};
+use std::os::unix::process::ExitStatusExt;
+use std::panic;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Barrier, LazyLock, Mutex};
+
+const FAULTS: &str = "WORKRIVER_CASE_FAULTS";
+
+/// Every role of this binary that inherits the environment reports here, even
+/// when its stderr goes to a log or its thread or Tokio task has no waiter.
+/// We also check the fake harness's return and the services we reap ourselves.
+/// Only the product sees the exit status or signal of a child it waits for.
+/// Roles exec'd with a cleared environment are outside this check too.
+pub fn watch() {
+    // Keep the original hook across file changes, with no interval in
+    // which a thread still running can panic without recording it.
+    type Hook = Box<dyn Fn(&panic::PanicHookInfo<'_>) + Send + Sync>;
+    static ORIGINAL: LazyLock<Hook> = LazyLock::new(panic::take_hook);
+    let Some(dir) = std::env::var_os(FAULTS) else { return };
+    let file = fs::OpenOptions::new().create(true).append(true).open(PathBuf::from(dir).join("current")).unwrap();
+    let role = std::env::args().nth(1).unwrap();
+    let ordinary = LazyLock::force(&ORIGINAL);
+    panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let fault = format!("{role} pid {} {thread:?}: {info}\n", std::process::id());
+        if let Err(e) = (&file).write_all(fault.as_bytes()) {
+            eprintln!("could not record {fault}: {e}");
+            std::process::abort();
+        }
+        ordinary(info);
+    }));
+}
+
+/// A control and its cuts share a process. Keep the old file for the final
+/// check, including any late write through a descendant's open descriptor.
+pub fn cell(name: &str, run: impl FnOnce() + panic::UnwindSafe) -> bool {
+    let ok = panic::catch_unwind(run).is_ok();
+    let Some(dir) = std::env::var_os(FAULTS) else { return ok };
+    let dir = PathBuf::from(dir);
+    let done = dir.join(name);
+    fs::rename(dir.join("current"), &done).unwrap();
+    watch();
+    ok && fs::metadata(done).unwrap().len() == 0
+}
+
+/// Deliberately exercise an unwind handler without reporting a real panic.
+pub fn inject(message: &'static str) -> ! {
+    panic::resume_unwind(Box::new(message))
+}
+
+/// A successful wait alone says nothing about who ended the service. Check
+/// both sides of the kill, even if it exited between them.
+pub fn stop(child: &mut Child, role: &str) {
+    let sent = super::signal_own(child, libc::SIGKILL);
+    match child.wait() {
+        Ok(status) if sent && status.signal() == Some(libc::SIGKILL) => {}
+        Ok(status) => super::report(format!("{role} {} exited unexpectedly: {status}", child.id())),
+        Err(e) => super::report(format!("could not reap {role} {}: {e}", child.id())),
+    }
+}
 
 pub fn jobs() -> usize {
     let Some(value) = std::env::var_os("PROCESS_JOBS") else { return 1 };
@@ -18,8 +77,21 @@ pub fn run(name: &str, cmd: &mut Command, jobs: usize, started: Option<std::time
     if let Some(log) = &log {
         cmd.stdout(log.try_clone().unwrap()).stderr(log.try_clone().unwrap());
     }
-    let ok = cmd.status().unwrap().success();
+    let faults = tempfile::tempdir().unwrap();
+    let status = cmd.env(FAULTS, faults.path()).status().unwrap();
     let mut out = io::stdout().lock();
+    let mut ok = status.success();
+    for entry in fs::read_dir(faults.path()).unwrap() {
+        let path = entry.unwrap().path();
+        let messages = fs::read_to_string(&path).unwrap();
+        if !messages.is_empty() {
+            ok = false;
+            writeln!(out, "{name} ({}): {messages}", path.file_name().unwrap().to_string_lossy()).unwrap();
+        }
+    }
+    if !status.success() {
+        writeln!(out, "{name} exited with {status}").unwrap();
+    }
     if let Some(mut log) = log {
         if !ok {
             writeln!(out, "--- {name} ---").unwrap();

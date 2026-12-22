@@ -1296,8 +1296,15 @@ unanswered. The data service records the refusal of the replay without
 giving out the other result or adding a notice. Check the machine log
 and both agents' own lookups before and after each restart.
 
-**What the runs cover.** `--link all` lists 37 controls and 58 cases.
-L1 has 16 and 30, output 6 and 8, the lost report answers 3 and 6,
+The runner checks each control and case for panics in every role of the
+test binary that inherits its environment, unexpected exits of services
+the test holds directly and unexpected returns from the fake harness.
+For signals and exits of grandchildren the product reaps, and for roles
+started with a cleared environment, the checks are the product's reports
+and the case's assertions.
+
+**What the runs cover.** `--link all` lists 37 controls and 60 cases.
+L1 has 16 and 30, output 6 and 8, the lost report answers 3 and 8,
 and the commands above 12 and 14. The two layouts are inside each
 command case. KPause keeps both processes alive. [perf.md](perf.md)
 5.1–5.2 separates the approval wait already measured from the full

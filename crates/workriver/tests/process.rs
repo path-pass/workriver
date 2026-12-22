@@ -113,6 +113,7 @@ fn connection_log() -> String {
 }
 
 fn main() {
+    runner::watch();
     if matches!(std::env::args().nth(1).as_deref(), Some("serve" | "machine" | "open")) {
         return approval::run().unwrap();
     }
@@ -141,7 +142,10 @@ fn main() {
                 std::fs::write("made-file", "").unwrap();
                 std::fs::create_dir("made-dir").unwrap();
             }
-            program::fake_harness()
+            let code = program::fake_harness();
+            let down = std::env::var_os("FAKE_DOWN").is_some_and(|p| Path::new(&p).exists());
+            assert!(code == 0 || (down && code == 1), "fake harness exited with {code}");
+            code
         }
         Some("--host") => host(&args[2..]),
         Some("--shape") => program::shape(&args[2..]),
@@ -618,7 +622,7 @@ impl Drop for Case {
         }
         // Its owner, when it has one, ends them as it goes (next).
         if self._owner.is_none() {
-            end_all(&self.data);
+            end_all(&self.data, report);
         }
     }
 }
@@ -1438,7 +1442,7 @@ impl Runtime for Spied {
 
     fn hang_up_all(&self) {
         if self.spy.panic_hang_up.load(Ordering::SeqCst) {
-            panic!("the test's runtime panics in hang_up_all");
+            runner::inject("the test's runtime panics in hang_up_all");
         }
         self.inner.hang_up_all()
     }
@@ -1512,7 +1516,7 @@ impl Local for Spied {
     fn sweep(&self, action: &ActionId, target: &SweepTarget) {
         if action.as_str().starts_with("order:") && self.spy.panic_sweep.swap(false, Ordering::SeqCst) {
             self.spy.panicked_at.set(Instant::now()).unwrap();
-            panic!("the test's runtime panics at a user's sweep");
+            runner::inject("the test's runtime panics at a user's sweep");
         }
         // L4 counts the asks of `Marker` alone (14.1.2, commit 7).
         // An action asked again is the same sweep (runtime.md 12.8): counted once.
@@ -1534,7 +1538,7 @@ impl Attach for Spied {
         let counted: Authenticate = Box::new(move |conn, frame| {
             let at = Instant::now();
             if guard(&spy.panic_frame).take_if(|c| *c == conn).is_some() {
-                panic!("the test's authentication panics");
+                runner::inject("the test's authentication panics");
             }
             let held = guard(&spy.hold_frame).take_if(|(c, _)| *c == conn);
             if let Some((_, wait)) = held {
@@ -1738,7 +1742,7 @@ fn harness_of(dir: &Path) -> Option<(u32, u64)> {
 /// `end`, which every sidecar's role and every fake harness started on that directory watch;
 /// no signal. The end is asked first, whatever can be read of them, and kept until each is
 /// shown gone or the bound passes; what is not shown gone is reported.
-fn end_all(data: &Path) {
+fn end_all(data: &Path, missing: fn(String)) {
     if !data.is_dir() {
         return;
     }
@@ -1762,7 +1766,7 @@ fn end_all(data: &Path) {
         if left.is_empty() {
             // A missing identity cannot be supplied once the sidecar is gone.
             if !unknown.is_empty() {
-                return report(format!("cleanup cannot be verified: {unknown:?}"));
+                return missing(format!("cleanup cannot be verified: {unknown:?}"));
             }
             let _ = std::fs::remove_file(&end_file);
             return;
@@ -1781,18 +1785,19 @@ fn end_all(data: &Path) {
 struct Owner {
     data: PathBuf,
     dir: Option<tempfile::TempDir>,
+    missing: fn(String),
 }
 
 impl Owner {
     fn new() -> Owner {
         let dir = tempfile::tempdir().unwrap();
-        Owner { data: dir.path().join("data"), dir: Some(dir) }
+        Owner { data: dir.path().join("data"), dir: Some(dir), missing: report }
     }
 }
 
 impl Drop for Owner {
     fn drop(&mut self) {
-        end_all(&self.data);
+        end_all(&self.data, self.missing);
         drop(self.dir.take());
     }
 }
@@ -1827,19 +1832,9 @@ impl DaemonProcess {
         node::reserve_again(self.port).unwrap();
     }
 
-    /// Ends it through its handle (nothing is sent once it is reaped) and waits for it within
-    /// the bound; a daemon that did not end is reported.
     fn reap(&mut self) {
         if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let end = *CASE_END;
-            loop {
-                match c.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
-                    other => return report(format!("the daemon {} did not end within the bound: {other:?}", c.id())),
-                }
-            }
+            runner::stop(&mut c, "daemon");
         }
     }
 }
@@ -2167,6 +2162,7 @@ fn r3() {
     // Polled where its owner keeps it: a failure here still ends it.
     let status = c.until("the second daemon's exit", End::TestAction, || d.child.as_mut().unwrap().try_wait().unwrap());
     assert_eq!(status.code(), Some(3));
+    d.child.take();
     let log = std::fs::read_to_string(c.data.with_extension("daemon.log")).unwrap();
     assert!(log.contains("another daemon runs"), "{log}");
     // The first is untouched: its worker still takes a message.
@@ -3477,6 +3473,10 @@ fn cleanup_without_identities() {
     let mut c = Case::new();
     // Keep the stop files in place until we check the identities withheld from cleanup.
     let _dir = c._owner.as_mut().unwrap().dir.take();
+    // Only the lost identities below should unwind without the panic hook.
+    c._owner.as_mut().unwrap().missing = |why| {
+        if std::thread::panicking() { report(why) } else { std::panic::resume_unwind(Box::new(why)) }
+    };
     let x = c.x();
     let dirs = [c.dir(&c.names.lead), c.dir(&x)];
     let named: Vec<(u32, u64)> = dirs.iter().flat_map(|d| [sidecar_of(d).unwrap(), harness_of(d).unwrap()]).collect();
@@ -4097,7 +4097,8 @@ fn w4() {
         let again = machine(&c.data).into_iter().find(|a| a.id == action.id).unwrap();
         assert_eq!(again.outcome.unwrap(), recorded, "the recorded outcome");
         drop(n);
-        let _ = child.wait();
+        let status = child.wait().unwrap();
+        assert!(status.success(), "shape exited with {status}");
         drop(s);
     }
     none_left();
@@ -4129,7 +4130,7 @@ fn w5() {
                     std::thread::sleep(Duration::from_millis(100));
                     i.fetch_sub(1, Ordering::SeqCst);
                     if f == "panic" && !p.swap(true, Ordering::SeqCst) {
-                        panic!("the test's panic inside the sweep");
+                        runner::inject("the test's panic inside the sweep");
                     }
                 }
             });
@@ -4201,7 +4202,8 @@ fn exited_before_reaping() {
     drop(child.stdin.take());
     let exit = process::wait_exit(pid, || ()).unwrap();
     let after = alive(pid, start);
-    child.wait().unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "cat exited with {status}");
     assert!(matches!(exit, process::Waited::Held(_)));
     assert!(running);
     assert!(!after, "the child has exited even while its parent has yet to reap it");
@@ -4323,7 +4325,7 @@ fn v7() {
                 c.sweeps(&held, &taps, move |point, action| {
                     if point == at && action.0.starts_with("launch:") {
                         if case == "after_failed" && first.swap(false, Ordering::SeqCst) {
-                            panic!("the test's panic: this sweep fails once");
+                            runner::inject("the test's panic: this sweep fails once");
                         }
                         // In after_failed, keep the retry from finishing before the look.
                         wait();
@@ -4595,7 +4597,7 @@ fn w6() {
                     if p == point && a.0.starts_with("close:") && !at.exists() {
                         std::fs::write(&at, "").unwrap();
                         if lost {
-                            panic!("the test's panic: the first end of the close is lost");
+                            runner::inject("the test's panic: the first end of the close is lost");
                         }
                         wait();
                     }
@@ -5739,8 +5741,7 @@ fn h1() {
         assert!(kill >= b.harness_kill && kill < b.harness_kill + b.look_most + Duration::from_secs(2), "the KILL {kill:?} after the TERM");
         assert!(alive(theirs.0, theirs.1), "the other process lives");
         // The test's own child, through its handle.
-        other.kill().unwrap();
-        other.wait().unwrap();
+        runner::stop(&mut other, "sleep");
         c.until("then Dead", End::By(by), || (c.spy.observed_of(&x, Observed::Dead) > 0).then_some(()));
     }
     none_left();
@@ -5794,8 +5795,7 @@ fn h2() {
         std::fs::write(dir.join(HARNESS_FILE), recorded).unwrap();
         held.boot_fails.store(false, Ordering::SeqCst);
         assert!(alive(pid, start), "the test's process lives");
-        child.kill().unwrap();
-        child.wait().unwrap();
+        runner::stop(&mut child, "sleep");
     }
     none_left();
 }

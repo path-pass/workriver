@@ -4,7 +4,6 @@
 use super::*;
 use std::fs;
 use std::os::unix::net::UnixListener;
-use std::os::unix::process::ExitStatusExt;
 use workriver_sidecar::process::start;
 use workriver::link::SILENCE;
 
@@ -97,12 +96,12 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
             points.push((row.point, cuts));
             continue;
         }
-        let control = std::panic::catch_unwind(|| run(row.point, None)).is_ok();
+        let control = runner::cell(row.point, || run(row.point, None));
         println!("control {} ... {}", row.point, if control { "ok" } else { "FAILED" });
         results.push(control);
         for name in cuts {
             let step = if row.point.starts_with(['O','K']) { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
-            let ok = control && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
+            let ok = control && runner::cell(name, || run(row.point, Some(name)));
             println!(
                 "test {name} (step {step}) ... {}",
                 if !control {
@@ -130,17 +129,19 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
 }
 
 struct Service {
+    role: &'static str,
     machine_port: Option<u16>,
     child: Child,
     born: Option<u64>,
+    reaped: bool,
 }
 
 impl Service {
-    fn start(root: &Path, role: &str, port: u16, point: &str) -> Self {
+    fn start(root: &Path, role: &'static str, port: u16, point: &str) -> Self {
         Self::start_with(root, role, port, point, &[])
     }
 
-    fn start_with(root: &Path, role: &str, port: u16, point: &str, old: &[&str]) -> Self {
+    fn start_with(root: &Path, role: &'static str, port: u16, point: &str, old: &[&str]) -> Self {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         if point=="KMark" && role=="--link-machine-service" {
             cmd.env("RUST_LOG","workriver::machine::command=warn")
@@ -149,7 +150,7 @@ impl Service {
         let child = cmd.arg(role).arg(root).arg(port.to_string()).arg(point)
             .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let machine_port = (role == "--link-machine-service").then_some(port);
-        let service = Self { machine_port, born: start(child.id()), child };
+        let service = Self { role, machine_port, born: start(child.id()), child, reaped: false };
         assert!(service.born.is_some(), "the new child's start time");
         service
     }
@@ -163,25 +164,21 @@ impl Service {
     }
 
     fn kill(&mut self) {
-        self.check();
-        self.child.kill().unwrap();
-        assert_eq!(self.child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        self.reap();
         if let Some(port) = self.machine_port { node::reserve_again(port).unwrap(); }
+    }
+
+    fn reap(&mut self) {
+        if !self.reaped {
+            self.reaped = true;
+            runner::stop(&mut self.child, self.role);
+        }
     }
 }
 
 impl Drop for Service {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            // No other waiter: even if the first read failed the unreaped
-            // child cannot have given its number to another process.
-            if self.born.is_none_or(|born| alive(self.child.id(), born)) {
-                drop(self.child.kill());
-            }
-            if self.child.wait().is_err() {
-                report("could not reap a service".into());
-            }
-        }
+        self.reap();
     }
 }
 
