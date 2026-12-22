@@ -94,7 +94,6 @@ const CASES: &[(&str, &[Action], &str)] = &[
     ("R20", &[A::ReadLoad], "user; manager"),
     ("R21", &[A::ReadTodos], "user; manager:project"),
     ("R22", &[A::ReadChanges], "user"),
-    ("R23", &[A::ReadGuide], "user; manager; teamlead; worker; blind"),
     ("R24", &[A::ReadReceipt], "user"),
     ("S1", &[A::SidecarHello], "sidecar:its-agent"),
     ("S2", &[A::SidecarState], "sidecar:its-agent"),

@@ -410,9 +410,10 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 - A manager does not stop with the page service: it runs on through the data service's
   restart, and is started again after its machine service's restart by X10, from the row
   as it then is ([services.md](services.md) 5.3).
-- Long-term rules are not tabled in this version. One section of the manager's mechanism
-  guide says how to keep them (the user's memriver) and to copy what applies into
-  `intent.brief`. No code reads or writes rules.
+- The user chose to leave where long-term rules are kept out of the guide.
+  The machine service writes the manager's start guide and the SHA-256 of its exact
+  bytes to `launch.json`. It tells the manager to put the team's rules in the
+  intent brief. Other roles get no guide until their commands are available.
 
 ## 8. Claude and Codex (direction, N3)
 

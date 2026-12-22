@@ -1,5 +1,7 @@
 //! Commands for an agent started on this machine.
+mod brief;
 pub(crate) mod client;
+pub(crate) mod guide;
 use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
@@ -14,20 +16,44 @@ struct Receipt {
     blocked: Option<String>,
 }
 
-pub fn kept(n: Option<i64>) -> Result<(),client::Failure> {
+#[derive(clap::Subcommand)]
+pub enum Command {
+    Brief,
+    Guide { name: Option<guide::Name> },
+    /// Show your commands kept on this machine.
+    Kept {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        n: Option<i64>,
+    },
+}
+
+impl Command {
+    pub fn run(self) -> Result<(),client::Failure> {
+        let mut out = io::stdout().lock();
+        match self {
+            Self::Guide { name } => out.write_all(guide::text(name).as_bytes()).or_else(output_error),
+            Self::Brief => brief::print(request("/api/brief", None)?, &mut out),
+            Self::Kept { n } => kept(n, &mut out),
+        }
+    }
+}
+
+fn request(path: &str, body: Option<&[u8]>) -> Result<Value,client::Failure> {
     let missing = || (2, "this command is for an agent workriver started; the user acts on the page".to_string());
     let token = std::env::var("WORKRIVER_TOKEN").ok().filter(|t| !t.is_empty()).ok_or_else(missing)?;
     let token = Secret::read(token).ok_or_else(client::ended)?;
     let port = std::env::var("WORKRIVER_PORT").ok().and_then(|s| s.parse().ok()).ok_or_else(missing)?;
-    let get = |path: &str| client::request(port,&token,path,None);
-    let mut out = io::stdout().lock();
+    client::request(port, &token, path, body)
+}
+
+fn kept(n: Option<i64>, out: &mut impl Write) -> Result<(),client::Failure> {
     if let Some(n) = n {
-        let row: Receipt = serde_json::from_value(get(&format!("/api/kept/{n}"))?).map_err(|_|client::failed())?;
-        return row.write(&mut out,n).or_else(output_error)
+        let row: Receipt = serde_json::from_value(request(&format!("/api/kept/{n}"), None)?).map_err(|_|client::failed())?;
+        return row.write(out,n).or_else(output_error)
     }
     let mut after = 0;
     loop {
-        let rows: Vec<(i64,String)> = serde_json::from_value(get(&format!("/api/kept?after={after}"))?).map_err(|_|client::failed())?;
+        let rows: Vec<(i64,String)> = serde_json::from_value(request(&format!("/api/kept?after={after}"), None)?).map_err(|_|client::failed())?;
         if rows.is_empty() { return Ok(()) }
         for (seq,operation) in rows {
             if let Err(e) = writeln!(out,"{seq} {operation}") { return output_error(e) }
@@ -41,12 +67,16 @@ fn output_error(e: io::Error) -> Result<(),client::Failure> {
     Err((5,format!("cannot write to standard output: {e}")))
 }
 
+fn quoted(mut name: String) -> String {
+    name.retain(|c| !c.is_control() && !matches!(c,'\u{2028}'|'\u{2029}'));
+    format!("{name:?}")
+}
+
 impl Receipt {
     fn write(self, out: &mut impl Write, n: i64) -> io::Result<()> {
         write!(out,"{n} {} start {} {} bytes",self.operation,self.generation,self.size)?;
-        for mut name in self.filenames {
-            name.retain(|c| !c.is_control() && !matches!(c,'\u{2028}'|'\u{2029}'));
-            write!(out," {name:?}")?;
+        for name in self.filenames {
+            write!(out," {}", quoted(name))?;
         }
         let result = &self.outcome;
         if let Some(reason) = result["refused"].as_str() {

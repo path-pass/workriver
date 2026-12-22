@@ -5416,3 +5416,6 @@ fn every_read_of_messages_carries_their_files() {
     let other = get(s.port, &format!("/api/messages/{id}"), &fx.blind);
     assert_eq!(other.status, 403, "{}", other.body);
 }
+
+#[path = "entry/cli.rs"]
+mod cli;

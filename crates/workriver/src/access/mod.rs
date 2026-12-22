@@ -285,7 +285,7 @@ enum Binding<'a> {
 ///
 /// fn decide_later(b: &Sqlite, caller: &Caller<'_, Sqlite>) {
 ///     let p = b.read(|view| caller.principal(view)).unwrap();
-///     let _ = authorize(&p, Action::ReadGuide, &Target::none());
+///     let _ = authorize(&p, Action::ReadChanges, &Target::none());
 /// }
 /// ```
 ///
@@ -297,7 +297,7 @@ enum Binding<'a> {
 /// use workriver_unit::Backend;
 ///
 /// fn decide_in_view(b: &Sqlite, caller: &Caller<'_, Sqlite>) -> bool {
-///     b.read(|view| Ok::<_, Error>(authorize(&caller.principal(view)?, Action::ReadGuide, &Target::none()).is_ok())).unwrap()
+///     b.read(|view| Ok::<_, Error>(authorize(&caller.principal(view)?, Action::ReadChanges, &Target::none()).is_ok())).unwrap()
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -14,11 +14,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Show your commands kept on this machine.
-    Kept {
-        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
-        n: Option<i64>,
-    },
+    #[command(flatten)]
+    Agent(workriver::cli::Command),
     /// Run the data and page service.
     Serve {
         #[arg(long)]
@@ -52,8 +49,8 @@ fn main() {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Kept { n } => {
-            if let Err((code, message)) = workriver::cli::kept(n) {
+        Command::Agent(command) => {
+            if let Err((code, message)) = command.run() {
                 eprintln!("{message}");
                 std::process::exit(code.into());
             }

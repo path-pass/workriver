@@ -157,7 +157,11 @@ impl Sidecars {
             port: self.s.port,
             path: self.s.path.clone(),
             marker: self.marker(l),
-            guide: None,
+            guide: (l.role == Role::Manager).then(|| {
+                use sha2::{Digest, Sha256};
+                let text = crate::cli::guide::MANAGER;
+                wl::Guide { hash: crate::ids::hex(&Sha256::digest(text)), text: text.into() }
+            }),
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
         if bytes.len() as u64 > wl::LAUNCH_MOST {
