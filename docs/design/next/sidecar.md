@@ -2015,6 +2015,9 @@ is missing, the start fails with Claude's words and the user starts the agent an
 
 **Measured on 2.1.354 (f7).** Killed at the first prompt's `started` (5B.1),
 the CLI left no session file and `--resume` reported "No conversation found".
+If the file is already there at the check just before the kill, both observations
+are reported as "not triggered". The manager chose to treat only that pair as a
+missed window and to check every other observation against the version as usual.
 Left running, it had written the file by the time the stand-in received the
 first model request. The echo alone is too early. The first model output
 or the turn's `result` after the echo gives the prompt a result that proves
