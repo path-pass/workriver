@@ -1,17 +1,17 @@
 # next: the agents' command line, the brief and the guides
 
 **L3 implements the local client, its outcomes and `workriver kept [N]`.**
-The service now answers the manager's brief. The command that prints it,
-the other roles' briefs and the guides follow. This design follows
+The user confirmed a first round for the manager. The manager can print its
+brief. The binary carries the manager and chat guides. An agent can post one plain
+message through its machine service. Other roles' briefs follow. This design follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
 
 **Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
 L3 of `machines.md` (the N5 design, on its own branch) builds the transport:
 `cli/client.rs`, the command table, "kept", `workriver kept`, a kept command's exit. This
-unit follows L3. The manager kept the small HTTP client for L3. Only
-`kept` is available to agents here. Business commands and their printed
-results, `--attach`, `brief`, role guides, restart notices and the real
-model run of section 9 belong to the following unit.
+unit follows L3. The manager kept the small HTTP client for L3. The user chose to try the
+manager's replies before building the other roles, file attachments, history
+and the restart notice. Section 2 is the full design.
 
 ## 1. The rules of this design
 
@@ -41,7 +41,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | Command | Route | Row |
 |---|---|---|
 | `brief` | `GET /api/brief` (manager's answer built) | R18 |
-| `guide [NAME]` | none: printed from the binary (section 7) | R23 |
+| `guide [NAME]` | none: printed from the binary (section 7) | — |
 | `kept [N]` | `GET /api/kept?after=N` or `GET /api/kept/{seq}` on the machine | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` (**a new way of the route**) | R14 |
@@ -129,8 +129,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | R16 (an attachment's bytes) | A delivered message's files are fetched by the sidecar (`machines.md` section 6, slice L6) and their paths told in the prompt. The command line writes no file |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
-**To be corrected in the other files** (unit D1): R23 is "printed by the binary; no
-request". permissions.md rule 9 and runtime.md 11 say `agent status`, `evidence add`,
+**To be corrected in the other files** (unit D1): permissions.md rule 9 and runtime.md 11 say `agent status`, `evidence add`,
 `note add`, `workriver note`, `--note`, `--handoff-file`: they take this section's
 spellings. runtime.md section 7: "messages that @ it and it has not answered", and its
 last bullet on long-term rules if question 2 is answered as recommended.
@@ -178,6 +177,9 @@ are exercised at the client until the first write command in slice 3.
 | **Kept** (a write behind earlier work or without a confirmed answer, [services.md](services.md) section 7) | `kept on this machine as number N; result not confirmed. Do not repeat it: workriver kept N` | 4 |
 | A forwarded read while cut off or a service fault (5xx) | The service's sentence or `the machine service is unavailable` | 5 |
 | A read without a usable answer | `the machine service did not return an answer` | 5 |
+| An answer over the client's limit | `the answer is larger than 5 MiB: read it in parts` | 5 |
+| A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
+| A post over the request budget, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 
@@ -241,8 +243,8 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
 
 ### 5.1 At its start: the start guide
 
-One text per role: `manager`, `teamlead`, `worker`. The data service writes it into
-`launch.json`'s `guide` with its hash (today `guide: None`, `agents/sidecars/files.rs`);
+One text per role: `manager` now, `teamlead` and `worker` later. The machine service
+writes it into `launch.json`'s `guide` with its SHA-256 hash (`agents/sidecars/files.rs`);
 the adapters give it to a new session and before the next prompt of a session that holds
 another ([sidecar.md](sidecar.md) 5.1). A blind worker's launch says `worker`; its brief
 says it is blind. **A Claude agent goes on reading the settings and hooks of the folder
@@ -251,23 +253,18 @@ it works in** (the user, 2026-12-12): the start guide is added to them, replacin
 **The part every role gets:**
 
 ```
-workriver started you. It records a project's work and carries messages between the
-user and the agents.
-- Run `workriver brief` now, and whenever you do not remember your work. It prints who
-  you are, your ids and the state of your work.
-- People and agents see only what you send with `workriver chat post`. A message you are
-  given begins with a line of workriver's: who sent it, and `reply:` with the options
-  that answer it. `--to` names who is prompted.
-- workriver commands talk to workriver on this computer and need to run outside the
-  sandbox.
-- A refusal says why: fix what it names, never work around it. "Your token ended": stop.
-  "Kept as number N": it is not lost, do not repeat it; `workriver kept N` shows it.
+workriver started you. It records a project's work and carries messages between the user and the agents.
+- Run `workriver brief` now, and whenever you do not remember your work. It prints who you are, your ids and the state of your work.
+- To reply in a conversation, use `workriver chat post`. Your ordinary output does not post a message.
+- A message you are given begins with a line of workriver's: who sent it, and `reply:` with where to answer and, when it names one, `--to`, who is prompted.
+- workriver commands talk to workriver on this computer and need to run outside the sandbox.
+- A refusal says why. Fix what it names and never work around it. If your token ended, stop. If workriver kept your command as number N, do not repeat it. Run `workriver kept N`.
 - You are prompted when something is for you. Do not poll or wait in a loop.
 - `workriver guide` lists short recipes. Read the one you need before the first time.
 - Write to the user in the language the user writes in.
 ```
 
-**The manager's part:**
+**The manager's part** (the last command is omitted until that recipe ships):
 
 ```
 You are the manager of one project. You face the user and coordinate the project's
@@ -362,7 +359,13 @@ start guide after a compaction is not measured** (sidecar.md 5A.5); 9.3 measures
 `GET /api/brief` answers the authenticated caller in one read view. It ignores
 query parameters. Only a manager gets an answer today. The user has no R18
 grant. Other agents get a refusal until their own briefs are built. The CLI
-will print the JSON under section 3.
+prints this answer as text under section 3.
+
+The manager chose the fields for these rows. The agent row holds its id, name,
+generation and turn. The project row holds its id, title and the model settings
+for its manager and lead. Each setting gives the harness and optional model.
+Each waiting or recent message holds the full delivery head and a first-line
+text preview.
 
 The manager settled three details. The service takes one snapshot of its connected
 machines during the read and uses it for every machine and intent. A connection
@@ -375,7 +378,10 @@ The manager sees nine lists of up to 30 rows each, with the number left in
 their own list across machines, with the last time quota was seen exhausted
 only where recorded. The ten recent posts are separate. A short field takes
 at most 256 bytes of JSON including quotes, escapes and the `[cut]` mark.
-The cut keeps whole characters. Ids stay whole. Each row takes at most 2 KiB.
+The cut keeps whole characters. Ids stay whole. The manager chose the exact
+delivery head in place of separate author and place fields. Its own bound
+is 331 bytes before JSON quotes (six UUIDs, the longest role, record kind
+and channel option, and the fixed words). It is never cut. Each row takes at most 2 KiB.
 There are no embedded bodies in this role. Allowing 32 KiB for the caller,
 project and framing gives (9 × 30 + 10) × 2 + 32 = 592 KiB at most.
 
@@ -391,7 +397,8 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
 - "Messages that @ it and it has not answered" is dropped: that is not tracked (README
   section 10, item 16). The `waiting` list holds only the caller's unfinished message
   deliveries. The brief shows these messages and the channel's last 10 posts,
-  **each as its head and first line only**.
+  **each as its head and first line only**. A shortened preview ends in `[cut]`
+  until the command to read the whole message ships.
 - A repository is printed with its id; a teamlead's brief names the harnesses installed
   on its machine; a manager's the project's model settings.
 - **The agents are listed whole, each with its present state**: that list is what a role
@@ -477,7 +484,7 @@ Product and tests together; estimates, nothing counted. `cli/client.rs` is L3's.
 |---|---|---|
 | `cli/mod.rs`: the command tree (clap, derive) | New | 430 |
 | `cli/print.rs`: section 3's printing, one function a record kind; the prefix | New | 450 |
-| `cli/guide.rs` and `guides/*.md` | New | 60, and 2,700 words |
+| `guides.rs` embeds and joins `guides/*.md` for both the machine service and `cli/guide.rs` | New | 60, and 2,700 words |
 | `http/brief.rs`, `views/brief.rs`: R18 for four roles, from the reads that exist | New | 480 |
 | `Launch.guide` filled from the role (`agents/sidecars/files.rs`) | Wiring | 50 |
 | `Chat::form`: the head of 5.2 | Change | 40 |

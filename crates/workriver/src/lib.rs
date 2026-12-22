@@ -24,6 +24,7 @@ pub mod delivery;
 #[cfg(feature = "dev")]
 pub mod dev;
 pub mod files;
+mod guides;
 pub mod http;
 pub mod ids;
 pub mod inputs;

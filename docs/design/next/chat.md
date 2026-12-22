@@ -118,7 +118,9 @@ sender claims**. It gives the message's id and, for a notice, the record it is a
 It gives the place (the channel and, if any, the thread's root) and the recipient a reply
 goes to ([agents-cli.md](agents-cli.md) 5.2). A blank line follows, then the text as it
 is, line breaks kept. Chat builds the form (section 4, `form`). The role is the one thing
-in it chat cannot read, so the caller passes it, from the records.
+in it chat cannot read, so the caller passes it, from the records. The manager chose this same head
+for the brief. The brief resolves the role in its read view and quotes the first line
+of the text under the head.
 
 - There is no distinction between "instruction" and "content", and the product keeps no
   table of whose word counts as what. Whose word an agent follows is said in the agents'

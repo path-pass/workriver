@@ -115,7 +115,7 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
  */
 export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, };
 
-export type BriefAgent = { id: string, name: Short, role: Role, generation: number, turn: number, };
+export type BriefAgent = { id: string, name: Short, generation: number, turn: number, };
 
 export type BriefApproval = { id: ApprovalId, agent: string, };
 
@@ -131,13 +131,13 @@ export type BriefMachine = { id: string, name: Short, state: MachineState, cut_o
 
 export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: Short, head_sha: Short, state: MergeRequestState, result: BriefResult | null, };
 
-export type BriefMessage = { id: string, place: Place, author: Author, recipient: Short | null, created_at: Short, text: Short, };
+export type BriefMessage = { head: Head, text: Short, };
 
 export type BriefModel = { harness: Short, model: Short | null, };
 
 export type BriefOutcome = { "merged": { sha: Short, how: MergeHow, } } | { "failed": { note: Short, } };
 
-export type BriefProject = { id: string, title: Short, state: ProjectState, manager: BriefModel, lead: BriefModel, };
+export type BriefProject = { id: string, title: Short, manager: BriefModel, lead: BriefModel, };
 
 export type BriefRepository = { id: RepositoryId, name: Short, source: BriefSource, state: RepositoryState, };
 
@@ -361,6 +361,8 @@ models: string | null, seen_at_ms: number, passed_version: string | null, check_
 export type HarnessAnswer = "added" | Inspection;
 
 export type HarnessRequest = { "programs": Array<Program> } | { "confirm": string };
+
+export type Head = string;
 
 /**
  * The message an agent's harness holds now, and since when.

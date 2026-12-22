@@ -43,7 +43,7 @@ These do not require a page service. They act on this machine only.
 
 | # | Operation | Action · canonical target | Allowed | State required |
 |---|---|---|---|---|
-| L6 | `workriver guide`, `workriver brief` | R23, R18 | as there | — |
+| L6 | `workriver brief` | R18 | as there | — |
 
 ## 5. Writes on a team's machine (that machine's stream)
 
@@ -105,7 +105,6 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R20 | Machine load | Samples and alerts | user; manager | — |
 | R21 | To-dos | The project's `open` `todo` rows in rank order, in pages; its `archived` rows, newest first, in pages, and their count (decision 135); one `todo` row in any state | user; manager | its project |
 | R22 | The change stream | What changed, for the page | user | — (agents: refused) |
-| R23 | `workriver guide` | The embedded guides | any authenticated principal | — |
 | R24 | What became of an input | The input row and its delivery (a gate answer, a sweep: its receipt), as the five words; for a waiting message its place in the line and how long it has waited; for an agent, that it is held at an unconfirmed message and how many wait behind it | user | — |
 
 An agent has no read of "its pending messages": it is prompted; it does not poll.

@@ -9,11 +9,11 @@ use workriver_unit::Backend;
 use workriver_chat as chat;
 
 use super::{Entry, answer::{Answer, Called, blocking}};
-use super::wire::{agents::Role, chat::{Author, Place}, ms};
+use super::wire::ms;
 use short::Short;
 use crate::link::server::Server;
-use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, MessageId, ProjectId, RepositoryId, TaskId, TodoId};
-use crate::{merges::{Outcome, RequestState, Way}, projects::{MachineState, Model, ProjectState, RepositoryState, Source}, views::brief, work::IntentState};
+use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, ProjectId, RepositoryId, TaskId, TodoId};
+use crate::{merges::{Outcome, RequestState, Way}, projects::{MachineState, Model, RepositoryState, Source}, views::brief, work::IntentState};
 
 pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>) -> Answer<ManagerBrief> {
     blocking(move || {
@@ -25,7 +25,7 @@ pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(
     }).await
 }
 
-// Every text field is Short. The remaining String fields are machine ids assigned
+// Every free text field is Short. A reply Head has only ids and fixed words. The remaining String fields are machine ids assigned
 // by the service, canonical UUIDs of 36 bytes. MachineId has no Serialize impl.
 
 /// Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
@@ -54,7 +54,6 @@ struct BriefAgent {
     #[ts(type = "string")]
     id: AgentId,
     name: Short,
-    role: Role,
     generation: u32,
     turn: u32,
 }
@@ -65,7 +64,6 @@ struct BriefProject {
     #[ts(type = "string")]
     id: ProjectId,
     title: Short,
-    state: ProjectState,
     manager: BriefModel,
     lead: BriefModel,
 }
@@ -159,12 +157,7 @@ struct BriefHarness {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefMessage {
-    #[ts(type = "string")]
-    id: MessageId,
-    place: Place,
-    author: Author,
-    recipient: Option<Short>,
-    created_at: Short,
+    head: Head,
     text: Short,
 }
 
@@ -212,29 +205,30 @@ mod short {
     }
 }
 
-fn message(m: chat::Message) -> BriefMessage {
-    let author = match m.author {
-        chat::Author::Human => Author::User,
-        chat::Author::Agent(id) => Author::Agent { agent: id.to_string() },
-        chat::Author::System => Author::System,
-    };
+// Never cut a reply address. The maximum is 331 bytes before JSON quotes:
+// six UUIDs, teamlead, delivery_failed, --project and the fixed words and separators.
+// See a_full_reply_head_is_never_cut.
+#[derive(Serialize, TS)]
+#[ts(type = "string", export_to = "wire.ts")]
+struct Head(String);
+
+fn message((m, role): (chat::Message, Option<chat::Role>)) -> BriefMessage {
     BriefMessage {
-        id: m.id, place: (&m.place).into(), author,
-        recipient: m.recipient.as_ref().map(|r| Short::new(&r.code())),
-        created_at: Short::new(&m.created_at), text: Short::text(&m.text, m.long),
+        head: Head(m.head(role)),
+        text: Short::text(&m.text, m.long),
     }
 }
 
 impl ManagerBrief {
     fn new(m: brief::Manager, connected: &HashSet<MachineId>) -> Self {
         let a = m.agent;
-        let agent = BriefAgent { role: a.role().into(), id: a.id, name: Short::new(&a.name), generation: a.generation, turn: a.turn };
+        let agent = BriefAgent { id: a.id, name: Short::new(&a.name), generation: a.generation, turn: a.turn };
         let model = |m: &Model| BriefModel {
             harness: Short::new(&m.harness), model: m.model.as_deref().map(Short::new),
         };
         let p = m.project;
         let project = BriefProject {
-            id: p.id, title: Short::new(&p.title), state: p.state,
+            id: p.id, title: Short::new(&p.title),
             manager: model(&p.manager), lead: model(&p.lead),
         };
         let repositories = list(m.repositories, |r| BriefRepository {
@@ -295,4 +289,25 @@ fn short_json_edges() {
     check(&format!("{prefix}中abcd"), false, &format!("{prefix}[cut]"));
     check("one\ntwo", false, "one[cut]");
     check("one", true, "one[cut]");
+}
+
+#[test]
+fn a_full_reply_head_is_never_cut() {
+    use crate::ids::{Fresh, MessageId};
+    let (project, agent) = (ProjectId::new(), AgentId::new());
+    let (id, root, record) = (workriver_unit::new_id(), workriver_unit::new_id(), workriver_unit::new_id());
+    let m = chat::Message {
+        id: MessageId::parse(&id).unwrap(), project: project.clone(),
+        place: chat::Place::thread(chat::Channel::Project(project.clone()), MessageId::parse(&root).unwrap()),
+        author: chat::Author::Agent(agent.clone()), kind: chat::Kind::Text, text: "body".into(),
+        long: false, record: Some(crate::work::RecordKind::DeliveryFailed.record(&record)),
+        recipient: None, order_no: None, void_requested: false, created_at: String::new(),
+        pos: 1, draft: None, replies: None,
+    };
+    let want = format!("[workriver] from agent {agent} (teamlead) · message {id} · about delivery_failed {record} · reply: --project {project} --thread {root} --to agent:{agent}");
+    assert_eq!(want.len(), 331);
+    let role = Some(chat::Role::Teamlead);
+    assert_eq!(m.form(role), format!("{want}\n\nbody"));
+    let row = serde_json::to_value(message((m, role))).unwrap();
+    assert_eq!(row["head"], want);
 }

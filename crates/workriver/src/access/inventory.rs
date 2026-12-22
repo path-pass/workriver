@@ -90,7 +90,6 @@ pub enum Action {
     ReadLoad,
     ReadTodos,
     ReadChanges,
-    ReadGuide,
     ReadReceipt,
     // Section 7.1: sidecar notices.
     SidecarHello,
@@ -178,7 +177,6 @@ impl Action {
             ReadLoad => "read machine load",
             ReadTodos => "read to-dos",
             ReadChanges => "read the change stream",
-            ReadGuide => "read the guides",
             ReadReceipt => "read a receipt",
             SidecarHello => "sidecar hello",
             SidecarState => "sidecar state",
@@ -590,7 +588,6 @@ static INVENTORY: &[Row] = &[
     row("R20", Read, &[A::ReadLoad], &[(User, ANY), (Manager, ANY)]),
     row("R21", Read, &[A::ReadTodos], USER_MANAGER),
     row("R22", Read, &[A::ReadChanges], USER),
-    row("R23", Read, &[A::ReadGuide], &[(User, ANY), (Manager, ANY), (Teamlead, ANY), (Worker, ANY), (BlindWorker, ANY)]),
     row("R24", Read, &[A::ReadReceipt], USER),
     // Section 7.1: sidecar notices.
     row("S1", Section::Sidecar, &[A::SidecarHello], SIDECAR),
