@@ -2291,7 +2291,9 @@ fn the_card_has_no_recipient_and_no_delivery() {
     assert_eq!(chat["names"][intent]["title"], "share notes");
     let deliveries: i64 = store(&fx).query_row("SELECT count(*) FROM delivery WHERE thing_id = ?1", [card.as_str()], |r| r.get(0)).unwrap();
     assert_eq!(deliveries, 0, "no delivery of the card");
-    let manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();
+    let mut manager = ok(get(s.port, &format!("/api/messages/{card}"), &fx.manager))["message"].clone();
+    let head = manager.as_object_mut().unwrap().remove("head").unwrap();
+    assert_eq!(head, format!("[workriver] from workriver · message {card} · about todo {t} · reply: --project {p}"));
     assert_eq!(manager, m, "the manager reads the same, its to-do part included");
     for (who, token) in [("the teamlead", fx.teamlead.as_str()), ("a worker", fx.worker.as_str()), ("a blind reviewer", fx.blind.as_str()), ("a worker of another intent", fx.other_worker.as_str())] {
         let a = get(s.port, &format!("/api/messages/{card}"), token);
