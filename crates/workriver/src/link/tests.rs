@@ -568,7 +568,17 @@ async fn the_oldest_unopened_link_goes_regardless_of_machine() {
     answers(&mut next).await;
 }
 
-async fn until_opening_ends(mut peer: wire::Socket, began: Instant) {
+async fn until_opening_ends<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut peer: WebSocketStream<S>, began: Instant, partial: bool,
+) {
+    use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
+    assert!(matches!(peer.next().await.unwrap().unwrap(), Message::Ping(_)));
+    peer.flush().await.unwrap();
+    // A fragment at time zero would hide a renewed opening deadline.
+    if partial {
+        assert!(began.elapsed() > Duration::ZERO);
+        peer.send(Message::Frame(Fragment::message("{", OpCode::Data(Data::Text), false))).await.unwrap();
+    }
     loop {
         match peer.next().await {
             Some(Ok(Message::Ping(_))) => {
@@ -579,27 +589,31 @@ async fn until_opening_ends(mut peer: wire::Socket, began: Instant) {
             _ => panic!("unexpected data before opening"),
         }
     }
-    assert_eq!(began.elapsed(), wire::SILENCE);
+}
+
+async fn opening_deadline(partial: bool) {
+    let d = tempfile::tempdir().unwrap();
+    let server = Server::new(Arc::new(Sqlite::open_main(d.path()).unwrap()));
+    let id = machine();
+    let (socket, peer) = pair().await;
+    let (end, place) = tokio::sync::watch::channel(());
+    let began = Instant::now();
+    let connection = server.connection(id.clone(), Link::new(socket), began + wire::SILENCE, place);
+    let (result, ()) = tokio::join!(connection, until_opening_ends(peer, began, partial));
+    assert_eq!(result.unwrap_err().to_string(), "no complete opening within 30 seconds");
+    assert_eq!(began.elapsed(), Duration::from_secs(30));
+    assert!(end.is_closed());
+    assert!(server.refused(&id).is_none());
 }
 
 #[tokio::test(start_paused = true)]
-async fn socket_pongs_cannot_extend_the_opening() {
-    let r = rig().await;
-    let began = Instant::now();
-    let peer = client::connect(&r.path, &r.id).await.unwrap();
-    until_opening_ends(peer, began).await;
-    assert!(r.server.refused(&r.id).is_none());
+async fn pongs_cannot_extend_the_opening() {
+    opening_deadline(false).await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn socket_partial_opening_releases_its_place_at_the_deadline() {
-    use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
-    let r = rig().await;
-    let began = Instant::now();
-    let mut peer = client::connect(&r.path, &r.id).await.unwrap();
-    peer.send(Message::Frame(Fragment::message("{", OpCode::Data(Data::Text), false))).await.unwrap();
-    until_opening_ends(peer, began).await;
-    client::connect(&r.path, &r.id).await.unwrap();
+async fn a_partial_opening_releases_its_place_at_the_deadline() {
+    opening_deadline(true).await;
 }
 
 #[cfg(feature = "dev")]
