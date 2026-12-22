@@ -73,6 +73,15 @@ def prepared(exe, opts):
         yield child.stdout
 
 
+def limits():
+    import os
+    import re
+    values = {name: os.environ.get(name, "") for name in ("ACCEPT_COMPACT_LIMIT", "ACCEPT_PREPARE_MAX")}
+    if not all(re.fullmatch("[1-9][0-9]{0,8}", value) for value in values.values()):
+        raise ValueError("invalid compaction settings")
+    return values
+
+
 def run():
     import os
     import pwd
@@ -101,6 +110,7 @@ def run():
     exe = root / "bin/accept_real"
     with prepared(exe, opts) as reader:
         if mode == "live":
+            env.update(limits())
             if harness == "codex":
                 env.update(AWS_REGION="us-east-1", AWS_BEARER_TOKEN_BEDROCK=sys.stdin.readline().strip(),
                            ACCEPT_CODEX_CONFIG=rt + "/codex.toml")
@@ -139,7 +149,10 @@ def run():
 if __name__ == "__main__":
     import sys
     try:
-        sys.exit(run())
+        if sys.argv[1:] == ["prompts"]:
+            print(9 + int(limits()["ACCEPT_PREPARE_MAX"]))
+        else:
+            sys.exit(run())
     except (ValueError, OSError, subprocess.SubprocessError, KeyboardInterrupt):
         print("run: INVALID machine or isolation check", file=sys.stderr)
         sys.exit(2)

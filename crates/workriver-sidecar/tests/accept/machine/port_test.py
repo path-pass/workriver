@@ -90,4 +90,17 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("ran after failed preparation")
     except subprocess.CalledProcessError:
         pass
+# Only the two numeric settings cross into a live CLI round.
+with patch.dict(os.environ, ACCEPT_COMPACT_LIMIT="3", ACCEPT_PREPARE_MAX="2", UNRELATED="outside"):
+    result = subprocess.run([sys.executable, "-I", str(here / "machine_port.py"), "prompts"],
+                            capture_output=True)
+    assert result.returncode == 0 and result.stdout == b"11\n", result
+    assert port.limits() == {"ACCEPT_COMPACT_LIMIT":"3", "ACCEPT_PREPARE_MAX":"2"}
+    os.environ["ACCEPT_PREPARE_MAX"] = "2+3"
+    try:
+        port.limits()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted a non-numeric prompt limit")
 print("port_test: all passed")

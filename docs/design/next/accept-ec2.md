@@ -214,6 +214,15 @@ alone), and the proxy does not open `api.anthropic.com`.
   does not settle (accept.md section 2). The broker forwards no other path, so the same is
   expected here: `own_cli`'s `curl` (no rule settles it) is then `NOT_TRIGGERED` or `FAIL`, a
   finding of the broker's way, not of the model.
+- **Before paying for the CLI round (4.2)** the manager asks the user how
+  to handle Claude's safety check. With Claude Code 2.1.354 against the
+  stand-in, Bash returned “Auto mode is unavailable: its safety check does
+  not run for this session, so Bash was not run.” The unmodified live
+  launch may give nine INVALID results behind this broker if it refuses
+  each command that way. Each such result quotes the harness. No tool
+  call is a FAIL. Neither a live allowance nor a new broker route is
+  enabled. Only the two offline CLI controls give the temporary user's
+  settings `Bash(workriver brief)` and `Bash(workriver chat post:*)`.
 - Turned down: Claude Code's own key helper run as another user. The helper's output enters the
   Claude Code process, which is the tool commands' user and their parent: the key would be in
   the memory of a process of the same user.
@@ -403,7 +412,7 @@ What each part does, and refuses:
   it.
 - **Nothing free-form is taken from the machine's output.** A verdict line must be
   `run: verdict CASE WORD` for an asked case, once, with one of `PASS`, `FAIL`, `NOT_TRIGGERED`,
-  `STOPPED`; an evidence line must name the archive derived from the run and the step, with a
+  `STOPPED` (the CLI steps in 4.2 allow `INVALID` instead of `NOT_TRIGGERED`); an evidence line must name the archive derived from the run and the step, with a
   digest of 64 hex digits. Any other line of these two kinds marks the step broken
   (`broken=` in its record): it neither passes nor ends, and no later step runs on it. No value
   from the output reaches a command or a local path; `collect` and `open` take a known step only.
@@ -468,6 +477,82 @@ read by the manager on Anthropic's pricing page before `paid-1`. The bound is in
 most 193 forwarded in all (31 + 31 + 131), each carrying Claude Code's system prompt and tools
 (about 20 k input tokens, mostly a cache hit after the first: accept.md section 2), and the
 machine's lifetime.
+
+### 4.2 The manager's first CLI round
+
+This is a separate run. Do not append it to either older paid batch.
+The manager first checks [the pins](accept.md#before-the-next-cloud-run-on-these-pins),
+the same commit's Linux regression including the link matrix and product build
+(section 10, allow 2½–3 hours), the offline machine tests and the remaining
+budgets. Record the commit and the digest of the separate release executable.
+Before creating a machine, give the user the estimate at current prices and
+get approval for that run. Agree on a compaction threshold and a maximum
+number of neutral prompts. These are experimental inputs, not measured
+settings for live models.
+
+Use Codex first, then Claude on a new machine with a new folder, after
+destroy and verify. For Claude also follow 4.1's key requirements and get
+the user's decision on the safety check in 2.2 first. If the key is
+unavailable, report the nine Claude results as unrun. One machine runs
+only one harness in this round. Use the same reviewed commit throughout.
+Run one line at a time, inspecting the result before continuing.
+
+```bash
+E=crates/workriver-sidecar/tests/accept/machine/ec2.sh
+H=codex                         # claude on the second machine
+W=.local/accept/runs/cli-$H-$(date -u +%Y%m%d-%H%M%S)
+rig() { bash "$E" "$W" "$@"; }
+rig bundle
+ACCEPT_INSTANCE_TYPE=t4g.medium rig create "$H"
+rig run setup
+rig run cli-dry
+rig open cli-dry
+rig run cli-faults
+rig open cli-faults
+# Only after the controls, time, cost and authorization checks.
+ACCEPT_COMPACT_LIMIT="${limit:?}" ACCEPT_PREPARE_MAX="${maximum:?}" rig run cli-paid
+rig open cli-paid
+rig destroy
+rig verify
+```
+
+Set `limit` in tokens for Codex or percent for Claude and `maximum` in
+prompts. Both must be positive decimal integers of at most nine digits.
+The rig supplies Codex's `model_auto_compact_token_limit` or Claude's
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`. Use the harness's actual usage live.
+Only the stand-ins report invented usage. The broker allows
+`20 × (9 + maximum) + 11` requests. Check its counts. A request cap does
+not cap cost. Include reviews, preparation and retries in the estimate.
+
+Each step runs once. The manager reads the archive through `open` only.
+Check the commit, executable digest, version, guide hash, prepared records,
+prompt count and actual receipts. In the case files check the question
+and reply ids, author, recipient, thread, commands, reviews and usage.
+Results 1–3 are the user's marker, 4–6 replies to a registered teamlead
+using its own launch, 7–9 the manager's full id after compaction in the
+same session. Each question has its own root. A missing prior compaction
+invalidates that result. The driver checks user posts only in the scene's
+channels. It closes the manager before the leads to avoid more prompts.
+
+Require nine distinct results, all PASS in `cli-dry`. In `cli-faults`
+expect missing initial brief, no command, success, another thread,
+brief without post, and an extra test-user post, then three missing
+compactions. The rig checks the reasons as well as FAIL, FAIL, PASS,
+FAIL, FAIL, FAIL, INVALID, INVALID, INVALID. A missing result, duplicate,
+unexpected control or broken run stops the sequence. Stop immediately
+at a budget, quota, review service or sign-in failure (exit 3). Inspect
+the partial report. No retry, including an invalid result. Collect, destroy
+and verify even on failure (section 5). Report the 18 outcomes with usage,
+cost and balance to the user before any further work.
+
+Allow 30–60 minutes per model machine including setup, controls and
+collection, within its 180-minute lifetime. The step reservations are
+25 minutes for setup, 30 for each control and 60 for the live step, with
+five minutes to spare at each start. Check time again before starting
+each. These are planning estimates. The earlier bundle timing in section
+7 predates these checks. The plan estimated USD 0.75–0.90 for Linux,
+0.08–0.24 for Codex including inference, 0.03–0.05 for Claude's machine
+and 0.07–0.33 separately for Anthropic. Recalculate before spending.
 
 ## 5. Create, destroy, verify
 
@@ -544,7 +629,10 @@ by digest), runs `setup.sh` and `run.sh dry` for both harnesses there, as on the
 prints the verdicts, the time and the peak memory. It reaches no AWS host: the proxy opens the
 npm registry instead (`ACCEPT_PROXY_HOST`, which only this proof sets, and with which a live run
 is refused), and the container's own resolver stands in for the VPC's (`ACCEPT_RESOLVER`, only
-this proof sets it). When both dry runs pass it writes the digest it proved
+this proof sets it). For each harness it also runs the CLI controls of 4.2 and one
+`cli_refused` prompt. Claude gets no allowance for that prompt. Codex's
+scripted reviewer denies the command. Both must report INVALID with the
+refusal. Only when all controls pass does it write the digest it proved
 (`accept-bundle-arm64.proved`), which `create` requires. `bundle` in `ec2.sh` runs both, before
 `create`. **This proof starts the real Codex and Claude Code CLIs** in the container (installed
 by `setup.sh`; dry, against the stand-ins: no key, no account, no model).

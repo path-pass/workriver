@@ -96,10 +96,10 @@ m() { [ -f "$M" ] && sed -n "s/^$1=//p" "$M" | tail -n 1 || true; }
 rec() { printf '%s=%s\n' "$1" "$2" >> "$M"; }
 # The run's steps, by its mode (a run without a manifest has none yet).
 case "$(m mode)" in
-  claude) STEPS="setup dry-claude paid-1 paid-2 paid-3" ;;
+  claude) STEPS="setup dry-claude paid-1 paid-2 paid-3 cli-dry cli-faults cli-paid" ;;
   build) STEPS="" ;;
   signin) STEPS="setup measure" ;;
-  *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4" ;;
+  *) STEPS="setup dry-codex dry-claude paid-1 paid-2 paid-3 paid-4 cli-dry cli-faults cli-paid" ;;
 esac
 
 # --- AWS calls: out in $OUT, the error's text in $ERR; gone/denied tell them apart -----------
@@ -650,9 +650,18 @@ sr() { local f=$WORK/steps/$1.rec; [ -f "$f" ] && sed -n "s/^$2=//p" "$f" | tail
 srec() { mkdir -p "$WORK/steps"; printf '%s=%s\n' "$2" "$3" >> "$WORK/steps/$1.rec"; }
 
 step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
-  PAID=0 NEEDS=""
+  PAID=0 NEEDS="" GROUP=""
   case " $STEPS " in *" $1 "*) ;; *) die "no step $1 (steps: $STEPS)" ;; esac
   case "$(m mode)/$1" in
+    */cli-*)
+      HARNESS=$(m mode)
+      CASES=cli_1,cli_2,cli_3,cli_4,cli_5,cli_6,cli_7,cli_8,cli_9
+      MODE=dry SECS=1800
+      case "$1" in
+        cli-dry) GROUP=cli_dry NEEDS=setup:pass ;;
+        cli-faults) GROUP=cli_faults NEEDS=cli-dry:pass ;;
+        cli-paid) GROUP=cli_live MODE=live SECS=3600 PAID=1 NEEDS=cli-faults:pass ;;
+      esac ;;
     */setup) HARNESS="" MODE="" CASES="" SECS=1500 ;;
     */dry-claude) HARNESS=claude MODE=dry CASES=tool,own_cli,approve,question,stop,decline,cancel,file,rate_limit SECS=2400 NEEDS="setup:pass" ;;
     claude/paid-1) HARNESS=claude MODE=live CASES=tool SECS=900 PAID=1 NEEDS="dry-claude:pass" ;;
@@ -672,7 +681,7 @@ step_def() {  # sets HARNESS MODE CASES SECS PAID NEEDS
 # passed STEP: Success, exit 0, every asked case PASS. ended STEP: exit 0 or 1 (a case's FAIL is
 # a finding), every asked case with a verdict, not STOPPED.
 judge() {
-  local step=$1 want=$2 c v
+  local step=$1 want=$2 c v expected
   [ -f "$WORK/steps/$step.rec" ] || { echo "$step has not run"; return 1; }
   step_def "$step"
   local status code; status=$(sr "$step" status) code=$(sr "$step" code)
@@ -685,7 +694,13 @@ judge() {
   for c in ${CASES//,/ }; do
     v=$(sr "$step" "verdict.$c")
     case "$want" in
-      pass) [ "$v" = PASS ] || { echo "$step: case $c is ${v:-without a verdict}, PASS needed"; return 1; } ;;
+      pass)
+        expected=PASS
+        case "$step/$c" in
+          cli-faults/cli_[12456]) expected=FAIL ;;
+          cli-faults/cli_[789]) expected=INVALID ;;
+        esac
+        [ "$v" = "$expected" ] || { echo "$step: case $c is ${v:-without a verdict}, $expected needed"; return 1; } ;;
       ended) case "$v" in PASS|FAIL|NOT_TRIGGERED) ;; *) echo "$step: case $c is ${v:-without a verdict}"; return 1 ;; esac ;;
     esac
   done
@@ -698,6 +713,7 @@ judge() {
 may_run() {  # may_run STEP: says why not, or nothing
   local step=$1 s n
   step_def "$step"
+  if [[ "$step" == cli-* && -f "$WORK/steps/$step.rec" ]]; then echo "$step runs once"; return 1; fi
   if [ "$PAID" = 1 ] && [ -f "$WORK/steps/$step.rec" ]; then echo "$step ran already (a paid step runs once)"; return 1; fi
   for s in $STEPS; do
     [ "$s" = "$step" ] && break
@@ -717,6 +733,12 @@ do_run() {
   [ "$(date +%s)" -lt "$(( $(m expires) - SECS - 300 ))" ] || die "the machine ends before $step could: destroy, then create again"
   local why; why=$(may_run "$step") || die "$step may not run: $why"
   step_def "$step"
+  local limits=""
+  if [ "$step" = cli-paid ]; then
+    [[ ${ACCEPT_COMPACT_LIMIT:-} =~ ^[1-9][0-9]{0,8}$ ]] || die "set ACCEPT_COMPACT_LIMIT"
+    [[ ${ACCEPT_PREPARE_MAX:-} =~ ^[1-9][0-9]{0,8}$ ]] || die "set ACCEPT_PREPARE_MAX"
+    limits="ACCEPT_COMPACT_LIMIT=$ACCEPT_COMPACT_LIMIT ACCEPT_PREPARE_MAX=$ACCEPT_PREPARE_MAX "
+  fi
   [ ! -f "$WORK/steps/$step.rec" ] || mv "$WORK/steps/$step.rec" "$WORK/steps/$step.rec.$(date +%s)"
   srec "$step" started "$(date -u +%FT%TZ)"
   if [ "$step" = setup ]; then
@@ -737,11 +759,11 @@ do_run() {
   fi
   local rid="$RUN-$step" log="/var/lib/accept/$RUN-$step.log"
   [ "$PAID" = 1 ] && say "$step is PAID: $MODE $HARNESS, cases $CASES"
-  local script="run.sh $MODE $HARNESS $CASES"
+  local script="run.sh $MODE $HARNESS ${GROUP:-$CASES}"
   [ "$MODE" != signin ] || script="signin.sh measure"
   # Root keeps the whole log on the machine; only the script's own lines come back.
   send "$step" "$SECS" 'install -d -m 0700 /var/lib/accept' \
-    "ACCEPT_RUN_ID=$rid bash /opt/accept/machine/$script > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
+    "${limits}ACCEPT_RUN_ID=$rid bash /opt/accept/machine/$script > $log 2>&1; c=\$?; grep '^run: ' $log | tail -n 80; exit \$c"
   srec "$step" status "$STATUS"; srec "$step" code "${CODE:-none}"
   # Nothing free-form is taken from the machine's output: a verdict is a fixed word for an asked
   # case, once; the archive's name must be the one derived from the run and the step, its digest
@@ -750,9 +772,11 @@ do_run() {
   while IFS= read -r line; do
     case "$line" in
       "run: verdict "*)
-        if [[ "$line" =~ ^run:\ verdict\ ([a-z_]+)\ (PASS|FAIL|NOT_TRIGGERED|STOPPED)$ ]]; then
+        if [[ "$line" =~ ^run:\ verdict\ ([a-z_0-9]+)\ (PASS|FAIL|NOT_TRIGGERED|INVALID|STOPPED)$ ]]; then
           c=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
-          if [[ ",$CASES," == *",$c,"* ]] && [ -z "$(sr "$step" "verdict.$c")" ]; then
+          if [[ ( "$step" != cli-* && "$v" = INVALID ) || ( "$step" = cli-* && "$v" = NOT_TRIGGERED ) ]]; then
+            srec "$step" broken "unexpected verdict"
+          elif [[ ",$CASES," == *",$c,"* ]] && [ -z "$(sr "$step" "verdict.$c")" ]; then
             srec "$step" "verdict.$c" "$v"; say "$step: $c $v"
           else srec "$step" broken "a verdict for a case not asked, or twice"; fi
         else srec "$step" broken "a verdict line not of the fixed form"; fi ;;
@@ -762,11 +786,18 @@ do_run() {
         else srec "$step" broken "an evidence line not naming $want with one digest"; fi ;;
     esac
   done < "$WORK/steps/$step.out"
+  if [[ "$step" == cli-* && "$CODE" != 3 ]]; then
+    for c in ${CASES//,/ }; do
+      [ -n "$(sr "$step" "verdict.$c")" ] || srec "$step" broken "missing $c"
+    done
+  fi
   [ -z "$(sr "$step" broken)" ] || say "$step: BROKEN: $(sr "$step" broken)"
   do_collect_step "$step"
   if judge "$step" pass >/dev/null 2>&1; then say "$step: passed"; else say "$step: not passed: $(judge "$step" pass || true)"; fi
   local next="" s found=0
   for s in $STEPS; do
+    # The CLI round is independent of the original acceptance batches.
+    if [[ "$s" == cli-* && "$step" != cli-* ]]; then break; fi
     if [ "$found" = 1 ] && may_run "$s" >/dev/null 2>&1; then next=$s; break; fi
     [ "$s" = "$step" ] && found=1
   done

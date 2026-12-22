@@ -184,7 +184,11 @@ if [ "$mode/$harness" = live/claude ]; then
   # room for Claude Code's own retries of one rate-limited prompt (it retries ten times).
   prompts=0
   for c in ${cases//,/ }; do
-    case "$c" in queue|restart) prompts=$((prompts + 2)) ;; *) prompts=$((prompts + 1)) ;; esac
+    case "$c" in
+      cli_live) prompts=$(python3 -I "$ROOT/machine/machine_port.py" prompts) ;;
+      queue|restart) prompts=$((prompts + 2)) ;;
+      *) prompts=$((prompts + 1)) ;;
+    esac
   done
   limit=$((prompts * PER_PROMPT + RETRIES))
   # The key, read by root with the instance's role (its one secretsmanager grant: this secret),

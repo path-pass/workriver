@@ -64,9 +64,12 @@ docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt secc
     bash /opt/accept/machine/setup.sh
     code=0
     for h in codex claude; do
-      ACCEPT_RUN_ID=container-$h bash /opt/accept/machine/run.sh dry $h > /tmp/run-$h.log 2>&1 || code=$?
-      grep "^run: " /tmp/run-$h.log || tail -n 40 /tmp/run-$h.log
-      [ "$code" = 0 ] || { tail -n 60 /tmp/run-$h.log; break; }
+      for cases in "" cli_dry cli_faults cli_refused; do
+        name=container-$h-${cases#cli_}
+        ACCEPT_RUN_ID=$name bash /opt/accept/machine/run.sh dry "$h" "$cases" > "/tmp/$name.log" 2>&1 || code=$?
+        grep "^run: " "/tmp/$name.log" || tail -n 40 "/tmp/$name.log"
+        [ "$code" = 0 ] || { tail -n 60 "/tmp/$name.log"; break 2; }
+      done
     done
     echo "container: peak memory $(( $(cat /sys/fs/cgroup/memory.peak) / 1048576 )) MiB"
     exit $code

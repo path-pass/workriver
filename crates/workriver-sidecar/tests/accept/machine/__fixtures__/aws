@@ -394,6 +394,19 @@ def send(st, a):
         mode, harness, cases = words[i + 1:i + 4]
         over = dict(x.split("=") for x in os.environ.get("FAKE_VERDICTS", "").split(",") if x)
         lines = []
+        if cases.startswith("cli_"):
+            if cases == "cli_faults":
+                over = dict(zip((f"cli_{i}" for i in range(1, 10)),
+                                "FAIL FAIL PASS FAIL FAIL FAIL INVALID INVALID INVALID".split()))
+                if os.environ.get("FAKE_CLI") == "wrong":
+                    over["cli_4"] = "PASS"
+            if cases == "cli_live":
+                assert "ACCEPT_COMPACT_LIMIT=" in text and "ACCEPT_PREPARE_MAX=3" in text
+            cases = ",".join(f"cli_{i}" for i in range(1, 10))
+            if os.environ.get("FAKE_CLI") == "missing":
+                cases = cases.rsplit(",", 1)[0]
+            if os.environ.get("FAKE_CLI") == "duplicate":
+                cases += ",cli_1"
         for c in cases.split(","):
             lines.append(f"run: verdict {c} {over.get(c, 'PASS')}")
         name = f"accept-{harness}-{mode}-{rid}.tar.gz"
@@ -401,6 +414,8 @@ def send(st, a):
         sha = hashlib.sha256(st["archives"][name].encode()).hexdigest()
         lines.append(f"run: evidence {name} sha256 {sha}")
         code = 1 if any(v == "FAIL" for v in over.values() if v and any(l.endswith(f" {v}") for l in lines)) else 0
+        if rid.endswith("-cli-faults"):
+            code = 0
         lines.extend(x for x in os.environ.get("FAKE_EXTRA", "").split("|") if x)
         lines.append(f"run: exit {code}")
         status = "Success" if code == 0 else "Failed"
