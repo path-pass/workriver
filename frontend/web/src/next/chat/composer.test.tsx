@@ -72,7 +72,7 @@ const draw = (p: Place = place, read = true) =>
   act(async () =>
     root.render(
       <LiveContext.Provider value={live}>
-        <Composer place={p} agents={{ byId: read ? byId : undefined, error: undefined, retry: () => void retried++ }} outbox={outbox} />
+        <Composer place={p} agents={{ byId: read ? new Map(byId) : undefined, error: undefined, retry: () => void retried++ }} outbox={outbox} />
       </LiveContext.Provider>,
     ),
   )
@@ -101,6 +101,23 @@ async function typeAtCaret(s: string) {
 const key = (k: string, o: KeyboardEventInit = {}) => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })))
 
 describe('the input box', () => {
+  it('reading the same agents again does not postpone the hints for the draft', async () => {
+    vi.useFakeTimers()
+    try {
+      await draw()
+      await type('ask @worker-3 about i99')
+      // A fresh agent list at 200 ms, before the 250 ms lookup for this edit.
+      act(() => { vi.advanceTimersByTime(200) })
+      await draw()
+      act(() => { vi.advanceTimersByTime(50) })
+      await act(async () => { await vi.dynamicImportSettled() })
+      expect(host.querySelector('[data-unresolved="i99"]')).not.toBeNull()
+      expect(host.querySelector('[data-under]')!.textContent).toContain('worker-3')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a prose import rejected after another edit leaves no error on the new text', async () => {
     let started!: () => void, fail!: () => void
     const loading = new Promise<void>(ok => { started = ok })

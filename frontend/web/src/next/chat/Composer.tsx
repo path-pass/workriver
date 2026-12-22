@@ -120,6 +120,8 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
   // The project's agents by name, for the names in the text (an agent named is a reference);
   // undefined until read: the post reads them then (compose.ts `made`).
   const named = useMemo(() => agents.byId && [...agents.byId.values()].filter(a => a.project === place.project), [agents.byId, place.project])
+  // A fresh list can arrive faster than the lookup delay. Only the ids and names affect a mention.
+  const namesKey = useMemo(() => JSON.stringify(named?.map(a => [a.id, a.name])), [named])
 
   // The names in the text's prose, for the line under the box, as the user types: the agents
   // named, and the names typed, looked up (one read for those not looked up yet). A failed
@@ -141,8 +143,8 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
       gone = true
       clearTimeout(timer)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- by the text, not by what was resolved
-  }, [text, named, place.project])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- namesKey covers named, resolved is a cache
+  }, [text, namesKey, place.project])
 
   const recipient = to === null ? undefined : to.startsWith('agent:') ? agents.byId?.get(to.slice(6)) : undefined
   // Who gets it: the role or the agent picked, or the channel's owner.
