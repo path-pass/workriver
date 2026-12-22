@@ -144,11 +144,11 @@ impl<B: AgentsStore + InputsStore + AccessStore + WorkStore + DeliveryStore + Ch
         Ok(false)
     }
 
-    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, String)>, Fault> {
+    fn texts(&self, view: &B::View<'_>, scope: &Scope, messages: &[MessageId]) -> Result<Vec<(MessageId, (String, bool))>, Fault> {
         let mut out = Vec::new();
         for batch in messages.chunks(workriver_chat::MOST_PER_PAGE as usize) {
             match self.chat.beginnings(view, scope, batch) {
-                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, m.text))),
+                Ok(got) => out.extend(got.into_iter().map(|m| (m.id, (m.text, m.long)))),
                 Err(workriver_chat::Error::Refused(r)) => return Err(Fault::new(FaultKind::Refused, r.to_string())),
                 Err(workriver_chat::Error::Fault(f)) => return Err(f),
             }

@@ -112,6 +112,10 @@ fn todo_lists_and_full_text() {
     assert!(short.ends_with(&format!("\n  | {body}\n[cut: workriver todo show {d} --full]\n")));
     let full = read_as_manager(&fx, port, &["todo", "show", d, "--full"]);
     assert!(full.ends_with(&format!("\n  | {body}終\n  | Machines:\n")));
+    ok(post(s.port, &format!("/api/todos/{d}/edit"), &user, &json!({"title": "界".repeat(100), "text": null})));
+    let line = read_as_manager(&fx, port, &["todo", "list", p]).lines().find(|l| l.starts_with(d.as_str())).unwrap().to_owned();
+    let title = &line[line.find('"').unwrap()..=line.rfind('"').unwrap()];
+    assert!(title.len() <= 256 && title.ends_with("[cut]\""), "{line}");
     for args in [&["todo", "show", "bad/id"][..], &["todo", "add", p, "--title", "t", "--size", "XL"],
         &["todo", "edit", d, "--text", "x", "--file", "-"]] {
         run(&mut agent(port, &fx.manager, args), 2);

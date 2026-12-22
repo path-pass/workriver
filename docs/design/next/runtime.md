@@ -550,16 +550,17 @@ workriver brief
 workriver chat post [--project ID | --intent ID] [--thread MESSAGE] [--to RECIPIENT] --text …
 workriver chat read (--project ID | --intent ID) [--thread MESSAGE] [--before POS] [--limit N]
 workriver intent add | edit | rank | delegate --machine M | start-again | abandon | supersede | split | done   # the manager
-workriver team finish --handoff-file F                                       # the teamlead
-workriver line add [--repository R] | edit | close --handoff-file F | reopen | drop   # the teamlead
-workriver task add | edit | assign TASK AGENT | start | deliver --note … | drop | show | list
+workriver team finish INTENT TEXT                                       # the teamlead
+workriver line add INTENT --title T [--repository R] | edit | close LINE TEXT | reopen | drop   # the teamlead
+workriver task add | edit | assign TASK AGENT | start | deliver TASK TEXT | drop | show | list
+workriver task evidence TASK --command C --result R | note TASK TEXT
 workriver task assign TASK --new NAME --harness H [--model M] [--dir D]      # the teamlead, for a blind review: makes its worker
-workriver finding decide ID accept|reject|defer --note …                     # the teamlead
+workriver finding decide ID accept|reject|defer [TEXT]                     # the teamlead
 workriver merge request LINE --branch B --sha S | withdraw ID                # the teamlead
-workriver merge done ID --sha S --how H | failed ID --note …                 # the teamlead, after merging
-workriver agent start NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
-workriver agent status | read | stop --generation G --turn N | close --generation G | resume | list
-workriver note …     workriver todo …
+workriver merge done ID --sha S --how H | failed ID TEXT                 # the teamlead, after merging
+workriver agent start INTENT NAME --harness H [--model M] [--dir D]                 # the teamlead; a task is given with `task assign`
+workriver agent show | read | stop --generation G --turn N | close --generation G | resume | list
+workriver todo …
 workriver kept [N]                                                           # list this agent's commands or show one receipt (L3)
 ```
 

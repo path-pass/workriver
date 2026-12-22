@@ -309,7 +309,7 @@ impl Row {
 fn list(path: &str, out: &mut impl Write) -> Result<(), Failure> {
     let rows: Items = serde_json::from_value(request(path, None)?).map_err(|_| client::failed())?;
     for row in rows.items {
-        if let Err(e) = writeln!(out, "{}", row.line(quoted)) { return output_error(e) }
+        if let Err(e) = writeln!(out, "{}", row.line(super::records::short)) { return output_error(e) }
     }
     Ok(())
 }

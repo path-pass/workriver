@@ -1,4 +1,7 @@
 //! The product CLI as a child process, against the machine that launched these agents.
+mod team;
+mod plan;
+mod finish;
 use super::*;
 use std::process::Output;
 
@@ -198,6 +201,35 @@ fn commands_and_permissions() {
         ("intent supersede", &["W15"]),
         ("intent split", &["W16"]),
         ("intent done", &["W17"]),
+        ("intent show", &["R4","R5","R6","R9"]),
+        ("task list", &["R7","R8"]),
+        ("task show", &["R7","R8"]),
+        ("task start", &["T8"]),
+        ("task deliver", &["T9"]),
+        ("task evidence", &["T10"]),
+        ("task note", &["T10"]),
+        ("task add", &["T5"]),
+        ("task edit", &["T5"]),
+        ("task assign", &["T6","T6a"]),
+        ("task drop", &["T7"]),
+        ("line add", &["T2"]),
+        ("line edit", &["T2"]),
+        ("line close", &["T3"]),
+        ("line drop", &["T3"]),
+        ("line reopen", &["T4"]),
+        ("agent show", &["R12","R19"]),
+        ("agent list", &["R12","R19"]),
+        ("agent start", &["T14"]),
+        ("agent stop", &["T15"]),
+        ("agent close", &["T16"]),
+        ("agent resume", &["T17"]),
+        ("agent read", &["R13"]),
+        ("finding decide", &["T11"]),
+        ("merge request", &["T12"]),
+        ("merge withdraw", &["T13"]),
+        ("merge done", &["T13a"]),
+        ("merge failed", &["T13a"]),
+        ("team finish", &["T1"]),
         ("kept", &["R25"]),
     ];
     assert_eq!(names,table.map(|(name,_)| name));
@@ -206,7 +238,14 @@ fn commands_and_permissions() {
             | Action::ReadTodos | Action::TodoWrite | Action::TodoStart | Action::ReadIntent
             | Action::IntentMake | Action::IntentEdit | Action::IntentLeadModel | Action::IntentRank
             | Action::IntentDelegate | Action::IntentStartTeam | Action::IntentAbandon | Action::IntentSupersede
-            | Action::IntentSplit | Action::IntentDone))
+            | Action::IntentSplit | Action::IntentDone
+            | Action::ReadTasks | Action::TaskStart | Action::TaskDeliver | Action::TaskAnnotate | Action::TaskWrite
+            | Action::TaskAssign | Action::TaskAssignNew | Action::TaskDrop
+            | Action::ReadTeam | Action::ReadLines | Action::ReadMerges
+            | Action::LineWrite | Action::LineEnd | Action::LineReopen
+            | Action::ReadAgent | Action::ReadLeftovers | Action::ReadOutput
+            | Action::AgentStartWorker | Action::AgentStop | Action::AgentClose | Action::AgentResume
+            | Action::FindingDecide | Action::MergeRequest | Action::MergeWithdraw | Action::MergeResult | Action::TeamFinish))
             && r.allowed.iter().any(|(who,_)| *who != Who::User)
     }).map(|r| r.id).collect();
     let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();

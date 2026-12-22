@@ -47,7 +47,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` (**a new way of the route**) | R14 |
 | `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
-| `task list INTENT [--state todo\|doing\|waiting\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
+| `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
 | `task start TASK` | `POST /api/tasks/{id}/start` | T8 |
 | `task deliver TASK TEXT [--finding 'P1 …']… [--finding-file PATH]… [--reviewed SHA]` | `POST /api/tasks/{id}/deliver` | T9 |
 | `task evidence TASK --command C --result R` | `POST /api/tasks/{id}/evidence` | T10 |
@@ -61,7 +61,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
   code, and a backtick in a shell argument would run. `--finding` is for one plain line.
 - `--before MESSAGE` reads the page strictly older than that message. `before=` takes a
   signed position (300 characters, void after a restart); `around=` holds the message.
-- A manager is refused the five `task` writes by their rows. A blind worker has this
+- A manager is refused the four `task` writes above by their rows. A blind worker has this
   table and nothing else, before its delivery and after.
 
 ### 2.2 Manager, teamlead, worker (not a blind worker)
@@ -108,7 +108,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | Command | Route | Row |
 |---|---|---|
 | `team finish INTENT TEXT` (the handoff) | `POST /api/intents/{id}/finish` | T1 |
-| `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE …` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
+| `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
 | `task add INTENT --kind implement\|review\|research\|gate --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--blind] [--cause FINDING]`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
@@ -138,9 +138,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | R16 (an attachment's bytes) | Fetching files for the recipient and giving their paths in the prompt is planned for L6 (`machines.md` section 6). The command line writes no file |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
-**To be corrected in the other files** (unit D1): permissions.md rule 9 and runtime.md 11 say `agent status`, `evidence add`,
-`note add`, `workriver note`, `--note`, `--handoff-file`: they take this section's
-spellings. runtime.md section 7: "messages that @ it and it has not answered", and its
+**To be corrected in the other files** (unit D1): runtime.md section 7: "messages that @ it and it has not answered", and its
 last bullet on long-term rules if question 2 is answered as recommended.
 sidecar.md 14.1.3's row "until then no guide is given". chat.md section 7 and
 permissions.md gain the two notices of 5.2 (W12, X3) and the boundary of section 4.
@@ -152,14 +150,24 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
 1. **A write prints one line**: the record's kind, id and state after the write, and the
    ids it made: `task ID doing`; `task ID delivered; findings ID ID`. A post's line says
    who is prompted: `message ID to agent:ID`, or `message ID to nobody: nobody is prompted`.
+   The manager chose `merge request ID merged "SHA"` with the same short quoted value
+   as a list. This is the actual commit, not the candidate. Both writes still take
+   any non-empty text for a commit. Checking full commit ids is separate work.
 2. **A read of one record prints its own text whole**: `task show` the task's text, its
    evidence and **each of its findings**; `intent show` the goal and the brief; `todo
    show` and `chat show` theirs. Past 16 KiB in all it is cut, and `--full` prints all
    of it, the findings too (`chat show` is always whole). **A message inside another
    read** (a delivery note, a handoff, a message in `chat read`) prints its first 12
-   lines, then `[cut: workriver chat show ID]`. No cut names the command it is in.
-3. **A list the route answers whole is printed whole**, one line a row, with no cap:
+   lines, then `[cut: workriver chat show ID]`. The manager chose to carry the chat's
+   `long` flag as `delivery_long` in the task detail only when true. Even a shorter
+   beginning then names the message to read. No cut names the command it is in.
+3. **A list the route answers whole is printed whole**, one line a row, with no row count limit:
    `task list` (`--state` narrows it), `agent list`, `todo list`, `intent list`.
+   The manager chose the same order and quoting for a row as in the brief. Each
+   line fits in 2 KiB. A quoted value fits in 256 bytes including escapes, quotes and
+   `[cut]` when shortened. A task reads `task ID STATE KIND [blind] [line L] [agent A] "TITLE"`.
+   Only `task show` lists the tasks it comes after. The gate result is `answered pass`
+   or `answered fail`, without the user's receipt.
 4. **A paged read prints 20** (`chat read`, `agent read`; `--limit` up to 200), oldest
    first. When older ones remain, `chat read` ends with `older: workriver chat read PLACE
    --before ID` (the oldest id printed); no count, the route gives none. `agent read` has
@@ -170,8 +178,19 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    (a name, a title, a file's name) is in quotes, line breaks and control characters
    removed. So a body cannot draw a head line of `chat read` or a section of the brief.
 6. An id is printed in full, once per record. A time is UTC, to the minute.
-7. `chat show` lists a message's files: size, type, name (quoted). Which output rows
-   `agent read` prints is settled in slice 4, from a real agent's output file.
+7. `chat show` lists a message's files: size, type, name (quoted). The manager chose the
+   fields of `agent read` from the recorded forms. Each row starts with
+   `SEQ TIME generation G turn N KIND`, followed by the phase, how it ended, state,
+   tool, level and request number when present. Show the text, title, plain text
+   output, summary, why and reason, up to twelve lines per row, then
+   `[cut: N more lines]`. Omit native requests, inputs, diffs, structured output
+   and raw frames. A large row gives `large: N bytes` for its body. An unreadable
+   one gives only `SEQ unreadable`. A stopped transfer ends with
+   `output stopped: REASON`.
+8. `agent show` includes the start error and the last close's groups of process
+   ids only as the route allows, never markers. `agent list` stays one line per
+   agent. An intent includes the team and its handoff id where allowed. Its merge
+   rows follow the brief, with any failure note quoted on the same line.
 
 **The outcomes.** L3 implements these exits in the client. The write cases
 are exercised at the client until the first write command in slice 3.
@@ -188,6 +207,7 @@ are exercised at the client until the first write command in slice 3.
 | A read without a usable answer | `the machine service did not return an answer` | 5 |
 | An answer over the client's limit | `the answer is larger than 5 MiB: read it in parts` | 5 |
 | A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
+| A team command over its route’s body budget, measured as encoded | `a body holds at most 1048576 bytes` | 2 |
 | A post over the request budget, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |

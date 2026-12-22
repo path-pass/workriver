@@ -26,7 +26,7 @@ enum Source { Remote { url: String }, Local { path: String, machine: String } }
 #[derive(Deserialize)]
 struct Intent { id: String, state: String, title: String, machine: Option<String>, cut_off: Option<bool> }
 #[derive(Deserialize)]
-struct Merge {
+pub(super) struct Merge {
     id: String, intent: String, repository: String, line: String, branch: String,
     state: String, head_sha: String, result: Option<Decision>,
 }
@@ -76,16 +76,17 @@ pub(super) fn body(text: &mut String, raw: &str) {
     }
 }
 
-fn merge(m: Merge) -> String {
+pub(super) fn merge(m: Merge, list: bool) -> String {
+    let field = if list { super::records::short } else { quoted };
     let mut row = format!("{} intent {} repository {} line {} {} sha {} {}", m.id, m.intent,
-        m.repository, m.line, quoted(m.branch), quoted(m.head_sha), m.state);
+        m.repository, m.line, field(m.branch), field(m.head_sha), m.state);
     if let Some(d) = m.result {
-        row += &format!(" result for {}", quoted(d.request_sha));
+        row += &format!(" result for {}", field(d.request_sha));
         match d.outcome {
-            Outcome::Merged { sha, how } => row += &format!(" merged {} {how}", quoted(sha)),
+            Outcome::Merged { sha, how } => row += &format!(" merged {} {how}", field(sha)),
             Outcome::Failed { note } => {
                 row += " failed";
-                body(&mut row, &note);
+                if list { row += &format!(" {}",field(note)); } else { body(&mut row, &note); }
             }
         }
     }
@@ -128,7 +129,7 @@ pub(super) fn print(value: serde_json::Value, out: &mut impl Write) -> Result<()
         let machine = i.machine.map(|m| format!(" machine {m}{}",cut(i.cut_off == Some(true)))).unwrap_or_default();
         format!("{} {} {}{machine}",i.id,i.state,quoted(i.title))
     }).collect());
-    section("Merge requests", b.merges.lines(merge).collect());
+    section("Merge requests", b.merges.lines(|m| merge(m,false)).collect());
     section("Open to-dos", b.todos.lines(|t| format!("{} {}",t.id,quoted(t.title))).collect());
     section("Waiting on the user", b.gates.lines(|g| format!("gate {} intent {} {}",g.id,g.intent,quoted(g.title)))
         .chain(b.approvals.lines(|a| format!("approval {} of agent {}",a.id,a.agent))).collect());

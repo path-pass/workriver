@@ -4,6 +4,11 @@ mod chat;
 pub(crate) mod client;
 mod guide;
 mod manager;
+mod records;
+mod task;
+mod plan;
+mod agent;
+mod finish;
 use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
@@ -18,6 +23,15 @@ struct Receipt {
     blocked: Option<String>,
 }
 
+/// `intent`: one group for the manager's commands and the team's read.
+#[derive(clap::Subcommand)]
+pub enum Intent {
+    #[command(flatten)]
+    Manager(manager::Intent),
+    #[command(flatten)]
+    Team(plan::Intent),
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     Brief,
@@ -27,7 +41,19 @@ pub enum Command {
     #[command(subcommand)]
     Todo(manager::Todo),
     #[command(subcommand)]
-    Intent(manager::Intent),
+    Intent(Intent),
+    #[command(subcommand)]
+    Task(task::Command),
+    #[command(subcommand)]
+    Line(plan::Line),
+    #[command(subcommand)]
+    Agent(agent::Command),
+    #[command(subcommand)]
+    Finding(finish::Finding),
+    #[command(subcommand)]
+    Merge(finish::Merge),
+    #[command(subcommand)]
+    Team(finish::Team),
     /// Show your commands kept on this machine.
     Kept {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
@@ -43,7 +69,14 @@ impl Command {
             Self::Brief => brief::print(request("/api/brief", None)?, &mut out),
             Self::Chat(command) => command.run(&mut out),
             Self::Todo(command) => command.run(&mut out),
-            Self::Intent(command) => command.run(&mut out),
+            Self::Intent(Intent::Manager(command)) => command.run(&mut out),
+            Self::Intent(Intent::Team(command)) => records::print(command.run()?, &mut out),
+            Self::Task(command) => records::print(command.run()?, &mut out),
+            Self::Line(command) => records::print(command.run()?, &mut out),
+            Self::Agent(command) => records::print(command.run()?, &mut out),
+            Self::Finding(command) => records::print(command.run()?, &mut out),
+            Self::Merge(command) => records::print(command.run()?, &mut out),
+            Self::Team(command) => records::print(command.run()?, &mut out),
             Self::Kept { n } => kept(n, &mut out),
         }
     }
