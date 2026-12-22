@@ -12,10 +12,12 @@
 mod common;
 
 
+use std::collections::HashSet;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::daemon::{Daemon, Got};
@@ -148,11 +150,13 @@ impl Instance {
     }
 
     /// The first listing must include even the processes whose absence from the outcome
-    /// we assert. A held leader alone could be reported without ever having been listed.
+    /// we assert. Each later listing must show every target still alive at that look.
     fn check_tree(&self, child: &Started, targets: &[(u32, u64)]) {
         let log = std::fs::read_to_string(self.dir.join("sidecar.log")).unwrap();
-        let first = log.lines().find_map(|line| line.strip_prefix("test tree ")).expect("the host did not list the test tree");
-        let seen: Vec<(u32, u64)> = serde_json::from_str(first).unwrap();
+        type Pairs = Vec<(u32, u64)>;
+        let mut listings = log.lines().filter_map(|line| line.strip_prefix("test tree "))
+            .map(|line| serde_json::from_str::<(Pairs, Pairs)>(line).unwrap());
+        let (seen, _) = listings.next().expect("the host did not list the test tree");
         for pid in [std::process::id(), child.id()] {
             assert!(seen.iter().any(|&(p, _)| p == pid), "missing {pid} in {seen:?}");
         }
@@ -160,6 +164,12 @@ impl Instance {
             assert!(seen.contains(target), "missing {target:?} in {seen:?}");
         }
         assert_eq!(seen.len(), targets.len() + 2, "{seen:?}");
+        for (i, (rows, gone)) in listings.enumerate() {
+            let missing: Vec<_> = targets.iter()
+                .filter(|pair| !rows.contains(pair) && !gone.contains(pair))
+                .collect();
+            assert!(missing.is_empty(), "listing {} lacks live {missing:?}: {rows:?}, first: {seen:?}, targets: {targets:?}", i + 1);
+        }
     }
 
     /// Every row of the file, page by page.
@@ -1114,11 +1124,15 @@ use workriver_sidecar::protocol::{CloseOutcome, Process};
 
 /// T1, T2, T5, T9 and L3 require a complete look. Limit only the listing to this test's
 /// processes, keeping the real parent links and every read and signal through Until.
-struct TestTree(Until, u32);
+struct TestTree {
+    real: Until,
+    root: u32,
+    seen: Arc<Mutex<HashSet<(u32, u64)>>>,
+}
 
 impl TestTree {
     fn retain<R: Linked>(&self, rows: &mut Vec<R>) {
-        let mut tree = std::collections::HashSet::from([self.1]);
+        let mut tree = HashSet::from([self.root]);
         loop {
             let before = tree.len();
             for r in rows.iter() {
@@ -1130,15 +1144,22 @@ impl TestTree {
                 break;
             }
         }
-        rows.retain(|r| tree.contains(&r.pid()));
-        let seen: Vec<_> = rows.iter().map(|r| (r.pid(), r.start())).collect();
-        eprintln!("test tree {}", serde_json::to_string(&seen).unwrap());
+        // A survivor can lose its link to the test when the harness exits.
+        let mut seen = self.seen.lock().unwrap();
+        rows.retain(|r| tree.contains(&r.pid()) || seen.contains(&(r.pid(), r.start())));
+        let kept: Vec<_> = rows.iter().map(|r| (r.pid(), r.start())).collect();
+        // Check missing identities now, before more targets can exit while the close finishes.
+        let gone: Vec<_> = seen.iter().copied()
+            .filter(|&(pid, start)| !kept.contains(&(pid, start)) && !still(pid, start))
+            .collect();
+        seen.extend(kept.iter().copied());
+        eprintln!("test tree {}", serde_json::to_string(&(kept, gone)).unwrap());
     }
 }
 
 impl Table for TestTree {
     fn listing(&self, by: Option<Instant>) -> std::io::Result<Listed> {
-        let mut listed = self.0.listing(by)?;
+        let mut listed = self.real.listing(by)?;
         match &mut listed {
             Listed::Whole(rows) => self.retain(rows),
             Listed::Rows(rows) => self.retain(rows),
@@ -1146,30 +1167,30 @@ impl Table for TestTree {
         Ok(listed)
     }
     fn list(&self, by: Option<Instant>) -> std::io::Result<Vec<workriver_sidecar::process::Row>> {
-        let mut rows = self.0.list(by)?;
+        let mut rows = self.real.list(by)?;
         self.retain(&mut rows);
         Ok(rows)
     }
     fn boot(&self) -> std::io::Result<String> {
-        self.0.boot()
+        self.real.boot()
     }
     fn row(&self, pid: u32) -> std::io::Result<Option<workriver_sidecar::process::Row>> {
-        self.0.row(pid)
+        self.real.row(pid)
     }
     fn env(&self, pid: u32, names: &[&str]) -> Env {
-        self.0.env(pid, names)
+        self.real.env(pid, names)
     }
     fn holds(&self, pid: u32, file: FileId) -> std::io::Result<Holds> {
-        self.0.holds(pid, file)
+        self.real.holds(pid, file)
     }
     fn hold(&self, pid: u32) -> Result<Hold, NoHold> {
-        self.0.hold(pid)
+        self.real.hold(pid)
     }
     fn signal(&self, hold: &Hold, sig: libc::c_int) -> std::io::Result<bool> {
-        self.0.signal(hold, sig)
+        self.real.signal(hold, sig)
     }
     fn signal_child(&self, pid: u32, sig: libc::c_int) -> std::io::Result<bool> {
-        self.0.signal_child(pid, sig)
+        self.real.signal_child(pid, sig)
     }
 }
 
@@ -1711,7 +1732,11 @@ fn main() {
             if args.get(3).is_some_and(|a| a == "--test-tree") {
                 let root = args[4].parse().unwrap();
                 let home = dir.parent().unwrap().parent().unwrap();
-                workriver_sidecar::host::tied::table_by(home, std::sync::Arc::new(move |by| Box::new(TestTree(Until(by), root))));
+                // The host asks for a fresh table at each look.
+                let seen = Arc::new(Mutex::new(HashSet::new()));
+                workriver_sidecar::host::tied::table_by(home, Arc::new(move |by| {
+                    Box::new(TestTree { real: Until(by), root, seen: Arc::clone(&seen) })
+                }));
             }
             std::process::exit(workriver_sidecar::testing::program::host(dir, workriver_sidecar::testing::program::lock_fd(&args)));
         }
