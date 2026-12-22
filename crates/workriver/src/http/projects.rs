@@ -192,8 +192,8 @@ async fn repositories(State(e): State<Arc<Entry>>, called: Called, Path(id): Pat
     .await
 }
 
-/// R4's two lists of a project's intents, whole: under way (the sidebar, R1 and R4: the
-/// user's alone) and ended.
+/// R4's two lists of a project's intents, whole: under way and ended. Only the
+/// separate sidebar adds the user's needs-you counts.
 fn intents_in(e: &Entry, called: &Called, project: &ProjectId, phase: Phase) -> Answer<Items<Intent>> {
     let b = e.parts.b;
     let all = b.read(|v| work::intents_of(b, v, &called.caller, project, Some(phase)))?;
@@ -233,13 +233,15 @@ async fn sidebar(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<Str
     .await
 }
 
-/// `GET /api/projects/{id}/intents?state=ended` (R4).
+/// `GET /api/projects/{id}/intents` (R4).
 async fn intents(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, Query(q): Params) -> Answer<Items<Intent>> {
     let id = project_id(&id)?;
-    if q.get("state").map(String::as_str) != Some("ended") {
-        return Err(Refusal::invalid("http.bad_state", "this list is of `state=ended`; those under way are the sidebar"));
-    }
-    blocking(move || intents_in(&e, &called, &id, Phase::Ended)).await
+    let phase = match q.get("state").map(String::as_str) {
+        Some("under_way") => Phase::UnderWay,
+        Some("ended") => Phase::Ended,
+        _ => return Err(Refusal::invalid("http.bad_state", "name the list: `state=under_way` or `state=ended`")),
+    };
+    blocking(move || intents_in(&e, &called, &id, phase)).await
 }
 
 /// `GET /api/projects/{id}/merges` (R9): every request of the project by its intent's rank,

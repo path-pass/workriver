@@ -76,9 +76,9 @@ model and its text. This replaces `--note` and `--handoff-file` of
 
 | Command | Route | Row |
 |---|---|---|
-| `intent list PROJECT [--ended]` | `GET /api/projects/{id}/intents` | R4 |
+| `intent list PROJECT [--ended]` | `GET /api/projects/{id}/intents` with `state=under_way` or `state=ended` | R4 |
 | `todo list PROJECT [--archived]`, `todo show TODO [--full]` | `GET /api/projects/{id}/todos`, `GET /api/todos/{id}` | R21 |
-| `todo add PROJECT --title T [TEXT] [--size S\|M\|L]`, `todo edit TODO …` | `POST /api/projects/{id}/todos`, `/api/todos/{id}/edit` | W18 |
+| `todo add PROJECT --title T [TEXT] [--size S\|M\|L]`, `todo edit TODO [--title T] [TEXT] [--size S\|M\|L]` | `POST /api/projects/{id}/todos`, `/api/todos/{id}/edit` | W18 |
 | `todo rank TODO N`, `todo archive TODO`, `todo restore TODO` | `POST /api/todos/{id}/rank`, `/archive`, `/restore` | W18 |
 | `todo start TODO` | `POST /api/todos/{id}/start` | W18a |
 | `intent add PROJECT --title T TEXT [--size …]` (the text is the goal) | `POST /api/projects/{id}/intents` | W8 |
@@ -90,6 +90,15 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | `intent abandon INTENT [TEXT]` | `POST /api/intents/{id}/abandon` | W14 |
 | `intent supersede INTENT --title T TEXT [--note-file F]` (the new goal; the note on the old intent), `intent split INTENT --title T TEXT` | `POST /api/intents/{id}/supersede`, `/split` | W15, W16 |
 | `intent done INTENT [TEXT]` | `POST /api/intents/{id}/done` | W17 |
+
+The manager chose to keep omitted fields on edits. There is no command
+to clear a size. The manager kept the brief's field order on lists. A
+to-do prints its id, quoted title, state, rank, size if set and intent
+if started. Its detail has the same head and its text below. The 16 KiB
+limit counts the title and text together. An intent prints its id,
+state, quoted title, machine if set, display number, rank and size if set.
+Both lists print every row in the order received. Under way means drafts
+and delegated intents. This R4 read gives no counts from the user's sidebar.
 
 `intent lead` is its own command: two routes are two commands (rule 4). The `TEXT` of
 `abandon` and `done` is the route's `note`.

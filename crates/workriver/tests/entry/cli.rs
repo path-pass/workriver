@@ -178,11 +178,21 @@ fn commands_and_permissions() {
         ("brief", &["R18"][..]),
         ("guide", &[]),
         ("chat post", &["W23","T18","T19"]),
+        ("todo list", &["R21"]),
+        ("todo show", &["R21"]),
+        ("todo add", &["W18"]),
+        ("todo edit", &["W18"]),
+        ("todo rank", &["W18"]),
+        ("todo archive", &["W18"]),
+        ("todo restore", &["W18"]),
+        ("todo start", &["W18a"]),
+        ("intent list", &["R4"]),
         ("kept", &["R25"]),
     ];
     assert_eq!(names,table.map(|(name,_)| name));
     let agent_rows: Vec<_> = rows().iter().filter(|r| {
-        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief))
+        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief
+            | Action::ReadTodos | Action::TodoWrite | Action::TodoStart | Action::ReadIntent))
             && r.allowed.iter().any(|(who,_)| *who != Who::User)
     }).map(|r| r.id).collect();
     let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();
@@ -451,3 +461,6 @@ fn oversized_post_answer_is_unknown() {
     assert_eq!(lose_answer(port,&fx.teamlead,&args,true),
         "result unknown. Check workriver kept before sending another command.\n");
 }
+
+#[path = "manager.rs"]
+mod manager;
