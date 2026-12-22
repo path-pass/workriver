@@ -384,7 +384,7 @@ def send(st, a):
         st["archives"][name] = f"an archive of {name}"
         sha = hashlib.sha256(st["archives"][name].encode()).hexdigest()
         code = {"PASS": 0, "FAIL": 1, "STOPPED": 3}[v]
-        out = "\n".join([f"run: verdict controls {v}", "run: signin 2.1.340-product return_in_place alive=yes next=in_place",
+        out = "\n".join([f"run: verdict controls {v}", "run: signin 2.1.354-product return_in_place alive=yes next=in_place",
                          f"run: evidence {name} sha256 {sha}", f"run: exit {code}"])
         status = "Success" if code == 0 else "Failed"
     elif "run.sh" in text:

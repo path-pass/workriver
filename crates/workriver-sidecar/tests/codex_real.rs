@@ -6,7 +6,7 @@
 //! against a scripted Responses stream on 127.0.0.1 (`codex/stream.rs`), in a temporary
 //! `HOME` and `CODEX_HOME` (`codex/home.rs`): no model, no network, no account, nothing of the
 //! user's own Codex directory read. Each case's doc says: given, expected (what the design file
-//! assumes), and what 0.174.0 does.
+//! assumes), and what the measured version does.
 //!
 //! A case states points (`codex/point.rs`): each an expectation stated up front in parts, and a
 //! verdict computed only from the frames the binary sent, named by request, item and turn id:
@@ -132,8 +132,8 @@ fn once(first: Vec<Value>) -> Script {
 
 // ---- M1 ---------------------------------------------------------------------------------
 
-/// One row of `every_case_can_fail`: a point (of 0.174.0's list), what its judge gives of
-/// frames as 0.174.0 sent them, and of frames in which the behaviour is otherwise, which must
+/// One row of `every_case_can_fail`: a measured point, what its judge gives of
+/// frames as Codex sent them, and of frames in which the behaviour is otherwise, which must
 /// be `becomes`.
 struct Counter {
     case: &'static str,
@@ -2165,6 +2165,80 @@ fn counter_m21() -> Vec<Counter> {
     ]
 }
 
+// ---- Automatic compaction (5.4) ----------------------------------------------------------
+
+/// Given a limit of 32768 and that usage on the third reply, expect a compaction item
+/// in the fourth turn, no legacy notification and a fifth turn on the same thread.
+/// 0.179.0 did all three. Only the binary supplies the compaction frames.
+fn compaction_at_the_automatic_limit(case: &Case) {
+    let script = Box::new(|c: &Call| {
+        let input = if c.n == 2 { 32767 } else { 1 };
+        stream::items_with_input(&format!("resp_{}", c.n), vec![stream::message(&format!("msg_{}", c.n), "done")], input)
+    });
+    let cfg = Config { top: "model_auto_compact_token_limit = 32768", ..Config::default() };
+    let mut r = run(case, script, cfg);
+    let thread = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
+    let mut prompt = |action: &str| {
+        let from = r.codex.mark();
+        let id = turn(&mut r.codex, &thread, "Next.", action);
+        let (_, end) = r.codex.turn_end(from, Some(&id), STEP).unwrap_or_else(|| point::broken("the turn did not end"));
+        if end["params"]["turn"]["status"] != "completed" {
+            point::broken(end);
+        }
+        id
+    };
+    for action in ["one", "two", "three"] {
+        prompt(action);
+    }
+    let fourth = prompt("four");
+    let fifth = prompt("five");
+    case.point(judge_compaction(&r.codex.close(), &thread, &fourth, &fifth));
+}
+
+/// The two item frames must name the same item in the fourth turn of this thread.
+fn judge_compaction(frames: &[Value], thread: &str, fourth: &str, fifth: &str) -> Point {
+    let f = Frames(frames);
+    let stage = |m: &str| f.find(0, |x| method(x) == m && str_at(x, "/params/item/type") == "contextCompaction"
+        && str_at(x, "/params/threadId") == thread && str_at(x, "/params/turnId") == fourth);
+    let start = stage("item/started");
+    let end = stage("item/completed");
+    let id = |(_, x)| str_at(x, "/params/item/id");
+    let same_id = start.zip(end).map(|(a, b)| !id(a).is_empty() && id(a) == id(b));
+    let done = f.turn_end(fourth);
+    let next = f.turn_end(fifth);
+    Point::new("automatic compaction in turn four, then another turn")
+        .part("item/started before item/completed", Seen::before(start.map(|s| s.0), end.map(|e| e.0)))
+        .part("same item id", Seen::eq(same_id, true))
+        .part("item before turn end", Seen::before(end.map(|e| e.0), done.map(|d| d.0)))
+        .part("no thread/compacted", Seen::eq(Some(f.find(0, |x| method(x) == "thread/compacted").is_none()), true))
+        .part("fourth turn", Seen::eq(done.map(|d| d.1), "completed"))
+        .part("fifth turn", Seen::eq(next.map(|n| n.1), "completed"))
+        .part("in order", Seen::before(done.map(|d| d.0), next.map(|n| n.0)))
+}
+
+fn counter_compaction() -> Vec<Counter> {
+    let item = |m| nf(m, json!({"threadId":"th", "turnId":"four", "item":{"type":"contextCompaction", "id":"cc"}}));
+    let base = vec![item("item/started"), item("item/completed"), turn_done("four", "completed"), turn_done("five", "completed")];
+    let judge = |frames: &[Value]| judge_compaction(frames, "th", "four", "five");
+    let point = judge(&base);
+    let change = |why: &str, edit: fn(&mut Vec<Value>), becomes| {
+        let mut frames = base.clone();
+        edit(&mut frames);
+        row("compaction", &point.name, why, point.verdict(), judge(&frames).verdict(), becomes)
+    };
+    vec![
+        change("reversed", |v| v.swap(0, 1), NotFound),
+        change("another thread", |v| v[0]["params"]["threadId"] = json!("other"), Unknown),
+        change("another turn", |v| v[1]["params"]["turnId"] = json!("other"), Unknown),
+        change("another item", |v| v[1]["params"]["item"]["id"] = json!("other"), NotFound),
+        change("also notified", |v| v.insert(2, nf("thread/compacted", json!({"threadId":"th", "turnId":"four"}))), NotFound),
+        change("fourth failed", |v| v[2] = turn_done("four", "failed"), NotFound),
+        change("fifth failed", |v| v[3] = turn_done("five", "failed"), NotFound),
+        change("item after the turn's end", |v| v.swap(1, 2), NotFound),
+        change("turns out of order", |v| v.swap(2, 3), NotFound),
+    ]
+}
+
 // ---- Q0 to Q4 ---------------------------------------------------------------------------
 
 /// The question feature, set at the thread's start as N2.0 set it.
@@ -2922,6 +2996,7 @@ fn cases() -> Vec<(&'static str, Test)> {
         ("m19_tool_environment", m19_tool_environment),
         ("m20_retry_action", m20_retry_action),
         ("m21_review_timeout", m21_review_timeout),
+        ("compaction_at_the_automatic_limit", compaction_at_the_automatic_limit),
         ("q0_question_without_the_feature", q0_question_without_the_feature),
         ("q1_question_with_the_feature", q1_question_with_the_feature),
         ("q2_question_unanswered", q2_question_unanswered),
@@ -3069,12 +3144,12 @@ fn counter_d6() -> Vec<Counter> {
         .collect()
 }
 
-/// Every counter-frame of every case: frames, fed to the case's own judge, as 0.174.0 sent
+/// Every counter-frame of every case: frames, fed to the case's own judge, as Codex sent
 /// them and in which the behaviour is otherwise.
 fn counters() -> Vec<Counter> {
     [
         counter_m1(), counter_m2(), counter_m3(), counter_m4(), counter_m5(), counter_m6(), counter_m7(), counter_m8(), counter_m9(), counter_m10(), counter_m11(), counter_m12(),
-        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_d6(),
+        counter_answered(), counter_m16(), counter_m17(), counter_m18(), counter_m19(), counter_m20(), counter_m21(), counter_compaction(), counter_d6(),
         counter_q0(), counter_q1(), counter_q2(), counter_q3(), counter_q4(), counter_f0(),
         codex::product::counters(),
         codex::asks::counters(),
@@ -3085,7 +3160,7 @@ fn counters() -> Vec<Counter> {
     .collect()
 }
 
-/// Every point can fail, by 0.174.0's list (the version the counter-frames copy): each point
+/// Every point can fail, across the measured lists: each point
 /// marked checked has rows; each row's frames as measured give the list's verdict through the
 /// case's own judge, and its frames otherwise give the other verdict it states (or, for frames
 /// the judge must not read, the same one; every checked point has at least one row that
@@ -3094,10 +3169,10 @@ fn counters() -> Vec<Counter> {
 fn every_case_can_fail() -> Result<(), String> {
     use codex::expected::{Kind, VERSIONS};
     let rows = counters();
-    let (_, list) = VERSIONS.iter().find(|(v, _)| *v == "0.174.0").ok_or("no list of 0.174.0")?;
+    let list = VERSIONS.iter().flat_map(|(_, groups)| groups.iter().copied().flatten());
     let short = |c: &str| c.split('_').next().unwrap_or("").to_string();
     let mut bad = Vec::new();
-    for (case, point, verdict, kind) in list.iter() {
+    for (case, point, verdict, kind) in list.clone() {
         let mine: Vec<&Counter> = rows.iter().filter(|r| r.case == short(case) && r.point == *point).collect();
         match kind {
             Kind::Baseline if !mine.is_empty() => bad.push(format!("{case} / {point}: marked baseline only, yet it has counter-frames")),
@@ -3119,7 +3194,7 @@ fn every_case_can_fail() -> Result<(), String> {
         }
     }
     for r in &rows {
-        if !list.iter().any(|(c, p, ..)| short(c) == r.case && *p == r.point) {
+        if !list.clone().any(|(c, p, ..)| short(c) == r.case && *p == r.point) {
             bad.push(format!("{} / {}: a row for a point the list does not have", r.case, r.point));
         }
     }

@@ -500,6 +500,121 @@ fn t6_the_end_has_the_last_usage_and_diff() {
     }
 }
 
+// Compaction (Lines). The item is from codex_real's compaction_at_the_automatic_limit
+// on 0.179.0. The deprecated notification is from its schema. The mixed orders are ours.
+fn compaction(stage: &str, turn: &str, id: &str) -> Value {
+    let mut line = item(stage, turn, json!({"type": "contextCompaction", "id": id}));
+    line["params"][format!("{stage}AtMs")] = json!(if stage == "started" { 10 } else { 20 });
+    line
+}
+
+fn compacted(turn: &str) -> Value {
+    nf("thread/compacted", json!({"threadId": "th1", "turnId": turn}))
+}
+
+fn compacting() -> Lines {
+    let mut l = rig(launch(None, None));
+    l.up("0.179.0");
+    l.prompt("p1", "Next.");
+    l.started_as("t1");
+    l.line(started("t1"));
+    l.line(echo("started", "p1", "t1"));
+    l
+}
+
+fn check_compactions(l: &mut Lines, count: usize) {
+    l.flush();
+    assert_eq!((l.rows("compacted").len(), l.rows("other").len()), (count, 0), "(compacted, other)");
+    assert_eq!(l.r.sent.iter().filter(|f| matches!(f, ToDaemon::Compacted { .. })).count(), count);
+}
+
+/// Red if the item counts at its start, becomes other, or marks the message as having an effect.
+#[test]
+fn compaction_item_counts_at_completion_without_changing_the_turn() {
+    let mut l = compacting();
+    l.line(compaction("started", "t1", "c1"));
+    check_compactions(&mut l, 0);
+    l.line(compaction("completed", "t1", "c1"));
+    check_compactions(&mut l, 1);
+    assert_eq!(l.state("p1"), "begun");
+    l.line(spoke("t1"));
+    l.line(item("completed", "t1", json!({"type": "agentMessage", "id": "msg-t1", "text": "OK"})));
+    l.line(completed("t1", "completed"));
+    assert_eq!(l.state("p1"), "effect");
+    assert!(matches!(l.r.turn_ends()[..], [ToDaemon::TurnEnded { why: None, .. }]));
+    check_compactions(&mut l, 1);
+}
+
+/// Control. Red if the adapter drops the legacy notification or combines two of them.
+#[test]
+fn compaction_notification_alone_still_counts() {
+    let mut l = compacting();
+    l.line(compacted("t1"));
+    check_compactions(&mut l, 1);
+    l.line(compacted("t1"));
+    check_compactions(&mut l, 2);
+}
+
+/// Red if the legacy notification counts again after the completed item.
+#[test]
+fn compaction_item_then_notification_counts_once() {
+    let mut l = compacting();
+    l.line(compaction("completed", "t1", "c1"));
+    l.line(compacted("t1"));
+    check_compactions(&mut l, 1);
+}
+
+/// Red if the completed item counts again after the legacy notification.
+#[test]
+fn compaction_notification_then_item_counts_once() {
+    let mut l = compacting();
+    l.line(compaction("started", "t1", "c1"));
+    l.line(compacted("t1"));
+    check_compactions(&mut l, 1);
+    l.line(compaction("completed", "t1", "c1"));
+    check_compactions(&mut l, 1);
+}
+
+/// Control. Red if the adapter counts the start of an item that never completes.
+#[test]
+fn compaction_left_unfinished_when_the_turn_fails_does_not_count() {
+    let mut l = compacting();
+    l.line(compaction("started", "t1", "c1"));
+    l.line(completed("t1", "failed"));
+    check_compactions(&mut l, 0);
+}
+
+/// Red if a report in one turn cancels a report in the next.
+#[test]
+fn compactions_in_different_turns_count_even_when_the_form_changes() {
+    let mut l = compacting();
+    l.line(compacted("t1"));
+    l.line(completed("t1", "completed"));
+    l.line(started("t2"));
+    l.line(compaction("completed", "t2", "c2"));
+    check_compactions(&mut l, 2);
+}
+
+/// Red if the adapter pairs by turn id alone.
+#[test]
+fn compactions_in_distinct_threads_do_not_pair_on_turn_id_alone() {
+    let mut l = compacting();
+    l.line(nf("thread/compacted", json!({"threadId": "th2", "turnId": "t1"})));
+    l.line(compaction("completed", "t1", "c1"));
+    check_compactions(&mut l, 2);
+}
+
+/// Red if a flag per turn loses the second item or the notification counts a third time.
+#[test]
+fn compaction_items_in_one_turn_count_separately_despite_a_legacy_report() {
+    let mut l = compacting();
+    for id in ["c1", "c2"] {
+        l.line(compaction("completed", "t1", id));
+    }
+    l.line(compacted("t1"));
+    check_compactions(&mut l, 2);
+}
+
 // ---- T7 ---------------------------------------------------------------------------------
 
 /// T7 (Lines; M12's shapes for the error and the refused read; the read's success shape is the
