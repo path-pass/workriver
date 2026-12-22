@@ -364,7 +364,7 @@ query parameters. Only a manager gets an answer today. The user has no R18
 grant. Other agents get a refusal until their own briefs are built. The CLI
 will print the JSON under section 3.
 
-The manager settled two details. The service takes one snapshot of its connected
+The manager settled three details. The service takes one snapshot of its connected
 machines during the read and uses it for every machine and intent. A connection
 lost just afterwards still appears connected in this answer. Merge requests
 come only from intents under way. The last ten posts of the project channel
@@ -379,11 +379,18 @@ The cut keeps whole characters. Ids stay whole. Each row takes at most 2 KiB.
 There are no embedded bodies in this role. Allowing 32 KiB for the caller,
 project and framing gives (9 × 30 + 10) × 2 + 32 = 592 KiB at most.
 
+Repositories are in creation order then id, intents by rank then number and
+id, merge requests in that intent order then by request id, open to-dos by
+rank then id, gates and approvals oldest first, machines by name then id,
+harnesses in machine order then by harness name, `waiting` in delivery order
+and `recent` from oldest to newest.
+
 The content follows [runtime.md](runtime.md) section 7's table, with these details.
 
 - "Messages that @ it and it has not answered" is dropped: that is not tracked (README
-  section 10, item 16). The brief has what waits for the caller (its deliveries not
-  ended) and its channel's last 10 messages, **each as its head and first line only**.
+  section 10, item 16). The `waiting` list holds only the caller's unfinished message
+  deliveries. The brief shows these messages and the channel's last 10 posts,
+  **each as its head and first line only**.
 - A repository is printed with its id; a teamlead's brief names the harnesses installed
   on its machine; a manager's the project's model settings.
 - **The agents are listed whole, each with its present state**: that list is what a role
