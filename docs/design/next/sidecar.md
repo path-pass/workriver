@@ -3378,8 +3378,7 @@ section 5). What is Codex's of it:
   can start again what it needs). `dead` asks only that the sidecar and the harness are
   gone. A tool's process can outlive both (measured: a foreground tool process was alive
   2 s after its app-server was killed, in its own group), so a build, a script that edits
-  files or a server on a port may still run in the worktree when the next start
-  resumes the session.
+  files or a server on a port may still run in the worktree when the next start begins.
   - **Before every spawn of an agent, what its earlier starts left is swept** (the
     user's decision 144): one rule for a recovery, a worker's resume and the user's own
     start after a close; how the start before ended, by a death or by a recorded
