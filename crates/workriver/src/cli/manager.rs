@@ -176,9 +176,13 @@ fn read(path: &Path) -> Result<String, Failure> {
     } else {
         Box::new(std::fs::File::open(path).map_err(failed)?)
     };
-    // Leave the route to refuse an oversized body. Never send a truncated field that fits.
+    // Never send a truncated field: a text over the body's budget is refused here.
+    let most = crate::http::answer::BODY_MOST;
     let mut bytes = Vec::new();
-    input.take(crate::http::answer::BODY_MOST as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
+    input.take(most as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
+    if bytes.len() > most {
+        return Err((2, format!("{} is larger than {} MiB, the most one request takes", path.display(), most >> 20)))
+    }
     String::from_utf8(bytes).map_err(|e| failed(io::Error::new(io::ErrorKind::InvalidData, e)))
 }
 

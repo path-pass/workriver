@@ -139,6 +139,8 @@ fn manager_intents_lists() {
     assert_eq!(ids(&rows), ids(&under_way));
     assert!(rows.iter().all(|r| r.get("needs").is_none()));
     assert_eq!(get(s.port, &active, &fx.teamlead).status, 403);
+    let other = format!("/api/projects/{}/intents?state=under_way", fx.ended_project.as_str());
+    assert_eq!(get(s.port, &other, &fx.manager).status, 403);
     for query in ["", "?state=all"] {
         let bad = get(s.port, &format!("{path}{query}"), &fx.manager);
         assert_eq!(bad.code(), "http.bad_state");
@@ -298,4 +300,13 @@ fn manager_intents_text_and_options() {
         let error = run(&mut cli(&[&["intent"][..], args].concat()), 2);
         assert_eq!(error, "use standard input only once\n");
     }
+    let tmp = TempDir::new().unwrap();
+    let file = tmp.path().join("big");
+    let most = workriver::http::answer::BODY_MOST;
+    let errors = ["a", "終"].map(|c| {
+        std::fs::write(&file, c.repeat(most / c.len() + 1)).unwrap();
+        run(&mut cli(&["intent", "add", i, "--title", "t", "--file", file.to_str().unwrap()]), 2)
+    });
+    let expected = format!("{} is larger than {} MiB, the most one request takes\n", file.display(), most >> 20);
+    assert_eq!(errors, [expected.clone(), expected]);
 }

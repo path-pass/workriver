@@ -1090,7 +1090,7 @@ fn never_an_empty_list() {
     let p = fx.w.project.as_str();
     let c = store(&fx);
     c.execute_batch("DROP TABLE intent; DROP TABLE todo").unwrap();
-    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/intents?state=ended"), format!("/api/projects/{p}/merges"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
+    for path in [format!("/api/projects/{p}/sidebar"), format!("/api/projects/{p}/intents?state=ended"), format!("/api/projects/{p}/intents?state=under_way"), format!("/api/projects/{p}/merges"), format!("/api/projects/{p}/todos"), format!("/api/projects/{p}/todos?state=archived")] {
         let a = get(s.port, &path, &user);
         assert!(a.status >= 500, "{path}: {} {}", a.status, a.body);
         assert!(a.json().get("items").is_none(), "{path}: a failed read is not an empty list");
@@ -1356,6 +1356,7 @@ fn each_read_route_answers_its_rows_principals() {
         ("/api/projects".into(), [200, 403, 403, 403]),
         (format!("/api/projects/{p}/sidebar"), [200, 403, 403, 403]),
         (format!("/api/projects/{p}/intents?state=ended"), [200, 200, 403, 403]),
+        (format!("/api/projects/{p}/intents?state=under_way"), [200, 200, 403, 403]),
         (format!("/api/projects/{p}/repositories"), [200, 200, 200, 403]),
         (format!("/api/projects/{p}/merges"), [200, 200, 403, 403]),
         (format!("/api/intents/{i}"), [200, 200, 200, 403]),
