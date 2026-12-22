@@ -252,6 +252,40 @@ it('recognises its own scroll even when the list grows again before the event', 
   })
 })
 
+it('a key pressed between our write and its scroll event is not swallowed', async () => {
+  await withPrepend(async (list, scroll) => {
+    // a reply grows: we follow to 1063
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1700 })
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+    // the reader presses PageUp before our scroll event arrives; its smooth scroll lands a frame later
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    scroll(1063) // our echo
+    scroll(1000) // the key's scroll lands
+    expect(list.scrollTop).toBe(1000)
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1800 })
+    replay!.measured?.(1800)
+    expect(list.scrollTop).toBe(1000)
+  })
+})
+
+it.each(['pointerdown', 'touchstart'])('keeps a drag begun with %s between our write and its scroll event', async start => {
+  await withPrepend(async (list, scroll) => {
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1700 })
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+    list.dispatchEvent(start === 'pointerdown' ? new PointerEvent(start) : new Event(start))
+    scroll(1063)
+    if (start === 'touchstart') list.dispatchEvent(new Event('touchmove'))
+    scroll(1000)
+    if (start === 'pointerdown') window.dispatchEvent(new PointerEvent('pointerup'))
+    expect(list.scrollTop).toBe(1000)
+    Object.defineProperty(list, 'scrollHeight', { value: 1800 })
+    replay!.measured?.(1800)
+    expect(list.scrollTop).toBe(1000)
+  })
+})
+
 it('lets go if the resize sees the reader move before the scroll event arrives', async () => {
   await withPrepend(async (list, scroll, prepend) => {
     list.dispatchEvent(new WheelEvent('wheel', { deltaY: -150 }))

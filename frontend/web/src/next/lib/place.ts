@@ -30,7 +30,11 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
     // At the end, a downward wheel turn or key cannot move the reader away.
     const input = (e: Event) => {
       if (e.type === 'touchmove') touchTop ??= scroller.scrollTop
-      else if (place.current.at !== 'bottom' || (scroller.scrollTop > 0 && (!(e instanceof WheelEvent) || e.deltaY < 0))) moved ??= scroller.scrollTop
+      else if (place.current.at !== 'bottom' || (scroller.scrollTop > 0 && (!(e instanceof WheelEvent) || e.deltaY < 0))) {
+        moved ??= scroller.scrollTop
+        // Input after our write: the next scroll event may carry its move, not only our echo.
+        wrote = null
+      }
     }
     const key = (e: KeyboardEvent) => {
       const up = e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home' || (e.key === ' ' && e.shiftKey)
