@@ -15,6 +15,11 @@ use super::wire::{self, Call};
 use crate::adapter::{Fact, HarnessEnd, Out, UnusableOf};
 use crate::launch::Guide;
 
+pub(super) enum Compaction {
+    Item,
+    Legacy,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Turns {
     /// Every harness turn named so far: a later frame of it names nothing again (5.2).
@@ -31,9 +36,28 @@ pub(super) struct Turns {
     /// The last usage and diff each running turn reported (5.4).
     usage: HashMap<String, Value>,
     diff: HashMap<String, Value>,
+    /// Completed items and legacy notifications per running (thread, turn) (5.4).
+    compactions: HashMap<(String, String), (usize, usize)>,
 }
 
 impl Turns {
+    /// Pair the two forms one for one. Only the item has an id, so the protocol cannot
+    /// distinguish a duplicate from two different compactions in one turn reported one
+    /// in each form. The manager accepted counting those two as one: an undercount in
+    /// a case nobody has seen is preferable to a double count.
+    pub(super) fn compacted(&mut self, params: &Value, form: Compaction) -> Option<Fact> {
+        let (Some(thread), Some(turn)) = (params["threadId"].as_str(), params["turnId"].as_str()) else {
+            return Some(Fact::Compacted);
+        };
+        let (items, legacy) = self.compactions.entry((thread.to_owned(), turn.to_owned())).or_default();
+        let (this, other) = match form {
+            Compaction::Item => (items, legacy),
+            Compaction::Legacy => (legacy, items),
+        };
+        *this += 1;
+        (*this > *other).then_some(Fact::Compacted)
+    }
+
     /// Whether `turn` is named now for the first time; it is then the tip.
     fn named(&mut self, turn: &str) -> bool {
         let new = !turn.is_empty() && self.named.insert(turn.to_owned());
@@ -120,6 +144,7 @@ impl Codex {
                 // An end names its turn too: a reply read after it runs nothing again.
                 self.turns.named(&turn);
                 let (usage, diff) = (self.turns.usage.remove(&turn), self.turns.diff.remove(&turn));
+                self.turns.compactions.remove(&(of("/threadId"), turn.clone()));
                 let how = match params.pointer("/turn/status").and_then(Value::as_str) {
                     Some("interrupted") => HarnessEnd::Interrupted,
                     Some("failed") => HarnessEnd::Failed,
