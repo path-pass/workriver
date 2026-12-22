@@ -4816,6 +4816,31 @@ fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
 // --- A4: an agent's and a machine's processes, output files and sweeps not final ---
 
 #[test]
+fn processes_are_incomplete_only_for_the_agent_whose_record_is_unreadable() {
+    let (fx, s, user) = served_up();
+    let lead = fx.team.lead.id.as_str();
+    let file = fx.data.join("agents").join(lead).join("launch.json");
+    let mode = std::fs::metadata(&file).unwrap().permissions();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+    let read = |agent: &str| ok(get(s.port, &format!("/api/agents/{agent}/processes"), &user));
+    let affected = read(lead);
+    let other = read(fx.other.lead.id.as_str());
+    let path = format!("/api/machines/{}/processes", fx.w.here.me);
+    let machine = ok(get(s.port, &path, &user));
+    let theirs = ok(get(s.port, &path, &fx.other_teamlead));
+    std::fs::set_permissions(&file, mode).unwrap();
+    assert_eq!(affected["complete"], false, "{affected}");
+    assert!(affected["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{affected}");
+    assert_eq!(other["complete"], true, "{other}");
+    assert_eq!(other["incomplete"], json!([]), "{other}");
+    assert_eq!(machine["complete"], false, "{machine}");
+    assert!(machine["incomplete_by_agent"][lead].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{machine}");
+    assert!(!machine["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{machine}");
+    assert_eq!(theirs["complete"], false, "{theirs}");
+    assert!(theirs.get("incomplete").is_none() && theirs.get("incomplete_by_agent").is_none() && !theirs.to_string().contains(lead), "{theirs}");
+}
+
+#[test]
 fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open_sweeps_by_r24() {
     let (fx, s, user) = served_up();
     let (lead, me) = (fx.team.lead.id.as_str(), fx.w.here.me.as_str());
@@ -4885,8 +4910,8 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     let all = ok(get(s.port, &path, &user));
     assert_eq!(all["complete"], json!(false), "{all}");
     assert!(all["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(stranger.as_str())), "{all}");
-    for got in [ok(get(s.port, &path, &fx.teamlead)), ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))] {
-        assert_eq!(got["complete"], json!(false), "{got}");
+    for (got, complete) in [(ok(get(s.port, &path, &fx.teamlead)), false), (ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead)), true)] {
+        assert_eq!(got["complete"], json!(complete), "{got}");
         assert!(got.get("incomplete").is_none() && !got.to_string().contains(stranger.as_str()), "{got}");
     }
     std::fs::remove_dir_all(&dir).unwrap();

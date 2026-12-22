@@ -118,6 +118,18 @@ it("names each agent by the answer's names, in the groups, the files and the dia
   expect(document.body.textContent).not.toContain(RLO)
 })
 
+it('shows a read failure under its agent even without a listed process', async () => {
+  svc.processes = processes({ items: [], files: [], complete: false, incomplete: [], incomplete_by_agent: { a2: [`cannot ${RLO}read`] } })
+  await show()
+  const list = card('here').querySelector('[data-machine-processes]')!
+  const agent = list.querySelector('[data-agent="a2"]')
+  expect(agent).not.toBeNull()
+  expect(agent?.textContent).toContain('worker-2')
+  expect(agent?.textContent).toContain('This list is not complete')
+  expect(agent?.textContent).toContain('cannot ⟨U+202E⟩read')
+  expect(list.querySelector('[data-group="leftovers"]')!.textContent).not.toContain('This list is not complete')
+})
+
 it("warns of nothing while the service's total is not over 10 GiB, whatever the files listed sum to", async () => {
   svc.processes = processes({ files: [{ agent: 'a1', size: 6 * GiB }, { agent: 'a2', size: 6 * GiB }], total: GiB })
   await show()

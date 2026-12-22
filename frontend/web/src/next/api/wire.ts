@@ -462,7 +462,7 @@ export type MachineNow = { machine: Machine, };
  * A machine's processes, its agents' output files and their total, the names of the agents
  * they are of, and (the user's) its sweeps.
  */
-export type MachineProcesses = { files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
+export type MachineProcesses = { incomplete_by_agent?: { [key in string]: Array<string> }, files: Array<OutputFile>, total: number, names: { [key in string]: string }, sweeps?: Array<Sweep>, items: Array<Listed>, complete: boolean, incomplete?: Array<string>, };
 
 /**
  * The same, with its machine: "needs you"'s row.

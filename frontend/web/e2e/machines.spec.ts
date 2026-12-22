@@ -2,12 +2,13 @@
 // expired sign-in as the service groups it; its load read every 15 s while open; its processes
 // and output files with the one sentence; another machine's parts say the refusal's own words,
 // never an empty list; "+ machine" (W7) shows the id the page made, and "remove" asks once.
-import { writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import type { HarnessAnswer } from '../src/next/api/wire'
-import { expect, processSeed, test } from './fixtures'
-import { signIn, type Daemon } from './daemon'
+import { expect, fixedTest, processSeed, test } from './fixtures'
+import { hold, signIn, type Daemon } from './daemon'
 
 interface Machine {
   id: string
@@ -24,6 +25,24 @@ async function open(page: Page, d: Daemon, at = '/machines') {
   await page.goto(`${d.origin}${at}`)
   await expect(page.locator('[data-machines]')).toBeVisible()
 }
+
+fixedTest('an unowned read failure is shown with the leftovers', async ({ page, d }) => {
+  // A held instance lock with no identifiable holder and no corresponding agent row.
+  const id = randomUUID()
+  const dir = join(d.data, 'agents', id)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const lock = await hold(join(dir, 'lock'))
+  try {
+    await open(page, d)
+    const list = page.locator('[data-machine-processes]')
+    await expect(list).toContainText(id)
+    const note = 'This list is not complete: some of what was looked at could not be read.'
+    expect(await list.getByText(note).count()).toBe(1)
+    expect(await list.locator('[data-group="leftovers"]').getByText(note).count()).toBe(1)
+  } finally {
+    await lock.release()
+  }
+})
 
 const processTest = test.extend({ seeded: processSeed })
 

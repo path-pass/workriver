@@ -308,10 +308,17 @@ fn listing(rows: &[Agent], seen: Seen) -> Listing {
     let row = |id: &AgentId| rows.iter().find(|a| a.id == *id);
     let ended = |a: &Agent| a.state == AgentState::Stopped || a.accounted();
     let dir = |id: &AgentId| seen.dirs.iter().find(|d| d.agent == *id);
-    let mut out = Listing { entries: Vec::new(), incomplete: seen.incomplete.clone() };
+    let mut unread = seen.incomplete;
     for d in &seen.dirs {
         if let Err(why) = &d.fence {
-            out.incomplete.push(format!("the fence of agent {} cannot be read: {why}", d.agent));
+            unread.push((Some(d.agent.clone()), format!("the fence of agent {} cannot be read: {why}", d.agent)));
+        }
+    }
+    let mut out = Listing::default();
+    for (agent, why) in unread {
+        match agent.filter(|id| row(id).is_some()) {
+            Some(id) => out.incomplete_by_agent.entry(id).or_default().push(why),
+            None => out.incomplete.push(why),
         }
     }
     let entry = |id: &workriver_sidecar::process::Identity, agent: &AgentId, found: Found, listed: ListedAs, command: &str| {
