@@ -18,7 +18,7 @@ fn machine() -> PathBuf {
 
 #[test]
 fn every_shell_script_parses() {
-    for s in ["bundle.sh", "container.sh", "setup.sh", "run.sh", "ec2.sh", "ec2_test.sh", "signin.sh", "signin_state.sh", "signin_state_test.sh", "__fixtures__/iptables"] {
+    for s in ["bundle.sh", "container.sh", "setup.sh", "check.sh", "run.sh", "ec2.sh", "ec2_test.sh", "signin.sh", "signin_state.sh", "signin_state_test.sh", "__fixtures__/iptables"] {
         let ok = Command::new("bash").arg("-n").arg(machine().join(s)).status().unwrap().success();
         assert!(ok, "{s} does not parse");
     }
@@ -67,7 +67,7 @@ sys.exit(not (sys.version_info >= (3, 8) and ssl.HAS_TLSv1_2 and data_filter))
 #[test]
 fn every_python_script_parses() {
     require_python();
-    for p in ["proxy.py", "broker.py", "broker_test.py", "scan.py", "upload.py", "__fixtures__/aws", "signin_fixture.py", "signin_cases.py", "signin_test.py", "__fixtures__/fake_claude"] {
+    for p in ["machine_port.py", "port_test.py", "proxy.py", "broker.py", "broker_test.py", "scan.py", "upload.py", "__fixtures__/aws", "signin_fixture.py", "signin_cases.py", "signin_test.py", "__fixtures__/fake_claude"] {
         let src = machine().join(p);
         let ok = Command::new("python3")
             .args(["-I", "-c", "import ast, sys; ast.parse(open(sys.argv[1]).read())"])
@@ -108,4 +108,11 @@ fn the_signin_state_is_found_by_its_tag_and_removed() {
     let out = Command::new("bash").arg(machine().join("signin_state_test.sh")).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("signin_state_test: all passed"), "{text}");
+}
+
+#[test]
+fn only_the_new_machine_listener_is_opened_and_it_is_removed_even_on_failure() {
+    require_python();
+    let out = Command::new("python3").args(["-I", "-B"]).arg(machine().join("port_test.py")).output().unwrap();
+    assert!(out.status.success() && out.stdout == b"port_test: all passed\n", "{out:?}");
 }

@@ -1,0 +1,54 @@
+"""The one new listener. No real firewall, process table or network."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+from unittest.mock import patch
+
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here))
+import machine_port as port
+
+
+def row(number, inode, uid=123, state="0A"):
+    return f"0: 0100007F:{number:04X} 00000000:0000 {state} 0:0 0:0 0 {uid} 0 {inode}\n"
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    net = Path(tmp)
+    tcp = net / "tcp"
+    (net / "tcp6").write_text("header\n")
+    old = "header\n" + row(43567, 8) + row(44232, 7, 124)
+    tcp.write_text(old)
+    (net / "port").write_text("44232")
+    fake = net / "iptables"
+    fake.write_bytes((here / "__fixtures__/iptables").read_bytes())
+    fake.chmod(0o700)
+    os.environ.update(FAKE_IPT_STATE=str(net / "rules"), PATH=str(net) + ":" + os.environ["PATH"])
+    rules = net / "rules"
+    rules.write_text("")
+    with patch.object(port, "NET", net):
+        before = port.listeners(123)
+        for extra in ("", row(43422, 9, 124), row(45321, 10, state="01"), row(44444, 11) + row(44555, 12)):
+            tcp.write_text(old + extra)
+            try:
+                port.only_new(before, port.listeners(123))
+            except ValueError:
+                continue
+            raise AssertionError("accepted a missing, foreign or ambiguous socket")
+        for number in (47900, 47999, 43321, 52000):
+            tcp.write_text(old + row(number, 13))
+            actual = port.only_new(before, port.listeners(123))
+            assert actual == number
+            for abort in (False, True):
+                try:
+                    with port.opened(123, actual):
+                        want = "" if 47900 <= number <= 47999 else (
+                            f"-A ACCEPT_RULE -m owner --uid-owner 123 -o lo -d 127.0.0.1/32 -p tcp --dport {number} -j RETURN\n")
+                        assert rules.read_text() == want, rules.read_text()
+                        if abort:
+                            raise InterruptedError()
+                except InterruptedError:
+                    assert abort
+                assert not rules.read_text(), "rule left behind"
+print("port_test: all passed")

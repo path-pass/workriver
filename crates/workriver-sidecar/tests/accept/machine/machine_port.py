@@ -1,0 +1,127 @@
+"""Root's part of the CLI round. Only the kernel supplies the machine port."""
+from contextlib import contextmanager
+from pathlib import Path
+import subprocess
+
+NET = Path("/proc/net")
+
+
+def listeners(uid):
+    # The network namespace's kernel tables, never a process's own files.
+    sockets = set()
+    for name in ("tcp", "tcp6"):
+        for line in (NET / name).read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[3] == "0A" and int(fields[7]) == uid:
+                sockets.add((fields[1], fields[9]))
+    return sockets
+
+
+def only_new(before, after):
+    ((address, _),) = after - before
+    host, number = address.split(":")
+    port = int(number, 16)
+    if host != "0100007F" or port in (0, 47820, 8898, 8899):
+        raise ValueError("unexpected machine listener")
+    return port
+
+
+@contextmanager
+def opened(uid, port):
+    if 47900 <= port <= 47999:
+        yield
+        return
+    rule = ["ACCEPT_RULE", "-m", "owner", "--uid-owner", str(uid), "-o", "lo",
+            "-d", "127.0.0.1/32", "-p", "tcp", "--dport", str(port), "-j", "RETURN"]
+    subprocess.run(["iptables", "-I", *rule], check=True)
+    try:
+        yield
+    finally:
+        subprocess.run(["iptables", "-D", *rule], check=True)
+
+
+def listening(machine, uid, before):
+    import socket
+    import time
+    deadline = time.monotonic() + 60
+    while machine.poll() is None and time.monotonic() < deadline:
+        after = listeners(uid)
+        if after - before:
+            port = only_new(before, after)
+            with socket.create_connection(("127.0.0.1", port), timeout=3):
+                if machine.poll() is None and listeners(uid) - before == after - before:
+                    return port
+            break
+    raise ValueError("no machine listener")
+
+
+def run():
+    import os
+    import pwd
+    import signal
+    import sys
+    import selectors
+
+    def interrupted(*_):
+        raise InterruptedError()
+
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGHUP, interrupted)
+    root = Path("/opt/accept")
+    rt, mode, harness, binary, model, cases, run_id, proxy_host, placeholder = sys.argv[1:]
+    user = pwd.getpwnam("wrrig")
+    rig = Path(rt) / "rig"
+    env = dict(PATH="/usr/bin:/bin", HOME=str(rig), TMPDIR=str(rig / "t"),
+               ACCEPT_ROOT=str(rig), ACCEPT_PAGE_PORT="47900", ACCEPT_STAND_PORT="47901",
+               ACCEPT=mode, ACCEPT_HARNESS=harness, ACCEPT_BIN=binary, ACCEPT_MODEL=model,
+               ACCEPT_CASES=cases, ACCEPT_RUN_ID=run_id, ACCEPT_OUT=str(rig / "out"),
+               ACCEPT_PATH=str(root / "node/bin"), ACCEPT_PRODUCT=str(root / "bin/workriver"),
+               CLAUDE_MACHINE_RULE="1", HTTPS_PROXY="http://127.0.0.1:8899",
+               NO_PROXY="127.0.0.1,localhost")
+    opts = dict(user=user.pw_uid, group=user.pw_gid, extra_groups=[], cwd=rig,
+                stdin=subprocess.DEVNULL, env=env)
+    exe = root / "bin/accept_real"
+    subprocess.run([exe, "prepare"], check=True, **opts)
+    if mode == "live":
+        if harness == "codex":
+            env.update(AWS_REGION="us-east-1", AWS_BEARER_TOKEN_BEDROCK=sys.stdin.readline().strip(),
+                       ACCEPT_CODEX_CONFIG=rt + "/codex.toml")
+        else:
+            env.update(ANTHROPIC_API_KEY=placeholder, ANTHROPIC_BASE_URL="http://127.0.0.1:8898")
+
+    # The unprivileged launcher execs the product. Both children remain ours
+    # until wait, and a machine exit at any point invalidates the step.
+    before = listeners(user.pw_uid)
+    machine = subprocess.Popen([exe, "machine"], **opts)
+    try:
+        port = listening(machine, user.pw_uid, before)
+        with opened(user.pw_uid, port):
+            if not 47900 <= port <= 47999:
+                control = 47898 if port == 47899 else 47899
+                subprocess.run(["bash", root / "machine/check.sh", rt, mode, harness, proxy_host, str(control)], check=True)
+            if machine.poll() is not None:
+                raise ValueError("machine lost before drive")
+            driver = subprocess.Popen([exe, "drive"], **opts)
+            with selectors.DefaultSelector() as sel:
+                for child in (machine, driver):
+                    sel.register(os.pidfd_open(child.pid), selectors.EVENT_READ)
+                try:
+                    sel.select()
+                    if machine.poll() is not None:
+                        raise ValueError("machine lost during drive")
+                    return driver.wait()
+                finally:
+                    for key in list(sel.get_map().values()):
+                        os.close(key.fd)
+    finally:
+        machine.kill()
+        machine.wait()
+
+
+if __name__ == "__main__":
+    import sys
+    try:
+        sys.exit(run())
+    except (ValueError, OSError, subprocess.SubprocessError, KeyboardInterrupt):
+        print("run: INVALID machine or isolation check", file=sys.stderr)
+        sys.exit(2)

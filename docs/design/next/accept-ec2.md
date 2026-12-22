@@ -261,6 +261,21 @@ outside, v4 and v6, refused; the metadata service, v4 and v6, refused; a lookup 
 host succeeds for root and fails for `wrrig`; the proxy answers another host with its own 403;
 one tunnel to the Mantle host opens (CONNECT 200). Any other result: exit 5, nothing runs.
 
+For the new CLI cases the manager chose one exception. The product's machine
+service binds an ephemeral loopback port. Root names the run folder and ports
+47900 (page) and 47901 (stand-in). After `wrrig` prepares an empty scene,
+root starts the machine as `wrrig` and keeps that child. Before the driver
+can create a project, root compares the kernel's TCP listening sockets for
+that uid before and after the start (the namespace tables `/proc/net/tcp` and
+`tcp6`, address, port and inode). Exactly one new listener must answer on
+127.0.0.1. No program supplies a port by file or message. Inside the existing
+range nothing changes. Outside it root inserts one IPv4 rule for that uid,
+address and port, repeats the same checks above with a control outside all
+open ports, and removes the rule on completion or failure. An ambiguous or
+missing listener or a machine exit during the run invalidates the step.
+There is no machine restart or retry in this round. The old cases keep one
+handover to the rig user.
+
 ### 2.5 The SSM agent: one statement, no managed policy
 
 Every mode's role is made by the same code (`ec2.sh`, `create`), and until 2026-12-13 it also

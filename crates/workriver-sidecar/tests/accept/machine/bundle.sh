@@ -44,7 +44,7 @@ mkdir -p "$stage/accept/bin" "$stage/accept/machine/__fixtures__"
 cp "$out/cache/target-$arch/release/workriver-next" "$stage/accept/bin/"
 rel=$(sed 's|^/target/||' "$out/cache/target-$arch/accept_real.path")
 cp "$out/cache/target-$arch/$rel" "$stage/accept/bin/accept_real"
-cp "$here/setup.sh" "$here/run.sh" "$here/proxy.py" "$here/broker.py" "$here/scan.py" "$here/upload.py" \
+cp "$here/check.sh" "$here/machine_port.py" "$here/setup.sh" "$here/run.sh" "$here/proxy.py" "$here/broker.py" "$here/scan.py" "$here/upload.py" \
   "$here/signin.sh" "$here/signin_state.sh" "$here/signin_fixture.py" "$here/signin_cases.py" \
   "$here/signin_test.py" "$here/signin_state_test.sh" "$stage/accept/machine/"
 # The signin mode's own tests, run by container.sh's signin proof: their stand-ins (a fake CLI, a
