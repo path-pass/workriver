@@ -861,6 +861,7 @@ mod tests {
             sidecar_token: String::new(),
             environment: Environment::new(Vec::new()),
             fail: None,
+            #[cfg(feature = "testing")]
             prompts: 0,
             target: None,
             closes: Vec::new(),
