@@ -11,6 +11,8 @@ mod node;
 mod product;
 #[path = "entry/harnesses.rs"]
 mod harnesses;
+#[path = "entry/brief.rs"]
+mod brief;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Write};
@@ -614,6 +616,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
     let todo = TodoId::new();
     vec![
         ("GET", "/api/session".into()),
+        ("GET", "/api/brief".into()),
         ("POST", "/api/codes".into()),
         ("POST", "/api/sign-out".into()),
         ("GET", "/api/projects".into()),

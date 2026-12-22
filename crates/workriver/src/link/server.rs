@@ -62,7 +62,7 @@ impl Listener {
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
         let app = Router::new().route(wire::ENDPOINT, get(upgrade))
             .route("/api/v1/command", post(command::receive))
-            .nest("/api/v1/read", Router::new().fallback(query))
+            .nest("/api/v1/read", Router::new().fallback(query).layer(Extension(server.clone())))
             .route("/api/v1/sidecar", post(sidecar))
             .route("/api/v1/output", post(output))
             .route("/api/v1/outcome", post(outcome))
@@ -226,6 +226,11 @@ impl Server {
 
     pub fn bound(&self, id: &MachineId) -> Option<Arc<Opening>> {
         self.bound.lock().unwrap().get(id).map(|b| b.opening.clone())
+    }
+
+    /// One snapshot per answer. The page should use this too when it shows "cut off".
+    pub(crate) fn connected(&self) -> std::collections::HashSet<MachineId> {
+        self.bound.lock().unwrap().keys().cloned().collect()
     }
 
     pub fn refused(&self, id: &MachineId) -> Option<Refusal> {

@@ -1,8 +1,8 @@
 # next: the agents' command line, the brief and the guides
 
 **L3 implements the local client, its outcomes and `workriver kept [N]`.**
-The rest of this design covers the other commands, the brief and the
-guides. It follows
+The service now answers the manager's brief. The command that prints it,
+the other roles' briefs and the guides follow. This design follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
 
 **Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
@@ -40,7 +40,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 
 | Command | Route | Row |
 |---|---|---|
-| `brief` | `GET /api/brief` (**new**) | R18 |
+| `brief` | `GET /api/brief` (manager's answer built) | R18 |
 | `guide [NAME]` | none: printed from the binary (section 7) | R23 |
 | `kept [N]` | `GET /api/kept?after=N` or `GET /api/kept/{seq}` on the machine | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
@@ -359,12 +359,39 @@ start guide after a compaction is not measured** (sidecar.md 5A.5); 9.3 measures
 
 ## 6. The brief
 
-`workriver brief` is one read snapshot, answered as JSON by `GET /api/brief` and printed
-under section 3. Its content is [runtime.md](runtime.md) section 7's table, with:
+`GET /api/brief` answers the authenticated caller in one read view. It ignores
+query parameters. Only a manager gets an answer today. The user has no R18
+grant. Other agents get a refusal until their own briefs are built. The CLI
+will print the JSON under section 3.
+
+The manager settled three details. The service takes one snapshot of its connected
+machines during the read and uses it for every machine and intent. A connection
+lost just afterwards still appears connected in this answer. Merge requests
+come only from intents under way. The last ten posts of the project channel
+keep their own words even if they mention an ended intent.
+
+The manager sees nine lists of up to 30 rows each, with the number left in
+`more`. One limit covers all repositories or intents together. Harnesses have
+their own list across machines, with the last time quota was seen exhausted
+only where recorded. The ten recent posts are separate. A short field takes
+at most 256 bytes of JSON including quotes, escapes and the `[cut]` mark.
+The cut keeps whole characters. Ids stay whole. Each row takes at most 2 KiB.
+There are no embedded bodies in this role. Allowing 32 KiB for the caller,
+project and framing gives (9 × 30 + 10) × 2 + 32 = 592 KiB at most.
+
+Repositories are in creation order then id, intents by rank then number and
+id, merge requests in that intent order then by request id (unlike the page,
+two intents of one rank do not interleave), open to-dos by rank then id, gates
+and approvals oldest first, machines by name then id, harnesses in machine
+order then by harness name, `waiting` in delivery order and `recent` from
+oldest to newest.
+
+The content follows [runtime.md](runtime.md) section 7's table, with these details.
 
 - "Messages that @ it and it has not answered" is dropped: that is not tracked (README
-  section 10, item 16). The brief has what waits for the caller (its deliveries not
-  ended) and its channel's last 10 messages, **each as its head and first line only**.
+  section 10, item 16). The `waiting` list holds only the caller's unfinished message
+  deliveries. The brief shows these messages and the channel's last 10 posts,
+  **each as its head and first line only**.
 - A repository is printed with its id; a teamlead's brief names the harnesses installed
   on its machine; a manager's the project's model settings.
 - **The agents are listed whole, each with its present state**: that list is what a role
@@ -407,7 +434,7 @@ Your notes (last 5): task ID
 
 | Role | Sections |
 |---|---|
-| Manager | Who; the project's model settings; its repositories (id, source, machine); each intent under way: id, state as the page shows it, machine, cut off or not; merge requests across intents with results; open to-dos; what needs the user; machines with harnesses and quota; waiting for you; the project channel's last 10 |
+| Manager | Who, the project's model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
 | Teamlead | The skeleton above |
 | Worker | Who; its tasks `todo` and `doing`, each with its text whole; the delivery notes of the tasks each comes after; its thread's last 10; waiting for you |
 | Blind worker | Who, with `You are a blind reviewer: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18) |
@@ -459,8 +486,9 @@ Product and tests together; estimates, nothing counted. `cli/client.rs` is L3's.
 | Tests (section 9) | New | 1,100 |
 | **Total** | | **about 2,700** |
 
-Every route but `GET /api/brief` exists, and `GET /api/chat` gains `older_than=<message
-id>` (a page back from that message's place, as `before=` reads it). No table is added.
+The routes exist. `GET /api/brief` so far answers only the manager.
+`GET /api/chat` will gain `older_than=<message id>` (a page back from that
+message's place, as `before=` reads it). No table is added.
 
 | Slice | Builds | Needs L3 | Proven by |
 |---|---|---|---|

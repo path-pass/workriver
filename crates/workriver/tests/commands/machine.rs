@@ -318,6 +318,9 @@ fn queries_stream_the_message_and_list_with_the_agents_rights() {
     r.rt.block_on(async {
         call(&m,get(&path),503).await;
         let _up = m.connected();
+        let brief = call(&m,get("/api/brief"),200).await;
+        assert_eq!(brief["agent"]["id"],w.manager.id.as_str());
+        call(&m,request("GET","/api/brief",&a.1.sidecar_token,"",""),401).await;
         let message = call(&m,get(&path),200).await;
         assert!(message["message"]["text"] == text);
         let todos = call(&m,get(&list),200).await;
@@ -339,7 +342,7 @@ fn queries_stream_the_message_and_list_with_the_agents_rights() {
     let old = token.clone();
     drop(a);
     // The data service still accepts this start. Only the machine saw its exit.
-    for (p,t,status) in [(&list[..],&denied,response.status().as_u16()),(&path[..],&user,401),("/api/machines",&old,404),(POST,&old,404),(&path[..],&old,200)] {
+    for (p,t,status) in [(&list[..],&denied,response.status().as_u16()),(&path[..],&user,401),("/api/brief",&user,401),("/api/machines",&old,404),(POST,&old,404),(&path[..],&old,200)] {
         let mut s = UnixStream::connect(w.n.data.join("api.sock")).unwrap();
         write!(s,"GET /api/v1/read{p} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: Bearer {}\r\n\r\n",t.expose()).unwrap();
         Rig::answer(s,&Value::Null,status);

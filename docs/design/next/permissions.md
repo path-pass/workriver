@@ -135,7 +135,7 @@ requires an agent credential and uses the same handlers and permissions
 as at the ordinary entry, including the blind worker's scope. The shared
 GET routes are one task, one intent, its tasks, a project's intents or
 to-dos, one to-do, agents, one agent, its output, chat, message beginnings
-and one whole message. No session or user token works at this entry.
+and one whole message, and the caller's brief (R18). No session or user token works at this entry.
 
 **A kept command's apply is a binding of its own (L3)** ([services.md](services.md) section 7).
 M1 binds the table without exchanging command numbers. M6 checks the
@@ -279,7 +279,7 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R15 | Unread counts, and which messages those are, in pages; each is then read by R14 | Per channel | user | — |
 | R16 | An attachment: its row, its bytes | The row; the bytes, kept at the data service ([services.md](services.md) 6.4) | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
 | R17 | A code diff | For a line or a commit of it, **in that line's repository**, read on the data service's computer, from the mirror in L5 | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
-| R18 | `workriver brief` | The caller's own brief ([runtime.md](runtime.md) section 7). **It includes, and this row grants, exactly:** for a teamlead, the handoff message of the intent it supersedes or was split from (that one message, not that channel); for a worker, the delivery notes of the tasks its task comes after (those messages). A blind worker's: its task and its thread only | manager; teamlead; worker; blind worker | itself |
+| R18 | `GET /api/brief` for `workriver brief` | The caller's own brief ([agents-cli.md](agents-cli.md) section 6). Built for the manager only so far. R18 grants the caller its unfinished message deliveries, read under R14. The manager gets gate and approval summaries under R7 and R10. The user alone has R1, R11 and R24. Later this row also grants a teamlead the handoff message of the intent it supersedes or was split from (that one message only), and a worker the delivery notes of the tasks its task comes after. A blind worker sees its task and its thread only | manager, later teamlead, worker and blind worker | itself |
 | R19 | Leftover processes | Per machine: process, start, the agent its marker names, kind; answered by that machine (O6) | user; teamlead | teamlead: those whose marker names an agent of its intent |
 | R20 | Machine load | Samples of the last hour, answered by that machine (O6) | user; manager | — |
 | R21 | To-dos | The project's `open` `todo` rows in rank order; its `archived` rows, newest first, and their count (decision 135); each list whole ([services.md](services.md) U8); one `todo` row in any state | user; manager | its project |

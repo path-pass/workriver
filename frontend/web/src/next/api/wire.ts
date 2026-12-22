@@ -115,6 +115,38 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
  */
 export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, };
 
+export type BriefAgent = { id: string, name: Short, role: Role, generation: number, turn: number, };
+
+export type BriefApproval = { id: ApprovalId, agent: string, };
+
+export type BriefGate = { id: TaskId, intent: string, title: Short, };
+
+export type BriefHarness = { machine: string, harness: Short, installed: boolean, version: Short | null, quota_seen_at_ms?: number, };
+
+export type BriefIntent = { id: string, title: Short, state: IntentState, machine: string | null, cut_off: boolean | null, };
+
+export type BriefList<T> = { items: Array<T>, more: number, };
+
+export type BriefMachine = { id: string, name: Short, state: MachineState, cut_off: boolean, };
+
+export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: Short, head_sha: Short, state: MergeRequestState, result: BriefResult | null, };
+
+export type BriefMessage = { id: string, place: Place, author: Author, recipient: Short | null, created_at: Short, text: Short, };
+
+export type BriefModel = { harness: Short, model: Short | null, };
+
+export type BriefOutcome = { "merged": { sha: Short, how: MergeHow, } } | { "failed": { note: Short, } };
+
+export type BriefProject = { id: string, title: Short, state: ProjectState, manager: BriefModel, lead: BriefModel, };
+
+export type BriefRepository = { id: RepositoryId, name: Short, source: BriefSource, state: RepositoryState, };
+
+export type BriefResult = { request_sha: Short, outcome: BriefOutcome, };
+
+export type BriefSource = { "kind": "remote", url: Short, } | { "kind": "local", path: Short, machine: string, };
+
+export type BriefTodo = { id: TodoId, title: Short, };
+
 /**
  * Who started an agent, or who closed it (data.md 6.2: an agent id, `human`, `workriver`);
  * on the wire by `kind`, the user's `user` (wire.md 2 item 5).
@@ -476,6 +508,13 @@ export type MachineState = "active" | "removed";
  */
 export type Machines = { items: Array<Machine>, this: string, };
 
+/**
+ * Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
+ * 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
+ * for identity, project and framing, at most 592 KiB. No embedded bodies.
+ */
+export type ManagerBrief = { agent: BriefAgent, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+
 export type MarkIn = { place: string, root?: string | null, upto: number, };
 
 /**
@@ -833,6 +872,8 @@ export type Session = { user: boolean, machine: ThisMachine, version: string, };
  * How a request ended (X19, X16).
  */
 export type SettledHow = "answered" | "withdrawn" | "gone";
+
+export type Short = string;
 
 /**
  * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the
