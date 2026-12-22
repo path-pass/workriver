@@ -77,7 +77,7 @@ pub(super) fn request(port: u16, token: &Secret, path: &str, body: Option<&[u8]>
     let lost = || if body.is_some() { (5, "result unknown. Check workriver kept before sending another command.".into()) } else { failed() };
     // The machine has its own deadlines for the exchange with the data service.
     let (status, bytes) = connection.exchange(&head,port,body.unwrap_or_default(),RECEIPT_MOST,false)
-        .map_err(|e| if e.is::<crate::http::response::TooLong>() {
+        .map_err(|e| if body.is_none() && e.is::<crate::http::response::TooLong>() {
             (5,format!("the answer is larger than {} MiB: read it in parts", RECEIPT_MOST >> 20))
         } else { lost() })?;
     let reply: Value = serde_json::from_slice(&bytes).unwrap_or_default();

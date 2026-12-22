@@ -18,7 +18,7 @@ pub enum Command {
         thread: Option<String>,
         #[arg(long, value_parser = recipient)]
         to: String,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         text: Option<String>,
         #[arg(long)]
         file: Option<PathBuf>,

@@ -126,6 +126,7 @@ fn brief_cli() {
     assert!(!text.contains("second line") && !text.contains(fx.ended_project.as_str()));
     let refusal = run(&mut agent(port,&fx.teamlead,&["brief"]),1);
     assert!(refusal.contains("brief.manager_only") && !refusal.contains(p.as_str()));
+    assert_eq!(run(&mut agent(port,"not a token",&["brief"]),1), ENDED);
     assert_eq!(run(&mut agent(port,&user,&["brief"]),1), ENDED);
     assert_eq!(run(&mut cli(&["brief"]).env("WORKRIVER_PORT",port.to_string()),2), MISSING);
     run(&mut agent(port,&fx.teamlead,&["brief","--agent",by.as_str()]),2);
@@ -141,9 +142,15 @@ fn quoted_text() {
     ok(post(s.port,&todo,&user,&json!({"title":title})));
     let prefix = "a".repeat(248);
     ok(post(s.port,&todo,&user,&json!({"title":format!("{prefix}界界界")})));
+    let port = machine_port(&fx,&s);
     let body = format!("quoted \"word\"\u{2028}{forged}\u{2029}終\nnot shown");
-    run(&mut agent(machine_port(&fx,&s),&fx.manager,&["chat","post","--project",p.as_str(),"--to","nobody","--text",&body]),0);
-    let text = run(&mut agent(machine_port(&fx,&s),&fx.manager,&["brief"]),0);
+    run(&mut agent(port,&fx.manager,&["chat","post","--project",p.as_str(),"--to","nobody","--text",&body]),0);
+    let body = format!("esc\u{1b}[2K\u{1b}[1G{forged}\u{85}next");
+    run(&mut agent(port,&fx.manager,&["chat","post","--project",p.as_str(),"--to","nobody","--text",&body]),0);
+    // A Markdown bullet is a text, not an option.
+    run(&mut agent(port,&fx.manager,&["chat","post","--project",p.as_str(),"--to","nobody","--text","- fixed"]),0);
+    let text = run(&mut agent(port,&fx.manager,&["brief"]),0);
+    assert!(!text.contains('\u{1b}') && text.contains(&format!("  | esc[2K[1G{forged}\n  | next\n")), "{text}");
     assert!(text.contains(&format!("\"a\\\"b{forged}z[cut]\"")));
     assert!(text.contains(&format!("\"{prefix}[cut]\"")));
     assert!(text.contains(&format!("  | quoted \"word\"\n  | {forged}\n  | 終[cut]\n")));
@@ -296,7 +303,7 @@ fn post_as_agent() {
 }
 
 // Accept the real CLI write, relay it once and lose the answer only after the machine saved it.
-fn lose_answer(port: u16, token: &str, args: &[&str]) -> String {
+fn lose_answer(port: u16, token: &str, args: &[&str], oversized: bool) -> String {
     let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -314,6 +321,9 @@ fn lose_answer(port: u16, token: &str, args: &[&str]) -> String {
             stream.read_exact(&mut body).unwrap();
             let answer = ok(post(port,POST,token,&serde_json::from_slice(&body).unwrap()));
             assert!(answer["recorded"].is_string());
+            if oversized {
+                write!(stream.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",(5 << 20)+1).unwrap();
+            }
         });
         run(&mut agent(listener.local_addr().unwrap().port(),token,args),5)
     })
@@ -330,6 +340,7 @@ fn write_outcomes() {
     let send = |port| agent(port,token,&args);
     assert_eq!(run(&mut cli(&args).env("WORKRIVER_TOKEN",token),2),MISSING);
     assert_eq!(run(&mut cli(&args).env("WORKRIVER_PORT",port.to_string()),2),MISSING);
+    assert_eq!(run(&mut agent(port,"not a token",&args),1),ENDED);
     assert_eq!(run(&mut agent(port,&user,&args),1),ENDED);
     let unused = TcpListener::bind(("127.0.0.1",0)).unwrap().local_addr().unwrap().port();
     assert_eq!(run(&mut send(unused),3),"not reached: nothing was sent. If your shell is sandboxed, run workriver commands outside the sandbox.\n");
@@ -347,7 +358,7 @@ fn write_outcomes() {
     let m = message(&s,&user,&saved(&fx,1,lead));
     assert_eq!(receipt,format!("message {} to human\n",m["id"].as_str().unwrap()));
     assert_eq!(m["text"],"from file\n");
-    assert_eq!(lose_answer(port,token,&args),"result unknown. Check workriver kept before sending another command.\n");
+    assert_eq!(lose_answer(port,token,&args,false),"result unknown. Check workriver kept before sending another command.\n");
     assert_eq!(message(&s,&user,&saved(&fx,2,lead))["text"],"an update");
     assert_eq!(count(&fx),2);
 
@@ -397,18 +408,46 @@ fn write_outcomes() {
 }
 
 #[test]
-fn answer_over_five_mib() {
+fn read_answer_size_limit() {
     let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut stream = listener.accept().unwrap().0;
-            for line in std::io::BufReader::new(&stream).lines() {
-                if line.unwrap().is_empty() { break }
-            }
-            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",(5 << 20)+1).unwrap();
+    let token = workriver::access::Secret::sample();
+    let limit = 5 << 20;
+    for (args,size,code,expected) in [
+        (&["kept","1"][..],limit,0,"1 x start 1 1 bytes refused: no\n"),
+        (&["brief"],limit+1,5,"the answer is larger than 5 MiB: read it in parts\n"),
+    ] {
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut stream = listener.accept().unwrap().0;
+                for line in std::io::BufReader::new(&stream).lines() {
+                    if line.unwrap().is_empty() { break }
+                }
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n").unwrap();
+                if size == limit {
+                    let mut body = br#"{"operation":"x","generation":1,"size":1,"filenames":[],"outcome":{"refused":"no"},"blocked":null}"#.to_vec();
+                    body.resize(size,b' ');
+                    stream.write_all(&body).unwrap();
+                }
+            });
+            let mut read = agent(listener.local_addr().unwrap().port(),token.expose(),args);
+            assert_eq!(run(&mut read,code),expected);
         });
-        let token = workriver::access::Secret::sample();
-        let mut read = agent(listener.local_addr().unwrap().port(),token.expose(),&["brief"]);
-        assert_eq!(run(&mut read,5),"the answer is larger than 5 MiB: read it in parts\n");
-    });
+    }
+}
+
+#[test]
+fn brief_todo_limit() {
+    let (fx,s,user) = served_up();
+    some_todos(&s,&user,fx.w.project.as_str(),31,0);
+    let text = run(&mut agent(machine_port(&fx,&s),&fx.manager,&["brief"]),0);
+    assert!(text.contains("\n  1 more\n"), "{text}");
+}
+
+#[test]
+fn oversized_post_answer_is_unknown() {
+    let (fx,s,_) = served_up();
+    let port = machine_port(&fx,&s);
+    let args = ["chat","post","--intent",fx.team.intent.as_str(),"--to","human","--text","an update"];
+    assert_eq!(lose_answer(port,&fx.teamlead,&args,true),
+        "result unknown. Check workriver kept before sending another command.\n");
 }
