@@ -2361,11 +2361,9 @@ only (153).
 - **The page**: "copy" on every code block (P2b, in `content/Markdown`); the gate's card
   as section 8.2 has it (P6). Nothing new in the service: the gate is the existing one,
   it is under "needs you", and what depends on it waits.
-- **The agents' guide**: the recipe for a gate (today `skills/workriver-howto/references/decisions/gates-chores.md`,
-  and the guide the new command line embeds at the cutover) says: what only the user can
-  run is asked by **opening a gate for the user**, the command in a code block with full
-  paths, never by only naming the user in a message. Written by the slice that writes the
-  new guides, the cutover's; N4 writes no guide.
+- **The agents' guide**: the manager kept decision 150 in `workriver guide plan`.
+  For a command only the user can run, the agent opens a gate with the command in a
+  code block with full paths. Naming the user in a message does not open a gate.
 - **Not confirmed in detail** (the manager's reading): that the gate's text carries the
   command, and that the user decides the gate after running it.
 

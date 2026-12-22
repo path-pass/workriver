@@ -8,8 +8,8 @@ which worker gets which task stays the manager's. The temporary agents that answ
 question or review a command are its own, as before.
 
 Status: first version usable. The daemon, the event store, the git scan, the CLI, the
-Herdr runtime, delivery of the user's decisions to agents, the manager skill
-(`skills/workriver-manager/`) and the web UI on real data work. People start with
+Herdr runtime, delivery of the user's decisions to agents, the manager guide
+(`workriver guide manager`) and the web UI on real data work. People start with
 `docs/getting-started.md`.
 
 ## Terms
@@ -98,12 +98,12 @@ crates/             Rust workspace, four crates:
                     access/, http/, schedule/, then a folder per domain), runtime/ (the facade;
                     herdr/ and acp/ are private to it), common/ (both sides: config/,
                     home.rs, process.rs, wire/, diagnostics/)
-skills/             what agents read; the binary embeds all of it (`workriver guide …`):
-                    workriver-manager (the role, the loop and the hard rules only; details
-                    go in recipes), workriver-howto (one recipe per situation in
-                    references/<group>/, the groups planning, workers, decisions, reviews,
-                    communication, operations; and CHANGES.md), workriver-backlog-import.
-                    A change in what agents must do goes into the recipe and CHANGES.md.
+crates/workriver/guides/
+                    Three start guides and six recipes embedded in the binary.
+                    `workriver guide NAME` prints one. A change in what agents must do
+                    goes into its guide and the guide's test.
+skills/workriver-recover/
+                    Recovery instructions for an agent a person starts by hand.
 .local/             local-only working material; ignored by git, never commit it
 ```
 

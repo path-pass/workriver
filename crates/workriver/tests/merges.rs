@@ -361,26 +361,9 @@ fn at_equal_ranks_requests_are_by_their_id() {
     assert_eq!(seen.into_iter().map(|m| m.merge.request.id).collect::<Vec<_>>(), want);
 }
 
-/// README 9.1 item 12 covers the built-in guides and a new store's schema here. Next's merge
-/// commands join the check when its command line is built.
+/// README 9.1 item 12. The entry tests check the command tree, its help and all embedded guides.
 #[test]
-fn built_in_guides_and_schema_hold_no_merge_queue_turn_or_return() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = vec![];
-    let mut dirs = vec![root.join("../../skills")];
-    while let Some(dir) = dirs.pop() {
-        for e in std::fs::read_dir(&dir).unwrap() {
-            let path = e.unwrap().path();
-            if path.is_dir() { dirs.push(path) } else { files.push(path) }
-        }
-    }
-    assert!(files.len() > 10, "the guides are read: {}", files.len());
-    for path in &files {
-        let text = std::fs::read_to_string(path).unwrap().to_lowercase();
-        for phrase in ["merge queue", "merge turn", "merge return"] {
-            assert!(!text.contains(phrase), "{} names {phrase:?}", path.display());
-        }
-    }
+fn schema_holds_no_merge_queue_or_turn() {
     let w = World::new();
     let c = w.n.raw();
     let columns: Vec<(String, String)> = c
