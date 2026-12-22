@@ -1050,7 +1050,13 @@ gives only each p95.
 
 The checker reported “not passed” solely because item 7 measured
 1393 ms against its 300 ms blocking tier.
-What follows from this figure has not been decided.
+**The user's decision on this figure (2026-12-22).** The manager put three
+choices to the user: (a) merge the segment with this figure and look for
+what makes the 200 ms steps below as an item of its own, bringing its fix
+to the user when found; (b) find and fix that first; (c) accept it without
+looking. The user answered «a». The segment is accepted with item 7 over
+its blocking tier during a replay of this size. The cause of the steps is
+not known yet and nothing about it is scheduled beyond that item.
 
 For each of the same 50 messages, subtract the first frame showing
 the written message (`written`, no longer a draft) from the first
