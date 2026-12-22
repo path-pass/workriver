@@ -560,6 +560,32 @@ async fn post(path: &std::path::Path) {
 }
 
 #[tokio::test]
+async fn password_needs_a_running_data_service() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("api.sock");
+    for stale in [false, true] {
+        if stale { drop(tokio::net::UnixListener::bind(&path).unwrap()); }
+        let error = client::password(&path, "case", "synthetic fixture phrase").await.err().unwrap();
+        assert_eq!(error.to_string(), format!("no data service is running at {}", d.path().display()));
+    }
+}
+
+#[tokio::test]
+async fn password_refuses_another_accounts_listener_before_writing() {
+    use tokio::io::AsyncReadExt;
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("api.sock");
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    let other = unsafe { libc::geteuid() }.wrapping_add(1);
+    let result = client::password_socket(&path, other).await;
+    let (mut peer, _) = listener.accept().await.unwrap();
+    let error = result.unwrap_err();
+    assert_eq!(error.to_string(), format!("the socket at {} is not this account's service", path.display()));
+    assert_eq!(peer.read(&mut [0; 1]).await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn refusal_keeps_the_whole_account_name() {
     let r = rig().await;
     let name = "a".repeat(64 * 1024);

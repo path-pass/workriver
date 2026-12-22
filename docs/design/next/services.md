@@ -248,8 +248,10 @@ the always-on machine. Before asking for the password the command refuses an emp
 name, a name of white space alone or one with a control character. Otherwise the
 name is kept and compared exactly as typed, including case, spacing and Unicode
 spelling. The user set no name rule. The command asks twice on the terminal with echo
-off. It accepts no password argument, environment variable or pipe. It sends the name
-and password once as JSON to `POST /api/v1/account/password` at `DIR/api.sock`.
+off. It accepts no password argument, environment variable or pipe. It connects to
+`DIR/api.sock` and reports the directory if no service is listening. Before writing
+anything it checks that the connected peer runs under the command's own account.
+It sends the name and password once as JSON to `POST /api/v1/account/password`.
 The data service checks the name and the minimum password length. The minimum is
 one constant, currently 15 characters. Its value awaits the user's decision. It computes Argon2id on a blocking thread before taking
 the writer. The name cannot change. A successful change ends every session in the same
