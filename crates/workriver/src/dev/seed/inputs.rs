@@ -289,8 +289,7 @@ impl Gen {
         tick();
         self.close(xc, &closing)?;
         let a = &self.machines[0];
-        let restarted = crate::store::seed::a_restarted_worker(a.b)?;
-        let restarted = a.agent(&AgentId::parse(&restarted).map_err(|_| anyhow!("{restarted} is no agent id"))?)?;
+        let (_, restarted) = pick(&|x, w| x == 0 && w.generation > 1 && w.closed_generation.is_none(), "on a later start without a close")?;
         tick();
         let ended = a.b.write(|u| agents::close_by_user(a.b, u, ThingId::new(), &restarted.id, restarted.generation - 1)).map_err(|e| anyhow!("close {}: {e}", restarted.id))?;
         if ended.state != DState::Effect {

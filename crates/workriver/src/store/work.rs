@@ -827,13 +827,13 @@ impl Port for Sqlite {
     }
 
     fn doing_of(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
-        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state = 'doing' ORDER BY id"), [agent.as_str()], task_row, task)
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state = 'doing' ORDER BY no, id"), [agent.as_str()], task_row, task)
     }
 
     fn doing_in(&self, _: Own, view: &View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault> {
         all(
             view,
-            &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id IN (SELECT value FROM json_each(?1)) AND blind IN (0, 1) AND state = 'doing' ORDER BY id"),
+            &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id IN (SELECT value FROM json_each(?1)) AND blind IN (0, 1) AND state = 'doing' ORDER BY no, id"),
             [json(agents)],
             task_row,
             task,
@@ -841,7 +841,7 @@ impl Port for Sqlite {
     }
 
     fn held_by(&self, _: Own, view: &View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
-        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state IN ('todo', 'doing') ORDER BY id"), [agent.as_str()], task_row, task)
+        all(view, &format!("SELECT {TASK_COLUMNS} FROM task WHERE agent_id = ?1 AND blind IN (0, 1) AND state IN ('todo', 'doing') ORDER BY no, id"), [agent.as_str()], task_row, task)
     }
 
     fn put_dep(&self, _: Own, unit: &mut Unit<'_>, task: &TaskId, after: &TaskId) -> Result<(), Fault> {

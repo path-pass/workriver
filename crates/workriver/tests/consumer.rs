@@ -6,6 +6,7 @@
 //! (frame → entry → row); one test per kind from its post to its end; the daemon's restart and a sidecar's
 //! death in the middle; an entry that needs a row that is not there; a superseded connection.
 
+mod alone;
 mod node;
 
 use node::daemon::*;
@@ -3333,6 +3334,58 @@ fn restart_backlog_close_goes_first() {
     assert_eq!(t.agent(&x).state, AgentState::Closed);
     assert!(written(&t).is_empty());
     t.no_failures();
+}
+
+/// Simulate an id source restarted after a clock step back. The source is
+/// process-wide, so each caller runs alone. The writer still assigns 1 then 2.
+fn two_doing(t: &T) -> [workriver::ids::TaskId; 2] {
+    use std::time::{Duration, UNIX_EPOCH};
+    use workriver_unit::seeded;
+
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let worker = w.n.caller_of(&t.crew.x);
+    let ids = [2, 1].map(|seconds| {
+        seeded::start(1, UNIX_EPOCH + Duration::from_secs(seconds));
+        let task = w.task(team, workriver::work::Kind::Implement, None);
+        seeded::stop();
+        t.work.assign(&team.tl, &task, &t.x()).unwrap();
+        t.work.start_task(&worker, &task).unwrap();
+        task
+    });
+    assert!(ids[0].as_str() > ids[1].as_str());
+    ids
+}
+
+#[test]
+fn two_doing_tasks_use_the_lower_number_for_messages_needs_and_restart() {
+    if alone::in_parent() { return }
+    let t = up();
+    let [first, _] = two_doing(&t);
+    let w = &t.k.w;
+    let x = t.x();
+    let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(first.as_str())).unwrap().id;
+    let agent = t.agent(&x);
+    let (place, _) = w.n.b.read(|v| agents::place_for(w.n.b, v, &agent)).unwrap();
+    w.n.ask(&x, 1);
+    let needs = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap();
+    let task = needs.approvals[0].task.as_ref().unwrap();
+    t.kill(&x);
+    t.ag().resume(&t.crew.team.tl, &x).unwrap();
+    t.run();
+    t.no_failures();
+    let restart = &w.n.restarts(&x)[0];
+    assert_eq!((place.root.as_ref(), &task.0, restart.root.as_ref()), (Some(&root), &first, Some(&root)));
+}
+
+#[test]
+fn two_doing_tasks_both_get_reminders_in_number_order() {
+    if alone::in_parent() { return }
+    let t = up();
+    let tasks = two_doing(&t);
+    idle_for(&t, &t.x(), agents::FIRST_REMINDER + PAST);
+    pass_reminding(&t);
+    assert_eq!(reminded(&t), tasks.map(|id| (id.to_string(), "task".into(), 1)));
 }
 
 #[test]

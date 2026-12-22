@@ -263,8 +263,8 @@ struct Gen {
     pace: f64,
     /// The live intents' workers so far: their states go round the cycle across the run.
     live_workers: usize,
-    /// Whether a teamlead of the first machine has been left the message that holds its turn.
-    held: bool,
+    /// The project and intent whose teamlead received `HOLD` on the first machine.
+    held: Option<(ProjectId, IntentId)>,
 }
 
 /// The harnesses `seed` was given by path (`--harness NAME=PATH`): each names an adapter of
@@ -348,7 +348,7 @@ fn generate(data: &Path, settings: crate::settings::Settings, p: Profile, seed: 
     let secret = m("the user's standing", access::standing(a.b, Standing::User))?;
     let user = Caller::new(m("the user", access::authenticate(a.b, secret.expose()))?, Connection::default(), a.facts);
     let output = crate::store::output::Output::fixture(data)?;
-    let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, launches: Vec::new(), output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: false };
+    let mut g = Gen { output, seed, r: Rng::with_seed(seed), machines, user, projects: Vec::new(), now: at, launches: Vec::new(), output_rows: 0, blind_done: Vec::new(), spent: Spent::default(), p, pace: 60.0, live_workers: 0, held: None };
     g.setup(local)?;
     if g.p.projects == 0 {
         let counted = crate::store::seed::count(g.page().b)?;
@@ -1012,12 +1012,13 @@ impl Gen {
             a.state_since = self.now;
             self.machines[x].put_agent(&a)?;
         }
-        let hold = x == 0 && !self.held;
+        let hold = x == 0 && self.held.is_none();
         self.settle(x, &tl.a.id, if hold { 0 } else { 1 })?;
         self.lived(x, &tl.a.id, turns.max(8), output::Last::Idle, None)?;
         if hold {
-            self.held = true;
-            let place = Place { channel: Channel::Intent(tl.a.intent.clone().ok_or_else(|| anyhow!("a teamlead without an intent"))?), root: None };
+            let intent = tl.a.intent.clone().ok_or_else(|| anyhow!("a teamlead without an intent"))?;
+            self.held = Some((tl.a.project.clone(), intent.clone()));
+            let place = Place { channel: Channel::Intent(intent), root: None };
             self.post_user_to(place, HOLD, tl)?;
         }
         Ok(())
@@ -1143,16 +1144,15 @@ impl Gen {
                 a.b.write(|u| a.deliveries.stated(u, manager, &st).map_err(|e| anyhow!("{e}")))?;
             }
         }
-        // Three workers made by this kind, of the first intent under way on the first machine
-        // (by id), which is theirs too: the first two cannot use their harness because its
+        // Any live intent on the first machine will do for these three workers.
+        // Reuse the one given HOLD so the choice repeats with the seed.
+        // The first two cannot use their harness because its
         // sign-in expired, the third because of its quota (runtime.md 6). Rows of their own:
         // no earlier agent's row moves. The third is on its second start: its first was lost
         // and never closed (the inputs' kind closes it, the user's close of a start that is
         // over).
-        let (project, intent) = crate::store::seed::first_delegated(a.b, &a.me)?;
-        let project = ProjectId::parse(&project).map_err(|_| anyhow!("intent {intent} names no project id"))?;
-        let intent = IntentId::parse(&intent).map_err(|_| anyhow!("{intent} is no intent id"))?;
-        let dir = projects::project_dir(&a.root, &project).display().to_string();
+        let (project, intent) = self.held.as_ref().ok_or_else(|| anyhow!("no live intent on the first machine"))?;
+        let dir = projects::project_dir(&a.root, project).display().to_string();
         for (i, reason) in [agents::SIGN_IN, agents::SIGN_IN, "quota"].into_iter().enumerate() {
             let since = day + Duration::from_secs(3600 * (i as u64 + 1));
             workriver_unit::seeded::set(since);

@@ -1371,6 +1371,16 @@ fn the_demo_has_inputs_of_every_kind() {
     let c = peek(&data);
     let rows = |sql: &str| -> Vec<String> { c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect() };
     let n = |sql: &str| one::<i64>(&c, sql);
+    // Several intents would do. The three workers with unusable harnesses share
+    // one delegated intent on the first machine.
+    assert!(n("SELECT count(*) FROM intent i JOIN machine m ON i.machine_id=m.id WHERE m.local=1 AND i.state='delegated'") > 1);
+    assert_eq!(n("SELECT count(*) FROM (SELECT i.id FROM agent a JOIN intent i ON i.id=a.intent_id AND i.project_id=a.project_id
+        JOIN machine m ON m.id=i.machine_id WHERE m.local=1 AND i.state='delegated' AND a.machine_id=m.id
+        AND a.role='worker' AND a.unusable_reason IS NOT NULL GROUP BY i.id HAVING count(*)=3)"), 1);
+    // Only one worker restarted without a close. The user's close settled its earlier start.
+    assert_eq!(n("SELECT count(*) FROM agent WHERE role='worker' AND generation>1 AND closed_generation IS NULL"), 1);
+    assert_eq!(n("SELECT count(*) FROM delivery d JOIN agent a ON d.agent_id=a.id WHERE a.role='worker'
+        AND a.closed_generation IS NULL AND d.generation=a.generation-1 AND d.by='human' AND d.kind='close' AND d.state='effect'"), 1);
     // Requests: every kind; pending, answered, withdrawn, gone; each with its card.
     assert_eq!(rows("SELECT DISTINCT kind FROM approval ORDER BY kind"), ["command", "denied", "file", "permissions", "question"]);
     assert_eq!(rows("SELECT DISTINCT coalesce(settled_how, state) FROM approval ORDER BY 1"), ["answered", "gone", "pending", "withdrawn"]);
