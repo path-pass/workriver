@@ -10,12 +10,13 @@ export function Marked({ text }: { text: string }) {
   if (!outside.test(text)) return visibleStrict(text)
   return text.split(/([^\p{ASCII}]+)/u).map((part, i) => {
     if (i % 2 === 0) return visibleStrict(part)
-    // Keep neighbouring visible characters together, including combining marks.
-    return part.split(/([\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Z}])/u).map((run, j) => {
+    // A leading combining mark has no visible base inside the highlight. Label it,
+    // as well as marks following a label. Isolate each run so it cannot reorder ASCII.
+    return part.split(/(^\p{M}+|[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Z}]\p{M}*)/u).map((run, j) => {
       if (!run) return null
       return j % 2 === 1
-        ? <span key={j} className="bg-del-row text-destructive">[{point(run)}]</span>
-        : <mark key={j} className="bg-ink/10 text-inherit" title={Array.from(run, point).join(' ')}>{run}</mark>
+        ? Array.from(run, (c, k) => <span key={k} className="bg-del-row text-destructive [unicode-bidi:isolate]">[{point(c)}]</span>)
+        : <mark key={j} className="bg-ink/10 text-inherit [unicode-bidi:isolate]" title={Array.from(run, point).join(' ')}>{run}</mark>
     })
   })
 }

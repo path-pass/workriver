@@ -1297,7 +1297,10 @@ still answerable.
   command, its working directory and file paths (including each name above a diff) mark
   every character outside ASCII (the user, 2026-12-13, «a»). A visible run has a light
   background and its code points on hover. An invisible or direction-changing character
-  is a red label such as `[U+200B]`, even in emoji. One line explains the marks when
+  is a red label such as `[U+200B]`, even in emoji. The manager's reading: a combining
+  mark without a visible base in the highlighted run (for example, after an ASCII
+  letter) has the same red label. Each run and label is isolated for direction so
+  the text around it stays in order. One line explains the marks when
   present. Copy gives the original. Nothing is blocked. The diff body stays as in 5.3.
   A tool's JSON input, an option's terms and the whole request use `visibleStrict`
   (no emoji exception). The reason when given; "show the whole

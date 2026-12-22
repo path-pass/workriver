@@ -435,6 +435,17 @@ describe('an approval (8.3)', () => {
     }
   })
 
+  it('labels combining marks after ASCII and keeps marks with a non-ASCII base', async () => {
+    const m = cardOf('command')
+    const summary = 'rm /tmp/a\u0301\u0323b\u0336é\u0301'
+    await draw(withApproval(m, { ...approvalOf(m), summary }))
+    const command = card().querySelector('pre')!
+    expect(command.textContent).toBe('rm /tmp/a[U+0301][U+0323]b[U+0336]é\u0301')
+    expect([...command.querySelectorAll('mark')].map(x => x.textContent)).toEqual(['é\u0301'])
+    expect(command.querySelector('mark')!.title).toBe('U+00E9 U+0301')
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+  })
+
   it('marks decoded file paths once without marking the patch body', async () => {
     const change = await fileWith('--- a/old\n+++ b/名\u200b\n@@ -1 +1 @@\n-a\n+日本\n')
     expect(change.querySelector('[data-diff-file]')?.textContent).toContain('old → 名[U+200B]')
