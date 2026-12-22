@@ -387,22 +387,21 @@ pub(super) struct WorkerBrief {
 
 impl WorkerBrief {
     fn new(w: brief::Worker) -> Self {
-        let ordinary = w.agent.blind.is_none();
-        let recent = w.messages.recent.into_iter().map(|(m,head)| {
+        let recent = w.recent.into_iter().map(|(m,head)| {
             let root = m.place.root.as_ref().unwrap_or(&m.id);
             let task = w.tasks.iter().find(|t| t.thread_root == *root).expect("one of the threads read").id.clone();
             ThreadMessage { task, message:message((m,head)) }
         }).collect();
         Self {
-            agent: identity(&w.agent), intent:w.intent.to_string(), project:ordinary.then(|| w.agent.project.to_string()),
+            agent: identity(&w.agent), intent:w.intent.to_string(), project:w.project.map(|id| id.to_string()),
             tasks:list(w.tasks,|t| AssignedTask { id:t.id, title:Short::new(&t.title), kind:t.kind,
                 state:t.state, thread:t.thread_root.to_string(), body:body(&t.text) }),
-            dependencies:ordinary.then(|| BriefList {
-                items:w.dependencies.into_iter().map(|(task,after,m)| BriefDependency {
+            dependencies:w.dependencies.map(|rows| BriefList {
+                items:rows.into_iter().map(|(task,after,m)| BriefDependency {
                     task,after,message:m.id.to_string(),body:body(&m.text)
                 }).collect(), more:w.more_dependencies,
             }),
-            waiting:ordinary.then(|| BriefList { items:w.messages.waiting.into_iter().map(message).collect(),more:w.messages.more_waiting }),
+            waiting:w.waiting.map(|rows| BriefList { items:rows.into_iter().map(message).collect(),more:w.more_waiting }),
             recent,
         }
     }

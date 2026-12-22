@@ -337,8 +337,7 @@ impl Port for Sqlite {
 
     fn threads(&self, _: Own, view: &View<'_>, key: &ChannelKey, roots: &[MessageId], n: u32, cut: Cut) -> Result<Vec<Message>, Fault> {
         let [prefix, whole] = cut_args(cut);
-        messages(view.conn(), &format!("SELECT {COLUMNS} FROM message m WHERE m.project_id = ?3 AND m.intent_id IS ?4
-            AND coalesce(m.thread_root,m.id) IN (SELECT value FROM json_each(?5)) ORDER BY m.pos DESC LIMIT ?6"),
+        messages(view.conn(), &threads_sql(),
             &[prefix, whole, text(key.project.as_str()), opt(key.intent.as_ref().map(|i| i.as_str())), text(&json(roots)), int(n.into())])
     }
 
@@ -465,6 +464,20 @@ fn page_sql(thread: bool, forward: bool) -> String {
               ORDER BY m.pos {order} LIMIT ?6"
         )
     }
+}
+
+/// The newest messages across the worker's task threads, roots included.
+fn threads_sql() -> String {
+    // Unary + keeps the root filters out of index selection. Otherwise SQLite can walk
+    // every root in the channel instead of seeking the named ids.
+    format!(
+        "SELECT * FROM (SELECT {COLUMNS} FROM message m INDEXED BY message_place
+                         WHERE m.project_id = ?3 AND m.intent_id IS ?4 AND m.thread_root IN (SELECT value FROM json_each(?5))
+                        UNION ALL
+                        SELECT {COLUMNS} FROM message m
+                         WHERE m.id IN (SELECT value FROM json_each(?5)) AND +m.thread_root IS NULL AND +m.project_id = ?3 AND +m.intent_id IS ?4)
+         ORDER BY pos DESC LIMIT ?6"
+    )
 }
 
 /// The replies of each root among `?3` in a channel, one seek of the place index per root.
@@ -691,6 +704,26 @@ mod tests {
         assert_eq!(next(Some(I), None, P), Some((P.into(), s(I), s(root))));
         assert_eq!(next(Some(I), Some(root), P), Some((other.into(), None, None)));
         assert_eq!(next(None, None, other), None);
+    }
+
+    #[test]
+    fn task_threads_seek_replies_by_place_and_roots_by_id() {
+        let c = db();
+        let empty = plan(&c, &threads_sql());
+        channel(&c, 6_000, false);
+        // A root followed by nine replies in each thread.
+        c.execute_batch(
+            "UPDATE message SET thread_root = printf('0193a000-0000-7000-8000-%012x', pos - (pos - 1) % 10)
+              WHERE (pos - 1) % 10 != 0;
+             ANALYZE;",
+        ).unwrap();
+        let analyzed = plan(&c, &threads_sql());
+        println!("SQLite {}\nempty:\n{empty}\nafter ANALYZE:\n{analyzed}", rusqlite::version());
+        for p in [empty, analyzed] {
+            assert!(p.contains("SEARCH m USING INDEX message_place (project_id=? AND intent_id=? AND thread_root=?)"), "{p}");
+            assert!(p.contains("SEARCH m USING INDEX sqlite_autoindex_message_1 (id=?)"), "{p}");
+            assert!(!p.contains("SCAN m"), "{p}");
+        }
     }
 
     /// A page of a place seeks the place index by `pos`, back and forward, and costs the same

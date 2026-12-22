@@ -7,7 +7,7 @@ use super::{MachineParts, View, machines, needs};
 use crate::access::{self, Action, Caller, Error, Target, Who, Why, authorize};
 use crate::agents::{self, Agent};
 use crate::delivery;
-use crate::ids::{MessageId, IntentId, TaskId};
+use crate::ids::{AgentId, MessageId, IntentId, ProjectId, TaskId};
 use crate::inputs::Approval;
 use crate::merges::{self, MergeView};
 use crate::projects::{self, ProjectView, Repository, Todo};
@@ -67,9 +67,12 @@ pub struct Worker {
     pub agent: Agent,
     pub intent: IntentId,
     pub tasks: Vec<Task>,
-    pub dependencies: Vec<(TaskId, TaskId, Message)>,
+    pub project: Option<ProjectId>,
+    pub dependencies: Option<Vec<(TaskId, TaskId, Message)>>,
     pub more_dependencies: usize,
-    pub messages: Messages,
+    pub waiting: Option<Vec<Post>>,
+    pub more_waiting: usize,
+    pub recent: Vec<Post>,
 }
 
 fn missing() -> Fault { Fault::new(FaultKind::Broken, "a record for the brief is missing") }
@@ -83,6 +86,7 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
     let agent = agents::agent(b,v,&me.id)?.ok_or_else(missing)?;
     let scope = access::chat::scope(&p)?;
     let id = &me.project;
+    let blind = p.blind().is_some();
     if let Some(i) = p.intent() {
         let channel = Channel::Intent(i.clone());
         if p.who() == Who::Teamlead {
@@ -123,14 +127,13 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
                 }
             }
             let recent = chat.read(v,&scope,Place::main(channel),None,10)?.messages;
-            let messages = messages(b,v,chat,Some(me),&scope,recent)?;
+            let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
             return Ok(Brief::Lead(Lead { agent,project,intent,source,team,repositories,harnesses,lines,tasks,previews,
                 findings,gates,approvals,merges,agents,messages,notes }));
         }
 
         // R8 already restricts the blind reader to its one task, even after delivery.
         let rows = work::tasks(b,v,c,i)?;
-        let blind = p.blind().is_some();
         let mut links = Vec::new();
         if !blind {
             let prior: HashMap<_,_> = rows.iter().filter_map(|r| r.task.delivery.as_ref()
@@ -150,8 +153,15 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
         let tasks: Vec<_> = rows.into_iter().map(|r| r.task).filter(|t| blind || mine(t,&me.id)).collect();
         let roots: Vec<_> = tasks.iter().take(ROWS).map(|t| t.thread_root.clone()).collect();
         let recent = chat.threads(v,&scope,channel,&roots,10)?;
-        let messages = messages(b,v,chat,(!blind).then_some(me),&scope,recent)?;
-        return Ok(Brief::Worker(Worker { agent,intent:i.clone(),tasks,dependencies,more_dependencies,messages }));
+        let Messages { waiting, more_waiting, recent } = messages(b, v, chat, &me.id, blind, &scope, recent)?;
+        let (project, dependencies, waiting) = if blind {
+            (None, None, None)
+        } else {
+            (Some(id.clone()), Some(dependencies), Some(waiting))
+        };
+        return Ok(Brief::Worker(Worker {
+            agent, intent: i.clone(), tasks, project, dependencies, more_dependencies, waiting, more_waiting, recent,
+        }));
     }
     let project = projects::show_project(b, v, c, id)?;
     let repositories = projects::repositories(b, v, c, id)?;
@@ -177,25 +187,22 @@ pub fn read(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite
     }
 
     let recent = chat.read(v, &scope, Place::main(Channel::Project(id.clone())), None, 10)?.messages;
-    let messages = messages(b,v,chat,Some(me),&scope,recent)?;
+    let messages = messages(b, v, chat, &me.id, blind, &scope, recent)?;
     Ok(Brief::Manager(Manager { agent, project, repositories, intents, merges, todos, gates, approvals, machines, messages }))
 }
 
-fn mine(t: &Task, id: &crate::ids::AgentId) -> bool {
+fn mine(t: &Task, id: &AgentId) -> bool {
     t.agent.as_ref() == Some(id) && matches!(t.state,work::TaskState::Todo|work::TaskState::Doing)
 }
 
-fn messages(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, me: Option<&access::AgentRef>, scope: &chat::Scope, recent: Vec<Message>) -> Result<Messages,Error> {
-    let rows = match me {
-        Some(a) => delivery::waiting(b,v,&a.id)?,
-        None => Vec::new(),
-    };
+fn messages(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, me: &AgentId, blind: bool, scope: &chat::Scope, recent: Vec<Message>) -> Result<Messages,Error> {
+    let rows = if blind { Vec::new() } else { delivery::waiting(b, v, me)? };
     let mut rows = rows.into_iter().filter(|t| t.row.kind == delivery::Kind::Message);
     let ids = rows.by_ref().take(ROWS).map(|t| MessageId::parse(t.row.thing.as_str()).map_err(|_| missing())).collect::<Result<Vec<_>, _>>()?;
     let more_waiting = rows.count();
     let waiting = chat.beginnings(v,scope,&ids)?;
     if waiting.len() != ids.len() { return Err(missing().into()) }
-    let head = super::heads(b, v, waiting.iter().chain(&recent), matches!(scope.read, chat::Places::Thread { .. }))?;
+    let head = super::heads(b, v, waiting.iter().chain(&recent), blind)?;
     let with_head = |m: Message| head.of(&m).map(|h| (m,h));
     let waiting = waiting.into_iter().map(with_head).collect::<Result<_, _>>()?;
     let recent = recent.into_iter().map(with_head).collect::<Result<_, _>>()?;
