@@ -29,13 +29,14 @@ const FILES_WARN = 10 * 1024 ** 3
 const key = (p: Listed) => `${p.pid}:${p.start}`
 
 /** Its agents' processes by agent, in the order listed, and the leftovers. */
-export function groups(items: Listed[]): { agents: [string, Listed[]][]; leftovers: Listed[] } {
+export function groups(items: Listed[], incomplete?: Read['incomplete_by_agent']): { agents: [string, Listed[]][]; leftovers: Listed[] } {
   const by = new Map<string, Listed[]>()
   const leftovers: Listed[] = []
   for (const p of items) {
     if (p.listed !== 'generation') leftovers.push(p)
     else by.set(p.agent, [...(by.get(p.agent) ?? []), p])
   }
+  for (const agent of Object.keys(incomplete ?? {})) if (!by.has(agent)) by.set(agent, [])
   return { agents: [...by], leftovers }
 }
 
@@ -69,7 +70,18 @@ export function MachineProcesses({ machine }: { machine: string }) {
   if (list === undefined) return <Placeholder rows={2} />
   // An agent by its name; one a leftover names that is not there, by its id.
   const nameOf = (agent: string) => (agent in list.names ? visible(list.names[agent]) : agent.slice(0, 8))
-  const { agents, leftovers } = groups(list.items)
+  const { agents, leftovers } = groups(list.items, list.incomplete_by_agent)
+  const warning = (lines?: string[]) =>
+    lines?.length ? (
+      <>
+        <p className={TONE.amber}>{say('proc.incomplete')}</p>
+        {lines.map((l, i) => (
+          <p key={i} className="font-mono text-ink-2">
+            {visible(l)}
+          </p>
+        ))}
+      </>
+    ) : null
   const asked = asking && groups(asking)
   const chosen = list.items.filter(p => picked.has(key(p)))
   const toggle = (p: Listed) =>
@@ -117,6 +129,7 @@ export function MachineProcesses({ machine }: { machine: string }) {
                   {nameOf(agent)}
                 </span>
                 {ps.map(row)}
+                {warning(list.incomplete_by_agent?.[agent])}
               </div>
             ))
           )}
@@ -124,6 +137,7 @@ export function MachineProcesses({ machine }: { machine: string }) {
         <div className="flex flex-col gap-0.5" data-group="leftovers">
           <h4 className="text-ink-2">{t('leftovers')}</h4>
           {leftovers.length === 0 ? <p className="text-ink-2">{t('none')}</p> : leftovers.map(row)}
+          {warning(list.incomplete)}
         </div>
         <SweepFailed words={words} />
         {(list.sweeps ?? []).length > 0 && (
@@ -143,12 +157,6 @@ export function MachineProcesses({ machine }: { machine: string }) {
             ))}
           </div>
         )}
-        {!list.complete && <p className={TONE.amber}>{say('proc.incomplete')}</p>}
-        {list.incomplete?.map(l => (
-          <p key={l} className="font-mono text-ink-2">
-            {visible(l)}
-          </p>
-        ))}
         <p className="text-ink-2" data-sentence="">
           {t('sentence')}
         </p>

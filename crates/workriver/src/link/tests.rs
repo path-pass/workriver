@@ -17,6 +17,22 @@ use tokio::time::Instant;
 use tokio_tungstenite::{WebSocketStream, tungstenite::{Message, protocol::{Role, frame::coding::CloseCode}}};
 use workriver_unit::new_id;
 
+#[test]
+fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
+    use serde_json::json;
+    let mut frame = json!({"request": new_id(), "result": {"Ok": {
+        "boot": "b", "procs": [], "dirs": [], "incomplete": ["unknown"]
+    }}});
+    let old: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
+    frame["result"]["Ok"]["owners"] = json!([]);
+    assert_eq!(serde_json::to_value(old).unwrap(), frame);
+
+    frame["result"]["Ok"]["incomplete"] = json!(["unknown", "lock held"]);
+    frame["result"]["Ok"]["owners"] = json!([null, new_id()]);
+    let new: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(serde_json::to_value(new).unwrap(), frame);
+}
+
 #[tokio::test]
 async fn the_two_services_lock_independently_in_private_directories() {
     if crate::alone::in_parent() { return }

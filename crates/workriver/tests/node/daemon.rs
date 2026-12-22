@@ -49,6 +49,7 @@ pub struct Machine {
     pub shows: Mutex<HashMap<(AgentId, u32), workriver::agents::Unknown>>,
     /// Each generation's file.
     pub files: Mutex<HashMap<(AgentId, u32), PathBuf>>,
+    pub processes: Mutex<Option<workriver::agents::Seen>>,
     pub children: AtomicU64,
     pub panic_observe: Mutex<Option<AgentId>>,
     pub reads: Mutex<Option<std::sync::mpsc::Sender<(&'static str, std::thread::ThreadId)>>>,
@@ -111,7 +112,7 @@ impl Runtime for Machine {
 
     fn processes(&self) -> Result<workriver::agents::Seen, String> {
         self.reading("processes");
-        Err("the test's machine lists no processes".into())
+        self.processes.lock().unwrap().clone().ok_or_else(|| "the test's machine lists no processes".into())
     }
 }
 

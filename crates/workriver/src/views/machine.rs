@@ -2,7 +2,7 @@
 //! output view opens; a machine's, by agent and leftovers, with its output files and its
 //! sweeps not final. Read from this machine only (another is N5's), never stored.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::store::Sqlite;
 use workriver_unit::Backend;
@@ -15,18 +15,12 @@ use crate::inputs::{self, Sweep};
 use crate::projects;
 
 /// A listing as a caller is shown it: the entries R19 lets it read, and whether the read was
-/// complete; what it could not read, line by line, for the user alone (a line names any agent
-/// of the machine, and pids).
+/// complete; what it could not read, line by line, for the user alone. On a machine the
+/// lines of known agents are carried separately in `incomplete_by_agent`.
 pub struct Shown {
     pub entries: Vec<Listed>,
     pub complete: bool,
     pub incomplete: Option<Vec<String>>,
-}
-
-impl Shown {
-    fn of(who: Who, entries: Vec<Listed>, incomplete: Vec<String>) -> Shown {
-        Shown { entries, complete: incomplete.is_empty(), incomplete: (who == Who::User).then_some(incomplete) }
-    }
 }
 
 /// `agents/{id}/processes` (R19): the live processes of the agent, as its machine lists them
@@ -40,8 +34,12 @@ pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -
         Ok::<_, Error>((a, p.who()))
     })?;
     output::here(&a, ag.me())?;
-    let all = ag.processes()?;
-    Ok(Shown::of(who, all.entries.into_iter().filter(|l| &l.entry.agent == id).collect(), all.incomplete))
+    let mut all = ag.processes()?;
+    let entries = all.entries.into_iter().filter(|l| &l.entry.agent == id).collect();
+    let mut incomplete = all.incomplete_by_agent.remove(id).unwrap_or_default();
+    incomplete.extend(all.incomplete.iter().filter(|(owner, _)| owner.as_ref() == Some(id)).map(|(_, why)| why.clone()));
+    let complete = incomplete.is_empty() && all.incomplete.iter().all(|(owner, _)| owner.is_some());
+    Ok(Shown { entries, complete, incomplete: (who == Who::User).then_some(incomplete) })
 }
 
 /// `machines/{id}/processes`: R19, its agents' processes and leftovers, each by the row of
@@ -49,6 +47,7 @@ pub fn of_agent(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, id: &AgentId) -
 /// there, the user's alone); R13 per agent, its output file's size; R24, its sweeps not final.
 pub struct MachineProcesses {
     pub listing: Shown,
+    pub incomplete_by_agent: Option<BTreeMap<AgentId, Vec<String>>>,
     pub files: Vec<(AgentId, u64)>,
     pub sweeps: Option<Vec<Sweep>>,
     /// The name of each agent the listing and the files show, from the rows this read reads
@@ -72,11 +71,22 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
     let files = output::files(ag.data)?;
     b.read(|v| {
         let p = c.principal(v)?;
-        let mut ids: Vec<AgentId> = all.entries.iter().map(|l| l.entry.agent.clone()).chain(files.iter().map(|(a, _)| a.clone())).collect();
+        let user = p.who() == Who::User;
+        let incomplete_by_agent = user.then(|| all.incomplete_by_agent.clone());
+        // An agent may have no listed processes precisely because the read failed.
+        let owners = all.incomplete_by_agent.keys().chain(all.incomplete.iter().filter_map(|(owner, _)| owner.as_ref()));
+        let mut ids: Vec<AgentId> = all.entries.iter().map(|l| &l.entry.agent).chain(files.iter().map(|(a, _)| a)).chain(owners.clone()).cloned().collect();
         ids.sort();
         ids.dedup();
         let rows: HashMap<AgentId, Agent> = agents::agents_in(b, v, &ids)?.into_iter().map(|a| (a.id.clone(), a)).collect();
         let may = |action: Action, agent: &AgentId| -> Result<bool, Error> { Ok(part(authorize(&p, action, &target(&rows, agent)).map(|_| ()))?.is_some()) };
+        let mut complete = all.incomplete.iter().all(|(owner, _)| owner.is_some());
+        for owner in owners {
+            if user || may(Action::ReadLeftovers, owner)? {
+                complete = false;
+                break;
+            }
+        }
         let mut entries = Vec::new();
         for l in &all.entries {
             if may(Action::ReadLeftovers, &l.entry.agent)? {
@@ -90,11 +100,13 @@ pub fn of_machine(ag: &Agents<'_, Sqlite>, c: &Caller<'_, Sqlite>, machine: &Mac
             }
         }
         let sweeps = part(inputs::open_sweeps(b, v, c, machine))?;
-        let mut listed: Vec<&AgentId> = entries.iter().map(|l| &l.entry.agent).chain(shown.iter().map(|(a, _)| a)).collect();
+        let named = incomplete_by_agent.iter().flat_map(|m| m.keys());
+        let mut listed: Vec<&AgentId> = entries.iter().map(|l| &l.entry.agent).chain(shown.iter().map(|(a, _)| a)).chain(named).collect();
         listed.sort();
         listed.dedup();
         let names = listed.into_iter().filter_map(|a| rows.get(a).map(|r| (a.clone(), r.name.clone()))).collect();
-        Ok(MachineProcesses { listing: Shown::of(p.who(), entries, all.incomplete.clone()), files: shown, sweeps, names })
+        let listing = Shown { entries, complete, incomplete: user.then(|| all.incomplete.iter().map(|(_, why)| why.clone()).collect()) };
+        Ok(MachineProcesses { listing, incomplete_by_agent, files: shown, sweeps, names })
     })
 }
 

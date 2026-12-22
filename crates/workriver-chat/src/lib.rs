@@ -257,26 +257,11 @@ impl<B: ChatStore, P> Chat<B, P> {
         Ok(self.b.addressed_one(OWN, read, message)?)
     }
 
-    /// The one form a message is handed in (chat.md 3.2): a head workriver writes (who said
-    /// it, with `role`, the sender's role from the records; the place; the message's id), then
-    /// the text as it is. None when the message is not here.
+    /// Workriver writes a head line (sender with `role` from the records, message id, the
+    /// record a notice is about, reply place and recipient), a blank line and the text as
+    /// it is (chat.md 3.2). None when the message is not here.
     pub fn form(&self, read: &B::View<'_>, message: &MessageId, role: Option<Role>) -> Result<Option<String>> {
-        let Some(m) = self.b.message(OWN, read, message)? else { return Ok(None) };
-        let who = match (&m.author, role) {
-            (Author::Human, _) => "the user".to_string(),
-            (Author::System, _) => "workriver".to_string(),
-            (Author::Agent(id), Some(r)) => format!("agent {id} ({})", r.as_str()),
-            (Author::Agent(id), None) => format!("agent {id}"),
-        };
-        let channel = match &m.place.channel {
-            Channel::Project(p) => format!("the channel of project {p}"),
-            Channel::Intent(i) => format!("the channel of intent {i}"),
-        };
-        let place = match &m.place.root {
-            Some(root) => format!("{channel}, in the thread of message {root}"),
-            None => channel,
-        };
-        Ok(Some(format!("From {who}, in {place}; message {}.\n\n{}", m.id, m.text)))
+        Ok(self.b.message(OWN, read, message)?.map(|m| m.form(role)))
     }
 
     /// A message's place, when `scope` may read the message: whether a recipient may see the
