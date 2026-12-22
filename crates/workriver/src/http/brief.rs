@@ -12,7 +12,7 @@ use super::{Entry, answer::{Answer, Called, blocking}};
 use super::wire::{agents::Role, chat::{Author, Place}, ms};
 use short::Short;
 use crate::link::server::Server;
-use crate::ids::{ApprovalId, LineId, MachineId, MergeRequestId, RepositoryId, TaskId, TodoId};
+use crate::ids::{AgentId, ApprovalId, IntentId, LineId, MachineId, MergeRequestId, MessageId, ProjectId, RepositoryId, TaskId, TodoId};
 use crate::{merges::{Outcome, RequestState, Way}, projects::{MachineState, Model, ProjectState, RepositoryState, Source}, views::brief, work::IntentState};
 
 pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>) -> Answer<ManagerBrief> {
@@ -24,6 +24,9 @@ pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(
         })
     }).await
 }
+
+// Every text field is Short. The remaining String fields are machine ids assigned
+// by the service, canonical UUIDs of 36 bytes. MachineId has no Serialize impl.
 
 /// Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
 /// 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
@@ -48,7 +51,8 @@ pub(super) struct ManagerBrief {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefAgent {
-    id: String,
+    #[ts(type = "string")]
+    id: AgentId,
     name: Short,
     role: Role,
     generation: u32,
@@ -58,7 +62,8 @@ struct BriefAgent {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefProject {
-    id: String,
+    #[ts(type = "string")]
+    id: ProjectId,
     title: Short,
     state: ProjectState,
     manager: BriefModel,
@@ -89,7 +94,8 @@ enum BriefSource {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefIntent {
-    id: String,
+    #[ts(type = "string")]
+    id: IntentId,
     title: Short,
     state: IntentState,
     machine: Option<String>,
@@ -100,7 +106,8 @@ struct BriefIntent {
 #[ts(export_to = "wire.ts")]
 struct BriefMerge {
     id: MergeRequestId,
-    intent: String,
+    #[ts(type = "string")]
+    intent: IntentId,
     repository: RepositoryId,
     line: LineId,
     branch: Short,
@@ -127,11 +134,11 @@ struct BriefTodo { id: TodoId, title: Short }
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-struct BriefGate { id: TaskId, intent: String, title: Short }
+struct BriefGate { id: TaskId, #[ts(type = "string")] intent: IntentId, title: Short }
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
-struct BriefApproval { id: ApprovalId, agent: String }
+struct BriefApproval { id: ApprovalId, #[ts(type = "string")] agent: AgentId }
 
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
@@ -152,7 +159,8 @@ struct BriefHarness {
 #[derive(Serialize, TS)]
 #[ts(export_to = "wire.ts")]
 struct BriefMessage {
-    id: String,
+    #[ts(type = "string")]
+    id: MessageId,
     place: Place,
     author: Author,
     recipient: Option<Short>,
@@ -211,7 +219,7 @@ fn message(m: chat::Message) -> BriefMessage {
         chat::Author::System => Author::System,
     };
     BriefMessage {
-        id: m.id.to_string(), place: (&m.place).into(), author,
+        id: m.id, place: (&m.place).into(), author,
         recipient: m.recipient.as_ref().map(|r| Short::new(&r.code())),
         created_at: Short::new(&m.created_at), text: Short::text(&m.text, m.long),
     }
@@ -220,13 +228,13 @@ fn message(m: chat::Message) -> BriefMessage {
 impl ManagerBrief {
     fn new(m: brief::Manager, connected: &HashSet<MachineId>) -> Self {
         let a = m.agent;
-        let agent = BriefAgent { id: a.id.to_string(), name: Short::new(&a.name), role: a.role().into(), generation: a.generation, turn: a.turn };
+        let agent = BriefAgent { role: a.role().into(), id: a.id, name: Short::new(&a.name), generation: a.generation, turn: a.turn };
         let model = |m: &Model| BriefModel {
             harness: Short::new(&m.harness), model: m.model.as_deref().map(Short::new),
         };
         let p = m.project;
         let project = BriefProject {
-            id: p.id.to_string(), title: Short::new(&p.title), state: p.state,
+            id: p.id, title: Short::new(&p.title), state: p.state,
             manager: model(&p.manager), lead: model(&p.lead),
         };
         let repositories = list(m.repositories, |r| BriefRepository {
@@ -237,7 +245,7 @@ impl ManagerBrief {
             },
         });
         let intents = list(m.intents, |i| BriefIntent {
-            id: i.id.to_string(), title: Short::new(&i.title), state: i.state,
+            id: i.id, title: Short::new(&i.title), state: i.state,
             machine: i.machine.as_ref().map(ToString::to_string),
             cut_off: i.machine.as_ref().map(|id| !connected.contains(id)),
         });
@@ -250,12 +258,12 @@ impl ManagerBrief {
                     Outcome::Failed { note } => BriefOutcome::Failed { note: Short::new(&note) },
                 },
             });
-            BriefMerge { id: r.id, intent: r.intent.to_string(), repository: r.repository, line: r.line,
+            BriefMerge { id: r.id, intent: r.intent, repository: r.repository, line: r.line,
                 branch: Short::new(&r.branch), head_sha: Short::new(&r.head_sha), state: r.state, result }
         });
         let todos = list(m.todos, |t| BriefTodo { id: t.id, title: Short::new(&t.title) });
-        let gates = list(m.gates, |t| BriefGate { id: t.id, intent: t.intent.to_string(), title: Short::new(&t.title) });
-        let approvals = list(m.approvals, |a| BriefApproval { id: a.id, agent: a.agent.to_string() });
+        let gates = list(m.gates, |t| BriefGate { id: t.id, intent: t.intent, title: Short::new(&t.title) });
+        let approvals = list(m.approvals, |a| BriefApproval { id: a.id, agent: a.agent });
         let machines = list(m.machines.iter().map(|x| &x.machine), |x| BriefMachine {
             id: x.id.to_string(), name: Short::new(&x.name), state: x.state, cut_off: !connected.contains(&x.id),
         });
