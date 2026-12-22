@@ -1,6 +1,6 @@
 //! `access` (code.md 4.3): who the caller is, and what each principal may do.
 //!
-//! It owns `token` (runtime.md 4.1): a token is 32 random bytes, local to this machine,
+//! It owns the account, page sessions and tokens. Each bearer is 32 random bytes,
 //! never printed or logged. The entry does one thing with it, once: token → principal.
 //! [`authenticate`] finds what the token is bound to; [`principal`] binds that to the
 //! records as they are now (an agent's row: its role, its project and intent, its present
@@ -18,6 +18,9 @@
 
 pub mod chat;
 mod inventory;
+mod session;
+pub(crate) use session::page_request;
+pub use session::{authenticate, live_token, sign_in, sign_out};
 pub(crate) mod password;
 pub(crate) mod store;
 
@@ -573,26 +576,6 @@ fn kind(bound: &Bound) -> &'static str {
     }
 }
 
-/// The first half of token → principal: what the token `given` is bound to. An unknown
-/// token, or one that ended (with its reason), is refused and taken for nobody.
-pub fn authenticate<B: AccessStore>(b: &B, given: &str) -> Result<Credential, Error> {
-    if !Secret::valid(given) {
-        return Err(Error::NotAuthenticated(Why::new("access.not_a_token", "not a token")));
-    }
-    let token = b.read(|view| b.token(O, view, given).map_err(Error::from))?;
-    match token {
-        None => Err(Error::NotAuthenticated(Why::new("access.unknown_token", "an unknown token"))),
-        Some(Token { ended: Some(reason), .. }) => Err(Error::NotAuthenticated(Why::new("access.token_ended", format!("the token has ended: {reason}")))),
-        Some(Token { bound, ended: None }) => Ok(Credential(bound, Secret(given.to_string()))),
-    }
-}
-
-/// Whether the token with this secret is here and has not ended, read in `view`: the fact
-/// [`Facts::live_token`] answers.
-pub fn live_token<B: AccessStore>(b: &B, view: &B::View<'_>, secret: &str) -> Result<bool, Fault> {
-    Ok(b.token(O, view, secret)?.is_some_and(|t| t.ended.is_none()))
-}
-
 /// Calls `f` after every committed change to `access`' records, outside the unit.
 pub fn watch<B: AccessStore>(b: &B, f: Box<dyn Fn(AccessChanged) + Send + Sync>) {
     b.watch(O, f)
@@ -628,39 +611,6 @@ pub fn standing<B: AccessStore>(b: &B, kind: Standing) -> Result<Secret, Error> 
         };
         b.put_token(O, unit, secret.expose(), &bound)?;
         Ok(secret)
-    })
-}
-
-/// A new session of the page (page.md 21.2 rule 2 point 4): a token bound to the user, made
-/// at a sign-in (the one-time code is the entry's), local to this machine.
-pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
-    reaching(b, |unit| {
-        let secret = Secret::new();
-        b.put_token(O, unit, secret.expose(), &Bound::Session)?;
-        Ok(secret)
-    })
-}
-
-/// Signs the session `secret` out: its token ends, and is nobody after. Whether a live session
-/// ended; a token that is not a session (the standing token) is refused.
-pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
-    reaching(b, |unit| {
-        if let Some(t) = b.token(O, B::view(unit), secret)?
-            && t.bound != Bound::Session
-        {
-            return Err(Error::Invalid(Why::new("access.not_a_session", "only a session of the page is signed out")));
-        }
-        Ok(b.end_session(O, unit, secret, "signed out")?)
-    })
-}
-
-/// A new instance of the daemon starts (page.md 21.2 rule 2 point 4): every session of the
-/// page ends, whoever held it. A session lives no longer than the instance that issued it, so
-/// a token a later listener at the same address read is worthless once the user's daemon is
-/// back. Returns how many ended.
-pub fn end_sessions<B: AccessStore>(b: &B) -> Result<usize, Error> {
-    reaching(b, |unit| {
-        Ok(b.end_sessions(O, unit, "the daemon started again")?)
     })
 }
 

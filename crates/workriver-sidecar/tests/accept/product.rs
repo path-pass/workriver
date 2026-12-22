@@ -21,7 +21,7 @@ pub fn check(bin: &Path, path: &Path, commit: &str) -> Result<String, &'static s
 /// the write end of the anonymous pipe to the driver.
 pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pipe: &mut impl std::io::Write) -> Result<(), &'static str> {
     let out = helper.output().map_err(|_| "could not run preparation")?;
-    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead, standing user");
+    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead, page session");
     if !out.status.success() || !String::from_utf8_lossy(&out.stdout).lines().any(|line| line == inventory) {
         return Err("missing starting records");
     }

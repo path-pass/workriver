@@ -59,7 +59,7 @@ fn reset_rollback_keeps_sessions() {
     let b = session(&s);
     let mut streams = [&a, &b].map(|id| Stream::open(s.port, id).ok().unwrap());
     for stream in &mut streams { stream.next(); }
-    db.execute_batch("CREATE TRIGGER refuse_reset AFTER UPDATE OF ended_at ON token WHEN NEW.kind='session'
+    db.execute_batch("CREATE TRIGGER refuse_reset AFTER UPDATE OF ended_at ON session
         BEGIN SELECT RAISE(ABORT, 'reset control'); END").unwrap();
     assert!(setup(&s, JSON, &body()).status >= 500);
     assert!(hash() == before);
@@ -214,4 +214,19 @@ fn password_command_on_both_builds() {
         let refused = terminal(command(exe, &s, "客户"), &[&line, &line]);
         assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("different name"));
     }
+}
+
+#[test]
+fn session_cannot_be_an_agent() {
+    let (fx, s, token) = served();
+    let port = machine_port(&fx, &s);
+    assert_eq!(get(s.port, "/api/session", &token).status, 200);
+    assert_eq!(get(port, "/api/kept", &token).status, 401);
+    assert_eq!(get(port, "/api/brief", &token).status, 401);
+    assert_eq!(post(port, "/api/chat/post", &token, &json!({})).status, 401);
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(socket, "GET /api/sidecar HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").unwrap();
+    let mut status = String::new();
+    std::io::BufReader::new(socket).read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 401 "));
 }

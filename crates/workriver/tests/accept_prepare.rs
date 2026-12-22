@@ -35,7 +35,7 @@ fn initialise_round() -> anyhow::Result<()> {
     anyhow::ensure!(matches!(harness.as_str(), "codex" | "claude"));
     prepare(Path::new(&var("ACCEPT_ROOT")?), Path::new(&var("ACCEPT_DATA")?),
         var("ACCEPT_PAGE_PORT")?.parse()?, &harness, &var("ACCEPT_BIN")?, &var("ACCEPT_LEAD")?)?;
-    println!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead, standing user");
+    println!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead, page session");
     Ok(())
 }
 
@@ -70,7 +70,7 @@ fn the_driver_is_the_user_and_the_registered_program_has_no_project_yet() {
     let token = fs::read_to_string(data.join("driver")).unwrap();
     let facts = node::TestFacts::default();
     let caller = access::Caller::new(access::authenticate(&b, &token).unwrap(), Default::default(), &facts);
-    assert!(matches!(caller.bound(), Some(access::Bound::User)));
+    assert!(matches!(caller.bound(), Some(access::Bound::Session)));
     let programs = b.read(|v| agents::harnesses(&b, v, &caller, &config.machine_id)).unwrap();
     assert_eq!(programs.len(), 2);
     let installed = |name: &str| programs.iter().find(|p| p.harness == name).unwrap().path.clone();

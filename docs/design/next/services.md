@@ -231,7 +231,7 @@ password and no other way.** The user has no token.
 
 | | Is |
 |---|---|
-| Where sign-in lives | The page service: the form, the check of the password, the session, through a ready-made library. Which library is open (section 12) |
+| Where sign-in lives | The page service: the form, the check of the password, the session. The manager chose the RustCrypto argon2 library for passwords and the service’s own session rows ([data.md](data.md) 6.1) |
 | The account | One row of the main file: its name and the password's hash, made by the library. It is made, and its password set, by `workriver account password` **(manager)**, run by the user logged in to the always-on machine. The command asks the data service to do it, through its socket file (C3); it opens no file itself (S1) |
 | A session | A row of the main file. It ends after 30 days without use, at a sign-out, and when the password changes. A restart ends none |
 | The client | A window that loads the URL in its settings and shows the page's sign-in form, like a browser |
@@ -250,11 +250,20 @@ name is kept and compared exactly as typed, including case, spacing and Unicode
 spelling. The user set no name rule. The command asks twice on the terminal with echo
 off. It accepts no password argument, environment variable or pipe. It sends the name
 and password once as JSON to `POST /api/v1/account/password` at `DIR/api.sock`.
-The data service checks the name and the minimum of 15 password characters (the user
-can change the minimum later). It computes Argon2id on a blocking thread before taking
+The data service checks the name and the minimum password length. The minimum is
+one constant, currently 15 characters. Its value awaits the user's decision. It computes Argon2id on a blocking thread before taking
 the writer. The name cannot change. A successful change ends every session in the same
 transaction and every change stream after commit. The command confirms the name and
 gets no session.
+
+**Session use (manager).** A browser sends its session in the Authorization header.
+The browser sends no credential automatically, including to requests from a site
+on another local port. On a page request, advance last use only if at least an
+hour has passed. Check again in the transaction that advances it. Background reads
+count. The check before reading a chat upload and the stream's own checks do not.
+The service computes the cutoff on its clock in Rust. Last use must be strictly
+later than that cutoff, including in the operation's own view or transaction.
+An expired or ended session gives no access, even to a cached answer.
 
 **Built before the cutover** (the user, 2026-12-12, «a»). During the change the
 command sets the password but the page still signs in by the one-time code alone.
@@ -790,7 +799,7 @@ lines that name a thing is not a count of lines that will be deleted.
 | The runtime's seam as orders and reports | 23 call sites; `sweep` and `Swept` |
 | The command table, "kept", the one outcome beside the position, the notice of a refusal, `workriver kept` (L3) | The position rule of sidecar.md 3.5 |
 | The output's table, its sending, the files of an agent in order | The reader of `workriver-sidecar` |
-| Sign-in by password and stored sessions | A library, not yet chosen |
+| Sign-in by password and stored sessions | RustCrypto argon2 for the password, workriver for the sessions (4.2) |
 | The store package holding all SQL: `store/`, a module tree of the binary | `workriver-store`, folded in; the modules' `sqlite.rs` files |
 
 ### 11.3 The order of work
@@ -893,7 +902,6 @@ is an administrator of the data (U9); no command line is the user (U7).
 |---|---|---|
 | A password reset as a feature; the sidecar's connection as an API; placing work by what tools a machine has | The user's, deferred until after the cutover to main | — |
 | Heartbeat and reconnect numbers; one read per 0.2 s | The manager's first values | Tuned by measurement |
-| The sign-in library | The manager's | Licence, maintenance, whether its session store sits behind the store package. **One condition on the choice**: the credential is carried in a request header and is not sent by the browser on its own. The adversary is another site open in the user's browser, or a program on another local port |
 | How the two processes are started on a machine used alone that is not Linux | The manager's | U17 settles the always-on machine only |
 | The names of the two entries; a machine's id given at the join; how a piece and an unreadable row of output are stored | The designer's | Proposed here, not confirmed |
 

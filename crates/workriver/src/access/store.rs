@@ -31,6 +31,7 @@ pub struct Token {
     pub bound: Bound,
     /// Why it ended; none while it is good.
     pub ended: Option<String>,
+    pub(crate) used_at: Option<String>,
 }
 
 /// A standing token: one per machine, made once, good until it is ended.
@@ -73,8 +74,10 @@ pub trait Port: Backend {
     /// Stores a new token. The secret is new: made from 32 random bytes.
     fn put_token(&self, own: Own, unit: &mut Self::Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault>;
 
-    /// The token with this secret, ended or not; none when there is no such token here.
-    fn token(&self, own: Own, view: &Self::View<'_>, secret: &str) -> Result<Option<Token>, Fault>;
+    /// Tokens and sessions share the bearer header. Exclude idle sessions.
+    fn token(own: Own, view: &Self::View<'_>, secret: &str, cutoff: &str) -> Result<Option<Token>, Fault>;
+    fn new_session(&self, own: Own, unit: &mut Self::Unit<'_>, id: &str, now: &str) -> Result<(), Fault>;
+    fn used(&self, own: Own, unit: &mut Self::Unit<'_>, id: &str, now: &str) -> Result<(), Fault>;
 
     /// X25's original pair. A partial or revoked pair cannot authorize a start.
     fn launch_tokens(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(super::Secret, super::Secret)>, Fault>;
@@ -89,8 +92,7 @@ pub trait Port: Backend {
     /// Ends the live session token with this secret, with `reason`: whether there was one.
     fn end_session(&self, own: Own, unit: &mut Self::Unit<'_>, secret: &str, reason: &str) -> Result<bool, Fault>;
 
-    /// Ends every live session token, with `reason` (a daemon's start: a session lives no
-    /// longer than the instance that issued it). Returns how many ended.
+    /// Ends all sessions on a password change in the account's unit.
     fn end_sessions(&self, own: Own, unit: &mut Self::Unit<'_>, reason: &str) -> Result<usize, Fault>;
 
     /// Calls `f` after every committed change to tokens or the account, outside the unit.

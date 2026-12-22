@@ -102,13 +102,11 @@ fn write_private(file: &Path, secret: &str) -> anyhow::Result<()> {
 }
 
 /// What `serve` does after the store is open and before it listens (rule 2 point 3): the
-/// standing token made if the table has none; then every session of an earlier start ended
-/// (a session lives no longer than the instance that issued it); then the token's file and
-/// this start's instance secret written.
+/// standing token made if needed, then its file and this start's instance secret written.
+/// Sessions belong to the account and survive restarts.
 pub fn before_listening(data: PathBuf) -> BeforeListening {
     Box::new(move |b: &'static Sqlite, instance: &Instance| {
         let secret = access::standing(b, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
-        access::end_sessions(b).map_err(|e| anyhow!("the sessions of an earlier start cannot be ended: {e}"))?;
         write_private(&token_file(&data), secret.expose())?;
         write_private(&instance_file(&data), instance.expose())
     })

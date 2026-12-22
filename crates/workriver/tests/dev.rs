@@ -1804,8 +1804,8 @@ fn a_lock_that_is_no_regular_file_is_refused_at_once_with_nothing_written() {
 /// profile gives each long thread its own intent, so that page is made for the measurement,
 /// last, on the directory itself: the twenty roots and their replies are written into the
 /// longest thread's channel right after its root, and the page is read around that root.
-/// `A3A_SEEDED` names a seeded directory to read and change so (it gets the
-/// user's standing token); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
+/// `A3A_SEEDED` names a seeded directory to read and change so (it gets a
+/// page session); without it `year/10` is seeded into a temporary one. Run in a release build: `A3A_SEEDED=<dir> cargo test --release -p
 /// workriver --test dev -- --ignored --nocapture chats_reads_on_the_longest_channel`.
 #[test]
 #[ignore = "a measurement: run in a release build (see the comment)"]

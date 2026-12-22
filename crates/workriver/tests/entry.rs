@@ -1702,7 +1702,7 @@ fn the_token_goes_only_to_the_listener_that_proved_this_start() {
 }
 
 #[test]
-fn a_session_lives_no_longer_than_the_daemon_that_issued_it() {
+fn a_session_survives_a_restart() {
     let dir = TempDir::new().unwrap();
     let data = dir.path().join("data");
     empty(&data);
@@ -1712,10 +1712,9 @@ fn a_session_lives_no_longer_than_the_daemon_that_issued_it() {
     let standing = first.standing();
     drop(first);
     let again = Serve::start(&data);
-    let a = get(again.port, "/api/session", &page);
-    assert_eq!((a.status, a.json()["refused"]["kind"].clone()), (401, json!("not_authenticated")), "{}", a.body);
+    assert_eq!(ok(get(again.port, "/api/session", &page))["user"], json!(true));
     assert_eq!(ok(get(again.port, "/api/session", &standing))["user"], json!(true));
-    // The page signs in again by a new code.
+    // Another browser still signs in by its own code.
     ok(get(again.port, "/api/session", &session(&again)));
 }
 

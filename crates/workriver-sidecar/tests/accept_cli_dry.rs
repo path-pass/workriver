@@ -129,7 +129,7 @@ fn only_the_driver_gets_the_prepared_user() {
     let mut pipe = Vec::new();
     assert!(product::handoff(helper("no inventory"), &data, "codex", &mut pipe).is_err());
     assert!(pipe.is_empty());
-    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program, test teamlead, standing user";
+    let inventory = "prepared by the rig, not through the product's page: settings, local machine, codex program, test teamlead, page session";
     product::handoff(helper(inventory), &data, "codex", &mut pipe).unwrap();
     assert!(!driver.try_exists().unwrap());
     assert_eq!(pipe, b"sample");

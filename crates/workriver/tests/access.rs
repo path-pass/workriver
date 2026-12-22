@@ -385,9 +385,8 @@ fn ids_made_one_after_another_sort_in_that_order() {
     assert_eq!(ids, sorted);
 }
 
-/// page.md 21.2 rule 2 point 4: the page's session is a row of the `token` table bound to the
-/// user, ended by signing out; it is never the standing token, and a signed-out one is
-/// nobody.
+/// The session row gives the user until sign-out. The standing token
+/// is independent of that session.
 #[test]
 fn a_session_is_the_user_until_it_is_signed_out() {
     let n = Node::new(A);
@@ -409,4 +408,26 @@ fn a_session_is_the_user_until_it_is_signed_out() {
     assert!(access::authenticate(n.b, standing.expose()).is_ok());
     // A session already ended, or none, ends nothing.
     assert!(!access::sign_out(n.b, session.expose()).unwrap());
+}
+
+#[test]
+fn logout_before_write_refuses() {
+    let n = Node::new(A);
+    let session = access::sign_in(n.b).unwrap();
+    let caller = Caller::new(access::authenticate(n.b, session.expose()).unwrap(), Connection::default(), n.facts);
+    assert_eq!(n.bind(&caller), Ok(Who::User));
+    access::sign_out(n.b, session.expose()).unwrap();
+    let write = n.b.write(|u| caller.principal(workriver::store::Sqlite::view(u)).map(|_| ()));
+    assert!(matches!(write, Err(Error::NotAuthenticated(_))));
+}
+
+#[test]
+fn different_browsers_end_independently() {
+    let n = Node::new(A);
+    let a = fixture_user(n.b).unwrap();
+    let b = fixture_user(n.b).unwrap();
+    assert_ne!(a, b);
+    assert!(access::sign_out(n.b, a.expose()).unwrap());
+    not_authenticated(access::authenticate(n.b, a.expose()), "signed out");
+    assert_eq!(access::authenticate(n.b, b.expose()).unwrap().bound(), &Bound::Session);
 }

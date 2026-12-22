@@ -571,3 +571,45 @@ fn a_cut_after_saving_cannot_change_the_answer_already_given() {
 }
 
 mod transfer;
+
+#[test]
+fn expired_upload_and_etag() {
+    use std::time::{Duration, SystemTime};
+    use workriver_unit::seeded;
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let b = r.w.n.b;
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let start = SystemTime::now();
+    seeded::start(1, start);
+    let user = access::sign_in(b).unwrap();
+    let upload = attachment(&r, b"hello");
+    let sent = r.rt.block_on(page.call(request("POST", POST, &user, MULTIPART, upload.clone()))).unwrap();
+    assert_eq!(sent.status(), 200);
+    let file: String = b.read(|v| Ok::<_, Fault>(v.conn().query_row("SELECT id FROM attachment", [], |row| row.get(0)).unwrap())).unwrap();
+    let path = format!("/api/attachments/{file}");
+    let get = || request("GET", &path, &user, "", "");
+    let bytes = r.rt.block_on(page.call(get())).unwrap();
+    assert_eq!(bytes.status(), 200);
+    let cached = || {
+        let mut req = get();
+        req.headers_mut().insert("if-none-match", bytes.headers()["etag"].clone());
+        r.rt.block_on(page.call(req)).unwrap().status()
+    };
+    assert_eq!(cached(), 304);
+
+    // The budget sees a live session. Time advances only as the body is read.
+    let end = start + Duration::from_secs(30 * 86400);
+    seeded::set(end - Duration::from_secs(1));
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        seeded::set(end);
+        Ok::<_, std::io::Error>(upload)
+    }));
+    let before = r.state();
+    let answer = r.rt.block_on(page.call(request("POST", POST, &user, MULTIPART, body))).unwrap();
+    assert_eq!(seeded::now(), Some(end));
+    assert_eq!(answer.status(), 401);
+    assert_eq!(r.state(), before);
+    assert_eq!(cached(), 401);
+    seeded::stop();
+}

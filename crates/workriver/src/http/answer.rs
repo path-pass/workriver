@@ -220,8 +220,11 @@ impl FromRequestParts<Arc<Entry>> for Called {
         };
         let (b, facts) = (e.parts.b, e.parts.facts);
         let given = token.clone();
-        let credential = blocking(move || access::authenticate(b, &given).map_err(Refusal::from)).await?;
-        if head.extensions.get::<super::AgentRead>().is_some() && !matches!(credential.bound(), access::Bound::Agent { .. }) {
+        let agent = head.extensions.get::<super::AgentRead>().is_some();
+        let credential = blocking(move || {
+            if agent { access::authenticate(b, &given) } else { access::page_request(b, &given) }.map_err(Refusal::from)
+        }).await?;
+        if agent && !matches!(credential.bound(), access::Bound::Agent { .. }) {
             return Err(Refusal::not_authenticated("http.no_bearer", "this needs an agent token"));
         }
         Ok(Called { caller: Caller::new(credential, Connection::default(), facts), token })
