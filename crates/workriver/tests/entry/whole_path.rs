@@ -16,7 +16,8 @@ fn whole_path_dry() {
     let d = made(&manager(&["todo","add",p,"--title","Export","--text","Write a report and document it"]),"todo ");
     let i = made(&manager(&["todo","start",&d]),&format!("todo {d} started; intent "));
     let intent = || ok(get(s.port,&format!("/api/intents/{i}"),&user));
-    let rules = fx.data.join("rules");
+    let rules_dir = TempDir::new().unwrap();
+    let rules = rules_dir.path().join("rules");
     std::fs::write(&rules,"Keep the heading.").unwrap();
     manager(&["intent","delegate",&i,"--machine",me,"--brief-file",rules.to_str().unwrap()]);
     assert_eq!(ok(get(s.port,&format!("/api/todos/{d}"),&user))["todo"]["intent"],i);
@@ -27,6 +28,7 @@ fn whole_path_dry() {
         assert!(row["team"]["fail_reason"].is_null(),"{}",row["team"]["fail_reason"]);
         if let Some(id) = row["team"]["lead"].as_str() { break AgentId::parse(id).unwrap() }
         assert!(Instant::now()<until,"no team for {i}");
+        std::thread::sleep(Duration::from_millis(100));
     };
     let token = settled(&s,&user,&lead_id,0);
     let lead = |args: &[&str]| run(&mut agent(port,&token,args),0);
