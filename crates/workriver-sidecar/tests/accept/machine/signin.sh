@@ -37,6 +37,7 @@ set -euo pipefail
 
 ROOT=/opt/accept
 PINNED=$(sed -n 's/^CLAUDE_VERSION=//p' "$(dirname "$0")/setup.sh")
+[[ "$PINNED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "signin: no CLAUDE_VERSION=X.Y.Z line in setup.sh" >&2; exit 2; }
 # The second version was npm's latest on 2026-12-13.
 SECOND=2.1.346
 # The fixture's port, in the rig's range (setup.sh's rule lets the rig's user reach it).
