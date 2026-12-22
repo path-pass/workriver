@@ -71,7 +71,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 |---|---|---|
 | `intent show INTENT [--full]` | `GET /api/intents/{id}`: the intent, its team, its lines, its merge requests with results | R4, R5, R6, R9 |
 | `agent show AGENT` | `GET /api/agents/{id}`: the row, and what its last close left (the route's own part) | R12; R19's part |
-| `agent list --project P [--intent I] [--closed]` | `GET /api/agents` | R12 |
+| `agent list --project P [--intent I] [--closed]` | `GET /api/agents` | R12; R19's part |
 
 ### 2.3 The manager
 

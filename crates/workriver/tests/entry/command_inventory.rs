@@ -1,5 +1,4 @@
 // The command column of agents-cli section 2, including the two forms of assign.
-// At integration the manager will close the gap between the planned and shipped trees.
 #[test]
 fn inventory_complete() {
     use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +34,7 @@ fn inventory_complete() {
         ("chat post", "W23 T18 T19 W32 T20"), ("chat read", "R14"), ("chat show", "R14"),
         ("task show", "R7 R8"), ("task list", "R7 R8"), ("task start", "T8"),
         ("task deliver", "T9"), ("task evidence", "T10"), ("task note", "T10"),
-        ("intent show", "R4 R5 R6 R9"), ("agent show", "R12 R19"), ("agent list", "R12"),
+        ("intent show", "R4 R5 R6 R9"), ("agent show", "R12 R19"), ("agent list", "R12 R19"),
         ("intent list", "R4"), ("todo list", "R21"), ("todo show", "R21"),
         ("todo add", "W18"), ("todo edit", "W18"), ("todo rank", "W18"),
         ("todo archive", "W18"), ("todo restore", "W18"), ("todo start", "W18a"),
@@ -51,13 +50,30 @@ fn inventory_complete() {
         ("agent close", "T16"), ("agent resume", "T17"), ("agent read", "R13"),
     ];
     let tree = workriver::cli::Command::augment_subcommands(Command::new("workriver"));
+    fn leaves(tree: &Command, prefix: &str, names: &mut BTreeSet<String>) {
+        for sub in tree.get_subcommands() {
+            let name = format!("{prefix}{}", sub.get_name());
+            if sub.has_subcommands() {
+                leaves(sub, &format!("{name} "), names);
+            } else {
+                names.insert(name);
+            }
+        }
+    }
+    let mut shipped = BTreeSet::new();
+    leaves(&tree, "", &mut shipped);
+    let mut names = BTreeSet::new();
     for (command, grants) in expected {
-        if let Some((group, verb)) = command.split_once(' ')
-            && (group == "todo" || (group == "intent" && verb != "show")) {
-            assert!(tree.find_subcommand(group).unwrap().find_subcommand(verb).is_some(), "missing {command}");
+        let name = command.strip_suffix(" --new").unwrap_or(command);
+        names.insert(name.to_owned());
+        for id in grants.split_whitespace() {
+            let row = permissions.lines().find(|line| line.starts_with(&format!("| {id} |")))
+                .unwrap_or_else(|| panic!("missing {id} for {command}"));
+            assert!(row.contains(name), "{id} does not name {name}");
         }
         assert_eq!(planned.remove(command).unwrap_or_else(|| panic!("missing {command}")).join(" "), grants, "{command}");
     }
+    assert_eq!(shipped, names);
     assert!(planned.is_empty(), "extra commands: {planned:?}");
 
     let mut covered: BTreeSet<_> = expected.iter().flat_map(|(_, ids)| ids.split_whitespace()).collect();
