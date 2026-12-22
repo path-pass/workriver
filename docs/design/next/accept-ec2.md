@@ -557,8 +557,12 @@ brief without post, and an extra test-user post, then three missing
 compactions. The rig checks the reasons as well as FAIL, FAIL, PASS,
 FAIL, FAIL, FAIL, INVALID, INVALID, INVALID. A missing result, duplicate,
 unexpected control or broken run stops the sequence. Stop immediately
-at a budget, quota, review service or sign-in failure (exit 3). Inspect
-the partial report. No retry, including an invalid result. Collect, destroy
+at a budget, quota, review service or sign-in failure (exit 3). If a CLI
+read fails or a wait ends early, the rig stops with exit 7. Each judged
+case already has its own file. The archive keeps those cases and marks
+the interrupted case STOPPED. A stop during setup or cleanup of the
+driver is recorded in the summary. Inspect the partial report even when
+it has fewer than nine results. No retry, including an invalid result. Collect, destroy
 and verify even on failure (section 5). Report the 18 outcomes with usage,
 cost and balance to the user before any further work.
 

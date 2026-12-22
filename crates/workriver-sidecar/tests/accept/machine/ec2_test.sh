@@ -286,11 +286,24 @@ grep -q '^verdict.cli_7=INVALID$' "$W/steps/cli-paid.rec" || fail "lost INVALID"
 [ "$(grep -c '^verdict[.]cli_' "$W/steps/cli-paid.rec")" = 9 ] || fail "not nine"
 ! grep -q '^broken=' "$W/steps/cli-paid.rec" || fail "unexpected broken round"
 refused "runs once" "$W" run cli-paid
-for fault in duplicate missing wrong; do
+for fault in stopped duplicate missing wrong; do
   W=$t/cli-$fault; export FAKE_AWS_STATE=$t/cli-$fault.json
   bundle "$W"
   ec2 "$W" create codex >/dev/null
   ec2 "$W" run setup >/dev/null
+  if [ "$fault" = stopped ]; then
+    ec2 "$W" run cli-dry >/dev/null
+    ec2 "$W" run cli-faults >/dev/null
+    rc=0
+    ACCEPT_COMPACT_LIMIT=32768 ACCEPT_PREPARE_MAX=3 FAKE_CLI=stopped ec2 "$W" run cli-paid >"$t/stop" || rc=$?
+    rec=$W/steps/cli-paid.rec
+    grep -q '^verdict.cli_1=PASS$' "$rec" && grep -q '^verdict.cli_2=STOPPED$' "$rec" || fail "lost the partial results"
+    ! grep -Eq '^(broken|verdict.cli_3)=' "$rec" || fail "a stopped round was treated as nine results"
+    grep -q '^collected=yes$' "$rec" && [ -f "$W/out/$(sed -n 's/^archive=//p' "$rec")" ] || fail "no partial archive"
+    [ "$rc" = 7 ] && grep -q 'cli-paid: STOPPED' "$t/stop" || fail "lost the rig stop"
+    refused "runs once" "$W" run cli-paid
+    continue
+  fi
   if [ "$fault" = wrong ]; then
     ec2 "$W" run cli-dry >/dev/null
     FAKE_CLI=wrong ec2 "$W" run cli-faults >/dev/null || true

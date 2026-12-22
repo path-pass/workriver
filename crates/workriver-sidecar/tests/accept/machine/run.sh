@@ -43,7 +43,7 @@
 # - On every exit: the rig's user's processes ended, the runtime folder removed.
 #
 # Exit: the rig's (0 every case passed, 1 a FAIL, 2 broken, 3 STOPPED), 4 refused evidence, 5
-# the rule does not hold, 6 refused here.
+# the rule does not hold, 6 refused here, 7 CLI rig stopped with partial evidence.
 set -euo pipefail
 
 ROOT=/opt/accept

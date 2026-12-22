@@ -786,13 +786,17 @@ do_run() {
         else srec "$step" broken "an evidence line not naming $want with one digest"; fi ;;
     esac
   done < "$WORK/steps/$step.out"
-  if [[ "$step" == cli-* && "$CODE" != 3 ]]; then
+  if [[ "$step" == cli-* && "$CODE" != 3 && "$CODE" != 7 ]]; then
     for c in ${CASES//,/ }; do
       [ -n "$(sr "$step" "verdict.$c")" ] || srec "$step" broken "missing $c"
     done
   fi
   [ -z "$(sr "$step" broken)" ] || say "$step: BROKEN: $(sr "$step" broken)"
   do_collect_step "$step"
+  if [[ "$step" == cli-* && "$(sr "$step" code)" = 7 ]]; then
+    say "$step: STOPPED by the rig, read the partial evidence before destroy"
+    return 7
+  fi
   if judge "$step" pass >/dev/null 2>&1; then say "$step: passed"; else say "$step: not passed: $(judge "$step" pass || true)"; fi
   local next="" s found=0
   for s in $STEPS; do
