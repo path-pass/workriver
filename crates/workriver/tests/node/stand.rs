@@ -313,6 +313,13 @@ impl Node {
             .unwrap()
     }
 
+    /// The agent's restart notices in posting order (sidecar.md 9).
+    pub fn restarts(&self, agent: &AgentId) -> Vec<ThingId> {
+        self.messages().into_iter()
+            .filter(|m| m.author == "system" && m.recipient.as_deref() == Some(agent.as_str()) && m.text.starts_with("You were restarted"))
+            .map(|m| super::deliver::thing(&m.id)).collect()
+    }
+
     /// The messages one kind of post wrote.
     pub fn posted(&self, kind: &str) -> Vec<Msg> {
         self.messages().into_iter().filter(|m| m.kind == kind).collect()
