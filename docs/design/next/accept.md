@@ -152,13 +152,15 @@ direct connection refused, a name lookup failing). `ACCEPT_PORTS` (`LOW-HIGH`, s
 puts every listener of the rig (the daemon, a stand-in) in the loopback ports the machine's rule
 lets the rig's user reach.
 
-**Retries.** Codex 0.174.0 retries a request on a server error and on a transport error (up to
+**Retries.** Codex (read at rust-v0.174.0, and again, unchanged, at rust-v0.179.0) retries a
+request on a server error and on a transport error (up to
 4 times, its default `request_max_retries`; `stream_max_retries` 5) and never on a rate limit
 (`retry_429: false` in its retry configuration). The built-in `amazon-bedrock` provider takes
 no retry setting: its override accepts "`base_url`, `auth`, `http_headers`, `aws.profile`,
 `aws.region`, `aws.credential_export`, and `aws.auth_refresh`; other non-default provider
 fields are not supported" (`codex-rs/model-provider-info/src/lib.rs`,
-`validate_bedrock_override`, rust-v0.174.0). So the live configuration sets none, and the dry
+`validate_bedrock_override`, rust-v0.174.0 and rust-v0.179.0). So the live configuration sets
+none, and the dry
 one sets none either, to run as the live one does. Case `rate_limit` asserts, for Codex,
 exactly one request on the synthetic 429 (measured: 1); it does not bound the retries of a
 server or transport error, which stay at Codex's defaults and which no setting of the built-in
@@ -166,14 +168,18 @@ provider changes. For Claude Code it counts the requests (measured: 11 over 177 
 only on none.
 
 The first live run showed the retry that matters most: Mantle answered the responses request
-401 (the account not subscribed to the model) and Codex sent it six times ("Reconnecting...
-1/5" to "5/5", `codex_core::responses_retry`, "stream disconnected - retrying sampling
-request", `max_retries=5`). That budget is the provider's `stream_max_retries`: the turn reads
-`let max_retries = turn_context.provider.info().stream_max_retries();`
-(`codex-rs/core/src/session/turn.rs`), which is the provider's value or
-`DEFAULT_STREAM_MAX_RETRIES: u64 = 5` (`model-provider-info/src/lib.rs`); a 401 is an
-`UnexpectedStatus`, whose retry policy is `Backoff` unless its body names a runtime identity
-code (`retry_policy`, `protocol/src/error.rs`). There is no top-level key for it, and the
+401 (the account not subscribed to the model) and Codex 0.174.0 sent it six times
+("Reconnecting... 1/5" to "5/5", `codex_core::responses_retry`, "stream disconnected -
+retrying sampling request", `max_retries=5`; 0.179.0 logs the retry as "retrying response
+stream"). That budget is the provider's `stream_max_retries`. At rust-v0.174.0 the turn read it
+(`codex-rs/core/src/session/turn.rs`) and passed it to the retry handler; at rust-v0.179.0
+the handler reads it itself (`codex-rs/core/src/responses_retry.rs`,
+`let mut max_retries = turn_context.provider.info().stream_max_retries();`) and lowers it
+to 2 only for a remote compaction after a turn, not for the turn's own request. It is the
+provider's value or `DEFAULT_STREAM_MAX_RETRIES: u64 = 5` (`model-provider-info/src/lib.rs`,
+both versions); a 401 is an `UnexpectedStatus`, whose retry policy is `Backoff` unless its
+body names a runtime identity code (`retry_policy`, `protocol/src/error.rs`, both versions).
+There is no top-level key for it, and the
 built-in provider's override refuses the field (above). So for the built-in provider it cannot
 be set to zero. The manager accepted the default (a refused request costs nothing; no
 provider of our own). Case `unauthorized` (Codex, dry only) answers every request 401 on the
@@ -268,11 +274,25 @@ Codex 0.174.0 or Claude Code 2.1.340. Before using a version that differs from
    on macOS, list in `claude/expected.rs` (the 237 scripted points of 2.1.340 unchanged,
    plus six for automatic compaction).
    Until item 2 is done, use neither pin for acceptance.
-2. Recheck the readings of Codex 0.174.0 at `rust-v0.179.0`. Check the automatic
-   review model against `ec2.sh`'s `REVIEW_MODEL_ID` and the two models allowed by
-   the policy (accept-ec2.md section 2.1). Check the Bedrock
-   overrides and retry defaults against section 3 (Retries), `run.sh` and
-   `CODEX_STREAM_RETRIES` in `cases.rs`, and the review failure wording against
-   `REVIEW_FAILED` there.
+2. Done: the readings of Codex 0.174.0's source were read again at `rust-v0.179.0`,
+   the two tags compared file by file. The same at 0.179.0: the automatic review's
+   model on Mantle (`approval_review_preferred_model()` is still
+   `openai.gpt-5.6-luna`, `ec2.sh`'s `REVIEW_MODEL_ID` and one of the two models the
+   policy allows; no configuration key chooses another; the guardian v2 and v3
+   reviewers are still off by default); the review's 90 s budget; the review's
+   failure wording (`REVIEW_FAILED`, "Automatic approval review failed: …") and the
+   rationale the denied card's `why` is read from; the Bedrock override's fields;
+   the retry defaults (`request_max_retries` 4, `stream_max_retries` 5,
+   `CODEX_STREAM_RETRIES` in `cases.rs`, the stream idle timeout 300 s, both caps 100,
+   `retry_429: false`) and a 401's retry policy; the Bedrock credential order and the
+   Mantle host; the review policy's rule the `escalate` case relies on; the keys
+   `run.sh` writes; and `model_auto_compact_token_limit` (it replaces the model's own
+   limit, which is then capped at nine tenths of the model's context window under the
+   default scope). Different: only where the stream retry budget is read and the words
+   of its log line (section 3, Retries, now names both versions); the budget for a
+   turn's request is the same. No rig constant changes. What only a run shows is
+   still open: which model Mantle bills for a review, the counts of `rate_limit` and
+   `unauthorized` against the stand-ins, and the first compaction at the limit the
+   live round sets.
 3. Measure signin again with 2.1.354 and 2.1.346 (accept-ec2.md section 9.2).
    Keep the version of each past measurement with its result.

@@ -38,9 +38,10 @@ role, commands and results differ from the bundle modes described below.
 
 Through Codex's built-in `amazon-bedrock` provider (no provider block of ours: the run's
 `config.toml` sets `model`, `model_provider = "amazon-bedrock"` and
-`[model_providers.amazon-bedrock.aws] region = "us-east-1"`). Codex 0.174.0 takes the first of:
-an auth command, a credential export, an AWS profile, its own managed login, the
-`AWS_BEARER_TOKEN_BEDROCK` variable, `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, the AWS SDK's
+`[model_providers.amazon-bedrock.aws] region = "us-east-1"`). Codex (read at rust-v0.174.0
+and again at rust-v0.179.0) takes the first of: an auth command, a credential export, an AWS
+profile, its own managed login, the `AWS_BEARER_TOKEN_BEDROCK` variable,
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, the AWS SDK's
 default chain (SigV4, service `bedrock-mantle`). The rig gives it the bearer: the harness runs as
 a user that cannot reach the metadata service, so it never holds the role's credentials. The
 provider takes no retry setting (accept.md section 3, Retries): a rate limit is not retried, a
@@ -77,8 +78,9 @@ deletes, removes that policy (from the role with the run's tag). Until `destroy`
 taken from the machine can still make inference calls on those two models.
 
 **The review's model.** Codex's automatic approval review (`auto_review`, the product's
-setting) makes its own model call, and on Mantle that is not the run's model. Codex 0.174.0
-resolves it in `core/src/guardian/reviewer_config.rs` (`resolve_catalog_review_model`) with
+setting) makes its own model call, and on Mantle that is not the run's model. Codex
+(read at rust-v0.174.0, and again, unchanged, at rust-v0.179.0) resolves it in
+`core/src/guardian/reviewer_config.rs` (`resolve_catalog_review_model`) with
 `turn.provider.approval_review_preferred_model()`, which the built-in Bedrock provider answers
 with `AMAZON_BEDROCK_GPT_5_6_LUNA_MODEL_ID` for Mantle
 (`model-provider/src/amazon_bedrock/mod.rs`), `"openai.gpt-5.6-luna"`
@@ -87,9 +89,10 @@ takes that id when the provider's catalog lists it, and the bundled Bedrock cata
 ("GPT-5.6 Luna", `amazon_bedrock/catalog.rs`); only otherwise does it fall back to the run's own
 model. The one override is `auto_review_model_override`, a field of a model's catalog entry, not
 a configuration key: `review_model` is the "Review model override used by the `/review`
-feature", and `[auto_review]` takes a timeout, a circuit-break action and policy text, no model
-(`config/src/config_toml.rs`). Reaching that field means replacing the model catalog
-(`model_catalog_json`), which would change the metadata the run's own model is driven by, so the
+feature", and `[auto_review]` takes a timeout, a circuit-break action, policy text and two
+settings of the review's history tools, no model (`config/src/config_toml.rs`). Reaching that
+field means replacing the model catalog (`model_catalog_json`), which would change the metadata
+the run's own model is driven by, so the
 run would no longer test Codex as the product runs it. So the role allows the review's model
 too. Run 2 showed what follows when it does not: each review failed "403 Forbidden ... not
 authorized to perform: bedrock-mantle:CreateInference", and each failure was a denied card.
