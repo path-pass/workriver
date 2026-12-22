@@ -532,11 +532,11 @@ logging and summary stay; the interaction marks are added. No outside monitoring
 
 ### 5.1 Approval during replay
 
-**Item 9a, one computer.** The L3 plan proposed alternating commands
-and output (change 10) and showing the user the measured card waits
-before switching the agent entry. On 2026-12-16 the user answered
-question 1 about command identity with «第二种» (a mark per command)
-and accepted the plan as a whole with «先这样». The manager kept the
+**Item 9a, one computer.** The step's plan proposed alternating commands
+and output and showing the user the measured card waits before switching
+the agent entry. On 2026-12-16 the user chose a mark per command and
+reporting a mismatch without repair («第二种») and accepted the plan
+as a whole with «先这样». The manager kept the
 machine's own uplink work first and counted a Compare batch as one output
 turn (services.md 8.1). The pre-switch measurement used the machine entry
 in the process test. Both builds now use it. The two services, development

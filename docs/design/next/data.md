@@ -556,8 +556,8 @@ The file need not shrink. The machine reads one pending body at a time
 and sends all 41 operations this way. The local receipts survive a restart.
 Only the latest position, mark and outcome live on the main file's
 machine row (6.1), including the notice flag on a refusal. The opening
-checks the table identity alone. The mark check runs at replay, as in row 2
-of the plan’s first question ([machines.md](machines.md) 3.3).
+checks the table identity alone. Replay checks the command’s own mark
+and reports a mismatch without repairing it ([machines.md](machines.md) 3.3).
 
 **`action`** — the machine service's record of its own acts (services.md 5.2, 6.2), in
 `machine.sqlite`: per order's id, the mark written before the act and the outcome beside it

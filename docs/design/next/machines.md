@@ -202,10 +202,10 @@ the checks binds (services.md 5.3 and section 8).
 
 **At each command (M6).** On 2026-12-14 the user answered «加» to Q9
 about starting the always-on machine's record again. On 2026-12-16
-the user answered question 1 of the L3 plan on mismatched records
-with «第二种» (row 2), superseding that answer, and accepted the plan
-as a whole with «先这样».
-Each command has its own mark. M1 carries no command numbers and there
+the user chose, with «第二种», that each command carries a mark of its
+own and a mismatch is reported, not repaired, superseding that answer,
+and accepted the step's plan as a whole with «先这样».
+M1 carries no command numbers and there
 is no act to start the always-on machine's record again under its id.
 See 7.3 for the scope of recovery.
 
@@ -254,7 +254,7 @@ when giving a previous answer.
 | Handler or table not ready, position unreadable or decision cannot be saved | 503, no decision returned |
 | Any fault that may pass (503) in the operation, including a pause | 503, no decision. The same command can succeed once the fault passes |
 | Number below the position | 409, a late copy gets no other command's answer |
-| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. The machine sends nothing after such a command. Its agents' later writes stay kept on it, also after a restart (row 2 of question 1 above). Other machines and the page can still write |
+| Number above the next, or at the position with another mark | 409, the service keeps the reason and time in the machine's last refusal record in memory for L4. The machine sends nothing after such a command. Its agents' later writes stay kept on it, also after a restart. Other machines and the page can still write |
 | At the position with the same mark | 200, the original decision. If `kept` is true, add a missing refusal notice in the same unit as its flag |
 | Next number | 200 once decided. The body names `seq` and `mark` and gives `recorded` with the operation's result or `refused` with the reason (services.md 7) |
 
@@ -1198,7 +1198,7 @@ A local check does not imply a kill of each service at that point.
   permits local removal. The pause tests hold background work and resume it.
   The page tests use the development sign-in.
 
-**L3 report tests.** Part 1 of the plan checks each report after commit.
+**L3 report tests.** The tests check each report after commit.
 `Start`, `End` and `Sweep` are in the same `ROWS` table as the L1 cases
 and run by default. Their three controls and six cuts are in addition to
 the 16 controls and 30 cuts above. Each control forwards the whole answer
@@ -1342,15 +1342,15 @@ and above; no line was counted, and L1's is the least sure.
 |---|---|---|---|---|
 | 1 | L1 | **The user's probe (section 11 item 1): lines 1 and 3 yes.** The unit that removes the old Rust system and the unit of the retries and the frames' shapes (section 10). Item 12 is measured in it | No | 4,000, with the product's entries |
 | 2 | L2 | L1. Item 5 for output alone | No | 1,200 |
-| 2 | L3 | L2. See 3.3 for question 1 of the plan. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
+| 2 | L3 | L2. See 3.3 for how a command is identified on replay. Its real-model acceptance (item 10's case with the sentence in the guide and the real command line) is run when the command line's own unit merges after it (section 10): a real Codex and a model, one computer. Item 11 for what is said of Claude's sandbox | No | 1,800, of which the stop of 7.3 about 300 |
 | 3 | L4 | L2 and L3 | No: a third data directory | 2,000, the page's part about half |
 | 4 | L5 | L4. **The probe's line 2 yes** (git on the always-on machine's ssh login), before it is accepted on real machines. Item 9 if `fsckObjects` is wanted | No: local paths | 1,800 |
 | 4 | L6 | L4 | No | 700 |
 | 5 | L7 | L5 (the push over `ssh://`). Item 1's first half and item 2's method are shown by its own `sshd` | No | 1,200 |
 | 6 | L8 | L7 | **Yes: three instances, and one command on the user's own machine** | No product code; the scripts of the acceptance, about 300 |
 
-The L3 plan (change 7) allows only planning in parallel for L2 and
-L3. Implementation of L3 followed L2. L5 and L6 may be built together. L1 is the one
+The plan the user accepted as a whole on 2026-12-16 («先这样») allowed
+only planning in parallel for L2 and L3. Implementation of L3 followed L2. L5 and L6 may be built together. L1 is the one
 that cannot be divided further than its plan finds: the trait and its callers change
 together. **From L1 to L5 the diff is read as built**, at the place on the data
 service's own computer (section 10): a line of another machine has no code on the page
@@ -1538,8 +1538,8 @@ one call of the review's model for the command. (c) is not chosen now and stays 
 way. (b) is not taken.***
 
 **Q9. Can the always-on machine start its record again under the same id?**
-No. The user’s «第二种» on question 1 of the L3 plan (2026-12-16)
-supersedes «加» on Q9 (2026-12-14). See 3.3 for the choices.
+No. The user’s choice to report a mismatch without repairing it
+(«第二种», 2026-12-16) supersedes «加» on Q9 (2026-12-14). See 3.3.
 M1 still checks the table identity. It compares neither the highest
 number assigned nor the highest answer saved. A reversal can therefore
 go unnoticed at opening. M6 checks the number and the command's own

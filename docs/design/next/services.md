@@ -489,7 +489,7 @@ was given each start's tokens with the order to start it; the token itself is no
    and starts the walk. Only then does it send commands, one at a time in
    `seq` order, each with the
    table's identity, its `seq` and the mark made with the row. Each command gets a fresh mark
-   (machines.md 3.3, question 1). Sending the row again keeps it.
+   (machines.md 3.3). Sending the row again keeps it.
 2. The data service applies each once, in its own unit, which also moves the position
    and writes the outcome beside it: `recorded` with the result, or `refused` with the
    reason. The answer is the outcome. **Asked again for the command at the position, it
@@ -637,8 +637,8 @@ a lost refusal. A success never needs one.
   accepted the review's rule for the walk. An unavailable old batch
   retries as one batch. Both it and a retried old page stay in the old
   queue and leave other turns free during backoff.
-- **One ready command, one page in turn** (the L3 plan, change 10,
-  accepted as part of the whole plan, machines.md 3.3). The manager
+- **One ready command, one page in turn** (proposed by the step's plan,
+  accepted with it as a whole, machines.md 3.3). The manager
   kept reports, heartbeats, closes and sidecar frames ahead of both on
   2026-12-20. Before either turn the machine checks its uplink queue.
   Choosing a turn gives the other side the next choice, even on failure.
