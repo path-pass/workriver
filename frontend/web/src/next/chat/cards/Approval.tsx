@@ -7,7 +7,6 @@
 // one that refuses or cancels never waits.
 import { useState, type ReactNode } from 'react'
 import { visible, visibleStrict } from '@/content/visible'
-import { cn } from '@/lib/utils'
 import { Button } from '@/ui/primitives/button'
 import { Diff } from '../../agents/output/Diff'
 import { LARGE } from '../../agents/output/text'
@@ -24,6 +23,7 @@ import { useOpened } from '../opened'
 import { useChatText } from '../text'
 import type { Carded } from './Card'
 import { AgentName } from './Records'
+import { Marked, MarkNote, Original } from './Marked'
 import { QuestionForm } from './Question'
 import { useWritten, type Written } from './written'
 
@@ -176,6 +176,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
         <span className={TONE.you}>· {t('head.states.waiting')}</span>
       </div>
       <Body a={a} kind={kind} request={request} />
+      <MarkNote texts={[a.cwd ?? '', kind === 'command' || kind === 'denied' || kind === 'tool' ? a.summary : '']} />
       {a.why !== null && kind !== 'denied' && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('ask.why', { why: visible(a.why) })}</p>}
       {kind === 'question' && <p className="text-xs text-ink-2">{t('ask.stored')}</p>}
       {kind !== null && (
@@ -201,14 +202,14 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
     case 'command':
       return (
         <>
-          <Code text={a.summary} />
+          <Code text={a.summary} mark />
           <Where a={a} />
         </>
       )
     case 'tool':
       return (
         <>
-          <Code text={a.summary} />
+          <Code text={a.summary} mark />
           <Where a={a} />
           <Tool read={request} />
         </>
@@ -232,7 +233,7 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
     case 'denied':
       return (
         <>
-          <Code text={a.summary} />
+          <Code text={a.summary} mark />
           <Where a={a} />
           <p className="text-xs whitespace-pre-wrap text-ink-2">{a.why === null ? t('ask.noReason') : t('ask.rationale', { why: visible(a.why) })}</p>
           <p className="text-xs text-ink-2">{t('ask.retryLead')}</p>
@@ -263,13 +264,24 @@ function Where({ a }: { a: Approval }) {
   if (a.cwd === null) return null
   return (
     <p className="text-xs text-ink-2" data-cwd="">
-      {t('ask.cwd')} <span className="font-mono wrap-anywhere text-ink">{visibleStrict(a.cwd)}</span>
+      {t('ask.cwd')} <span className="font-mono wrap-anywhere text-ink"><Marked text={a.cwd} /></span>
+      <Original text={a.cwd} />
     </p>
   )
 }
 
-function Code({ text }: { text: string }) {
-  return <pre className="rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{visibleStrict(text)}</pre>
+function Code({ text, mark }: { text: string; mark?: boolean }) {
+  return (
+    <>
+      <pre className="rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{mark ? <Marked text={text} /> : visibleStrict(text)}</pre>
+      {mark && <Original text={text} />}
+    </>
+  )
+}
+
+const paths = {
+  draw: (path: string) => <><Marked text={path} /><Original text={path} /></>,
+  note: (names: string[]) => <MarkNote texts={names} />,
 }
 
 /** A file request's change: its item's tool row (R11, R13), never guessed; none yet until it is recorded. */
@@ -281,7 +293,7 @@ function Change({ read }: { read: LiveRead<RequestWhole> }) {
   if (item === undefined) return null
   if (item === null) return <p className="text-xs text-ink-2" data-change="not_recorded">{t('ask.notRecorded')}</p>
   const diff = fieldsOf(item.body).diff
-  return <div data-change="">{typeof diff === 'string' ? <Diff text={diff} /> : <p className="text-xs text-ink-2">{t('ask.noDiff')}</p>}</div>
+  return <div data-change="">{typeof diff === 'string' ? <Diff text={diff} paths={paths} /> : <p className="text-xs text-ink-2">{t('ask.noDiff')}</p>}</div>
 }
 
 /** The whole request as the data service holds it (R11), as text. */
@@ -367,8 +379,13 @@ function Controls({ id, a, w, whole }: { id: string; a: Approval; w: Written<App
   else
     controls = (
       <div className="flex flex-wrap gap-1.5" data-options="">
-        {(a.options ?? []).filter(o => whole || !withTerms(o)).map((o, k) => (
-          <Button key={o.id} data-option={o.id} size="sm" variant={k === 0 ? 'default' : 'outline'} disabled={off || (!whole && !REFUSING.includes(o.id))} className={cn(!known(o) && o.label == null && 'font-mono')} onClick={() => send({ option: o.id })}>
+        {(a.options ?? []).filter(o => whole || !withTerms(o)).map(o => (
+          <Button
+            key={o.id} data-option={o.id} type="button" size="sm" variant="outline"
+            disabled={off || (!whole && !REFUSING.includes(o.id))}
+            onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}
+            onClick={() => send({ option: o.id })}
+          >
             {words(o)}
           </Button>
         ))}

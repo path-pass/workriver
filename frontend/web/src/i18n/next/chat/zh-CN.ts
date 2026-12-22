@@ -115,6 +115,8 @@ const zhCN: OneForm<typeof en> = {
     noReason: '没有给出理由。',
     retryLead: '允许后 agent 可以再试一次。原来的命令仍算被拒绝；重试会再次审查，也可能再次被拒绝。agent 在下一步看到这次允许。',
     stored: '你的回答会保存在 workriver 里。',
+    marked: '已标出非 ASCII 字符，复制时保留原文。',
+    original: '复制原文',
     cwd: '运行目录：',
     whole: '查看完整请求',
     notWhole: '要接受，需等这里完整显示它会做什么。',

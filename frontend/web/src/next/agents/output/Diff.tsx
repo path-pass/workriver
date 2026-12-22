@@ -6,7 +6,7 @@
 // a binary file) as written, then its hunks, each hunk's header, each line with its mark and its
 // tint, git's line about a missing newline after the line it follows. Read again only when its text changed; one over `LARGE` is shown folded as plain text,
 // and so is a text the reader does not account for whole (lib/patch.ts: its one rule).
-import { Fragment, memo, useMemo } from 'react'
+import { Fragment, memo, useMemo, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { visible } from '@/content/visible'
 import { MARK_TONE, TINT } from '../../lib/diffTone'
@@ -16,18 +16,23 @@ import { LARGE, Plain } from './text'
 const MARK = { insert: '+', delete: '-', context: ' ' } as const
 
 /** A file's name: both when they differ and neither is /dev/null (a move), else the one that is not. */
-const nameOf = ({ from = '', to = '' }: PatchFile) => (from === '/dev/null' ? to : to === '/dev/null' || to === from ? from : `${from} → ${to}`)
+const namesOf = ({ from = '', to = '' }: PatchFile) => (from === '/dev/null' ? [to] : to === '/dev/null' || to === from ? [from] : [from, to])
 
-export const Diff = memo(function Diff({ text }: { text: string }) {
+type Paths = { draw(path: string): ReactNode; note(paths: string[]): ReactNode }
+
+export const Diff = memo(function Diff({ text, paths }: { text: string; paths?: Paths }) {
   const large = text.length > LARGE
   const files = useMemo(() => (large ? null : readPatch(text)), [text, large])
   if (!files?.length) return <Plain text={text} />
   return (
     <div className="flex flex-col gap-1" data-diff="">
+      {paths?.note(files.flatMap(namesOf))}
       {files.map((f, k) => (
         <div key={k}>
           <p className="font-mono text-xs text-ink-2" data-diff-file="">
-            {visible(nameOf(f))}
+            {namesOf(f).map((name, i) => (
+              <Fragment key={i}>{i > 0 && ' → '}{paths ? paths.draw(name) : visible(name)}</Fragment>
+            ))}
           </p>
           {f.heads.map((h, n) => (
             <p key={n} className="font-mono text-xs whitespace-pre text-ink-2" data-diff-head="">

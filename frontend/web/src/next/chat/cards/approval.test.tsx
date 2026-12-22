@@ -419,11 +419,54 @@ describe('an approval (8.3)', () => {
     expect(card().querySelector('[data-cwd] span')!.className.split(' ')).toContain('wrap-anywhere')
   })
 
-  it('a command and where it runs show a joiner between pictographs as its code point (no emoji exception)', async () => {
+  it('marks a command and folder once, shows invisible characters even inside emoji, and copies the originals', async () => {
     const m = cardOf('command')
-    await draw(withApproval(m, { ...approvalOf(m), summary: 'ls \u00a9\u200d\u00ae', cwd: '/w/\u2764\ufe0f' }))
-    expect(card().querySelector('pre')!.textContent).toBe('ls \u00a9⟨U+200D⟩\u00ae')
-    expect(card().querySelector('[data-cwd] span')!.textContent).toBe('/w/\u2764⟨U+FE0F⟩')
+    const summary = 'ls ©\u200d® 日本😀\u200b\u202e'
+    const cwd = '/w/❤\ufe0f'
+    await draw(withApproval(m, { ...approvalOf(m), summary, cwd }))
+    expect(card().querySelector('pre')!.textContent).toBe('ls ©[U+200D]® 日本😀[U+200B][U+202E]')
+    expect(card().querySelector('[data-cwd] span')!.textContent).toBe('/w/❤[U+FE0F]')
+    expect([...card().querySelectorAll<HTMLElement>('pre mark')].map(m => [m.textContent, m.title])).toContainEqual(['日本😀', 'U+65E5 U+672C U+1F600'])
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+    expect(enabled('accept')).toBe(true)
+    for (const expected of [summary, cwd]) {
+      await press('Copy original')
+      expect(await navigator.clipboard.readText()).toBe(expected)
+    }
+  })
+
+  it('marks decoded file paths once without marking the patch body', async () => {
+    const change = await fileWith('--- a/old\n+++ b/名\u200b\n@@ -1 +1 @@\n-a\n+日本\n')
+    expect(change.querySelector('[data-diff-file]')?.textContent).toContain('old → 名[U+200B]')
+    expect(change.querySelector('[data-diff-file] mark')?.textContent).toBe('名')
+    expect(change.querySelector('[data-line] mark')).toBeNull()
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+  })
+
+  it('marks the tool command but leaves its JSON and the raw request alone', async () => {
+    const m = cardOf('tool')
+    await draw(withApproval(m, { ...approvalOf(m), summary: 'echo 文字' }))
+    await press('show the whole request')
+    expect(card().querySelector('pre mark')?.textContent).toBe('文字')
+    expect(card().querySelectorAll('mark')).toHaveLength(1)
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+  })
+
+  it('gives no approval option priority and prevents Enter from activating a focused option', async () => {
+    await draw(cardOf('command'))
+    expect(text()).not.toContain('Non-ASCII')
+    const options = [...card().querySelectorAll<HTMLButtonElement>('[data-option]')]
+    expect(options.length).toBe(3)
+    expect(new Set(options.map(b => b.dataset.variant)).size).toBe(1)
+    for (const b of options) {
+      b.focus()
+      const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      await act(async () => { b.dispatchEvent(key) })
+      expect(key.defaultPrevented).toBe(true)
+    }
+    expect(svc.answers).toEqual([])
+    await press('cancel')
+    expect(svc.answers).toEqual([[approvalOf(cardOf('command')).id, { option: 'cancel' }]])
   })
 
   it("Codex's permissions and Claude's tool: their summary and exactly their options (Claude's has no \"always allow\")", async () => {

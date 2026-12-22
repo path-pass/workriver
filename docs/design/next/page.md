@@ -1287,9 +1287,14 @@ still answerable.
   (not the agent's working directory): Codex's command, permissions request and denied
   command carry it; a file approval, a question and every Claude request carry none and
   show none. **The command and its cwd are drawn whole**: broken anywhere, never a box that
-  scrolls sideways (a run with no space is no exception), and through the strict form of
-  `visible` (`visibleStrict`: no emoji exception, every joiner and presentation selector
-  shown), as a tool's input, an option's terms and the whole request are; the reason when given; "show the whole
+  scrolls sideways (a run with no space is no exception). **On approval cards only**, the
+  command, its working directory and file paths (including each name above a diff) mark
+  every character outside ASCII (the user, 2026-12-13, «a»). A visible run has a light
+  background and its code points on hover. An invisible or direction-changing character
+  is a red label such as `[U+200B]`, even in emoji. One line explains the marks when
+  present. Copy gives the original. Nothing is blocked. The diff body stays as in 5.3.
+  A tool's JSON input, an option's terms and the whole request use `visibleStrict`
+  (no emoji exception). The reason when given; "show the whole
   request" (R11, as text, from the data service; "not arrived yet" until the output row
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
   guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
@@ -1304,7 +1309,8 @@ still answerable.
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
   allow this host from now on, deny this host from now on, grant for this turn, grant for
   this session, deny; sidecar.md 5.5: an id says what its payload does); an
-  `other:<n>` with the harness's own label. **An option the page does not understand** (an
+  `other:<n>` with the harness's own label. **No main button** (the user, 2026-12-13,
+  «a»): all the options are drawn alike and Enter chooses none. **An option the page does not understand** (an
   `other:<n>`, or an id not in the list above) **is enabled**: it is drawn with the
   harness's own label (or its id) and its terms as they came, and can be chosen, as when the
   harness is used directly (the user, 2026-12-13, «b», against the manager's rule of
