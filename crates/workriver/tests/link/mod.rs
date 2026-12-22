@@ -1169,7 +1169,13 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
         assert_eq!(deadline(), at);
     }
     if point == "A5" {
-        assert_eq!(session(), previous_session);
+        // The worker's first prompt is still begun at the cut (sidecar.md 5.1).
+        let current_session = session().expect("the worker has a session");
+        if machine_kill {
+            assert_ne!(Some(current_session), previous_session);
+        } else {
+            assert_eq!(Some(current_session), previous_session);
+        }
         let (pid, born) = manager_pid.unwrap();
         if !machine_kill {
             assert!(alive(pid, born));

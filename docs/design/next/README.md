@@ -72,9 +72,9 @@ the user's decisions hold over both.
 - **workriver starts and holds every agent**: a Rust sidecar per agent, on the local `claude`
   or `codex`, started by its machine's machine service. An agent's command goes to its own
   machine's machine service, which passes it on; one that writes is kept there first
-  ([services.md](services.md) section 7). **A sidecar that died is replaced by a new start
-  that resumes the session, and an old one that appears is refused; what was sent to
-  the agent belongs to the agent, not to a start ([delivery.md](delivery.md) R7).**
+  ([services.md](services.md) section 7). **A new start replaces a dead sidecar and tries
+  to resume the session unless it is fresh ([sidecar.md](sidecar.md) 5.1). An old sidecar
+  that appears is refused. What was sent to the agent belongs to the agent, not to a start ([delivery.md](delivery.md) R7).**
 - **Code travels by git only, and there are no sites.** A project has a list of
   repositories, each with a name and its own code source: a remote URL (then any machine can
   work in it, and on each machine it has a fixed place under workriver's data directory) or
