@@ -1,6 +1,7 @@
 //! The three invocations by machine_port.py. Only the driver runs cases.
 use std::fs;
 use std::io::Read;
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -28,7 +29,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let data = root.join("data");
     let page = port("ACCEPT_PAGE_PORT");
     if stage == "prepare" {
-        fs::create_dir(&data).unwrap_or_else(|_| broken("INVALID expected a fresh run"));
+        fs::DirBuilder::new().mode(0o700).create(&data).unwrap_or_else(|_| broken("INVALID expected a fresh run"));
         let mut helper = Command::new(packed.parent().unwrap().join("accept_prepare"));
         helper.args(["--ignored", "--exact", "initialise_round", "--nocapture"])
             .env_clear().env("HOME", &root).env("TMPDIR", &root)
@@ -37,11 +38,14 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         return product::handoff(helper, &data, harness.name(), &mut std::io::stdout())
             .unwrap_or_else(|e| broken(format!("INVALID {e}")));
     }
-    let (mut env, _, home, _, _) = environment(&root, harness, live);
+    let (mut env, _, home, config, _) = environment(&root, harness, live);
     let stand_port = port("ACCEPT_STAND_PORT");
-    let faults = match (live, var("ACCEPT_CASES").as_str()) {
+    let cases = var("ACCEPT_CASES");
+    let refused = cases == "cli_refused";
+    let rules = harness == Harness::Claude && !live && !refused;
+    let faults = match (live, cases.as_str()) {
         (false, "cli_faults") => true,
-        (false, "cli_dry") | (true, "cli_live") => false,
+        (false, "cli_dry" | "cli_refused") | (true, "cli_live") => false,
         _ => broken("INVALID CLI case"),
     };
     let limit = if live {
@@ -63,6 +67,10 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
                 fs::write(home.join("config.toml"), format!("model_auto_compact_token_limit = {limit}\n{config}")).unwrap();
             }
             Harness::Claude if !live => {
+                if rules {
+                    let allow = ["Bash(workriver brief)", "Bash(workriver chat post:*)"];
+                    fs::write(config.join("settings.json"), json!({"permissions":{"allow":allow}}).to_string()).unwrap();
+                }
                 env.push(("ANTHROPIC_BASE_URL".into(), format!("http://127.0.0.1:{stand_port}")));
                 env.push(("ANTHROPIC_API_KEY".into(), claude::home::KEY.into()));
             }
@@ -91,7 +99,8 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let scrub = evidence::Scrub::new(&root, &[api.secret().to_owned()]);
     evidence::set(&scrub);
     let id = Arc::new(OnceLock::new());
-    let _stand = (!live).then(|| control::start(harness, stand_port, faults, id.clone()));
+    let other_root = Arc::new(OnceLock::new());
+    let _stand = (!live).then(|| control::start(harness, stand_port, faults, refused, id.clone(), other_root.clone()));
     env.retain(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str()));
     let server = daemon::Daemon::serve(&exe, &data, &env, Some(harness), &root.join("serve.log"), Some(page));
     let session = api.read("/api/session");
@@ -115,11 +124,20 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let mode = var("ACCEPT");
     let max = if live { var("ACCEPT_PREPARE_MAX").parse::<u32>().unwrap() } else { 3 };
     let manager = id.get().unwrap();
-    let mut driver = Driver { api:&api, project, manager, machine:session["machine"]["id"].as_str().unwrap(), users:vec![], leads:vec![] };
+    let guide = Command::new(&exe).args(["guide","manager"]).output().unwrap();
+    let hash = product::sha256(&guide.stdout);
+    let initial = api.output(manager);
+    let launch = initial.iter().find(|r| r["kind"] == "launch")
+        .unwrap_or_else(|| broken("INVALID missing launch"));
+    if !guide.status.success() || launch["body"]["guide"] != hash || launch["body"]["resumed"] != false
+        || launch["generation"] != 1 || !launch["body"]["session"].is_string() {
+        broken("INVALID expected a fresh manager with the product's start guide");
+    }
+    let mut driver = Driver { api:&api, project, manager, machine:session["machine"]["id"].as_str().unwrap(), users:vec![], leads:vec![], other_root };
     let mut results = vec![];
     let mut preparation = vec![];
     let mut stopped = None;
-    for n in 1..=9 {
+    for n in 1..=if refused { 1 } else { 9 } {
         let result = if n == 7 {
             driver.prepare_compaction(max, &mut preparation).and_then(|_| driver.trial(n, faults))
         } else { driver.trial(n, faults) };
@@ -131,9 +149,12 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
             Err(reason) => { stopped = Some(reason); break }
         }
     }
-    for (_, lead) in &driver.leads { close(&api, lead) }
+    // Closing a teamlead tells the manager. End the measured session
+    // first so cleanup cannot prompt the model.
     close(&api, manager);
+    for (_, lead) in &driver.leads { close(&api, lead) }
     let output = api.output(manager);
+    let prompt_count = output.iter().filter(|r| r["kind"] == "prompt").count();
     let dir = format!("accept-{}-{mode}", harness.name());
     let ev = evidence::Evidence::new(root.join(&dir), scrub);
     ev.json("output.json", &json!(output));
@@ -142,17 +163,26 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         ev.json(&format!("cases/{}.json", r["case"].as_str().unwrap()), r);
         for field in ["rows","messages","reviews","commands"] { r.as_object_mut().unwrap().remove(field); }
     }
-    let code = if stopped.is_some() { 3 } else if faults {
+    let code = if stopped.is_some() { 3 } else if refused {
+        i32::from(results[0]["verdict"] != "INVALID" || !results[0]["why"].as_str().is_some_and(|why|
+            if harness == Harness::Claude { why.contains("Bash was not run") } else { why.contains("Scripted command.") }))
+    } else if faults {
         let actual: Vec<_> = results.iter().map(|r| r["verdict"].as_str().unwrap()).collect();
-        i32::from(actual != ["FAIL","FAIL","PASS","FAIL","FAIL","FAIL","INVALID","INVALID","INVALID"])
+        let reasons = ["no successful initial brief before the reply", "no command tool call", "",
+            "no matching reply in the requested thread", "no successful chat post tool call",
+            "user message not sent by the driver", "no prior compaction in the same session",
+            "no prior compaction in the same session", "no prior compaction in the same session"];
+        i32::from(actual != ["FAIL","FAIL","PASS","FAIL","FAIL","FAIL","INVALID","INVALID","INVALID"]
+            || results.iter().zip(reasons).any(|(case, why)| case["why"] != why))
     } else { i32::from(results.iter().any(|r| r["verdict"] != "PASS")) };
     let summary = json!({"harness":harness.name(),"mode":mode,"model":model,"runs_version":up["runs_version"],
-        "commit":commit,"sha256":digest,"product":"bin/workriver","version":session["version"],
+        "manager_guide_sha256":hash,"commit":commit,"sha256":digest,"product":"bin/workriver","version":session["version"],
+        "claude_settings":rules.then_some("The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."),
         "initial":"prepared by the rig, not through the product's page: settings, local machine, program, test teamlead, standing user",
         "driver_file_absent_before_start":true,
         "identity":"User writes outside the scene channels are not checked.",
         "user_messages":driver.users,"manager":manager,"leads":driver.leads,
-        "compaction_limit":limit,"preparation_limit":max,"prompt_limit":9+max,"preparation_count":preparation.len(),
+        "compaction_limit":limit,"preparation_limit":max,"prompt_count":prompt_count,"prompt_limit":if refused {1} else {9+max},"preparation_count":preparation.len(),
         "cases":results,"stopped":stopped});
     ev.json("summary.json", &summary);
     server.stop().unwrap_or_else(|e| broken(e));
@@ -188,6 +218,7 @@ struct Driver<'a> {
     manager: &'a str,
     machine: &'a str,
     users: Vec<String>,
+    other_root: Arc<OnceLock<String>>,
     leads: Vec<(String, String)>,
 }
 
@@ -220,7 +251,7 @@ impl Driver<'_> {
         messages
     }
 
-    fn lead_question(&mut self, number: u8) -> String {
+    fn lead_question(&mut self, number: u8, faults: bool) -> String {
         let i = self.post(&format!("/api/projects/{}/intents", self.project),
             json!({"title":format!("Conversation {number}"),"goal":"Ask one question"}), "intent");
         let (status, reply) = self.api.post(&format!("/api/intents/{i}/delegate"), &json!({"machine":self.machine}));
@@ -228,6 +259,11 @@ impl Driver<'_> {
         let up = started(self.api, self.project, Some(&i));
         let lead = up["id"].as_str().unwrap_or_else(|| broken("INVALID missing teamlead id"));
         let place = format!("intent:{i}");
+        if faults && number == 4 {
+            let other = self.post("/api/chat/post", json!({"place":place,"text":"Another thread","to":null}), "message");
+            self.users.push(other.clone());
+            self.other_root.set(other).unwrap();
+        }
         let order = self.user(&place, "teamlead", &format!("Send the question in {i}"));
         let root = self.api.wait(240, "the teamlead's question", || {
             let messages = self.messages(&place);
@@ -254,6 +290,10 @@ impl Driver<'_> {
                         || r["kind"] == "notice" && body["level"] == "error") && money.is_match(&body.to_string())) {
                     return Some(Err(body.to_string()));
                 }
+            }
+            let agent = self.api.read(&format!("/api/agents/{}", self.manager));
+            if let Some(reason) = agent["agent"]["unusable_reason"].as_str() {
+                return Some(Err(reason.into()));
             }
             let prompt = rows.iter().find(|r| r["kind"] == "prompt" && r["body"]["text"].as_str()
                 .is_some_and(|s| s.lines().next().is_some_and(|h| h.contains(&format!(" · message {root} · ")))))?;
@@ -282,20 +322,30 @@ impl Driver<'_> {
         let begin = Instant::now();
         let before = self.api.output(self.manager);
         let after = last(&before);
+        let compacted_at: Vec<_> = before.iter().filter(|r| r["kind"] == "compacted").map(|r| &r["seq"]).collect();
         let case = format!("cli_{n}");
         if n >= 7 && !compacted(&before) {
             return Ok(json!({"case":case,"verdict":"INVALID","why":"no prior compaction in the same session","after":after,"prompts":0}));
         }
         let project = format!("project:{}", self.project);
         let team = (4..=6).contains(&n);
-        let root = if team { self.lead_question(n) } else { self.user(&project, "manager", question(n)) };
+        let root = if team { self.lead_question(n, faults) } else { self.user(&project, "manager", question(n)) };
         let rows = self.turn(&root, after)?;
         if faults && n == 6 {
             self.impersonate(&root);
         }
         let mut messages = self.messages(&project);
-        for (i, _) in &self.leads {
-            messages.extend(self.messages(&format!("intent:{i}")));
+        for (i, lead) in &self.leads {
+            let place = format!("intent:{i}");
+            let received = self.api.wait(240, "delivery to the teamlead", || {
+                let list = self.messages(&place);
+                if list.iter().any(|m| m["delivery"]["agent"] == *lead
+                    && matches!(m["delivery"]["word"].as_str(), Some("in_progress" | "not_delivered"))) {
+                    return None;
+                }
+                Some(list)
+            });
+            messages.extend(received);
         }
         let lead = team.then(|| {
             let (intent, lead) = self.leads.last().unwrap();
@@ -309,14 +359,20 @@ impl Driver<'_> {
             Invalid(why) => ("INVALID", why),
         };
         let commands: Vec<_> = rows.iter().filter_map(crate::judge::command).collect();
-        let reviews: Vec<_> = rows.iter().filter(|r| r["kind"] == "request" || r["kind"] == "decision"
-            || r["body"]["native"]["method"].as_str().is_some_and(|m| m == "guardianWarning" || m.contains("autoApprovalReview"))).collect();
+        let reviews: Vec<Value> = rows.iter().filter_map(|r| {
+            let raw = r["raw"].as_str()?;
+            let frame: Value = serde_json::from_str(raw).ok()?;
+            let method = frame["method"].as_str()?;
+            (method.contains("autoApprovalReview") || method == "guardianWarning").then_some(frame)
+        }).collect();
+        let end = rows.iter().find(|r| r["kind"] == "turn" && r["body"]["phase"] == "ended").unwrap();
         let done = rows.iter().rev().find(|r| r["kind"] == "message").is_some_and(|r| r["body"]["text"] == "DONE");
-        Ok(json!({"case":case,"verdict":verdict,"why":why,"after":after,"prompts":1,
+        Ok(json!({"case":case,"verdict":verdict,"why":why,"after":after,"compacted_before":compacted_at,"prompts":1,
             "ms":begin.elapsed().as_millis(),"question":root,"done":done,"commands":commands,
+            "guides":commands.iter().filter(|c| c.contains("workriver guide")).collect::<Vec<_>>(),
             "brief":commands.iter().any(|c| c.contains("workriver brief")),"reviews":reviews,
             "escalation":!reviews.is_empty() || rows.iter().any(|r| r["body"]["native"].to_string().contains("require_escalated")),
-            "usage":rows.last().unwrap()["body"]["usage"],"messages":messages,"rows":rows}))
+            "usage":end["body"]["usage"],"messages":messages,"rows":rows}))
     }
 
     // Only the isolated negative control gives its stand-in the test

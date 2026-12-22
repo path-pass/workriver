@@ -106,13 +106,16 @@ impl Api {
 
     pub fn output(&self, agent: &str) -> Vec<Value> {
         let path = format!("/api/agents/{agent}/output");
-        let mut rows = self.pages(&format!("{path}?limit=200"), "items");
+        // This round runs both services on one machine. As in the other
+        // acceptance cases, read the sidecar's journal, including review
+        // frames. The page's replicated copy can trail the live state.
+        let mut rows = self.pages(&format!("{path}?limit=200&raw=1"), "items");
         for row in &mut rows {
             if !row["large"].is_null() {
                 let seq = row["seq"].as_u64().unwrap_or_else(|| crate::broken("INVALID missing row sequence"));
                 *row = self.read(&format!("{path}?row={seq}"))["item"].take();
             }
-            if !row["body"].is_object() || !row["kind"].is_string() || !row["seq"].is_u64() {
+            if (!row["body"].is_object() && row["kind"] != "frame") || !row["kind"].is_string() || !row["seq"].is_u64() {
                 crate::broken("INVALID unreadable output row");
             }
         }

@@ -46,6 +46,7 @@ fn every_planted_shape_is_masked_and_the_scan_finds_none_after() {
         "AKIAABCDEFGHIJKLMNOP",
         "arn:aws:iam::111122223333:role/x",
         "ip-10-1-2-3.ec2.internal",
+        "http://127.0.0.1:9000/", "10.4.9.2", "172.17.0.1", "192.168.0.1",
         KEY,
         &format!("{}/data", run.display()),
     ];
@@ -64,7 +65,7 @@ fn every_planted_shape_is_masked_and_the_scan_finds_none_after() {
 fn the_scan_finds_what_was_not_scrubbed() {
     let tmp = tempfile::tempdir().unwrap();
     let s = scrub(&tmp.path().join("acc-x"));
-    for raw in ["x 111122223333 y", "id:i-0123456789abcdef0", KEY, "Bearer abcdefghijklmnop0123"] {
+    for raw in ["10.4.9.2", "127.0.0.1", "x 111122223333 y", "id:i-0123456789abcdef0", KEY, "Bearer abcdefghijklmnop0123"] {
         assert!(s.left(raw).is_some(), "{raw:?} was not found");
     }
 }

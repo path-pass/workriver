@@ -16,7 +16,11 @@ pub fn answer(f: &Value, mut send: impl FnMut(&str)) -> Vec<Value> {
         (Some("turn/start"), _) => {
             if let Some(id) = order(&f["params"]["input"][0]["text"]) { send(&id) }
             let turn = json!({"id":format!("t{}", f["id"]), "status":"completed"});
-            vec![result(json!({"turn":turn})), json!({"method":"turn/completed","params":{"threadId":"lead","turn":turn}})]
+            let item = json!({"threadId":"lead","turnId":turn["id"],"item":{"type":"agentMessage","id":turn["id"],"text":"Received"}});
+            vec![result(json!({"turn":turn})),
+                 json!({"method":"item/started","params":item}),
+                 json!({"method":"item/completed","params":item}),
+                 json!({"method":"turn/completed","params":{"threadId":"lead","turn":turn}})]
         }
         (_, Some("control_request")) => {
             let response = if f["request"]["subtype"] == "initialize" {
@@ -28,6 +32,9 @@ pub fn answer(f: &Value, mut send: impl FnMut(&str)) -> Vec<Value> {
         (_, Some("user")) => {
             if let Some(id) = order(&f["message"]["content"]) { send(&id) }
             vec![json!({"type":"command_lifecycle","state":"started","command_uuid":f["uuid"]}),
+                 json!({"type":"stream_event","event":{"type":"message_start","message":{"id":f["uuid"]}}}),
+                 json!({"type":"stream_event","event":{"type":"content_block_start","index":0}}),
+                 json!({"type":"assistant","message":{"content":[{"type":"text","text":"Received"}]}}),
                  json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1}})]
         }
         _ => Vec::new(),

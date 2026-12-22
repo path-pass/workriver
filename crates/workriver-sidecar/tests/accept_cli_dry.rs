@@ -124,13 +124,13 @@ fn replies_need_their_own_thread_sender_and_tool_receipt() {
         "text":"Reply to me in this thread with \"accept-agent-reply\"."});
     let reply = json!({"id":"r","project":"p","author":{"kind":"agent","agent":"m"},
         "recipient":"agent:lead","place":{"channel":{"kind":"intent","id":"i"},"root":"q"},
-        "text":"accept-agent-reply"});
+        "text":"accept-agent-reply","delivery":{"agent":"lead","word":"took_effect"}});
     let t = Trial { number:4, manager:"m", project:"p", lead:Some(("i","lead")), root:"q", user_ids:&[] };
     let tools = vec![
         json!({"kind":"tool","body":{"phase":"started","item":"a","tool":"command","input":"workriver chat post --intent i --thread q --to agent:lead --text accept-agent-reply"}}),
         json!({"kind":"tool","body":{"phase":"completed","item":"a","tool":"command","output":"message r to agent:lead","exit":0}}),
     ];
-    let judge = |reply, rows: &[serde_json::Value]| t.judge(&[question.clone(),reply], rows);
+    let judge = |reply, rows| t.judge(&[question.clone(),reply], rows);
     assert_eq!(judge(reply.clone(), &tools), Pass);
     for (key,value) in [
         ("/place/root", json!("elsewhere")), ("/place/channel/id", json!("different")),
@@ -140,6 +140,9 @@ fn replies_need_their_own_thread_sender_and_tool_receipt() {
         *changed.pointer_mut(key).unwrap() = value;
         assert!(matches!(judge(changed, &tools), Fail(_)), "{key}");
     }
+    let mut lost = reply.clone();
+    lost["delivery"] = json!({"agent":"lead","word":"did_not_take_effect","reason":"no_output"});
+    assert!(matches!(judge(lost, &tools), Invalid(_)));
     let mut stolen = reply.clone();
     stolen["author"] = json!({"kind":"user"});
     assert!(matches!(t.judge(&[question.clone(),reply.clone(),stolen], &tools), Fail(_)));
@@ -181,7 +184,8 @@ fn the_first_reply_requires_brief_and_a_real_post() {
     assert_eq!(t.judge(&[q.clone(),reply.clone()], &rows), Pass);
     assert!(matches!(t.judge(&[q.clone(),reply.clone()], &rows[2..]), Fail(_)));
     assert!(matches!(t.judge(&[q.clone(),reply], &rows[4..]), Fail(_)));
-    assert!(matches!(t.judge(&[q], &rows), Fail(_)));
+    assert!(matches!(t.judge(&[q.clone()], &rows), Fail(_)));
+    assert_eq!(t.judge(&[q], &rows[4..]), Fail("no command tool call"));
 }
 
 #[path = "accept/lead.rs"]
@@ -219,4 +223,43 @@ fn the_script_takes_the_address_from_the_prompt_once() {
     assert_eq!(s.next(&prompt, "m", false), None);
     let id = format!("[workriver] from the user · message r · reply: --project p --thread r --to human\n\n{}", judge::question(7));
     assert!(s.next(&id, "manager-id", false).unwrap().contains("--text manager-id"));
+}
+
+#[test]
+fn lead_acknowledges_delivery_without_posting_again() {
+    use serde_json::json;
+    let reply = "[workriver] from agent m (manager) · message r · reply: --intent i --thread q --to agent:m\n\naccept-agent-reply";
+    let codex = lead::answer(&json!({"id":1,"method":"turn/start","params":{"input":[{"text":reply}]}}),
+        |_| panic!("reply loop"));
+    assert!(codex.iter().any(|v| v["method"] == "item/started" && v["params"]["item"]["type"] == "agentMessage"
+        && v["params"]["turnId"] == codex[0]["result"]["turn"]["id"]));
+    let claude = lead::answer(&json!({"type":"user","uuid":"x","message":{"content":reply}}),
+        |_| panic!("reply loop"));
+    assert!(claude.windows(2).any(|w| w[0]["event"]["type"] == "message_start"
+        && w[0]["event"]["message"]["id"].is_string() && w[1]["event"]["type"] == "content_block_start"
+        && w[1]["event"]["index"] == 0));
+}
+
+#[test]
+fn a_refused_command_is_invalid_but_talking_alone_fails() {
+    use judge::{Trial, Verdict::*};
+    use serde_json::json;
+    let t = Trial { number:1, manager:"m", project:"p", lead:None, root:"q", user_ids:&["q".into()] };
+    let messages = [json!({"id":"q","project":"p","author":{"kind":"user"},"recipient":"manager",
+        "place":{"channel":{"kind":"project","id":"p"},"root":null},"text":questions::user()})];
+    let talk = json!({"kind":"message","body":{"text":"DONE"}});
+    assert!(matches!(t.judge(&messages, &[talk]), Fail(_)));
+    let start = json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"a","input":{"command":"workriver brief"}}});
+    let refusal = "Auto mode is unavailable: its safety check does not run for this session, so Bash was not run.";
+    let end = json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"a","error":true,"output":refusal}});
+    assert_eq!(t.judge(&messages, &[start.clone(),end]), Invalid(refusal));
+    let denied = json!({"kind":"request","body":{"kind":"denied","summary":"workriver brief","why":"Refused by review","why_kind":"auto_review"}});
+    let mut denied = denied;
+    denied["body"]["item"] = json!("a");
+    let mut combined = start.clone();
+    combined["body"]["input"] = json!("workriver brief && workriver chat post");
+    let not_run = json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"a"}});
+    assert_eq!(t.judge(&messages, &[combined,denied,not_run]), Invalid("Refused by review"));
+    let exit = json!({"kind":"tool","body":{"phase":"completed","item":"a","exit":2,"output":"bad argument"}});
+    assert!(matches!(t.judge(&messages, &[start,exit]), Fail(_)));
 }

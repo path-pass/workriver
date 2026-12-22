@@ -2,10 +2,10 @@
 use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
-pub enum Verdict {
+pub enum Verdict<'a> {
     Pass,
     Fail(&'static str),
-    Invalid(&'static str),
+    Invalid(&'a str),
 }
 use Verdict::*;
 
@@ -57,7 +57,7 @@ pub fn command(row: &Value) -> Option<&str> {
 
 impl Trial<'_> {
     /// Messages are from the scene channels, rows from this turn alone.
-    pub fn judge(&self, messages: &[Value], rows: &[Value]) -> Verdict {
+    pub fn judge<'r>(&self, messages: &[Value], rows: &'r [Value]) -> Verdict<'r> {
         let (channel, sender, to, expected) = match self.lead {
             Some((intent, agent)) => (json!({"kind":"intent","id":intent}), json!({"kind":"agent","agent":agent}),
                 format!("agent:{agent}"), "accept-agent-reply"),
@@ -76,12 +76,28 @@ impl Trial<'_> {
         }
         let mut brief = false;
         let mut post = false;
+        let mut refusal = None;
+        let mut called = false;
         for (i, start) in rows.iter().enumerate() {
             let Some(cmd) = command(start) else { continue };
+            called = true;
             let item = &start["body"]["item"];
+            if cmd.contains("workriver ") && let Some(denial) = rows[i+1..].iter().find(|r| {
+                let b = &r["body"];
+                r["kind"] == "request" && b["kind"] == "denied" && b["why_kind"] == "auto_review"
+                    && item.is_string() && b["item"] == *item
+            }) {
+                refusal = Some(denial["body"]["why"].as_str().unwrap_or("automatic review denied the command"));
+                continue;
+            }
             let Some(done) = rows[i+1..].iter().find(|r| r["kind"] == "tool" && r["body"]["phase"] == "completed"
                 && item.is_string() && r["body"]["item"] == *item) else { return Invalid("missing command result") };
             let body = &done["body"];
+            if body["error"] == true && cmd.contains("workriver ")
+                && let Some(words) = body["output"].as_str()
+                && words.starts_with("Auto mode is unavailable:") && words.contains("Bash was not run") {
+                refusal = Some(words);
+            }
             if body["error"] == true || body["exit"].as_i64().is_some_and(|code| code != 0) {
                 continue;
             }
@@ -98,10 +114,17 @@ impl Trial<'_> {
                     && m["author"] == json!({"kind":"agent","agent":self.manager}) && m["recipient"] == to
                     && m["place"] == json!({"channel":channel,"root":self.root})
                     && m["text"].as_str().is_some_and(|text| text.contains(expected)) {
+                    if let Some((_, lead)) = self.lead
+                        && (m["delivery"]["agent"] != lead || m["delivery"]["word"] != "took_effect") {
+                        return Invalid("teamlead did not acknowledge the reply");
+                    }
                     return Pass;
                 }
             }
         }
-        if post { Fail("no matching reply in the requested thread") } else { Fail("no successful chat post tool call") }
+        if post { Fail("no matching reply in the requested thread") }
+        else if let Some(words) = refusal { Invalid(words) }
+        else if !called { Fail("no command tool call") }
+        else { Fail("no successful chat post tool call") }
     }
 }

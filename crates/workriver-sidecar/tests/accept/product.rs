@@ -10,7 +10,7 @@ pub fn check(bin: &Path, path: &Path, commit: &str) -> Result<String, &'static s
         return Err("product and rig commits differ");
     }
     let bytes = fs::read(path).map_err(|_| "missing product")?;
-    let digest: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let digest = sha256(&bytes);
     if fs::read_to_string(bin.join("workriver.sha256")).map_err(|_| "missing digest")?.trim() != format!("{digest}  workriver") {
         return Err("product digest differs");
     }
@@ -41,4 +41,8 @@ pub fn ready(session: &serde_json::Value, projects: &serde_json::Value, machines
                 && m["harnesses"].as_array().is_some_and(|list| list.iter().any(|h|
                     h["installed"] == true && h["harness"] == harness
                     && h["path"].as_str().map(Path::new) == Some(program)))))
+}
+
+pub fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }

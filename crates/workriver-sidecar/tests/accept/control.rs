@@ -11,8 +11,9 @@ pub enum Control {
     Claude(claude::stream::Stream),
 }
 
-pub fn start(harness: Harness, port: u16, faults: bool, manager: Arc<OnceLock<String>>) -> Control {
+pub fn start(harness: Harness, port: u16, faults: bool, refused: bool, manager: Arc<OnceLock<String>>, other_root: Arc<OnceLock<String>>) -> Control {
     let mut script = Script::default();
+    script.other_root = other_root;
     let mut high = false;
     let mut step = move |text: &str| {
         let usage = !faults && !high && text.contains(PREPARE);
@@ -28,8 +29,9 @@ pub fn start(harness: Harness, port: u16, faults: bool, manager: Arc<OnceLock<St
                 let id = format!("resp_{}", c.n);
                 let item = format!("msg_{}", c.n);
                 if c.reviewer() {
-                    return items(&id, vec![message(&item, &json!({"risk_level":"low","user_authorization":"high",
-                        "outcome":"allow","rationale":"Scripted command."}).to_string())]);
+                    return items(&id, vec![message(&item, &json!({"risk_level":if refused {"high"} else {"low"},
+                        "user_authorization":if refused {"low"} else {"high"},
+                        "outcome":if refused {"deny"} else {"allow"},"rationale":"Scripted command."}).to_string())]);
                 }
                 let (cmd, high) = step(c.texts("user").last().map(String::as_str).unwrap_or_default());
                 let answer = match cmd {
@@ -43,7 +45,7 @@ pub fn start(harness: Harness, port: u16, faults: bool, manager: Arc<OnceLock<St
             use claude::stream::*;
             Control::Claude(Stream::start_on(rec, Box::new(move |c| {
                 if !c.main() { return says("OK") }
-                let (cmd, high) = step(c.texts().last().map(|(_, text)| text.as_str()).unwrap_or_default());
+                let (cmd, high) = step(c.texts().iter().rev().find(|(role, _)| role == "user").map(|(_, text)| text.as_str()).unwrap_or_default());
                 if let Some(cmd) = cmd {
                     return message(vec![tool(&format!("toolu_{}", c.n), "Bash", json!({"command":cmd}))]);
                 }

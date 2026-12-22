@@ -1,11 +1,12 @@
 //! The dry model uses the address the product wrote in the prompt. The
 //! judge never sees the model's request, only what the product recorded.
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::{Arc, OnceLock}};
 
 #[derive(Default)]
 pub struct Script {
     seen: HashSet<String>,
     pub number: usize,
+    pub other_root: Arc<OnceLock<String>>,
 }
 
 impl Script {
@@ -30,7 +31,7 @@ impl Script {
             match self.number {
                 1 => brief = "",
                 2 | 6 => return None,
-                4 => address = address.replace(&format!("--thread {} ", target[3]), ""),
+                4 => address = address.replace(target[3], self.other_root.get()?),
                 5 => return Some("workriver brief".into()),
                 _ => {}
             }

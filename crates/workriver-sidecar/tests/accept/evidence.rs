@@ -58,6 +58,7 @@ impl Scrub {
         exact.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
         let shape = |p: &str| Regex::new(p).unwrap();
         let shapes = vec![
+            (shape(r"\b(?:(?:127|10)\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168|169\.254)(?:\.\d{1,3}){2}\b"), "<address>"),
             (shape(r#"("WORKRIVER_[A-Z_]*TOKEN"\s*:\s*)"[^"]*""#), "$1\"<token>\""),
             (shape(r"(WORKRIVER_[A-Z_]*TOKEN=)[^\s\x22']+"), "${1}<token>"),
             // A bearer written out (an agent's own token, if a command shows it expanded).
