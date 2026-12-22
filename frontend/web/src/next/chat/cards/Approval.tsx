@@ -23,7 +23,7 @@ import { useOpened } from '../opened'
 import { useChatText } from '../text'
 import type { Carded } from './Card'
 import { AgentName } from './Records'
-import { Marked, MarkNote, Original } from './Marked'
+import { Marked, MarkNote, Original, type OriginalOf } from './Marked'
 import { QuestionForm } from './Question'
 import { useWritten, type Written } from './written'
 
@@ -205,14 +205,14 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
     case 'permissions':
       return (
         <>
-          <Code text={a.summary} mark />
+          <Code text={a.summary} mark={kind} />
           <Where a={a} />
         </>
       )
     case 'tool':
       return (
         <>
-          <Code text={a.summary} mark />
+          <Code text={a.summary} mark="tool" />
           <Where a={a} />
           <Tool read={request} />
         </>
@@ -229,7 +229,7 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
     case 'denied':
       return (
         <>
-          <Code text={a.summary} mark />
+          <Code text={a.summary} mark="command" />
           <Where a={a} />
           <p className="text-xs whitespace-pre-wrap text-ink-2">{a.why === null ? t('ask.noReason') : t('ask.rationale', { why: visible(a.why) })}</p>
           <p className="text-xs text-ink-2">{t('ask.retryLead')}</p>
@@ -261,22 +261,22 @@ function Where({ a }: { a: Approval }) {
   return (
     <p className="text-xs text-ink-2" data-cwd="">
       {t('ask.cwd')} <span className="font-mono wrap-anywhere text-ink"><Marked text={a.cwd} /></span>
-      <Original text={a.cwd} />
+      <Original text={a.cwd} what="folder" />
     </p>
   )
 }
 
-function Code({ text, mark }: { text: string; mark?: boolean }) {
+function Code({ text, mark }: { text: string; mark?: OriginalOf }) {
   return (
     <>
       <pre className="rounded-sm border border-line px-2 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{mark ? <Marked text={text} /> : visibleStrict(text)}</pre>
-      {mark && <Original text={text} />}
+      {mark && <Original text={text} what={mark} />}
     </>
   )
 }
 
 const paths = {
-  draw: (path: string) => <><Marked text={path} /><Original text={path} /></>,
+  draw: (path: string) => <><Marked text={path} /><Original text={path} what="path" /></>,
   note: (names: string[]) => <MarkNote texts={names} />,
 }
 
@@ -332,7 +332,7 @@ function Terms({ details }: { details: ReturnType<typeof optionTerms> }) {
         <div key={option.id}>
           <dt className="text-ink-2">{words(option)}</dt>
           <dd>
-            <Code text={text} mark={grant} />
+            <Code text={text} mark={grant ? { grant: words(option) } : undefined} />
           </dd>
         </div>
       ))}

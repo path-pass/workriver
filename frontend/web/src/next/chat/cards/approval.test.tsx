@@ -86,6 +86,8 @@ const card = () => host.querySelector('[data-card="approval"]')!
 const text = () => card().textContent!.replace(/\s+/g, ' ')
 const buttons = () => [...card().querySelectorAll('[data-options] button')].map(b => b.textContent)
 const button = (label: string) => [...card().querySelectorAll('button')].find(b => b.textContent === label)
+const originals = () => [...card().querySelectorAll('button')].filter(b => b.textContent === 'Copy original')
+const copyNames = () => originals().map(b => b.getAttribute('aria-label') ?? b.textContent)
 const press = (label: string) => act(async () => button(label)!.click())
 
 /** A read that answers when told. */
@@ -264,14 +266,15 @@ describe('an accepting option waits for what accepting does, on the card whole; 
     const r = later()
     svc.request = () => r.p
     const ask = f.asks.tool
-    const edit = { ...approvalOf(cardOf('tool')), summary: 'notes.txt' }
+    const edit = { ...approvalOf(cardOf('tool')), summary: '資料.txt' }
     await draw(withApproval(cardOf('tool'), edit))
     expect([enabled('accept'), enabled('decline'), enabled('cancel')]).toEqual([false, true, true])
     const native = fieldsOf(ask.request.request.body).native as { request: Record<string, unknown> }
-    const input = { file_path: 'notes.txt', old_string: 'keep', new_string: 'rm -rf ~/x' }
+    const input = { file_path: edit.summary, old_string: 'keep', new_string: 'rm -rf ~/x' }
     await act(async () => r.give({ ...ask.request, request: { ...ask.request.request, body: { ...fieldsOf(ask.request.request.body), native: { ...native, request: { ...native.request, tool_name: 'Edit', input } } } } }))
     await vi.waitFor(() => expect(card().querySelector('[data-tool]')).not.toBeNull())
     expect(card().querySelector('[data-tool]')!.textContent).toContain('Edit')
+    expect(copyNames()).toEqual(['Copy original tool summary'])
     expect(JSON.parse(card().querySelector('[data-tool] pre')!.textContent!)).toEqual(input)
     expect(enabled('accept')).toBe(true)
   })
@@ -429,8 +432,11 @@ describe('an approval (8.3)', () => {
     expect([...card().querySelectorAll<HTMLElement>('pre mark')].map(m => [m.textContent, m.title])).toContainEqual(['日本😀', 'U+65E5 U+672C U+1F600'])
     expect(text().match(/Non-ASCII/g)).toHaveLength(1)
     expect(enabled('accept')).toBe(true)
-    for (const expected of [summary, cwd]) {
-      await press('Copy original')
+    expect.soft(copyNames()).toEqual(['Copy original command', 'Copy original working directory'])
+    for (const [i, b] of originals().entries()) {
+      expect.soft(b.classList.contains('self-start')).toBe(true)
+      await act(async () => b.click())
+      const expected = [summary, cwd][i]
       expect(await navigator.clipboard.readText()).toBe(expected)
     }
   })
@@ -444,6 +450,11 @@ describe('an approval (8.3)', () => {
     expect([...command.querySelectorAll('mark')].map(x => x.textContent)).toEqual(['é\u0301'])
     expect(command.querySelector('mark')!.title).toBe('U+00E9 U+0301')
     expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+  })
+
+  it('names both original paths of a rename for the reader', async () => {
+    await fileWith('--- a/旧\n+++ b/新\n@@ -1 +1 @@\n-a\n+b\n')
+    expect(copyNames()).toEqual(['Copy original path 旧', 'Copy original path 新'])
   })
 
   it('marks decoded file paths once without marking the patch body', async () => {
@@ -496,6 +507,11 @@ describe('an approval (8.3)', () => {
     expect(text().match(/Non-ASCII/g)).toHaveLength(1)
     await press('show the whole request')
     expect(card().querySelectorAll('mark')).toHaveLength(why ? 2 : 3)
+    expect(copyNames()).toEqual([
+      ...(why ? [] : ['Copy original permissions summary']),
+      'Copy original terms for “grant for this turn”',
+      'Copy original terms for “grant for this session”',
+    ])
     expect(enabled('grant for this turn')).toBe(true)
   })
 

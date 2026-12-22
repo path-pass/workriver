@@ -26,7 +26,13 @@ export function MarkNote({ texts }: { texts: string[] }) {
   return texts.some(text => outside.test(text)) ? <p className="text-xs text-ink-2">{t('ask.marked')}</p> : null
 }
 
-export function Original({ text }: { text: string }) {
+export type OriginalOf = 'command' | 'tool' | 'folder' | 'permissions' | 'path' | { grant: string }
+
+export function Original({ text, what }: { text: string; what: OriginalOf }) {
   const { t } = useChatText()
-  return outside.test(text) ? <CopyButton className="self-start" text={text} label={t('ask.original')} /> : null
+  if (!outside.test(text)) return null
+  const name = typeof what === 'object'
+    ? t('ask.originalOf.grant', { option: what.grant })
+    : what === 'path' ? t('ask.originalOf.path', { path: visibleStrict(text) }) : t(`ask.originalOf.${what}`)
+  return <CopyButton className="self-start" text={text} label={t('ask.original')} aria={name} />
 }
