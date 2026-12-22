@@ -280,7 +280,10 @@ that uid before and after the start (the namespace tables `/proc/net/tcp` and
 127.0.0.1. No program supplies a port by file or message. Inside the existing
 range nothing changes. Outside it root inserts one IPv4 rule for that uid,
 address and port, repeats the same checks above with a control outside all
-open ports, and removes the rule on completion or failure. An ambiguous or
+open ports, and removes the rule on completion or failure. Root prints the
+port and uid and whether it added a rule. Even if insertion was interrupted,
+root checks for the rule, deletes it if present and checks its absence before
+reporting removal. An ambiguous or
 missing listener or a machine exit during the run invalidates the step.
 There is no machine restart or retry in this round. The old cases keep one
 handover to the rig user.

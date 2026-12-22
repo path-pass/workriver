@@ -1,14 +1,33 @@
 """The one new listener. No real firewall, process table or network."""
+from contextlib import nullcontext, redirect_stdout
+from io import StringIO
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
 import machine_port as port
 
+
+# Observe the actual two launches, stopping before the driver starts.
+with patch.dict(os.environ, ACCEPT_COMPACT_LIMIT="3", ACCEPT_PREPARE_MAX="2"), \
+        patch.object(sys, "argv", ["run", "/tmp", "live", "codex", "bin", "model", "cli_live", "run", "host", "placeholder"]), \
+        patch.object(sys, "stdin", StringIO("sample\n")), patch("pwd.getpwnam"), patch("signal.signal"), \
+        patch.object(port, "prepared", return_value=nullcontext(None)), patch.object(port, "listeners"), \
+        patch.object(port, "listening", return_value=47933), patch.object(subprocess, "Popen") as launch, \
+        redirect_stdout(StringIO()):
+    launch.side_effect = [Mock(**{"poll.return_value":None}), InterruptedError("drive")]
+    try:
+        port.run()
+    except InterruptedError as err:
+        assert str(err) == "drive"
+    machine, driver = launch.call_args_list
+    assert machine.kwargs["env"]["AWS_BEARER_TOKEN_BEDROCK"] == "sample"
+    assert "AWS_BEARER_TOKEN_BEDROCK" not in driver.kwargs["env"]
 
 def row(number, inode, uid=123, state="0A"):
     return f"0: 0100007F:{number:04X} 00000000:0000 {state} 0:0 0:0 0 {uid} 0 {inode}\n"
@@ -27,11 +46,11 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ.update(FAKE_IPT_STATE=str(net / "rules"), PATH=str(net) + ":" + os.environ["PATH"])
     rules = net / "rules"
     rules.write_text("")
-    with patch.object(port, "NET", net):
+    trace = StringIO()
+    with patch.object(port, "NET", net), redirect_stdout(trace):
         before = port.listeners(123)
         # A machine without a listener exits during the wait. Do not poll
         # the kernel table again until the bounded wait has expired.
-        from unittest.mock import Mock
         machine = Mock()
         machine.poll.side_effect = [None, 1]
         machine.wait.return_value = 1
@@ -66,9 +85,42 @@ with tempfile.TemporaryDirectory() as tmp:
                 except InterruptedError:
                     assert abort
                 assert not rules.read_text(), "rule left behind"
+        # Interrupt either side of insertion, before the context yields.
+        run = subprocess.run
+        for inserted in (False, True):
+            ops = []
+            def interrupt(args, **opts):
+                ops.append(args[1])
+                if args[1] == "-I":
+                    if inserted:
+                        run(args, **opts)
+                    raise InterruptedError("at insert")
+                return run(args, **opts)
+            with patch.object(subprocess, "run", interrupt):
+                try:
+                    with port.opened(123, 43321):
+                        raise AssertionError("ran after interruption")
+                except InterruptedError as err:
+                    assert str(err) == "at insert"
+            assert ops == ["-I", "-C"] + (["-D"] if inserted else []) + ["-C"], ops
+            assert not rules.read_text(), "rule left by interrupted insertion"
+        # A cleanup error cannot replace the original drive error.
+        with patch.dict(os.environ, FAKE_IPT_FAIL="delete"):
+            try:
+                with port.opened(123, 43321):
+                    raise InterruptedError("drive")
+            except InterruptedError as err:
+                assert str(err) == "drive"
+            assert rules.read_text()
+            rules.write_text("")
+    lines = trace.getvalue().splitlines()
+    assert "run: machine listener port 47900 for uid 123 inside the rig's range, no rule" in lines
+    assert "run: machine listener port 43321, one rule added for uid 123" in lines
+    assert "run: rule for port 43321 removed" in lines
+    assert "run: rule for port 43321 already absent" in lines
+
 # A pipe between two unprivileged stages. No copy in the supervisor,
 # no read end inherited through the intervening machine exec.
-import subprocess
 with tempfile.TemporaryDirectory() as tmp:
     opts = dict(stdin=subprocess.DEVNULL, cwd=tmp)
     helper = Path(tmp) / "helper"

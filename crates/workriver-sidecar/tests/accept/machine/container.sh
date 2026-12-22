@@ -65,7 +65,8 @@ docker run --rm --platform "linux/$arch" --cap-add NET_ADMIN --security-opt secc
     code=0
     for h in codex claude; do
       for cases in "" cli_dry cli_faults cli_refused; do
-        name=container-$h-${cases#cli_}
+        suffix=${cases#cli_}
+        name=container-$h-${suffix:-first}
         ACCEPT_RUN_ID=$name bash /opt/accept/machine/run.sh dry "$h" "$cases" > "/tmp/$name.log" 2>&1 || code=$?
         grep "^run: " "/tmp/$name.log" || tail -n 40 "/tmp/$name.log"
         [ "$code" = 0 ] || { tail -n 60 "/tmp/$name.log"; break 2; }

@@ -37,6 +37,15 @@ fn the_bundle_carries_the_separate_product_of_this_commit() {
     let run = Command::new("bash").arg(repo.join(scripts).join("bundle.sh")).arg(&out)
         .env("PATH", format!("{}:/usr/bin:/bin", root.display())).env("HOME", root).output().unwrap();
     assert!(run.status.success(), "{run:?}");
+    let metadata = Command::new("python3").args(["-I", "-c", r#"
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as archive:
+    for member in archive:
+        assert not (member.uid or member.gid or member.uname or member.gname), "local owner"
+        assert not any("xattr" in key for key in member.pax_headers), "extended attributes"
+        assert member.name == "accept" or member.name.startswith("accept/")
+"#]).arg(out.join("accept-bundle-arm64.tar.gz")).output().unwrap();
+    assert!(metadata.status.success(), "{}", String::from_utf8_lossy(&metadata.stderr));
     assert!(Command::new("tar").arg("-xzf").arg(out.join("accept-bundle-arm64.tar.gz"))
         .arg("-C").arg(root).status().unwrap().success());
     let bin = root.join("accept/bin");

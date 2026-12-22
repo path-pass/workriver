@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import subprocess
+import sys
 
 NET = Path("/proc/net")
 
@@ -29,15 +30,35 @@ def only_new(before, after):
 @contextmanager
 def opened(uid, port):
     if 47900 <= port <= 47999:
+        print(f"run: machine listener port {port} for uid {uid} inside the rig's range, no rule", flush=True)
         yield
         return
     rule = ["ACCEPT_RULE", "-m", "owner", "--uid-owner", str(uid), "-o", "lo",
             "-d", "127.0.0.1/32", "-p", "tcp", "--dport", str(port), "-j", "RETURN"]
-    subprocess.run(["iptables", "-I", *rule], check=True)
+    def present():
+        check = subprocess.run(["iptables", "-C", *rule], stderr=subprocess.DEVNULL)
+        if check.returncode != 1:
+            check.check_returncode()
+        return check.returncode == 0
+
     try:
+        subprocess.run(["iptables", "-I", *rule], check=True)
+        print(f"run: machine listener port {port}, one rule added for uid {uid}", flush=True)
         yield
     finally:
-        subprocess.run(["iptables", "-D", *rule], check=True)
+        first = sys.exc_info()[1]
+        try:
+            found = present()
+            if found:
+                subprocess.run(["iptables", "-D", *rule], check=True)
+            if present():
+                raise ValueError("rule still present")
+            action = "removed" if found else "already absent"
+            print(f"run: rule for port {port} {action}", flush=True)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            print(f"run: could not confirm removal of rule for port {port}", file=sys.stderr)
+            if first is None:
+                raise
 
 
 def listening(machine, uid, before):
@@ -86,7 +107,6 @@ def run():
     import os
     import pwd
     import signal
-    import sys
     import selectors
 
     def interrupted(*_):
@@ -129,7 +149,8 @@ def run():
                     subprocess.run(["bash", root / "machine/check.sh", rt, mode, harness, proxy_host, str(control)], check=True)
                 if machine.poll() is not None:
                     raise ValueError("machine lost before drive")
-                driver = subprocess.Popen([exe, "drive"], **dict(opts, stdin=reader))
+                driver_env = {k: v for k, v in env.items() if k != "AWS_BEARER_TOKEN_BEDROCK"}
+                driver = subprocess.Popen([exe, "drive"], **dict(opts, stdin=reader, env=driver_env))
                 with selectors.DefaultSelector() as sel:
                     for child in (machine, driver):
                         sel.register(os.pidfd_open(child.pid), selectors.EVENT_READ)
@@ -147,7 +168,6 @@ def run():
 
 
 if __name__ == "__main__":
-    import sys
     try:
         if sys.argv[1:] == ["prompts"]:
             print(9 + int(limits()["ACCEPT_PREPARE_MAX"]))

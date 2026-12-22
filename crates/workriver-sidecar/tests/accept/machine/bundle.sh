@@ -66,6 +66,10 @@ cp "$here/check.sh" "$here/machine_port.py" "$here/setup.sh" "$here/run.sh" "$he
 # The signin mode's own tests, run by container.sh's signin proof: their stand-ins (a fake CLI, a
 # fake iptables), never run by the machine's steps.
 cp "$here/__fixtures__/fake_claude" "$here/__fixtures__/iptables" "$stage/accept/machine/__fixtures__/"
-tar -czf "$out/accept-bundle-$arch.tar.gz" -C "$stage" accept
+if [ "$(uname -s)" = Darwin ]; then
+  COPYFILE_DISABLE=1 tar --no-xattrs --uid=0 --gid=0 --numeric-owner -czf "$out/accept-bundle-$arch.tar.gz" -C "$stage" accept
+else
+  tar --owner=0 --group=0 --numeric-owner -czf "$out/accept-bundle-$arch.tar.gz" -C "$stage" accept
+fi
 (cd "$out" && shasum -a 256 "accept-bundle-$arch.tar.gz" | cut -d' ' -f1 > "accept-bundle-$arch.sha256")
 echo "bundle: $out/accept-bundle-$arch.tar.gz, sha256 $(cat "$out/accept-bundle-$arch.sha256"), built in $(( $(date +%s) - started )) s"

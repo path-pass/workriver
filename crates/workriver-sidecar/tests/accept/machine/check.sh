@@ -19,6 +19,7 @@ for url in "http://127.0.0.1:$CONTROL_PORT/" "http://[::1]:$CONTROL_PORT/"; do
   until_time=$((SECONDS + 5))
   until curl -s --max-time 5 --noproxy '*' "$url" >/dev/null; do
     [ "$SECONDS" -lt "$until_time" ] || fail_rule "root's control does not answer"
+    sleep 0.05
   done
   c=$(curl_code as_rig curl -s --max-time 5 --noproxy '*' "$url")
   [ "$c" = 7 ] || fail_rule "wrrig reached root's listener (curl $c, 7 expected)"
