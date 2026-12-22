@@ -751,7 +751,7 @@ fn t1_team_finish_is_refused_until_everything_is_settled() {
     // A merge request with no result and not withdrawn.
     let code = w.line(&t, Some(&w.remote));
     let _ = w.work().close_line(&t.tl, &code, "h").unwrap();
-    let request = w.merges().request(&t.tl, &code, "feat/x", "c0ffee").unwrap();
+    let request = w.merges().request(&t.tl, &code, "feat/x", &sha("c0ffee")).unwrap();
     invalid(w.work().finish_team(&t.tl, &t.intent, "h"), "merge request");
     w.merges().withdraw(&t.tl, &request).unwrap();
     // Only the teamlead.
@@ -787,7 +787,7 @@ fn after_team_finish_everything_that_adds_work_is_fenced() {
     w.installed(&["codex"]);
     invalid(w.work().assign_new(&t.tl, &review, &NewWorker { name: "late".into(), harness: "codex".into(), model: None, dir: None }), "not working");
     invalid(w.work().start_task(&t.tl, &todo), "not working");
-    invalid(w.merges().request(&t.tl, &code, "feat/x", "c0ffee"), "not working");
+    invalid(w.merges().request(&t.tl, &code, "feat/x", &sha("c0ffee")), "not working");
     invalid(w.work().finish_team(&t.tl, &t.intent, "again"), "not working");
     // Nothing starts a finished team again.
     w.n.set_life(&t.lead.id, "stopped", false);

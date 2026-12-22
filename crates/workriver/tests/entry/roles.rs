@@ -311,7 +311,7 @@ fn brief_edges_across_lists() {
             w.n.ask(&worker.0.id,n);
             let line = w.line(t,Some(&w.remote));
             w.work().close_line(&t.tl,&line,&title).unwrap();
-            w.merges().request(&t.tl,&line,&format!("feat/{n}"),"sha").unwrap();
+            w.merges().request(&t.tl,&line,&format!("feat/{n}"),&sha("sha")).unwrap();
             w.task(t,Kind::Gate,None);
         }
         w.pass();

@@ -83,7 +83,7 @@ fn brief_cli() {
     let port = machine_port(&fx,&s);
     let p = &fx.w.project;
     ok(post(s.port, &format!("/api/merge-requests/{}/done",fx.requests[0]), &fx.teamlead,
-        &json!({"sha":"m1","how":"fast_forward"})));
+        &json!({"sha":sha("m1"),"how":"fast_forward"})));
     ok(post(s.port, &format!("/api/merge-requests/{}/failed",fx.requests[1]), &fx.other_teamlead,
         &json!({"text":"conflict\u{2028}second"})));
     let msg = ok(post(s.port, "/api/chat/post", &fx.manager, &json!({"place":format!("project:{p}"),"text":"hello\nsecond line"})));
@@ -112,7 +112,7 @@ fn brief_cli() {
     assert!((a["turn"].as_u64().unwrap()..=after["turn"].as_u64().unwrap()).contains(&turn));
     assert!(text.contains("Waiting for you: [workriver] from the user"));
     assert!(text.contains("Quota 2026-01-01T00:00Z"));
-    assert!(text.contains("merged \"m1\" fast_forward"));
+    assert!(text.contains(&format!("merged \"{}\" fast_forward",sha("m1"))));
     assert!(text.contains("failed\n  | conflict\n  | second\n"));
     assert!(text.contains(&format!("of agent {}",fx.worker_id)));
     let mut rest = text.as_str();

@@ -156,7 +156,7 @@ fn notice_once() {
     let read = |args:&[&str]| run(&mut agent(machine_port(&fx,&s),&fx.teamlead,args),0);
     let page = read(&["chat","read","--intent",i.as_str()]);
     assert!(page.contains(&format!("about merge_request {}",fx.requests[0])));
-    assert!(page.contains("  | Merge request: branch feat/a at a1."));
+    assert!(page.contains(&format!("  | Merge request: branch feat/a at {}.",sha("a1"))));
     let thread = |task:&TaskId| {
         let root = ok(get(s.port,&format!("/api/tasks/{task}"),&fx.teamlead))["task"]["thread_root"].clone();
         read(&["chat","read","--intent",i.as_str(),"--thread",root.as_str().unwrap()])

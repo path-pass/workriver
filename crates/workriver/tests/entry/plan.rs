@@ -11,7 +11,7 @@ fn team_plan() {
     let lead = |args: &[&str]| run(&mut agent(port,&fx.teamlead,args),0);
     let show = ["intent","show",i];
     let text = lead(&show);
-    for expected in [i,"delegated","the goal of first",fx.team.lead.id.as_str(),fx.line.as_str(),fx.requests[0].as_str(),"feat/a","a1"] {
+    for expected in [i,"delegated","the goal of first",fx.team.lead.id.as_str(),fx.line.as_str(),fx.requests[0].as_str(),"feat/a",&sha("a1")] {
         assert!(text.contains(expected),"{expected} missing from {text}");
     }
     let add = ["line","add",i,"--title","changes","--repository",fx.w.remote.as_str(),"--branch","feat/test","--base","main","--worktree","dir"];

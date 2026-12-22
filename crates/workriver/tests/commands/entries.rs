@@ -2,6 +2,7 @@
 //! transactions, including rollbacks. Settlement is a separate write on a
 //! refusal or repeat, even when it has no notification to add.
 use super::*;
+use super::node::world::sha;
 use crate::ids::AgentId;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering::Relaxed;
@@ -258,15 +259,15 @@ fn every_agent_write_in_the_inventory_succeeds_once_and_refuses_outside_its_scop
     let closed = id(call("T3", lead, "lines/{}/close", &line, json!({"handoff":"ready"})));
     r.one("SELECT count(*) FROM line WHERE title='changed' AND handoff_message_id=?1", &[&closed]);
     for end in ["withdraw", "done", "failed"] {
-        let req = id(call("T12", lead, "lines/{}/merge-requests", &line, json!({"branch":"feat/a","head_sha":"abc"})));
+        let req = id(call("T12", lead, "lines/{}/merge-requests", &line, json!({"branch":"feat/a","head_sha":sha("abc")})));
         match end {
             "withdraw" => call("T13", lead, "merge-requests/{}/withdraw", &req, json!({})),
-            "done" => call("T13a", lead, "merge-requests/{}/done", &req, json!({"sha":"xyz","how":"fast_forward"})),
+            "done" => call("T13a", lead, "merge-requests/{}/done", &req, json!({"sha":sha("xyz"),"how":"fast_forward"})),
             _ => call("T13a", lead, "merge-requests/{}/failed", &req, json!({"text":"conflict"})),
         };
     }
     r.one("SELECT count(*) FROM merge_request WHERE state='withdrawn'", &[]);
-    r.one("SELECT count(*) FROM merge_result WHERE merged_sha='xyz'", &[]);
+    r.one("SELECT count(*) FROM merge_result WHERE merged_sha=?1", &[&sha("xyz")]);
     r.one("SELECT count(*) FROM merge_result WHERE note='conflict'", &[]);
     call("T4", lead, "lines/{}/reopen", &line, json!({}));
     call("T3", lead, "lines/{}/drop", &line, json!({}));

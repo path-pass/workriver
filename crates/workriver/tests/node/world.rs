@@ -16,6 +16,11 @@ use workriver_unit::Backend;
 
 use super::{B, Calling, Node};
 
+pub fn sha(label: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(label).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn model(harness: &str, model: Option<&str>) -> Model {
     Model { harness: harness.into(), model: model.map(str::to_string) }
 }

@@ -33,7 +33,9 @@ fn review_to_finish() {
     let withdraw = ["merge","withdraw",q];
     refused(&withdraw);
     assert_eq!(lead(&withdraw),format!("merge request {q} withdrawn\n"));
-    let request = ["merge","request",fx.line.as_str(),"--branch","feat/a","--sha","candidate"];
+    let candidate = sha("candidate");
+    let actual = sha("actual");
+    let request = ["merge","request",fx.line.as_str(),"--branch","feat/a","--sha",&candidate];
     refused(&request);
     let ask = || {
         let receipt = lead(&request);
@@ -46,21 +48,21 @@ fn review_to_finish() {
     refused(&fail);
     assert_eq!(lead(&fail),format!("merge request {failed} failed\n"));
     let ok_id = ask();
-    let done = ["merge","done",&ok_id,"--sha","actual","--how","merge_commit"];
+    let done = ["merge","done",&ok_id,"--sha",&actual,"--how","merge_commit"];
     refused(&done);
-    assert_eq!(lead(&done),format!("merge request {ok_id} merged \"actual\"\n"));
+    assert_eq!(lead(&done),format!("merge request {ok_id} merged \"{actual}\"\n"));
     let text = lead(&["intent","show",i]);
     let line = |id: &str| text.lines().find(|l|l.starts_with(id)).unwrap();
     let withdrawn = line(q).contains("withdrawn") && !line(q).contains("merged");
-    let merged = line(&ok_id).contains("sha \"candidate\"") && line(&ok_id).contains("merged \"actual\" merge_commit");
+    let merged = line(&ok_id).contains(&format!("sha \"{candidate}\"")) && line(&ok_id).contains(&format!("merged \"{actual}\" merge_commit"));
     assert_eq!((withdrawn,merged),(true,true),"{}\n{}",line(q),line(&ok_id));
     assert!(line(&failed).contains("failed \"push failed\""));
     let rows = ok(get(s.port,&format!("/api/intents/{i}"),&user));
     let result = |id: &str| rows["merge_requests"].as_array().unwrap().iter().find(|r|r["id"]==id).unwrap()["result"].clone();
     assert!(result(q).is_null());
     assert_eq!(result(&failed)["outcome"]["failed"]["note"],"push failed");
-    assert_eq!(result(&ok_id)["request_sha"],"candidate");
-    assert_eq!(result(&ok_id)["outcome"]["merged"]["sha"],"actual");
+    assert_eq!(result(&ok_id)["request_sha"],candidate);
+    assert_eq!(result(&ok_id)["outcome"]["merged"]["sha"],actual);
 
     let finish = ["team","finish",i,"--text","handover"];
     refused(&finish);
