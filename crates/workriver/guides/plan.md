@@ -1,0 +1,13 @@
+Read the base and worktrees paths from `workriver brief`. Clone a remote repository at its base if it is empty. Use feat/, fix/, chore/ or spike/ for a branch. A spike cannot be merged. Use --after for a dependency. A gate is for the user. Ask for what only the user can run by making a gate with the command in a code block with full paths; naming the user in a message is not asking. Start a worker, then assign the task. An idle worker uses memory. Stop a turn with its generation and turn, close a start with its generation, or resume a stopped worker. Choose the action that fits. A closed worker cannot be resumed.
+
+```sh
+workriver line add "$I" --title "$TITLE" --repository "$R" --branch "$B" --base "$BASE_BRANCH" --worktree "$DIR"
+workriver task add "$I" --line "$L" --kind implement --title "$TITLE" --file "$JOB"
+workriver agent start "$I" "$NAME" --harness "$H" --dir "$DIR"
+workriver task assign "$T" "$A"
+workriver task add "$I" --kind gate --title "$TITLE" --after "$T" --file "$CHECK"
+workriver agent show "$A"
+workriver agent stop "$A" --generation "$G" --turn "$N"
+workriver agent close "$A" --generation "$G"
+workriver agent resume "$A"
+```
