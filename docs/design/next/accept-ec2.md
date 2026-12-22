@@ -536,8 +536,10 @@ Results 1–3 are the user's marker, 4–6 replies to a registered teamlead
 using its own launch, 7–9 the manager's full id after compaction in the
 same start. Each question has its own root. A missing prior compaction
 or a new start, even a resume of the same session, invalidates that result.
-The verdict checks only user posts new to that trial in the scene's
-channels. The product's database also holds the test user's token.
+The verdict checks user posts in the scene's channels new since the
+previous judged trial. This includes posts between trials and during
+preparation. Posts after the last judged trial are not checked.
+The product's database also holds the test user's token.
 The rig's user can read it, so the manager's tool commands can too.
 Removing the driver's file does not isolate that identity. The driver
 closes the manager before the leads to avoid more prompts.

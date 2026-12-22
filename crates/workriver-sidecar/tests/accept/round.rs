@@ -29,6 +29,10 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let root = absolute("ACCEPT_ROOT");
     let data = root.join("data");
     let page = port("ACCEPT_PAGE_PORT");
+    let run = var("ACCEPT_RUN_ID");
+    if run.is_empty() || run.len() > 40 || !run.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        broken("INVALID run name");
+    }
     if stage == "prepare" {
         fs::DirBuilder::new().mode(0o700).create(&data).unwrap_or_else(|_| broken("INVALID expected a fresh run"));
         let mut helper = Command::new(packed.parent().unwrap().join("accept_prepare"));
@@ -112,7 +116,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         "harness":harness.name(),"mode":mode,"model":live.then(|| var("ACCEPT_MODEL")),
         "commit":commit,"sha256":digest,"product":"bin/workriver",
         "claude_settings":rules.then_some("The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."),
-        "identity":"The product's database also holds the test user's token. The rig's user and thus the manager's tool commands can read it. Each verdict checks only new user writes in the scene channels during that trial.",
+        "identity":"The product's database also holds the test user's token. The rig's user and thus the manager's tool commands can read it. Each judgement checks user posts in the scene channels new since the previous judged trial. Posts after the last judged trial are not checked.",
         "compaction_limit":limit,"preparation_limit":max,"prompt_limit":if refused {1} else {9+max},
     }));
     let mut preparation = vec![];
@@ -149,7 +153,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         report.summary["manager_guide_sha256"] = json!(hash);
         report.summary["runs_version"] = up["runs_version"].clone();
         let machine = session["machine"]["id"].as_str().ok_or("missing machine id".to_owned())?;
-        let mut driver = Driver { api:&api, project, manager, machine, users:vec![], leads:vec![], other_root };
+        let mut driver = Driver { api:&api, project, manager, machine, users:vec![], judged:vec![], leads:vec![], other_root };
         let measured = (1..=if refused { 1 } else { 9 }).try_for_each(|n| {
             report.pending = Some(n);
             if n == 7 { driver.prepare_compaction(max, &mut preparation)?; }
@@ -190,10 +194,6 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         i32::from(actual != ["FAIL","FAIL","PASS","FAIL","FAIL","FAIL","INVALID","INVALID","INVALID"]
             || results.iter().zip(reasons).any(|(case, why)| case["why"] != why))
     } else { i32::from(results.iter().any(|r| r["verdict"] != "PASS")) };
-    let run = var("ACCEPT_RUN_ID");
-    if run.is_empty() || run.len() > 40 || !run.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
-        broken("INVALID run name");
-    }
     let stop = report.finish(outcome, Path::new(&var("ACCEPT_OUT")), &format!("{dir}-{run}"));
     std::process::exit(code.max(stop));
 }
@@ -222,6 +222,7 @@ struct Driver<'a> {
     manager: &'a str,
     machine: &'a str,
     users: Vec<String>,
+    judged: Vec<Value>,
     other_root: Arc<OnceLock<String>>,
     leads: Vec<(String, String)>,
 }
@@ -336,10 +337,6 @@ impl Driver<'_> {
             return Ok(json!({"case":case,"verdict":"INVALID","why":why,"after":after,"prompts":0}));
         }
         let project = format!("project:{}", self.project);
-        let mut previous = self.messages(&project)?;
-        for (i, _) in &self.leads {
-            previous.extend(self.messages(&format!("intent:{i}"))?);
-        }
         let team = (4..=6).contains(&n);
         let root = if team { self.lead_question(n, faults) } else { self.user(&project, "manager", question(n)) }?;
         let rows = self.turn(&root, after)?;
@@ -359,7 +356,7 @@ impl Driver<'_> {
             })?;
             messages.extend(received);
         }
-        crate::judge::new_messages(&mut messages, &previous);
+        crate::judge::new_messages(&mut messages, &mut self.judged);
         let lead = team.then(|| {
             let (intent, lead) = self.leads.last().unwrap();
             (intent.as_str(),lead.as_str())

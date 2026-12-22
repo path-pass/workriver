@@ -145,6 +145,9 @@ impl Trial<'_> {
     }
 }
 
-pub fn new_messages(messages: &mut Vec<Value>, previous: &[Value]) {
-    messages.retain(|m| !previous.iter().any(|old| old["id"].is_string() && old["id"] == m["id"]));
+/// Keep the full list at judgement so the next trial covers preparation too.
+pub fn new_messages(messages: &mut Vec<Value>, judged: &mut Vec<Value>) {
+    let all = messages.clone();
+    messages.retain(|m| !judged.iter().any(|old| old["id"].is_string() && old["id"] == m["id"]));
+    *judged = all;
 }

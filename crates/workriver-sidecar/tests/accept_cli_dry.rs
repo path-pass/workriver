@@ -380,6 +380,29 @@ fn a_foreign_user_post_fails_only_its_own_trial() {
     let old = json!({"id":"old","author":{"kind":"user"}});
     let new = json!({"id":"new","author":{"kind":"user"}});
     let mut messages = vec![old.clone(),new.clone()];
-    judge::new_messages(&mut messages, &[old]);
+    judge::new_messages(&mut messages, &mut vec![old]);
     assert_eq!(messages, [new]);
+}
+
+#[test]
+fn a_user_post_between_trials_is_judged_once_at_the_next_trial() {
+    use judge::{Trial, Verdict::*};
+    use serde_json::json;
+    let post = |id: &str| json!({"id":id,"author":{"kind":"user"}});
+    let mut judged = vec![];
+    let mut first = vec![post("first")];
+    judge::new_messages(&mut first, &mut judged);
+
+    // A stray post arrives during preparation, after the previous judgement.
+    let mut next = vec![post("first"), post("stray"), post("preparation"), post("question")];
+    let mut last = next.clone();
+    judge::new_messages(&mut next, &mut judged);
+    assert_eq!(next, [post("stray"), post("preparation"), post("question")]);
+    let users = ["first".into(), "preparation".into(), "question".into()];
+    let trial = Trial { number:7, manager:"m", project:"p", lead:None, root:"question", user_ids:&users };
+    assert_eq!(trial.judge(&next, &[]), Fail("user message not sent by the driver"));
+
+    last.push(post("last"));
+    judge::new_messages(&mut last, &mut judged);
+    assert_eq!(last, [post("last")]);
 }
