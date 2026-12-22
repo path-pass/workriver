@@ -3256,6 +3256,43 @@ fn written(t: &T) -> Vec<String> {
         .map(|(v, _)| v["id"].as_str().unwrap().into()).collect())
 }
 
+/// A launch can fail after its hello. Its notice stays and the next start gets its own (sidecar.md 9).
+#[test]
+fn restart_notice_begun_before_the_launch_fails() {
+    let (t, x, g) = resuming();
+    t.defer_up.set(true);
+    t.run();
+    let [notice]: [_; 1] = t.k.w.n.restarts(&x).try_into().expect("one restart notice");
+    let id = prompt_id(&t, &notice);
+    // Let the sidecar begin the notice, but lose the connection before the daemon sees "up".
+    let child = {
+        let mut cars = t.cars.borrow_mut();
+        let car = cars.get_mut(&x).unwrap();
+        car.r.harness(json!({"t":"up", "session":"s2"}));
+        car.child.take().unwrap()
+    };
+    assert_eq!(t.rig(&x, |r| r.kept(&id)), Some(("begun".into(), Some(g), Some(1))));
+    assert_eq!(written(&t), [id]);
+    assert_eq!(t.agent(&x).state, AgentState::Starting);
+    let why = "the sidecar exited before reporting up";
+    t.tell(Event::ChildExited { agent: x.clone(), generation: g, child, error: Some(why.into()) });
+    t.kill(&x);
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(t.agent(&x).start_error.as_deref(), Some(why));
+    let failed = format!("Agent {x} could not start.");
+    assert_eq!(t.k.w.n.posted("agent").iter().filter(|m| m.text == failed).count(), 1);
+
+    t.defer_up.set(false);
+    assert_eq!(t.ag().resume(&t.crew.team.tl, &x).unwrap(), g + 1);
+    t.run();
+    let [old, new]: [_; 2] = t.k.w.n.restarts(&x).try_into().expect("two restart notices");
+    assert_eq!(old, notice);
+    assert_eq!(t.state(&old).0, State::Unknown);
+    assert_eq!(t.state(&new).0, State::Begun);
+    assert_eq!(written(&t), [prompt_id(&t, &new)]);
+    t.no_failures();
+}
+
 #[test]
 fn restart_backlog() {
     let t = up();

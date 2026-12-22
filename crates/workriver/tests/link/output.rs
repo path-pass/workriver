@@ -728,22 +728,22 @@ pub fn live_rows() {
         arm(root, "fail-begun");
         crash(&dir, 1);
         wait_after_crash(c, &x, 1, "first exit");
-        let reply = thing(&c.post(&x, "reply"));
         let resume = trace(root).len();
         assert_eq!(c.resume(&x),2);
-        // The restart notice precedes the waiting reply (sidecar.md 9). Its cut can beat "up".
-        c.until("exit before head", End::Event, || {
-            let a = c.agent(&x);
-            assert_eq!(a.generation, 2);
-            if let Some(why) = a.start_error { assert!(why.contains("SIGKILL"), "{why}"); }
-            assert_ne!(a.state, AgentState::Closed);
-            (a.state == AgentState::Stopped).then_some(())
-        });
+        up(c,&x,2);
+        // The first prompt is the restart notice (sidecar.md 9). Cut the reply after its turn.
         let [notice]: [_; 1] = c.n.restarts(&x).try_into().expect("one restart notice");
+        c.restart_turn(&x, 2, &notice);
+        let prior = caught_up(run,root,&x,&path);
+        assert!(prior > after);
+        let log = trace(root);
+        let first = log[resume..].lines().find(|l| l.starts_with(&format!("send {x} "))).unwrap();
+        assert!(first.starts_with(&format!("send {x} {after} 0 ")), "{first}");
+        let reply = thing(&c.post(&x, "reply"));
+        wait_after_crash(c, &x, 2, "exit before head");
         assert!(entry(&dir, "prompt", "begun"));
-        assert_eq!(c.delivery(&reply).state, State::Waiting);
         let last = head(&path);
-        assert!(last > after);
+        assert!(last > prior);
         run.until("exit and disconnect drained",End::Event,||{
             let log = trace(root);
             assert!(!log.contains("failed "), "{log}");
@@ -751,28 +751,22 @@ pub fn live_rows() {
             if !log[finish..].contains("empty\n") { return None }
             // A read queued by hello alone cannot satisfy the check after the last notice.
             assert!(log[finish..].contains(&format!("idle {x} {last}\n")), "{log}");
-            let first = log[resume..].lines().find(|l| l.starts_with(&format!("send {x} "))).unwrap();
-            assert!(first.starts_with(&format!("send {x} {after} 0 ")), "{first}");
             assert!(!log.contains(&format!("head {x} {last}\n")), "{log}");
             Some(())
         });
         compare(&c.data,&path,x.as_str());
         // A new opening's walk could have copied the tail instead of the exit notices.
         assert!(server.bound(&c.n.me).is_some_and(|b| Arc::ptr_eq(&opening, &b)), "the machine link changed");
-        // The begun notice has no evidence. The next start takes its own notice, then the reply.
+        // The reply began without evidence. Only the new notice runs at the third start.
         assert_eq!(c.resume(&x), 3);
         up(c, &x, 3);
-        c.until("the queued reply ran", End::Input, || {
-            c.start_row(&x, 3)?;
-            c.reached(&reply, State::Effect)
-        });
         let [old, new]: [_; 2] = c.n.restarts(&x).try_into().expect("two restart notices");
         assert_eq!(old, notice);
-        assert_eq!(c.delivery(&old).state, State::Unknown);
-        assert_eq!(c.dstate(&new), (State::NotDone, Some(reason::NO_OUTPUT.into())));
+        c.restart_turn(&x, 3, &new);
+        assert_eq!(c.dstate(&reply), (State::Unknown, None));
         let prompts: Vec<_> = file_rows(&dir).into_iter().filter(|r| r.kind == "prompt" && r.generation > 1)
             .map(|r| (r.generation, r.body["id"].clone())).collect();
-        assert_eq!(prompts, [(2, old), (3, new), (3, reply)].map(|(g, id)| (g, json!(c.delivery(&id).action()))));
+        assert_eq!(prompts, [(2, old), (2, reply), (3, new)].map(|(g, id)| (g, json!(c.delivery(&id).action()))));
     });
 }
 

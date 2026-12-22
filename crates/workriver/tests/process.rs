@@ -208,7 +208,7 @@ fn host(args: &[String]) -> i32 {
             std::env::set_var("FAKE_OTHER_AGENT", other.trim());
         }
         // Its loop holds while `freeze-<generation>` exists (the case's `freeze`).
-        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
+        std::env::set_var(workriver_sidecar::host::FAIL, if data.parent().unwrap().join("fail-begun").exists() && generation==2 { "after:begun:2" } else if data.join("pause-close").exists() { "pause:close" } else { "files" });
         std::env::set_var("FAKE_END", data.join("end"));
         std::env::set_var("FAKE_LOG", dir.join("harness.log"));
         std::env::set_var("FAKE_RELEASE", dir.join("release"));
@@ -948,6 +948,17 @@ impl Case {
         let d = self.delivery(t);
         assert!(d.state == want || !d.state.ended(), "{t}: expected {want:?}, got {:?} ({:?})", d.state, d.reason);
         (d.state == want).then_some(d)
+    }
+
+    /// The fake harness echoes a restart notice and ends its turn without model output.
+    fn restart_turn(&self, a: &AgentId, generation: u32, notice: &ThingId) -> agents::Agent {
+        self.until("the restart turn ended", End::Input, || {
+            let row = self.start_row(a, generation)?;
+            let d = self.reached(notice, State::NotDone)?;
+            assert_eq!(d.reason.as_deref(), Some(reason::NO_OUTPUT));
+            assert_eq!((d.generation, d.turn), (Some(generation), Some(1)));
+            (row.state == AgentState::Idle && row.ended_turn == Some(1)).then_some(row)
+        })
     }
 
     fn in_state(&self, a: &AgentId, want: AgentState) -> Option<agents::Agent> {
@@ -5247,14 +5258,7 @@ fn v5() {
             // The manager was closed at generation 1. Each restart gets a turn (sidecar.md 9).
             let restarted = |generation| {
                 let notice = c.n.restarts(&m).pop().expect("a restart notice");
-                c.until("the restart turn ended", End::Input, || {
-                    let row = c.start_row(&m, generation)?;
-                    // The fake harness echoes a notice and ends without model output.
-                    let d = c.reached(&notice, State::NotDone)?;
-                    assert_eq!(d.reason.as_deref(), Some(reason::NO_OUTPUT));
-                    assert_eq!((d.generation, d.turn), (Some(generation), Some(1)));
-                    (row.state == AgentState::Idle && row.ended_turn == Some(1)).then_some(row)
-                })
+                c.restart_turn(&m, generation, &notice)
             };
             let session = restarted(g).session.expect("its session");
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
