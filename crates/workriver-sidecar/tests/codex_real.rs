@@ -3167,7 +3167,7 @@ fn counters() -> Vec<Counter> {
 fn every_case_can_fail() -> Result<(), String> {
     use codex::expected::{Kind, VERSIONS};
     let rows = counters();
-    let list = VERSIONS.iter().flat_map(|(_, points)| points.iter());
+    let list = VERSIONS.iter().flat_map(|(_, groups)| groups.iter().copied().flatten());
     let short = |c: &str| c.split('_').next().unwrap_or("").to_string();
     let mut bad = Vec::new();
     for (case, point, verdict, kind) in list.clone() {
