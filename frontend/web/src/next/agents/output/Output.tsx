@@ -88,8 +88,7 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
   const drawn = useMemo(() => blocks(held.items), [held.items])
   const first = useFirst(drawn)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
-  // It holds its bottom while the reader has not moved it away (lib/place.ts): an output reaches its newest.
-  const place = useRef<Place>({ at: 'bottom', reaches: true })
+  const place = useRef<Place>({ at: 'bottom' })
   const measured = usePlace(scroller, place)
   // Keep the reason inside the last measured block so it scrolls with the output.
   const stopped = held.stopped !== undefined && held.newer === undefined && (

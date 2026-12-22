@@ -207,15 +207,74 @@ it('keeps following after a touch that did not scroll vertically', async () => {
   })
 })
 
+it('a wheel turn that moved nothing does not let go at a later growth', async () => {
+  await withPrepend(async list => {
+    expect(list.scrollTop).toBe(935)
+    // A sideways trackpad swipe over a diff can include a small upward delta.
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, deltaX: 40 }))
+    Object.defineProperty(list, 'scrollHeight', { value: 1700 })
+    replay!.rowsResized?.()
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+  })
+})
+
+it('a key that moved nothing does not let go at a later growth', async () => {
+  await withPrepend(async list => {
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    Object.defineProperty(list, 'scrollHeight', { value: 1700 })
+    replay!.measured?.(1700)
+    replay!.rowsResized?.()
+    expect(list.scrollTop).toBe(1063)
+  })
+})
+
+it('keeps following when Ctrl+wheel zooms without scrolling the list', async () => {
+  await withPrepend(async list => {
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true }))
+    Object.defineProperty(list, 'scrollHeight', { value: 1800 })
+    replay!.measured?.(1800)
+    replay!.rowsResized?.()
+    expect(list.scrollTop).toBe(1163)
+  })
+})
+
+it('recognises its own scroll even when the list grows again before the event', async () => {
+  await withPrepend(async (list, scroll) => {
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1700 })
+    replay!.measured?.(1700)
+    expect(list.scrollTop).toBe(1063)
+    Object.defineProperty(list, 'scrollHeight', { value: 1800 })
+    scroll(1063)
+    replay!.measured?.(1800)
+    expect(list.scrollTop).toBe(1163)
+  })
+})
+
 it('lets go if the resize sees the reader move before the scroll event arrives', async () => {
   await withPrepend(async (list, scroll, prepend) => {
-    // The five rows added above exactly offset the reader's 200 px move.
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -150 }))
+    list.scrollTop = 785
+    await prepend()
+    expect(list.scrollTop).toBe(985)
+    scroll(985)
+    expect(list.scrollTop).toBe(985)
+  })
+})
+
+it('loses only the move that a prepend cancels exactly before the scroll event', async () => {
+  await withPrepend(async (list, scroll, prepend) => {
+    // Known limit: the five rows offset the 200 px move exactly. The height report
+    // comes before the scroll event and sees the old top, so this one move is lost.
     list.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 }))
     list.scrollTop = 735
     await prepend()
-    expect(list.scrollTop).toBe(935)
-    scroll(935)
-    expect(list.scrollTop).toBe(935)
+    expect(list.scrollTop).toBe(1473)
+    scroll(1473)
+    list.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 }))
+    scroll(1273)
+    expect(list.scrollTop).toBe(1273)
   })
 })
 

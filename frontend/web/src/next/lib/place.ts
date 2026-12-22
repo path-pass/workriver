@@ -1,44 +1,36 @@
-// The place a virtual list holds (page.md 3.3, 3.4): an agent's output, at its bottom or a
-// message it was opened at. The conversation's list scrolls with shadcn's message scroller (chat/Channel.tsx).
+// The end of an agent's output (page.md 5). The conversation has its own scroller.
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 
 /** The keys that scroll a list that has the focus. */
 const SCROLLING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
 export interface Place {
-  /** Where the list is held now: its bottom, the message it was put at, or nowhere (the reader let go). */
-  at: 'bottom' | 'message' | null
-  /** Whether the list reaches the newest: only then does the view at its bottom take the bottom again. */
-  reaches: boolean
-  /** Puts the message held at in view again. */
-  toMessage?: () => void
+  at: 'bottom' | null
 }
 
 /**
- * Holds `place` on the list in `scroller`. Whenever its rows or its view change size (rows that
- * came, a row that grew, rows measured however late) the list is put there again. Virtuoso
- * reports the height as it measures. Scrolling past that height to the DOM's bottom can
- * take a taller row out of the window before Virtuoso can measure it.
- * The reader moving the view lets go, and that is read from the reader's input alone: a move of
- * the view away from its place is the reader's when it follows a turn of the wheel or a touch
- * moving on the list, or a key in the list, until that move or the list put at its place again;
- * or while a pointer is held on it (its bar). Any other move is the page's or the virtual
- * list's and lets nothing go. The view at the bottom of a list that reaches the newest takes its
- * bottom again. The virtual list's own following holds only while it sees the bottom when rows
- * come, which a row measured taller than estimated takes from it.
+ * On resize or scroll, follow only as far as Virtuoso has measured. Scrolling farther
+ * can take a taller row out of the window before Virtuoso can measure it.
+ * An upward wheel turn or key, a touch or a scrollbar drag lets go only if the view
+ * moves away. Keep the top at input until a scroll event shows the move or the scroll
+ * from our own write shows the input moved nothing. Returning to the end holds it again.
+ *
+ * Known limit: if a prepend exactly cancels the reader's move and the height report
+ * arrives before the scroll event, the top looks unchanged. That one move is lost.
  */
 export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) {
   const height = useRef(0)
   const resized = useRef<(() => void) | null>(null)
   useEffect(() => {
     if (!scroller) return
-    let moved = false
+    let moved: number | null = null
+    let wrote: number | null = null
     let pointerTop: number | null = null
     let touchTop: number | null = null
     // At the end, a downward wheel turn or key cannot move the reader away.
     const input = (e: Event) => {
       if (e.type === 'touchmove') touchTop ??= scroller.scrollTop
-      else if (place.current.at !== 'bottom' || (scroller.scrollTop > 0 && (!(e instanceof WheelEvent) || e.deltaY < 0))) moved = true
+      else if (place.current.at !== 'bottom' || (scroller.scrollTop > 0 && (!(e instanceof WheelEvent) || e.deltaY < 0))) moved ??= scroller.scrollTop
     }
     const key = (e: KeyboardEvent) => {
       const up = e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home' || (e.key === ' ' && e.shiftKey)
@@ -46,27 +38,32 @@ export function usePlace(scroller: HTMLElement | null, place: RefObject<Place>) 
     }
     const down = () => (pointerTop = scroller.scrollTop)
     const up = () => {
-      if (pointerTop !== null && scroller.scrollTop !== pointerTop) moved = true
+      if (pointerTop !== null && scroller.scrollTop !== pointerTop) moved ??= pointerTop
       pointerTop = null
     }
     const keepPlace = (onScroll: boolean) => {
       const top = scroller.scrollTop
       const end = top + scroller.clientHeight
       const atBottom = scroller.scrollHeight - end <= 1
-      if (touchTop !== null && touchTop !== top) moved = true
+      if (touchTop !== null && touchTop !== top) moved ??= touchTop
       touchTop = null
       // A resize can see the reader's move before the scroll event. Conversely a prepend
       // can move the view after its last resize, with no input from the reader.
-      if (onScroll && atBottom && place.current.reaches) {
-        if (place.current.at !== 'bottom') moved = false
+      // The list can grow again before our own scroll event arrives.
+      if (onScroll) {
+        if (top === wrote) moved = null
+        wrote = null
+      }
+      if (onScroll && atBottom) {
+        if (place.current.at !== 'bottom') moved = null
         place.current.at = 'bottom'
-      } else if (!atBottom && (moved || (pointerTop !== null && top !== pointerTop))) {
+      } else if (!atBottom && ((moved !== null && (onScroll || top !== moved)) || (pointerTop !== null && top !== pointerTop))) {
         place.current.at = null
-        moved = false
+        moved = null
       } else if (!atBottom && place.current.at === 'bottom' && height.current > end) {
         scroller.scrollTop = height.current - scroller.clientHeight
-      } else if (!onScroll && place.current.at === 'message') {
-        place.current.toMessage?.()
+        wrote = scroller.scrollTop
+        if (moved !== null) moved = wrote
       }
       if (pointerTop !== null) pointerTop = scroller.scrollTop
     }
