@@ -391,13 +391,17 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   what it owes under section 12.2. A bound sidecar reports its running state; without a
   binding, a running row becomes `stopped` if observed dead and `lost` otherwise. Nothing
   is recovered from `lost`.
-- `workriver brief` reads the database only and prints, for the caller's role, all a new
-  session needs (FIXED NOW: N1 builds it):
+- `workriver brief` gives a new session what its role needs. The manager settled
+  how to read it. All records come from one database view. The service takes
+  its own list of connected machines once during that read, without calling a
+  machine. This says what was connected at that instant. A cut just afterwards
+  will show on the next read. The manager also limited merge requests to
+  intents under way. [agents-cli.md](agents-cli.md) section 6 gives the limits.
 
   | Role | Holds |
   |---|---|
   | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the channel: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
-  | Manager | Each intent's state, its machine and whether that machine is cut off; **the project's merge requests across its repositories: every request, its intent, its repository, its candidate commit, each result** (it sees the whole across intents, tells each teamlead in its channel to wait or to merge now, and never merges); each repository's source and machine; open to-dos; what needs the user; each machine's harnesses and quota; the project channel's latest messages and unanswered @s |
+  | Manager | Each intent under way with its state, machine and whether that machine is cut off. Every request of the intents under way with its intent, repository, candidate commit and result, subject to the list limit. The manager tells each teamlead in its channel to wait or to merge now and never merges. Also the project's model settings, each repository's source and machine, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, unfinished message deliveries to the manager and the project channel's latest ten messages |
   | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after. The same before its delivery and after |
 - A manager whose launch failed stays `stopped` with the reason. Its row keeps the

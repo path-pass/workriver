@@ -19,13 +19,22 @@ pub enum Kind {
 /// One point of a version's list: case, point, verdict, kind.
 pub type Entry = (&'static str, &'static str, Verdict, Kind);
 
-/// The versions known, each with its list.
-pub const VERSIONS: &[(&str, &[Entry])] = &[("0.174.0", V0_174_0), ("0.177.4", V0_174_0)];
+/// The 48 original cases gave the same 199 verdicts on all three versions.
+/// Automatic compaction was measured only on 0.179.0.
+pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
+    ("0.174.0", &[V0_174_0]),
+    ("0.177.4", &[V0_174_0]),
+    ("0.179.0", &[V0_174_0, COMPACTION]),
+];
+
+const COMPACTION: &[Entry] = &[
+    ("compaction_at_the_automatic_limit", "automatic compaction in turn four, then another turn", Found, Checked),
+];
 
 /// The points `case` expects of `version`, in order; `None` when the version is not known.
 pub fn expected(version: &str, case: &str) -> Option<Vec<(&'static str, Verdict)>> {
     let (_, list) = VERSIONS.iter().find(|(v, _)| *v == version)?;
-    Some(list.iter().filter(|(c, ..)| *c == case).map(|(_, p, v, _)| (*p, *v)).collect())
+    Some(list.iter().copied().flatten().filter(|(c, ..)| *c == case).map(|(_, p, v, _)| (*p, *v)).collect())
 }
 
 /// What differs between what a case found and what it expects: each point expected and found
@@ -47,7 +56,7 @@ pub fn compare(expected: &[(&str, Verdict)], found: &[(String, Verdict, String)]
     d
 }
 
-/// Both versions gave the same verdicts on all 199 points of the 48 scripted cases.
+/// The original 48 scripted cases.
 const V0_174_0: &[Entry] = &[
     ("m1_handshake_start_resume", "handshake userAgent", Found, Checked),
     ("m1_handshake_start_resume", "thread/start (user)", Found, Checked),

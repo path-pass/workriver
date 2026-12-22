@@ -238,6 +238,9 @@ pub struct OutputFile {
 pub struct MachineProcesses {
     #[serde(flatten)]
     pub listing: Processes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub incomplete_by_agent: Option<BTreeMap<String, Vec<String>>>,
     pub files: Vec<OutputFile>,
     pub total: u64,
     pub names: BTreeMap<String, String>,
@@ -250,6 +253,7 @@ impl From<&machine::MachineProcesses> for MachineProcesses {
     fn from(m: &machine::MachineProcesses) -> MachineProcesses {
         MachineProcesses {
             listing: (&m.listing).into(),
+            incomplete_by_agent: m.incomplete_by_agent.as_ref().map(|by| by.iter().map(|(a, lines)| (a.to_string(), lines.clone())).collect()),
             files: m.files.iter().map(|(a, size)| OutputFile { agent: a.to_string(), size: *size }).collect(),
             total: m.files.iter().map(|(_, size)| size).sum(),
             names: m.names.iter().map(|(a, name)| (a.to_string(), name.clone())).collect(),

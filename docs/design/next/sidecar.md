@@ -1359,6 +1359,27 @@ such field): usage comes in `thread/tokenUsage/updated`, which names the thread 
 turn. The adapter keeps the last one read for each harness turn and puts it into the
 `turn` event when that turn ends.
 
+**Context compaction.** In `codex_real`'s `compaction_at_the_automatic_limit`,
+Codex 0.179.0 reported automatic compaction as `item/started` then `item/completed`
+of a `contextCompaction` item, with no `thread/compacted`. Its generated schema
+(`v2/ContextCompactedNotification.json`) explicitly deprecates `thread/compacted` in
+favour of the item. Both forms require `threadId` and `turnId`. Only the item has
+`item.id`. The adapter takes the completed item and still accepts the legacy
+notification. The item's start gives no fact. Neither stage gives `ModelOutput` or
+an `other` row.
+
+The manager ruled that the two forms pair one for one within a thread and turn.
+The adapter keeps one balance per pair of ids, reading a missing id as the empty
+string. A completed item adds one and gives `Compacted` if the balance is then
+positive. A legacy notification subtracts one and gives it if the balance is then
+negative. The first report counts at once, both forms of one compaction count
+once in either order, and two reports of the same form count twice. The balance
+expires at `turn/completed`; one under a missing id never expires, so such reports,
+which neither form allows, pair across turns. The protocol cannot distinguish a
+duplicate from two different compactions in one turn reported one in each form.
+The manager accepted counting those two as one because an undercount in a case
+nobody has seen is preferable to a double count.
+
 ### 5.5 Approvals
 
 The three approval kinds. Each has `threadId`, `turnId`, `itemId`; the

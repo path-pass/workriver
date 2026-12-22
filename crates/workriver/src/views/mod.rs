@@ -5,6 +5,7 @@
 //! One line a view.
 
 pub mod agent;
+pub mod brief;
 pub mod machine;
 pub mod diff;
 pub mod names;

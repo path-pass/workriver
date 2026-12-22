@@ -112,11 +112,13 @@ written; there is no other order.
 sidecar writes it to the harness as a prompt when the agent is free
 ([delivery.md](delivery.md) section 5), for every sender's messages alike.
 
-**A message is given to an agent in one form.** First a head written by workriver: who said
-it; that sender's role, **taken from workriver's records, never from what the sender
-claims**; the place (the channel and, if any, the thread's root); and the message's id.
-Then the text as it is, line breaks kept. Chat builds the form (section 4, `form`); the
-role is the one thing in it chat cannot read, so the caller passes it, from the records.
+**A message is given to an agent in one form.** Workriver writes a head line naming who
+said it, with the sender's role **taken from workriver's records, never from what the
+sender claims**. It gives the message's id and, for a notice, the record it is about.
+It gives the place (the channel and, if any, the thread's root) and the recipient a reply
+goes to ([agents-cli.md](agents-cli.md) 5.2). A blank line follows, then the text as it
+is, line breaks kept. Chat builds the form (section 4, `form`). The role is the one thing
+in it chat cannot read, so the caller passes it, from the records.
 
 - There is no distinction between "instruction" and "content", and the product keeps no
   table of whose word counts as what. Whose word an agent follows is said in the agents'

@@ -530,9 +530,64 @@ test('the waiting list: "N waiting" opens it unfolded, in the order of handling,
 
 const processTest = startedTeamlead(14, running).extend({ seeded: processSeed })
 
-processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i } }) => {
-  // The waiting row leaves as the seed's message is taken, moving the end button with it.
-  const lead = await until(i, 'teamlead', a => a.waits?.waiting === 0)
+processTest('only the list with the unreadable part is marked incomplete', async ({ page, d, started: { i, lead } }) => {
+  const other = await intentOf(d, 13)
+  const peer = await until(other, 'teamlead', running)
+  const note = 'This list is not complete: some of what was looked at could not be read.'
+  const file = join(d.data, 'agents', lead.id, 'launch.json')
+  const mode = statSync(file).mode
+  // Make one read fail while both agents run on this machine.
+  chmodSync(file, 0)
+  try {
+    await openAgents(page, d, i, lead.id)
+    const list = page.locator('[data-processes]')
+    await expect(list).toContainText(lead.id)
+    expect(await list.getByText(note).count()).toBe(1)
+    await page.goto(`${d.origin}/p/${other.project}/i/${other.id}?view=agents&agent=${peer.id}`)
+    await expect(page.locator(`[data-output="${peer.id}"] [data-processes] li`).first()).toBeVisible()
+    expect(await list.getByText(note).count()).toBe(0)
+    await page.goto(`${d.origin}/machines`)
+    const machine = page.locator('[data-machine-processes]')
+    await expect(machine.locator('[data-sentence]')).toBeVisible()
+    await expect(machine.locator(`[data-agent="${lead.id}"]`)).toContainText(note)
+    await expect(machine.locator(`[data-agent="${peer.id}"]`)).toBeVisible()
+    expect(await machine.locator('[data-group="agents"]').getByText(note).count()).toBe(1)
+  } finally {
+    chmodSync(file, mode)
+  }
+})
+
+processTest('the process buttons stay above the waiting row and in place as it comes and goes', async ({ page, d, started: { i } }) => {
+  const lead = await until(i, 'teamlead', readyForReply)
+  const post = async (text: string) => expect((await d.api.post('/api/chat/post', { place: `intent:${i.id}`, to: `agent:${lead.id}`, text })).status).toBe(200)
+  // Hold the turn open so the next message waits until we stop it.
+  await post('hold')
+  await until(i, 'teamlead', a => a.situation.row === 'working' && a.waits?.waiting === 0)
+  await openAgents(page, d, i, lead.id)
+  const waiting = page.locator('[data-waiting-list]')
+  const processes = page.locator('[data-processes]')
+  const buttons = () => processes.locator('button').evaluateAll(bs => bs.map(b => {
+    const { x, y } = b.getBoundingClientRect()
+    return { x, y }
+  }))
+  await expect(processes.locator('[data-read-again]')).toBeVisible()
+  await expect(processes.locator('[data-act="sweep"]')).toBeVisible()
+  await expect(waiting).toHaveCount(0)
+  const before = await buttons()
+  await post('next')
+  await expect(waiting).toBeVisible()
+  const during = await buttons()
+  const row = (await waiting.boundingBox())!
+  const list = (await processes.boundingBox())!
+  await line(page, lead.id).locator('[data-act="stop"]').click()
+  await expect(waiting).toHaveCount(0)
+  const after = await buttons()
+  expect(during).toEqual(before)
+  expect(after).toEqual(before)
+  expect(list.y + list.height).toBeLessThanOrEqual(row.y)
+})
+
+processTest('processes: read when the output opens and by "read again", each listed with its end; the end asked once with the list shown, swept, each with its word', async ({ page, d, started: { i, lead } }) => {
   // What the page was answered, read by read: the page draws that, whatever runs meanwhile.
   type Listed = { pid: number; start: number }
   const answer = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/agents/${lead.id}/processes`)

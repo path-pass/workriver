@@ -85,7 +85,7 @@ impl Codex {
         match method {
             "item/started" | "item/completed" => self.item(method == "item/started", params, native),
             "error" => self.error(params),
-            "thread/compacted" => vec![Fact::Compacted],
+            "thread/compacted" => self.turns.compacted(params, turns::Compaction::Legacy).into_iter().collect(),
             "serverRequest/resolved" => self.resolved(params),
             "item/autoApprovalReview/completed" => self.reviewed(params, native),
             // Read for nothing, or for what another frame says: the frame row keeps them

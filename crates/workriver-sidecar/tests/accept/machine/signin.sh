@@ -36,10 +36,10 @@
 set -euo pipefail
 
 ROOT=/opt/accept
-# The versions measured: the pinned one setup.sh installs (sidecar.md 5A.1's), and the one npm
-# named latest on 2026-12-13.
-PINNED=2.1.340
-CURRENT=2.1.346
+PINNED=$(sed -n 's/^CLAUDE_VERSION=//p' "$(dirname "$0")/setup.sh")
+[[ "$PINNED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "signin: no CLAUDE_VERSION=X.Y.Z line in setup.sh" >&2; exit 2; }
+# The second version was npm's latest on 2026-12-13.
+SECOND=2.1.346
 # The fixture's port, in the rig's range (setup.sh's rule lets the rig's user reach it).
 FIXTURE_PORT=47943
 CONTROL_PORT=47899
@@ -53,12 +53,12 @@ verb=${1:?setup or measure}
 if [ "$verb" = setup ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get install -y -qq openssl >/dev/null
-  if [ ! -x "$ROOT/harness-$CURRENT/node_modules/.bin/claude" ]; then
-    mkdir -p "$ROOT/harness-$CURRENT"
-    PATH="$ROOT/node/bin:$PATH" npm install --prefix "$ROOT/harness-$CURRENT" --no-fund --no-audit --loglevel=error \
-      "@anthropic-ai/claude-code@$CURRENT"
+  if [ ! -x "$ROOT/harness-$SECOND/node_modules/.bin/claude" ]; then
+    mkdir -p "$ROOT/harness-$SECOND"
+    PATH="$ROOT/node/bin:$PATH" npm install --prefix "$ROOT/harness-$SECOND" --no-fund --no-audit --loglevel=error \
+      "@anthropic-ai/claude-code@$SECOND"
   fi
-  for v in "$PINNED:$ROOT/harness" "$CURRENT:$ROOT/harness-$CURRENT"; do
+  for v in "$PINNED:$ROOT/harness" "$SECOND:$ROOT/harness-$SECOND"; do
     got=$(PATH="$ROOT/node/bin:$PATH" "${v#*:}/node_modules/.bin/claude" --version)
     case "$got" in *"${v%%:*}"*) echo "signin: claude ${v%%:*}: $got" ;; *) echo "signin: ${v#*:} is not ${v%%:*} ($got)" >&2; exit 2 ;; esac
   done
@@ -71,7 +71,7 @@ fi
 [ "$verb" = measure ] || { echo "signin: setup or measure" >&2; exit 6; }
 
 # --- measure ----------------------------------------------------------------------------------
-[ -x "$ROOT/harness-$CURRENT/node_modules/.bin/claude" ] || { echo "signin: 'signin.sh setup' has not run" >&2; exit 2; }
+[ -x "$ROOT/harness-$SECOND/node_modules/.bin/claude" ] || { echo "signin: 'signin.sh setup' has not run" >&2; exit 2; }
 command -v openssl >/dev/null || { echo "signin: no openssl" >&2; exit 2; }
 run_id=${ACCEPT_RUN_ID:-$(date -u +%Y%m%d-%H%M%S)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}
 [[ "$run_id" =~ ^[a-z0-9-]{1,40}$ ]] || { echo "signin: ACCEPT_RUN_ID must be lower-case letters, digits and '-'" >&2; exit 6; }
@@ -194,11 +194,11 @@ print("\n".join(v for v in (d.get("accountId", ""), d.get("instanceId", "")) if 
 host_fqdn=$(hostname -f 2>/dev/null || true)
 known_values=$(printf '%s\n%s\n%s' "$known_values" "$(hostname)" "$host_fqdn")
 
-echo "run: signin: measuring claude $PINNED and $CURRENT, run $run_id"
+echo "run: signin: measuring claude $PINNED and $SECOND, run $run_id"
 set +e
 as_rig /usr/bin/env -i PATH=/usr/bin:/bin HOME="$RT/rig/home" LANG=C.UTF-8 SIGNIN_HOST_FQDN="$host_fqdn" \
   /usr/bin/python3 -I "$ROOT/machine/signin_cases.py" \
-  --claude "$PINNED=$ROOT/harness/node_modules/.bin/claude" --claude "$CURRENT=$ROOT/harness-$CURRENT/node_modules/.bin/claude" \
+  --claude "$PINNED=$ROOT/harness/node_modules/.bin/claude" --claude "$SECOND=$ROOT/harness-$SECOND/node_modules/.bin/claude" \
   --out "$RT/rig/out" --tmp "$RT/rig/t" --ca "$RT/pub/ca.pem" --cert "$RT/rig/tls/leaf.pem" --key "$RT/rig/tls/leaf.key" \
   --listen "$FIXTURE_PORT" --connect 127.0.0.1:443 --hosts-check --extra-path "$ROOT/node/bin" \
   --run-id "$run_id" --deadline-s 3000 </dev/null

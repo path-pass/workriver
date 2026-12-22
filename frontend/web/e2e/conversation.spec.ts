@@ -311,7 +311,7 @@ test('a_task_thread_has_its_head_and_a_name_typed_is_sent_as_its_id', async ({ p
   await page.locator('[data-completion] [role="option"]', { hasText: name }).first().click()
   await expect(box(page)).toHaveValue(`look at ${name} `)
   await box(page).press('End')
-  // The chip can shift when the hint disappears or a silent turn adds a failure notice. "reply" makes the harness answer.
+  // "reply" makes the harness answer, so no failure notice moves the chip before the click.
   await box(page).pressSequentially('and i99999 reply')
   const unresolved = page.locator('[data-unresolved="i99999"]')
   await expect(unresolved).toBeVisible()
@@ -367,4 +367,33 @@ test('a service of another build stops the page: what is on screen and the draft
   await expect(page.locator('[data-conversation-list]')).toBeVisible()
   await expect(page.locator('[data-connection="updated"]')).toHaveCount(0)
   expect(loads).toBeGreaterThan(0)
+})
+
+test('sending clears the unknown id hint together with the box', async ({ page, d }) => {
+  const b = await idleTeamlead(d)
+  await open(page, d, `/p/${b.project}/i/${b.intent}`)
+  const list = page.locator('[data-conversation-list]')
+  await expect(list.locator('[data-scroller]')).toBeVisible()
+  const bottom = () => list.evaluate(el => el.getBoundingClientRect().bottom)
+  const withoutHint = await bottom()
+  await box(page).fill('look at i99999')
+  await expect(page.locator('[data-unresolved="i99999"]')).toBeVisible()
+  expect(await bottom()).toBeLessThan(withoutHint)
+
+  // Read the first change with an empty box, before a later render can clear the hint.
+  const sent = await list.evaluateHandle(el => {
+    const input = document.querySelector<HTMLTextAreaElement>('[data-box]')!
+    const first = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        if (input.value !== '') return
+        observer.disconnect()
+        resolve({ hint: !!document.querySelector('[data-unresolved]'), bottom: el.getBoundingClientRect().bottom })
+      })
+      observer.observe(el, { childList: true, subtree: true })
+    })
+    return { first }
+  })
+  await box(page).press('Enter')
+  expect(await sent.evaluate(s => s.first)).toEqual({ hint: false, bottom: withoutHint })
+  await expect(row(page, 'look at i99999')).toBeVisible()
 })

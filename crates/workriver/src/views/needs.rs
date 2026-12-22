@@ -169,7 +169,7 @@ pub fn needs(b: &Sqlite, view: &View<'_>, others: &dyn work::Others<Sqlite>, cha
 /// agent of an open project (`open`), a manager's or of an intent under way (page.md 7.2: what
 /// waits in an abandoned intent needs nobody). From `inputs`' pending requests alone, by their
 /// agents' rows and their intents' (`agents`, `work`).
-fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<(inputs::Waiting, Agent)>, Error> {
+pub(super) fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<(inputs::Waiting, Agent)>, Error> {
     let waiting = inputs::waiting(b, view)?;
     let mut ids: Vec<AgentId> = waiting.iter().map(|w| w.approval.agent.clone()).collect();
     ids.sort();

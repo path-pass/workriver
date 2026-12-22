@@ -2,12 +2,13 @@
 // expired sign-in as the service groups it; its load read every 15 s while open; its processes
 // and output files with the one sentence; another machine's parts say the refusal's own words,
 // never an empty list; "+ machine" (W7) shows the id the page made, and "remove" asks once.
-import { writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import type { HarnessAnswer } from '../src/next/api/wire'
-import { expect, processSeed, test } from './fixtures'
-import { signIn, type Daemon } from './daemon'
+import { expect, fixedTest, processSeed, test } from './fixtures'
+import { hold, signIn, type Daemon } from './daemon'
 
 interface Machine {
   id: string
@@ -24,6 +25,24 @@ async function open(page: Page, d: Daemon, at = '/machines') {
   await page.goto(`${d.origin}${at}`)
   await expect(page.locator('[data-machines]')).toBeVisible()
 }
+
+fixedTest('an unowned read failure is shown with the leftovers', async ({ page, d }) => {
+  // A held instance lock with no identifiable holder and no corresponding agent row.
+  const id = randomUUID()
+  const dir = join(d.data, 'agents', id)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const lock = await hold(join(dir, 'lock'))
+  try {
+    await open(page, d)
+    const list = page.locator('[data-machine-processes]')
+    await expect(list).toContainText(id)
+    const note = 'This list is not complete: some of what was looked at could not be read.'
+    expect(await list.getByText(note).count()).toBe(1)
+    expect(await list.locator('[data-group="leftovers"]').getByText(note).count()).toBe(1)
+  } finally {
+    await lock.release()
+  }
+})
 
 const processTest = test.extend({ seeded: processSeed })
 
@@ -219,4 +238,50 @@ test.describe('W33', () => {
     await expect(card.locator('[data-harness="claude"]')).toContainText('2.1.341')
     await expect(card.locator('[data-harness="codex"] [title]')).toHaveAttribute('title', other)
   })
+})
+
+fixedTest('the open settings menu follows its machine card', async ({ page, d }) => {
+  // Leave room below the second card for the menu even after both reads above it arrive.
+  await page.setViewportSize({ width: 1680, height: 1800 })
+  const m = await machines(d)
+  const holdRead = async (part: string) => {
+    let release!: () => void
+    const held = new Promise<void>(resolve => (release = resolve))
+    await page.route(`**/api/machines/${m.this}/${part}`, async route => {
+      await held
+      await route.continue()
+    })
+    return release
+  }
+  const load = await holdRead('load')
+  const processes = await holdRead('processes')
+  await open(page, d)
+  const next = page.locator(`[data-machine-card="${m.this}"] + [data-machine-card]`)
+  await next.getByRole('button', { name: /^Settings of / }).click()
+  const menu = page.getByRole('dialog')
+  await expect(menu).toBeInViewport()
+  await menu.evaluate(async el => {
+    await document.fonts.ready
+    await Promise.all(el.getAnimations().map(a => a.finished))
+  })
+  const position = () => menu.evaluate(el => {
+    const b = document.querySelector(`[aria-controls="${el.id}"]`)!.getBoundingClientRect()
+    const p = el.getBoundingClientRect()
+    return { x: b.x, y: b.y, gap: [p.top - b.bottom, p.right - b.right] }
+  })
+  const start = await position()
+  const follows = () => expect.poll(async () => (await position()).gap).toEqual(start.gap)
+  load()
+  await expect(page.locator('[data-load-chart]')).toBeVisible()
+  const loaded = await position()
+  expect(loaded.y).toBeGreaterThan(start.y)
+  await follows()
+  processes()
+  await expect(page.locator('[data-files] h3')).toContainText('in all')
+  const both = await position()
+  expect(both.y).toBeGreaterThan(loaded.y)
+  await follows()
+  await page.setViewportSize({ width: 1280, height: 1800 })
+  await expect.poll(async () => (await position()).x).toBeLessThan(both.x)
+  await follows()
 })

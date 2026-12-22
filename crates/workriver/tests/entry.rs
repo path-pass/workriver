@@ -11,6 +11,8 @@ mod node;
 mod product;
 #[path = "entry/harnesses.rs"]
 mod harnesses;
+#[path = "entry/brief.rs"]
+mod brief;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Read, Write};
@@ -614,6 +616,7 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
     let todo = TodoId::new();
     vec![
         ("GET", "/api/session".into()),
+        ("GET", "/api/brief".into()),
         ("POST", "/api/codes".into()),
         ("POST", "/api/sign-out".into()),
         ("GET", "/api/projects".into()),
@@ -4816,6 +4819,82 @@ fn an_agents_line_is_its_row_of_the_table_and_what_its_closes_left_is_r19s() {
 // --- A4: an agent's and a machine's processes, output files and sweeps not final ---
 
 #[test]
+fn an_unknown_owner_marks_every_list_but_only_the_user_reads_why_on_the_machine() {
+    let t = node::daemon::T::new();
+    let w = &t.k.w;
+    *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["environment unreadable".into()], owners: vec![None],
+    });
+    for (caller, user) in [(&w.user, true), (&t.crew.team.tl, false)] {
+        for id in [&t.crew.x.id, &t.crew.y.id] {
+            let agent = views::machine::of_agent(&t.ag(), caller, id).unwrap();
+            assert!(!agent.complete, "{id}");
+            assert_eq!(agent.incomplete, user.then(Vec::new));
+        }
+        let machine = views::machine::of_machine(&t.ag(), caller, &w.here.me).unwrap();
+        assert!(!machine.listing.complete);
+        assert_eq!(machine.listing.incomplete, user.then(|| vec!["environment unreadable".into()]));
+        assert_eq!(machine.incomplete_by_agent, user.then(Default::default));
+    }
+}
+
+#[test]
+fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
+    let t = node::daemon::T::new();
+    let w = &t.k.w;
+    *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["lock held".into()], owners: vec![Some(t.x())],
+    });
+    let other = w.team("other");
+    for state in ["stopped", "closed"] {
+        w.n.set_life(&t.x(), state, true);
+        let machine = views::machine::of_machine(&t.ag(), &w.user, &w.here.me).unwrap();
+        assert!(!machine.listing.complete);
+        assert_eq!(machine.listing.incomplete.unwrap(), ["lock held"], "{state}");
+        assert!(machine.incomplete_by_agent.unwrap().is_empty());
+        let own = views::machine::of_agent(&t.ag(), &w.user, &t.x()).unwrap();
+        assert!(!own.complete, "{state}");
+        assert_eq!(own.incomplete.unwrap(), ["lock held"], "{state}");
+        let own = views::machine::of_agent(&t.ag(), &t.crew.team.tl, &t.x()).unwrap();
+        assert!(!own.complete, "{state}");
+        assert!(own.incomplete.is_none(), "{state}");
+        for (reader, complete) in [(&t.crew.team.tl, false), (&other.tl, true)] {
+            let read = views::machine::of_machine(&t.ag(), reader, &w.here.me).unwrap();
+            assert_eq!(read.listing.complete, complete, "{state}");
+            assert!(read.listing.incomplete.is_none() && read.incomplete_by_agent.is_none() && read.names.is_empty());
+        }
+    }
+}
+
+#[test]
+fn processes_are_incomplete_only_for_the_agent_whose_record_is_unreadable() {
+    let (fx, s, user) = served_up();
+    let lead = fx.team.lead.id.as_str();
+    let file = fx.data.join("agents").join(lead).join("launch.json");
+    let mode = std::fs::metadata(&file).unwrap().permissions();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+    let read = |agent: &str| ok(get(s.port, &format!("/api/agents/{agent}/processes"), &user));
+    let affected = read(lead);
+    let other = read(fx.other.lead.id.as_str());
+    let path = format!("/api/machines/{}/processes", fx.w.here.me);
+    let machine = ok(get(s.port, &path, &user));
+    let ours = ok(get(s.port, &path, &fx.teamlead));
+    let theirs = ok(get(s.port, &path, &fx.other_teamlead));
+    std::fs::set_permissions(&file, mode).unwrap();
+    assert_eq!(affected["complete"], false, "{affected}");
+    assert!(affected["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{affected}");
+    assert_eq!(other["complete"], true, "{other}");
+    assert_eq!(other["incomplete"], json!([]), "{other}");
+    assert_eq!(machine["complete"], false, "{machine}");
+    assert!(machine["incomplete_by_agent"][lead].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{machine}");
+    assert!(!machine["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(lead)), "{machine}");
+    assert_eq!(ours["complete"], false, "{ours}");
+    assert!(ours.get("incomplete").is_none() && ours.get("incomplete_by_agent").is_none(), "{ours}");
+    assert_eq!(theirs["complete"], true, "{theirs}");
+    assert!(theirs.get("incomplete").is_none() && theirs.get("incomplete_by_agent").is_none() && !theirs.to_string().contains(lead), "{theirs}");
+}
+
+#[test]
 fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open_sweeps_by_r24() {
     let (fx, s, user) = served_up();
     let (lead, me) = (fx.team.lead.id.as_str(), fx.w.here.me.as_str());
@@ -4872,8 +4951,7 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
         let r = get(s.port, &path, token);
         assert_eq!((r.status, r.json()["refused"]["params"]["row"].clone()), (403, json!(row)), "{who}: {}", r.body);
     }
-    // What the read could not read names any agent of the machine: whole for the user; for
-    // anyone else only that the list is not complete (P3-1).
+    // A known id with no row is the user's alone, including its effect on completeness.
     let stranger = workriver::ids::AgentId::new();
     let dir = fx.data.join("agents").join(stranger.as_str());
     std::fs::create_dir_all(&dir).unwrap();
@@ -4885,11 +4963,12 @@ fn processes_are_read_from_this_machine_by_r19_with_output_files_by_r13_and_open
     let all = ok(get(s.port, &path, &user));
     assert_eq!(all["complete"], json!(false), "{all}");
     assert!(all["incomplete"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains(stranger.as_str())), "{all}");
-    for got in [ok(get(s.port, &path, &fx.teamlead)), ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))] {
-        assert_eq!(got["complete"], json!(false), "{got}");
-        assert!(got.get("incomplete").is_none() && !got.to_string().contains(stranger.as_str()), "{got}");
-    }
+    let reads = [ok(get(s.port, &path, &fx.teamlead)), ok(get(s.port, &format!("/api/agents/{lead}/processes"), &fx.teamlead))];
     std::fs::remove_dir_all(&dir).unwrap();
+    for got in reads {
+        assert_eq!(got["complete"], true, "{got}");
+        assert!(got.get("incomplete").is_none() && got.get("incomplete_by_agent").is_none() && !got.to_string().contains(stranger.as_str()), "{got}");
+    }
     // Another machine is read on it (N5); one that is not there is not found.
     let other = "0193a000-0000-7000-8000-0000000000fe";
     ok(post(s.port, "/api/machines", &user, &json!({"id": other, "name": "far"})));

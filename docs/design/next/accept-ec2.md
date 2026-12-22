@@ -12,6 +12,8 @@ through the key broker of section 2.2: built, not yet run), or **signin** (what 
 does when its subscription sign-in expires and comes back, measured offline against a local
 fixture with made-up logins: no key, no secret, no model; section 9: built, not yet run).
 Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
+`setup.sh` pins Codex 0.179.0 and Claude Code 2.1.354. First follow
+[Before the next cloud run on these pins](accept.md#before-the-next-cloud-run-on-these-pins).
 **Build** (section 10) runs a local commit without a bundle. Its instance, disk, lifetime,
 role, commands and results differ from the bundle modes described below.
 
@@ -203,8 +205,8 @@ alone), and the proxy does not open `api.anthropic.com`.
   `TheEvidence` and `TheAgent` as in 2.1; nothing of Bedrock Mantle. `destroy` removes it first, as for the
   Codex half: the machine can then read the key no more. The key itself stays valid until the
   user revokes it, which 4.1 asks after every run.
-- **Not known before the first paid step.** Whether Claude Code 2.1.340, its base URL on
-  loopback, calls only these two paths (with the stand-in, the rig's switches keep it from
+- **Not known before the first paid step.** Whether Claude Code 2.1.354, its base URL on
+  loopback, calls only these two paths (with the stand-in, the rig's switches kept 2.1.340 from
   `/api/hello`: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`), and whether every model call it
   makes names the run's model (a call for another model, its "small fast" one, is refused
   `model`): the broker's line says either. And auto mode: with the stand-in at a loopback base
@@ -634,7 +636,7 @@ bash $E $W bundle signin     # the bundle, proved with the fake CLI alone (no AW
 bash $E $W create signin     # bucket, role (the bundle, the evidence, the SSM agent), profile, group,
                              # instance; no Secrets Manager call
 bash $E $W run setup         # free: setup.sh as for the others, then signin.sh setup: Claude Code
-                             # 2.1.346 beside setup.sh's 2.1.340, and openssl
+                             # 2.1.346 beside setup.sh's 2.1.354, and openssl
 bash $E $W run measure       # free: the controls, then the cases; at most 50 minutes (the driver's
                              # deadline bounds every wait; SSM's limit for the step is 60)
 bash $E $W open measure      # the report: accept-claude-signin/summary.md first
@@ -686,8 +688,10 @@ controls said.
 - **The driver** (`signin_cases.py`, as `wrrig`, its environment built from nothing). First its
   probe: each name reached over TLS through the hosts file and the nat rule, its certificate
   checked against the CA, the fixture's answer seen (failed: exit 5). Then four groups, each a
-  CLI version (2.1.340, the pinned one; 2.1.346, npm's latest on 2026-12-13) in an environment
-  (`product`: the product's; `quiet`: with the rig's three switches of tests/claude/home.rs).
+  CLI version in an environment (`product`: the product's; `quiet`: with the rig's three
+  switches of tests/claude/home.rs). The original pair was 2.1.340, then pinned, and 2.1.346,
+  npm's latest on 2026-12-13. The next run pairs 2.1.354 with 2.1.346. The controls and cases
+  in both environments have yet to be measured on this pair.
   Every case runs in a fresh `HOME`, `CLAUDE_CONFIG_DIR`, `TMPDIR`, XDG folders and project,
   with the product's line (sidecar.md 5B.1: `-p --input-format stream-json --output-format
   stream-json --verbose --include-partial-messages --replay-user-messages

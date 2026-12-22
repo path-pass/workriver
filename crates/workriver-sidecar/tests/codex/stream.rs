@@ -314,7 +314,11 @@ pub fn created(id: &str) -> Step {
 }
 
 pub fn completed(id: &str) -> Step {
-    Step::Event(json!({"type": "response.completed", "response": {"id": id, "status": "completed", "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}}))
+    completed_with_input(id, 1)
+}
+
+fn completed_with_input(id: &str, input: u64) -> Step {
+    Step::Event(json!({"type": "response.completed", "response": {"id": id, "status": "completed", "usage": {"input_tokens": input, "output_tokens": 1, "total_tokens": input + 1}}}))
 }
 
 pub fn item_steps(i: usize, item: &Value) -> Vec<Step> {
@@ -326,11 +330,15 @@ pub fn item_steps(i: usize, item: &Value) -> Vec<Step> {
 
 /// A whole response of these output items.
 pub fn items(id: &str, items: Vec<Value>) -> Reply {
+    items_with_input(id, items, 1)
+}
+
+pub fn items_with_input(id: &str, items: Vec<Value>, input: u64) -> Reply {
     let mut steps = vec![created(id)];
     for (i, it) in items.iter().enumerate() {
         steps.extend(item_steps(i, it));
     }
-    steps.push(completed(id));
+    steps.push(completed_with_input(id, input));
     Reply::Sse(steps)
 }
 

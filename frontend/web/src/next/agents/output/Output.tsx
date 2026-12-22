@@ -1,5 +1,5 @@
 // An agent's output (page.md 5.3, R13), beside the list: at its top the agent's task or "no
-// task", what waits for it, its processes; then its rows, windowed, opened at the end, older pages read as the list nears its
+// task", its processes, what waits for it; then its rows, windowed, opened at the end, older pages read as the list nears its
 // top, new rows read on the output notice (reads.ts); the list holds its bottom until the
 // reader moves it away. The rows are the harness's text, drawn as text (Rows.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -65,8 +65,8 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
           t('out.noTask')
         )}
       </p>
-      <Waiting agent={agent} open={waiting} onOpen={onWaiting} nameOf={nameOf} onMessage={onMessage} />
       <Processes agent={agent} />
+      <Waiting agent={agent} open={waiting} onOpen={onWaiting} nameOf={nameOf} onMessage={onMessage} />
       {held === undefined ? (
         error === undefined ? (
           <Placeholder />
