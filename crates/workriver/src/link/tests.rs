@@ -560,6 +560,16 @@ async fn post(path: &std::path::Path) {
 }
 
 #[tokio::test]
+async fn refusal_keeps_the_whole_account_name() {
+    let r = rig().await;
+    let name = "a".repeat(64 * 1024);
+    let password = "synthetic fixture phrase";
+    assert!(client::password(&r.path, &name, password).await.unwrap().created);
+    let refusal = client::password(&r.path, "other", password).await.err().unwrap();
+    assert!(refusal.to_string().contains(&format!("«{name}»")), "{refusal}");
+}
+
+#[tokio::test]
 async fn socket_http_answers_outside_the_upgrade() {
     let r = rig().await;
     post(&r.path).await;

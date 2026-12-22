@@ -79,7 +79,7 @@ impl Listener {
 
 /// A1 is available only through this socket. Read neither a credential nor
 /// an actor from the connection. Never include input in a parse error.
-async fn password(State(server): State<Arc<Server>>, req: Request) -> Result<&'static str, crate::http::answer::Refusal> {
+async fn password(State(server): State<Arc<Server>>, req: Request) -> Result<axum::Json<access::password::PasswordSet>, crate::http::answer::Refusal> {
     use crate::http::answer::{BODY_MOST, BODY_WITHIN, Refusal};
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -94,8 +94,7 @@ async fn password(State(server): State<Arc<Server>>, req: Request) -> Result<&'s
     let bytes = tokio::time::timeout(BODY_WITHIN, axum::body::to_bytes(req.into_body(), BODY_MOST))
         .await.map_err(|_| invalid())?.map_err(|_| invalid())?;
     let set: Set = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    access::password::replace(&server.db, &set.name, set.password).await?;
-    Ok(wire::CONFIRMED)
+    Ok(axum::Json(access::password::replace(&server.db, &set.name, set.password).await?))
 }
 
 async fn query(State(server): State<Arc<Server>>, req: Request) -> Response {

@@ -228,18 +228,24 @@ pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &c
 }
 
 /// A1, once, to the local data directory. No machine or agent credentials.
-pub(crate) async fn password(path: &Path, name: &str, password: &str) -> anyhow::Result<()> {
+pub(crate) async fn password(path: &Path, name: &str, password: &str) -> anyhow::Result<crate::access::password::PasswordSet> {
     let body = serde_json::to_vec(&serde_json::json!({"name": name, "password": password}))?;
     let request = format!("POST /api/v1/account/password HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
-    let answer = exchange_post(path, &request, &body, #[cfg(feature = "stand-in")] None).await?;
+    let answer = time::timeout(crate::http::HEAD_WITHIN, async {
+        let mut stream = UnixStream::connect(path).await?;
+        stream.write_all(request.as_bytes()).await?;
+        stream.write_all(&body).await?;
+        // A refusal can contain the entire name from an earlier setup request.
+        response(&mut stream, BODY_MOST + SMALL, None).await
+    }).await??;
     if answer.0 == 422 {
         let refusal: serde_json::Value = serde_json::from_slice(&answer.1)?;
         if let Some(message) = refusal["refused"]["message"].as_str() {
             anyhow::bail!("{message}");
         }
     }
-    anyhow::ensure!(confirmation(answer) == StatusCode::OK, "the data service did not confirm the password change");
-    Ok(())
+    anyhow::ensure!(answer.0 == 200, "the data service did not confirm the password change");
+    Ok(serde_json::from_slice(&answer.1)?)
 }
 
 async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {

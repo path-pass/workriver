@@ -25,7 +25,13 @@ async fn job<T: Send + 'static>(f: impl FnOnce() -> Result<T, Error> + Send + 's
     }).await.map_err(|_| failed())?
 }
 
-pub(crate) async fn replace<B: AccessStore + 'static>(b: &Arc<B>, name: &str, password: String) -> Result<(), Error> {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct PasswordSet {
+    pub created: bool,
+    pub ended: usize,
+}
+
+pub(crate) async fn replace<B: AccessStore + 'static>(b: &Arc<B>, name: &str, password: String) -> Result<PasswordSet, Error> {
     const MINIMUM: usize = 15;
     check_name(name)?;
     if password.chars().count() < MINIMUM {
@@ -36,12 +42,14 @@ pub(crate) async fn replace<B: AccessStore + 'static>(b: &Arc<B>, name: &str, pa
     job(move || {
         let hash = Argon2::default().hash_password(password.as_bytes()).map_err(|_| failed())?.to_string();
         reaching(&*b, |unit| {
-            if b.account(O, B::view(unit))?.is_some_and(|(current, _)| current != name) {
-                return Err(Error::Invalid(Why::new("account.different", "the account has a different name")));
+            let account = b.account(O, B::view(unit))?;
+            if let Some((current, _)) = &account && current != &name {
+                return Err(Error::Invalid(Why::new("account.different",
+                    format!("the account is named «{current}»; run the command with that name"))));
             }
             b.save_password(O, unit, &name, &hash)?;
-            b.end_sessions(O, unit, "password changed")?;
-            Ok(())
+            let ended = b.end_sessions(O, unit, "password changed")?;
+            Ok(PasswordSet { created: account.is_none(), ended })
         })
     }).await
 }
@@ -107,7 +115,8 @@ mod tests {
         assert_eq!(stored, name);
         let session = sign_in(&*db).unwrap();
         for other in [name.trim(), " E\u{301} ", " e\u{301} "] {
-            assert!(matches!(replace(&db, other, FIFTEEN.into()).await, Err(Error::Invalid(_))));
+            assert!(matches!(replace(&db, other, FIFTEEN.into()).await,
+                Err(Error::Invalid(why)) if why.text() == format!("the account is named «{name}»; run the command with that name")));
         }
         assert!(db.read(|v| db.account(O, v)).unwrap().unwrap().1 == hash);
         assert!(authenticate(&*db, session.expose()).is_ok());

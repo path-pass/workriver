@@ -20,9 +20,13 @@ impl Account {
         let password = rpassword::prompt_password("Password: ")?;
         let again = rpassword::prompt_password("Repeat password: ")?;
         anyhow::ensure!(password == again, "the passwords do not match");
-        tokio::runtime::Builder::new_current_thread().enable_all().build()?
+        let result = tokio::runtime::Builder::new_current_thread().enable_all().build()?
             .block_on(crate::link::client::password(&data.join("api.sock"), &name, &password))?;
-        println!("Password set for {name}.");
+        if result.created {
+            println!("Account «{name}» created.");
+        } else {
+            println!("Password of «{name}» replaced; {} page sessions ended.", result.ended);
+        }
         Ok(())
     }
 }

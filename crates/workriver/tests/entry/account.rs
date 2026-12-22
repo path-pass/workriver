@@ -42,7 +42,8 @@ fn password_only_on_data_socket() {
     assert_eq!(get(s.port, "/api/session", &token).status, 200);
     let answer = setup(&s, JSON, &body());
     assert_eq!(answer.status, 200);
-    assert_eq!(answer.body, "ok");
+    // The copied world's user and the page session opened by served().
+    assert_eq!(ok(answer), json!({"created":true, "ended":2}));
     assert_eq!(get(s.port, "/api/session", &token).status, 401);
     assert_ne!(request(s.port, "POST", "/api/sign-in", &[], Some(&body())).status, 200);
     assert_eq!(get(s.port, "/api/session", &session(&s)).status, 200);
@@ -203,16 +204,21 @@ fn password_requires_a_tty() {
 
 #[test]
 fn password_command_on_both_builds() {
-    let (_fx, s, _) = served();
     let line = format!("{PASSWORD}\n");
     for exe in BUILDS {
-        let token = session(&s);
+        let (_fx, s, token) = served();
         let out = terminal(command(exe, &s, " 客户 "), &[&line, &line]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert!(String::from_utf8_lossy(&out.stdout).contains(" 客户 "));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "Account « 客户 » created.\n");
         assert_eq!(get(s.port, "/api/session", &token).status, 401);
+        let sessions = [session(&s), session(&s)];
         let refused = terminal(command(exe, &s, "客户"), &[&line, &line]);
-        assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("different name"));
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("the account is named « 客户 »; run the command with that name"));
+        let reset = terminal(command(exe, &s, " 客户 "), &[&line, &line]);
+        assert!(reset.status.success(), "{}", String::from_utf8_lossy(&reset.stderr));
+        assert_eq!(String::from_utf8_lossy(&reset.stdout), "Password of « 客户 » replaced; 2 page sessions ended.\n");
+        for id in sessions { assert_eq!(get(s.port, "/api/session", &id).status, 401); }
     }
 }
 

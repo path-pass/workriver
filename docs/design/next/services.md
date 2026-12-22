@@ -253,8 +253,10 @@ and password once as JSON to `POST /api/v1/account/password` at `DIR/api.sock`.
 The data service checks the name and the minimum password length. The minimum is
 one constant, currently 15 characters. Its value awaits the user's decision. It computes Argon2id on a blocking thread before taking
 the writer. The name cannot change. A successful change ends every session in the same
-transaction and every change stream after commit. The command confirms the name and
-gets no session.
+transaction and every change stream after commit. The command reports the name and
+whether it created the account or replaced its password. For a replacement it gives
+the number of page sessions ended. If the name differs, the refusal shows the stored
+name between « » so that spaces at either end are visible. The command gets no session.
 
 **Session use (manager).** A browser sends its session in the Authorization header.
 The browser sends no credential automatically, including to requests from a site
