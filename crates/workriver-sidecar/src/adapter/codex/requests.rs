@@ -112,6 +112,19 @@ struct Choice<'a> {
 impl Codex {
     /// A request of Codex's (`id`, `method`): one of the four kinds opened, or refused at once.
     pub(super) fn request(&mut self, id: &Value, method: &str, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
+        // Codex reports these model calls only as requests, even when we cannot
+        // show the question. Commands and file changes have their own item/started (5.2).
+        let mut facts = Vec::new();
+        if matches!(method, "item/tool/requestUserInput" | "item/permissions/requestApproval")
+            && let Some(turn) = text(params, "turnId").filter(|t| !t.is_empty())
+        {
+            facts.push(Fact::ModelOutput { turn });
+        }
+        facts.extend(self.open_or_refuse(id, method, params, native, out));
+        facts
+    }
+
+    fn open_or_refuse(&mut self, id: &Value, method: &str, params: &Value, native: &Value, out: &mut Out) -> Vec<Fact> {
         // `cwd` where the frame has it: a command's (M1, M13), a permissions request's (M15). A
         // file approval's (M14) and a question's name none.
         let (kind, options, form, summary, why, cwd) = match method {
@@ -164,17 +177,10 @@ impl Codex {
             _ => return refuse(id, method, native, "not supported", out),
         };
         let instance = self.requests.asked(id.clone(), kind);
-        let turn = text(params, "turnId");
-        let mut facts = Vec::new();
-        // Codex reports these tool calls only as requests. Commands and file changes
-        // already have their own item/started (5.2).
-        if matches!(kind, Kind::Question | Kind::Permissions) && let Some(turn) = &turn && !turn.is_empty() {
-            facts.push(Fact::ModelOutput { turn: turn.clone() });
-        }
-        facts.push(Fact::Request(Box::new(Asked {
+        vec![Fact::Request(Box::new(Asked {
             instance,
             id: Some(id.clone()),
-            turn,
+            turn: text(params, "turnId"),
             kind: kind.name().into(),
             item: text(params, "itemId"),
             summary,
@@ -189,8 +195,7 @@ impl Codex {
             // adapter's cautious choice (14.1.3, rule C): `isBlocking` is not read.
             holds: true,
             expires: None,
-        })));
-        facts
+        }))]
     }
 
     /// `serverRequest/resolved`: `Resolved` for the request it names, when exactly one of its id

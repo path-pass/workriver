@@ -768,6 +768,11 @@ fn t12_a_tool_request_reports_model_output_before_the_request_only_with_a_turn()
             assert_eq!(asked.id.as_ref(), request.get("id"));
         }
     }
+
+    let mut adapter = Codex::new(&launch(None, None), &environment());
+    let secret = question_rq(9, "t1", true);
+    let facts = adapter.read(&serde_json::to_vec(&secret).unwrap(), &mut Out::default());
+    assert!(matches!(facts.first(), Some(Fact::ModelOutput { turn }) if turn == "t1"), "{facts:?}");
 }
 
 #[test]
@@ -1740,6 +1745,8 @@ fn r3_a_secret_question_is_refused() {
     assert!(effects.iter().any(|e| matches!(e, Effect::Write { bytes, .. } if serde_json::from_slice::<Value>(bytes).unwrap()["error"].is_object())));
     assert!(l.requests().is_empty());
     assert_eq!(l.last_state(), "working");
+    l.line(completed("t1", "completed"));
+    assert_eq!(l.r.states("m1"), ["begun", "effect"]);
 }
 
 /// A form without an answer the service could accept gets an error at once.
