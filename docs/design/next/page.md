@@ -713,10 +713,11 @@ the message's own place are how it shows.
 
 **The output** (R13), beside the list, for the agent picked:
 
-- At its top, above the record and drawn by the page: the agent's task (its chip) or "no task" (the manager's decision E: a blind worker's one task whatever its state; else the intent's task whose agent it is, `doing`; else "no task"); the waiting list, folded to its
-  count (above); and, read when the view opens and by "read again" (never polled), its
-  processes: pid, started, command, how found, read from its machine; while that machine is
-  cut off, "the machine is cut off" in their place ([services.md](services.md) 6.4).
+- At its top, above the record and drawn by the page: the agent's task (its chip) or "no task" (the manager's decision E: a blind worker's one task whatever its state; else the intent's task whose agent it is, `doing`; else "no task"), then its processes, then the waiting list folded to its count (above).
+  The processes come before the waiting list so their buttons stay in place when the waiting
+  row appears or goes away (the user, 2026-12-20). The page reads the processes (pid, started,
+  command, how found) from the agent's machine when the view opens and by "read again" (never
+  polled). While that machine is cut off, "the machine is cut off" in their place ([services.md](services.md) 6.4).
 - **The output comes from the data service** ([services.md](services.md) 6.4, 8.1).
   Windowed, read from the end in pages (at most 500 rows or 4 MiB), older on scrolling up,
   new rows read after the last position the view has when an output notice comes (perf.md
