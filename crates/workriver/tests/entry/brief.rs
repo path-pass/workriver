@@ -33,9 +33,11 @@ fn manager_scope() {
         assert!(!raw.contains(absent), "manager saw a record outside its brief");
     }
     let agent = agent_row(&s, &user, fx.w.manager.id.as_str());
-    for key in ["id", "name", "role", "generation", "turn"] {
+    for key in ["id", "name", "generation", "turn"] {
         assert_eq!(b["agent"][key], agent[key], "{key}");
     }
+    assert!(b["agent"].get("role").is_none());
+    assert!(b["project"].get("state").is_none());
     assert_eq!(b["project"]["id"], p);
     assert_eq!(b["project"]["title"], "one");
     assert_eq!(b["project"]["manager"]["harness"], "claude");
@@ -95,7 +97,11 @@ fn another_manager_sees_only_its_project_and_only_while_current() {
     let (old, manager) = second.unwrap();
     let token = settled(&s, &user, &manager.id, manager.generation);
     let read = |t: &str| get(s.port, "/api/brief", t);
+    let posted = ok(post(s.port, "/api/chat/post", &user, &json!({"place":format!("project:{}",fx.w.project),
+        "text":"say nothing silent","draft":workriver::ids::DraftId::new().as_str()})));
+    let waiting = posted["message"]["id"].as_str().unwrap();
     let first = ok(read(&fx.manager));
+    assert!(first["waiting"]["items"].as_array().unwrap().iter().any(|m| m["head"].as_str().unwrap().contains(waiting)));
     let brief = ok(read(&token));
     assert_eq!(brief["project"]["id"], manager.project.as_str());
     assert_eq!(brief["agent"]["id"], manager.id.as_str());
@@ -105,11 +111,12 @@ fn another_manager_sees_only_its_project_and_only_while_current() {
     for key in ["agent", "project"] {
         assert!(!raw.contains(first[key]["id"].as_str().unwrap()), "foreign {key}");
     }
-    for key in ["repositories", "intents", "merges", "todos", "gates", "approvals", "waiting"] {
+    for key in ["repositories", "intents", "merges", "todos", "gates", "approvals"] {
         for id in ids(first[key]["items"].as_array().unwrap()) {
             assert!(!raw.contains(&id), "foreign {key} id {id}");
         }
     }
+    assert!(!raw.contains(waiting), "foreign waiting message");
     let id = manager.id.as_str();
     ok(post(s.port, &format!("/api/agents/{id}/close"), &user, &json!({"generation": brief["agent"]["generation"]})));
     let until = Instant::now() + workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(3);
@@ -142,21 +149,22 @@ fn manager_scope_messages() {
         ok(post(s.port, "/api/chat/post", &fx.manager, &json!({"place":format!("project:{p}"),"text":format!("post {i}\nprivate second line")})))["message"]["id"].clone()
     }).collect();
     let brief = ok(get(s.port, "/api/brief", &fx.manager));
-    let waiting = &brief["waiting"]["items"];
-    let got: Vec<_> = waiting.as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
-    assert_eq!(got, queued[..30]);
+    let waiting = brief["waiting"]["items"].as_array().unwrap();
+    assert_eq!(waiting.len(), 30);
     assert_eq!(brief["waiting"]["more"], 1);
-    let second = queued[1].as_str().unwrap();
-    assert_eq!(waiting[1]["head"], format!("[workriver] from the user · message {second} · reply: --project {p} --thread {second} --to human"));
-    assert_eq!(waiting[1]["recipient"], "manager");
+    for (message, id) in waiting.iter().zip(&queued) {
+        let id = id.as_str().unwrap();
+        assert_eq!(message["head"], format!("[workriver] from the user · message {id} · reply: --project {p} --thread {id} --to human"));
+    }
     assert_eq!(waiting[1]["text"], "second[cut]");
     let recent = brief["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 10);
+    for message in waiting.iter().chain(recent) {
+        assert_eq!(message, &json!({"head":message["head"], "text":message["text"]}));
+    }
     for (n, m) in recent.iter().enumerate() {
-        assert_eq!(m["id"], posts[n + 1]);
-        let (id, by) = (m["id"].as_str().unwrap(), &fx.w.manager.id);
+        let (id, by) = (posts[n + 1].as_str().unwrap(), &fx.w.manager.id);
         assert_eq!(m["head"], format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}"));
-        assert!(m.get("author").is_none() && m.get("place").is_none());
         assert_eq!(m["text"], format!("post {}[cut]", n + 1));
     }
 }

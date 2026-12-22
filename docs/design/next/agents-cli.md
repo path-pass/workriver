@@ -361,6 +361,12 @@ query parameters. Only a manager gets an answer today. The user has no R18
 grant. Other agents get a refusal until their own briefs are built. The CLI
 prints this answer as text under section 3.
 
+The manager chose the fields for these rows. The agent row holds its id, name,
+generation and turn. The project row holds its id, title and the model settings
+for its manager and lead. Each setting gives the harness and optional model.
+Each waiting or recent message holds the full delivery head and a first-line
+text preview.
+
 The manager settled three details. The service takes one snapshot of its connected
 machines during the read and uses it for every machine and intent. A connection
 lost just afterwards still appears connected in this answer. Merge requests
