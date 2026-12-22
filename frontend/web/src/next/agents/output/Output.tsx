@@ -85,7 +85,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
 function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: number) => void }) {
   const { t } = useAgentsText()
   const [opened] = useState(() => new Opened())
-  const drawn = useMemo(() => blocks(held.items), [held.items])
+  const drawn = useMemo(() => blocks(held.items, held.newer === undefined), [held.items, held.newer])
   const first = useFirst(drawn)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   // It holds its bottom while the reader has not moved it away (lib/place.ts): an output reaches its newest.
@@ -131,17 +131,16 @@ function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onM
 
 /** The virtual list's first index: down by the blocks that came above the block that was first. */
 function useFirst(drawn: Block[]): number {
-  const was = useRef<{ first: number; from: number } | null>(null)
+  const was = useRef<{ first: number; id: string } | null>(null)
   const w = was.current
   let first = 1_000_000_000
   if (w !== null && drawn.length > 0) {
-    // The block that holds the row that was first: the last that starts at or before it.
-    let at = 0
-    for (let k = 0; k < drawn.length && drawn[k]!.from <= w.from; k++) at = k
-    first = w.first - at
+    // A live block follows newer records, so its first sequence can precede theirs.
+    const at = drawn.findIndex(b => blockId(b) === w.id)
+    first = w.first - Math.max(0, at)
   }
   useEffect(() => {
-    if (drawn.length > 0) was.current = { first, from: drawn[0]!.from }
+    if (drawn.length > 0) was.current = { first, id: blockId(drawn[0]!) }
   })
   return first
 }

@@ -731,9 +731,9 @@ the message's own place are how it shows.
   | Row kind | Drawn as |
   |---|---|
   | `prompt` | "prompt", its text folded to its first lines, and the message it came from (a link) |
-  | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block. A delta joins the block, and the part of it, its text is a piece of ([sidecar.md](sidecar.md) 4.3, `of`): a message's, a reasoning's (folded), a tool's output or a tool's input (plain; a tool's input as it streams until its started row gives it whole). An item is the harness's name and is not taken to be unique beyond its turn: a block is one item of one turn of one start. `of` is our own record, one of four (the page's `DeltaOf`); a delta of none or of another fails at once, and each producer's test (both adapters, the fake harness, the seed) reads the page's type |
+  | `message`, `delta` | The agent's text as Markdown, as it wrote it: a full id stays a full id, never a chip (section 3.4: the output is the record); deltas of one item joined into one growing block. A delta joins the block, and the part of it, its text is a piece of ([sidecar.md](sidecar.md) 4.3, `of`): a message's, a reasoning's (folded), a tool's output or a tool's input (plain; a tool's input as it streams until its started row gives it whole). An item is the harness's name and is not taken to be unique beyond its turn: the rows of an item belong to one turn of one start. `of` is our own record, one of four (the page's `DeltaOf`); a delta of none or of another fails at once, and each producer's test (both adapters, the fake harness, the seed) reads the page's type |
   | `reasoning` | "thinking", folded, its deltas joined |
-  | `tool` | **Two rows in time order, its start and its result, each where its record lies**; the live text of a reply being written is kept, shown at the newest (the user, 2026-12-12: «a（两行，保留逐字显示）», after seeing both; it replaces the mock of 2026-12-02 with one box per tool). **Built on a branch not merged: not on next yet.** Until it is, as on next, one block per item: its kind (command, file, MCP, web, other), its title, `started` → `completed` with the exit code; its input (a command line as the harness gives it; any input that is not a text as its JSON text); the output folded to 12 lines with "show all", as it streams until its end gives it whole (an output that is not a text as its JSON text); a file change's diff read by the page's own reader (`lib/patch.ts`, as the code view's: cut at line feeds alone, each hunk as many lines as its head counts, so a file's text never becomes the diff's structure; each file under its names, decoded from git's C-quoting, with git's lines about it as written: a mode, a rename or a copy and its similarity, a binary file), or as raw text when it cannot be drawn (the user's decision of 2026-11-29). **The reader accounts for every line of the patch or reads none of it**: a row beyond what a hunk counts, a backslash line that is not git's "No newline" right after a line (git's is drawn after its line, on its side), a line of no kind, names git's lines of one file disagree on (a binary file's line among them), a quoted name whose bytes are not UTF-8, a binary patch's data, a patch framed with CR LF: the whole patch is plain text, so nothing of it is left out on a card the user approves on (a property test on git's own patches of hostile text and of every kind of change, `lib/patch.git.test.tsx`); a running command: "running for 2 min" ("less than a minute" under one), counted on the page's one minute clock (the manager's decision D: no seconds timer); one whose turn ended without its end: "its end was not reported" |
+  | `tool` | **Two rows in time order, its start and its result, each where its record lies**; the live text of a reply being written is kept, shown at the newest (the user, 2026-12-12: «a（两行，保留逐字显示）», after seeing both; it replaces the mock of 2026-12-02 with one box per tool). The start shows its kind (command, file, MCP, web, other), title and input (a command line as the harness gives it; any input that is not a text as its JSON text). **The manager's reading** is that a file change's diff supplied at the start stays on the start row while there is no result, even while awaiting approval or after an interruption. Once the result arrives, only its row shows the diff, using its own patch if supplied and the start's otherwise. The result gives its title, exit code or “completed”, and the output folded to 12 lines with "show all", as it streams until its end gives it whole (an output that is not a text as its JSON text); a file change's diff read by the page's own reader (`lib/patch.ts`, as the code view's: cut at line feeds alone, each hunk as many lines as its head counts, so a file's text never becomes the diff's structure; each file under its names, decoded from git's C-quoting, with git's lines about it as written: a mode, a rename or a copy and its similarity, a binary file), or as raw text when it cannot be drawn (the user's decision of 2026-11-29). **The reader accounts for every line of the patch or reads none of it**: a row beyond what a hunk counts, a backslash line that is not git's "No newline" right after a line (git's is drawn after its line, on its side), a line of no kind, names git's lines of one file disagree on (a binary file's line among them), a quoted name whose bytes are not UTF-8, a binary patch's data, a patch framed with CR LF: the whole patch is plain text, so nothing of it is left out on a card the user approves on (a property test on git's own patches of hostile text and of every kind of change, `lib/patch.git.test.tsx`); at the start of a running command: "running for 2 min" ("less than a minute" under one), counted on the page's one minute clock (the manager's decision D: no seconds timer); one whose turn ended without its end: "its end was not reported". With a result or while catching up the start says “started”. Each row has its own frame. The manager's reading: live input, output and reply text follow the newest record until their own record arrives. Only the turn that ends closes its open tools and keeps its interrupted fragments before its end. If the start died without a turn end, its unfinished tools show no end and its fragments stay before the next start's first row (the manager's reading) |
   | `request`, `settled` | One line: the request's kind and summary, its state, a link to its card in the conversation (**as built, P5**: no link yet, the manager's decision 3) |
   | `turn` | A divider: "turn 7 started" / "turn 7 ended: finished / interrupted (stopped by you)"; with `why` `failed`, "turn 7 ended: failed" (the error stays in its notice row); the usage when given, and "the turn's diff" when given (**as built, P5**: "interrupted" alone; whose stop it was is not drawn, as the line holds only the last stop) |
   | `unusable`, `usable` | "quota used up" / "the harness's sign-in has expired", by the reason; "the harness can be used again" |
@@ -790,7 +790,7 @@ the message's own place are how it shows.
   `file_changed` replaces the list. Each list remembers every fold choice for its lifetime,
   across scrolling and reads of older and newer rows. The key combines the part's name with
   the block's identity. For text, thinking and tools, the identity uses the block kind,
-  generation, turn and item. A standalone row uses its sequence number. Closing or replacing
+  generation, turn and item, and for tools the part (start or result). A standalone row uses its sequence number. Closing or replacing
   the list discards its choices.
   Its reads are their own module, beside the
   conversation's (the manager's decision 2). Opened at its end, the list holds its bottom
@@ -957,9 +957,9 @@ conversation stays the one that was open.
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
   of it. Then the root (the task made), and the
   replies: the worker's questions, the delivery card, the findings' cards, the gate's card,
-  the approvals' cards. Before the cutover the thread must show the **whole delivery note
-  by default** (the user, 2026-12-13, «a», and perf.md 3.4). **Not built yet.** Today a
-  long note shows only its beginning until the reader presses "show all". A blind review's
+  the approvals' cards. The thread shows the **whole delivery note by default**
+  (the user, 2026-12-13, «a», and perf.md 3.4). A long note reads its own message
+  whole (R14) when drawn, with the same retry as "show all". A blind review's
   head names the worker made for it.
 - **Messages** are real rows: each one the list holds is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
@@ -1040,7 +1040,7 @@ conversation stays the one that was open.
   seen as such ([delivery.md](delivery.md) section 9: a message the system wrote only shows its state), and the channel is
   not filled with "took effect".
 - **A long message** (over 4 KB): its beginning, at most 12 lines or 1,200 characters, and
-  "show all" (perf.md 3.4).
+  "show all" (perf.md 3.4), except for a delivery note in its thread (above).
 - **System messages** are cards (section 8). A notice of a record whose one place is
   elsewhere is one line with a link: "feat/offline-core asks to merge a91e3b4 → merges".
 - **New messages** arrive at the bottom; at the bottom the list follows. **While the list
@@ -1082,6 +1082,10 @@ conversation stays the one that was open.
   held while the service cannot be reached ("not sent yet") or refused (its refusal) offers
   the same two acts: send again, remove. An unsent post does not survive a reload; the
   browser's leave warning asks first (section 11).
+- **A new message in a channel** opens its thread in the right column (the user,
+  2026-12-13). The manager's reading: enter when the post's answer or the list first
+  shows the user's own new message written. Do not enter on a failed send, after the
+  user has left that conversation or started another draft, or for a reply in a thread.
 - **Several messages in a row** (the user's input of 2026-12-02). Sending never waits for
   an earlier message: the box is free again at once, and the user can send the next. Each
   message shows at once at the bottom with its own state line. They are handled **one per
@@ -1110,7 +1114,9 @@ conversation stays the one that was open.
 - **Adding to a message by clicking the place** (the user, 2026-12-02: «能不能做成默认没有chip，
   点击对应的地方追加», then «文件引用太复杂了 代码比如说选中之后可以直接贴到对话里这样？»). **The
   input box starts empty, and nothing is added from what is on screen.** The user adds by
-  clicking the thing itself, **in the code view only**, where nothing else names lines:
+  clicking the thing itself, **in the code view only**, where nothing else names lines.
+  It goes to the box open in the right column at that moment, the thread's when a thread
+  is open, the channel's when the channel is open (the user, 2026-12-13).
 
   | Where | "Add to message" puts into the box | After that |
   |---|---|---|
@@ -1247,7 +1253,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | Record | The card |
 |---|---|
 | A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in the thread's head |
-| A task's delivery | "i14#12 delivered by worker-3", the note and, for a review, the commit and the findings' count. Today a long note shows its beginning and "show all" even in the thread. Showing it whole by default in the thread is due before the cutover and not built yet. |
+| A task's delivery | "i14#12 delivered by worker-3", the note (whole by default in the thread, 7.1) and, for a review, the commit and the findings' count. |
 | A finding | Its level, text, state, the teamlead's decision |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |
@@ -1287,9 +1293,22 @@ still answerable.
   (not the agent's working directory): Codex's command, permissions request and denied
   command carry it; a file approval, a question and every Claude request carry none and
   show none. **The command and its cwd are drawn whole**: broken anywhere, never a box that
-  scrolls sideways (a run with no space is no exception), and through the strict form of
-  `visible` (`visibleStrict`: no emoji exception, every joiner and presentation selector
-  shown), as a tool's input, an option's terms and the whole request are; the reason when given; "show the whole
+  scrolls sideways (a run with no space is no exception). **On approval cards only**, the
+  command, its working directory and file paths (including each name above a diff) mark
+  every character outside ASCII (the user, 2026-12-13, «a»). A visible run has a light
+  background and its code points on hover. An invisible or direction-changing character
+  is a red label such as `[U+200B]`, even in emoji. The manager's reading: a combining
+  mark without a visible base in the highlighted run (for example, after an ASCII
+  letter) has the same red label. Each run and label is isolated for direction so
+  the text around it stays in order. One line explains the marks when
+  present. Copy gives the original. The manager's reading: each copy button's
+  accessible name says what it copies, naming the path or option when there are several.
+  Nothing is blocked. The diff body stays as in 5.3.
+  The manager reads the user's rule for commands and paths to include the permissions
+  summary and each option's terms. Both show the same marks and count toward the
+  card's one line, even when a command or path appears only in the terms.
+  A tool's JSON input and the whole request use `visibleStrict`
+  (no emoji exception). The reason when given; "show the whole
   request" (R11, as text, from the data service; "not arrived yet" until the output row
   that holds it has come, [services.md](services.md) 8.1). **A file's diff is never
   guessed**: R11 answers a file request with its item's `tool` row (by R13, the output's
@@ -1304,7 +1323,8 @@ still answerable.
   workriver's ids (accept, accept for this session, decline, cancel, amend the exec policy,
   allow this host from now on, deny this host from now on, grant for this turn, grant for
   this session, deny; sidecar.md 5.5: an id says what its payload does); an
-  `other:<n>` with the harness's own label. **An option the page does not understand** (an
+  `other:<n>` with the harness's own label. **No main button** (the user, 2026-12-13,
+  «a»): all the options are drawn alike and Enter chooses none. **An option the page does not understand** (an
   `other:<n>`, or an id not in the list above) **is enabled**: it is drawn with the
   harness's own label (or its id) and its terms as they came, and can be chosen, as when the
   harness is used directly (the user, 2026-12-13, «b», against the manager's rule of

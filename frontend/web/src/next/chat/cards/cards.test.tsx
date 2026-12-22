@@ -19,11 +19,12 @@ import { CardPlace } from './Card'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const moved: unknown[] = []
+const full = vi.fn()
 vi.mock('../../app/route', () => ({ go: (a: unknown) => void moved.push(a) }))
 // A file request's card reads its whole request (R11): the one the service answered for it.
 vi.mock('../../api/calls', async () => {
   const { asks } = (await import('./__fixtures__/cards.json')).default as unknown as { asks: Record<string, { card: Message; request: unknown }> }
-  return { approvalRequest: async (id: string) => Object.values(asks).find(a => a.card.record!.approval!.id === id)!.request }
+  return { message: (id: string) => full(id), approvalRequest: async (id: string) => Object.values(asks).find(a => a.card.record!.approval!.id === id)!.request }
 })
 
 type Thread = Message[]
@@ -134,6 +135,16 @@ describe("a task's events", () => {
     await draw(of(f.threads.review, 'delivered'))
     expect(text()).toContain('· a1b2c3d4· 1 finding')
     expect(text()).toContain('seen')
+  })
+
+  it('opens a long delivery in its thread with the names from the whole message', async () => {
+    const m = of(f.threads.done, 'delivered')
+    const id = m.record!.id
+    full.mockResolvedValueOnce({ message: { ...m, text: `the end: ${id}` }, names: { [id]: { kind: 'task', name: 'i1#1', title: 'a task', intent: m.place.channel.id, earlier: false } } })
+    await draw({ ...m, long: true, text: 'the beginning' })
+    expect(text()).toContain('the end: i1#1 a task')
+    expect(card().querySelector('[data-show-all]')).toBeNull()
+    expect(full).toHaveBeenCalledWith(m.id)
   })
 
   it("a gate answered: the gate's name and the service's words", async () => {

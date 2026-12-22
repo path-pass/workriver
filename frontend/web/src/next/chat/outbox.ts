@@ -13,7 +13,7 @@
 // 2026-12-10): while a post is held or sending, the page asks for the browser's own leave
 // warning, registered only then.
 import { createContext, useContext, useSyncExternalStore } from 'react'
-import { SignedOut, Unreachable } from '../api/client'
+import { notRead, SignedOut, Unreachable } from '../api/client'
 import { post, type Post } from '../api/conversation'
 import type { Message } from '../api/wire'
 
@@ -54,14 +54,20 @@ export class Turns {
   }
 }
 
+/** Both receipts name the written message, even if the read after the write failed. */
+async function sendPost(p: Post) {
+  const r = await post(p)
+  return notRead(r) ? r.written.message : r.message.id
+}
+
 export class Outbox {
   private items: readonly Pending[] = []
   private readonly heard = new Set<() => void>()
   /** The post at its turn and not settled yet, by draft: what settles it. */
-  private readonly settling = new Map<string, () => void>()
+  private readonly settling = new Map<string, (id?: unknown) => void>()
 
   constructor(
-    private readonly send: (p: Post) => Promise<unknown> = post,
+    private readonly send: (p: Post) => Promise<unknown> = sendPost,
     private readonly turns: Turns = new Turns(),
   ) {}
 
@@ -72,9 +78,9 @@ export class Outbox {
   readonly snapshot = () => this.items
 
   /** Draws `o` at once and posts it. */
-  add(o: Outgoing) {
+  add(o: Outgoing, written?: (id: string) => void) {
     this.set([...this.items, { ...o, state: 'sending' }])
-    this.go(o)
+    this.go(o, written)
   }
 
   /** Posts again, under the same draft id: a held one or a refused one the user sends again. */
@@ -95,43 +101,49 @@ export class Outbox {
   /** The rows the list now shows written: their drafts are no longer drawn from here, and a
    *  post shown written is settled, its answer come or not. */
   written(messages: readonly Message[]) {
-    const drafts = new Set(messages.map(m => m.draft))
+    const drafts = new Map(messages.map(m => [m.draft, m.id]))
     if (this.items.some(i => drafts.has(i.draft))) this.set(this.items.filter(i => !drafts.has(i.draft)))
-    for (const d of drafts) if (d !== null) this.settle(d)
+    for (const [d, id] of drafts) if (d !== null) this.settle(d, id)
   }
 
   /** Sends `o` after every post of the page asked for before it; at the success, what made its
    *  post is let go (the row keeps what it shows). */
-  private go({ draft, message, post }: Outgoing) {
+  private go({ draft, message, post }: Outgoing, written?: (id: string) => void) {
     this.put({ draft, message, post, state: 'sending' })
-    this.turns.add(() => this.post(draft))
+    this.turns.add(() => this.post(draft, written))
   }
 
   /** Makes and sends the post of `draft`, at its turn, if it is still there to be sent (one
    *  removed or shown written before its turn is not); ends when it is settled. Never fails:
    *  its end is the item's state. */
-  private post(draft: string): Promise<void> {
+  private post(draft: string, written?: (id: string) => void): Promise<void> {
     const i = this.items.find(i => i.draft === draft)
     if (i === undefined || i.state !== 'sending') return Promise.resolve()
     const { message, post } = i
-    const settled = new Promise<void>(ok => this.settling.set(draft, ok))
+    const settled = new Promise<void>(ok => {
+      this.settling.set(draft, id => {
+        ok()
+        if (typeof id === 'string') written?.(id)
+      })
+    })
     void (async () => {
+      let id: unknown
       try {
-        await this.send(await post())
+        id = await this.send(await post())
         this.put({ draft, message, state: 'sent' })
       } catch (error) {
         this.put(error instanceof Unreachable || error instanceof SignedOut ? { draft, message, post, state: 'held' } : { draft, message, post, state: 'refused', error })
       }
-      this.settle(draft)
+      this.settle(draft, id)
     })()
     return settled
   }
 
   /** Ends the turn of `draft`'s post, once: its answer, or the list showing it written. */
-  private settle(draft: string) {
+  private settle(draft: string, id?: unknown) {
     const ok = this.settling.get(draft)
     this.settling.delete(draft)
-    ok?.()
+    ok?.(id)
   }
 
   /** Replaces the item of its draft, while it is there (a removed one stays removed). */
@@ -152,7 +164,7 @@ export class Outboxes {
   private readonly turns = new Turns()
   private warning = false
 
-  constructor(private readonly send: (p: Post) => Promise<unknown> = post) {}
+  constructor(private readonly send: (p: Post) => Promise<unknown> = sendPost) {}
 
   of(c: { project: string; intent?: string; root?: string }): Outbox {
     const key = `${c.intent ?? c.project}/${c.root ?? ''}`
