@@ -166,10 +166,10 @@ fn only_a_prior_compaction_of_this_session_counts() {
     let launch = json!({"kind":"launch","generation":1,"body":{"session":"one","guide":"workriver brief"}});
     let claim = json!({"kind":"message","generation":1,"body":{"text":"compacted"}});
     let fact = json!({"kind":"compacted","generation":1});
-    assert!(!judge::compacted(&[launch.clone(),claim]));
-    assert!(judge::compacted(&[launch.clone(),fact.clone()]));
+    assert!(!judge::compacted(&[launch.clone(),claim], &[]));
+    assert!(judge::compacted(&[launch.clone(),fact.clone()], &[]));
     let other = json!({"kind":"launch","generation":2,"body":{"session":"two"}});
-    assert!(!judge::compacted(&[launch,fact,other]));
+    assert!(!judge::compacted(&[launch,fact,other], &[]));
 }
 
 #[test]
@@ -357,4 +357,29 @@ impl judge::Trial<'_> {
     fn judge<'r>(&self, messages: &[serde_json::Value], rows: &'r [serde_json::Value]) -> judge::Verdict<'r> {
         self.assess(messages, rows, &mut Vec::new())
     }
+}
+
+#[test]
+fn a_resumed_session_is_another_start_even_before_the_question() {
+    use serde_json::json;
+    let mut before = vec![json!({"kind":"launch","generation":1,"body":{"session":"one"}}),
+        json!({"kind":"compacted","generation":1})];
+    let first = json!({"kind":"prompt","generation":1});
+    let resumed = json!({"kind":"turn","generation":2});
+    assert!(judge::compacted(&before, std::slice::from_ref(&first)));
+    assert!(!judge::compacted(&before, &[first,resumed.clone()]));
+    before.push(json!({"kind":"launch","generation":2,"body":{"session":"one","resumed":true}}));
+    assert!(!judge::compacted(&before, std::slice::from_ref(&resumed)));
+    before.push(json!({"kind":"compacted","generation":2}));
+    assert!(judge::compacted(&before, &[resumed]));
+}
+
+#[test]
+fn a_foreign_user_post_fails_only_its_own_trial() {
+    use serde_json::json;
+    let old = json!({"id":"old","author":{"kind":"user"}});
+    let new = json!({"id":"new","author":{"kind":"user"}});
+    let mut messages = vec![old.clone(),new.clone()];
+    judge::new_messages(&mut messages, &[old]);
+    assert_eq!(messages, [new]);
 }

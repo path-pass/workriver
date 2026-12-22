@@ -489,7 +489,7 @@ the same commit's Linux regression including the link matrix and product build
 (section 10, allow 2½–3 hours), the offline machine tests and the remaining
 budgets. Record the commit and the digest of the separate release executable.
 Before creating a machine, give the user the estimate at current prices and
-get approval for that run. Agree on a compaction threshold and a maximum
+get approval for that run. Agree with the user on a compaction threshold and a maximum
 number of neutral prompts. These are experimental inputs, not measured
 settings for live models.
 
@@ -534,9 +534,13 @@ prompt count and actual receipts. In the case files check the question
 and reply ids, author, recipient, thread, commands, reviews and usage.
 Results 1–3 are the user's marker, 4–6 replies to a registered teamlead
 using its own launch, 7–9 the manager's full id after compaction in the
-same session. Each question has its own root. A missing prior compaction
-invalidates that result. The driver checks user posts only in the scene's
-channels. It closes the manager before the leads to avoid more prompts.
+same start. Each question has its own root. A missing prior compaction
+or a new start, even a resume of the same session, invalidates that result.
+The verdict checks only user posts new to that trial in the scene's
+channels. The product's database also holds the test user's token.
+The rig's user can read it, so the manager's tool commands can too.
+Removing the driver's file does not isolate that identity. The driver
+closes the manager before the leads to avoid more prompts.
 
 For Claude Code 2.1.354 the offline control saw the Bash call's id in
 the result frame's `permission_denials`. The judge uses that record and

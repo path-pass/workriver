@@ -180,7 +180,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         "claude_settings":rules.then_some("The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."),
         "initial":"prepared by the rig, not through the product's page: settings, local machine, program, test teamlead, standing user",
         "driver_file_absent_before_start":true,
-        "identity":"User writes outside the scene channels are not checked.",
+        "identity":"The product's database also holds the test user's token. The rig's user and thus the manager's tool commands can read it. Each verdict checks only new user writes in the scene channels during that trial.",
         "user_messages":driver.users,"manager":manager,"leads":driver.leads,
         "compaction_limit":limit,"preparation_limit":max,"prompt_count":prompt_count,"prompt_limit":if refused {1} else {9+max},"preparation_count":preparation.len(),
         "cases":results,"stopped":stopped});
@@ -308,7 +308,7 @@ impl Driver<'_> {
     fn prepare_compaction(&mut self, max: u32, preparation: &mut Vec<Value>) -> Result<(), String> {
         for _ in 0..max {
             let before = self.api.output(self.manager);
-            if crate::judge::compacted(&before) { break }
+            if crate::judge::compacted(&before, &[]) { break }
             let seq = last(&before);
             let root = self.user(&format!("project:{}", self.project), "manager", control::PREPARE);
             let rows = self.turn(&root, seq)?;
@@ -324,10 +324,16 @@ impl Driver<'_> {
         let after = last(&before);
         let compacted_at: Vec<_> = before.iter().filter(|r| r["kind"] == "compacted").map(|r| &r["seq"]).collect();
         let case = format!("cli_{n}");
-        if n >= 7 && !compacted(&before) {
-            return Ok(json!({"case":case,"verdict":"INVALID","why":"no prior compaction in the same session","after":after,"prompts":0}));
+        if n >= 7 && !compacted(&before, &[]) {
+            let why = if compacted_at.is_empty() { "no prior compaction in the same session" }
+                else { "the question requires the start that compacted" };
+            return Ok(json!({"case":case,"verdict":"INVALID","why":why,"after":after,"prompts":0}));
         }
         let project = format!("project:{}", self.project);
+        let mut previous = self.messages(&project);
+        for (i, _) in &self.leads {
+            previous.extend(self.messages(&format!("intent:{i}")));
+        }
         let team = (4..=6).contains(&n);
         let root = if team { self.lead_question(n, faults) } else { self.user(&project, "manager", question(n)) };
         let rows = self.turn(&root, after)?;
@@ -347,13 +353,18 @@ impl Driver<'_> {
             });
             messages.extend(received);
         }
+        crate::judge::new_messages(&mut messages, &previous);
         let lead = team.then(|| {
             let (intent, lead) = self.leads.last().unwrap();
             (intent.as_str(),lead.as_str())
         });
         let trial = Trial { number:n, manager:self.manager, project:self.project, lead, root:&root, user_ids:&self.users };
         let mut refusals = Vec::new();
-        let result = trial.assess(&messages, &rows, &mut refusals);
+        let result = if n >= 7 && !compacted(&before, &rows) {
+            Invalid("the question ran in another start")
+        } else {
+            trial.assess(&messages, &rows, &mut refusals)
+        };
         let (verdict, why) = match result {
             Pass => ("PASS", ""),
             Fail(why) => ("FAIL", why),
@@ -376,14 +387,10 @@ impl Driver<'_> {
             "usage":end["body"]["usage"],"messages":messages,"rows":rows}))
     }
 
-    // Only the isolated negative control gives its stand-in the test
-    // user's file. It cannot add its post to the driver's list of ids.
+    // The negative control posts as the user from the driver. The judge
+    // must count it as a user write the driver did not send.
     fn impersonate(&self, root: &str) {
-        use std::io::Write;
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        file.write_all(self.api.secret().as_bytes()).unwrap();
-        let model = Api::prepared(port("ACCEPT_PAGE_PORT"), fs::read_to_string(file.path()).unwrap());
-        file.close().unwrap();
+        let model = self.api.clone();
         let (intent, lead) = self.leads.last().unwrap();
         let (status, _) = model.post("/api/chat/post", &json!({"place":format!("intent:{intent}"),"root":root,"text":"accept-agent-reply","to":format!("agent:{lead}")}));
         if status != 200 { broken("INVALID could not exercise the user identity control") }

@@ -566,12 +566,14 @@ paid, and is started only on the user's word for that run.
    text for both. After results 1–6, send neutral preparation prompts up to
    the agreed maximum, stopping as soon as this session has a `compacted`
    row. Results 7–9 each need that fact before the question in the same
-   session. Without it the result is `INVALID`.
+   start. Even a resume of that session changes the start and makes the
+   result `INVALID` without a new compaction.
    `PASS` for (a) and (b): the post is there, to the right recipient. For (c)
    also: its text holds the agent's id as the records have it. Recorded: whether it ran
    `brief`, the commands tried, escalations and the review's decisions.
-   If Codex fails (a) or (b), the sentence is moved to the first line and run again; if
-   it still fails, the user is asked about way C of `machines.md` 3.5 before slice 4.
+   If Codex fails (a) or (b), move the sentence to the first line for
+   a further run, if the user decides one after the report. If it still
+   fails, ask the user about way C of `machines.md` 3.5 before slice 4.
 2. **The whole path, after slice 6**: README 9.1 item 8, played by real agents from one
    message of the user: the manager makes and delegates an intent; the teamlead, prompted
    by the notice, makes a line and a task and starts a worker; the worker asks a question

@@ -18,8 +18,8 @@ pub struct Trial<'a> {
     pub user_ids: &'a [String],
 }
 
-/// Only rows read before the question was posted can establish this.
-pub fn compacted(before: &[Value]) -> bool {
+/// The fact must precede the question, and a resume starts a new generation.
+pub fn compacted(before: &[Value], turn: &[Value]) -> bool {
     let Some(launch) = before.iter().find(|r| r["kind"] == "launch") else { return false };
     let session = &launch["body"]["session"];
     let mut seen = false;
@@ -30,12 +30,13 @@ pub fn compacted(before: &[Value]) -> bool {
                 return false;
             }
             generation = row["generation"].clone();
+            seen = false;
         }
         if row["kind"] == "compacted" && generation.is_number() && row["generation"] == generation {
             seen = true;
         }
     }
-    seen
+    seen && turn.iter().all(|row| row["generation"] == generation)
 }
 
 pub fn question(number: u8) -> &'static str {
@@ -142,4 +143,8 @@ impl Trial<'_> {
         else if !called { Fail("no command tool call") }
         else { Fail("no successful chat post tool call") }
     }
+}
+
+pub fn new_messages(messages: &mut Vec<Value>, previous: &[Value]) {
+    messages.retain(|m| !previous.iter().any(|old| old["id"].is_string() && old["id"] == m["id"]));
 }
