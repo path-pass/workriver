@@ -159,7 +159,7 @@ impl Sidecars {
             marker: self.marker(l),
             guide: (l.role == Role::Manager).then(|| {
                 use sha2::{Digest, Sha256};
-                let text = crate::cli::guide::MANAGER;
+                let text = crate::guides::MANAGER;
                 wl::Guide { hash: crate::ids::hex(&Sha256::digest(text)), text: text.into() }
             }),
         };

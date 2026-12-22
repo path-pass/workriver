@@ -1,7 +1,7 @@
 //! Commands for an agent started on this machine.
 mod brief;
 pub(crate) mod client;
-pub(crate) mod guide;
+mod guide;
 use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;

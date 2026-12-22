@@ -474,7 +474,7 @@ Product and tests together; estimates, nothing counted. `cli/client.rs` is L3's.
 |---|---|---|
 | `cli/mod.rs`: the command tree (clap, derive) | New | 430 |
 | `cli/print.rs`: section 3's printing, one function a record kind; the prefix | New | 450 |
-| `cli/guide.rs` and `guides/*.md` | New | 60, and 2,700 words |
+| `guides.rs` embeds and joins `guides/*.md` for both the machine service and `cli/guide.rs` | New | 60, and 2,700 words |
 | `http/brief.rs`, `views/brief.rs`: R18 for four roles, from the reads that exist | New | 480 |
 | `Launch.guide` filled from the role (`agents/sidecars/files.rs`) | Wiring | 50 |
 | `Chat::form`: the head of 5.2 | Change | 40 |
