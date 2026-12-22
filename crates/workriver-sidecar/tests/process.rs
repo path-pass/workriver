@@ -65,6 +65,7 @@ fn writer(path: &Path, barrier: &Path) -> i32 {
 struct Instance {
     _tmp: tempfile::TempDir,
     dir: PathBuf,
+    test_tree: bool,
 }
 
 impl Instance {
@@ -86,7 +87,11 @@ impl Instance {
         let path = tmp.path().join("lock");
         let lock = workriver_sidecar::host::lock::open_file(&path).unwrap();
         workriver_sidecar::host::lock::Holder::me(None).unwrap().write(&lock, &path).unwrap();
-        Instance { _tmp: tmp, dir }
+        Instance { _tmp: tmp, dir, test_tree: false }
+    }
+
+    fn in_test_tree(daemon: &str) -> Instance {
+        Instance { test_tree: true, ..Self::new(1, daemon) }
     }
 
     fn file(&self) -> PathBuf {
@@ -122,6 +127,9 @@ impl Instance {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log);
+        if self.test_tree {
+            c.arg("--test-tree").arg(std::process::id().to_string());
+        }
         if let Some(f) = fail {
             c.env(workriver_sidecar::host::FAIL, f);
         }
@@ -137,6 +145,21 @@ impl Instance {
     fn harness(&self) -> Option<(u32, u64)> {
         let v: Value = serde_json::from_slice(&std::fs::read(self.dir.join("harness.json")).ok()?).ok()?;
         Some((u32::try_from(v["pid"].as_u64()?).ok()?, v["start"].as_u64()?))
+    }
+
+    /// The first listing must include even the processes whose absence from the outcome
+    /// we assert. A held leader alone could be reported without ever having been listed.
+    fn check_tree(&self, child: &Started, targets: &[(u32, u64)]) {
+        let log = std::fs::read_to_string(self.dir.join("sidecar.log")).unwrap();
+        let first = log.lines().find_map(|line| line.strip_prefix("test tree ")).expect("the host did not list the test tree");
+        let seen: Vec<(u32, u64)> = serde_json::from_str(first).unwrap();
+        for pid in [std::process::id(), child.id()] {
+            assert!(seen.iter().any(|&(p, _)| p == pid), "missing {pid} in {seen:?}");
+        }
+        for target in targets {
+            assert!(seen.contains(target), "missing {target:?} in {seen:?}");
+        }
+        assert_eq!(seen.len(), targets.len() + 2, "{seen:?}");
     }
 
     /// Every row of the file, page by page.
@@ -414,7 +437,7 @@ fn still(pid: u32, start: u64) -> bool {
 fn the_harness_log_is_read_only_through_its_last_newline() {
     use std::io::Write;
     let tmp = tempfile::tempdir().unwrap();
-    let i = Instance { dir: tmp.path().to_owned(), _tmp: tmp };
+    let i = Instance { dir: tmp.path().to_owned(), _tmp: tmp, test_tree: false };
     let mut log = std::fs::File::create(i.dir.join("harness.log")).unwrap();
     log.write_all(b"whole 1 x\ncut ").unwrap();
     assert_eq!(heads(&i), [(true, "x".into())]);
@@ -1085,9 +1108,70 @@ fn a_failing_test_leaves_no_process_behind() {
 // ---- 14.1.2: what a close ends --------------------------------------------------------
 
 use workriver_sidecar::launch::MARKER;
-use workriver_sidecar::process::{System, Table, Var};
+use workriver_sidecar::process::{Env, FileId, Holds, Linked, Listed, System, Table, Until, Var, table::{Hold, NoHold}};
 use workriver_sidecar::testing::shapes::{Shapes, left_made, made, unknown};
 use workriver_sidecar::protocol::{CloseOutcome, Process};
+
+/// T5, T9 and L3 require a complete look. Limit only the listing to this test's
+/// processes, keeping the real parent links and every read and signal through Until.
+struct TestTree(Until, u32);
+
+impl TestTree {
+    fn retain<R: Linked>(&self, rows: &mut Vec<R>) {
+        let mut tree = std::collections::HashSet::from([self.1]);
+        loop {
+            let before = tree.len();
+            for r in rows.iter() {
+                if tree.contains(&r.parent()) {
+                    tree.insert(r.pid());
+                }
+            }
+            if tree.len() == before {
+                break;
+            }
+        }
+        rows.retain(|r| tree.contains(&r.pid()));
+        let seen: Vec<_> = rows.iter().map(|r| (r.pid(), r.start())).collect();
+        eprintln!("test tree {}", serde_json::to_string(&seen).unwrap());
+    }
+}
+
+impl Table for TestTree {
+    fn listing(&self, by: Option<Instant>) -> std::io::Result<Listed> {
+        let mut listed = self.0.listing(by)?;
+        match &mut listed {
+            Listed::Whole(rows) => self.retain(rows),
+            Listed::Rows(rows) => self.retain(rows),
+        }
+        Ok(listed)
+    }
+    fn list(&self, by: Option<Instant>) -> std::io::Result<Vec<workriver_sidecar::process::Row>> {
+        let mut rows = self.0.list(by)?;
+        self.retain(&mut rows);
+        Ok(rows)
+    }
+    fn boot(&self) -> std::io::Result<String> {
+        self.0.boot()
+    }
+    fn row(&self, pid: u32) -> std::io::Result<Option<workriver_sidecar::process::Row>> {
+        self.0.row(pid)
+    }
+    fn env(&self, pid: u32, names: &[&str]) -> Env {
+        self.0.env(pid, names)
+    }
+    fn holds(&self, pid: u32, file: FileId) -> std::io::Result<Holds> {
+        self.0.holds(pid, file)
+    }
+    fn hold(&self, pid: u32) -> Result<Hold, NoHold> {
+        self.0.hold(pid)
+    }
+    fn signal(&self, hold: &Hold, sig: libc::c_int) -> std::io::Result<bool> {
+        self.0.signal(hold, sig)
+    }
+    fn signal_child(&self, pid: u32, sig: libc::c_int) -> std::io::Result<bool> {
+        self.0.signal_child(pid, sig)
+    }
+}
 
 /// The guard never ends a process it only remembers by number: a shape's file that names a
 /// pid with no start recorded by its creator (here the number of a process this test holds,
@@ -1381,12 +1465,13 @@ fn t4_a_close_after_the_harness_was_reaped_goes_by_the_markers_alone() {
 /// an empty outcome.
 fn t5_a_close_with_no_harness_ever_gives_an_empty_outcome() {
     let mut d = Daemon::start(TOKEN);
-    let i = Instance::new(1, &d.url);
+    let i = Instance::in_test_tree(&d.url);
     let mut child = i.spawn(None);
     hello(&mut d);
     d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
     d.send(&FromDaemon::Events { after: 0 });
     let o = closed(&mut d);
+    i.check_tree(&child, &[]);
     assert_eq!(o, CloseOutcome::default());
     assert!(!i.dir.join("harness.json").exists());
     assert_eq!(exits(&mut child, WAIT).and_then(|x| x.code()), Some(0));
@@ -1448,7 +1533,7 @@ fn t6_a_close_while_the_leader_is_held_ties_by_the_session_not_the_parent() {
 fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
     for lock in ["named", "unreadable", "cut short"] {
         let mut d = Daemon::start(TOKEN);
-        let i = Instance::new(1, &d.url);
+        let i = Instance::in_test_tree(&d.url);
         let (mut child, s) = spawned(&mut d, &i, &["daemon", "child"], |_| {});
         let h = harness_row(&i);
         let session = format!("s{}", h.pid);
@@ -1470,6 +1555,7 @@ fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
             _ => std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap(),
         }
         let o = close_now(&mut d);
+        i.check_tree(&child, &[(h.pid, h.start), s.of("daemon"), s.of("daemon-under"), s.of("child")]);
         let harness = h.pid;
         if lock == "named" {
             assert!(ended_as(&o, harness).is_some() && ended_as(&o, s.pid("child")).is_some(), "{lock}: {o:?}");
@@ -1492,7 +1578,7 @@ fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
     // A daemon of another directory, which names itself in its own `lock` and runs an agent
     // of its own tag with a `child`.
     let mut d = Daemon::start(TOKEN);
-    let i = Instance::new(1, &d.url);
+    let i = Instance::in_test_tree(&d.url);
     let (mut child, s) = spawned(&mut d, &i, &["foreign"], |_| {});
     let ours = marker_of(&i);
     let h = harness_row(&i);
@@ -1504,6 +1590,7 @@ fn t9_the_daemon_is_never_taken_and_another_directorys_is() {
         assert!(matches!(s.var(role, MARKER), Var::Value(v) if v != ours), "{role}");
     }
     let o = close_now(&mut d);
+    i.check_tree(&child, &[(h.pid, h.start), s.of("foreign"), s.of("fsidecar"), s.of("fharness"), s.of("foreign-child")]);
     for role in ["foreign", "fsidecar", "fharness", "foreign-child"] {
         assert!(ended_as(&o, s.pid(role)).is_some(), "{role}: {o:?}");
         assert!(!s.alive(role), "{role} outlived the close");
@@ -1617,7 +1704,15 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("--fake-harness") => std::process::exit(workriver_sidecar::testing::program::fake_harness()),
         Some("--shape") => std::process::exit(workriver_sidecar::testing::program::shape(&args[2..])),
-        Some("--host") => std::process::exit(workriver_sidecar::testing::program::host(Path::new(&args[2]), workriver_sidecar::testing::program::lock_fd(&args))),
+        Some("--host") => {
+            let dir = Path::new(&args[2]);
+            if args.get(3).is_some_and(|a| a == "--test-tree") {
+                let root = args[4].parse().unwrap();
+                let home = dir.parent().unwrap().parent().unwrap();
+                workriver_sidecar::host::tied::table_by(home, std::sync::Arc::new(move |by| Box::new(TestTree(Until(by), root))));
+            }
+            std::process::exit(workriver_sidecar::testing::program::host(dir, workriver_sidecar::testing::program::lock_fd(&args)));
+        }
         Some("--writer") => std::process::exit(writer(Path::new(&args[2]), Path::new(&args[3]))),
         _ => {}
     }
@@ -1810,14 +1905,14 @@ fn l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late() {
     let mut outcomes = Vec::new();
     for leave in [true, false] {
         let mut d = Daemon::start(TOKEN);
-        let i = Instance::new(1, &d.url);
+        let i = Instance::in_test_tree(&d.url);
         let mut child = spawn_leaving(&i, leave.then_some(LEAVE));
         bind(&mut d, vec![]);
         up(&mut d);
         d.send(&FromDaemon::Give { deliveries: vec![prompt("prompt:m1/human", 1, "closein")] });
         d.frame(WAIT, |f| matches!(f, ToDaemon::TurnEnded { .. })).expect("the turn's end");
         std::thread::sleep(Duration::from_millis(200));
-        let harness = i.harness_pid().unwrap();
+        let (harness, start) = i.harness().unwrap();
         let asked = Instant::now();
         d.send(&FromDaemon::Give { deliveries: vec![close(1)] });
         let outcome = match d.frame(WAIT, |f| matches!(f, ToDaemon::Closed { .. })) {
@@ -1825,6 +1920,7 @@ fn l3_a_leave_the_harness_cannot_take_ends_nothing_early_or_late() {
             other => panic!("{other:?}"),
         };
         let took = asked.elapsed();
+        i.check_tree(&child, &[(harness, start)]);
         // TERM 1 s after step 4 began: the harness ends at it, whatever became of `leave`.
         assert!(took < workriver_sidecar::host::CLOSE_TERM + Duration::from_millis(900), "leave {leave}: the close took {took:?}");
         assert!(outcome.ended.iter().any(|p| p.pid == harness), "{outcome:?}");
