@@ -257,9 +257,9 @@ impl<B: ChatStore, P> Chat<B, P> {
         Ok(self.b.addressed_one(OWN, read, message)?)
     }
 
-    /// The one form a message is handed in (chat.md 3.2): a head workriver writes (who said
-    /// it, with `role`, the sender's role from the records; the place; the message's id), then
-    /// the text as it is. None when the message is not here.
+    /// Workriver writes a head line (sender with `role` from the records, message id, the
+    /// record a notice is about, reply place and recipient), a blank line and the text as
+    /// it is (chat.md 3.2). None when the message is not here.
     pub fn form(&self, read: &B::View<'_>, message: &MessageId, role: Option<Role>) -> Result<Option<String>> {
         Ok(self.b.message(OWN, read, message)?.map(|m| m.form(role)))
     }

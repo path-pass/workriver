@@ -150,6 +150,26 @@ fn reply_head() {
 }
 
 #[test]
+fn reply_head_names_the_task_for_every_task_event_and_the_stored_kind_otherwise() {
+    use ts_rs::TS;
+    use workriver::work::RecordKind;
+
+    let w = World::new();
+    let intent = w.team("about").intent;
+    let mut notice = all(&w, &intent_channel(&intent)).pop().unwrap();
+    let id = workriver_unit::new_id();
+    // Walk the enum's generated wire union so a new kind is covered without another list.
+    for name in RecordKind::inline(&Default::default()).split('|') {
+        let kind: RecordKind = serde_json::from_str(name.trim()).unwrap();
+        notice.record = Some(kind.record(&id));
+        let word = if kind.is_task() { "task".to_string() } else { kind.code() };
+        let prompt = notice.form(None);
+        let head = prompt.lines().next().unwrap();
+        assert_eq!(head, format!("[workriver] from workriver · message {} · about {word} {id} · reply: --intent {intent}", notice.id), "{kind:?}");
+    }
+}
+
+#[test]
 fn reply_scope() {
     let k = keeper();
     let w = &k.w;

@@ -309,8 +309,8 @@ a card on the user's page for a minute when it denies.
 ### 5.2 With each message: the head, and the system's sentences
 
 A message reaches an agent as one head line, a blank line and its text unchanged
-([chat.md](chat.md) 3.2). In part 1 of the plan the user confirmed, `Chat::form`
-reads the message and uses `Message::form` for that one line and its body:
+([chat.md](chat.md) 3.2). `Chat::form` reads the message. `Message::form` writes both
+the head and the body.
 
 ```
 [workriver] from the user · message ID · reply: --project P --thread ROOT --to human
@@ -329,6 +329,7 @@ reads the message and uses `Message::form` for that one line and its body:
 - Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The stored kind and the page's card stay as they were.
+  In `about merge_result ID`, the id is the merge request's.
 - After the text, slice L6 adds the paths of the message's files. Nothing else is added.
 
 **Every system message is a fixed sentence with no text an agent wrote** (the user,

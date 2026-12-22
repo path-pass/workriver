@@ -40,10 +40,11 @@ pub(crate) fn beginning(text: &str) -> String {
 }
 
 impl Message {
-    /// The one form in which this message is given to an agent: a head written by workriver
-    /// (who said it, that sender's role, the place, the message's id), then the text as it
-    /// is, line breaks kept. `role` is the author's role as workriver's records say, for an
-    /// author that is an agent; never what the author claims.
+    /// An agent gets a head line written by workriver from the records (who said it, with
+    /// its role, the message's id, the record a notice is about, and the place and recipient
+    /// to reply to as `chat post` takes them), a blank line, then the text as it is, line
+    /// breaks kept. For an agent author, `role` comes from workriver's records, never from
+    /// what the author claims.
     pub fn form(&self, role: Option<Role>) -> String {
         let (who, to) = match &self.author {
             Author::Human => ("the user".to_string(), " --to human".to_string()),
