@@ -150,6 +150,7 @@ fn task_add_while_cut_off() {
             break serde_json::from_str::<Value>(&row).unwrap()["recorded"].as_str().unwrap().to_owned()
         }
         assert!(Instant::now()<until,"no decision");
+        std::thread::sleep(Duration::from_millis(100));
     };
     let kept = run(&mut agent(port,&fx.teamlead,&["kept","1"]),0);
     assert!(kept.ends_with(&format!(" recorded {id}\n")));

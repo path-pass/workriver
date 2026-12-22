@@ -87,6 +87,7 @@ pub(super) fn wait_state(s: &Serve, user: &str, id: &str, state: &str) -> Value 
         assert!(a["start_error"].is_null() && a["state"] != "closed" && a["state"] != "stopped",
             "{id} ended: {} {}",a["state"],a["start_error"]);
         assert!(Instant::now() < until,"{id} expected {state}, got {}",a["state"]);
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -134,6 +135,7 @@ fn worker_life() {
     let until = Instant::now()+Duration::from_secs(60);
     while !output_back(&s,&user,w,100).iter().any(|r| r["kind"]=="prompt" && r["body"]["text"].as_str().is_some_and(|t|t.contains("hold"))) {
         assert!(Instant::now()<until,"no prompt in the output");
+        std::thread::sleep(Duration::from_millis(100));
     }
     assert!(lead(&read).contains("hold"));
     assert!(run(&mut agent(port,&fx.manager,&read),1).contains("not_allowed"));
@@ -149,6 +151,7 @@ fn worker_life() {
                 break
             }
             assert!(Instant::now()<until,"stop not decided");
+            std::thread::sleep(Duration::from_millis(100));
         }
         if expected == "not_done" {
             let row = agent_row(&s,&user,w);
@@ -187,13 +190,18 @@ fn output_rows() {
         if limit==200 { cmd.args(["--limit","200"]); }
         let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
         socket.set_nonblocking(true).unwrap();
-        let until = Instant::now()+Duration::from_secs(10);
+        // The kernel completes connect before accept, and the CLI sets its own connect deadline.
+        // Wait for a connection, child exit or listener error.
         let mut stream = loop {
-            if let Ok((stream,_)) = socket.accept() { break stream }
+            match socket.accept() {
+                Ok((stream,_)) => break stream,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => panic!("accept failed: {e}"),
+            }
             if child.try_wait().unwrap().is_some() {
                 panic!("{}",outcome(child.wait_with_output().unwrap(),0,token.expose()));
             }
-            assert!(Instant::now()<until);
+            std::thread::sleep(Duration::from_millis(10));
         };
         stream.set_nonblocking(false).unwrap();
         let mut headers = std::io::BufReader::new(&stream).lines().map(Result::unwrap);
