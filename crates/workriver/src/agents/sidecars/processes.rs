@@ -25,6 +25,19 @@ use crate::ids::AgentId;
 /// is not given (its fact could not be read as one).
 const TRIES: usize = 5;
 
+#[derive(Default)]
+struct Failures {
+    lines: Vec<String>,
+    owners: Vec<Option<AgentId>>,
+}
+
+impl Failures {
+    fn push(&mut self, owner: Option<&AgentId>, why: String) {
+        self.lines.push(why);
+        self.owners.push(owner.cloned());
+    }
+}
+
 /// The fence of the instance directory `dir` (6.0, B5): the generation `launch.json` names, 0
 /// with none; why not, when it is there and cannot be read.
 pub(super) fn fence(dir: &Path) -> Result<u32, String> {
@@ -181,34 +194,35 @@ impl Sidecars {
     /// identified while the lock's waiter runs: its instant), a `harness.json` that cannot be read or
     /// is not whole, a harness whose running cannot be read. The harness is admitted after,
     /// with every entry ([`Ancestry`]).
-    fn dir_seen(&self, agent: &AgentId, fence: Result<u32, String>, boot: &str, table: &dyn Table, incomplete: &mut Vec<String>) -> DirSeen {
+    fn dir_seen(&self, agent: &AgentId, fence: Result<u32, String>, boot: &str, table: &dyn Table, failures: &mut Failures) -> DirSeen {
         let dir = self.dir(agent);
         let mut seen = DirSeen { agent: agent.clone(), fence, sidecar: None, left: None };
+        let mut report = |why: &str| failures.push(Some(agent), format!("agent {agent}: {why}"));
         const ACTS: &str = "an execution of the daemon acts on it: its lock and its harness were not read";
         // A reader's turn: after another reader's; none while an execution has the agent.
         let Some(mut turn) = self.exec.hands.read(agent, false) else {
-            incomplete.push(format!("agent {agent}: {ACTS}"));
+            report(ACTS);
             return seen;
         };
         match turn.try_lock(&dir) {
-            Tried::Failed(e) => incomplete.push(format!("agent {agent}: its instance lock cannot be tried: {e}")),
+            Tried::Failed(e) => report(&format!("its instance lock cannot be tried: {e}")),
             Tried::Held { waiting } => match holding(&dir) {
                 Holding::Sidecar(id) => seen.sidecar = Some(id),
                 // The lock's waiter ran at the try: the holder may be its, for an instant.
-                Holding::Nothing(_) if waiting => incomplete.push(format!("agent {agent}: {ACTS}")),
-                Holding::Nothing(why) => incomplete.push(format!("agent {agent}: its instance lock is held, by nothing identified: {why}")),
+                Holding::Nothing(_) if waiting => report(ACTS),
+                Holding::Nothing(why) => report(&format!("its instance lock is held, by nothing identified: {why}")),
             },
             Tried::Taken => {
                 let h = match HarnessFile::read_checked(&dir) {
                     Ok(h) => h,
                     Err(why) => {
-                        incomplete.push(format!("agent {agent}: {why}"));
+                        report(&why);
                         return seen;
                     }
                 };
                 let Some(h) = h.filter(|h| seen.fence.as_ref().is_ok_and(|g| *g == h.generation)) else { return seen };
                 let Some(id) = h.identity() else {
-                    incomplete.push(format!("agent {agent}: its harness record of generation {} is not whole: the harness it names, if any, is not known", h.generation));
+                    report(&format!("its harness record of generation {} is not whole: the harness it names, if any, is not known", h.generation));
                     return seen;
                 };
                 if id.boot != boot {
@@ -216,9 +230,9 @@ impl Sidecars {
                 }
                 match table.row(id.pid) {
                     Ok(Some(r)) if r.start == id.start && !r.exited && r.mine => seen.left = Some((id, r.name)),
-                    Ok(Some(r)) if r.start == id.start && !r.exited => incomplete.push(format!("agent {agent}: the harness its record names ({}) is another account's", id.pid)),
+                    Ok(Some(r)) if r.start == id.start && !r.exited => report(&format!("the harness its record names ({}) is another account's", id.pid)),
                     Ok(_) => {}
-                    Err(e) => incomplete.push(format!("agent {agent}: the harness its record names ({}) cannot be read: {e}", id.pid)),
+                    Err(e) => report(&format!("the harness its record names ({}) cannot be read: {e}", id.pid)),
                 }
             }
         }
@@ -232,8 +246,8 @@ impl Sidecars {
             let agents = self.instance_dirs()?;
             let before: Vec<Result<u32, String>> = agents.iter().map(|a| self.exec.fence(a)).collect();
             let boot = table.boot().map_err(|e| format!("the boot cannot be read: {e}"))?;
-            let mut incomplete = Vec::new();
-            let dirs: Vec<DirSeen> = agents.iter().zip(before.iter()).map(|(a, f)| self.dir_seen(a, f.clone(), &boot, &*table, &mut incomplete)).collect();
+            let mut failures = Failures::default();
+            let dirs: Vec<DirSeen> = agents.iter().zip(before.iter()).map(|(a, f)| self.dir_seen(a, f.clone(), &boot, &*table, &mut failures)).collect();
             #[cfg(feature = "stand-in")]
             {
                 // Taken out first: the gates' lock is not held while the test holds the read.
@@ -246,13 +260,13 @@ impl Sidecars {
             let rows = table.list(None).map_err(|e| format!("the processes cannot be listed: {e}"))?;
             let daemon = sweep::look(&self.s, Vec::new()).daemon.now();
             let ancestry = Ancestry::new(&rows, daemon, &boot, stops);
-            let procs = self.table(&*table, &rows, &ancestry, &boot, &mut incomplete);
+            let procs = self.table(&*table, &rows, &ancestry, &boot, &mut failures);
             let mut dirs = dirs;
             for d in &mut dirs {
                 // The harness a record names enters the list by the check every entry passes.
                 let Some((id, _)) = &d.left else { continue };
                 let admitted = match rows.iter().find(|r| r.pid == id.pid && r.start == id.start) {
-                    Some(r) => admit(&ancestry, r, &mut incomplete),
+                    Some(r) => admit(&ancestry, r, &d.agent, &mut failures),
                     // Gone since its row was read.
                     None => false,
                 };
@@ -262,7 +276,7 @@ impl Sidecars {
             }
             let after: Vec<Result<u32, String>> = agents.iter().map(|a| self.exec.fence(a)).collect();
             if before == after && self.instance_dirs()? == agents {
-                return Ok(Seen { boot, procs, dirs, incomplete });
+                return Ok(Seen { boot, procs, dirs, incomplete: failures.lines, owners: failures.owners });
             }
         }
         Err(format!("the agents' starts changed under {TRIES} reads of the processes in a row"))
@@ -271,7 +285,7 @@ impl Sidecars {
     /// The processes of one listing (`rows`) that the list takes, by our marker, each with
     /// its command's name; what could not be looked at, by name. **A candidate is admitted as
     /// a scan admits one** ([`admit`]).
-    fn table(&self, table: &dyn Table, rows: &[Row], ancestry: &Ancestry, boot: &str, incomplete: &mut Vec<String>) -> Vec<(Identity, SeenBy, String)> {
+    fn table(&self, table: &dyn Table, rows: &[Row], ancestry: &Ancestry, boot: &str, failures: &mut Failures) -> Vec<(Identity, SeenBy, String)> {
         let names = [wl::MARKER];
         let me = std::process::id();
         let mut procs = Vec::new();
@@ -279,7 +293,7 @@ impl Sidecars {
             let values = match table.env(r.pid, &names) {
                 Env::Values(v) => v,
                 Env::Failed(e) => {
-                    incomplete.push(format!("the environment of {} could not be read: {e}", r.pid));
+                    failures.push(None, format!("the environment of {} could not be read: {e}", r.pid));
                     continue;
                 }
                 // Withheld by the system, or gone: it shows nothing (6.0, A4), as at a scan.
@@ -287,7 +301,7 @@ impl Sidecars {
             };
             // Ours by its tag; a marker of another directory's tag is another start's (6.2).
             let by = values.first().cloned().flatten().and_then(|v| marker(&v).filter(|(_, _, tag)| *tag == self.s.tag).map(|(agent, generation, _)| SeenBy { agent, generation, value: v.clone() }));
-            if let Some(by) = by.filter(|_| admit(ancestry, r, incomplete)) {
+            if let Some(by) = by.filter(|by| admit(ancestry, r, &by.agent, failures)) {
                 procs.push((Identity { pid: r.pid, start: r.start, boot: boot.to_string() }, by, r.name.clone()));
             }
         }
@@ -298,12 +312,12 @@ impl Sidecars {
 /// The admission's one check (6.0, A2) for a candidate of the list: the daemon `<data>/lock`
 /// names and what stands under it are never listed, a chain stopping at the sidecars the
 /// directories showed; one of which that is not known is said, not listed.
-fn admit(ancestry: &Ancestry, r: &Row, incomplete: &mut Vec<String>) -> bool {
+fn admit(ancestry: &Ancestry, r: &Row, agent: &AgentId, failures: &mut Failures) -> bool {
     match ancestry.of(r) {
         Against::Nothing => true,
         Against::Daemon => false,
         Against::Unknown(why) => {
-            incomplete.push(format!("process {} is not listed: {why}", r.pid));
+            failures.push(Some(agent), format!("process {} is not listed: {why}", r.pid));
             false
         }
     }
