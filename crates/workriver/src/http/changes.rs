@@ -90,8 +90,16 @@ impl Changes {
 
     /// The session `token` ended (signed out): its streams end, idle or not.
     pub fn end_session(&self, token: &str) {
+        self.end(|s| s.session == token);
+    }
+
+    fn end_all(&self) {
+        self.end(|_| true);
+    }
+
+    fn end(&self, which: impl Fn(&Sub) -> bool) {
         let subs = self.subs.lock().unwrap_or_else(PoisonError::into_inner);
-        for s in subs.values().filter_map(Weak::upgrade).filter(|s| s.session == token) {
+        for s in subs.values().filter_map(Weak::upgrade).filter(|s| which(s)) {
             s.ended.store(true, Ordering::SeqCst);
             s.ready.notify_one();
         }
@@ -132,6 +140,12 @@ impl Changes {
             let c = Arc::clone(self);
             move || c.publish(kind)
         };
+        // The account and all session ends committed together, even if the
+        // terminal disconnected while the password was being set.
+        let changes = self.clone();
+        access::watch(b, Box::new(move |change| {
+            if change.account { changes.end_all(); }
+        }));
         work::watch(b, Box::new(to("work")));
         merges::watch(b, Box::new(to("merges")));
         inputs::watch(b, Box::new(to("inputs")));

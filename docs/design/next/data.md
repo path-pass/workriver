@@ -136,8 +136,9 @@ something else says so. `+u` marks a table with `updated_at`. Types are `TEXT` u
 Chat's tables ([chat.md](chat.md)) and the inputs' ([inputs.md](inputs.md)) are in it too.
 
 **`account`** — the user's account ([services.md](services.md) 4.2). One row: `name`,
-`password_hash` (made by the sign-in library). It is made, and its password set, by
-`workriver account password` on the always-on machine, through the data service.
+`password_hash` (the PHC string, including a fresh salt). Its fixed key is `user`.
+The data service makes it and sets its password through `workriver account password`
+on the always-on machine. A replacement keeps the name and creation time.
 
 **`session`** — a sign-in to the page (services.md 4.2): `account_id`, `used_at` (when it
 was last used). It is the sign-in library's credential, not a record, and the library ends

@@ -43,6 +43,7 @@ pub enum Standing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AccessChanged {
     pub tokens: bool,
+    pub account: bool,
 }
 
 /// In-memory changes that take effect with the unit, before the next writer.
@@ -65,6 +66,9 @@ pub trait Port: Backend {
     fn reaching<T, E: From<Fault>>(&self, own: Own, f: impl Fn(&mut Self::Unit<'_>) -> Result<T, E>) -> Result<T, E>;
     fn older(&self, own: Own, except: Option<&crate::ids::MachineId>) -> Option<super::Why>;
     fn change_access(&self, own: Own, unit: &mut Self::Unit<'_>, change: Change);
+
+    fn account(&self, own: Own, view: &Self::View<'_>) -> Result<Option<(String, String)>, Fault>;
+    fn save_password(&self, own: Own, unit: &mut Self::Unit<'_>, name: &str, hash: &str) -> Result<(), Fault>;
 
     /// Stores a new token. The secret is new: made from 32 random bytes.
     fn put_token(&self, own: Own, unit: &mut Self::Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault>;
@@ -89,6 +93,6 @@ pub trait Port: Backend {
     /// longer than the instance that issued it). Returns how many ended.
     fn end_sessions(&self, own: Own, unit: &mut Self::Unit<'_>, reason: &str) -> Result<usize, Fault>;
 
-    /// Calls `f` after every committed change to tokens, outside the unit.
+    /// Calls `f` after every committed change to tokens or the account, outside the unit.
     fn watch(&self, own: Own, f: Box<dyn Fn(AccessChanged) + Send + Sync>);
 }

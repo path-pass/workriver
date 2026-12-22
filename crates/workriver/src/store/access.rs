@@ -1,6 +1,5 @@
 //! The SQLite adapter of `access`'s port, in the store (code.md 4.1 rule 2): what of `access`
-//! names SQL, a table or a column. Its one table, `token` (data.md 6.1), is created here and is not
-//! registered.
+//! names SQL, a table or a column. It registers the account. The tokens are local.
 
 use rusqlite::{Connection, OptionalExtension, Result as SqlResult, params};
 use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
@@ -10,13 +9,20 @@ use crate::access::{Secret, Why};
 use crate::access::store::{AccessChanged, Bound, Change, Own, Port, Restart, Standing, Token};
 use crate::ids::{AgentId, MachineId};
 
-/// The tables `access` registers at schema version 1: none.
-pub const V1: &[Table] = &[];
+/// The tables `access` registers at schema version 1.
+pub const V1: &[Table] = &[Table {
+    name: "account",
+    columns: &["id", "created_at", "name", "password_hash"],
+    key: &["id"],
+}];
 
 /// Schema version 1 of `access`'s tables.
 pub fn v1(conn: &Connection) -> SqlResult<()> {
     conn.execute_batch(
-        "CREATE TABLE token(
+        "CREATE TABLE account(
+            id TEXT NOT NULL PRIMARY KEY CHECK(id='user'), created_at TEXT NOT NULL,
+            name TEXT NOT NULL, password_hash TEXT NOT NULL);
+         CREATE TABLE token(
             secret TEXT NOT NULL PRIMARY KEY,
             kind TEXT NOT NULL,
             agent_id TEXT,
@@ -88,6 +94,20 @@ impl Port for Sqlite {
 
     fn change_access(&self, _: Own, unit: &mut Unit<'_>, change: Change) {
         unit.raise(change);
+    }
+
+    fn account(&self, _: Own, view: &View<'_>) -> Result<Option<(String, String)>, Fault> {
+        view.conn().query_row("SELECT name, password_hash FROM account WHERE id='user'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        }).optional().map_err(fault)
+    }
+
+    fn save_password(&self, _: Own, unit: &mut Unit<'_>, name: &str, hash: &str) -> Result<(), Fault> {
+        unit.conn().execute(&format!(
+            "INSERT INTO account(id, created_at, name, password_hash) VALUES ('user', {NOW}, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash"
+        ), params![name, hash]).map_err(fault)?;
+        Ok(())
     }
 
     fn put_token(&self, _: Own, unit: &mut Unit<'_>, secret: &str, bound: &Bound) -> Result<(), Fault> {
@@ -198,5 +218,8 @@ impl Port for Sqlite {
 
 /// The one mapping from changed tables to `access`'s notice.
 fn notice(tables: &[&str]) -> Option<AccessChanged> {
-    tables.iter().any(|t| t.eq_ignore_ascii_case("token")).then_some(AccessChanged { tokens: true })
+    let changed = |name| tables.iter().any(|t| t.eq_ignore_ascii_case(name));
+    let tokens = changed("token");
+    let account = changed("account");
+    (tokens || account).then_some(AccessChanged { tokens, account })
 }

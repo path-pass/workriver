@@ -18,6 +18,7 @@
 
 pub mod chat;
 mod inventory;
+pub(crate) mod password;
 pub(crate) mod store;
 
 use std::fmt;
@@ -61,7 +62,7 @@ impl<B: Port> AccessStore for B {}
 /// The witness every port call carries.
 const O: Own = Own(());
 
-/// Only sessions, bindings, the bound sidecar's reports and W7a may
+/// Only account changes, sessions, bindings, the bound sidecar's reports and W7a may
 /// write through the stop of machines.md 7.3.
 pub(crate) fn reaching<B: AccessStore, T, E: From<Fault>>(b: &B, f: impl Fn(&mut B::Unit<'_>) -> Result<T, E>) -> Result<T, E> {
     b.reaching(O, f)

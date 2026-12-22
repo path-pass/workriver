@@ -32,3 +32,24 @@ pub fn v1(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
 pub fn schema() -> Schema {
     Schema::new(vec![Version { tables: tables(), step: v1 }]).expect("the owners' schema is well formed")
 }
+
+#[test]
+fn account_and_sessions_are_registered() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = || super::Sqlite::open_main(dir.path());
+    let account = Table { name: "account", columns: &["id", "created_at", "name", "password_hash"], key: &["id"] };
+    assert!(tables().contains(&account));
+    drop(db().unwrap());
+    drop(db().unwrap());
+
+    // Open the previous unreleased shape, which did not include the account.
+    let old = tempfile::tempdir().unwrap();
+    let previous = Schema::new(vec![Version {
+        tables: tables().into_iter().filter(|t| t.name != "account").collect(),
+        step: |conn| { for (_, step) in &MODULES[1..] { step(conn)?; } Ok(()) },
+    }]).unwrap();
+    drop(super::Sqlite::open(&old.path().join("workriver.sqlite"), &previous).unwrap());
+    let db = || super::Sqlite::open_main(old.path());
+    let Err(error) = db() else { panic!("accepted the old shape") };
+    assert!(error.to_string().contains("account"), "{error}");
+}

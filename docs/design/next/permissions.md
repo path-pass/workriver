@@ -56,7 +56,8 @@ the detail, it is named.
 
 - **The boundary (2026-12-12, «a，那个是harness该做的»).** workriver keeps an agent from
   acting as the user **through workriver's own ways: its API and its command line**. Every
-  row of this file is that, and each is a test case. workriver does **not** defend against
+  row of this file is a test case. **The exception (manager):** A1 is open to any process of the account on the always-on machine, an agent's included, and to every joined machine through its link (U9). Workriver does not separate them.
+  workriver does **not** defend against
   an agent of the user's own account that reads or writes workriver's files directly: the
   database, an agent's file, a token where a process of the account can read it.
   Isolating an agent from the account it runs under is the harness's work (its sandbox),

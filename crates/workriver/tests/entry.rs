@@ -7,6 +7,8 @@
 //! blind reviewer, each by its own token.
 
 mod node;
+#[path = "entry/account.rs"]
+mod account;
 #[path = "entry/product.rs"]
 mod product;
 #[path = "entry/harnesses.rs"]

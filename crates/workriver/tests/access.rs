@@ -41,7 +41,7 @@ fn tokens_are_local_records_and_are_noticed() {
     access::watch(n.b, Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
     access::standing(n.b, Standing::User).unwrap();
     n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
-    assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true }; 2]);
+    assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true, account: false }; 2]);
 }
 
 #[test]

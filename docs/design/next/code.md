@@ -242,7 +242,7 @@ the page service, and the machine service on every machine. Every module below b
 | `node` | None | Assembly only: opens the store, wires the modules, starts them and closes both writers on stop | `main` |
 
 - `cli` speaks only to the API: an agent's command to its machine's service, and
-  `workriver account password` to the data service's listener on `127.0.0.1`
+  `workriver account password` to the data service's socket file `api.sock`
   ([services.md](services.md) 4.2). The `host` entry is excepted.
 - `node` assembles and holds no business decision and no recovery logic.
 - A route handler does three things: takes the parameters, calls one module function, turns

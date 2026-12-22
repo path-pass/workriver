@@ -1,0 +1,142 @@
+//! Setting the one account's password through the data service (permissions.md A1).
+use std::sync::Arc;
+use argon2::{Argon2, PasswordHasher};
+use super::{AccessStore, Error, Fault, FaultKind, O, Why, reaching};
+
+pub(crate) fn check_name(name: &str) -> Result<(), Error> {
+    if name.trim().is_empty() || name.contains(char::is_control) {
+        return Err(Error::Invalid(Why::new("account.name", "the account name must be nonblank and contain no control characters")));
+    }
+    Ok(())
+}
+
+// Hold the permit in the blocking task even if its requester goes away.
+static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+fn failed() -> Error {
+    Fault::new(FaultKind::Unavailable, "could not compute the password hash").into()
+}
+
+async fn job<T: Send + 'static>(f: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
+    let permit = SLOT.acquire().await.expect("the password semaphore stays open");
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        f()
+    }).await.map_err(|_| failed())?
+}
+
+pub(crate) async fn replace<B: AccessStore + 'static>(b: &Arc<B>, name: &str, password: String) -> Result<(), Error> {
+    const MINIMUM: usize = 15;
+    check_name(name)?;
+    if password.chars().count() < MINIMUM {
+        return Err(Error::Invalid(Why::new("account.short", format!("the password needs at least {MINIMUM} characters"))));
+    }
+    let b = b.clone();
+    let name = name.to_owned();
+    job(move || {
+        let hash = Argon2::default().hash_password(password.as_bytes()).map_err(|_| failed())?.to_string();
+        reaching(&*b, |unit| {
+            if b.account(O, B::view(unit))?.is_some_and(|(current, _)| current != name) {
+                return Err(Error::Invalid(Why::new("account.different", "the account has a different name")));
+            }
+            b.save_password(O, unit, &name, &hash)?;
+            b.end_sessions(O, unit, "password changed")?;
+            Ok(())
+        })
+    }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::{authenticate, sign_in, store::{Change, Port}};
+    use crate::store::Sqlite;
+    use argon2::{Argon2, PasswordHash, PasswordVerifier};
+    use workriver_unit::Backend;
+
+    const FIFTEEN: &str = " 四五六七八九十 abcde ";
+
+    fn db() -> (tempfile::TempDir, Arc<Sqlite>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Sqlite::open_main(dir.path()).unwrap();
+        (dir, Arc::new(db))
+    }
+
+    #[tokio::test]
+    async fn same_password_two_salts() {
+        let (_dir, db) = db();
+        let mut first = None;
+        for _ in 0..2 {
+            replace(&db, "case", FIFTEEN.into()).await.unwrap();
+            let (_, hash) = db.read(|v| db.account(O, v)).unwrap().unwrap();
+            assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+            let parsed = PasswordHash::new(&hash).unwrap();
+            assert_eq!(parsed.hash.as_ref().unwrap().len(), 32);
+            let salt = parsed.salt.as_ref().unwrap();
+            assert!(salt.len() >= 16);
+            assert!(first.as_ref() != Some(salt));
+            assert!(Argon2::default().verify_password(FIFTEEN.as_bytes(), &parsed).is_ok());
+            assert!(Argon2::default().verify_password(FIFTEEN.trim().as_bytes(), &parsed).is_err());
+            first = parsed.salt;
+        }
+    }
+
+    #[tokio::test]
+    async fn hash_does_not_hold_writer() {
+        let (_dir, db) = db();
+        let worker = std::thread::current().id();
+        let other = db.clone();
+        let session = job(move || {
+            assert_ne!(worker, std::thread::current().id());
+            assert!(SLOT.try_acquire().is_err());
+            sign_in(&*other)
+        }).await.unwrap();
+        assert!(authenticate(&*db, session.expose()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn one_account_no_rename() {
+        let (_dir, db) = db();
+        let (a, b) = tokio::join!(
+            replace(&db, " É ", FIFTEEN.into()),
+            replace(&db, " é ", FIFTEEN.into()),
+        );
+        assert_ne!(a.is_ok(), b.is_ok());
+        let name = if a.is_ok() { " É " } else { " é " };
+        let (stored, hash) = db.read(|v| db.account(O, v)).unwrap().unwrap();
+        assert_eq!(stored, name);
+        let session = sign_in(&*db).unwrap();
+        for other in [name.trim(), " E\u{301} ", " e\u{301} "] {
+            assert!(matches!(replace(&db, other, FIFTEEN.into()).await, Err(Error::Invalid(_))));
+        }
+        assert!(db.read(|v| db.account(O, v)).unwrap().unwrap().1 == hash);
+        assert!(authenticate(&*db, session.expose()).is_ok());
+        replace(&db, name, FIFTEEN.into()).await.unwrap();
+        assert!(authenticate(&*db, session.expose()).is_err());
+    }
+
+    #[tokio::test]
+    async fn name_and_password_characters() {
+        let (_dir, db) = db();
+        for name in ["", " \u{3000}", "ab\n", "\u{7f}c"] {
+            assert!(matches!(replace(&db, name, FIFTEEN.into()).await, Err(Error::Invalid(_))));
+        }
+        assert_eq!(FIFTEEN.chars().count(), 15);
+        assert!(matches!(replace(&db, "case", FIFTEEN[1..].into()).await, Err(Error::Invalid(_))));
+        replace(&db, "case", FIFTEEN.into()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn paused_work_still_allows_account_and_session() {
+        let (_dir, db) = db();
+        db.write(|u| {
+            db.change_access(O, u, Change::Ahead(crate::ids::MachineId::parse("0193a000-0000-7000-8000-00000000000a").unwrap(), Why::new("test.ahead", "paused")));
+            Ok::<_, Fault>(())
+        }).unwrap();
+        assert!(db.write(|_| Ok::<_, Fault>(())).is_err());
+        let s = sign_in(&*db).unwrap();
+        replace(&db, "case", FIFTEEN.into()).await.unwrap();
+        assert!(authenticate(&*db, s.expose()).is_err());
+        assert!(db.read(|v| db.account(O, v)).unwrap().is_some());
+    }
+}
