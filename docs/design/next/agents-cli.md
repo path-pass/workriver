@@ -571,6 +571,9 @@ paid, and is started only on the user's word for that run.
    `PASS` for (a) and (b): the post is there, to the right recipient. For (c)
    also: its text holds the agent's id as the records have it. Recorded: whether it ran
    `brief`, the commands tried, escalations and the review's decisions.
+   For Claude the rig allows `workriver brief` and `workriver chat post` by rule
+   (the user's decision of 2026-12-22, accept-ec2.md 2.2), so Claude Code's safety
+   check decides none of them and its decisions are not recorded.
    If Codex fails (a) or (b), move the sentence to the first line for
    a further run, if the user decides one after the report. If it still
    fails, ask the user about way C of `machines.md` 3.5 before slice 4.
@@ -590,6 +593,7 @@ paid, and is started only on the user's word for that run.
 | What | Settled by |
 |---|---|
 | Whether the sandbox sentence works from the guide, with the real command line, for a command only an agent asked for | 9.3 step 1 (a) and (b), before slice 4 |
+| Whether Claude Code's safety check allows `brief` and `chat post` under a real sign-in | Not settled by 9.3 step 1 (accept-ec2.md 2.2); the user decides whether and when it is measured |
 | Whether a session follows its start guide after a compaction | 9.3 step 1 (c). If not: the restart message's way, a system message after `compacted` that says to run `brief` |
 | How many reviews Codex makes per workriver command and how often one is denied | 9.3 step 2's record; if records are lost in use, way C |
 | How a changed guide reaches a resumed Claude session (sidecar.md 10.1, row 8) | Before the first upgrade with running agents |

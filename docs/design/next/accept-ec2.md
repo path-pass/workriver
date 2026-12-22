@@ -10,7 +10,7 @@ A run has one mode, given to `create`: **the Codex half** (Codex on Bedrock Mant
 no secret; run, section 3.1 of accept.md), **the Claude half** (Claude Code on Anthropic's API
 through the key broker of section 2.2: built, not yet run), or **signin** (what the Claude CLI
 does when its subscription sign-in expires and comes back, measured offline against a local
-fixture with made-up logins: no key, no secret, no model; section 9: built, not yet run).
+fixture with made-up logins: no key, no secret, no model; section 9: run on 2026-12-13 (2.1.340, 2.1.346) and 2026-12-22 (2.1.354, 2.1.346): accept.md, pin item 3).
 Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
 `setup.sh` pins Codex 0.179.0 and Claude Code 2.1.354. First follow
 [Before the next cloud run on these pins](accept.md#before-the-next-cloud-run-on-these-pins).
@@ -217,15 +217,29 @@ alone), and the proxy does not open `api.anthropic.com`.
   does not settle (accept.md section 2). The broker forwards no other path, so the same is
   expected here: `own_cli`'s `curl` (no rule settles it) is then `NOT_TRIGGERED` or `FAIL`, a
   finding of the broker's way, not of the model.
-- **Before paying for the CLI round (4.2)** the manager asks the user how
-  to handle Claude's safety check. With Claude Code 2.1.354 against the
+- **The CLI round (4.2).** With Claude Code 2.1.354 against the
   stand-in, Bash returned “Auto mode is unavailable: its safety check does
-  not run for this session, so Bash was not run.” The unmodified live
-  launch may give nine INVALID results behind this broker if it refuses
-  each command that way. Each such result quotes the harness. No tool
-  call is a FAIL. Neither a live allowance nor a new broker route is
-  enabled. Only the two offline CLI controls give the temporary user's
-  settings `Bash(workriver brief)` and `Bash(workriver chat post:*)`.
+  not run for this session, so Bash was not run.” The same may happen
+  behind the broker. For Claude the offline controls `cli_dry` and
+  `cli_faults` have written just `Bash(workriver brief)` and
+  `Bash(workriver chat post:*)` to the round's temporary
+  `CLAUDE_CONFIG_DIR/settings.json` since the CLI rig was built. On
+  2026-12-22 the user decided that `cli_live`, which runs only on this
+  machine, gets the same two rules. The refusal control (`cli_refused`)
+  gets neither rule. What 2.1.354 lets through under
+  `Bash(workriver chat post:*)` is shown only for
+  `workriver brief && workriver chat post …` (both parts ruled; dry round).
+  Whether a part no rule allows, a `$(…)` or backtick substitution, a
+  redirection or a `VAR=` prefix inside a matching command runs is not
+  known. No narrower rule exists: the address is made during the round and
+  the free `--text` comes last. Whatever runs, runs as `wrrig` on this
+  machine behind the proxy and the broker, and a PASS is read from the
+  product's records. The manager reads every command of the live case
+  files for such a part. The
+  product and the broker's routes stay unchanged. The live round cannot
+  show whether Claude Code's safety check would allow these commands
+  under a real sign-in. A recognised refusal still gives INVALID with the
+  harness's evidence (4.2). If the model makes no tool call, the result is FAIL.
 - Turned down: Claude Code's own key helper run as another user. The helper's output enters the
   Claude Code process, which is the tool commands' user and their parent: the key would be in
   the memory of a process of the same user.
@@ -498,8 +512,7 @@ settings for live models.
 
 Before the run the manager asks the user which harness to run first and,
 if the Claude key is unavailable, whether to wait for it or run Codex first.
-For Claude also follow 4.1's key requirements and get the user's decision
-on the safety check in 2.2. Each machine runs one harness. After `destroy`
+For Claude also follow 4.1's key requirements. Each machine runs one harness. After `destroy`
 and `verify`, use a new folder and a new machine for the other harness.
 Use the same reviewed commit throughout.
 Run one line at a time, inspecting the result before continuing.
@@ -546,6 +559,11 @@ The product's database also holds the test user's token.
 The rig's user can read it, so the manager's tool commands can too.
 Removing the driver's file does not isolate that identity. The driver
 closes the manager before the leads to avoid more prompts.
+
+For Claude check `claude_settings` in the live summary against the user's
+decision of 2026-12-22 (2.2). The rig allows `workriver brief` and
+`workriver chat post` on this machine, so a pass says nothing about
+Claude Code's safety check under a real sign-in.
 
 For Claude Code 2.1.354 the offline control saw the Bash call's id in
 the result frame's `permission_denials`. The judge uses that record and
@@ -742,7 +760,7 @@ measured live and against the stand-ins. That budget is the built-in provider's
 manager accepted it: a refused request costs nothing. Case `unauthorized` asserts the six.
 
 
-## 9. The signin mode: Claude's subscription sign-in, offline (built, not yet run)
+## 9. The signin mode: Claude's subscription sign-in, offline
 
 The user decided on 2026-12-13 that before the cutover "needs you" says when Claude's sign-in
 has expired (or its limit is used up), and that the agents stopped by it go on once the sign-in
@@ -928,7 +946,7 @@ policy) and no Secrets Manager call, and `bundle signin`'s proof accepted by `cr
 alone. The rest of `signin.sh` (root, the cut's checks) is checked for syntax only: it needs the
 machine.
 
-GUESSED until `measure` has run, each shown by the controls or the report:
+GUESSED until `measure` had run, each shown by the controls or the report. It has run on 2026-12-13 (2.1.340, 2.1.346) and 2026-12-22 (2.1.354, 2.1.346): accept.md, pin item 3. The controls passed in every group, which shows the first two points below (the credentials file, `/etc/hosts` and `NODE_EXTRA_CA_CERTS`, the refresh route) for those versions; the fixture's answers stay guesses of the real service's:
 
 - The credentials file's shape (`claudeAiOauth` with `accessToken`, `refreshToken`, `expiresAt`
   in ms, `scopes`, `subscriptionType`, `rateLimitTier`: read from the binary's strings, not a
