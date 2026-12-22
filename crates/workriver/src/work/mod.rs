@@ -485,7 +485,7 @@ impl<B: WorkStore + ProjectsStore + MergesStore> Work<'_, B> {
         })
     }
 
-    /// W10 `intent edit --lead-harness/--lead-model`: draft.
+    /// W10 `intent lead --harness H [--model M]`: draft.
     pub fn set_lead(&self, c: &Caller<'_, B>, id: &IntentId, lead: &Model) -> Result<(), Error> {
         self.intent_write(c, id, Action::IntentLeadModel, |unit, _, row, mut intent| {
             draft(row, &intent)?;

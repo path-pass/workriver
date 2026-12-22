@@ -69,7 +69,7 @@ fn message(m: Message) -> String {
     text
 }
 
-fn body(text: &mut String, raw: &str) {
+pub(super) fn body(text: &mut String, raw: &str) {
     for line in raw.split(['\n','\r','\u{85}','\u{2028}','\u{2029}']) {
         text.push_str("\n  | ");
         text.extend(line.chars().filter(|c| !c.is_control() || *c == '\t'));

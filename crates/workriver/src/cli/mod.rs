@@ -3,6 +3,7 @@ mod brief;
 mod chat;
 pub(crate) mod client;
 mod guide;
+mod manager;
 use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
@@ -23,6 +24,10 @@ pub enum Command {
     Guide { name: Option<guide::Name> },
     #[command(subcommand)]
     Chat(chat::Command),
+    #[command(subcommand)]
+    Todo(manager::Todo),
+    #[command(subcommand)]
+    Intent(manager::Intent),
     /// Show your commands kept on this machine.
     Kept {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
@@ -37,6 +42,8 @@ impl Command {
             Self::Guide { name } => out.write_all(guide::text(name).as_bytes()).or_else(output_error),
             Self::Brief => brief::print(request("/api/brief", None)?, &mut out),
             Self::Chat(command) => command.run(&mut out),
+            Self::Todo(command) => command.run(&mut out),
+            Self::Intent(command) => command.run(&mut out),
             Self::Kept { n } => kept(n, &mut out),
         }
     }
