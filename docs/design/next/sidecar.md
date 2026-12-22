@@ -816,6 +816,12 @@ entry(id TEXT PRIMARY KEY,           -- the delivery's id
       at TEXT NOT NULL)
 ```
 
+The manager chose one more key in `meta`, `input:<generation>` with value `1`.
+At the first `Echo` matching the message begun, the sidecar commits it once,
+by the same single insert as the file's identity. It belongs to the start.
+It gives no delivery a result (4.2) and adds no event (4.3). The format stays
+3 and a file from before this change needs no migration (5.1).
+
 **An entry is the agent's, not one start's** ([delivery.md](delivery.md) R7): its key is
 the delivery's id alone, and every start of the agent reads and writes the same rows.
 
@@ -988,8 +994,9 @@ with it. The agent's next start opens the same file ([delivery.md](delivery.md) 
 to-do message goes on; a begun message or answer without evidence ends `unknown`, a begun
 stop `effect`, a close of the start that is over `effect`; a to-do stop or
 answer of the start that is over ends `not_done`; each is stated. **Of a start before it
-a start reads the entries, and for a resumed session the `launch` and `prompt` rows that
-say which guide the session has (5.1); nothing else.** The events of a dead start are not judged;
+a start reads the entries, the `launch` rows and input marks for the session asked
+for, and for a resumed session the `launch` and `prompt` rows that say which guide
+it has (5.1).** The events of a dead start are not judged;
 `harness.json` and `launch.json` are records of processes and are read as before, and
 which processes a dead start left is found by the marker alone (6.0). **The data service
 or the connection lost while the sidecar lives**: it goes on, and when it is bound again
@@ -1232,15 +1239,17 @@ record, the turns, the situation and the notices.
   0.1 s). If it fails, or with no `resume`: `thread/start {cwd, model?, …}`. "Up" is the
   reply: `session` is the thread id, `runs_model` the model it names. A resume that fell
   back to a new thread is "up" with the new session and `resumed: false` in `launch`.
-- **A session created here and never given a prompt is not resumed, for every harness.**
-  The sidecar knows it from its own file (`file::load`'s `Loaded.fresh`): a `launch` row
-  that names the session records `resumed: false`, and no generation whose `launch` row
-  names it wrote a `prompt` row. A `launch` row that resumed it, or does not say, creates
-  nothing. Then `host::resumable` clears the launch's `resume` before the core and the
-  adapter are made from it: the harness starts a new session and "up" says
-  `resumed: false`, as the fall back above; the agent's row takes the session the sidecar
-  reports, as at every start. Such a session holds no conversation, so none is lost. Why
-  Claude needs it: 5B.2.
+- **For every harness, a session created here is fresh until the file shows that
+  the harness took input.** A `launch` naming it with `resumed: false` shows it
+  was created here. An input mark (4.1) in any generation whose `launch` names
+  it shows it was used. For older starts a prompt entry of that generation
+  ending `effect` or `not_done` with `no_output` proves the same thing. Both
+  require a matching `Echo`. An outright refusal proves no such thing. A
+  `prompt` row precedes the write and `unknown` says nothing about receipt.
+  For a fresh session (`Loaded.fresh`), `host::resumable` clears `resume` before
+  making the core and adapter. The harness starts a new session and "up" says
+  `resumed: false`. For Codex this skips a resume that could itself fall back
+  to a new thread. Why Claude needs it is in 5B.2.
 - **A `thread/start` that Codex refuses is the launch's failure, and its reason is
   Codex's own message, whole** (`Failed {reason}`, section 10; 2.7 shows a failed
   launch with its reason). **Whatever the error is**: the adapter forwards Codex's
@@ -1999,16 +2008,22 @@ read) is begun, never written again (delivery.md R5); the CLI does not run a UUI
 the next prompt. A turn's end is only its `result`: a crash before it leaves the message as
 5.6 says for every harness.
 
-### 5B.2 A resume only of a session a message was begun in
+### 5B.2 A session that took no input
 
 A session that took no input leaves no file, and its resume fails before the handshake
 (f2). The adapter does no I/O and cannot know; the sidecar does, from its own file, by the
 rule of 5.1 for every harness: a session created here and never given a prompt is not
 resumed, and a new one starts. A session this file did not create (a manager's session
 moved here, resumed here, never given a prompt here) is resumed as before and, when its file
-is not on this machine, fails with Claude's words; the user starts the agent anew. Left: a message begun whose prompt the CLI
-never read (it died first) makes a session that fails the same way at each start, until the
-user starts the agent anew.
+is not on this machine, fails with Claude's words; the user starts the agent anew.
+
+If a start dies between the first prompt's `begun` and its write, the next
+start opens a new session. Once the matching `started` (5B.1) has made the
+input mark durable, it resumes the session even before any model output.
+Left: if the CLI took the first prompt but the sidecar died before the mark
+committed, even after receiving the `Echo`, the next start opens a new session
+and can lose that first prompt. In either case the unfinished delivery ends
+`unknown` and is never written again.
 
 ### 5B.3 Items
 
@@ -3337,6 +3352,8 @@ section 5). What is Codex's of it:
   session and a new one alike.
 
   > You were restarted: run `workriver brief`. workriver tried to end what your previous start left running: check what is still running and start again what you need.
+
+  The message is a prompt like any other: the session it ran in is resumed at the next start (5.1).
 
   The message does not say more than the sweep did: it may have left processes `alive`
   or `unverifiable`, and some are out of its reach (below), so a port or a file may

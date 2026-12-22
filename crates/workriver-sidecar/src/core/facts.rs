@@ -153,6 +153,10 @@ impl Core {
         if self.message.as_ref().is_none_or(|m| m.id != entry) {
             return self.log(format!("an echo of {entry:?}, which is not the message begun"));
         }
+        if !self.took_input {
+            self.took_input = true;
+            self.effects.push(super::Effect::MarkInput(self.launch.generation));
+        }
         if !self.harness_turns.contains_key(h) {
             self.harness_turn(h);
         }

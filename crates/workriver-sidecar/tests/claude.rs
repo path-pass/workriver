@@ -203,6 +203,40 @@ fn the_command_at_a_start_and_at_a_resume() {
     assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--resume", "s-old"]));
 }
 
+/// A queued prompt alone gives no session to resume (5B.2). Once Claude names our
+/// write as started, keep the session even if no model output followed.
+#[test]
+fn only_a_started_prompt_gives_claude_a_session_to_resume() {
+    for started in [true, false] {
+        let mut x = rig(launch(None, None, None));
+        x.up();
+        let session = x.rows("launch")[0].body["session"].as_str().unwrap().to_owned();
+        x.prompt("prompt:m1/human", "hello");
+        let uuid = x.uuid();
+        x.lifecycle("queued", &uuid);
+        if started {
+            x.lifecycle("started", &uuid);
+        }
+        let Lines { r, _dir } = x;
+        drop(r);
+        let mut l = launch(Some(&session), None, None);
+        l.generation = 2;
+        let mut next = Rig::hosted(&_dir.path().join("output.sqlite"), l, |l| Box::new(Claude::new(l)));
+        next.step(Input::Connected);
+        let command = next.give(vec![]).into_iter().find_map(|e| match e {
+            Effect::StartHarness(c) => Some(args(&c)),
+            _ => None,
+        }).expect("the next start");
+        if started {
+            assert_eq!(command, line_with(&["--resume", &session]));
+        } else {
+            let id = command.last().unwrap();
+            assert_eq!(command, line_with(&["--session-id", id]));
+            assert_ne!(id, &session);
+        }
+    }
+}
+
 /// "Up" at the handshake's answer, before any input (5A.3 row 2): the session given on the
 /// command line, the version, the model the launch names resolved by the handshake's `models`
 /// (none named: `default`'s; one no entry names: as given), the guide's hash for a new session;

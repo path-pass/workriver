@@ -387,6 +387,60 @@ fn a_new_start_ends_what_the_last_began_unknown() {
     assert_eq!(r.prompt_writes(M1), 0);
 }
 
+/// Perform only the effects before the cut. In particular a received Echo
+/// whose mark never reached disk must not change the next launch.
+#[test]
+fn a_restart_resumes_only_after_the_first_prompts_echo_is_durable() {
+    for (cut, used) in [("before write", false), ("before echo commit", false), ("after echo commit", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("output.sqlite");
+        let hosted = |generation, requested: &str, expected: Option<&str>| {
+            let mut launch = workriver_sidecar::testing::launch(generation, std::path::Path::new("/nonexistent"), "ws://127.0.0.1:1/api/sidecar", dir.path());
+            launch.resume = Some(requested.to_owned());
+            Rig::hosted(&path, launch, |effective| {
+                assert_eq!(effective.resume.as_deref(), expected, "{cut}: generation {generation}");
+                Box::new(fake::Fake::default())
+            })
+        };
+        up_on(&mut Rig::on(&path, 1), "s0", None);
+        let mut second = hosted(2, "s0", None);
+        second.up();
+        let notice = prompt(M1, 1, "Restart notice");
+        let effects = second.feed(Input::Frame(FromDaemon::Give { deliveries: vec![notice.clone()] }));
+        let write = effects.iter().position(|e| matches!(e, Effect::Write { entry: Some(id), .. } if id == M1)).expect("the notice write");
+        for e in &effects[..write] {
+            second.perform(e);
+        }
+        assert_eq!(kept(&second, M1), "begun");
+        assert!(prompts(&second).is_empty());
+        if cut != "before write" {
+            for e in &effects[write..] {
+                second.perform(e);
+            }
+            second.wrote(M1);
+            second.harness(json!({"t": "started", "turn": "h1"}));
+            let echo = json!({"t": "echo", "turn": "h1", "id": M1});
+            if used {
+                second.harness(echo);
+            } else {
+                second.feed(Input::Line(echo.to_string().into_bytes()));
+            }
+        }
+        drop(second);
+
+        let mut third = hosted(3, "s1", used.then_some("s1"));
+        let session = if used { "s1" } else { "s2" };
+        up_on(&mut third, session, None);
+        let launch = rows_of(&third, false).into_iter().find(|r| r.generation == 3 && r.kind == "launch").expect("generation three is up");
+        assert_eq!(launch.body["session"], session, "{cut}");
+        assert_eq!(launch.body["resumed"], used, "{cut}");
+        assert_eq!(kept(&third, M1), "unknown", "{cut}");
+        third.give(vec![notice, prompt(M2, 2, "Next restart notice")]);
+        assert_eq!(third.states(M1).last().map(String::as_str), Some("unknown"), "{cut}");
+        assert_eq!(prompts(&third), vec![M2], "{cut}");
+    }
+}
+
 #[test]
 fn a_stop_of_a_start_that_is_over_is_not_done() {
     let mut r = Rig::new(2);
@@ -463,6 +517,25 @@ fn one_settling_for_every_way_the_process_went() {
 }
 
 // ---- a message (sidecar.md 4.4; delivery.md section 5) ----------------------------------
+
+#[test]
+fn only_the_first_matching_echo_marks_a_generation() {
+    let mut r = Rig::new(2);
+    r.up();
+    r.give(vec![prompt(M1, 1, "one"), prompt(M2, 2, "two")]);
+    let marks = |r: &Rig| r.effects.iter().filter_map(|e| match e {
+        Effect::MarkInput(g) => Some(*g),
+        _ => None,
+    }).collect::<Vec<_>>();
+    r.harness(json!({"t": "echo", "id": M2, "turn": "h1"}));
+    assert!(marks(&r).is_empty());
+    r.runs("h1");
+    assert_eq!(marks(&r), [2]);
+    runs(&mut r, "h1", M1);
+    runs(&mut r, "h2", M2);
+    assert_eq!(kept(&r, M2), "effect");
+    assert_eq!(marks(&r), [2]);
+}
 
 /// N4.
 #[test]

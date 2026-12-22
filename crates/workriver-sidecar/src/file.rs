@@ -2,7 +2,8 @@
 //! **[one-way]**, one per agent across its generations, written by its sidecar alone and read
 //! by anyone through [`Reader`], read-only.
 //!
-//! Two tables. `event`: what the harness did and what the sidecar decided, in `seq` order,
+//! `meta`: the format, the file's identity and which generations took input.
+//! `event`: what the harness did and what the sidecar decided, in `seq` order,
 //! which is the order of what the sidecar reports (D9); beside each row's mapped `body`, the
 //! harness's frame as it came (`raw`, decision 98). `entry`: one row per delivery of the
 //! agent, across its starts, in the three states of 4.2 (written by [`Tx::entries`]).
@@ -283,8 +284,8 @@ pub struct Loaded {
     /// resume. A row that cannot be read is none of them (B3).
     pub guide: Option<String>,
     /// The session this generation was asked to resume was created by a generation of this
-    /// file (its `launch` row records `resumed: false`) and no generation that ran it wrote a
-    /// `prompt` row: it holds no conversation, and it is not resumed (5.1). False for a session
+    /// file (its `launch` row records `resumed: false`) and no generation that ran it
+    /// recorded taking input, so it is not resumed (5.1). False for a session
     /// this file did not create.
     pub fresh: bool,
 }
@@ -392,6 +393,12 @@ impl Writer {
         Ok((Writer { conn }, loaded))
     }
 
+    /// Like the file's identity, a single committed insert. No event or entry changes.
+    pub(crate) fn mark_input(&mut self, generation: u32) -> rusqlite::Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('input:' || ?1, '1')", [generation])?;
+        Ok(())
+    }
+
     /// Commits one transaction: durable when this returns `Ok`.
     pub fn commit(&mut self, tx: &Tx) -> rusqlite::Result<()> {
         let t = self.conn.transaction()?;
@@ -496,7 +503,7 @@ fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::R
         }
     }
     let fresh = match resume {
-        Some(session) => fresh(conn, session)?,
+        Some(session) => fresh(conn, session, &entries)?,
         None => false,
     };
     let guide = match resume {
@@ -506,25 +513,29 @@ fn load(conn: &Connection, generation: u32, resume: Option<&str>) -> rusqlite::R
     Ok(Loaded { head: head as u64, file, first, entries, rows, guide, fresh })
 }
 
-/// Whether `session` was created here and never given a prompt: a `launch` row of this file
-/// that names it records `resumed: false` (a launch that resumed it, or says nothing of it,
-/// creates nothing), and none of the generations whose `launch` row names it wrote a `prompt`
-/// row. A row that cannot be read names nothing (B3).
-fn fresh(conn: &Connection, session: &str) -> rusqlite::Result<bool> {
+/// A prompt row precedes the write. Only a matching echo shows the harness took it.
+/// Before the mark existed, two prompt results required that echo (5.1).
+fn fresh(conn: &Connection, session: &str, entries: &[Entry]) -> rusqlite::Result<bool> {
     let mut launches = conn.prepare("SELECT seq, generation, turn, kind, at, body, NULL FROM event WHERE kind = 'launch' ORDER BY seq DESC")?;
-    let mut prompted = conn.prepare("SELECT EXISTS(SELECT 1 FROM event WHERE kind = 'prompt' AND generation = ?1)")?;
+    let mut marked = conn.prepare("SELECT EXISTS(SELECT 1 FROM meta WHERE key = 'input:' || ?1)")?;
     let mut created = false;
+    let mut generations = std::collections::HashSet::new();
     for row in launches.query_map([], row_of)? {
         let Some(row) = row? else { continue };
         if row.body.get("session").and_then(Value::as_str) != Some(session) {
             continue;
         }
-        if prompted.query_row([row.generation], |r| r.get::<_, bool>(0))? {
+        if marked.query_row([row.generation], |r| r.get::<_, bool>(0))? {
             return Ok(false);
         }
+        generations.insert(row.generation);
         created |= row.body.get("resumed") == Some(&Value::Bool(false));
     }
-    Ok(created)
+    Ok(created && !entries.iter().any(|e| {
+        e.kind == EntryKind::Prompt
+            && matches!(e.state, EntryState::Ended(EntryResult::Effect | EntryResult::NotDone(NotDone::NoOutput)))
+            && e.generation.is_some_and(|g| generations.contains(&g))
+    }))
 }
 
 /// [`Reader::item`]'s read: its expression is `event_item`'s, so that the index answers it.
@@ -1055,10 +1066,8 @@ mod tests {
         assert_eq!(guide(&conn, "other").unwrap(), None);
     }
 
-    /// A session is fresh when a `launch` row of this file names it and no generation of
-    /// those rows wrote a `prompt` row: then it is not resumed, and no guide is read for it.
-    /// A prompt in any of its generations, an older one included, makes it not fresh; a
-    /// session no `launch` row names (started on another machine) is not fresh either.
+    /// In a file from before the first Echo was recorded, only prompt results that
+    /// needed a matching Echo show that the harness took input, even in an older start.
     #[test]
     fn a_session_started_here_and_never_prompted_is_fresh() {
         let dir = tempfile::tempdir().unwrap();
@@ -1068,8 +1077,13 @@ mod tests {
         let insert = |generation: u32, kind: &str, body: Value| {
             conn.execute("INSERT INTO event (generation, turn, kind, at, body) VALUES (?1, 0, ?2, 't', ?3)", params![generation, kind, body.to_string()]).unwrap();
         };
-        insert(1, "launch", serde_json::json!({"session": "s1", "guide": "g1", "resumed": false}));
-        insert(1, "prompt", serde_json::json!({"id": "a", "text": "x"}));
+        let prompt = |generation, session: &str, result: &str, reason: Option<&str>| {
+            insert(generation, "launch", serde_json::json!({"session": session, "resumed": false, "guide": "g1"}));
+            insert(generation, "prompt", serde_json::json!({"id": session, "text": "x"}));
+            conn.execute("INSERT INTO entry (id, kind, order_no, no, void, state, result, reason, generation, turn, at)
+                          VALUES (?1, 'prompt', 1000, 1, 0, 'ended', ?2, ?3, ?4, 1, 't')", params![session, result, reason, generation]).unwrap();
+        };
+        prompt(1, "s1", "effect", None);
         insert(2, "launch", serde_json::json!({"session": "s1", "resumed": true}));
         insert(3, "launch", serde_json::json!({"session": "s3", "guide": "g3", "resumed": false}));
         insert(4, "launch", serde_json::json!({"session": "s3", "resumed": true}));
@@ -1079,13 +1093,19 @@ mod tests {
         // whose row does not say how it began.
         insert(6, "launch", serde_json::json!({"session": "moved", "resumed": true}));
         insert(7, "launch", serde_json::json!({"session": "unsaid"}));
-        let loaded = |resume: Option<&str>| Writer::resuming(&path, 9, resume).unwrap().1;
+        prompt(8, "quiet", "not_done", Some("no_output"));
+        prompt(9, "refused", "not_done", Some("refused"));
+        prompt(10, "lost", "unknown", None);
+        let loaded = |resume: Option<&str>| Writer::resuming(&path, 11, resume).unwrap().1;
         let s3 = loaded(Some("s3"));
         assert!(s3.fresh);
         assert_eq!(s3.guide, None, "a fresh session's guide is not read");
         let s1 = loaded(Some("s1"));
         assert!(!s1.fresh, "a prompt in an older generation of the session");
         assert_eq!(s1.guide.as_deref(), Some("g1"));
+        assert!(!loaded(Some("quiet")).fresh);
+        assert!(loaded(Some("refused")).fresh);
+        assert!(loaded(Some("lost")).fresh);
         assert!(!loaded(Some("elsewhere")).fresh, "a session no launch row of this file names");
         assert!(!loaded(Some("moved")).fresh, "a session this file only resumed was not created here");
         assert!(!loaded(Some("unsaid")).fresh, "a row that does not say resumed: false creates nothing");
