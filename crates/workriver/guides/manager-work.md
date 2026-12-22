@@ -2,7 +2,7 @@ Start a to-do or create an intent. Give the team its rules in the intent's brief
 
 ```sh
 workriver todo start "$D"
-workriver intent delegate "$I" --machine "$M" --brief-file "$RULES"
+workriver intent delegate "$I" --machine "$MACHINE" --brief-file "$RULES"
 workriver chat post --intent "$I" --to teamlead --text "$ANSWER"
 workriver intent done "$I"
 ```

@@ -630,7 +630,9 @@ harness, with tokens issued through the real entry for the four kinds of agent.
 ### 9.2 Rust, the guides
 
 - Each command example parses against the command tree with its quoted placeholders
-  filled in. The checks cover inline commands and here-documents.
+  filled in. Each id must name the right kind of record. The checks cover inline
+  commands, fenced and indented examples and here-documents. The manager chose
+  to check option names in prose against the tree and leave verbs in prose to review.
 - Every guide is within its word budget; none holds a word of section 7's item 2.
 - README 9.1 item 12's assertion over the tree's help and every guide.
 - `guide` prints with no token and no service listening: it makes no request.

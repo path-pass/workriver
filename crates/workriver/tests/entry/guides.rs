@@ -66,11 +66,19 @@ fn guide_help_and_removed_commands() {
 // A bare variable or broken quote is an error even when its value has no spaces.
 fn parse(line: &str) -> Result<(),String> {
     if !line.starts_with("workriver ") { return Err(line.into()) }
-    let id = TaskId::new();
+    // Clap checks id syntax. Distinct values also let us check which record each
+    // argument names, including repeated options such as --after.
+    let tasks = &["task","reviews","after"][..];
+    let messages = &["message","thread","before"][..];
+    let ids = [
+        ("T",tasks), ("REVIEW",tasks), ("M",messages), ("ROOT",messages),
+        ("I",&["intent"]), ("P",&["project"]), ("L",&["line"]), ("A",&["agent"]),
+        ("R",&["repository"]), ("D",&["todo"]), ("F",&["finding","cause"]),
+        ("Q",&["request"]), ("MACHINE",&["machine"]),
+    ].map(|(name,fields)| (name,fields,workriver_unit::new_id()));
     let mut args = Vec::new();
     for word in line.split_whitespace() {
         let arg = match word.strip_prefix("\"$").and_then(|w| w.strip_suffix('"')) {
-            Some("I"|"P"|"T"|"M"|"ROOT"|"L"|"A"|"R"|"D"|"F"|"Q"|"REVIEW") => id.as_str(),
             Some("G"|"N") => "1",
             Some("B") => "feat/sample",
             Some("BASE_BRANCH") => "main",
@@ -78,12 +86,30 @@ fn parse(line: &str) -> Result<(),String> {
             Some("H"|"NAME") => "sample",
             Some("FILE"|"CHECK"|"RESULT"|"NOTE"|"SUMMARY"|"RULES"|"ANSWER"|"TITLE"|"DIR"|
                 "JOB"|"FIX"|"HANDOFF"|"REASON") => "a value with spaces",
+            Some(key) => ids.iter().find(|(name,_,_)| *name == key)
+                .ok_or_else(|| format!("unknown placeholder: {word}"))?.2.as_str(),
             None if !word.contains(['$', '"', '\'', '<', '>']) => word,
             _ => return Err(format!("unknown placeholder or quoting: {word}")),
         };
         args.push(arg);
     }
-    tree().try_get_matches_from(args).map(|_|()).map_err(|e|e.to_string())
+    let parsed = tree().try_get_matches_from(args).map_err(|e|e.to_string())?;
+    let mut cmd = &parsed;
+    while let Some((_,sub)) = cmd.subcommand() { cmd = sub; }
+    for key in cmd.ids().map(|k|k.as_str()) {
+        if !ids.iter().any(|(_,fields,_)|fields.contains(&key)) { continue }
+        for value in cmd.get_raw(key).unwrap() {
+            if !ids.iter().any(|(_,fields,id)|fields.contains(&key) && value == id.as_str()) {
+                return Err(format!("wrong id for {key}: {line}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn has_option(cmd: &clap::Command, name: &str) -> bool {
+    cmd.get_arguments().any(|arg|arg.get_long()==Some(name))
+        || cmd.get_subcommands().any(|sub|has_option(sub,name))
 }
 
 fn check(text: &str, limit: usize, examples: usize) -> Result<usize,String> {
@@ -92,22 +118,30 @@ fn check(text: &str, limit: usize, examples: usize) -> Result<usize,String> {
     if let Some(word) = forbidden(text) { return Err(format!("forbidden: {word}")) }
     let mut count = 0;
     let mut lines = text.lines();
+    let mut fenced = false;
     while let Some(line) = lines.next() {
-        if line == "```sh" {
-            loop {
-                let line = lines.next().ok_or("unclosed example")?;
-                if line == "```" { break }
-                if let Some(cmd) = line.strip_suffix(" <<'END'") {
-                    if !cmd.ends_with(" -") || !lines.any(|l| l=="END") { return Err(line.into()) }
-                    parse(cmd)?;
-                } else { parse(line)?; }
-                count += 1;
-            }
+        if line == "```sh" && !fenced { fenced = true; continue }
+        if line == "```" && fenced { fenced = false; continue }
+        if fenced || line.starts_with("    workriver ") {
+            let line = if fenced { line } else { &line[4..] };
+            if let Some(cmd) = line.strip_suffix(" <<'END'") {
+                let end = if fenced { "END" } else { "    END" };
+                if !cmd.ends_with(" -") || !lines.any(|l|l==end) { return Err(line.into()) }
+                parse(cmd)?;
+            } else { parse(line)?; }
+            count += 1;
         } else {
             if line.starts_with("workriver ") && !line.starts_with("workriver started you.") {
                 parse(line)?;
             }
-            for code in line.split('`').skip(1).step_by(2) {
+            for (i,code) in line.split('`').enumerate() {
+                if i % 2 == 0 {
+                    for name in code.split_whitespace().filter_map(|w|w.strip_prefix("--")) {
+                        let name = name.trim_end_matches(['.',',',';',':']);
+                        if !has_option(&tree(),name) { return Err(format!("unknown option: --{name}")) }
+                    }
+                    continue
+                }
                 match code {
                     "workriver kept N" => parse("workriver kept 1")?,
                     "workriver chat post" => parse("workriver chat post --intent \"$I\" --to human --file -")?,
@@ -118,6 +152,7 @@ fn check(text: &str, limit: usize, examples: usize) -> Result<usize,String> {
             }
         }
     }
+    if fenced { return Err("unclosed example".into()) }
     if count != examples { return Err(format!("{count} examples, expected {examples}")) }
     Ok(words)
 }
@@ -157,4 +192,32 @@ fn guide_mutations() {
         format!("{}{sample}","extra ".repeat(20))] {
         assert!(check(&bad,20,1).is_err(),"{bad}");
     }
+}
+
+#[test]
+fn guide_id_arguments() {
+    let wrong = [
+        r#"workriver task assign "$A" "$T""#,
+        r#"workriver finding decide "$T" accept"#,
+        r#"workriver merge request "$Q" --branch "$B" --sha "$SHA""#,
+        r#"workriver intent delegate "$I" --machine "$M""#,
+        r#"workriver task add "$I" --kind implement --title "$TITLE" --file "$JOB" --after "$T" --after "$A""#,
+    ];
+    for cmd in wrong {
+        assert!(parse(cmd).unwrap_err().starts_with("wrong id for "),"{cmd}");
+    }
+}
+
+#[test]
+fn guide_prose_options() {
+    assert!(check("Use --after for a dependency.",20,0).is_ok());
+    assert!(check("Use --afterwards for a dependency.",20,0).is_err());
+    assert!(check("Start a worker, then run workriver task hand --out.",20,0).is_err());
+}
+
+#[test]
+fn guide_indented_commands() {
+    assert!(check("    workriver task deliver --bogus",20,0).unwrap_err().contains("--bogus"));
+    assert!(check("    workriver task show \"$T\"",20,1).is_ok());
+    assert!(check("    workriver task show \"$T\" --bogus",20,1).is_err());
 }
