@@ -484,7 +484,10 @@ fn a_review_names_a_full_lowercase_commit() {
     let review = w.task(&t, Kind::Review, None);
     work.start_task(&t.tl, &review).unwrap();
     let deliver = |id: &str| work.deliver(&t.tl, &review, &Delivery { reviewed_sha: Some(id.into()), ..note("checked") });
-    for bad in ["abc123", "HEAD", &"A".repeat(64), &"g".repeat(40), &format!("{}\n", "a".repeat(40))] {
+    for bad in [
+        "abc123", "HEAD", &"A".repeat(64), &"g".repeat(40), &format!("{}\n", "a".repeat(40)),
+        &"a".repeat(39), &"a".repeat(41), &"a".repeat(63), &"a".repeat(65),
+    ] {
         invalid(deliver(bad), "reviewed commit must be a full id (40 or 64 lowercase hex digits)");
     }
     let id = "abcd1234".repeat(5);

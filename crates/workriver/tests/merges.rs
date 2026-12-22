@@ -48,7 +48,10 @@ fn both_merge_commits_need_full_ids() {
     let line = closed_line(&w, &t, &w.remote);
     let m = w.merges();
     let id = m.request(&t.tl, &line, "feat/x", &sha("candidate")).unwrap();
-    for bad in ["abc123", "HEAD", &"A".repeat(40), &"z".repeat(40), &format!("{}\n", "a".repeat(40))] {
+    for bad in [
+        "abc123", "HEAD", &"A".repeat(40), &"z".repeat(40), &format!("{}\n", "a".repeat(40)),
+        &"a".repeat(39), &"a".repeat(41), &"a".repeat(63), &"a".repeat(65),
+    ] {
         invalid(m.request(&t.tl, &line, "feat/x", bad), "candidate commit must be a full id (40 or 64 lowercase hex digits)");
         invalid(m.done(&t.tl, &id, bad, Way::Other), "resulting commit must be a full id (40 or 64 lowercase hex digits)");
     }
