@@ -613,3 +613,59 @@ fn expired_upload_and_etag() {
     assert_eq!(cached(), 401);
     seeded::stop();
 }
+
+fn stream_at(r: &Rig, now: std::time::SystemTime) -> (Secret, axum::body::BodyDataStream) {
+    use futures_util::StreamExt;
+    workriver_unit::seeded::start(1, now);
+    let user = access::sign_in(r.w.n.b).unwrap();
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let response = r.rt.block_on(page.call(request("GET", "/api/changes", &user, "", ""))).unwrap();
+    assert_eq!(response.status(), 200);
+    let mut stream = response.into_body().into_data_stream();
+    let opened = r.rt.block_on(stream.next()).unwrap().unwrap();
+    assert!(opened.starts_with(b"event: stream"));
+    (user, stream)
+}
+
+#[test]
+fn idle_stream_ends_without_traffic() {
+    use futures_util::StreamExt;
+    use std::time::{Duration, SystemTime};
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let start = SystemTime::now();
+    let (_, mut stream) = stream_at(&r, start);
+    workriver_unit::seeded::set(start + Duration::from_secs(30 * 86400));
+    r.rt.block_on(async {
+        // One product keepalive (15 seconds) plus the scheduling margin.
+        let end = tokio::time::timeout(Duration::from_secs(17), stream.next()).await.expect("EOF at the idle check");
+        assert!(end.is_none(), "an expired stream sent another event");
+    });
+    workriver_unit::seeded::stop();
+}
+
+#[test]
+fn another_tab_extends_a_stream() {
+    use futures_util::StreamExt;
+    use std::time::{Duration, SystemTime};
+    use workriver_unit::seeded;
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let start = SystemTime::now();
+    let day = Duration::from_secs(86400);
+    let (user, mut stream) = stream_at(&r, start);
+    seeded::set(start + day * 29);
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let other = r.rt.block_on(page.call(request("GET", "/api/session", &user, "", ""))).unwrap();
+    assert_eq!(other.status(), 200);
+    seeded::set(start + day * 31);
+    r.entry.changes.publish("projects");
+    let notice = r.rt.block_on(stream.next()).unwrap().unwrap();
+    assert!(notice.starts_with(b"event: change"));
+    // A pending notice is checked when given, and giving it on day 31
+    // did not advance last use past the other tab's request on day 29.
+    r.entry.changes.publish("work");
+    seeded::set(start + day * 59);
+    assert!(r.rt.block_on(stream.next()).is_none());
+    seeded::stop();
+}

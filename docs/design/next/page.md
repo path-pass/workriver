@@ -1950,6 +1950,9 @@ way.** The user has no token.
   streams**, and standing is read in the unit that acts: a request whose session ended
   before its write is refused. A stream is registered first and its session read live
   after, in one step, so a stream and its session's end cannot miss each other.
+  Before each pending notice and at each 15-second keepalive the service reads the
+  session again without renewing it. An idle stream ends by the next check. A read
+  failure ends the stream too. A request from another tab can keep the session live.
 - **The command line carries nothing of the user's**, on any machine. Everything only the
   user may do is done on the page.
 - **Not signed in**: every route but the public ones answers "not authenticated", and the
