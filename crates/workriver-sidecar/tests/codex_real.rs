@@ -2176,7 +2176,7 @@ fn compaction_at_the_automatic_limit(case: &Case) {
         stream::items_with_input(&format!("resp_{}", c.n), vec![stream::message(&format!("msg_{}", c.n), "done")], input)
     });
     let cfg = Config { top: "model_auto_compact_token_limit = 32768", ..Config::default() };
-    let mut r = run_with(case, script, cfg, true, &[("OPENAI_API_KEY", "made-up-key")]);
+    let mut r = run(case, script, cfg);
     let thread = thread_start(&mut r.codex, thread_params(&r.home, "user", json!({})));
     let mut prompt = |action: &str| {
         let from = r.codex.mark();
@@ -2234,6 +2234,8 @@ fn counter_compaction() -> Vec<Counter> {
         change("also notified", |v| v.insert(2, nf("thread/compacted", json!({"threadId":"th", "turnId":"four"}))), NotFound),
         change("fourth failed", |v| v[2] = turn_done("four", "failed"), NotFound),
         change("fifth failed", |v| v[3] = turn_done("five", "failed"), NotFound),
+        change("item after the turn's end", |v| v.swap(1, 2), NotFound),
+        change("turns out of order", |v| v.swap(2, 3), NotFound),
     ]
 }
 
