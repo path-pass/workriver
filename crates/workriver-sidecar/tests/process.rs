@@ -1112,7 +1112,7 @@ use workriver_sidecar::process::{Env, FileId, Holds, Linked, Listed, System, Tab
 use workriver_sidecar::testing::shapes::{Shapes, left_made, made, unknown};
 use workriver_sidecar::protocol::{CloseOutcome, Process};
 
-/// T5, T9 and L3 require a complete look. Limit only the listing to this test's
+/// T1, T2, T5, T9 and L3 require a complete look. Limit only the listing to this test's
 /// processes, keeping the real parent links and every read and signal through Until.
 struct TestTree(Until, u32);
 
@@ -1370,7 +1370,7 @@ fn a_session_never_given_a_prompt_is_not_resumed() {
 /// process under it are tied by the tree alone, and ended by the close.
 fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
     let mut d = Daemon::start(TOKEN);
-    let i = Instance::new(1, &d.url);
+    let i = Instance::in_test_tree(&d.url);
     let (mut child, s) = spawned(&mut d, &i, &["own"], |_| {});
     let h = harness_row(&i);
     // Before the close: neither has a marker read, nor the harness's session.
@@ -1381,6 +1381,7 @@ fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
     assert_eq!(s.row("own").parent, h.pid);
     assert_eq!(s.row("own-under").parent, s.pid("own"));
     let o = close_now(&mut d);
+    i.check_tree(&child, &[(h.pid, h.start), s.of("own"), s.of("own-under")]);
     for role in ["own", "own-under"] {
         assert_eq!(ended_as(&o, s.pid(role)).as_deref(), Some(""), "{role}: {o:?}");
         assert!(!s.alive(role), "{role} outlived the close");
@@ -1394,7 +1395,7 @@ fn t1_a_child_in_a_session_of_its_own_with_no_marker_is_ended_by_the_tree() {
 /// three are ended by the close.
 fn t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent() {
     let mut d = Daemon::start(TOKEN);
-    let i = Instance::new(1, &d.url);
+    let i = Instance::in_test_tree(&d.url);
     let (mut child, s) = spawned(&mut d, &i, &["other", "child"], |_| {});
     let h = harness_row(&i);
     let ours = marker_of(&i);
@@ -1406,6 +1407,7 @@ fn t2_another_starts_subtree_in_the_tree_is_ended_with_the_agent() {
     assert_eq!((s.row("child").group, s.row("child").session), (h.group, h.session));
     assert_eq!(s.var("child", MARKER), Var::Value(ours.clone()));
     let o = close_now(&mut d);
+    i.check_tree(&child, &[(h.pid, h.start), s.of("other"), s.of("other-under"), s.of("child")]);
     for role in ["child", "other", "other-under"] {
         assert!(ended_as(&o, s.pid(role)).is_some(), "{role}: {o:?}");
         assert!(!s.alive(role), "{role} outlived the close");
