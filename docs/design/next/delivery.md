@@ -154,6 +154,10 @@ Between the data service and a sidecar, passed on by the machine service as they
 | `give` | Down | Deliveries, each `{id, kind, what, order_no, no, void, begun}`. `what` is the content: a prompt's text; a stop's start and turn; an answer's start, request and answer; a close's start. `void`: the message was taken back. `begun`: the row's state is `begun` | After the commit that wrote or voided a delivery: that one. After every `hello`: all of the agent's that are not ended, in one frame, sent also when there are none (it is what binds the connection, [sidecar.md](sidecar.md) 2.3) |
 | `entry` | Up | `{id, state, result?, reason?, generation?, turn?}`: one entry of the file as it is, after its commit; `result` and `reason` are an ended entry's, and an ended one names its `result` (sidecar.md 3.3). The start and the turn are those its evidence came in (R7: the entry is the agent's, so a later start may be the one that states it) | When an entry is made, begun, put back to do or ended; and for each delivery of a `give` |
 
+- For a message from an agent the data service reads its role from its row. It
+  asks chat for the whole prompt ([agents-cli.md](agents-cli.md) 5.2). Only its
+  first line is the head. Neither routing nor a delivery's identity is read back
+  from that text, even if the body begins with a second head.
 - The machine service passes a `give` to the agent's sidecar if one is connected and drops
   it if none is. It answers nothing and keeps nothing: the next `hello` brings a `give`
   with everything (R2).
