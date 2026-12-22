@@ -1,6 +1,7 @@
 //! The product CLI as a child process, against the machine that launched these agents.
 mod team;
 mod plan;
+mod finish;
 use super::*;
 use std::process::Output;
 
@@ -203,6 +204,12 @@ fn commands_and_permissions() {
         ("agent close", &["T16"]),
         ("agent resume", &["T17"]),
         ("agent read", &["R13"]),
+        ("finding decide", &["T11"]),
+        ("merge request", &["T12"]),
+        ("merge withdraw", &["T13"]),
+        ("merge done", &["T13a"]),
+        ("merge failed", &["T13a"]),
+        ("team finish", &["T1"]),
         ("kept", &["R25"]),
     ];
     assert_eq!(names,table.map(|(name,_)| name));
@@ -213,7 +220,8 @@ fn commands_and_permissions() {
             | Action::ReadIntent | Action::ReadTeam | Action::ReadLines | Action::ReadMerges
             | Action::LineWrite | Action::LineEnd | Action::LineReopen
             | Action::ReadAgent | Action::ReadLeftovers | Action::ReadOutput
-            | Action::AgentStartWorker | Action::AgentStop | Action::AgentClose | Action::AgentResume))
+            | Action::AgentStartWorker | Action::AgentStop | Action::AgentClose | Action::AgentResume
+            | Action::FindingDecide | Action::MergeRequest | Action::MergeWithdraw | Action::MergeResult | Action::TeamFinish))
             && r.allowed.iter().any(|(who,_)| *who != Who::User)
     }).map(|r| r.id).collect();
     let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();

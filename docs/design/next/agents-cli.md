@@ -141,6 +141,9 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
 1. **A write prints one line**: the record's kind, id and state after the write, and the
    ids it made: `task ID doing`; `task ID delivered; findings ID ID`. A post's line says
    who is prompted: `message ID to agent:ID`, or `message ID to nobody: nobody is prompted`.
+   The manager chose `merge request ID merged "SHA"` with the same short quoted value
+   as a list. This is the actual commit, not the candidate. Both writes still take
+   any non-empty text for a commit. Checking full commit ids is separate work.
 2. **A read of one record prints its own text whole**: `task show` the task's text, its
    evidence and **each of its findings**; `intent show` the goal and the brief; `todo
    show` and `chat show` theirs. Past 16 KiB in all it is cut, and `--full` prints all

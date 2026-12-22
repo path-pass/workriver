@@ -7,6 +7,7 @@ mod records;
 mod task;
 mod plan;
 mod agent;
+mod finish;
 use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
@@ -35,6 +36,12 @@ pub enum Command {
     Line(plan::Line),
     #[command(subcommand)]
     Agent(agent::Command),
+    #[command(subcommand)]
+    Finding(finish::Finding),
+    #[command(subcommand)]
+    Merge(finish::Merge),
+    #[command(subcommand)]
+    Team(finish::Team),
     /// Show your commands kept on this machine.
     Kept {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
@@ -53,6 +60,9 @@ impl Command {
             Self::Intent(command) => records::print(command.run()?, &mut out),
             Self::Line(command) => records::print(command.run()?, &mut out),
             Self::Agent(command) => records::print(command.run()?, &mut out),
+            Self::Finding(command) => records::print(command.run()?, &mut out),
+            Self::Merge(command) => records::print(command.run()?, &mut out),
+            Self::Team(command) => records::print(command.run()?, &mut out),
             Self::Kept { n } => kept(n, &mut out),
         }
     }
