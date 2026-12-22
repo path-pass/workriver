@@ -530,9 +530,10 @@ region, account or name, under a KMS key of its own, or missing.
 ## 7. The bundle's proof, before any machine
 
 For the CLI round the manager chose a separate release build of `workriver`
-with no default features. `bundle.sh` takes Cargo's workspace files and
-the crates from one local commit (HEAD), including the scripts, without
-an ignored page build. It gives the commit to the rig at compile time.
+with no default features. `bundle.sh` archives the whole tracked tree of one
+local commit (HEAD). The build can include files outside the crates,
+such as the page's harness types. Ignored page builds, local settings
+and uncommitted changes stay out. The rig gets the commit at compile time.
 The bundle carries that commit and the SHA-256 of `bin/workriver` beside
 it. Setup checks the digest. The development cases keep `workriver-next`.
 

@@ -26,7 +26,7 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/bundle.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 # The same committed tree supplies the programs and scripts. No ignored
 # page build, local settings or uncommitted changes enter the container.
-git -C "$repo" archive --prefix=source/ "$commit" Cargo.toml Cargo.lock crates | tar -mxf - -C "$stage"
+git -C "$repo" archive --prefix=source/ "$commit" | tar -mxf - -C "$stage"
 repo=$stage/source
 here=$repo/crates/workriver-sidecar/tests/accept/machine
 want=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' "$repo/Cargo.toml")
