@@ -957,9 +957,9 @@ conversation stays the one that was open.
   caller cannot read, or one of another intent, has a head that says "not here" and nothing
   of it. Then the root (the task made), and the
   replies: the worker's questions, the delivery card, the findings' cards, the gate's card,
-  the approvals' cards. Before the cutover the thread must show the **whole delivery note
-  by default** (the user, 2026-12-13, «a», and perf.md 3.4). **Not built yet.** Today a
-  long note shows only its beginning until the reader presses "show all". A blind review's
+  the approvals' cards. The thread shows the **whole delivery note by default**
+  (the user, 2026-12-13, «a», and perf.md 3.4). A long note reads its own message
+  whole (R14) when drawn, with the same retry as "show all". A blind review's
   head names the worker made for it.
 - **Messages** are real rows: each one the list holds is in the DOM at its real size, with
   no virtual list and no `content-visibility` (the scroller's wrapper sets it on its items;
@@ -1040,7 +1040,7 @@ conversation stays the one that was open.
   seen as such ([delivery.md](delivery.md) section 9: a message the system wrote only shows its state), and the channel is
   not filled with "took effect".
 - **A long message** (over 4 KB): its beginning, at most 12 lines or 1,200 characters, and
-  "show all" (perf.md 3.4).
+  "show all" (perf.md 3.4), except for a delivery note in its thread (above).
 - **System messages** are cards (section 8). A notice of a record whose one place is
   elsewhere is one line with a link: "feat/offline-core asks to merge a91e3b4 → merges".
 - **New messages** arrive at the bottom; at the bottom the list follows. **While the list
@@ -1247,7 +1247,7 @@ through is read when it is seen, as any message to the user (7.1); "mark read" i
 | Record | The card |
 |---|---|
 | A task made (a thread's root) | "i14#12 implement: <title>" and "assigned to worker-3" or "not assigned"; the facts are in the thread's head |
-| A task's delivery | "i14#12 delivered by worker-3", the note and, for a review, the commit and the findings' count. Today a long note shows its beginning and "show all" even in the thread. Showing it whole by default in the thread is due before the cutover and not built yet. |
+| A task's delivery | "i14#12 delivered by worker-3", the note (whole by default in the thread, 7.1) and, for a review, the commit and the findings' count. |
 | A finding | Its level, text, state, the teamlead's decision |
 | A line's handoff, the team's handoff | The handoff text, its beginning, "show all" |
 | A merge request, its result | One line with a link to the project's merges (section 6.1) |

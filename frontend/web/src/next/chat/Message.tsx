@@ -5,7 +5,7 @@
 // with the reply count. A long
 // message shows its beginning and "show all", which reads it whole. A system message with a
 // record is its card (section 8, cards/); one with none is one quiet line.
-import { Component, createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import { Component, createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { visible } from '@/content/visible'
 import { Who } from '@/agents/Mark'
 import { cn } from '@/lib/utils'
@@ -182,7 +182,7 @@ export function MessageText({ m }: { m: Message }) {
   // Kept outside the row: a row dropped with its page and read again shows it whole still.
   const [whole, setWhole] = useOpened<{ text: string; names?: Names } | { error: unknown } | null>(m.id, 'whole', null)
   const [asking, setAsking] = useState(false)
-  const read = async () => {
+  const read = useCallback(async () => {
     setAsking(true)
     try {
       const got = await calls.message(m.id)
@@ -192,7 +192,11 @@ export function MessageText({ m }: { m: Message }) {
     } finally {
       setAsking(false)
     }
-  }
+  }, [m.id, setWhole])
+  const delivery = m.long && m.record?.kind === 'delivered' && m.place.root !== null
+  useEffect(() => {
+    if (delivery && whole === null) void read()
+  }, [delivery, whole, read])
   const shown = whole !== null && 'text' in whole ? whole : null
   const text = shown?.text ?? m.text
   const names = shown?.names === undefined ? lookup.names : { ...lookup.names, ...shown.names }
@@ -201,7 +205,7 @@ export function MessageText({ m }: { m: Message }) {
       <RefsContext.Provider value={names === lookup.names ? lookup : { ...lookup, names }}>
         <MarkdownView text={text} compact extend={CHAT_MARKDOWN} webLinks />
       </RefsContext.Provider>
-      {m.long && shown === null && (
+      {m.long && !delivery && shown === null && (
         <button type="button" className="text-xs text-you-ink underline underline-offset-2" disabled={asking} onClick={() => void read()} data-show-all="">
           {t('showAll')}
         </button>
