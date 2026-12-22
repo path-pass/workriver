@@ -733,7 +733,7 @@ pub fn live_rows() {
         up(c,&x,2);
         // The first prompt is the restart notice (sidecar.md 9). Cut the reply after its turn.
         let [notice]: [_; 1] = c.n.restarts(&x).try_into().expect("one restart notice");
-        c.restart_turn(&x, 2, &notice);
+        c.restart_turn(&x, 2, &thing(&notice.id));
         let prior = caught_up(run,root,&x,&path);
         assert!(prior > after);
         let log = trace(root);
@@ -762,11 +762,12 @@ pub fn live_rows() {
         up(c, &x, 3);
         let [old, new]: [_; 2] = c.n.restarts(&x).try_into().expect("two restart notices");
         assert_eq!(old, notice);
+        let new = thing(&new.id);
         c.restart_turn(&x, 3, &new);
         assert_eq!(c.dstate(&reply), (State::Unknown, None));
         let prompts: Vec<_> = file_rows(&dir).into_iter().filter(|r| r.kind == "prompt" && r.generation > 1)
             .map(|r| (r.generation, r.body["id"].clone())).collect();
-        assert_eq!(prompts, [(2, old), (2, reply), (3, new)].map(|(g, id)| (g, json!(c.delivery(&id).action()))));
+        assert_eq!(prompts, [(2, thing(&old.id)), (2, reply), (3, new)].map(|(g, id)| (g, json!(c.delivery(&id).action()))));
     });
 }
 

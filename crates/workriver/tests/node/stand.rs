@@ -18,6 +18,9 @@ use workriver_unit::{Backend, Fault};
 
 use super::{Calling, Node};
 
+// A restart belongs to the first accepted hello, before the first give.
+pub const RESTART: &str = "You were restarted: run `workriver brief`. workriver tried to end what your previous start left running: check what is still running and start again what you need.";
+
 /// One message as chat stored it, for the tests' checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Msg {
@@ -314,10 +317,10 @@ impl Node {
     }
 
     /// The agent's restart notices in posting order (sidecar.md 9).
-    pub fn restarts(&self, agent: &AgentId) -> Vec<ThingId> {
+    pub fn restarts(&self, agent: &AgentId) -> Vec<Msg> {
         self.messages().into_iter()
-            .filter(|m| m.author == "system" && m.recipient.as_deref() == Some(agent.as_str()) && m.text.starts_with("You were restarted"))
-            .map(|m| super::deliver::thing(&m.id)).collect()
+            .filter(|m| m.author == "system" && m.recipient.as_deref() == Some(agent.as_str()) && m.text == RESTART)
+            .collect()
     }
 
     /// The messages one kind of post wrote.

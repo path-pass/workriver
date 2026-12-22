@@ -180,6 +180,7 @@ impl World {
     fn restart_before(&self, waiting: &str) {
         self.next();
         let [notice]: [_; 1] = self.t.k.w.n.restarts(&self.a).try_into().expect("one restart notice");
+        let notice = node::deliver::thing(&notice.id);
         assert_eq!(self.t.row(&notice).state, Begun);
         assert_eq!((self.state(waiting), self.writes(waiting)), (Waiting, 0));
         started(self, "restart");

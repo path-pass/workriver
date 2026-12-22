@@ -5258,7 +5258,7 @@ fn v5() {
             // The manager was closed at generation 1. Each restart gets a turn (sidecar.md 9).
             let restarted = |generation| {
                 let notice = c.n.restarts(&m).pop().expect("a restart notice");
-                c.restart_turn(&m, generation, &notice)
+                c.restart_turn(&m, generation, &thing(&notice.id))
             };
             let session = restarted(g).session.expect("its session");
             let (held, taps) = (Arc::new(Held::default()), Arc::new(Taps::default()));
