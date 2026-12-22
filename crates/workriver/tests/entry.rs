@@ -1624,10 +1624,14 @@ fn the_token_goes_only_to_the_listener_that_proved_this_start() {
                     let (mut c, mut up) = (c, up);
                     let mut b = [0u8; 4096];
                     while let Ok(n) = c.read(&mut b) {
-                        if n == 0 || up.write_all(&b[..n]).is_err() {
+                        if n == 0 {
                             break;
                         }
+                        // The other thread can return the reply as soon as we forward the request.
                         kept.lock().unwrap().extend_from_slice(&b[..n]);
+                        if up.write_all(&b[..n]).is_err() {
+                            break;
+                        }
                     }
                 });
             }
