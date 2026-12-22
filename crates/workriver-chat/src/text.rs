@@ -46,6 +46,11 @@ impl Message {
     /// breaks kept. For an agent author, `role` comes from workriver's records, never from
     /// what the author claims.
     pub fn form(&self, role: Option<Role>) -> String {
+        format!("{}\n\n{}", self.head(role), self.text)
+    }
+
+    /// The same reply line in a delivery and in the recipient's brief.
+    pub fn head(&self, role: Option<Role>) -> String {
         let (who, to) = match &self.author {
             Author::Human => ("the user".to_string(), " --to human".to_string()),
             Author::System => ("workriver".to_string(), String::new()),
@@ -75,7 +80,7 @@ impl Message {
             };
             about = format!(" · about {kind} {}", record.id);
         }
-        format!("[workriver] from {who} · message {}{about} · reply: {channel}{thread}{to}\n\n{}", self.id, self.text)
+        format!("[workriver] from {who} · message {}{about} · reply: {channel}{thread}{to}", self.id)
     }
 }
 

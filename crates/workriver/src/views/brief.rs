@@ -1,6 +1,6 @@
 //! R18. Resolve the caller and all the parts of its brief in the supplied view.
 use std::collections::BTreeSet;
-use workriver_chat::{Channel, Chat, Message, Place};
+use workriver_chat::{self as chat, Channel, Chat, Message, Place};
 use workriver_unit::{Fault, FaultKind};
 
 use super::{MachineParts, View, machines, needs};
@@ -26,9 +26,9 @@ pub struct Manager {
     pub gates: Vec<Task>,
     pub approvals: Vec<Approval>,
     pub machines: Vec<MachineParts>,
-    pub waiting: Vec<Message>,
+    pub waiting: Vec<(Message, Option<chat::Role>)>,
     pub more_waiting: usize,
-    pub recent: Vec<Message>,
+    pub recent: Vec<(Message, Option<chat::Role>)>,
 }
 
 pub fn manager(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sqlite>) -> Result<Manager, Error> {
@@ -74,5 +74,15 @@ pub fn manager(b: &Sqlite, v: &View<'_>, chat: &Chat<Sqlite>, c: &Caller<'_, Sql
         return Err(Fault::new(FaultKind::Broken, "a waiting message could not be read").into());
     }
     let recent = chat.read(v, &scope, Place::main(Channel::Project(id.clone())), None, 10)?.messages;
+    let with_role = |m: Message| -> Result<_, Fault> {
+        let role = match &m.author {
+            chat::Author::Agent(id) => Some(agents::agent(b, v, id)?
+                .ok_or_else(|| Fault::new(FaultKind::Broken, "a message author is missing"))?.role()),
+            _ => None,
+        };
+        Ok((m, role))
+    };
+    let waiting = waiting.into_iter().map(with_role).collect::<Result<_, _>>()?;
+    let recent = recent.into_iter().map(with_role).collect::<Result<_, _>>()?;
     Ok(Manager { agent, project, repositories, intents, merges, todos, gates, approvals, machines, waiting, more_waiting, recent })
 }

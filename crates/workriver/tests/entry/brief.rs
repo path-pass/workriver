@@ -146,14 +146,17 @@ fn manager_scope_messages() {
     let got: Vec<_> = waiting.as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
     assert_eq!(got, queued[..30]);
     assert_eq!(brief["waiting"]["more"], 1);
-    assert_eq!(waiting[1]["author"]["kind"], "user");
+    let second = queued[1].as_str().unwrap();
+    assert_eq!(waiting[1]["head"], format!("[workriver] from the user · message {second} · reply: --project {p} --thread {second} --to human"));
     assert_eq!(waiting[1]["recipient"], "manager");
     assert_eq!(waiting[1]["text"], "second[cut]");
     let recent = brief["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 10);
     for (n, m) in recent.iter().enumerate() {
         assert_eq!(m["id"], posts[n + 1]);
-        assert_eq!(m["author"]["agent"], fx.w.manager.id.as_str());
+        let (id, by) = (m["id"].as_str().unwrap(), &fx.w.manager.id);
+        assert_eq!(m["head"], format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}"));
+        assert!(m.get("author").is_none() && m.get("place").is_none());
         assert_eq!(m["text"], format!("post {}[cut]", n + 1));
     }
 }

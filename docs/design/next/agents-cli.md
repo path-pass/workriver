@@ -375,7 +375,10 @@ The manager sees nine lists of up to 30 rows each, with the number left in
 their own list across machines, with the last time quota was seen exhausted
 only where recorded. The ten recent posts are separate. A short field takes
 at most 256 bytes of JSON including quotes, escapes and the `[cut]` mark.
-The cut keeps whole characters. Ids stay whole. Each row takes at most 2 KiB.
+The cut keeps whole characters. Ids stay whole. The manager chose the exact
+delivery head in place of separate author and place fields. Its own bound
+is 331 bytes before JSON quotes (six UUIDs, the longest role, record kind
+and channel option, and the fixed words). It is never cut. Each row takes at most 2 KiB.
 There are no embedded bodies in this role. Allowing 32 KiB for the caller,
 project and framing gives (9 × 30 + 10) × 2 + 32 = 592 KiB at most.
 
