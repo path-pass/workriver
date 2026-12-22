@@ -1,4 +1,6 @@
-//! Commands for an agent started on this machine.
+//! The account command and the commands for an agent started on this machine.
+mod account;
+pub use account::{Account, parse};
 mod brief;
 mod chat;
 pub(crate) mod client;

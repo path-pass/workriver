@@ -35,6 +35,9 @@ enum Cmd {
         #[arg(long, default_value_t = 0)]
         port: u16,
     },
+    /// Set the page account's password on the always-on machine.
+    #[command(subcommand)]
+    Account(workriver::cli::Account),
     /// Run the data service on a prepared directory.
     Serve {
         #[arg(long)]
@@ -105,7 +108,14 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--fake-harness") {
         std::process::exit(dev::fake_harness());
     }
-    let code = match Cli::parse().cmd {
+    let code = match workriver::cli::parse::<Cli>().cmd {
+        Cmd::Account(account) => match account.run() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e:#}");
+                1
+            }
+        },
         Cmd::Machine { data, port } => {
             // SAFETY: as for serve, before any thread starts.
             let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {

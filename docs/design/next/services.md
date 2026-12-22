@@ -243,11 +243,22 @@ code, the instance secret and its challenge, sessions that end with the process,
 `WORKRIVER_USER`, and everything of the client that found and ran the workriver
 executable or signed in by itself.
 
-**Built before the cutover** (the user, 2026-12-12, «a»). As built on this branch the
-password is not there and what "goes" still is: a standing token, a one-time code and its
-exchange, sessions that end at each start. The change that builds the password removes
-them, the development build signing in with the password like the product, so that there
-is never a second way in.
+**Account setup (manager).** Run `workriver account password NAME --data DIR` on
+the always-on machine. Before asking for the password the command refuses an empty
+name, a name of white space alone or one with a control character. Otherwise the
+name is kept and compared exactly as typed, including case, spacing and Unicode
+spelling. The user set no name rule. The command asks twice on the terminal with echo
+off. It accepts no password argument, environment variable or pipe. It sends the name
+and password once as JSON to `POST /api/v1/account/password` at `DIR/api.sock`.
+The data service checks the name and the minimum of 15 password characters (the user
+can change the minimum later). It computes Argon2id on a blocking thread before taking
+the writer. The name cannot change. A successful change ends every session in the same
+transaction and every change stream after commit. The command confirms the name and
+gets no session.
+
+**Built before the cutover** (the user, 2026-12-12, «a»). During the change the
+command sets the password but the page still signs in by the one-time code alone.
+The switch to the password removes that exchange from both builds together.
 
 ### 4.3 Lists and change notices (U8, U21)
 

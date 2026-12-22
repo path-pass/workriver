@@ -227,6 +227,21 @@ pub(crate) async fn check(path: &Path, machine: &MachineId, conn: u64, token: &c
     post(path, &request, &[]).await
 }
 
+/// A1, once, to the local data directory. No machine or agent credentials.
+pub(crate) async fn password(path: &Path, name: &str, password: &str) -> anyhow::Result<()> {
+    let body = serde_json::to_vec(&serde_json::json!({"name": name, "password": password}))?;
+    let request = format!("POST /api/v1/account/password HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
+    let answer = exchange_post(path, &request, &body, #[cfg(feature = "stand-in")] None).await?;
+    if answer.0 == 422 {
+        let refusal: serde_json::Value = serde_json::from_slice(&answer.1)?;
+        if let Some(message) = refusal["refused"]["message"].as_str() {
+            anyhow::bail!("{message}");
+        }
+    }
+    anyhow::ensure!(confirmation(answer) == StatusCode::OK, "the data service did not confirm the password change");
+    Ok(())
+}
+
 async fn post(path: &Path, request: &str, body: &[u8]) -> StatusCode {
     exchange_post(path, request, body, #[cfg(feature = "stand-in")] None).await.map(confirmation).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
 }

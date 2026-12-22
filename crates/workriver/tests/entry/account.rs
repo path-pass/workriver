@@ -29,7 +29,7 @@ fn password_requires_json() {
         assert_eq!(setup(&s, content, &body()).status, 415);
     }
     assert_eq!(get(s.port, "/api/session", &token).status, 200);
-    assert_eq!(setup(&s, "Content-Type: application/json; charset=utf-8\r\n", &body()).status, 204);
+    assert_eq!(setup(&s, "Content-Type: application/json; charset=utf-8\r\n", &body()).status, 200);
 }
 
 #[test]
@@ -41,8 +41,8 @@ fn password_only_on_data_socket() {
     }
     assert_eq!(get(s.port, "/api/session", &token).status, 200);
     let answer = setup(&s, JSON, &body());
-    assert_eq!(answer.status, 204);
-    assert!(answer.body.is_empty());
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.body, "ok");
     assert_eq!(get(s.port, "/api/session", &token).status, 401);
     assert_ne!(request(s.port, "POST", "/api/sign-in", &[], Some(&body())).status, 200);
     assert_eq!(get(s.port, "/api/session", &session(&s)).status, 200);
@@ -51,7 +51,7 @@ fn password_only_on_data_socket() {
 #[test]
 fn reset_rollback_keeps_sessions() {
     let (fx, s, _) = served();
-    assert_eq!(setup(&s, JSON, &body()).status, 204);
+    assert_eq!(setup(&s, JSON, &body()).status, 200);
     let db = Connection::open(s.data.join("workriver.sqlite")).unwrap();
     let hash = || db.query_row("SELECT password_hash FROM account", [], |r| r.get::<_, String>(0)).unwrap();
     let before = hash();
@@ -67,7 +67,7 @@ fn reset_rollback_keeps_sessions() {
     assert_eq!(get(s.port, "/api/session", &a).status, 200);
     ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &b, &json!({"title": "after rollback"})));
     for stream in &mut streams { stream.change("projects"); }
-    assert_eq!(setup(&s, JSON, &body()).status, 204);
+    assert_eq!(setup(&s, JSON, &body()).status, 200);
     assert!(hash() != before);
     for id in [&a, &b] { assert_eq!(get(s.port, "/api/session", id).status, 401); }
     for stream in &mut streams { assert!(ends(stream, Duration::from_secs(16))); }
@@ -88,13 +88,130 @@ fn trace_contains_no_login_secrets() {
     assert_eq!(bad.status, 422);
     let short = setup(&s, JSON, &json!({"name": "case", "password": "sensitive"}).to_string());
     assert_eq!(short.status, 422);
-    assert_eq!(setup(&s, JSON, &body()).status, 204);
-    assert_eq!(setup(&s, JSON, &body()).status, 204);
+    assert_eq!(setup(&s, JSON, &body()).status, 200);
+    assert_eq!(setup(&s, JSON, &body()).status, 200);
     let log = s.log();
     assert!(log.contains("a request ended on a fault"));
     for text in [log, failed.body, bad.body, short.body] {
         for value in [PASSWORD, "sensitive", "$argon2", &token, &other, "Bearer "] {
             assert!(!text.contains(value), "login secret exposed");
         }
+    }
+}
+
+fn command(exe: &str, s: &Serve, name: &str) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.args(["account", "password", name, "--data"]).arg(&s.data)
+        .env("WORKRIVER_TOKEN", "agent-marker").env("WORKRIVER_PASSWORD", PASSWORD);
+    cmd
+}
+
+/// Only the child has this controlling terminal. Wait for each prompt and
+/// for the terminal driver to disable echo before typing.
+fn terminal(mut command: Command, input: &[&str]) -> std::process::Output {
+    use std::fs::File;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::ptr::null_mut;
+
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: openpty supplies two new descriptors on success. Do not
+    // inherit either one beyond the child's copy of stdin.
+    let mut tty = unsafe {
+        assert_eq!(libc::openpty(&mut master, &mut slave, null_mut(), null_mut(), null_mut()), 0);
+        for fd in [master, slave] {
+            assert_eq!(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+        }
+        command.stdin(File::from_raw_fd(slave)).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+        File::from_raw_fd(master)
+    };
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let mut seen = Vec::new();
+    for (i, line) in input.iter().enumerate() {
+        let prompt = if i == 0 { "Password: " } else { "Repeat password: " };
+        while !seen.ends_with(prompt.as_bytes()) {
+            let mut byte = [0];
+            tty.read_exact(&mut byte).expect("terminal ended before the password prompt");
+            seen.push(byte[0]);
+        }
+        loop {
+            // SAFETY: tcgetattr initializes the value on success.
+            let flags = unsafe {
+                let mut state = std::mem::MaybeUninit::uninit();
+                assert_eq!(libc::tcgetattr(tty.as_raw_fd(), state.as_mut_ptr()), 0);
+                state.assume_init().c_lflag
+            };
+            if flags & libc::ECHO == 0 { break; }
+            assert!(child.try_wait().unwrap().is_none());
+            std::thread::yield_now();
+        }
+        tty.write_all(line.as_bytes()).unwrap();
+    }
+    // Drain the last line before waiting. A session leader exiting on
+    // macOS waits for its terminal output to drain.
+    let _ = tty.read_to_end(&mut seen); // EOF on macOS, EIO on Linux.
+    let out = child.wait_with_output().unwrap();
+    assert!(!String::from_utf8_lossy(&seen).contains(PASSWORD));
+    assert_private(&out);
+    out
+}
+
+fn assert_private(out: &std::process::Output) {
+    for bytes in [&out.stdout, &out.stderr] {
+        let text = String::from_utf8_lossy(bytes);
+        for secret in [PASSWORD, "$argon2", "#code=", "Bearer ", "agent-marker"] {
+            assert!(!text.contains(secret), "a secret reached command output");
+        }
+    }
+}
+
+const BUILDS: [&str; 2] = [env!("CARGO_BIN_EXE_workriver"), EXE];
+
+#[test]
+fn password_requires_a_tty() {
+    let (_fx, s, token) = served();
+    let line = format!("{PASSWORD}\n");
+    for exe in BUILDS {
+        let mut pipe = command(exe, &s, "case").stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        pipe.stdin.take().unwrap().write_all(line.repeat(2).as_bytes()).unwrap();
+        let out = pipe.wait_with_output().unwrap();
+        assert_private(&out);
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("terminal"));
+        let arg = command(exe, &s, "case").arg(PASSWORD).output().unwrap();
+        assert!(!arg.status.success());
+        assert_private(&arg);
+        for name in ["", " \u{3000}", "a\nb"] {
+            let out = command(exe, &s, name).output().unwrap();
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("nonblank"));
+        }
+        let mismatch = terminal(command(exe, &s, "case"), &[&line, "different\n"]);
+        assert!(!mismatch.status.success() && String::from_utf8_lossy(&mismatch.stderr).contains("match"));
+        assert!(!terminal(command(exe, &s, "case"), &[&line, "\x03"]).status.success());
+    }
+    assert_eq!(get(s.port, "/api/session", &token).status, 200);
+}
+
+#[test]
+fn password_command_on_both_builds() {
+    let (_fx, s, _) = served();
+    let line = format!("{PASSWORD}\n");
+    for exe in BUILDS {
+        let token = session(&s);
+        let out = terminal(command(exe, &s, " 客户 "), &[&line, &line]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains(" 客户 "));
+        assert_eq!(get(s.port, "/api/session", &token).status, 401);
+        let refused = terminal(command(exe, &s, "客户"), &[&line, &line]);
+        assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("different name"));
     }
 }
