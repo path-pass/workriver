@@ -163,7 +163,7 @@ fn reply_head_names_the_task_for_every_task_event_and_the_stored_kind_otherwise(
         let kind: RecordKind = serde_json::from_str(name.trim()).unwrap();
         notice.record = Some(kind.record(&id));
         let word = if kind.is_task() { "task".to_string() } else { kind.code() };
-        let prompt = notice.form(None);
+        let prompt = notice.form(None, false);
         let head = prompt.lines().next().unwrap();
         assert_eq!(head, format!("[workriver] from workriver · message {} · about {word} {id} · reply: --intent {intent}", notice.id), "{kind:?}");
     }
