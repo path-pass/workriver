@@ -149,6 +149,11 @@ impl Client {
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
+        Self::run_with(|| self.open(path, remaining), machine).await
+    }
+
+    pub(super) async fn run_with<F: Future<Output = anyhow::Result<(Link, Frame, String)>>>(open: impl Fn() -> F,
+        machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         let mut retry = backoff();
         loop {
             #[cfg(feature = "stand-in")]
@@ -157,7 +162,7 @@ impl Client {
             {
                 at("opening");
             }
-            let lived = match self.open(path, remaining).await {
+            let lived = match open().await {
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot open the machine link");
                     Duration::ZERO
