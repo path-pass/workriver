@@ -1713,7 +1713,7 @@ pub fn task_counts<B: WorkStore>(b: &B, view: &B::View<'_>, c: &Caller<'_, B>, i
 
 /// Every gate waiting for the user, oldest first: those of intents under way in these
 /// projects, the open ones (page.md 7.2; one read for "needs you" and the numbers). Its
-/// caller authorized the read: it is the user's alone.
+/// caller checks R1 for the user or R7 for the gates in a manager's brief.
 pub fn waiting_gates<B: WorkStore>(b: &B, view: &B::View<'_>, projects: &BTreeSet<ProjectId>) -> Result<Vec<WaitingGate>, Fault> {
     b.waiting_gates(O, view, &projects.iter().cloned().collect::<Vec<_>>())
 }

@@ -228,6 +228,11 @@ impl Server {
         self.bound.lock().unwrap().get(id).map(|b| b.opening.clone())
     }
 
+    /// One snapshot per answer. The page should use this too when it shows "cut off".
+    pub(crate) fn connected(&self) -> std::collections::HashSet<MachineId> {
+        self.bound.lock().unwrap().keys().cloned().collect()
+    }
+
     pub fn refused(&self, id: &MachineId) -> Option<Refusal> {
         self.refused.lock().unwrap().get(id).cloned()
     }

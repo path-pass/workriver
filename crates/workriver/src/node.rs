@@ -81,6 +81,7 @@ impl Instance {
 /// the modules' functions on it: one line a module.
 #[derive(Clone, Copy)]
 pub struct Parts {
+    pub(crate) link: Option<&'static Server>,
     pub b: &'static Sqlite,
     pub output: &'static Output,
     pub me: &'static MachineId,
@@ -269,10 +270,13 @@ impl Node {
         let team_of: TeamOf<Sqlite> = |b, v, i| work::team_of(b, v, i).map(|t| t.map(|(project, _)| project));
         let handle = Handle::new();
         let service = make(&handle, port, shared.clone());
-        let runtime: &'static dyn Runtime = match &service {
-            Service::Data(server) => &**leak(server.clone()),
+        let (runtime, link): (&'static dyn Runtime, Option<&'static Server>) = match &service {
+            Service::Data(server) => {
+                let server = &**leak(server.clone());
+                (server, Some(server))
+            }
             #[cfg(feature = "stand-in")]
-            Service::Local(rt) => &**leak(rt.clone()),
+            Service::Local(rt) => (&**leak(rt.clone()), None),
         };
         let me: &'static MachineId = leak(s.me.clone());
         let data: &'static Path = leak(s.data.clone());
@@ -291,7 +295,7 @@ impl Node {
         agents::wake_on_commits(b, deliveries, Arc::new(move || wake.changed()));
         let put = handle.clone();
         agents::tell_on_commits(deliveries, Arc::new(move |e| put.put(e)));
-        let parts = Parts { b, output, me, data, here, chat, agents, deliveries, facts, work, merges };
+        let parts = Parts { link, b, output, me, data, here, chat, agents, deliveries, facts, work, merges };
         match &service {
             Service::Data(server) => server.connect(parts, handle.clone()),
             #[cfg(feature = "stand-in")]

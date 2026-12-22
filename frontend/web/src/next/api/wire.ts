@@ -115,6 +115,26 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
  */
 export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, };
 
+export type BriefAgent = { id: string, name: string, role: Role, generation: number, turn: number, };
+
+export type BriefApproval = { id: ApprovalId, agent: string, };
+
+export type BriefGate = { id: TaskId, intent: string, title: string, };
+
+export type BriefHarness = { machine: string, harness: string, installed: boolean, version: string | null, quota_seen_at_ms?: number, };
+
+export type BriefIntent = { id: string, title: string, state: IntentState, machine: string | null, cut_off: boolean | null, };
+
+export type BriefList<T> = { items: Array<T>, more: number, };
+
+export type BriefMachine = { id: string, name: string, state: MachineState, cut_off: boolean, };
+
+export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: string, head_sha: string, state: MergeRequestState, result: MergeResult | null, };
+
+export type BriefMessage = { id: string, place: Place, author: Author, recipient: string | null, created_at: string, text: string, };
+
+export type BriefTodo = { id: TodoId, title: string, };
+
 /**
  * Who started an agent, or who closed it (data.md 6.2: an agent id, `human`, `workriver`);
  * on the wire by `kind`, the user's `user` (wire.md 2 item 5).
@@ -475,6 +495,13 @@ export type MachineState = "active" | "removed";
  * R3: the machines, and which is this one.
  */
 export type Machines = { items: Array<Machine>, this: string, };
+
+/**
+ * Nine lists of 30 and ten recent messages. Each row fits 2 KiB (at most four
+ * 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
+ * for identity, project and framing, at most 592 KiB. No embedded bodies.
+ */
+export type ManagerBrief = { agent: BriefAgent, project: Project, repositories: BriefList<Repository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 export type MarkIn = { place: string, root?: string | null, upto: number, };
 

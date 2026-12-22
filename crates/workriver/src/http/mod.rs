@@ -10,6 +10,7 @@ pub mod answer;
 pub(crate) mod response;
 mod agent;
 mod agents;
+mod brief;
 mod changes;
 mod chat;
 mod diff;
@@ -205,6 +206,7 @@ fn operations() -> impl Iterator<Item = (&'static str, axum::routing::MethodRout
 
 fn queries() -> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<Arc<Entry>>)> {
     intents::reads().into_iter().chain(projects::reads()).chain(todos::reads()).chain(agents::reads()).chain(chat::reads())
+        .chain([("/api/brief", axum::routing::get(brief::read))])
 }
 
 fn reads() -> Router<Arc<Entry>> {
