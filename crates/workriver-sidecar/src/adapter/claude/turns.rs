@@ -100,7 +100,7 @@ impl Claude {
 
     /// `result` ends the open turn: `Interrupted` when it ends `error_during_execution` after
     /// an interrupt of ours; else `Failed` when it is marked an error (`is_error`), its words a
-    /// shown notice (4.5), with the mark of 5B.4 only before model output. Otherwise
+    /// shown notice (4.5) unless the same mark already stands (5B.4). Otherwise
     /// `Completed`. The words are the result's alone, from `errors` or `result`. In
     /// every failed turn measured the result holds them: `s6`'s four errors and `p5` in
     /// `result`, the same text as the CLI's error frame before it; `sa` in `errors`. Its usage
@@ -116,13 +116,16 @@ impl Claude {
                 words = frame["result"].as_str().unwrap_or_default().to_owned();
             }
             let reason = match turn.error.as_deref() {
-                Some("authentication_failed") if !self.has_api_key => Some("sign_in"),
+                Some("authentication_failed") if self.subscription => Some("sign_in"),
                 Some("rate_limit") if turn.named_limit => Some("quota"),
                 _ => None,
             };
-            let text = (!words.trim().is_empty()).then_some(words);
-            if let Some(reason) = reason.filter(|_| !turn.spoke) {
+            let mut text = (!words.trim().is_empty()).then_some(words);
+            if let Some(reason) = reason.filter(|_| !turn.spoke && !turn.interrupted) {
                 facts.push(Fact::Unusable { reason: reason.into(), text: text.clone(), of: UnusableOf::Turn { turn: turn.name.clone() } });
+                if self.marked.replace(reason) == Some(reason) {
+                    text = None;
+                }
             }
             if let Some(text) = text {
                 facts.push(Fact::Notice { text, level: "error".into(), show: true });

@@ -67,6 +67,7 @@ impl Claude {
             (Some("content_block_start"), Some(index)) if items.message.is_some() => {
                 items.block = Some(index);
                 *spoke = true;
+                self.marked = None;
                 vec![Fact::ModelOutput { turn: name.clone() }]
             }
             (Some("content_block_delta"), Some(index)) if items.block == Some(index) => {

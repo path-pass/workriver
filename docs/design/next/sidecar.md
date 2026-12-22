@@ -1987,7 +1987,7 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 | A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
 | The model's first output | `ModelOutput` at a `content_block_start` while a turn of ours is open: the message's evidence (5.2). Every block's start comes before its `assistant` frame (s1), and the line always has `--include-partial-messages`: one source. An `assistant` frame with `error` is never output (5B.3) | 5A.3 rows 4, 5 |
 | A stop | `interrupt` (`control_request`), marked on the open turn; its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2). An interrupt that meets a turn's end stops neither that turn nor the next (s14: both end `success`), so the mark ends with the turn it was written in and nothing carries it to the next. **No prompt of ours is in the CLI's queue when an interrupt is written**, so s14's order (the next prompt written after the turn's `result`) is the only one: the core writes a prompt only when the agent is free (`core/entries.rs`, the first message begun under `free()`), and free needs no harness turn running and no message begun (`core/mod.rs`, `under_way`); the turn runs from its `TurnStarted` to its `TurnEnded` (`core/facts.rs`), that is, from `started` to the `result` here, and the interrupt is written only while it runs (`core/entries.rs`, `stop`). A prompt written while a turn the CLI started by itself runs waits in the CLI's queue (`later`), but no turn of ours runs then and no interrupt is written: its stop waits for its `started` | 5A.3 row 11 |
-| The turn's end | Every frame with `type: "result"` ends the open turn, including a bare result or one with an unknown subtype. With no turn of ours open it gives nothing. The end is `Interrupted` for `subtype: "error_during_execution"` after our interrupt in that turn (s5) or our deny with `interrupt` (s4, 5B.7). Otherwise it is `Failed` when `is_error` is the boolean `true`, and `Completed` in all other cases. A failed turn shows an error notice with the strings in its `errors` array, one per line, falling back to its `result` string. With no words there is no notice. Usage keeps each object-valued `usage` and `modelUsage` and the numeric `total_cost_usd` as received. With none of these, usage is absent. | 5A.3 rows 4, 6, 12 for the measured frames. Accepting any result is the adapter's rule. |
+| The turn's end | Every frame with `type: "result"` ends the open turn, including a bare result or one with an unknown subtype. With no turn of ours open it gives nothing. The end is `Interrupted` for `subtype: "error_during_execution"` after our interrupt in that turn (s5) or our deny with `interrupt` (s4, 5B.7). Otherwise it is `Failed` when `is_error` is the boolean `true`, and `Completed` in all other cases. Except for a repeated mark (5B.4), a failed turn shows an error notice with the strings in its `errors` array, one per line, falling back to its `result` string. With no words there is no notice. Usage keeps each object-valued `usage` and `modelUsage` and the numeric `total_cost_usd` as received. With none of these, usage is absent. | 5A.3 rows 4, 6, 12 for the measured frames. Accepting any result is the adapter's rule. |
 | Compaction | `system` `compact_boundary`: `Compacted` | 5A.3 row 15 |
 | `leave` | The trait's default: nothing written; the closed input, then the host's TERM and KILL (6.1). A command Claude runs is in a session of its own and can outlive the CLI: the close follows the host's rule as it stands (the user's decision); nothing is added | 5A.3 row 16 |
 
@@ -2078,14 +2078,21 @@ N3.1's rule that every such failure ends the message. The manager kept the five
 kinds in "needs you" and the quota message (runtime.md section 6). A separate quota
 row and what to do after model output await the user.
 
-**Only before the first `ModelOutput` of this turn.** A failed `result` (5B.1, never
-an interrupted turn) gives `Unusable` of that turn before `TurnEnded` in two cases.
-The words, if any, go with the fact and are shown once by the usual error notice.
-They decide neither case.
+**Only before the first `ModelOutput` of this turn and without an interrupt.**
+A failed `result` (5B.1) gives `Unusable` of that turn before `TurnEnded` in two cases.
+Once the adapter has written an interrupt for the turn, even a plain failure
+sets no mark and leaves no message to retry for that turn.
+
+The words, if any, go with the fact and decide neither case. The manager chose
+one error notice per mark. A repeat of the same reason adds no notice row.
+The raw result stays in the agent's file. A changed reason or a new failure
+after the model gives output on a retry gets its own notice.
 
 - `sign_in` for `assistant.error` equal to `authentication_failed` when the
-  `initialize` reply named no API key source in `account.apiKeySource`. This includes
-  a missing login. A refused key stays an ordinary failure.
+  `initialize` reply named `firstParty` in `account.apiProvider` and no key source
+  in `account.apiKeySource`. This includes a missing login. A refused key stays
+  an ordinary failure. Bearer tokens and cloud providers were not measured.
+  A missing or different provider leaves an ordinary failure.
 - `quota` for `assistant.error` equal to `rate_limit` with a `rate_limit_event` in
   the same open turn whose `rate_limit_info` has `status: "rejected"` and any
   nonempty string `rateLimitType`. The event keeps its `other` row. An unnamed
@@ -2103,8 +2110,10 @@ nothing. While Claude retries internally there is no failed result yet and no ma
 **Measured** with Claude Code 2.1.346 and 2.1.354 in both launch modes against the
 Linux fixture ([accept-ec2.md](accept-ec2.md) section 9). A replacement login worked
 in the same process. Three failed writes left three copies in the next request.
-The named limits were `five_hour`, `seven_day` and `xyz_week`. Plain 429s gave
-the same error class without a name. Consecutive `get_usage` calls could return
+The stand-in supplied `five_hour`, `seven_day` and an invented `xyz_week`, the
+reset times and "scripted limit". Each name came through as supplied. The real
+server's names and words were not seen. Plain 429s gave the same error class
+without a name. Consecutive `get_usage` calls could return
 stale usage or nothing. Freshness after a minute and the user's own login were
 not measured.
 

@@ -32,7 +32,9 @@ pub struct Claude {
     /// The session: for a start, the id this adapter gives the CLI; for a resume, the launch's.
     session: String,
     calls: wire::Calls,
-    has_api_key: bool,
+    subscription: bool,
+    /// The reason already reported, until the model answers (5B.4).
+    marked: Option<&'static str>,
     turns: turns::Turns,
     /// The requests reported, by the adapter's number (14.1.3, rule E).
     requests: Requests<requests::Kept>,
@@ -46,7 +48,8 @@ impl Claude {
             launch: launch.clone(),
             session: launch.resume.clone().unwrap_or_else(|| Uuid::now_v7().to_string()),
             calls: wire::Calls::default(),
-            has_api_key: false,
+            subscription: false,
+            marked: None,
             turns: turns::Turns::default(),
             requests: Requests::default(),
         }

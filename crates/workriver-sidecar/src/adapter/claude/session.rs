@@ -62,7 +62,8 @@ impl Claude {
             Ok(h) => h,
             Err(reason) => return vec![Fact::Failed { reason }],
         };
-        self.has_api_key = hello["account"]["apiKeySource"].as_str().is_some_and(|s| !s.is_empty());
+        let account = &hello["account"];
+        self.subscription = account["apiProvider"] == "firstParty" && account["apiKeySource"].as_str().is_none_or(str::is_empty);
         let version = hello.get("claude_code_version").and_then(Value::as_str).map(str::to_owned);
         let resolved = |value: &str| {
             hello.get("models").and_then(Value::as_array).into_iter().flatten().find(|m| m.get("value").and_then(Value::as_str) == Some(value)).and_then(|m| m.get("resolvedModel")).and_then(Value::as_str).map(str::to_owned)

@@ -569,8 +569,9 @@ fn a_failed_call_is_no_output_and_says_why() {
 }
 
 /// Excerpts of the two sign-in runs (accept-ec2.md §9). The first object is the
-/// initialize reply body stripped of account data (none named a key). Use our own
-/// prompt UUID. Keep the error frames and the result's words in their original order.
+/// initialize reply's version and provider (none named a key). The stand-in supplied
+/// the limit names, reset times and "scripted limit". The CLI supplied the error
+/// classes, frame order and fields. Each replay uses its own prompt UUID.
 fn failure_frames(name: &str) -> Vec<Value> {
     let mut cases: std::collections::HashMap<String, Vec<Value>> = serde_json::from_str(include_str!("__fixtures__/claude-failures.json")).unwrap();
     cases.remove(name).unwrap()
@@ -640,16 +641,18 @@ fn only_a_named_rejection_in_this_failed_turn_counts() {
         assert_eq!(x.rows("unusable")[0].body, json!({"reason": "quota", "text": frames[2]["result"]}));
         assert_eq!(x.notices(), [json!({"level": "error", "show": true, "text": frames[2]["result"]})]);
     }
-    for change in ["plain", "warning", "empty", "wrong error", "success", "interrupt", "previous"] {
+    for change in ["plain", "warning", "empty", "wrong error", "success", "interrupt", "stop", "previous"] {
         let (mut x, mut frames) = recorded(if change == "plain" { "limit_429_plain" } else { "limit_seven_day" });
         match change {
             "warning" => frames[0]["rate_limit_info"]["status"] = json!("allowed_warning"),
             "empty" => frames[0]["rate_limit_info"]["rateLimitType"] = json!(""),
             "wrong error" => frames[1]["error"] = json!("server_error"),
             "success" => frames[2]["is_error"] = json!(false),
-            "interrupt" => {
+            "interrupt" | "stop" => {
                 x.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
-                frames[2]["subtype"] = json!("error_during_execution");
+                if change == "interrupt" {
+                    frames[2]["subtype"] = json!("error_during_execution");
+                }
             }
             "previous" => {
                 x.line(frames.remove(0));
@@ -660,10 +663,72 @@ fn only_a_named_rejection_in_this_failed_turn_counts() {
             _ => {}
         }
         replay(&mut x, &frames);
-        assert!(x.rows("unusable").is_empty(), "{change}");
-        if change == "plain" {
-            assert_eq!(x.r.states("p1"), ["begun", "not_done:no_output"]);
+        if matches!(change, "plain" | "stop") {
+            assert_eq!(x.r.states("p1"), ["begun", "not_done:no_output"], "{change}");
         }
+        assert!(x.rows("unusable").is_empty(), "{change}");
+    }
+}
+
+/// Red if a stop racing the ordinary error result allows the minute to resend.
+#[test]
+fn a_stop_holds_when_sign_in_fails_with_a_plain_result() {
+    let (mut x, frames) = recorded("api401_then_refused");
+    x.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+    assert_eq!(x.controls("interrupt").len(), 1);
+    replay(&mut x, &frames);
+    x.r.step(Input::Timer(Timer::Minute));
+    assert_eq!(x.r.states("p1"), ["begun", "not_done:no_output"]);
+    assert!(x.rows("unusable").is_empty());
+    assert_eq!(x.turn_rows()[0]["why"], "failed");
+    assert_eq!(x.notices().len(), 1);
+}
+
+/// Red if a missing API key alone identifies the measured sign-in.
+#[test]
+fn authentication_failed_requires_the_measured_provider() {
+    let frames = failure_frames("control_no_login");
+    for account in [json!({"apiProvider": "other"}), json!({})] {
+        let mut x = rig(launch(None, None, None));
+        x.respond("initialize", json!({"account": account}));
+        x.prompt("p1", "first");
+        x.begins();
+        replay(&mut x, &frames[1..]);
+        assert_eq!(x.r.states("p1"), ["begun", "not_done:no_output"]);
+        assert!(x.rows("unusable").is_empty());
+    }
+}
+
+/// Red if each minute repeats the words, or recovery silences the next failure.
+#[test]
+fn one_notice_per_mark_until_model_output() {
+    for name in ["api401_then_refused", "limit_seven_day"] {
+        let (mut x, frames) = recorded(name);
+        replay(&mut x, &frames);
+        let mut retry = frames.clone();
+        let result_frame = retry.iter_mut().find(|f| f["type"] == "result").unwrap();
+        result_frame["result"] = json!("different words on retry");
+        let raw = result_frame.to_string().into_bytes();
+        for _ in 0..3 {
+            x.r.step(Input::Timer(Timer::Minute));
+            x.begins();
+            replay(&mut x, &retry);
+        }
+        assert!(x.r.rows().iter().any(|row| row.raw.as_ref() == Some(&raw)));
+        assert_eq!(x.r.states("p1"), ["begun", "todo"].repeat(4));
+        assert_eq!(x.rows("unusable").len(), 1);
+        let first = x.notices();
+        assert_eq!(first.len(), 1);
+        x.r.step(Input::Timer(Timer::Minute));
+        x.begins();
+        x.message_start("m");
+        x.text_block("m", 0, "back");
+        x.message_end();
+        x.line(result("success", false, json!([])));
+        x.prompt("p2", "next");
+        x.begins();
+        replay(&mut x, &frames);
+        assert_eq!(x.notices(), [&first[..], &first[..]].concat());
     }
 }
 
