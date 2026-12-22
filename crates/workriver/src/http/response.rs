@@ -3,6 +3,10 @@ use anyhow::{anyhow, bail, ensure};
 
 pub(crate) const SMALL: usize = 64 * 1024;
 
+#[derive(Debug, thiserror::Error)]
+#[error("the answer's body is too long")]
+pub(crate) struct TooLong;
+
 #[derive(Default)]
 pub(crate) struct Reader(Vec<u8>);
 
@@ -10,7 +14,7 @@ impl Reader {
     pub(crate) fn push(&mut self, part: &[u8], most: usize) -> anyhow::Result<Option<(u16, Vec<u8>)>> {
         let Some((status,at,length,_)) = self.head(part)? else { return Ok(None) };
         let bytes = &mut self.0;
-        ensure!(length <= most, "the answer's body is too long");
+        ensure!(length <= most, TooLong);
         if bytes.len() < at + length {
             return Ok(None);
         }

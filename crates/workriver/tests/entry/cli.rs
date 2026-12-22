@@ -100,7 +100,8 @@ fn brief_cli() {
     let a = &b["agent"];
     let by = &fx.w.manager.id;
     let text = run(&mut agent(port,&fx.manager,&["brief"]),0);
-    println!("{text}");
+    print!("{text}");
+    assert!(text.contains(&format!("{} delegated \"finished\"",fx.finished.intent)));
     assert!(text.starts_with(&format!("You are agent {by} {},",a["name"])));
     assert!(text.lines().next().unwrap().ends_with(&format!("the manager of project {p} \"one\".")));
     let turn: u64 = text.lines().nth(1).unwrap().strip_prefix(&format!("generation {} turn ",a["generation"])).unwrap()
@@ -141,11 +142,273 @@ fn quoted_text() {
     let prefix = "a".repeat(248);
     ok(post(s.port,&todo,&user,&json!({"title":format!("{prefix}界界界")})));
     let body = format!("quoted \"word\"\u{2028}{forged}\u{2029}終\nnot shown");
-    ok(post(s.port,"/api/chat/post",&fx.manager,&json!({"place":format!("project:{p}"),"text":body})));
+    run(&mut agent(machine_port(&fx,&s),&fx.manager,&["chat","post","--project",p.as_str(),"--to","nobody","--text",&body]),0);
     let text = run(&mut agent(machine_port(&fx,&s),&fx.manager,&["brief"]),0);
     assert!(text.contains(&format!("\"a\\\"b{forged}z[cut]\"")));
     assert!(text.contains(&format!("\"{prefix}[cut]\"")));
     assert!(text.contains(&format!("  | quoted \"word\"\n  | {forged}\n  | 終[cut]\n")));
     assert!(!text.contains(['\u{2028}','\u{2029}','\r']) && !text.contains("not shown"));
     assert!(!text.lines().any(|line| line.starts_with(forged)));
+}
+
+const POST: &str = "/api/chat/post";
+
+// Only commands already shipped. R25 is local to the machine, outside the data service's inventory.
+#[test]
+fn commands_and_permissions() {
+    use clap::{Command, Subcommand};
+    use workriver::access::{Action, Who, rows};
+    let tree = workriver::cli::Command::augment_subcommands(Command::new("workriver"));
+    let mut names = Vec::new();
+    for command in tree.get_subcommands() {
+        if command.has_subcommands() {
+            for sub in command.get_subcommands() {
+                names.push(format!("{} {}",command.get_name(),sub.get_name()));
+            }
+        } else { names.push(command.get_name().to_owned()); }
+    }
+    let table = [
+        ("brief", &["R18"][..]),
+        ("guide", &[]),
+        ("chat post", &["W23","T18","T19"]),
+        ("kept", &["R25"]),
+    ];
+    assert_eq!(names,table.map(|(name,_)| name));
+    let agent_rows: Vec<_> = rows().iter().filter(|r| {
+        r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief))
+            && r.allowed.iter().any(|(who,_)| *who != Who::User)
+    }).map(|r| r.id).collect();
+    let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();
+    assert_eq!(agent_rows.into_iter().collect::<BTreeSet<_>>(),expected);
+    for (name,ids) in table {
+        for id in ids {
+            let row = include_str!("../../../../docs/design/next/permissions.md").lines()
+                .find(|line| line.starts_with(&format!("| {id} |"))).unwrap();
+            assert!(row.contains(name),"{id} does not name {name}");
+        }
+    }
+}
+
+fn commands(fx: &Fx) -> workriver::store::rusqlite::Connection {
+    use workriver::store::rusqlite::{Connection, OpenFlags};
+    Connection::open_with_flags(fx.data.join("agents/machine.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+}
+
+fn count(fx: &Fx) -> i64 {
+    commands(fx).query_row("SELECT count(*) FROM command", [], |r| r.get(0)).unwrap()
+}
+
+fn saved(fx: &Fx, seq: i64, by: &AgentId) -> Value {
+    let (agent, method, path, operation, outcome): (String,String,String,String,Option<String>) = commands(fx)
+        .query_row("SELECT agent_id,method,path,operation,outcome FROM command WHERE seq=?1", [seq],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap();
+    assert_eq!((agent.as_str(),method.as_str(),path.as_str(),operation.as_str()),(by.as_str(),"POST",POST,POST));
+    outcome.map(|o| serde_json::from_str(&o).unwrap()).unwrap_or(Value::Null)
+}
+
+fn message(s: &Serve, user: &str, result: &Value) -> Value {
+    let id = result["recorded"].as_str().expect("a saved message id");
+    ok(get(s.port,&format!("/api/messages/{id}"),user))["message"].clone()
+}
+
+#[test]
+fn post_as_agent() {
+    use std::process::Stdio;
+    let (fx,s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let p = fx.w.project.as_str();
+    let manager = &fx.w.manager.id;
+    let root = ok(post(s.port,POST,&user,&json!({"place":format!("project:{p}"),"text":"question",
+        "draft":workriver::ids::DraftId::new().as_str()})));
+    let root = root["message"]["id"].as_str().unwrap();
+
+    // W23. The guide's here-document, including the last newline.
+    let mut cmd = agent(port,&fx.manager,&["chat","post","--project",p,"--thread",root,"--to","human","--file","-"]);
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let answer = "I received your message.\n";
+    let sent = child.stdin.take().unwrap().write_all(answer.as_bytes());
+    let line = outcome(child.wait_with_output().unwrap(),0,&fx.manager);
+    sent.unwrap();
+    let reply = message(&s,&user,&saved(&fx,1,manager));
+    assert_eq!(line,format!("message {} to human\n",reply["id"].as_str().unwrap()));
+    assert_eq!(reply["author"],json!({"kind":"agent","agent":manager.as_str()}));
+    assert_eq!(reply["place"],json!({"channel":{"kind":"project","id":p},"root":root}));
+    assert_eq!(reply["text"],answer);
+    assert_eq!(reply["recipient"],"human");
+
+    let base = ["chat","post","--project",p,"--text","a quiet note"];
+    let call = |extra: &[&str],code| run(agent(port,&fx.manager,&base).args(extra),code);
+    assert!(run(&mut cli(&base),2).contains("--to"));
+    assert!(call(&[],2).contains("--to"));
+    for bad in [&["--to","human","--from","user"][..], &["--to","human","--intent",fx.team.intent.as_str()],
+        &["--to","human","--file","-"], &["--to",""]] { call(bad,2); }
+    assert_eq!(count(&fx),1);
+    let line = call(&["--to","nobody"],0);
+    let quiet = message(&s,&user,&saved(&fx,2,manager));
+    assert_eq!(line,format!("message {} to nobody: nobody is prompted\n",quiet["id"].as_str().unwrap()));
+    assert_eq!(quiet["text"],"a quiet note");
+    assert!(quiet["recipient"].is_null() && quiet["delivery"].is_null());
+
+    // T18. Only the launched harness has the teamlead's environment.
+    let i = fx.team.intent.as_str();
+    let lead = &fx.team.lead.id;
+    let script = json!({"intent":i,"to":"manager","text":"report to manager"});
+    tell_the_teamlead(&fx,&s,&[format!("call chat post {script}")]);
+    let until = Instant::now() + Duration::from_secs(60);
+    let output = loop {
+        let rows = output_back(&s,&user,lead.as_str(),100);
+        if let Some(text) = rows.iter().filter(|r| r["kind"]=="message")
+            .filter_map(|r| r["body"]["text"].as_str()).find(|t| t.starts_with("chat post: ")) {
+            break text.to_owned()
+        }
+        assert!(Instant::now() < until,"no command result from the harness");
+    };
+    assert!(!output.contains(&fx.teamlead));
+    let m = message(&s,&user,&saved(&fx,3,lead));
+    assert_eq!(output,format!("chat post: 0 message {} to manager\n",m["id"].as_str().unwrap()));
+    assert_eq!(m["author"]["agent"],lead.as_str());
+    assert_eq!(m["place"]["channel"],json!({"kind":"intent","id":i}));
+    assert_eq!(m["recipient"],"manager");
+    assert_eq!(m["text"],"report to manager");
+
+    // T19. A blind worker may post in its task thread only.
+    let card = card_of(&fx,&fx.blind_task);
+    let by = &fx.agents[3];
+    ok(post(s.port,&format!("/api/agents/{by}/resume"),&fx.teamlead,&json!({})));
+    let token = settled(&s,&user,by,fx.w.n.row_of(by).generation);
+    let blind = |text| agent(port,&token,&["chat","post","--intent",i,"--to","teamlead","--text",text]);
+    let line = run(blind("in scope").args(["--thread",&card]),0);
+    let m = message(&s,&user,&saved(&fx,4,by));
+    assert_eq!(line,format!("message {} to teamlead\n",m["id"].as_str().unwrap()));
+    assert_eq!(m["place"]["root"],card);
+    assert_eq!(m["author"]["agent"],by.as_str());
+    assert!(run(&mut blind("out of scope"),1).starts_with("refused: "));
+    assert!(saved(&fx,5,by)["refused"].is_string());
+    assert_eq!(count(&fx),5);
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM message WHERE text='out of scope'",[],|r| r.get::<_,i64>(0)).unwrap(),0);
+    let target = format!("agent:{lead}");
+    let mut named = agent(port,&fx.manager,&["chat","post","--intent",i,"--to",&target,"--text","for the lead"]);
+    let line = run(&mut named,0);
+    let m = message(&s,&user,&saved(&fx,6,manager));
+    assert_eq!(line,format!("message {} to {target}\n",m["id"].as_str().unwrap()));
+    assert_eq!(m["recipient"],target);
+    assert!(!s.log().contains(&fx.manager) && !s.log().contains(&fx.teamlead));
+}
+
+// Accept the real CLI write, relay it once and lose the answer only after the machine saved it.
+fn lose_answer(port: u16, token: &str, args: &[&str]) -> String {
+    let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut stream = std::io::BufReader::new(listener.accept().unwrap().0);
+            let mut size = None;
+            let mut authorized = false;
+            for line in stream.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() { break }
+                if let Some(n) = line.strip_prefix("Content-Length: ") { size = Some(n.parse::<usize>().unwrap()); }
+                authorized |= line == format!("Authorization: Bearer {token}");
+            }
+            assert!(authorized);
+            let mut body = vec![0;size.unwrap()];
+            stream.read_exact(&mut body).unwrap();
+            let answer = ok(post(port,POST,token,&serde_json::from_slice(&body).unwrap()));
+            assert!(answer["recorded"].is_string());
+        });
+        run(&mut agent(listener.local_addr().unwrap().port(),token,args),5)
+    })
+}
+
+#[test]
+fn write_outcomes() {
+    let (fx,mut s,user) = served_up();
+    let port = machine_port(&fx,&s);
+    let i = fx.team.intent.as_str();
+    let token = &fx.teamlead;
+    let lead = &fx.team.lead.id;
+    let args = ["chat","post","--intent",i,"--to","human","--text","an update"];
+    let send = |port| agent(port,token,&args);
+    assert_eq!(run(&mut cli(&args).env("WORKRIVER_TOKEN",token),2),MISSING);
+    assert_eq!(run(&mut cli(&args).env("WORKRIVER_PORT",port.to_string()),2),MISSING);
+    assert_eq!(run(&mut agent(port,&user,&args),1),ENDED);
+    let unused = TcpListener::bind(("127.0.0.1",0)).unwrap().local_addr().unwrap().port();
+    assert_eq!(run(&mut send(unused),3),"not reached: nothing was sent. If your shell is sandboxed, run workriver commands outside the sandbox.\n");
+    let file = fx.data.join("report");
+    let mut from_file = agent(port,token,&args[..6]);
+    from_file.arg("--file").arg(&file);
+    assert!(run(&mut from_file,2).starts_with(&format!("cannot read {}: ",file.display())));
+    // Quotes fit in the file and double on the wire.
+    std::fs::write(&file,vec![b'"';16 << 20]).unwrap();
+    assert_eq!(run(&mut from_file,2),"the whole post must fit in 32 MiB\n");
+    assert_eq!(count(&fx),0);
+
+    std::fs::write(&file,"from file\n").unwrap();
+    let receipt = run(&mut from_file,0);
+    let m = message(&s,&user,&saved(&fx,1,lead));
+    assert_eq!(receipt,format!("message {} to human\n",m["id"].as_str().unwrap()));
+    assert_eq!(m["text"],"from file\n");
+    assert_eq!(lose_answer(port,token,&args),"result unknown. Check workriver kept before sending another command.\n");
+    assert_eq!(message(&s,&user,&saved(&fx,2,lead))["text"],"an update");
+    assert_eq!(count(&fx),2);
+
+    // The reader is gone before the child can write, regardless of scheduling.
+    let (reader,writer) = std::io::pipe().unwrap();
+    drop(reader);
+    assert_eq!(run(send(port).stdout(writer),0),"");
+    assert!(saved(&fx,3,lead)["recorded"].is_string());
+    let socket = std::os::unix::net::UnixDatagram::unbound().unwrap();
+    let why = run(send(port).stdout(std::os::fd::OwnedFd::from(socket)),5);
+    assert!(why.starts_with("cannot write to standard output: "));
+    assert!(saved(&fx,4,lead)["recorded"].is_string());
+
+    // A saved refusal is exit 1. The same refusal after a cut is read by kept N (exit 0).
+    let denied = ["chat","post","--project",fx.w.project.as_str(),"--to","human","--text","forbidden"];
+    let mut refuse = agent(port,token,&denied);
+    let reason = run(&mut refuse,1);
+    let refused = saved(&fx,5,lead);
+    assert_eq!(reason,format!("refused: {}\n",refused["refused"].as_str().unwrap()));
+    let pid = s.child.id();
+    let start = System.row(pid).unwrap().unwrap().start;
+    assert!(runs(&System,pid,start).unwrap());
+    s.pair.child.kill().unwrap();
+    assert!(!s.pair.child.wait().unwrap().success());
+    assert_eq!(run(&mut refuse,4),"kept on this machine as number 6; result not confirmed. Do not repeat it: workriver kept 6\n");
+    assert_eq!(saved(&fx,6,lead),Value::Null);
+    let (body,generation): (Vec<u8>,u32) = commands(&fx).query_row("SELECT body,generation FROM command WHERE seq=6",[],
+        |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+    let data: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(data["place"],format!("project:{}",fx.w.project));
+    assert_eq!(data["text"],"forbidden");
+    assert_eq!(data["to"],"human");
+    assert_eq!(run(&mut agent(port,token,&["kept","6"]),0),
+        format!("6 {POST} start {generation} {} bytes no answer yet. It may already be recorded.\n",body.len()));
+    s.pair.child = Serve::command(&fx.data).env("WORKRIVER_USER","1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    while saved(&fx,6,lead).is_null() {
+        assert!(s.pair.child.try_wait().unwrap().is_none(),"data service exited");
+        assert!(Instant::now() < until,"no decision on the kept command");
+    }
+    assert_eq!(saved(&fx,6,lead)["refused"],refused["refused"]);
+    assert_eq!(run(&mut agent(port,token,&["kept","6"]),0),
+        format!("6 {POST} start {generation} {} bytes {reason}",body.len()));
+    assert_eq!(count(&fx),6);
+    assert_eq!(store(&fx).query_row("SELECT count(*) FROM message WHERE text='forbidden'",[],|r| r.get::<_,i64>(0)).unwrap(),0);
+    assert!(!s.log().contains(token));
+}
+
+#[test]
+fn answer_over_five_mib() {
+    let listener = TcpListener::bind(("127.0.0.1",0)).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut stream = listener.accept().unwrap().0;
+            for line in std::io::BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() { break }
+            }
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",(5 << 20)+1).unwrap();
+        });
+        let token = workriver::access::Secret::sample();
+        let mut read = agent(listener.local_addr().unwrap().port(),token.expose(),&["brief"]);
+        assert_eq!(run(&mut read,5),"the answer is larger than 5 MiB: read it in parts\n");
+    });
 }

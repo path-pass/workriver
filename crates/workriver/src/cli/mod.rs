@@ -1,5 +1,6 @@
 //! Commands for an agent started on this machine.
 mod brief;
+mod chat;
 pub(crate) mod client;
 mod guide;
 use std::io::{self, Write};
@@ -20,6 +21,8 @@ struct Receipt {
 pub enum Command {
     Brief,
     Guide { name: Option<guide::Name> },
+    #[command(subcommand)]
+    Chat(chat::Command),
     /// Show your commands kept on this machine.
     Kept {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
@@ -33,6 +36,7 @@ impl Command {
         match self {
             Self::Guide { name } => out.write_all(guide::text(name).as_bytes()).or_else(output_error),
             Self::Brief => brief::print(request("/api/brief", None)?, &mut out),
+            Self::Chat(command) => command.run(&mut out),
             Self::Kept { n } => kept(n, &mut out),
         }
     }

@@ -1205,12 +1205,32 @@ pub mod program {
 
     use super::fake;
 
-    /// One `call` line, `METHOD PATH JSON` (the body may be left out): an HTTP/1.1 request to
+    // The script supplies only post data. No program, option, path or caller comes from it.
+    fn chat_post(body: &str) -> std::io::Result<String> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Post { intent: String, to: String, text: String }
+        let Post { intent, to, text } = serde_json::from_str(body)?;
+        let bin = std::env::current_exe()?.with_file_name("workriver");
+        let out = Command::new(bin).args(["chat","post"])
+            .arg(format!("--intent={intent}")).arg(format!("--to={to}")).arg(format!("--text={text}"))
+            .output()?;
+        let code = out.status.code().unwrap_or(-1);
+        let text = if code == 0 && out.stderr.is_empty() { String::from_utf8_lossy(&out.stdout) }
+            else { "command failed".into() };
+        Ok(format!("chat post: {code} {text}"))
+    }
+
+    /// One `call` line, `chat post JSON` through the adjacent binary or
+    /// `METHOD PATH JSON` (the body may be left out): an HTTP/1.1 request to
     /// `127.0.0.1:$WORKRIVER_PORT` with `Authorization: Bearer $WORKRIVER_TOKEN`, the two the
     /// daemon gives every harness it starts. Its answer as `STATUS BODY`; a line that cannot be
     /// sent, `failed: ...`.
     fn call(line: &str) -> String {
         use std::io::Read;
+        if let Some(body) = line.strip_prefix("chat post ") {
+            return chat_post(body).unwrap_or_else(|e| format!("chat post: failed: {e}"));
+        }
         let mut parts = line.trim().splitn(3, ' ');
         let (method, path, body) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or("").trim());
         let sent = || -> std::io::Result<String> {

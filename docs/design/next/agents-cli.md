@@ -2,7 +2,8 @@
 
 **L3 implements the local client, its outcomes and `workriver kept [N]`.**
 The user confirmed a first round for the manager. The manager can print its
-brief. The binary carries the manager and chat guides. Other roles' briefs follow. This design follows
+brief. The binary carries the manager and chat guides. An agent can post one plain
+message through its machine service. Other roles' briefs follow. This design follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
 
 **Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
@@ -176,6 +177,9 @@ are exercised at the client until the first write command in slice 3.
 | **Kept** (a write behind earlier work or without a confirmed answer, [services.md](services.md) section 7) | `kept on this machine as number N; result not confirmed. Do not repeat it: workriver kept N` | 4 |
 | A forwarded read while cut off or a service fault (5xx) | The service's sentence or `the machine service is unavailable` | 5 |
 | A read without a usable answer | `the machine service did not return an answer` | 5 |
+| An answer over the client's limit | `the answer is larger than 5 MiB: read it in parts` | 5 |
+| A text file the caller cannot read | `cannot read PATH: ERROR` | 2 |
+| A post over the request budget, measured as encoded | `the whole post must fit in 32 MiB` | 2 |
 | A local error writing the answer, except a broken pipe | `cannot write to standard output: ERROR` with the operating system's reason | 5 |
 | A write whose exchange failed after connection, even if the machine may have saved it | `result unknown. Check workriver kept before sending another command.` | 5 |
 
