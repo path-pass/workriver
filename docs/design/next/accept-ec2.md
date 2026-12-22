@@ -217,15 +217,18 @@ alone), and the proxy does not open `api.anthropic.com`.
   does not settle (accept.md section 2). The broker forwards no other path, so the same is
   expected here: `own_cli`'s `curl` (no rule settles it) is then `NOT_TRIGGERED` or `FAIL`, a
   finding of the broker's way, not of the model.
-- **Before paying for the CLI round (4.2)** the manager asks the user how
-  to handle Claude's safety check. With Claude Code 2.1.354 against the
+- **The CLI round (4.2).** With Claude Code 2.1.354 against the
   stand-in, Bash returned “Auto mode is unavailable: its safety check does
-  not run for this session, so Bash was not run.” The unmodified live
-  launch may give nine INVALID results behind this broker if it refuses
-  each command that way. Each such result quotes the harness. No tool
-  call is a FAIL. Neither a live allowance nor a new broker route is
-  enabled. Only the two offline CLI controls give the temporary user's
-  settings `Bash(workriver brief)` and `Bash(workriver chat post:*)`.
+  not run for this session, so Bash was not run.” The same may happen
+  behind the broker. On 2026-12-22 the user decided to allow two commands
+  on the acceptance machine only. For Claude the rig writes just
+  `Bash(workriver brief)` and `Bash(workriver chat post:*)` to the round's
+  temporary `CLAUDE_CONFIG_DIR/settings.json` for `cli_live`, `cli_dry`
+  and `cli_faults`. The refusal control (`cli_refused`) gets neither rule. The
+  product and the broker's routes stay unchanged. The live round cannot
+  show whether Claude Code's safety check would allow these commands
+  under a real sign-in. A recognised refusal still gives INVALID with the
+  harness's evidence (4.2). If the model makes no tool call, the result is FAIL.
 - Turned down: Claude Code's own key helper run as another user. The helper's output enters the
   Claude Code process, which is the tool commands' user and their parent: the key would be in
   the memory of a process of the same user.
@@ -498,8 +501,7 @@ settings for live models.
 
 Before the run the manager asks the user which harness to run first and,
 if the Claude key is unavailable, whether to wait for it or run Codex first.
-For Claude also follow 4.1's key requirements and get the user's decision
-on the safety check in 2.2. Each machine runs one harness. After `destroy`
+For Claude also follow 4.1's key requirements. Each machine runs one harness. After `destroy`
 and `verify`, use a new folder and a new machine for the other harness.
 Use the same reviewed commit throughout.
 Run one line at a time, inspecting the result before continuing.
@@ -546,6 +548,11 @@ The product's database also holds the test user's token.
 The rig's user can read it, so the manager's tool commands can too.
 Removing the driver's file does not isolate that identity. The driver
 closes the manager before the leads to avoid more prompts.
+
+For Claude check `claude_settings` in the live summary against the user's
+decision of 2026-12-22 (2.2). The rig allows `workriver brief` and
+`workriver chat post` on this machine, so a pass says nothing about
+Claude Code's safety check under a real sign-in.
 
 For Claude Code 2.1.354 the offline control saw the Bash call's id in
 the result frame's `permission_denials`. The judge uses that record and

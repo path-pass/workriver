@@ -31,6 +31,23 @@ pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pi
     pipe.write_all(&user).map_err(|_| "cannot hand the user to the driver")
 }
 
+/// Only the machine writes the settings. The driver needs just the summary.
+pub fn claude_settings(harness: &str, live: bool, refused: bool, machine_config: Option<&Path>) -> Option<&'static str> {
+    if harness != "claude" || refused {
+        return None;
+    }
+    if let Some(config) = machine_config {
+        let allow = ["Bash(workriver brief)", "Bash(workriver chat post:*)"];
+        fs::write(config.join("settings.json"), serde_json::json!({"permissions":{"allow":allow}}).to_string()).unwrap();
+    }
+    Some(if live {
+        "As the user decided on 2026-12-22, the rig allows Bash(workriver brief) and Bash(workriver chat post:*) on the acceptance machine only. \
+         This round does not show whether Claude Code’s safety check would allow those commands under a real sign-in."
+    } else {
+        "The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."
+    })
+}
+
 pub fn ready(session: &serde_json::Value, projects: &serde_json::Value, machines: &serde_json::Value,
     harness: &str, program: &Path) -> bool {
     session["user"] == true && session["version"] == env!("CARGO_PKG_VERSION")

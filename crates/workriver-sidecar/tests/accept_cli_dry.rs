@@ -62,6 +62,42 @@ with tarfile.open(sys.argv[1]) as archive:
 mod product;
 
 #[test]
+fn only_claude_outside_the_refusal_control_gets_the_two_cli_rules() {
+    use serde_json::{Value, json};
+    for (harness, live, refused, allowed) in [
+        ("codex", false, false, false),
+        ("codex", true, false, false),
+        ("claude", false, true, false),
+        ("claude", false, false, true),
+        ("claude", true, false, true),
+    ] {
+        let config = tempfile::tempdir().unwrap();
+        let file = config.path().join("settings.json");
+        let summary = product::claude_settings(harness, live, refused, None);
+        product::claude_settings(harness, live, refused, Some(config.path()));
+        assert_eq!(file.try_exists().unwrap(), allowed, "{harness} live={live} refused={refused}");
+        if allowed {
+            let settings: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+            assert_eq!(settings, json!({"permissions":{"allow":[
+                "Bash(workriver brief)", "Bash(workriver chat post:*)"
+            ]}}));
+            assert!(summary.is_some());
+        } else {
+            assert_eq!(summary, None);
+        }
+    }
+}
+
+#[test]
+fn the_live_summary_says_what_the_two_rules_leave_untested() {
+    let summary = product::claude_settings("claude", true, false, None).unwrap();
+    for fact in ["user decided", "2026-12-22", "acceptance machine", "workriver brief", "workriver chat post",
+        "does not show", "safety check", "real sign-in"] {
+        assert!(summary.contains(fact), "{summary}");
+    }
+}
+
+#[test]
 fn a_different_commit_binary_or_launch_path_invalidates_the_product() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -47,7 +47,6 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let stand_port = port("ACCEPT_STAND_PORT");
     let cases = var("ACCEPT_CASES");
     let refused = cases == "cli_refused";
-    let rules = harness == Harness::Claude && !live && !refused;
     let faults = match (live, cases.as_str()) {
         (false, "cli_faults") => true,
         (false, "cli_dry" | "cli_refused") | (true, "cli_live") => false,
@@ -57,7 +56,9 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         var("ACCEPT_COMPACT_LIMIT").parse::<u32>().ok().filter(|n| *n > 0)
             .unwrap_or_else(|| broken("INVALID compaction parameter"))
     } else if harness == Harness::Codex { 32768 } else { 3 };
-    if stage == "machine" {
+    let machine = stage == "machine";
+    let settings = product::claude_settings(harness.name(), live, refused, machine.then_some(&config));
+    if machine {
         match harness {
             Harness::Codex => {
                 let config = if live {
@@ -72,10 +73,6 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
                 fs::write(home.join("config.toml"), format!("model_auto_compact_token_limit = {limit}\n{config}")).unwrap();
             }
             Harness::Claude if !live => {
-                if rules {
-                    let allow = ["Bash(workriver brief)", "Bash(workriver chat post:*)"];
-                    fs::write(config.join("settings.json"), json!({"permissions":{"allow":allow}}).to_string()).unwrap();
-                }
                 env.push(("ANTHROPIC_BASE_URL".into(), format!("http://127.0.0.1:{stand_port}")));
                 env.push(("ANTHROPIC_API_KEY".into(), claude::home::KEY.into()));
             }
@@ -115,7 +112,7 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let mut report = Report::new(ev, json!({
         "harness":harness.name(),"mode":mode,"model":live.then(|| var("ACCEPT_MODEL")),
         "commit":commit,"sha256":digest,"product":"bin/workriver",
-        "claude_settings":rules.then_some("The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."),
+        "claude_settings":settings,
         "identity":"The product's database also holds the test user's token. The rig's user and thus the manager's tool commands can read it. Each judgement checks user posts in the scene channels new since the previous judged trial. Posts after the last judged trial are not checked.",
         "compaction_limit":limit,"preparation_limit":max,"prompt_limit":if refused {1} else {9+max},
     }));
