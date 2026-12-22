@@ -265,18 +265,16 @@ function Rows({ held, items, at, reads, heard, toNewest }: ListProps) {
     // Once, when the list is first drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  // What the view meets is looked at when the rows change (after the scroller has kept its place),
-  // when they or the view change size, and at each scroll.
+  // A written row can replace a draft without changing the box's children or size. Look
+  // after the scroller's mutation observer has kept its place when rows were added above.
   useLayoutEffect(() => {
-    const rows = new MutationObserver(look)
-    rows.observe(box.current!, { childList: true })
+    queueMicrotask(look)
+  }, [held, items, look])
+  useLayoutEffect(() => {
     const sized = new ResizeObserver(look)
     sized.observe(scroller.current!)
     sized.observe(box.current!)
-    return () => {
-      rows.disconnect()
-      sized.disconnect()
-    }
+    return () => sized.disconnect()
   }, [look])
   useLayoutEffect(() => {
     const was = given.current
