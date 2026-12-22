@@ -149,6 +149,11 @@ impl Client {
 
     pub async fn run(&self, path: &Path, remaining: &[(AgentId, Option<u32>)], machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         super::check_path(path)?;
+        Self::run_with(|| self.open(path, remaining), machine).await
+    }
+
+    pub(super) async fn run_with<F: Future<Output = anyhow::Result<(Link, Frame, String)>>>(open: impl Fn() -> F,
+        machine: Option<&crate::machine::Machine>) -> anyhow::Result<()> {
         let mut retry = backoff();
         loop {
             #[cfg(feature = "stand-in")]
@@ -157,7 +162,7 @@ impl Client {
             {
                 at("opening");
             }
-            let lived = match self.open(path, remaining).await {
+            let lived = match open().await {
                 Err(e) => {
                     tracing::warn!(error = %e, "cannot open the machine link");
                     Duration::ZERO
@@ -209,7 +214,7 @@ fn confirmation((status, body): (u16, Vec<u8>)) -> StatusCode {
 }
 
 #[cfg(test)]
-pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
+pub(super) async fn answer(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> anyhow::Result<StatusCode> {
     response(stream, SMALL, None).await.map(confirmation)
 }
 
@@ -261,8 +266,12 @@ pub(crate) async fn report(path: &Path, machine: &MachineId, table: &str, outcom
 }
 
 async fn until_confirmed(path: &Path, request: &str, body: &[u8]) {
+    until_confirmed_with(|| post(path, request, body)).await
+}
+
+pub(super) async fn until_confirmed_with<F: Future<Output = StatusCode>>(post: impl Fn() -> F) {
     let mut retry = backoff();
-    while post(path, request, body).await != StatusCode::OK {
+    while post().await != StatusCode::OK {
         time::sleep(retry.after(Duration::ZERO)).await;
     }
 }

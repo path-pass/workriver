@@ -109,7 +109,7 @@ async fn upgrade(State(server): State<Arc<Server>>, Extension(mut accepted): Ext
     tokio::spawn(async move {
         let serve = async {
             let socket = WebSocketStream::from_raw_socket(wire::Measured::new(TokioIo::new(on.await?)), Role::Server, Some(wire::config())).await;
-            server.connection(id, Link::new(socket), accepted.at + wire::SILENCE, place).await
+            server.connection(id, Link::new(socket), accepted.at, place).await
         };
         let closed = accepted.closed.changed();
         #[cfg(feature = "stand-in")]
@@ -238,7 +238,7 @@ impl Server {
     }
 
     /// Only unfinished openings compete for these four places.
-    async fn place(&self) -> watch::Receiver<()> {
+    pub(super) async fn place(&self) -> watch::Receiver<()> {
         let mut waiting = self.opening.lock().await;
         waiting.retain(|tx| !tx.is_closed());
         if waiting.len() == 4 {
@@ -251,9 +251,9 @@ impl Server {
         place
     }
 
-    async fn connection(&self, id: MachineId, mut link: Link, until: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
-        // Only a complete M1 (or a frame rejected for size) is an
-        // opening. EOF, silence and a failed upgrade are transport ends.
+    pub(super) async fn connection(&self, id: MachineId, mut link: Link, accepted: tokio::time::Instant, mut place: watch::Receiver<()>) -> anyhow::Result<()> {
+        let until = accepted + wire::SILENCE;
+        // Only a complete M1 or an oversized frame is an opening. EOF, silence and a failed upgrade are transport ends.
         let frame = tokio::select! {
             biased;
             _ = place.changed() => return Ok(()),
