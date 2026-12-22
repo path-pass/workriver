@@ -1374,10 +1374,11 @@ string. A completed item adds one and gives `Compacted` if the balance is then
 positive. A legacy notification subtracts one and gives it if the balance is then
 negative. The first report counts at once, both forms of one compaction count
 once in either order, and two reports of the same form count twice. The balance
-expires at `turn/completed`. The protocol cannot distinguish a duplicate from two different
-compactions in one turn reported one in each form. The manager accepted counting
-those two as one because an undercount in a case nobody has seen is preferable
-to a double count.
+expires at `turn/completed`; one under a missing id never expires, so such reports,
+which neither form allows, pair across turns. The protocol cannot distinguish a
+duplicate from two different compactions in one turn reported one in each form.
+The manager accepted counting those two as one because an undercount in a case
+nobody has seen is preferable to a double count.
 
 ### 5.5 Approvals
 

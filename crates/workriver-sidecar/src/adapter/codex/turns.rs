@@ -45,6 +45,8 @@ impl Turns {
     /// distinguish a duplicate from two different compactions in one turn reported one
     /// in each form. The manager accepted counting those two as one: an undercount in
     /// a case nobody has seen is preferable to a double count.
+    /// A report without threadId or turnId (neither form's schema allows one) pairs under
+    /// the empty id; turn/completed never removes that balance, so such reports pair across turns.
     pub(super) fn compacted(&mut self, params: &Value, form: Compaction) -> Option<Fact> {
         let of = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
         let step = match form {
@@ -142,7 +144,7 @@ impl Codex {
                 // An end names its turn too: a reply read after it runs nothing again.
                 self.turns.named(&turn);
                 let (usage, diff) = (self.turns.usage.remove(&turn), self.turns.diff.remove(&turn));
-                // This bounds memory. Turn ids are not reused, so no later frame can observe the removal.
+                // This bounds memory: no report of a turn follows its turn/completed, so none sees the removal.
                 self.turns.compactions.remove(&(of("/threadId"), turn.clone()));
                 let how = match params.pointer("/turn/status").and_then(Value::as_str) {
                     Some("interrupted") => HarnessEnd::Interrupted,
