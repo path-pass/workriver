@@ -159,6 +159,7 @@ export function Composer({ place, agents, outbox }: { place: Place; agents: Agen
     const handed = { to: conversation, recipient: to ?? undefined, text, draft, files, project: place.project, agents: named, known: resolved }
     outbox.add({ draft, message: drawn(place, text, to ?? owner, draft), post: () => made(handed) })
     setText('')
+    setSeen({ mentioned: [], typed: [] })
     setFiles([])
     setTried(false)
     close()

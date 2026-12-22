@@ -1065,7 +1065,9 @@ conversation stays the one that was open.
   prompts nobody and does not change the recipient; the line under the box says who gets
   the message ("发给 teamlead；正文里提到的 worker-3 不会收到"). (The user, 2026-12-03, answering PROPOSED 22:
   «ok».) The draft is kept per
-  place across a reload. **Enter hands the text over and the box is empty at once**: the
+  place across a reload. **Enter hands the text over and the box is empty at once**.
+  The hint for a name the page could not find goes with the text, so the list gets
+  that space back in the same step (the user, 2026-12-21). The
   message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
   before it is posted (the agents too, when the box has not read them: a list not read is
   not an empty one, and a post whose names cannot be read is not posted with them as typed,
