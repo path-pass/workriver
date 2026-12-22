@@ -1,11 +1,6 @@
-// An output's rows as the page draws them (page.md 5.3's second table): one block per row, but
-// the rows of one item: a message's deltas joined into one growing block (a whole `message` of
-// that item is its text), a reasoning's likewise (folded), a tool's `started` and `completed`
-// one block with its streamed input and output. A delta joins the block, and the part of it,
-// its text is a piece of (sidecar.md 4.3: `of`). An item is the harness's own name, never taken to be unique beyond its
-// turn: a block is one item of one turn of one start. `frame` rows are not drawn. A row too
-// large for a page, or one that cannot be read, is a block of its own; so is one whose body is
-// no object, drawn as it came.
+// One block per record (page.md 5.3), except frames and deltas. A tool's start and
+// result stay where recorded. Live replies and tool parts follow the newest row until
+// their whole record arrives. Thinking stays folded where it began.
 import type { OutputItem } from '../../api/wire'
 import { outputRead, type DeltaOf, type OutputKind, type OutputRead, type OutputRow } from '../../api/harness'
 
@@ -16,8 +11,12 @@ export type OwnRow = Read & { kind: Exclude<OutputKind, 'message' | 'delta' | 'r
 
 /** An agent's text (a message, Markdown) or its thinking (folded): its deltas joined, or its whole row. */
 type Text = { kind: 'text' | 'thinking'; id: string; from: number; text: string; raw: number | null }
-/** A tool's item: its first and last rows, its input and output as they streamed, its turn, and whether that turn is still open. */
-type Tool = { kind: 'tool'; id: string; from: number; started: Read | null; last: Read | null; streamed: { input: string; output: string }; raw: number | null; turn: string; open: boolean }
+/** A start carries input, a result carries output. A result can arrive without a title. */
+type Tool = {
+  kind: 'tool'; id: string; from: number; raw: number | null
+  row: Read | null; start: Read | null; text: string
+  state: 'started' | 'running' | 'noEnd' | 'completed' | 'input' | 'output'
+}
 
 export type Block =
   | Text
@@ -36,32 +35,15 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const turnOf = (x: Read) => `${x.generation}/${x.turn}`
 
 /** The blocks of `items` (one file's rows, oldest first). */
-export function blocks(items: OutputItem[]): Block[] {
+export function blocks(items: OutputItem[], newest = true): Block[] {
   const out: Block[] = []
-  // The block of each item of a turn, by the kind of its rows: rows of one item join it.
-  const texts = new Map<string, Text>()
-  const tools = new Map<string, Tool>()
-  const ended = new Set<string>()
-  const text = (x: Read, kind: Text['kind'], key: string): Text => {
-    const id = `${kind}:${key}`
-    let b = texts.get(id)
-    if (!b) {
-      b = { kind, id, from: x.seq, text: '', raw: null }
-      texts.set(id, b)
-      out.push(b)
-    }
-    return b
-  }
-  const tool = (x: Read, key: string) => {
-    const id = `tool:${key}`
-    let b = tools.get(id)
-    if (!b) {
-      b = { kind: 'tool', id, from: x.seq, started: null, last: null, streamed: { input: '', output: '' }, raw: null, open: true, turn: turnOf(x) }
-      tools.set(id, b)
-      out.push(b)
-    }
-    return b
-  }
+  const thinking = new Map<string, Text>()
+  const starts = new Map<string, Tool>()
+  const live = new Map<string, Text | Tool>()
+  const tool = (x: Read, key: string, part: 'input' | 'output'): Tool => ({
+    kind: 'tool', id: `${part}:${key}`, from: x.seq, raw: null,
+    start: starts.get(key)?.row ?? null, row: null, text: '', state: part,
+  })
   for (const row of items) {
     const from = row.seq
     if ('unreadable' in row) {
@@ -83,49 +65,78 @@ export function blocks(items: OutputItem[]): Block[] {
     // An item's rows join only within their turn; a row that names no item is a block of its own.
     const key = item ? `${turnOf(x)}/${item}` : `seq:${x.seq}`
     switch (x.kind) {
-      case 'delta': {
-        // A delta adds what came since; it has no frame of its own (decision 99).
-        const of = x.fields.of as DeltaOf
+      case 'delta':
+      case 'message':
+      case 'reasoning': {
+        const of = x.kind === 'delta' ? x.fields.of as DeltaOf : x.kind
+        const piece = str(x.fields.text)
+        const id = `${of}:${key}`
         switch (of) {
           case 'input':
           case 'output':
-            tool(x, key).streamed[of] += str(x.fields.text)
+          case 'message': {
+            if (x.kind === 'message') {
+              out.push({ kind: 'text', id, from: live.get(id)?.from ?? from, text: piece, raw: from })
+              live.delete(id)
+            } else {
+              const b = live.get(id) ?? (of === 'message' ? { kind: 'text' as const, id, from, text: '', raw: null } : tool(x, key, of))
+              b.text += piece
+              live.set(id, b)
+            }
             continue
-          case 'message':
-            text(x, 'text', key).text += str(x.fields.text)
+          }
+          case 'reasoning': {
+            let b = thinking.get(id)
+            if (!b) {
+              b = { kind: 'thinking', id, from, text: '', raw: null }
+              thinking.set(id, b)
+              out.push(b)
+            }
+            if (x.kind === 'delta') b.text += piece
+            else {
+              b.text = piece
+              b.raw = from
+            }
             continue
-          case 'reasoning':
-            text(x, 'thinking', key).text += str(x.fields.text)
-            continue
+          }
           default:
             return notOurs(of, x.seq)
         }
       }
-      case 'message':
-      case 'reasoning': {
-        // A whole row is the item's text.
-        const b = text(x, x.kind === 'message' ? 'text' : 'thinking', key)
-        b.text = str(x.fields.text)
-        b.raw = x.seq
-        continue
-      }
       case 'tool': {
-        const b = tool(x, key)
-        if (b.started === null && x.fields.phase === 'started') b.started = x
-        b.last = x
-        b.raw = x.seq
+        const done = x.fields.phase === 'completed'
+        const b = tool(x, key, done ? 'output' : 'input')
+        b.text = live.get(b.id)?.text ?? ''
+        live.delete(b.id)
+        b.row = x
+        b.raw = from
+        if (done) {
+          b.state = 'completed'
+          const start = starts.get(key)
+          if (start) start.state = 'started'
+          starts.delete(key)
+        } else {
+          b.state = newest ? 'running' : 'started'
+          starts.set(key, b)
+        }
+        out.push(b)
         continue
       }
       case 'turn':
-        if (x.fields.phase === 'ended') ended.add(turnOf(x))
+        if (x.fields.phase === 'ended') {
+          for (const b of starts.values()) b.state = 'noEnd'
+          starts.clear()
+          // Preserve interrupted text in its turn, before its end.
+          for (const b of live.values()) out.push(b)
+          live.clear()
+        }
         out.push({ kind: 'row', from, row: x as OwnRow })
         continue
       default:
         out.push({ kind: 'row', from, row: x as OwnRow })
     }
   }
-  // A tool runs while its turn is open: one whose turn ended without its end does not.
-  for (const b of tools.values()) b.open = !ended.has(b.turn)
+  if (newest) for (const b of live.values()) out.push(b)
   return out
 }
 

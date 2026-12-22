@@ -85,7 +85,7 @@ export function Output({ agent, tasks, intentNo, nameOf, waiting, onWaiting, onM
 function List({ held, agent, onMessage, older }: { held: Held; agent: Agent; onMessage: (m: string) => void; older: (first: number) => void }) {
   const { t } = useAgentsText()
   const [opened] = useState(() => new Opened())
-  const drawn = useMemo(() => blocks(held.items), [held.items])
+  const drawn = useMemo(() => blocks(held.items, held.newer === undefined), [held.items, held.newer])
   const first = useFirst(drawn)
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   // It holds its bottom while the reader has not moved it away (lib/place.ts): an output reaches its newest.

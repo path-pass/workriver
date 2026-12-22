@@ -9,7 +9,7 @@ import '@/i18n/next'
 import MarkdownView from '@/content/Markdown'
 import type { OutputItem } from '../../api/wire'
 import type { OutputKind } from '../../api/harness'
-import { blocks, promptMessage } from './blocks'
+import { blockId, blocks, promptMessage } from './blocks'
 import { BlockRow } from './Rows'
 import { visible } from '@/content/visible'
 import { FOLD_CHARS, LARGE, Prose } from './text'
@@ -51,12 +51,12 @@ const codex = {
   command: (item: string, phase: 'started' | 'completed', more: Record<string, unknown> = {}) => ({ item, tool: 'command', phase, title: 'echo hi', input: 'echo hi', ...more }),
 }
 
-describe('blocks (5.3: one block per item of a turn)', () => {
+describe('blocks (5.3: each item of a turn, a tool in two rows)', () => {
   it("joins a message's deltas into one growing block, its whole message is its text, and draws no frame", () => {
     n = 0
     const b = blocks([row('delta', codex.msgDelta('msg_1', 'Hel')), row('frame', {}), row('delta', codex.msgDelta('msg_1', 'lo')), row('turn', { phase: 'started' })])
-    expect(b.map(x => x.kind)).toEqual(['text', 'row'])
-    expect(b[0]).toMatchObject({ text: 'Hello', raw: null, from: 1 })
+    expect(b.map(x => x.kind)).toEqual(['row', 'text'])
+    expect(b[1]).toMatchObject({ text: 'Hello', raw: null, from: 1 })
     const whole = blocks([row('delta', codex.msgDelta('msg_2', 'x')), row('message', codex.message('msg_2', 'xy'))])
     expect(whole).toHaveLength(1)
     expect(whole[0]).toMatchObject({ text: 'xy', raw: 6 })
@@ -72,9 +72,10 @@ describe('blocks (5.3: one block per item of a turn)', () => {
       row('delta', codex.outDelta('call_1', '[x](https://evil.invalid)')),
       row('reasoning', codex.reasoning('rs_1', 'plan it')),
     ])
-    expect(b.map(x => x.kind)).toEqual(['thinking', 'tool'])
+    expect(b.map(x => x.kind)).toEqual(['thinking', 'tool', 'tool'])
     expect(b[0]).toMatchObject({ text: 'plan it', raw: 6 })
-    expect(b[1]).toMatchObject({ streamed: { input: '', output: '# not-a-heading\n[x](https://evil.invalid)' }, raw: 3 })
+    expect(b[1]).toMatchObject({ raw: 3 })
+    expect(b[2]).toMatchObject({ text: '# not-a-heading\n[x](https://evil.invalid)', raw: null })
   })
 
   it('keys an item by its start and turn: the same item id in two turns is two blocks, each in its place', () => {
@@ -92,14 +93,30 @@ describe('blocks (5.3: one block per item of a turn)', () => {
     expect(again).toHaveLength(2)
   })
 
-  it("makes a tool's started and completed one block, with the completed row's frame; one whose turn ended without its end is not running", () => {
+  it("keeps the start and result on either side of a notice, each with its own frame", () => {
     n = 0
     const b = blocks([row('tool', codex.command('t', 'started')), row('notice', { text: 'n', level: 'info' }), row('tool', codex.command('t', 'completed', { exit: 0 }))])
-    expect(b.map(x => x.kind)).toEqual(['tool', 'row'])
-    expect(b[0]).toMatchObject({ from: 1, raw: 3, started: { seq: 1 }, last: { seq: 3 }, open: true })
+    expect(b.map(x => x.kind)).toEqual(['tool', 'row', 'tool'])
+    expect(b[0]).toMatchObject({ from: 1, raw: 1 })
+    expect(b[2]).toMatchObject({ from: 3, raw: 3 })
+    expect(blockId(b[0]!)).not.toBe(blockId(b[2]!))
     const left = blocks([row('tool', codex.command('t', 'started')), row('turn', { phase: 'ended', how: 'interrupted' })])
-    expect(left[0]).toMatchObject({ open: false })
-    expect(blocks([row('tool', codex.command('t', 'started'))])[0]).toMatchObject({ open: true })
+    expect(left[0]).toMatchObject({ state: 'noEnd' })
+    const start = row('tool', codex.command('t', 'started'))
+    expect(blocks([start])[0]).toMatchObject({ state: 'running' })
+    expect(blocks([start], false)[0]).toMatchObject({ state: 'started' })
+    expect(blocks([start, row('delta', codex.outDelta('t', 'more'))], false)).toHaveLength(1)
+  })
+
+  it('keeps a live reply last until its whole record takes its place in time order', () => {
+    const first = row('delta', codex.msgDelta('m', 'a'))
+    const note = row('notice', { text: 'during' })
+    const live = blocks([first, note])
+    expect(live.map(b => b.kind)).toEqual(['row', 'text'])
+    const ended = blocks([first, note, row('message', codex.message('m', 'ab')), row('notice', { text: 'after' })])
+    expect(ended.map(b => b.kind)).toEqual(['row', 'text', 'row'])
+    expect(blockId(ended[1]!)).toBe(blockId(live[1]!))
+    expect(ended[1]).toMatchObject({ text: 'ab' })
   })
 
   it('keeps a row too large and one that cannot be read as blocks of their own', () => {
@@ -390,11 +407,12 @@ describe('the harness text drawn as text', () => {
     expect(host.querySelectorAll('[data-plain]')[1]!.textContent!.split('\n')).toHaveLength(20)
   })
 
-  it("a running command's streamed output is plain text in its block, once, never Markdown", () => {
+  it("a running command's streamed result is plain text at the end, once, never Markdown", () => {
     draw([row('tool', codex.command('call_1', 'started')), row('delta', codex.outDelta('call_1', '# not-a-heading\n')), row('delta', codex.outDelta('call_1', '[x](https://evil.invalid)'))])
-    expect(host.querySelectorAll('[data-block]')).toHaveLength(1)
+    expect(host.querySelectorAll('[data-block]')).toHaveLength(2)
     expect(host.querySelector('h1, a, [data-prose]')).toBeNull()
-    expect(host.querySelector('[data-tool]')!.textContent).toContain('# not-a-heading\n[x](https://evil.invalid)')
+    expect(host.querySelector('[data-output]')!.textContent).toBe('# not-a-heading\n[x](https://evil.invalid)')
+    expect(host.textContent!.match(/running/g)).toHaveLength(1)
   })
 
   // Rows shaped exactly as the Claude adapter writes them (its items.rs, and tests/claude.rs's
@@ -409,7 +427,8 @@ describe('the harness text drawn as text', () => {
       row('tool', { item: 'msg_3:2', call: 'toolu_1', tool: 'other', phase: 'started', title: 'Read', input: { file_path: 'a' } }),
       row('tool', { item: 'msg_3:2', call: 'toolu_1', tool: 'other', phase: 'completed', output: 'the text', error: false }),
     ])
-    expect(host.querySelectorAll('[data-block]')).toHaveLength(1)
+    expect(host.querySelectorAll('[data-block]')).toHaveLength(2)
+    expect(host.querySelectorAll('[data-tool]')[1]!.textContent).toContain('Read')
     expect(host.querySelector('[data-tool] [data-input]')!.textContent).toBe('{\n  "file_path": "a"\n}')
     expect(host.querySelector('[data-tool] [data-output]')!.textContent).toContain('the text')
     expect(host.querySelector('[data-tool] [data-output]')!.textContent).not.toContain('file_path')
@@ -433,6 +452,31 @@ describe('the harness text drawn as text', () => {
     expect([...dyn!.querySelectorAll('[data-plain]')].map(p => JSON.parse(p.textContent!))).toEqual([{ id: 3 }, [{ type: 'inputText', text: 'found' }]])
   })
 
+  it('settles streamed parts where recorded, with input only at start and output only at completion', () => {
+    n = 0
+    const items = [
+      row('delta', { item: 'c', of: 'input', text: 'ec' }),
+      row('notice', { text: 'before' }),
+      row('tool', codex.command('c', 'started')),
+      row('delta', codex.outDelta('c', 'partial')),
+      row('request', { kind: 'command', summary: 'allow?' }),
+    ]
+    draw(items)
+    expect(host.lastElementChild!.textContent).toContain('partial')
+    const done = row('tool', codex.command('c', 'completed', { exit: 1, output: 'whole' }))
+    const both = [...items, done]
+    expect(blockId(blocks(items).at(-1)!)).toBe(blockId(blocks(both).at(-1)!))
+    draw(both)
+    expect([...host.children].map(c => c.getAttribute('data-seq'))).toEqual(['2', '3', '5', '6'])
+    expect(host.children[1]!.textContent).toContain('started')
+    expect(host.children[1]!.querySelector('[data-input]')!.textContent).toBe('echo hi')
+    expect(host.children[1]!.querySelector('[data-output]')).toBeNull()
+    expect(host.children[3]!.querySelector('[data-input]')).toBeNull()
+    expect(host.children[3]!.textContent).toContain('exit 1')
+    expect(host.children[3]!.querySelector('[data-output]')!.textContent).toBe('whole')
+    expect(host.textContent).not.toMatch(/partial|running|not reported/)
+  })
+
   it('a tool whose turn ended without its end is not running', () => {
     draw([row('tool', codex.command('call_1', 'started')), row('turn', { phase: 'ended', how: 'interrupted' })])
     expect(host.textContent).not.toContain('running')
@@ -446,9 +490,9 @@ describe('the harness text drawn as text', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[data-raw-ask]')!.click())
     expect(host.querySelector('[data-raw]')!.textContent).toBe('frame of 1')
     draw([started, row('tool', codex.command('call_1', 'completed', { exit: 0 }))])
-    expect(host.querySelector('[data-raw]')).toBeNull()
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-raw-ask]')!.click())
-    expect(host.querySelector('[data-raw]')!.textContent).toBe('frame of 2')
+    expect(host.querySelector('[data-raw]')?.textContent).toBe('frame of 1')
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-seq="2"] [data-raw-ask]')!.click())
+    expect(host.querySelector('[data-seq="2"] [data-raw]')!.textContent).toBe('frame of 2')
   })
 
   it('draws the quiet kinds in their words, a turn as a divider, and a reasoning folded', () => {

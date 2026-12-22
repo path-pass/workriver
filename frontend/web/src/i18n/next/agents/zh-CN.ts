@@ -141,6 +141,7 @@ const zhCN: OneForm<typeof en> = {
     turnDiff: '本轮的 diff',
     tool: { command: '命令', file: '文件', mcp: 'MCP', web: '网页', other: '其他' },
     exit: '退出码 {{code}}',
+    started: '已开始',
     completed: '已完成',
     running: '已运行 {{time}}',
     noEnd: '没有报告它的结束',
