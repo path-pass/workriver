@@ -836,8 +836,8 @@ const NOT_RECORDS: &[&str] = &["agent_position", "meta", "token"];
 /// the rows it pins were made, and the columns added since. A slice that adds a kind adds
 /// its rows here (a whole table, or a filter on a table that existed) and its new columns;
 /// the pinned digests never change.
-// The inputs' tables (A2); the attachments' (A5b).
-const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment"];
+// The inputs' tables (A2), attachments (A5b) and page accounts and sessions.
+const LATER_TABLES: &[&str] = &["todo", "approval", "approval_answer", "gate_answer", "sweep", "attachment", "account", "session"];
 const LATER_COLUMNS: &[(&str, &str)] = &[
     ("intent", "size"),
     // The command table bound at the first machine opening (machines.md 3.3).
@@ -1122,6 +1122,8 @@ fn a_kind_added_to_the_generator_moves_no_earlier_row() {
     let differ: Vec<String> = before.keys().chain(now.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|k| before.get(*k) != now.get(*k)).map(|k| format!("{k}: {:?} then, {:?} now", before.get(k), now.get(k))).collect();
     assert!(differ.is_empty(), "{}", differ.join("\n"));
     let c = peek(&data);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM account"), 0);
+    assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM session"), 0);
     assert_eq!(one::<i64>(&c, "SELECT COUNT(*) FROM machine WHERE command_seq = 0 AND command_mark IS NULL AND command_outcome IS NULL"), 2);
     // The next written number, left out of the pin, is one above the last written: no later
     // delivery can take a number one has.
