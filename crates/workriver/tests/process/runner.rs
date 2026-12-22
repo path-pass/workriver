@@ -121,6 +121,28 @@ pub fn failures<T: Sync>(items: &[T], jobs: usize, run: impl Fn(&T) -> bool + Sy
         .collect()
 }
 
+fn lost_thread_panic() {
+    let _ = std::thread::spawn(|| panic!("planted")).join();
+}
+
+pub fn fault(kind: &str) -> i32 {
+    match kind {
+        "thread" => lost_thread_panic(),
+        "inject" => assert!(panic::catch_unwind(|| inject("planted")).is_err()),
+        "exit" => return 1,
+        _ => panic!("unknown fault: {kind}"),
+    }
+    0
+}
+
+pub fn fault_cells(marker: &str) -> i32 {
+    let a = cell("a", lost_thread_panic);
+    let b = cell("b", || ());
+    assert!(!a && b);
+    fs::write(marker, "").unwrap();
+    0
+}
+
 pub fn two_lanes_take_each_item_once_and_keep_all_failures() {
     let rendezvous = Barrier::new(2);
     let calls = Mutex::new(Vec::new());
@@ -142,7 +164,19 @@ pub fn two_lanes_take_each_item_once_and_keep_all_failures() {
     assert_eq!(calls.iter().map(|x| x.1).collect::<std::collections::HashSet<_>>().len(), 2);
     assert_eq!(failed, [&1, &3, &5]);
 
+    let exe = std::env::current_exe().unwrap();
     for jobs in [1, 2] {
+        assert!(!run("lost thread panic", Command::new(&exe).args(["--fault", "thread"]), jobs, None));
+        assert!(run("injected", Command::new(&exe).args(["--fault", "inject"]), jobs, None));
+        assert!(!run("expected exit", Command::new(&exe).args(["--fault", "exit"]), jobs, None));
+
+        // The first cell's file must fail the run even after both cells returned
+        // the expected results. An assertion failure alone would fail it too.
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("checked");
+        assert!(!run("fault in cell a", Command::new(&exe).args(["--case", "--fault-cells"]).arg(&marker), jobs, None));
+        assert!(marker.is_file(), "the nested case did not confirm the cell results");
+
         assert!(run("true", &mut Command::new("true"), jobs, None));
         assert!(!run("expected failure", &mut Command::new("false"), jobs, None));
         assert!(!run("expected signal", Command::new("sh").args(["-c", "kill -9 $$"]), jobs, None));

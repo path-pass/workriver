@@ -160,6 +160,8 @@ fn main() {
         Some("--named") => named(&args[2..]),
         Some("--linger") => linger(Path::new(&args[2])),
         Some("--own") => i32::from(!owner::own(&args[2], args[3].parse().unwrap())),
+        Some("--fault") => runner::fault(&args[2]),
+        Some("--case") if args[2] == "--fault-cells" => runner::fault_cells(&args[3]),
         Some("--case") => {
             let (_, run) = CASES.iter().find(|(name, _)| *name == args[2]).expect("a named case");
             run();
