@@ -5,6 +5,8 @@ pub(crate) mod client;
 mod guide;
 mod records;
 mod task;
+mod plan;
+mod agent;
 use std::io::{self, Write};
 use serde_json::Value;
 use crate::access::Secret;
@@ -27,6 +29,12 @@ pub enum Command {
     Chat(chat::Command),
     #[command(subcommand)]
     Task(task::Command),
+    #[command(subcommand)]
+    Intent(plan::Intent),
+    #[command(subcommand)]
+    Line(plan::Line),
+    #[command(subcommand)]
+    Agent(agent::Command),
     /// Show your commands kept on this machine.
     Kept {
         #[arg(value_parser = clap::value_parser!(i64).range(1..))]
@@ -42,6 +50,9 @@ impl Command {
             Self::Brief => brief::print(request("/api/brief", None)?, &mut out),
             Self::Chat(command) => command.run(&mut out),
             Self::Task(command) => records::print(command.run()?, &mut out),
+            Self::Intent(command) => records::print(command.run()?, &mut out),
+            Self::Line(command) => records::print(command.run()?, &mut out),
+            Self::Agent(command) => records::print(command.run()?, &mut out),
             Self::Kept { n } => kept(n, &mut out),
         }
     }

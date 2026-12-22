@@ -35,7 +35,7 @@ but R25, which the caller's own machine service answers from its command table.
 8. **A reaction calls its own module's write**; it is not authorized at run time. Section
    7.3 describes what each does, on what target, each row with its test.
 9. **A command is an alias of its row.** `chat read` and reading a channel on the page are
-   R14; `task show` and `task list` are R7 (R8 for a blind worker); `agent status` and
+   R14; `task show` and `task list` are R7 (R8 for a blind worker); `agent show` and
    `agent list` are R12; `agent read` is R13. The same target, the same state, the same
    columns returned. Spellings of a route are not listed.
 10. **Signing in to the page is not a row.** It is the authentication layer: the user signs
@@ -269,22 +269,22 @@ A read resolves its target in one read snapshot and returns only the columns nam
 | R2 | A project | Title, state, model settings | user; manager | its project |
 | R2a | A project's repositories | Each one's name, source kind, source, its machine for a local path, state | user; manager; teamlead; worker | its project / the project of its intent (blind worker: refused) |
 | R3 | Machines, harnesses and quota | Name, state, version, `machine_harness` rows; in the user's answer only, per harness the agents whose sign-in expired (`sign_in`: R1's, as "needs you" has it) | user; manager; teamlead; worker | — (blind worker: refused) |
-| R4 | An intent | The `intent` row. A teamlead also: the row of the intent it supersedes or was split from | user; manager; teamlead; worker | its project / its intent |
-| R5 | A team | The `team` row | user; manager; teamlead; worker | its project / its intent |
-| R6 | Lines of an intent; one line | The `line` rows; the handoff message's id | user; manager; teamlead; worker | its project / its intent |
+| R4 | An intent (`intent show`) | The `intent` row. A teamlead also: the row of the intent it supersedes or was split from | user; manager; teamlead; worker | its project / its intent |
+| R5 | A team (`intent show`) | The `team` row | user; manager; teamlead; worker | its project / its intent |
+| R6 | Lines of an intent; one line (`intent show`) | The `line` rows; the handoff message's id | user; manager; teamlead; worker | its project / its intent |
 | R7 | Tasks of an intent; one task (`task list`, `task show`) | Text, state, agent, models, the delivery note's text, evidence, findings, dependencies, thread root | user; manager; teamlead; worker | its project / its intent |
 | R8 | Its blind task (`task list`, `task show`) | That task's text, state and thread root; the findings and evidence it wrote itself. **Tasks it depends on, the task it reviews, the finding that caused it, and anything a card refers to: the id only** (the id is returned, never left out). A list returns that one task | blind worker | its blind task |
-| R9 | A merge request and its result | `merge_request`, `merge_result`, each with its repository, and what the request shows | user; manager; teamlead; worker | its project / its intent |
+| R9 | A merge request and its result (`intent show`) | `merge_request`, `merge_result`, each with its repository, and what the request shows | user; manager; teamlead; worker | its project / its intent |
 | R10 | An approval's summary | The `approval` row and its answers' deliveries | user; manager; teamlead; worker; blind worker | manager: an agent of its project; teamlead: an agent of its intent; any agent: an approval it raised |
 | R11 | An approval's full request | The request's text, from the agent's output at the data service ([services.md](services.md) 6.4); "not arrived yet" until its row has come (8.1) | user | — |
-| R12 | An agent's state | The `agent` row | user; manager; teamlead; worker | its project / its intent |
-| R13 | An agent's output | Pages of its output at the data service, after the position the reader has (its file and `seq`, [services.md](services.md) 8.1). A row's `raw` is answered by the agent's machine (O6), while it can be reached | user; teamlead | teamlead: a worker of its intent |
+| R12 | An agent's state (`agent show`, `agent list`) | The `agent` row | user; manager; teamlead; worker | its project / its intent |
+| R13 | An agent's output (`agent read`) | Pages of its output at the data service, after the position the reader has (its file and `seq`, [services.md](services.md) 8.1). A row's `raw` is answered by the agent's machine (O6), while it can be reached | user; teamlead | teamlead: a worker of its intent |
 | R14 | A channel or thread, one page; one message whole | [chat.md](chat.md) section 4, within the scope of its section 5 | user; manager; teamlead; worker; blind worker | chat.md section 5 |
 | R15 | Unread counts, and which messages those are, in pages; each is then read by R14 | Per channel | user | — |
 | R16 | An attachment: its row, its bytes | The row; the bytes, kept at the data service ([services.md](services.md) 6.4) | whoever may read **its message** (R14) | The hash alone is refused; the same bytes under another message need that message's right |
 | R17 | A code diff | For a line or a commit of it, **in that line's repository**, read on the data service's computer, from the mirror in L5 | user; teamlead; worker | its intent (blind worker: refused; **a manager: refused, it never touches code**) |
 | R18 | `GET /api/brief` for `workriver brief` | The caller's own brief ([agents-cli.md](agents-cli.md) section 6). Built for the manager only so far. R18 grants the caller its unfinished message deliveries, read under R14. The manager gets gate and approval summaries under R7 and R10. The user alone has R1, R11 and R24. Later this row also grants a teamlead the handoff message of the intent it supersedes or was split from (that one message only), and a worker the delivery notes of the tasks its task comes after. A blind worker sees its task and its thread only | manager, later teamlead, worker and blind worker | itself |
-| R19 | Leftover processes | Per machine: process, start, the agent its marker names, kind; answered by that machine (O6) | user; teamlead | teamlead: those whose marker names an agent of its intent |
+| R19 | Leftover processes (the close outcome in `agent show` and `agent list` replies) | Per machine: process, start, the agent its marker names, kind; answered by that machine (O6) | user; teamlead | teamlead: those whose marker names an agent of its intent |
 | R20 | Machine load | Samples of the last hour, answered by that machine (O6) | user; manager | — |
 | R21 | To-dos | The project's `open` `todo` rows in rank order; its `archived` rows, newest first, and their count (decision 135); each list whole ([services.md](services.md) U8); one `todo` row in any state | user; manager | its project |
 | R22 | Change notices | The kind of what changed, for the page ([services.md](services.md) 4.3) | user | — (agents: refused) |

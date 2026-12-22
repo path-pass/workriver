@@ -99,7 +99,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | Command | Route | Row |
 |---|---|---|
 | `team finish INTENT TEXT` (the handoff) | `POST /api/intents/{id}/finish` | T1 |
-| `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE …` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
+| `line add INTENT --title T [--repository R --branch B --base BASE] [--worktree W]`, `line edit LINE [--title T] [--branch B] [--base BASE] [--worktree W]` | `POST /api/intents/{id}/lines`, `/api/lines/{id}/edit` | T2 |
 | `line close LINE TEXT` (the handoff), `line drop LINE` | `POST /api/lines/{id}/close`, `/drop` | T3 |
 | `line reopen LINE` | `POST /api/lines/{id}/reopen` | T4 |
 | `task add INTENT --kind implement\|review\|research\|gate --title T TEXT [--line L] [--after TASK]… [--reviews TASK] [--blind] [--cause FINDING]`, `task edit TASK [--title T] [TEXT]` | `POST /api/intents/{id}/tasks`, `/api/tasks/{id}/edit` | T5 |
@@ -129,9 +129,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 | R16 (an attachment's bytes) | A delivered message's files are fetched by the sidecar (`machines.md` section 6, slice L6) and their paths told in the prompt. The command line writes no file |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
-**To be corrected in the other files** (unit D1): permissions.md rule 9 and runtime.md 11 say `agent status`, `evidence add`,
-`note add`, `workriver note`, `--note`, `--handoff-file`: they take this section's
-spellings. runtime.md section 7: "messages that @ it and it has not answered", and its
+**To be corrected in the other files** (unit D1): runtime.md section 7: "messages that @ it and it has not answered", and its
 last bullet on long-term rules if question 2 is answered as recommended.
 sidecar.md 14.1.3's row "until then no guide is given". chat.md section 7 and
 permissions.md gain the two notices of 5.2 (W12, X3) and the boundary of section 4.
@@ -168,8 +166,19 @@ Text for a model: no JSON, no colour, no table borders, no banner, no hint.
    (a name, a title, a file's name) is in quotes, line breaks and control characters
    removed. So a body cannot draw a head line of `chat read` or a section of the brief.
 6. An id is printed in full, once per record. A time is UTC, to the minute.
-7. `chat show` lists a message's files: size, type, name (quoted). Which output rows
-   `agent read` prints is settled in slice 4, from a real agent's output file.
+7. `chat show` lists a message's files: size, type, name (quoted). The manager chose the
+   fields of `agent read` from the recorded forms. Each row starts with
+   `SEQ TIME generation G turn N KIND`, followed by the phase, how it ended, state,
+   tool, level and request number when present. Show the text, title, plain text
+   output, summary, why and reason, up to twelve lines per row, then
+   `[cut: N more lines]`. Omit native requests, inputs, diffs, structured output
+   and raw frames. A large row gives `large: N bytes` for its body. An unreadable
+   one gives only `SEQ unreadable`. A stopped transfer ends with
+   `output stopped: REASON`.
+8. `agent show` includes the start error and the last close's groups of process
+   ids only as the route allows, never markers. `agent list` stays one line per
+   agent. An intent includes the team and its handoff id where allowed. Its merge
+   rows follow the brief, with any failure note quoted on the same line.
 
 **The outcomes.** L3 implements these exits in the client. The write cases
 are exercised at the client until the first write command in slice 3.

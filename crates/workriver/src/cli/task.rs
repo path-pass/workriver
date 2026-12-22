@@ -37,6 +37,16 @@ pub enum Command {
         #[arg(long)] reviews: Option<String>,
         #[arg(long)] cause: Option<String>,
     },
+    Edit { task: Id, #[arg(long)] title: Option<String>, #[command(flatten)] body: Text },
+    Assign {
+        task: Id,
+        #[arg(required_unless_present="new",conflicts_with="new")] agent: Option<Id>,
+        #[arg(long,requires="harness")] new: Option<String>,
+        #[arg(long,requires="new")] harness: Option<String>,
+        #[arg(long,requires="new")] model: Option<String>,
+        #[arg(long,requires="new")] dir: Option<String>,
+    },
+    Drop { task: Id },
 }
 
 #[derive(Deserialize)]
@@ -63,6 +73,25 @@ impl Command {
                 let rows: Items<Row> = get(&format!("/api/intents/{intent}/tasks"))?;
                 Ok(rows.items.into_iter().filter(|r| state.as_ref().is_none_or(|s| *s == r.state))
                     .map(|r|r.line(None,false)).collect::<Vec<_>>().join("\n"))
+            }
+            Self::Edit { task,title,body } => {
+                post(&format!("/api/tasks/{task}/edit"),json!({"title":title,"text":body.optional()?}))?;
+                Ok(format!("task {task} edited"))
+            }
+            Self::Assign { task,agent,new,harness,model,dir } => {
+                let id = if let Some(a) = agent {
+                    post(&format!("/api/tasks/{task}/assign"),json!({"agent":a.to_string()}))?;
+                    a.to_string()
+                } else {
+                    let id = post(&format!("/api/tasks/{task}/assign-new"),
+                        json!({"name":new,"harness":harness,"model":model,"dir":dir}))?;
+                    string(&id)?.to_owned()
+                };
+                Ok(format!("task {task} assigned to agent {id}"))
+            }
+            Self::Drop { task } => {
+                post(&format!("/api/tasks/{task}/drop"),json!({}))?;
+                Ok(format!("task {task} dropped"))
             }
             Self::Show { task, full } => {
                 #[derive(Deserialize)]
