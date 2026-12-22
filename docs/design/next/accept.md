@@ -264,9 +264,9 @@ Codex 0.174.0 or Claude Code 2.1.340. Before using a version that differs from
 ### Before the next cloud run on these pins
 
 1. Codex 0.179.0: `codex_real` collected, list in `codex/expected.rs` (the 199 points
-   of 0.174.0 unchanged, plus compaction). Claude Code 2.1.354: collect `claude_real`
-   and add its list to `claude/expected.rs`. Until it is there, and item 2 is done,
-   use neither pin for acceptance.
+   of 0.174.0 unchanged, plus compaction). Claude Code 2.1.354: `claude_real` collected
+   on macOS, list in `claude/expected.rs` (all 237 scripted points of 2.1.340 unchanged).
+   Until item 2 is done, use neither pin for acceptance.
 2. Recheck the readings of Codex 0.174.0 at `rust-v0.179.0`. Check the automatic
    review model against `ec2.sh`'s `REVIEW_MODEL_ID` and the two models allowed by
    the policy (accept-ec2.md section 2.1). Check the Bedrock

@@ -6,7 +6,12 @@ use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 
 pub type Entry = (&'static str, &'static str, Verdict);
 
-pub const VERSIONS: &[(&str, &[Entry])] = &[("2.1.340", V2_1_340), ("2.1.346", V2_1_340)];
+/// All three versions gave the same verdicts on the 31 scripted cases on macOS.
+pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
+    ("2.1.340", &[V2_1_340]),
+    ("2.1.346", &[V2_1_340]),
+    ("2.1.354", &[V2_1_340]),
+];
 
 /// The points `case` expects of `version`, in order, from the scripted list and the live one;
 /// `None` when the version is not known.
@@ -18,9 +23,10 @@ pub fn expected(version: &str, case: &str) -> Option<Vec<(&'static str, Verdict)
 /// Every entry of `version`, scripted and live, as (case, point, verdict); `None` when the
 /// version is not known.
 pub fn every(version: &str) -> Option<Vec<Entry>> {
-    let (_, list) = VERSIONS.iter().find(|(v, _)| *v == version)?;
+    let (_, groups) = VERSIONS.iter().find(|(v, _)| *v == version)?;
     let live = LIVE.iter().find(|(v, _)| *v == version).map_or(&[][..], |(_, l)| *l);
-    Some(list.iter().copied().chain(live.iter().map(|(c, _, _, p, v)| (*c, *p, *v))).collect())
+    let scripted = groups.iter().copied().flatten().copied();
+    Some(scripted.chain(live.iter().map(|(c, _, _, p, v)| (*c, *p, *v))).collect())
 }
 
 /// What differs between what a case found and what it expects.
@@ -43,8 +49,7 @@ pub fn compare(expected: &[(&str, Verdict)], found: &[(String, Verdict, String)]
     d
 }
 
-/// Both versions gave the same verdicts on all 237 scripted points on macOS.
-/// We keep 2.1.340's order. In the 2.1.346 collection `judge_s4` prints points
+/// The 237 scripted points in 2.1.340's order. On 2.1.346 and 2.1.354 `judge_s4` prints points
 /// 9–11 first. `compare` matches each point by name.
 const V2_1_340: &[Entry] = &[
     (

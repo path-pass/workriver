@@ -6993,14 +6993,17 @@ fn s11_ends_only_what_it_recorded() {
     assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
 }
 
-/// Every point can fail, by 2.1.340's list: each point has rows; each row's frames as measured
+/// Every point in every version's list can fail: each point has rows; each row's frames as measured
 /// give the list's verdict through the case's own judge, and its frames otherwise give the other
 /// verdict it states. No row names a point the list does not have, and every case has points
 /// in the list.
 #[test]
 fn every_case_can_fail() {
     let rows = counters();
-    let list = claude::expected::every("2.1.340").expect("a list of 2.1.340");
+    let list: Vec<_> = claude::expected::VERSIONS
+        .iter()
+        .flat_map(|(version, _)| claude::expected::every(version).unwrap())
+        .collect();
     let short = |c: &str| c.split('_').next().unwrap_or("").to_string();
     let mut bad = Vec::new();
     for (case, point, verdict) in list.iter() {
