@@ -2221,8 +2221,9 @@ a write, a delivery or an effect**, and no acceptance here counts it as that.
 
 ### 21.6 The client's slices
 
-[client.md](client.md) has the rules; the client is `frontend/desktop/`, its own Cargo
-workspace. C1 makes its manifest, its Tauri configuration and its entry, and C2 comes
+The user chose the browser alone at cutover. The client in `frontend/desktop/` is
+written anew after the cutover ([client.md](client.md)) and stays out of the tree until
+then. C1 makes its manifest, its Tauri configuration and its entry, and C2 comes
 after it: the two are never built beside each other.
 
 | # | Builds | Written from · merges after | Size |

@@ -275,9 +275,10 @@ notice says the kind of what changed, and each view that cares about that kind r
 **Until the cutover the new page is `frontend/web/src/next/`**, in the same package as the
 old one, with an entry of its own; what both use (`ui/`, `content/`, `lib/`, `i18n/`,
 `attachments/`, `session/`) is one copy. At the cutover the old folders go and `src/next/*`
-moves up one level ([page.md](page.md) 21.4). **The desktop client is `frontend/desktop/`**,
-a Tauri 2 application in a Cargo workspace of its own: the repository's workspace does not
-build it, and it depends on none of the crates of 4.2. It is a window given the page
+moves up one level ([page.md](page.md) 21.4). At the user's decision, **`frontend/desktop/`**
+is written anew after the cutover ([client.md](client.md)) and stays out of the tree until
+then. It will have its own Cargo workspace and depend on none of the crates of 4.2.
+It is a window given the page
 service's URL in its settings and runs no workriver command (U20; [client.md](client.md)).
 
 ### 4.5 Storage behind ports **[one-way]**
