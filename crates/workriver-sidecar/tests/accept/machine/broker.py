@@ -257,7 +257,7 @@ def serve(port, limit, context):
     key = read_key()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler(Broker(key, limit, context)))
     server.daemon_threads = True
-    log("listening on 127.0.0.1:%d for %s, model %s, at most %d requests" % (port, UPSTREAM[0], MODEL, limit))
+    log("listening model %s, at most %d requests" % (MODEL, limit))
     server.serve_forever()
 
 

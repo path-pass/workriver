@@ -111,6 +111,8 @@ def startup(d, sc):
         try:
             if driver.scrub("rig-host rig.example.invalid") != "<host> <host>":
                 fail("the host's names were not both scrubbed")
+            if driver.scrub("127.0.0.1 10.4.9.2") != "<address> <address>":
+                fail("local addresses in a probe failure were not scrubbed")
         finally:
             driver.fixture.stop()
 

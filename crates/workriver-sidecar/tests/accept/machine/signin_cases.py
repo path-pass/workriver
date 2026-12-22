@@ -64,6 +64,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import signin_fixture as fx  # noqa: E402
+from scan import LOCAL_IPV4  # noqa: E402
 
 TOP = "accept-claude-signin"
 GUIDE = "Reply OK without tools."
@@ -82,6 +83,7 @@ def now_ms():
 
 # --- the scrub: what root's scan.py refuses never reaches a file ------------------------------
 SHAPES = [
+    (re.compile(LOCAL_IPV4), "<address>"),
     (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=\-]{8,}"), r"\1<token>"),
     (re.compile(r"sk-ant-[A-Za-z0-9_\-]{6,}"), "<key>"),
     (re.compile(r"bedrock-api-key-[A-Za-z0-9+/=_\-]{8,}"), "<key>"),
