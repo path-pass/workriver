@@ -186,11 +186,11 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Admitted<S> {
 
 /// The local listener's routes, one line a file of them.
 pub fn router(entry: Arc<Entry>, runtime: Arc<dyn Attach>) -> Router {
-    routes(sidecar::routes().layer(axum::Extension(runtime)), entry)
+    routes(sidecar::routes().layer(axum::Extension(runtime)).merge(reads(base_queries())), entry)
 }
 
 pub(crate) fn data_router(entry: Arc<Entry>, link: Arc<crate::link::server::Server>) -> Router {
-    routes(projects::harnesses(link), entry)
+    routes(projects::harnesses(link.clone()).merge(reads(queries()).layer(axum::Extension(link))), entry)
 }
 
 pub(crate) fn commands(entry: Arc<Entry>) -> Router {
@@ -198,26 +198,31 @@ pub(crate) fn commands(entry: Arc<Entry>) -> Router {
     guarded(writes(), entry)
 }
 
-type Operations = Vec<(&'static str, axum::routing::MethodRouter<Arc<Entry>>)>;
+type Operation = (&'static str, axum::routing::MethodRouter<Arc<Entry>>);
+type Operations = Vec<Operation>;
 
-fn operations() -> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<Arc<Entry>>)> {
+fn operations() -> impl Iterator<Item = Operation> {
     chat::posts().into_iter().chain(team::routes()).chain(intents::writes()).chain(todos::writes())
 }
 
-fn queries() -> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<Arc<Entry>>)> {
+fn base_queries() -> impl Iterator<Item = Operation> {
     intents::reads().into_iter().chain(projects::reads()).chain(todos::reads()).chain(agents::reads()).chain(chat::reads())
-        .chain([("/api/brief", axum::routing::get(brief::read))])
 }
 
-fn reads() -> Router<Arc<Entry>> {
-    queries().fold(Router::new(), |r,(path,method)| r.route(path,method))
+// Only the data service can answer the brief, directly or through a machine.
+fn queries() -> impl Iterator<Item = Operation> {
+    base_queries().chain([("/api/brief", axum::routing::get(brief::read))])
+}
+
+fn reads(paths: impl Iterator<Item = Operation>) -> Router<Arc<Entry>> {
+    paths.fold(Router::new(), |r,(path,method)| r.route(path,method))
 }
 
 #[derive(Clone)]
 struct AgentRead;
 
 pub(crate) fn agent_reads(entry: Arc<Entry>) -> Router {
-    guarded(reads().layer(axum::Extension(AgentRead)), entry)
+    guarded(reads(queries()).layer(axum::Extension(AgentRead)), entry)
 }
 
 fn writes() -> Router<Arc<Entry>> {
@@ -229,7 +234,6 @@ fn routes(router: Router<Arc<Entry>>, entry: Arc<Entry>) -> Router {
         .merge(session::routes())
         .merge(projects::routes())
         .merge(inputs::routes())
-        .merge(reads())
         .merge(agents::routes())
         .merge(chat::routes())
         .merge(changes::routes())

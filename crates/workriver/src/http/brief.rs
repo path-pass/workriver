@@ -2,7 +2,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use axum::{Json, extract::State};
+use axum::{Extension, Json, extract::State};
 use serde::Serialize;
 use ts_rs::TS;
 use workriver_unit::Backend;
@@ -11,20 +11,16 @@ use workriver_chat as chat;
 use super::{Entry, answer::{Answer, Called, blocking}};
 use super::wire::{agents::Role, chat::{Author, Place}, ms};
 use short::Short;
+use crate::link::server::Server;
 use crate::ids::{ApprovalId, LineId, MachineId, MergeRequestId, RepositoryId, TaskId, TodoId};
 use crate::{merges::{Outcome, RequestState, Way}, projects::{MachineState, Model, ProjectState, RepositoryState, Source}, views::brief, work::IntentState};
 
-pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called) -> Answer<ManagerBrief> {
+pub(super) async fn read(State(e): State<Arc<Entry>>, called: Called, Extension(link): Extension<Arc<Server>>) -> Answer<ManagerBrief> {
     blocking(move || {
         let b = e.parts.b;
         b.read(|v| {
             let manager = brief::manager(b, v, e.parts.chat, &called.caller)?;
-            // Only the in-process test runtime has no link and runs locally.
-            let connected = match e.parts.link {
-                Some(link) => link.connected(),
-                None => HashSet::from([e.parts.me.clone()]),
-            };
-            Ok(Json(ManagerBrief::new(manager, &connected)))
+            Ok(Json(ManagerBrief::new(manager, &link.connected())))
         })
     }).await
 }

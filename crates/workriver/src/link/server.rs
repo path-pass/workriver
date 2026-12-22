@@ -62,7 +62,7 @@ impl Listener {
     pub async fn serve(self, server: Arc<Server>) -> anyhow::Result<()> {
         let app = Router::new().route(wire::ENDPOINT, get(upgrade))
             .route("/api/v1/command", post(command::receive))
-            .nest("/api/v1/read", Router::new().fallback(query))
+            .nest("/api/v1/read", Router::new().fallback(query).layer(Extension(server.clone())))
             .route("/api/v1/sidecar", post(sidecar))
             .route("/api/v1/output", post(output))
             .route("/api/v1/outcome", post(outcome))
