@@ -341,9 +341,11 @@ N3's: ahead of N3, in three resumes the answers did not follow a guide given wit
 resume (sidecar.md 10.1, row 8).
 
 Before the new start, what the dead one left running is ended (the user's decision 94).
-Leftovers are found by workriver's marker, or by the `harness.json` record (section 5). When it is up, the agent is told by one system message in its place
-that it was restarted and that what it had left running was ended where workriver could
-find it (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has both. **The new start opens the agent's
+Leftovers are found by workriver's marker, or by the `harness.json` record (section 5).
+With the first accepted `hello` of the new start (its harness need not be up), the agent
+is given one system message in its place: it was restarted, and workriver tried to end
+what it had left running (decisions 90, 94). [sidecar.md](sidecar.md) section 9 has the
+text. **The new start opens the agent's
 file**: what the dead one had begun without evidence it states `unknown`, and the sender
 is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 

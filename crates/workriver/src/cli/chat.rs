@@ -63,24 +63,17 @@ fn filename(path: &Path) -> Result<&str,client::Failure> {
     Ok(name)
 }
 
-// Leave room for the delimiters while reading. Choose them only after
-// seeing the bytes, so even a collision never needs a second file read.
 fn multipart(post: &str, files: &[PathBuf]) -> Result<(String,Vec<u8>),client::Failure> {
     if files.len() > MOST_FILES { return Err((2,format!("a post has at most {MOST_FILES} files"))) }
-    let mut body = Vec::new();
-    let mut offsets = Vec::new();
     let mut random = [0;16];
-    let mut delimiter = |body: &mut Vec<u8>| {
-        body.extend_from_slice(b"--");
-        offsets.push(body.len());
-        body.resize(body.len() + 2 * random.len(), 0);
-    };
-    delimiter(&mut body);
-    write!(body,"\r\nContent-Disposition: form-data; name=\"post\"\r\nContent-Type: application/json\r\n\r\n{post}\r\n").unwrap();
+    crate::ids::random(&mut random);
+    // 128 random bits: content is not scanned for them.
+    let boundary = crate::ids::hex(&random);
+    let mut body = Vec::new();
+    write!(body,"--{boundary}\r\nContent-Disposition: form-data; name=\"post\"\r\nContent-Type: application/json\r\n\r\n{post}\r\n").unwrap();
     for path in files {
         let name = filename(path)?;
-        delimiter(&mut body);
-        write!(body,"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").unwrap();
+        write!(body,"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").unwrap();
         let remaining = POST_BUDGET.0.checked_sub(body.len()).ok_or_else(too_large)?;
         let failed = |e: io::Error| (2,format!("cannot read {}: {e}",path.display()));
         if !path.metadata().map_err(failed)?.is_file() {
@@ -91,18 +84,8 @@ fn multipart(post: &str, files: &[PathBuf]) -> Result<(String,Vec<u8>),client::F
         body.extend_from_slice(b"\r\n");
         if body.len() > POST_BUDGET.0 { return Err(too_large()) }
     }
-    delimiter(&mut body);
-    body.extend_from_slice(b"--\r\n");
+    write!(body,"--{boundary}--\r\n").unwrap();
     if body.len() > POST_BUDGET.0 { return Err(too_large()) }
-    let boundary = loop {
-        crate::ids::random(&mut random);
-        let candidate = crate::ids::hex(&random);
-        let line = format!("--{candidate}");
-        if !body.split(|b| *b == b'\n').any(|s| s.starts_with(line.as_bytes())) { break candidate }
-    };
-    for start in offsets {
-        body[start..start+boundary.len()].copy_from_slice(boundary.as_bytes());
-    }
     Ok((format!("multipart/form-data; boundary={boundary}"),body))
 }
 

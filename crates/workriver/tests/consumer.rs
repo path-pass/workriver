@@ -3398,3 +3398,27 @@ fn restart_once_places_for_roles() {
     assert_eq!(restarts_for(&t, &blind.id)[0].root.as_ref(), Some(&root));
     t.no_failures();
 }
+
+#[test]
+fn restart_once_keeps_a_delivered_blind_reviewer_in_its_thread() {
+    use workriver::work::{Kind, NewTask};
+    let t = up();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let done = w.delivered(team, Kind::Implement, None, &t.x(), &w.n.caller_of(&t.crew.x), None);
+    let review = t.work.add_task(&team.tl, &team.intent, &NewTask {
+        blind: true, reviews: Some(done), ..node::world::new_task(Kind::Review, "review")
+    }).unwrap();
+    let (blind, c) = w.blind_worker(team, &review, &node::world::model("codex", None));
+    // Delivered, it holds no task: only the blind guard keeps it in its thread.
+    t.work.start_task(&c, &review).unwrap();
+    t.work.deliver(&c, &review, &workriver::work::Delivery { note: "done".into(), findings: Vec::new(), reviewed_sha: Some("abc1234".into()) }).unwrap();
+    t.sidecar(&blind.id, 1);
+    t.run();
+    t.kill(&blind.id);
+    t.ag().resume(&team.tl, &blind.id).unwrap();
+    t.run();
+    let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(review.as_str())).unwrap().id;
+    assert_eq!(restarts_for(&t, &blind.id)[0].root.as_ref(), Some(&root));
+    t.no_failures();
+}

@@ -242,8 +242,9 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
   backslash, control character or Unicode line or paragraph separator.
   Spaces and repeated names are allowed.
 - With files the CLI sends one multipart body, a `post` part with the
-  usual JSON and up to 20 `file` parts with the original bytes. It checks
-  the random boundary against the content. The 32 MiB limit includes the
+  usual JSON and up to 20 `file` parts with the original bytes.
+  The boundary is 128 random bits; the content is not scanned for it.
+  The 32 MiB limit includes the
   headers of the parts and the delimiters. A local error sends nothing.
   The machine keeps the names, media type and body together for replay.
   A decision releases the body. The data service stores bytes before
