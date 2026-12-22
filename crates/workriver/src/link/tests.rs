@@ -738,19 +738,30 @@ async fn only_one_complete_sidecar_answer_within_the_deadline_admits() {
     assert_eq!(check(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false).await, 503);
 }
 
-#[tokio::test(start_paused = true)]
+#[test]
+fn the_link_doubles_the_retry_delay_until_a_long_connection_resets_it() {
+    assert_eq!(super::RETRY_FIRST, Duration::from_secs(1));
+    let mut retry = client::backoff();
+    assert_eq!(retry.after(Duration::ZERO), super::RETRY_FIRST);
+    for seconds in [2, 4, 8, 16, 30] {
+        assert_eq!(retry.after(Duration::ZERO), Duration::from_secs(seconds));
+    }
+    assert_eq!(retry.after(Duration::from_secs(30)), Duration::from_secs(30));
+    assert_eq!(retry.after(Duration::from_secs(31)), super::RETRY_FIRST);
+}
+
+#[tokio::test]
 async fn a_lost_confirmation_repeats_the_same_outcome_after_the_pause() {
     use crate::agents::{CloseOutcome, Killed, Swept};
     let agent = AgentId::parse(&new_id()).unwrap();
-    for result in [
+    let [start, end, sweep] = [
         wire::Outcome::Start { agent: agent.clone(), generation: 3, result: Ok(crate::agents::ChildId(1)),
             before: CloseOutcome::default(), left: Ok(None) },
         wire::Outcome::End { agent, generation: 3, result: Killed::Signalled, not_started: false },
         wire::Outcome::Sweep(Swept { action: ActionId(format!("order:{}", new_id())), of: None,
             outcome: vec![], incomplete: vec![], superseded: false, failed: None }),
-    ] {
-        repeat_after_loss(result).await;
-    }
+    ];
+    tokio::join!(repeat_after_loss(start), repeat_after_loss(end), repeat_after_loss(sweep));
 }
 
 async fn repeat_after_loss(result: wire::Outcome) {
@@ -775,10 +786,11 @@ async fn repeat_after_loss(result: wire::Outcome) {
             assert_eq!(body, expected);
             read.into_inner()
         };
-        drop(receive().await);
+        let first = tokio::time::timeout(crate::http::HEAD_WITHIN, receive()).await.unwrap();
         let lost = Instant::now();
-        let mut again = receive().await;
-        assert_eq!(lost.elapsed(), super::RETRY_FIRST);
+        drop(first);
+        let mut again = tokio::time::timeout(super::RETRY_FIRST + crate::http::HEAD_WITHIN, receive()).await.unwrap();
+        assert!(lost.elapsed() >= super::RETRY_FIRST);
         again.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
     };
     let report = client::report(&path, &m, &table, result);
@@ -787,7 +799,7 @@ async fn repeat_after_loss(result: wire::Outcome) {
         _ = &mut report => panic!("the request ended without confirmation"),
         _ = serve => {}
     }
-    report.await;
+    tokio::time::timeout(crate::http::HEAD_WITHIN, report).await.unwrap();
 }
 
 #[tokio::test]
