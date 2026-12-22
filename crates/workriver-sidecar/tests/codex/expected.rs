@@ -20,7 +20,12 @@ pub enum Kind {
 pub type Entry = (&'static str, &'static str, Verdict, Kind);
 
 /// The versions known, each with its list.
-pub const VERSIONS: &[(&str, &[Entry])] = &[("0.174.0", V0_174_0), ("0.177.4", V0_174_0)];
+pub const VERSIONS: &[(&str, &[Entry])] = &[("0.174.0", V0_174_0), ("0.177.4", V0_174_0), ("0.179.0", V0_179_0)];
+
+/// Only automatic compaction collected so far on 0.179.0.
+const V0_179_0: &[Entry] = &[
+    ("compaction_at_the_automatic_limit", "automatic compaction in turn four, then another turn", Found, Checked),
+];
 
 /// The points `case` expects of `version`, in order; `None` when the version is not known.
 pub fn expected(version: &str, case: &str) -> Option<Vec<(&'static str, Verdict)>> {
