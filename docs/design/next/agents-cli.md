@@ -380,10 +380,11 @@ There are no embedded bodies in this role. Allowing 32 KiB for the caller,
 project and framing gives (9 × 30 + 10) × 2 + 32 = 592 KiB at most.
 
 Repositories are in creation order then id, intents by rank then number and
-id, merge requests in that intent order then by request id, open to-dos by
-rank then id, gates and approvals oldest first, machines by name then id,
-harnesses in machine order then by harness name, `waiting` in delivery order
-and `recent` from oldest to newest.
+id, merge requests in that intent order then by request id (unlike the page,
+two intents of one rank do not interleave), open to-dos by rank then id, gates
+and approvals oldest first, machines by name then id, harnesses in machine
+order then by harness name, `waiting` in delivery order and `recent` from
+oldest to newest.
 
 The content follows [runtime.md](runtime.md) section 7's table, with these details.
 
