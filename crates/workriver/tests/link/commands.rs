@@ -161,6 +161,7 @@ pub(super) fn page(c: &mut Case, root: &Path, server: &workriver::link::server::
         c.ok("POST",&format!("/api/machines/{}/remove",node::B),session,None);
         assert!(access::older(c.b()).is_none());
     }
+    fs::write(root.join("page-checked"),"").unwrap();
     loop { std::thread::park(); }
 }
 
@@ -196,6 +197,8 @@ fn pause(run: &mut Run, root: &Path, x: Agent, paused: bool) {
     x.check_post(1,"first post");
     x.check_post(2,"last post");
     notices(data,x.intent,x.id,None);
+    // In the control both answers can be saved before the page sees copied.
+    run.until("page finished checking the binding",End::TestAction,|| root.join("page-checked").exists().then_some(()));
 }
 
 fn marks(run: &mut Run, root: &Path, x: Agent, lead: Agent, cut: Option<&str>) {

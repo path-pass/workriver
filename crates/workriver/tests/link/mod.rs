@@ -4,7 +4,6 @@
 use super::*;
 use std::fs;
 use std::os::unix::net::UnixListener;
-use std::os::unix::process::ExitStatusExt;
 use workriver_sidecar::process::start;
 use workriver::link::SILENCE;
 
@@ -83,13 +82,13 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
     let mut points = Vec::new();
     for row in ROWS {
         let selected = |name: &str| args.iter().any(|a| a == name || a == "all");
-        let lost = match row.point {
-            "Start" => Some("link_start_confirmation_lost"),
-            "End" => Some("link_end_confirmation_lost"),
-            "Sweep" => Some("link_sweep_confirmation_lost"),
-            _ => None,
+        let reports: &[&str] = match row.point {
+            "Start" => &["link_start_confirmation_lost", "link_start_redispatched"],
+            "End" => &["link_end_confirmation_lost"],
+            "Sweep" => &["link_sweep_confirmation_lost", "link_sweep_redispatched"],
+            _ => &[],
         };
-        let cuts: Vec<_> = [lost, row.data, row.machine].into_iter().flatten().filter(|n| selected(n)).collect();
+        let cuts: Vec<_> = reports.iter().copied().chain(row.data).chain(row.machine).filter(|n| selected(n)).collect();
         if cuts.is_empty() && !selected(row.point) && !selected("control") {
             continue;
         }
@@ -97,12 +96,12 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
             points.push((row.point, cuts));
             continue;
         }
-        let control = std::panic::catch_unwind(|| run(row.point, None)).is_ok();
+        let control = runner::cell(row.point, || run(row.point, None));
         println!("control {} ... {}", row.point, if control { "ok" } else { "FAILED" });
         results.push(control);
         for name in cuts {
             let step = if row.point.starts_with(['O','K']) { row.step } else if name.starts_with('M') { row.step.max(8) } else { row.step };
-            let ok = control && std::panic::catch_unwind(|| run(row.point, Some(name))).is_ok();
+            let ok = control && runner::cell(name, || run(row.point, Some(name)));
             println!(
                 "test {name} (step {step}) ... {}",
                 if !control {
@@ -130,17 +129,19 @@ pub fn cases(args: &[String], isolated: bool) -> i32 {
 }
 
 struct Service {
+    role: &'static str,
     machine_port: Option<u16>,
     child: Child,
     born: Option<u64>,
+    reaped: bool,
 }
 
 impl Service {
-    fn start(root: &Path, role: &str, port: u16, point: &str) -> Self {
+    fn start(root: &Path, role: &'static str, port: u16, point: &str) -> Self {
         Self::start_with(root, role, port, point, &[])
     }
 
-    fn start_with(root: &Path, role: &str, port: u16, point: &str, old: &[&str]) -> Self {
+    fn start_with(root: &Path, role: &'static str, port: u16, point: &str, old: &[&str]) -> Self {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         if point=="KMark" && role=="--link-machine-service" {
             cmd.env("RUST_LOG","workriver::machine::command=warn")
@@ -149,7 +150,7 @@ impl Service {
         let child = cmd.arg(role).arg(root).arg(port.to_string()).arg(point)
             .args(old).env("SHELL", node::login_shell(root, "")).spawn().unwrap();
         let machine_port = (role == "--link-machine-service").then_some(port);
-        let service = Self { machine_port, born: start(child.id()), child };
+        let service = Self { role, machine_port, born: start(child.id()), child, reaped: false };
         assert!(service.born.is_some(), "the new child's start time");
         service
     }
@@ -163,25 +164,21 @@ impl Service {
     }
 
     fn kill(&mut self) {
-        self.check();
-        self.child.kill().unwrap();
-        assert_eq!(self.child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        self.reap();
         if let Some(port) = self.machine_port { node::reserve_again(port).unwrap(); }
+    }
+
+    fn reap(&mut self) {
+        if !self.reaped {
+            self.reaped = true;
+            runner::stop(&mut self.child, self.role);
+        }
     }
 }
 
 impl Drop for Service {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            // No other waiter: even if the first read failed the unreaped
-            // child cannot have given its number to another process.
-            if self.born.is_none_or(|born| alive(self.child.id(), born)) {
-                drop(self.child.kill());
-            }
-            if self.child.wait().is_err() {
-                report("could not reap a service".into());
-            }
-        }
+        self.reap();
     }
 }
 
@@ -401,10 +398,23 @@ pub fn data_service(args: &[String]) -> i32 {
         }
     }
     if matches!(point, "Start" | "End" | "Sweep") {
+        let redispatch = root.join("redispatch").exists();
         let c = Case::build(opened, data, port, None, false, false);
         let u = c.users.as_ref().unwrap();
-        publish_marker(root.join("prepared"), u.manager.as_str()).unwrap();
-        c.until("machine registered", End::Input, || bound.bound(&c.n.me));
+        let prepare = || publish_marker(root.join("prepared"), u.manager.as_str()).unwrap();
+        if !redispatch {
+            prepare();
+            // The machine receives the opening answer after LinkOpened
+            // was queued. The binding alone is visible before that enqueue.
+            output::reached(&c, root, "connected\n");
+            // Neither connection counter reaches u64::MAX in this test,
+            // so the disconnect has no effect. Taking it from the FIFO
+            // proves the consumer finished the opening.
+            let queue = c.node.as_ref().unwrap().handle();
+            let conn = Conn(u64::MAX);
+            queue.put(Event::Disconnected { conn });
+            c.until("opening handled", End::Event, || (queue.ends_waiting(conn) == 0).then_some(()));
+        }
         if point == "Sweep" {
             c.n.raw().execute_batch(
                 "CREATE TABLE receipts(id TEXT);
@@ -414,6 +424,11 @@ pub fn data_service(args: &[String]) -> i32 {
             user_sweep(&c);
         } else {
             workriver::projects::start_manager_again(c.b(), &u.user, &u.project, |_| Ok(true)).unwrap();
+        }
+        if redispatch {
+            // The proxy starts listening only once the first order is held.
+            c.until("first order", End::Event, || root.join("ordered").exists().then_some(()));
+            prepare();
         }
         loop { std::thread::park(); }
     }
@@ -695,6 +710,9 @@ fn scenario(point: &str, cut: Option<&str>, shared: bool) {
     let machine_dir = &owner.data;
     node::here(&data, &data, 0);
     let report = matches!(point, "Start" | "End" | "Sweep");
+    if cut.is_some_and(|name| name.ends_with("_redispatched")) {
+        fs::write(root.join("redispatch"), "").unwrap();
+    }
     if !shared { node::here(machine_dir, if report { &root } else { &data }, 0); }
     let port = free_port();
     #[cfg(target_os = "macos")]
@@ -1606,6 +1624,35 @@ fn confirmation(run: &mut Run, root: &Path, port: u16, point: &str, cut: Option<
         assert_eq!(log.lines().filter(|s| *s == event).count(), 1, "{log}");
         assert!(!log.contains("signalled "), "{log}");
     };
+    if root.join("redispatch").exists() {
+        fs::write(root.join("captured"), "").unwrap();
+        let (mut second, other, repeated, bytes) = receive(run);
+        let identity = |h: &str| h.lines().filter(|l| l.starts_with("x-workriver-")).collect::<String>();
+        assert_eq!(identity(&repeated), identity(&head));
+        let mut again: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        // Each sender reads the time left afresh. The stored result is the same.
+        let mut first = message;
+        if point == "Start" {
+            for m in [&mut first, &mut again] {
+                let left = m["Start"].as_object_mut().unwrap().remove("left").unwrap();
+                assert!(left["Ok"]["secs"].is_u64(), "{left}");
+            }
+        }
+        assert_eq!(again, first);
+        let answer = send(run, server, &head, &body);
+        check();
+        let reply = send(run, other, &repeated, &bytes);
+        check();
+        rt.block_on(client.write_all(answer.as_bytes())).unwrap();
+        rt.block_on(second.write_all(reply.as_bytes())).unwrap();
+        drop((client, second));
+        let confirmed = format!("confirmed {action}");
+        run.until("both senders confirmed", End::Event, || {
+            (output::trace(root).lines().filter(|s| *s == confirmed).count() == 2).then_some(())
+        });
+        check();
+        return
+    }
     let mut answer = send(run, server, &head, &body);
     check();
     if let Some(cut) = cut {
