@@ -402,9 +402,9 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
 
   | Role | Holds |
   |---|---|
-  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the channel: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; messages that @ it and it has not answered, and the latest of its channel; its latest notes |
+  | Teamlead | **The project's repositories: each one's name, its base on this machine (the fixed clone, or the local path), the place for its worktrees (`<repository name>.worktrees/`), the project's `.local/`, and which repositories cannot be used here (a local path on another machine)**; the intent's goal, delegation note and model settings; the handoff of the intent it supersedes or was split from; each line's state and handoff; each task's state, agent and delivery note; undecided findings; waiting gates and pending approvals; **its merge requests, each with its candidate commit and its result if it has one (it merges when the manager or the user says so in the channel: fetch the trunk, merge the candidate commit, push, record the result)**; each of its agents' state; unfinished message deliveries to it and the latest ten messages of its channel, and its latest five task notes |
   | Manager | Each intent under way with its state, machine and whether that machine is cut off. Every request of the intents under way with its intent, repository, candidate commit and result, subject to the list limit. The manager tells each teamlead in its channel to wait or to merge now and never merges. Also the project's model settings, each repository's source and machine, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, unfinished message deliveries to the manager and the project channel's latest ten messages |
-  | Worker | Its task's text; the delivery notes of the tasks it comes after; its thread |
+  | Worker | Its assigned todo and doing tasks, their predecessors’ deliveries, the latest ten messages across their threads, and its unfinished message deliveries |
   | Blind worker | Its task's text and its thread, and **nothing else**: not the delivery notes of the tasks its task comes after. The same before its delivery and after |
 - A manager whose launch failed stays `stopped` with the reason. Its row keeps the
   project's start try for that launch. Only a newer `project start-again` retries it,
@@ -413,9 +413,9 @@ is told then; the messages still to do go on ([delivery.md](delivery.md) R7).
   restart, and is started again after its machine service's restart by X10, from the row
   as it then is ([services.md](services.md) 5.3).
 - The user chose to leave where long-term rules are kept out of the guide.
-  The machine service writes the manager's start guide and the SHA-256 of its exact
-  bytes to `launch.json`. It tells the manager to put the team's rules in the
-  intent brief. Other roles get no guide until their commands are available.
+  The machine service writes each role's start guide and the SHA-256 of its exact
+  bytes to `launch.json`. The manager puts the team's rules in the intent brief.
+  A blind reviewer gets the worker guide. Its brief gives the restriction.
 
 ## 8. Claude and Codex (direction, N3)
 

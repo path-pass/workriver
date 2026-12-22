@@ -117,10 +117,11 @@ said it, with the sender's role **taken from workriver's records, never from wha
 sender claims**. It gives the message's id and, for a notice, the record it is about.
 It gives the place (the channel and, if any, the thread's root) and the recipient a reply
 goes to ([agents-cli.md](agents-cli.md) 5.2). A blank line follows, then the text as it
-is, line breaks kept. Chat builds the form (section 4, `form`). The role is the one thing
-in it chat cannot read, so the caller passes it, from the records. The manager chose this same head
-for the brief. The brief resolves the role in its read view and quotes the first line
-of the text under the head.
+is, line breaks kept. Chat builds the form (section 4, `form`). The caller supplies
+the sender's role and the recipient's blind binding from the records. A blind reviewer
+gets only its task thread and its teamlead as a reply address. The manager chose this
+same head for the brief and an agent's message reads. A user gets no head field.
+The brief quotes the first line of the text under the head.
 
 - There is no distinction between "instruction" and "content", and the product keeps no
   table of whose word counts as what. Whose word an agent follows is said in the agents'
@@ -226,11 +227,13 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
 
     /// For `delivery`, which acts as workriver: the one form a message is given in (3.2).
     /// `role`: the sender's, from the records.
-    pub fn form(&self, read: &B::View<'_>, message: MessageId, role: Option<Role>) -> Result<Option<String>>;
+    pub fn form(&self, read: &B::View<'_>, message: &MessageId, role: Option<Role>, blind: bool) -> Result<Option<String>>;
 
     // Reads. A long message comes with its beginning only; `full` fetches it.
     pub fn read(&self, read: &B::View<'_>, scope: &Scope, place: Place, before: Option<Cursor>,
                 limit: u32) -> Result<Page>;
+    pub fn read_older_than(&self, read: &B::View<'_>, scope: &Scope, place: Place, at: MessageId,
+                           limit: u32) -> Result<Page>;
     /// A page around a message of the place, wherever it is in the place's order.
     pub fn read_around(&self, read: &B::View<'_>, scope: &Scope, place: Place, at: MessageId,
                        limit: u32) -> Result<Page>;
@@ -307,6 +310,10 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   most the page's rows, on the place index `message(project_id, intent_id, thread_root,
   pos)`; a thread's replies among them (limited before the root joins them), the reply
   counts on the same index, the unread rows on the index of section 3.3.
+- **`read_older_than`** reads strictly before a message id. It checks the
+  caller, channel, thread and anchor as `read_around` does, then reads back
+  as `read` does. The thread's own root is a valid anchor. Only one of
+  `before`, `older_than`, `around` and `after` may be given.
 - **`read_around`**: the message is in its page, wherever it is: about half the page older
   than it, it, and the rest newer; fewer on one side, more on the other. The page has
   `older`, `newer` and `upto` as any page. A message the scope may not read, one of
@@ -332,7 +339,7 @@ impl<B: ChatStore> Chat<B> {   // ChatStore: Backend, chat's own port
   and no order across conversations by time. `UnreadAt` is opaque: the place and `pos`
   of the last row given; `next` is there only when more remains. Each row as a
   page gives it (a long text as its beginning). Limit clamped to 1..=200.
-- **A root carries `replies` in every page** (`read`, `read_around`, `read_after`,
+- **A root carries `replies` in every page** (`read`, `read_older_than`, `read_around`, `read_after`,
   `unread_messages`) and in `beginnings`: the count of its thread's replies. A reply has
   none, and `full` gives none.
 - A long text (over 4096 bytes) comes in a page as its beginning, the first 1,200

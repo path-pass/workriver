@@ -387,7 +387,8 @@ impl<B: DeliveryStore + ChatStore + AgentsStore> Deliveries<'_, B> {
                     Author::Agent(by) => Some(self.facts.agent(view, by)?.ok_or_else(|| broken(format!("agent {by}, the author of message {m}, is not there")))?.agent.role),
                     _ => None,
                 };
-                let text = self.chat.form(view, &m, role).map_err(chat_fault)?.ok_or_else(missing)?;
+                let blind = self.facts.agent(view, &d.agent)?.ok_or_else(missing)?.blind.is_some();
+                let text = self.chat.form(view, &m, role, blind).map_err(chat_fault)?.ok_or_else(missing)?;
                 (What::Prompt { text }, prompt_id(&d.thing, &a.recipient.code()), a.void)
             }
             Kind::Answer => {

@@ -34,7 +34,7 @@ pub enum Intent {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    Brief,
+    Brief { #[arg(long)] handoff: bool },
     Guide { name: Option<guide::Name> },
     #[command(subcommand)]
     Chat(chat::Command),
@@ -66,7 +66,7 @@ impl Command {
         let mut out = io::stdout().lock();
         match self {
             Self::Guide { name } => out.write_all(guide::text(name).as_bytes()).or_else(output_error),
-            Self::Brief => brief::print(request("/api/brief", None)?, &mut out),
+            Self::Brief { handoff } => brief::print(request(if handoff { "/api/brief?handoff=true" } else { "/api/brief" }, None)?, &mut out),
             Self::Chat(command) => command.run(&mut out),
             Self::Todo(command) => command.run(&mut out),
             Self::Intent(Intent::Manager(command)) => command.run(&mut out),

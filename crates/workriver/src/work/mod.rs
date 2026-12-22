@@ -1609,6 +1609,16 @@ pub fn tasks<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, c: &Caller
         .collect())
 }
 
+/// The lead's R7 tasks also give its own notes and open findings across the whole intent.
+pub(crate) fn for_lead<B: WorkStore>(b: &B, view: &B::View<'_>, intent: &IntentId, by: &AgentId, tasks: &[TaskRow]) -> Result<(Vec<Finding>, Vec<Note>), Fault> {
+    let ids: Vec<_> = tasks.iter().map(|r| r.task.id.clone()).collect();
+    let mut groups = by_task(b.findings_of(O, view, &ids)?, |f| Some(&f.task));
+    let findings = ids.iter().flat_map(|id| groups.remove(id).unwrap_or_default()).filter(|f| f.state == FindingState::Open).collect();
+    let mut notes = b.latest_notes(O, view, intent, by, 5)?;
+    notes.reverse();
+    Ok((findings, notes))
+}
+
 /// R7 one task; R8 for a blind worker, its blind task.
 pub fn show_task<B: WorkStore + ProjectsStore>(b: &B, view: &B::View<'_>, others: &dyn Others<B>, c: &Caller<'_, B>, id: &TaskId) -> Result<TaskDetail, Error> {
     let p = c.principal(view)?;

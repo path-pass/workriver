@@ -1884,6 +1884,8 @@ fn x1_delegated() {
     c.up(&lead, g + 1);
     c.settle();
     let team = c.team();
+    assert_eq!(c.told("This intent is delegated to you."), 1);
+    assert!(c.given_delegated(), "expected just one delegation prompt across both starts");
     assert_eq!((c.spy.spawns_of(&lead), team.state, team.tried), (2, workriver::work::TeamState::Working, 1), "one start for the one request");
 }
 
@@ -1921,6 +1923,7 @@ fn x17_x3_gate_and_finish() {
     assert!(needs.to_string().contains(&gate), "the gate is under needs you: {needs}");
     assert_eq!(c.count(&format!("SELECT count(*) FROM message WHERE record_kind = 'gate' AND record_id = '{gate}'")), 1);
     c.ok("POST", &format!("/api/tasks/{gate}/answer"), &user, Some(json!({"result": "pass"})));
+    assert_eq!(c.told("The team is closed: the intent can be done."), 0);
     let by = close_deadline();
     c.ok("POST", &format!("/api/intents/{id}/finish"), &tl, Some(json!({"handoff": "what the team did"})));
     c.until("the teamlead closed", End::By(by), || (c.state(&lead) == AgentState::Closed).then_some(()));
@@ -1929,6 +1932,9 @@ fn x17_x3_gate_and_finish() {
     assert_eq!((c.closes_by_workriver(&lead), c.told("The team is closed: the intent can be done.")), (1, 1));
     let to: String = c.n.raw().query_row("SELECT recipient FROM message WHERE text = 'The team is closed: the intent can be done.'", [], |r| r.get(0)).unwrap();
     assert_eq!(to, "manager");
+    assert_eq!(c.told("This intent is delegated to you."), 1);
+    assert_eq!(c.told("The user answered the gate: pass."), 1);
+    c.ok("POST", &format!("/api/intents/{id}/done"), &user, None);
 }
 
 /// E1: a message for a started agent.

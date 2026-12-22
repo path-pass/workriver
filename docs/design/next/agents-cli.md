@@ -1,9 +1,10 @@
 # next: the agents' command line, the brief and the guides
 
 **L3 implements the local client, its outcomes and `workriver kept [N]`.**
-The user confirmed a first round for the manager. The manager can print its
-brief. The binary carries the manager and chat guides. An agent can post a message
-with or without files through its machine service. Other roles' briefs follow. This design follows
+The user confirmed a first round for the manager. Each agent can print its own
+brief. The binary carries the three start guides and the chat guide. An agent
+can read conversations, open whole messages and post a message with or without
+files through its machine service. This design follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
 
 **Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
@@ -40,11 +41,11 @@ model and its text. This replaces `--note` and `--handoff-file` of
 
 | Command | Route | Row |
 |---|---|---|
-| `brief` | `GET /api/brief` (manager's answer built) | R18 |
+| `brief [--handoff]` | `GET /api/brief` | R18 |
 | `guide [NAME]` | none: printed from the binary (section 7) | — |
 | `kept [N]` | `GET /api/kept` or `GET /api/kept/{seq}` on the machine | R25 |
 | `chat post PLACE --to R TEXT [--attach PATH]…` | `POST /api/chat/post` | W23, T18, T19; files W32, T20 |
-| `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` (**a new way of the route**) | R14 |
+| `chat read PLACE [--before MESSAGE] [--limit N]` | `GET /api/chat`, with `older_than=` for the message id | R14 |
 | `chat show MESSAGE` | `GET /api/messages/{id}` | R14 |
 | `task show TASK [--full]` | `GET /api/tasks/{id}` | R7; R8 |
 | `task list INTENT [--state todo\|doing\|waiting\|answered\|delivered\|dropped]` | `GET /api/intents/{id}/tasks` | R7; R8 |
@@ -138,9 +139,7 @@ and delegated intents. This R4 read gives no counts from the user's sidebar.
 | R16 (an attachment's bytes) | Fetching files for the recipient and giving their paths in the prompt is planned for L6 (`machines.md` section 6). The command line writes no file |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
-**To be corrected in the other files** (unit D1): runtime.md section 7: "messages that @ it and it has not answered", and its
-last bullet on long-term rules if question 2 is answered as recommended.
-sidecar.md 14.1.3's row "until then no guide is given". chat.md section 7 and
+**To be corrected in the other files** (unit D1): chat.md section 7 and
 permissions.md gain the two notices of 5.2 (W12, X3) and the boundary of section 4.
 
 ## 3. What a command prints
@@ -287,7 +286,7 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
 
 ### 5.1 At its start: the start guide
 
-One text per role: `manager` now, `teamlead` and `worker` later. The machine service
+Each role has one text (`manager`, `teamlead` or `worker`). The machine service
 writes it into `launch.json`'s `guide` with its SHA-256 hash (`agents/sidecars/files.rs`);
 the adapters give it to a new session and before the next prompt of a session that holds
 another ([sidecar.md](sidecar.md) 5.1). A blind worker's launch says `worker`; its brief
@@ -317,7 +316,7 @@ never read or change code and you never merge. Follow the user's word. A team kn
 project's rules only from the intent's brief you write. `workriver guide manager-work`.
 ```
 
-**The teamlead's part:**
+**The teamlead's part** (the final references wait for their recipes)
 
 ```
 You are the teamlead of one intent. You split it into lines (a branch each) and tasks,
@@ -326,7 +325,7 @@ manager or the user says so. Follow the user's word, and the manager's on priori
 the order of merges. `workriver guide plan`, `review`, `merge`.
 ```
 
-**The worker's part:**
+**The worker's part** (the last sentence waits for the task recipe)
 
 ```
 You are a worker of one intent. Your teamlead gives you tasks; follow its word and the
@@ -367,6 +366,15 @@ the head and the body.
 - **`reply:` is the place and the recipient as `chat post` takes them**: `--to human` for
   the user's message, `--to agent:ID` for an agent's, and for a system notice the place
   alone (its `--to` is the agent's to choose).
+- The manager confirmed one exception for a blind reviewer. Always give the
+  task thread, even for a system root. Use `--to agent:ID` for its teamlead's
+  own message and `--to teamlead` for every other author.
+- The same function writes the head for a delivery, a brief and an agent's
+  message read. The page gets no `head` field. The command prints the head,
+  the UTC time to the minute and the quoted message. A page gives up to 12
+  lines per message, less if the service already cut it. The CLI names
+  `workriver chat show ID` at the cut. Only that command adds the size,
+  type and quoted name of each file. Neither command takes file contents.
 - Only a notice has `about <kind> ID`, from its `record_kind` and `record_id`.
   The events `assigned`, `delivered`, `gate` and `gate_answered` all name their
   task as `about task ID`. The stored kind and the page's card stay as they were.
@@ -400,10 +408,9 @@ start guide after a compaction is not measured** (sidecar.md 5A.5); 9.3 measures
 
 ## 6. The brief
 
-`GET /api/brief` answers the authenticated caller in one read view. It ignores
-query parameters. Only a manager gets an answer today. The user has no R18
-grant. Other agents get a refusal until their own briefs are built. The CLI
-prints this answer as text under section 3.
+`GET /api/brief` answers the authenticated caller in one read view. The only
+option is `handoff`. No query parameter chooses an agent, project, source or
+message. The user has no R18 grant. The CLI prints the answer under section 3.
 
 The manager chose the fields for these rows. The agent row holds its id, name,
 generation and turn. The project row holds its id, title and the model settings
@@ -441,18 +448,42 @@ The content follows [runtime.md](runtime.md) section 7's table, with these detai
 - "Messages that @ it and it has not answered" is dropped: that is not tracked (README
   section 10, item 16). The `waiting` list holds only the caller's unfinished message
   deliveries. The brief shows these messages and the channel's last 10 posts,
-  **each as its head and first line only**. A shortened preview ends in `[cut]`
-  until the command to read the whole message ships.
+  **each as its head and first line only**. A shortened preview names
+  `[cut: workriver chat show ID]`, as does a cut predecessor delivery.
 - A repository is printed with its id; a teamlead's brief names the harnesses installed
   on its machine; a manager's the project's model settings.
-- **The agents are listed whole, each with its present state**: that list is what a role
-  closed for a while reads instead of the notices it was not written (5.2).
-- The goal and the brief of the caller's own intent are whole (16 KiB, then `intent show
-  --full`). **Findings to decide are listed whole** (one line each; no list command has
-  them). Tasks, lines and merge requests are capped at 30 rows, each cut naming the read
-  that prints all: `workriver task list ID --state doing`, `workriver intent show ID`.
-- **The handoff of the intent it supersedes or was split from is printed whole, in the
-  brief**: R18 grants that one message, and `chat show` (R14) would refuse it.
+
+The user confirmed the following limits. The manager settled the order and the
+fields below.
+
+- Each list has at most 30 rows across the answer, with the number left. The
+  caller is separate. The teamlead reads all other agents of its intent up to
+  this limit, open first then closed, in creation order within each group.
+  Its model is the intent's lead setting. The project's title comes from R18,
+  without granting R2. Paths use the project directory recorded at this start
+  on the machine that runs the team. A read creates no directory.
+- Lines and tasks are in number order. A line handoff and a task delivery each
+  give the message id and first line. The teamlead also sees its own last
+  five task notes across the intent, by time. Open findings come in task and
+  finding number order. After 30, give the remaining count and up to 30
+  distinct task ids for the rest, then the number of tasks left. The later
+  task commands list the tasks and read the findings of one task.
+- A worker gets only its assigned todo and doing tasks. For the tasks shown,
+  give the first 30 predecessor deliveries in task number order, counting
+  each relation. Read the latest ten messages across the tasks' threads
+  together, each marked with its task, and print oldest first. A blind
+  reviewer's only task stays visible after delivery. Its brief has no project,
+  predecessors, waiting list, evidence or findings list.
+- A teamlead gets the handoff of the team of the intent it supersedes or was
+  split from, if written. R18 grants that message alone. Only the teamlead can
+  read it whole with `workriver brief --handoff`, without a selector. R14 still
+  refuses the source channel.
+- Bodies (goal, delegation brief, source handoff, open findings, worker task
+  texts and predecessor deliveries) each take at most 16 KiB in JSON, quotes
+  and escapes included, cut at a character boundary. No role gets more than
+  60. With up to 15 lists of 30, ten messages and five notes at 2 KiB per row
+  besides bodies, and 32 KiB of framing, a normal answer fits 1,922 KiB.
+  A cut names the command to read the rest once it ships.
 
 The skeleton, for a teamlead:
 
@@ -464,20 +495,22 @@ Goal:
 Brief (the project's rules):
   | …
 Supersedes intent ID; its handoff:
-  | … (whole)
-Repositories: ID "web"  base /…/repos/ID/web  worktrees /…/repos/ID/web.worktrees
+  | …
+Model settings: "codex" "model"
+Repositories: ID "web"  base "/…/repos/ID/web"  worktrees "/…/repos/ID/web.worktrees"
               ID "tools"  not usable here (a local path on another machine)
-Local files: /…/repos/ID/.local/          Harnesses here: claude, codex
-Team: working
-Lines:   ID open  feat/sign-in  "Title"
-Tasks:   ID doing  implement  agent ID  "Title"
+Local files: "/…/repos/ID/.local"
+Harnesses here: ID "codex" installed
+Team: working  teamlead idle
+Lines:   line ID open repository ID "Title" "feat/sign-in"
+Tasks:   task ID doing implement agent ID "Title"
 Findings to decide: ID P2 on task ID
 Waiting on the user: gate ID "Title"; approval ID of agent ID
 Merge requests: ID line ID sha … requested
-Agents:  ID "w-1" worker stopped generation 2 turn 14
-Waiting for you: message ID from agent ID
+Agents:  agent ID worker stopped generation 2 turn 14 "w-1"
+Waiting for you: [workriver] from agent A (worker) · message ID · reply: --intent I --thread ROOT --to agent:A
   | first line
-Channel (last 10): message ID from the user to teamlead
+Channel (last 10): [workriver] from the user · message ID · reply: --intent I --thread ID --to human
   | first line
 Your notes (last 5): task ID
   | first line
@@ -487,7 +520,7 @@ Your notes (last 5): task ID
 |---|---|
 | Manager | Who, the project's model settings, its repositories (id, source, machine), each intent under way (id, state as the page shows it, machine, cut off or not), those intents' merge requests with results, open to-dos, waiting gates and pending approvals, machines with harnesses and quota, waiting for you, the project channel's last 10 |
 | Teamlead | The skeleton above |
-| Worker | Who; its tasks `todo` and `doing`, each with its text whole; the delivery notes of the tasks each comes after; its thread's last 10; waiting for you |
+| Worker | Who; its tasks `todo` and `doing`, each with its text; the delivery notes of the tasks each comes after; the last 10 messages across their threads; waiting for you |
 | Blind worker | Who, with `You are a blind reviewer: you see this task and its thread only.`; its task's text; its thread; nothing else, before its delivery and after (R18) |
 
 ## 7. The guides in the binary
@@ -495,6 +528,9 @@ Your notes (last 5): task ID
 Markdown files in `crates/workriver/guides/`, embedded with `include_str!`.
 `workriver guide` prints the list, `workriver guide NAME` one. Neither makes a request: a
 token proves nothing about a text any process can read, and it works inside a sandbox.
+The user confirmed the order. The three start guides and `chat` ship first.
+The blind reviewer reads `worker`. Attachment instructions and the remaining
+recipes follow their commands.
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
@@ -537,7 +573,7 @@ Product and tests together; estimates, nothing counted. `cli/client.rs` is L3's.
 | Tests (section 9) | New | 1,100 |
 | **Total** | | **about 2,700** |
 
-The routes exist. `GET /api/brief` so far answers only the manager.
+The routes exist. `GET /api/brief` answers all four roles.
 `GET /api/chat` will gain `older_than=<message id>` (a page back from that
 message's place, as `before=` reads it). No table is added.
 

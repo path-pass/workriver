@@ -1459,7 +1459,7 @@ fn given_on(t: &T, conn: agents::Conn, thing: &ThingId) -> bool {
 }
 
 #[test]
-fn a_teamlead_started_after_thirty_workers_stopped_gets_no_stop_notices() {
+fn lead_closed_thirty() {
     let t = up();
     let w = &t.k.w;
     let team = &t.crew.team;
@@ -1491,6 +1491,10 @@ fn a_teamlead_started_after_thirty_workers_stopped_gets_no_stop_notices() {
     assert!(t.consumer.borrow().bound(lead).is_some());
     let caller = w.n.caller_of(&team.lead);
     let rows = w.n.b.read(|v| agents::list_agents(w.n.b, v, &caller, &w.project, Some(&team.intent), false)).unwrap();
+    let brief = w.n.b.read(|v| workriver::views::brief::read(w.n.b, v, w.n.chat, &caller, false)).unwrap();
+    let workriver::views::brief::Brief::Lead(b) = brief else { panic!("expected the lead's brief") };
+    assert_eq!(b.agents.len(), 30);
+    assert!(b.agents.iter().all(|a| a.state == AgentState::Stopped && a.role() == Role::Worker));
     assert_eq!(rows.iter().filter(|a| a.role() == Role::Worker && a.state == AgentState::Stopped).count(), 30);
     assert_eq!(t.state(&user).0, State::Begun);
     assert_eq!(w.n.posted("agent").iter().filter(|m| m.recipient.as_deref() == Some("teamlead")).count(), 0);

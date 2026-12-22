@@ -954,6 +954,11 @@ impl Port for Sqlite {
         all(view, &format!("SELECT {FINDING_COLUMNS} FROM finding WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, no, id"), [json(tasks)], finding_row, finding)
     }
 
+    fn latest_notes(&self, _: Own, view: &View<'_>, intent: &IntentId, by: &AgentId, limit: u32) -> Result<Vec<Note>, Fault> {
+        all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE intent_id=?1 AND agent_id=?2 AND task_id IS NOT NULL
+            ORDER BY created_at DESC, id DESC LIMIT ?3", params![intent.as_str(),by.as_str(),limit], five, note)
+    }
+
     fn notes_of(&self, _: Own, view: &View<'_>, tasks: &[TaskId]) -> Result<Vec<Note>, Fault> {
         all(view, "SELECT id, intent_id, task_id, agent_id, text FROM note WHERE task_id IN (SELECT value FROM json_each(?1)) ORDER BY task_id, id", [json(tasks)], five, note)
     }

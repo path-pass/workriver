@@ -77,7 +77,7 @@ fn manager_scope() {
     assert_eq!(same["agent"]["id"], fx.w.manager.id.as_str());
     assert_eq!(same["project"], b["project"]);
     assert_eq!(same["intents"], b["intents"]);
-    for token in [&fx.teamlead, &fx.worker, &fx.blind, &user, &session(&s)] {
+    for token in [&user, &session(&s)] {
         let a = get(s.port, "/api/brief", token);
         assert_eq!(a.status, 403);
         assert!(!a.body.contains(p));
@@ -154,16 +154,19 @@ fn manager_scope_messages() {
     assert_eq!(brief["waiting"]["more"], 1);
     for (message, id) in waiting.iter().zip(&queued) {
         let id = id.as_str().unwrap();
+        assert_eq!(message["id"],id);
         assert_eq!(message["head"], format!("[workriver] from the user · message {id} · reply: --project {p} --thread {id} --to human"));
     }
     assert_eq!(waiting[1]["text"], "second[cut]");
     let recent = brief["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 10);
     for message in waiting.iter().chain(recent) {
-        assert_eq!(message, &json!({"head":message["head"], "text":message["text"]}));
+        assert_eq!(message, &json!({"id":message["id"],"head":message["head"], "text":message["text"], "cut":message["cut"]}));
     }
     for (n, m) in recent.iter().enumerate() {
         let (id, by) = (posts[n + 1].as_str().unwrap(), &fx.w.manager.id);
+        assert_eq!(m["cut"],true);
+        assert_eq!(m["id"],id);
         assert_eq!(m["head"], format!("[workriver] from agent {by} (manager) · message {id} · reply: --project {p} --thread {id} --to agent:{by}"));
         assert_eq!(m["text"], format!("post {}[cut]", n + 1));
     }
