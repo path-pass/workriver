@@ -211,18 +211,12 @@ mod short {
     }
 }
 
-// Six UUIDs, teamlead, delivery_failed, --project and the fixed words and separators.
-// A reply address must stay whole, even when longer than a Short.
-#[derive(TS)]
+// Never cut a reply address. The maximum is 331 bytes before JSON quotes:
+// six UUIDs, teamlead, delivery_failed, --project and the fixed words and separators.
+// See a_full_reply_head_is_never_cut.
+#[derive(Serialize, TS)]
 #[ts(type = "string", export_to = "wire.ts")]
 struct Head(String);
-
-impl Serialize for Head {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        if self.0.len() > 331 { return Err(serde::ser::Error::custom("message head too long")); }
-        s.serialize_str(&self.0)
-    }
-}
 
 fn message((m, role): (chat::Message, Option<chat::Role>)) -> BriefMessage {
     BriefMessage {
