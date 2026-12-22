@@ -41,6 +41,8 @@ fn the_bundle_carries_the_separate_product_of_this_commit() {
         .arg("-C").arg(root).status().unwrap().success());
     let bin = root.join("accept/bin");
     assert_eq!(fs::read(bin.join("workriver-next")).unwrap(), b"development");
+    assert_eq!(fs::read(root.join("accept/accept_prepare")).expect("missing preparation helper"), b"prepare");
+    assert!(!bin.join("accept_prepare").exists());
     assert_eq!(fs::read(bin.join("workriver")).expect("missing product binary"), b"product");
     assert_eq!(fs::read_to_string(bin.join("commit")).unwrap().trim(), commit);
     let digest = <sha2::Sha256 as sha2::Digest>::digest(b"product").iter().map(|b| format!("{b:02x}")).collect::<String>();
