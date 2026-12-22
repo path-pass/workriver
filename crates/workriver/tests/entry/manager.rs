@@ -159,3 +159,143 @@ fn manager_intents_lists() {
         }
     }
 }
+
+#[test]
+fn manager_intents() {
+    let (fx, s, user) = served_up();
+    let port = machine_port(&fx, &s);
+    let p = fx.w.project.as_str();
+    let show = |id: &str| ok(get(s.port, &format!("/api/intents/{id}"), &user))["intent"].clone();
+    let add = write_as_manager(&fx, port,
+        &["intent", "add", p, "--title", "first draft", "--text", "start", "--size", "S"],
+        &format!("projects/{p}/intents"));
+    let i = add.split_whitespace().nth(1).unwrap();
+    assert_eq!(add, format!("intent {i} draft\n"));
+    let draft = show(i);
+    assert_eq!(draft["goal"], "start");
+    assert_eq!(draft["title"], "first draft");
+    assert_eq!(draft["state"], "draft");
+    assert_eq!(draft["size"], "S");
+    let goal = fx.data.join("new-goal");
+    let rules = fx.data.join("rules");
+    std::fs::write(&goal, "new goal\n").unwrap();
+    std::fs::write(&rules, "rules").unwrap();
+    let (goal, rules) = (goal.to_str().unwrap(), rules.to_str().unwrap());
+
+    let act = |id: &str, verb: &str, extra: &[&str]| {
+        let args = [&["intent", verb, id][..], extra].concat();
+        write_as_manager(&fx, port, &args, &format!("intents/{id}/{verb}"))
+    };
+    let update = |verb: &str, extra: &[&str], expected: &str| {
+        assert_eq!(act(i, verb, extra), format!("intent {i} {expected}\n"));
+        show(i)
+    };
+    let edited = update("edit", &["--title", "next", "--goal-file", goal], "edited");
+    assert_eq!(edited["title"], "next");
+    assert_eq!(edited["goal"], "new goal\n");
+    assert_eq!(edited["brief"], draft["brief"]);
+    assert_eq!(edited["size"], "S");
+    let edited = update("edit", &["--brief-file", rules, "--size", "M"], "edited");
+    assert_eq!(edited["goal"], "new goal\n");
+    assert_eq!(edited["brief"], "rules");
+    assert_eq!(edited["size"], "M");
+    assert_eq!(edited["lead"], draft["lead"]);
+    let lead = update("lead", &["--harness", "claude", "--model", "chosen"], "lead set");
+    assert_eq!(lead["lead"], json!({"harness":"claude","model":"chosen"}));
+    assert_eq!(update("rank", &["-9"], "rank -9")["rank"], -9);
+    let delegated = update("delegate", &["--machine", B, "--brief-file", goal], "delegated");
+    assert_eq!(delegated["machine"], B);
+    assert_eq!(delegated["state"], "delegated");
+    assert_eq!(delegated["brief"], "new goal\n");
+    assert_eq!(delegated["lead"], lead["lead"]);
+
+    let line = act(i, "split", &["--title", "part", "--file", goal]);
+    let part = line.split_whitespace().nth(1).unwrap();
+    assert_eq!(line, format!("intent {part} draft; split from {i}\n"));
+    let split = show(part);
+    assert_eq!(split["split_from"], i);
+    assert_eq!(split["title"], "part");
+    assert_eq!(split["goal"], "new goal\n");
+    assert_ne!(split["no"], draft["no"]);
+    assert_eq!(show(i)["state"], "delegated");
+
+    let replaced = act(part, "supersede", &["--title", "replacement", "--text", "changed", "--note-file", rules]);
+    let j = replaced.split_whitespace().nth(1).unwrap();
+    assert_eq!(replaced, format!("intent {j} draft; supersedes {part}\n"));
+    assert_eq!(show(part)["state"], "abandoned");
+    assert_eq!(show(part)["close_note"], "rules");
+    let replacement = show(j);
+    assert_eq!(replacement["supersedes"], part);
+    assert_eq!(replacement["no"], split["no"]);
+    assert_eq!(replacement["title"], "replacement");
+    assert_eq!(replacement["goal"], "changed");
+    assert_eq!(act(j, "abandon", &["--file", rules]), format!("intent {j} abandoned\n"));
+    assert_eq!(show(j)["state"], "abandoned");
+    assert_eq!(show(j)["close_note"], "rules");
+}
+
+#[test]
+fn manager_intents_start_again_and_done() {
+    let mut retry = String::new();
+    let mut closed = String::new();
+    let mut stopped = String::new();
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
+        let by_service = w.team("closed by workriver");
+        w.n.set_life(&by_service.lead.id, "closed", false);
+        retry = by_service.intent.to_string();
+        let by_user = w.team("closed by user");
+        w.n.set_life(&by_user.lead.id, "closed", true);
+        closed = by_user.intent.to_string();
+        let unfinished_close = w.team("stopped after finish");
+        w.work().finish_team(&unfinished_close.tl, &unfinished_close.intent, "ready").unwrap();
+        // X3 only closes idle leads. A stopped one stays stopped after finish.
+        w.n.set_life(&unfinished_close.lead.id, "stopped", false);
+        stopped = unfinished_close.intent.to_string();
+    }));
+    let port = machine_port(&fx, &s);
+    let act = |id: &str, verb: &str, extra: &[&str]| {
+        let args = [&["intent", verb, id][..], extra].concat();
+        write_as_manager(&fx, port, &args, &format!("intents/{id}/{verb}"))
+    };
+    let denied = |id: &str, verb: &str, reason: &str| {
+        let error = run(&mut agent(port, &fx.manager, &["intent", verb, id]), 1);
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(ok(get(s.port, &format!("/api/intents/{id}"), &user))["intent"]["state"], "delegated");
+    };
+    denied(&closed, "start-again", "only the user starts it again");
+    denied(&stopped, "done", "is not closed");
+    denied(fx.team.intent.as_str(), "done", "has not finished");
+    assert_eq!(act(&retry, "start-again", &[]), format!("intent {retry} start requested 1\n"));
+    let tries = |id: &str| store(&fx).query_row("SELECT start_try FROM intent WHERE id=?1", [id],
+        |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(tries(&closed), 0);
+    assert_eq!(tries(&retry), 1);
+    let fin = fx.finished.intent.as_str();
+    assert_eq!(act(fin, "done", &["--text", "shipped"]), format!("intent {fin} done\n"));
+    let done = ok(get(s.port, &format!("/api/intents/{fin}"), &user))["intent"].clone();
+    assert_eq!(done["state"], "done");
+    assert_eq!(done["close_note"], "shipped");
+}
+
+#[test]
+fn manager_intents_text_and_options() {
+    let id = IntentId::new();
+    let i = id.as_str();
+    for args in [
+        &["add", i, "--title", "x"][..],
+        &["edit", i, "--harness", "claude"],
+        &["delegate", i, "--machine", B, "--model", "x"],
+        &["split", i, "--title", "part", "--text", "x", "--note-file", "-"],
+        &["abandon", i, "--text", "x", "--file", "-"],
+    ] {
+        let error = run(&mut cli(&[&["intent"][..], args].concat()), 2);
+        assert!(error.contains("Usage:"), "{error}");
+    }
+    for args in [
+        &["edit", i, "--goal-file", "-", "--brief-file", "-"][..],
+        &["supersede", i, "--title", "next", "--file", "-", "--note-file", "-"],
+    ] {
+        let error = run(&mut cli(&[&["intent"][..], args].concat()), 2);
+        assert_eq!(error, "use standard input only once\n");
+    }
+}

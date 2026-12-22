@@ -187,12 +187,25 @@ fn commands_and_permissions() {
         ("todo restore", &["W18"]),
         ("todo start", &["W18a"]),
         ("intent list", &["R4"]),
+        ("intent add", &["W8"]),
+        ("intent edit", &["W9"]),
+        ("intent lead", &["W10"]),
+        ("intent rank", &["W11"]),
+        ("intent delegate", &["W12"]),
+        ("intent start-again", &["W13"]),
+        ("intent abandon", &["W14"]),
+        ("intent supersede", &["W15"]),
+        ("intent split", &["W16"]),
+        ("intent done", &["W17"]),
         ("kept", &["R25"]),
     ];
     assert_eq!(names,table.map(|(name,_)| name));
     let agent_rows: Vec<_> = rows().iter().filter(|r| {
         r.actions.iter().any(|a| matches!(a,Action::ChatPost | Action::ReadBrief
-            | Action::ReadTodos | Action::TodoWrite | Action::TodoStart | Action::ReadIntent))
+            | Action::ReadTodos | Action::TodoWrite | Action::TodoStart | Action::ReadIntent
+            | Action::IntentMake | Action::IntentEdit | Action::IntentLeadModel | Action::IntentRank
+            | Action::IntentDelegate | Action::IntentStartTeam | Action::IntentAbandon | Action::IntentSupersede
+            | Action::IntentSplit | Action::IntentDone))
             && r.allowed.iter().any(|(who,_)| *who != Who::User)
     }).map(|r| r.id).collect();
     let expected: BTreeSet<_> = table.iter().flat_map(|(_,ids)| ids.iter().copied()).filter(|id| *id != "R25").collect();

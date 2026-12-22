@@ -228,7 +228,7 @@ async fn edit(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String
     .await
 }
 
-/// W10 `intent edit --lead-harness/--lead-model`.
+/// W10 `intent lead --harness H [--model M]`.
 async fn lead(State(e): State<Arc<Entry>>, called: Called, Path(id): Path<String>, b: Bytes) -> Answer<Receipt<IntentNow>> {
     let id = intent_id(&id)?;
     let m: ModelIn = body(&b)?;

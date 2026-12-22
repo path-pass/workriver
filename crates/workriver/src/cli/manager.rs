@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{brief, client::{self, Failure}, output_error, quoted, request};
-use crate::ids::{ProjectId, TodoId};
+use crate::ids::{IntentId, MachineId, ProjectId, TodoId};
 
 #[derive(clap::Subcommand)]
 pub enum Todo {
@@ -61,6 +61,97 @@ pub enum Intent {
         #[arg(long)]
         ended: bool,
     },
+    Add {
+        #[arg(value_parser = ProjectId::parse)]
+        project: ProjectId,
+        #[command(flatten)]
+        goal: Goal,
+        #[arg(long, value_parser = ["S", "M", "L"])]
+        size: Option<String>,
+    },
+    Edit {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        goal_file: Option<PathBuf>,
+        #[arg(long)]
+        brief_file: Option<PathBuf>,
+        #[arg(long, value_parser = ["S", "M", "L"])]
+        size: Option<String>,
+    },
+    Lead {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[arg(long)]
+        harness: String,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    Rank {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[arg(allow_negative_numbers = true)]
+        n: i64,
+    },
+    Delegate {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[arg(long, value_parser = MachineId::parse)]
+        machine: MachineId,
+        #[arg(long)]
+        brief_file: Option<PathBuf>,
+    },
+    StartAgain { #[arg(value_parser = IntentId::parse)] intent: IntentId },
+    Abandon {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[command(flatten)]
+        body: Text,
+    },
+    Supersede {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[command(flatten)]
+        goal: Goal,
+        #[arg(long)]
+        note_file: Option<PathBuf>,
+    },
+    Split {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[command(flatten)]
+        goal: Goal,
+    },
+    Done {
+        #[arg(value_parser = IntentId::parse)]
+        intent: IntentId,
+        #[command(flatten)]
+        body: Text,
+    },
+}
+
+#[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("source").required(true).args(["text", "file"])))]
+pub struct Goal {
+    #[arg(long)]
+    title: String,
+    #[command(flatten)]
+    body: Text,
+}
+
+impl Goal {
+    fn read(self) -> Result<Value, Failure> {
+        Ok(json!({"title":self.title, "goal":self.body.read()?}))
+    }
+}
+
+fn check_stdin(a: &Option<PathBuf>, b: &Option<PathBuf>) -> Result<(), Failure> {
+    if [a, b].iter().all(|f| f.as_deref() == Some(Path::new("-"))) {
+        return Err((2, "use standard input only once".into()))
+    }
+    Ok(())
 }
 
 #[derive(clap::Args)]
@@ -96,7 +187,7 @@ fn post(path: &str, body: Value) -> Result<Value, Failure> {
     Ok(answer["recorded"].take())
 }
 
-fn edit(mut body: Value, size: Option<String>) -> Value {
+fn with_size(mut body: Value, size: Option<String>) -> Value {
     // A null size removes it, so leave it out when the caller gave none.
     if let Some(size) = size { body["size"] = Value::String(size); }
     body
@@ -120,7 +211,7 @@ impl Todo {
                 return writeln!(out, "todo {} open", id.as_str().ok_or_else(client::failed)?).or_else(output_error);
             }
             Self::Edit { todo, title, body, size } =>
-                (todo, "edit", edit(json!({"title":title,"text":body.read()?}), size), "edited".into()),
+                (todo, "edit", with_size(json!({"title":title,"text":body.read()?}), size), "edited".into()),
             Self::Rank { todo, n } => (todo, "rank", json!({"rank":n}), format!("rank {n}")),
             Self::Archive { todo } => (todo, "archive", json!({}), "archived".into()),
             Self::Restore { todo } => (todo, "restore", json!({}), "open".into()),
@@ -139,9 +230,50 @@ impl Todo {
 
 impl Intent {
     pub(super) fn run(self, out: &mut impl Write) -> Result<(), Failure> {
-        let Self::List { project, ended } = self;
-        let state = if ended { "ended" } else { "under_way" };
-        list(&format!("/api/projects/{project}/intents?state={state}"), out)
+        let (intent, verb, body, result) = match self {
+            Self::List { project, ended } => {
+                let state = if ended { "ended" } else { "under_way" };
+                return list(&format!("/api/projects/{project}/intents?state={state}"), out);
+            }
+            Self::Add { project, goal, size } => {
+                let id = post(&format!("/api/projects/{project}/intents"), with_size(goal.read()?, size))?;
+                return writeln!(out, "intent {} draft", id.as_str().ok_or_else(client::failed)?).or_else(output_error);
+            }
+            Self::Edit { intent, title, goal_file, brief_file, size } => {
+                check_stdin(&goal_file, &brief_file)?;
+                let goal = goal_file.as_deref().map(read).transpose()?;
+                let brief = brief_file.as_deref().map(read).transpose()?;
+                (intent, "edit", with_size(json!({"title":title,"goal":goal,"brief":brief}), size), "edited".into())
+            }
+            Self::Lead { intent, harness, model } =>
+                (intent, "lead", json!({"harness":harness,"model":model}), "lead set".into()),
+            Self::Rank { intent, n } => (intent, "rank", json!({"rank":n}), format!("rank {n}")),
+            Self::Delegate { intent, machine, brief_file } => {
+                let brief = brief_file.as_deref().map(read).transpose()?;
+                (intent, "delegate", json!({"machine":machine.as_str(),"brief":brief}), "delegated".into())
+            }
+            Self::StartAgain { intent } => {
+                let r = post(&format!("/api/intents/{intent}/start-again"), json!({}))?;
+                let n = r.as_i64().ok_or_else(client::failed)?;
+                return writeln!(out, "intent {intent} start requested {n}").or_else(output_error);
+            }
+            Self::Abandon { intent, body } =>
+                (intent, "abandon", json!({"note":body.read()?}), "abandoned".into()),
+            Self::Supersede { intent, goal, note_file } => {
+                check_stdin(&goal.body.file, &note_file)?;
+                let mut data = goal.read()?;
+                if let Some(path) = note_file { data["note"] = Value::String(read(&path)?); }
+                let id = post(&format!("/api/intents/{intent}/supersede"), data)?;
+                return writeln!(out, "intent {} draft; supersedes {intent}", id.as_str().ok_or_else(client::failed)?).or_else(output_error);
+            }
+            Self::Split { intent, goal } => {
+                let id = post(&format!("/api/intents/{intent}/split"), goal.read()?)?;
+                return writeln!(out, "intent {} draft; split from {intent}", id.as_str().ok_or_else(client::failed)?).or_else(output_error);
+            }
+            Self::Done { intent, body } => (intent, "done", json!({"note":body.read()?}), "done".into()),
+        };
+        post(&format!("/api/intents/{intent}/{verb}"), body)?;
+        writeln!(out, "intent {intent} {result}").or_else(output_error)
     }
 }
 
