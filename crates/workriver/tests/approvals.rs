@@ -156,6 +156,48 @@ fn x16_a_close_of_a_dead_start_accounted_by_its_sweep_leaves_no_request_pending(
     t.no_failures();
 }
 
+#[test]
+fn x16_after_an_unconfirmed_exit_the_approval_waits_until_resume_or_an_accounted_close() {
+    use workriver_sidecar::core::Input;
+    use workriver_sidecar::protocol::ToDaemon;
+
+    for action in ["resume", "close"] {
+        let t = up();
+        let x = t.x();
+        started(&t, "h1");
+        let seq = ask(&t, 1);
+        let card = rows(&t)[0].4.clone();
+        t.auto_end.set(false);
+        {
+            let mut cars = t.cars.borrow_mut();
+            let r = &mut cars.get_mut(&x).unwrap().r;
+            r.step(Input::InputBroken { reason: "EPIPE".into() });
+            r.step(Input::Ended { reason: None, group: Default::default(), unlisted: false, left: std::time::Duration::ZERO, leader_gone: false });
+            assert_eq!(r.exited, Some(0));
+            assert!(!r.sent.iter().any(|f| matches!(f, ToDaemon::Stopped { .. } | ToDaemon::Closed { .. })));
+        }
+        t.run();
+        t.auto_end.set(true);
+        t.kill(&x);
+        assert_eq!(rows(&t), vec![(seq as i64, 1, "pending".into(), None, card.clone())], "{action}");
+        assert!(waits(&t, &x), "{action}");
+
+        if action == "resume" {
+            t.ag().resume(&t.crew.team.tl, &x).unwrap();
+            t.tell(Event::Changed);
+            t.run();
+            assert_eq!(t.agent(&x).generation, 2);
+        } else {
+            t.ag().close(&t.crew.team.tl, &x, 1).unwrap();
+            t.run();
+            assert!(t.agent(&x).accounted());
+        }
+        assert_eq!(rows(&t), vec![(seq as i64, 1, "settled".into(), Some("gone".into()), card)], "{action}");
+        assert!(!waits(&t, &x), "{action}");
+        t.no_failures();
+    }
+}
+
 fn approval_id(t: &T) -> workriver::ids::ApprovalId {
     let id: String = t.k.w.n.raw().query_row("SELECT id FROM approval ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
     workriver::ids::ApprovalId::parse(&id).unwrap()

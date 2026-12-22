@@ -106,8 +106,8 @@ pub(crate) enum Ws {
 /// (14.1.3): the one value the harness is started with.
 pub type Make<'a> = &'a dyn Fn(&Launch, &Environment) -> Result<Box<dyn Adapter>, String>;
 
-/// The launch as the file lets it resume: a session created here and never given a prompt
-/// holds no conversation, so it is not resumed and the harness starts a new one (5.1). The
+/// The launch as the file lets it resume: a session created here with no record of
+/// the harness taking input gives way to a new one (5.1). The
 /// core and the adapter are made from what this returns, so "up" says `resumed: false`.
 pub fn resumable(launch: Launch, loaded: &crate::file::Loaded) -> Launch {
     if loaded.fresh { Launch { resume: None, ..launch } } else { launch }
@@ -169,10 +169,10 @@ pub fn run(dir: &Path, lock_fd: Option<std::os::fd::RawFd>, make: Make) -> i32 {
         }
     };
     let launch = resumable(launch, &loaded);
-    // "One sidecar process per generation, and never a second. [...] A sidecar that dies is a
-    // dead generation; recovery is a new generation that resumes the session." (section 1,
-    // rule 1.) A close of this generation in the file, in any state, was read by a sidecar of
-    // it before: the generation is over. This one starts no harness, connects to no daemon and
+    // "One sidecar process per start of an agent, and never a second. [...] A new start
+    // replaces a dead sidecar and tries to resume the session unless it is fresh (5.1)."
+    // (Section 1, rule 1.) A sidecar of this generation already read any close of it in the
+    // file, so the generation is over. This one starts no harness, connects to no daemon and
     // writes nothing; the daemon finds the generation dead and goes on as for any dead one.
     if crate::core::a_close_of(&loaded.entries, launch.generation) {
         log(&format!("the file records a close of generation {}: a second sidecar of it starts nothing", launch.generation));

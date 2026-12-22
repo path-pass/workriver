@@ -156,8 +156,8 @@ pub enum Fact {
     /// prompt's write that names a turn (for Codex the success reply to `turn/start`, 5.2).
     /// The first of them names the harness turn the prompt is in; it ends nothing.
     Echo { entry: String, turn: String },
-    /// The model began an item of output in that harness turn (a message, reasoning, a tool
-    /// call; not the user's own item and not a request of the harness). The first one in the
+    /// The model began output in that harness turn (a message, reasoning or a tool call,
+    /// including one the harness reports only as a request). The first output in the
     /// harness turn a begun message is in is that message's `effect` (5.2, decision 180).
     ModelOutput { turn: String },
     /// An error reply to a prompt's write.

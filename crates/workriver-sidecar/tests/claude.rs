@@ -203,6 +203,43 @@ fn the_command_at_a_start_and_at_a_resume() {
     assert_eq!(args(&Claude::new(&l).command(&l)), line_with(&["--resume", "s-old"]));
 }
 
+/// Claude can resume the session once the first prompt produces model output.
+#[test]
+fn claude_resumes_after_model_output_and_starts_fresh_after_queued_or_started() {
+    for cut in ["queued", "started", "content_block_start"] {
+        let mut x = rig(launch(None, None, None));
+        x.up();
+        let session = x.rows("launch")[0].body["session"].as_str().unwrap().to_owned();
+        x.prompt("prompt:m1/human", "hello");
+        let uuid = x.uuid();
+        x.lifecycle("queued", &uuid);
+        if cut != "queued" {
+            x.lifecycle("started", &uuid);
+        }
+        if cut == "content_block_start" {
+            x.message_start("m");
+            x.line(ev(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})));
+        }
+        let Lines { r, _dir } = x;
+        drop(r);
+        let mut l = launch(Some(&session), None, None);
+        l.generation = 2;
+        let mut next = Rig::hosted(&_dir.path().join("output.sqlite"), l, |l| Box::new(Claude::new(l)));
+        next.step(Input::Connected);
+        let command = next.give(vec![]).into_iter().find_map(|e| match e {
+            Effect::StartHarness(c) => Some(args(&c)),
+            _ => None,
+        }).expect("the next start");
+        if cut == "content_block_start" {
+            assert_eq!(command, line_with(&["--resume", &session]), "{cut}");
+        } else {
+            let id = command.last().unwrap();
+            assert_eq!(command, line_with(&["--session-id", id]), "{cut}");
+            assert_ne!(id, &session);
+        }
+    }
+}
+
 /// "Up" at the handshake's answer, before any input (5A.3 row 2): the session given on the
 /// command line, the version, the model the launch names resolved by the handshake's `models`
 /// (none named: `default`'s; one no entry names: as given), the guide's hash for a new session;

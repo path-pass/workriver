@@ -7,11 +7,19 @@ use super::Verdict::{self, Found, NotFound, NotTriggered, Unknown};
 pub type Entry = (&'static str, &'static str, Verdict);
 
 /// All three versions gave the same verdicts on the original 31 scripted cases on macOS.
-/// Automatic compaction was measured only on 2.1.354.
+/// Automatic compaction and the session file at start were measured only on 2.1.354.
 pub const VERSIONS: &[(&str, &[&[Entry]])] = &[
     ("2.1.340", &[V2_1_340]),
     ("2.1.346", &[V2_1_340]),
-    ("2.1.354", &[V2_1_340, COMPACTION]),
+    ("2.1.354", &[V2_1_340, COMPACTION, SESSION_FILE]),
+];
+
+const SESSION_FILE: &[Entry] = &[
+    ("f7_session_file_at_start", "killed at started leaves no session file", Found),
+    ("f7_session_file_at_start", "resume after the kill reports no conversation", Found),
+    ("f7_session_file_at_start", "the session file exists at the first model request", Found),
+    ("f7_session_file_at_start", "every request: a key sent is the made-up one", Found),
+    ("f7_session_file_at_start", "every request: no Authorization header", Found),
 ];
 
 const COMPACTION: &[Entry] = &[

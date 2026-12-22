@@ -53,7 +53,8 @@ and is named where it changes a sentence here.
   on ([delivery.md](delivery.md) section 8).
 - A restart of the data service, for an upgrade or any reason, stops no sidecar or agent:
   the machine services connect again. From L3 they also keep commands. A restart of a
-  machine service restarts its sidecars, which resume their sessions ([services.md](services.md) 5.3).
+  machine service restarts its sidecars ([services.md](services.md) 5.3), which try to resume
+  all but fresh sessions ([sidecar.md](sidecar.md) 5.1).
   (Acceptance items of N2: the data service restarted, the same sidecars and harnesses and
   nothing applied twice; the machine service restarted, every sidecar of before ended by
   KILL, each agent that may be started started once, kept commands applied (L3).)
@@ -330,8 +331,10 @@ The product records and shows:
 
 ## 7. Recovery (direction, N2)
 
-1. First the harness's own resume: a new start that resumes `agent.session`.
-2. If that fails, a new session. The mechanism guide is given at that session's start
+1. A new start asks the harness to resume `agent.session` unless it is fresh
+   ([sidecar.md](sidecar.md) 5.1).
+2. For a fresh session or a resume that Codex refused, it starts a new session.
+   The mechanism guide is given at that session's start
    and tells the agent to run `workriver brief`; the agent is told of the restart by an
    ordinary message, and no prompt is written to a harness that is not a delivery
    ([sidecar.md](sidecar.md) 5.1 and section 9).
@@ -432,8 +435,9 @@ Kept from revision 2, with the review's narrowing (P2-7):
   input and is read for nothing; no capability is read. **It cannot check** that
   `can_use_tool` callbacks come, that hook and rule asks reach the host, that the
   classifier falls back to asking, or that resume works. No version allow-list. A session
-  never given an input cannot be resumed (its resume fails before the handshake): the
-  sidecar does not resume one it started and never prompted (sidecar.md 5B.2).
+  never given an input cannot be resumed (its resume fails before the handshake). The
+  sidecar starts a new session if it created the old one and no prompt result proves
+  input ([sidecar.md](sidecar.md) 5.1 and 5B.2).
 - **A `result` is not quiet**: an approval may come after it, the harness may start a turn
   by itself, an empty result may come while input closes. The sidecar keeps reading, keeps
   several requests pending at once, and counts turns itself.
@@ -933,9 +937,9 @@ sidecar states each entry again. Then, per kind:
 
 ### 12.4 One start at a time, and the closes
 
-**A sidecar that died is replaced by a new start that resumes the session, and an old one
-that appears is refused; what was given to an agent belongs to the agent, not to one
-start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) R7). A start is a number
+**A new start replaces a dead sidecar and tries to resume the session unless it is fresh
+([sidecar.md](sidecar.md) 5.1). An old sidecar that appears is refused. What was given to an
+agent belongs to the agent, not to one start of it** ([services.md](services.md) section 2; [delivery.md](delivery.md) R7). A start is a number
 and has no rules of its own: its tokens, the marker on its processes and the once of its
 order to start name it.
 
@@ -957,7 +961,8 @@ order to start name it.
   derived there from that machine's data directory and the project (section 7), never kept
   from a start on another machine. It sets `turn` to 0, empties `runs_model`, `runs_version`, `start_error`,
   `unusable_reason` and `unusable_since` (they are what that start's harness said), ends the earlier start's
-  tokens for new requests (section 4.1), and keeps `session`, which the launch resumes. The
+  tokens for new requests (section 4.1), and keeps `session` for the launch to request.
+  The sidecar tries to resume it unless it is fresh ([sidecar.md](sidecar.md) 5.1). The
   record of the last close (`closed_generation`, `close_outcome`) stays in the row until
   the next close is accounted for; it is that start's and says nothing of the new one.
 - **There is no fence** (the manager's decision from the base rules, 2026-12-03;
