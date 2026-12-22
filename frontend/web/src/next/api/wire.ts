@@ -115,25 +115,37 @@ export type Author = { "kind": "user" } | { "kind": "agent", agent: string, } | 
  */
 export type Beside = { "kind": "agent", state: AgentState, started: boolean, } | { "kind": "unusable", reason: string, since_ms: number, } | { "kind": "place", place: number, };
 
-export type BriefAgent = { id: string, name: string, role: Role, generation: number, turn: number, };
+export type BriefAgent = { id: string, name: Short, role: Role, generation: number, turn: number, };
 
 export type BriefApproval = { id: ApprovalId, agent: string, };
 
-export type BriefGate = { id: TaskId, intent: string, title: string, };
+export type BriefGate = { id: TaskId, intent: string, title: Short, };
 
-export type BriefHarness = { machine: string, harness: string, installed: boolean, version: string | null, quota_seen_at_ms?: number, };
+export type BriefHarness = { machine: string, harness: Short, installed: boolean, version: Short | null, quota_seen_at_ms?: number, };
 
-export type BriefIntent = { id: string, title: string, state: IntentState, machine: string | null, cut_off: boolean | null, };
+export type BriefIntent = { id: string, title: Short, state: IntentState, machine: string | null, cut_off: boolean | null, };
 
 export type BriefList<T> = { items: Array<T>, more: number, };
 
-export type BriefMachine = { id: string, name: string, state: MachineState, cut_off: boolean, };
+export type BriefMachine = { id: string, name: Short, state: MachineState, cut_off: boolean, };
 
-export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: string, head_sha: string, state: MergeRequestState, result: MergeResult | null, };
+export type BriefMerge = { id: MergeRequestId, intent: string, repository: RepositoryId, line: LineId, branch: Short, head_sha: Short, state: MergeRequestState, result: BriefResult | null, };
 
-export type BriefMessage = { id: string, place: Place, author: Author, recipient: string | null, created_at: string, text: string, };
+export type BriefMessage = { id: string, place: Place, author: Author, recipient: Short | null, created_at: Short, text: Short, };
 
-export type BriefTodo = { id: TodoId, title: string, };
+export type BriefModel = { harness: Short, model: Short | null, };
+
+export type BriefOutcome = { "merged": { sha: Short, how: MergeHow, } } | { "failed": { note: Short, } };
+
+export type BriefProject = { id: string, title: Short, state: ProjectState, manager: BriefModel, lead: BriefModel, };
+
+export type BriefRepository = { id: RepositoryId, name: Short, source: BriefSource, state: RepositoryState, };
+
+export type BriefResult = { request_sha: Short, outcome: BriefOutcome, };
+
+export type BriefSource = { "kind": "remote", url: Short, } | { "kind": "local", path: Short, machine: string, };
+
+export type BriefTodo = { id: TodoId, title: Short, };
 
 /**
  * Who started an agent, or who closed it (data.md 6.2: an agent id, `human`, `workriver`);
@@ -501,7 +513,7 @@ export type Machines = { items: Array<Machine>, this: string, };
  * 256-byte strings, the rest fixed keys, ids, enums and numbers). With 32 KiB
  * for identity, project and framing, at most 592 KiB. No embedded bodies.
  */
-export type ManagerBrief = { agent: BriefAgent, project: Project, repositories: BriefList<Repository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
+export type ManagerBrief = { agent: BriefAgent, project: BriefProject, repositories: BriefList<BriefRepository>, intents: BriefList<BriefIntent>, merges: BriefList<BriefMerge>, todos: BriefList<BriefTodo>, gates: BriefList<BriefGate>, approvals: BriefList<BriefApproval>, machines: BriefList<BriefMachine>, harnesses: BriefList<BriefHarness>, waiting: BriefList<BriefMessage>, recent: Array<BriefMessage>, };
 
 export type MarkIn = { place: string, root?: string | null, upto: number, };
 
@@ -860,6 +872,8 @@ export type Session = { user: boolean, machine: ThisMachine, version: string, };
  * How a request ended (X19, X16).
  */
 export type SettledHow = "answered" | "withdrawn" | "gone";
+
+export type Short = string;
 
 /**
  * What a request shows (page.md 6.1): its line's implementation tasks and reviews, and the
