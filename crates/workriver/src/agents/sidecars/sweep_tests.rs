@@ -226,10 +226,23 @@ fn the_list_says_what_it_cannot_read_and_admits_as_a_scan_does() {
     let pids: Vec<u32> = seen.procs.iter().map(|p| p.0.pid).collect();
     assert_eq!(pids, vec![31], "{seen:?}");
     assert_eq!(seen.procs[0].2, "p31", "its command's name");
-    for (who, what) in [(&a, "(50) cannot be read"), (&b, b.as_str()), (&c, "another account's"), (&d, d.as_str()), (&a, "process 32 is not listed"), (&e, e.as_str()), (&g, "process 57 is not listed")] {
-        assert!(said_of(&seen, who).iter().any(|i| i.contains(what)), "{who}: said: {:?}", seen.incomplete_of);
+    // An older data service reads the same answer without knowing about owners.
+    #[derive(serde::Deserialize)]
+    struct OldSeen {
+        boot: String,
+        procs: Vec<(workriver_sidecar::process::Identity, crate::agents::SeenBy, String)>,
+        dirs: Vec<crate::agents::DirSeen>,
+        incomplete: Vec<String>,
     }
-    assert!(seen.incomplete.iter().any(|why| why.contains("the environment of 33")), "{:?}", seen.incomplete);
+    let old: OldSeen = serde_json::from_slice(&serde_json::to_vec(&seen).unwrap()).unwrap();
+    assert_eq!((&old.boot, &old.procs, &old.dirs), (&seen.boot, &seen.procs, &seen.dirs));
+    assert_eq!(old.incomplete.len(), 8, "{:?}", old.incomplete);
+    for (who, what) in [(&a, "(50) cannot be read"), (&b, b.as_str()), (&c, "another account's"), (&d, d.as_str()), (&a, "process 32 is not listed"), (&e, e.as_str()), (&g, "process 57 is not listed")] {
+        assert!(old.incomplete.iter().any(|why| why.contains(what)), "{what}: {:?}", old.incomplete);
+        assert!(said_of(&seen, who).iter().any(|i| i.contains(what)), "{who}: said: {seen:?}");
+    }
+    assert_eq!(old.incomplete, seen.incomplete);
+    assert!(seen.owners.iter().zip(&seen.incomplete).any(|(owner, why)| owner.is_none() && why.contains("the environment of 33")), "{seen:?}");
     let left: Vec<u32> = seen.dirs.iter().filter_map(|d| d.left.as_ref().map(|l| l.0.pid)).collect();
     assert_eq!(left, vec![58], "the harness a record names, admitted as every entry is: {:?}", seen.dirs);
 }
@@ -257,7 +270,7 @@ fn the_list_never_reads_a_look_of_its_own_as_a_stranger() {
         rt.processes().unwrap()
     });
     // A reader's turn is waited for by another reader: the list reads the agent after the look.
-    assert!(said_of(&seen, &agent).is_empty(), "{:?}", seen.incomplete_of);
+    assert!(said_of(&seen, &agent).is_empty(), "{seen:?}");
 }
 
 /// One listing per execution, shared by its entries (A2): a list's sweep of three entries of
@@ -559,7 +572,8 @@ fn the_mark_keeps_each_entrys_own_decision() {
 
 /// What the list says of `agent` that it could not read.
 fn said_of(seen: &crate::agents::runtime::Seen, agent: &AgentId) -> Vec<String> {
-    seen.incomplete_of.iter().filter(|(owner, _)| owner == agent).map(|(_, why)| why.clone()).collect()
+    assert_eq!(seen.owners.len(), seen.incomplete.len(), "{seen:?}");
+    seen.owners.iter().zip(&seen.incomplete).filter(|(owner, _)| owner.as_ref() == Some(agent)).map(|(_, why)| why.clone()).collect()
 }
 
 /// `agent`'s lock held by this test (a stranger: the lock's file names a process that is gone).
@@ -671,7 +685,7 @@ fn two_list_reads_at_once_each_read_the_agent() {
         (a.join().unwrap(), b.join().unwrap())
     });
     for seen in [&a, &b] {
-        assert!(said_of(seen, &agent).is_empty(), "{:?}", seen.incomplete_of);
+        assert!(said_of(seen, &agent).is_empty(), "{seen:?}");
         assert!(seen.dirs.iter().any(|d| d.left.as_ref().is_some_and(|l| l.0.pid == 58)), "the harness its record names: {:?}", seen.dirs);
     }
 }

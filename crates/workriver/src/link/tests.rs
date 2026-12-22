@@ -24,10 +24,11 @@ fn a_process_answer_adds_attributed_failures_to_the_old_frame() {
         "boot": "b", "procs": [], "dirs": [], "incomplete": ["unknown"]
     }}});
     let old: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
-    frame["result"]["Ok"]["incomplete_of"] = json!([]);
+    frame["result"]["Ok"]["owners"] = json!([]);
     assert_eq!(serde_json::to_value(old).unwrap(), frame);
 
-    frame["result"]["Ok"]["incomplete_of"] = json!([[new_id(), "lock held"]]);
+    frame["result"]["Ok"]["incomplete"] = json!(["unknown", "lock held"]);
+    frame["result"]["Ok"]["owners"] = json!([null, new_id()]);
     let new: wire::Processes = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(serde_json::to_value(new).unwrap(), frame);
 }

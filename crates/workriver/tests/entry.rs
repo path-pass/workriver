@@ -4820,7 +4820,7 @@ fn an_unknown_owner_marks_every_list_but_only_the_user_reads_why_on_the_machine(
     let t = node::daemon::T::new();
     let w = &t.k.w;
     *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
-        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["environment unreadable".into()], incomplete_of: vec![],
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["environment unreadable".into()], owners: vec![None],
     });
     for (caller, user) in [(&w.user, true), (&t.crew.team.tl, false)] {
         for id in [&t.crew.x.id, &t.crew.y.id] {
@@ -4840,7 +4840,7 @@ fn failures_of_stopped_and_closed_agents_go_with_the_leftovers() {
     let t = node::daemon::T::new();
     let w = &t.k.w;
     *t.m.processes.lock().unwrap() = Some(workriver::agents::Seen {
-        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec![], incomplete_of: vec![(t.x(), "lock held".into())],
+        boot: "b".into(), procs: vec![], dirs: vec![], incomplete: vec!["lock held".into()], owners: vec![Some(t.x())],
     });
     let other = w.team("other");
     for state in ["stopped", "closed"] {

@@ -308,18 +308,24 @@ fn listing(rows: &[Agent], seen: Seen) -> Listing {
     let row = |id: &AgentId| rows.iter().find(|a| a.id == *id);
     let ended = |a: &Agent| a.state == AgentState::Stopped || a.accounted();
     let dir = |id: &AgentId| seen.dirs.iter().find(|d| d.agent == *id);
-    let mut unread = seen.incomplete_of;
-    for d in &seen.dirs {
-        if let Err(why) = &d.fence {
-            unread.push((d.agent.clone(), format!("the fence of agent {} cannot be read: {why}", d.agent)));
+    let mut out = Listing::default();
+    let mut report = |owner: Option<AgentId>, why| match owner {
+        Some(agent) if row(&agent).is_some_and(|a| !ended(a)) => out.incomplete_by_agent.entry(agent).or_default().push(why),
+        _ => out.incomplete.push((owner, why)),
+    };
+    if seen.owners.len() == seen.incomplete.len() {
+        for (owner, why) in seen.owners.into_iter().zip(seen.incomplete) {
+            report(owner, why);
+        }
+    } else {
+        // An old machine sends no owners. A partial list cannot identify even the first line.
+        for why in seen.incomplete {
+            report(None, why);
         }
     }
-    let mut out = Listing { incomplete: seen.incomplete.into_iter().map(|why| (None, why)).collect(), ..Listing::default() };
-    for (agent, why) in unread {
-        if row(&agent).is_some_and(|a| !ended(a)) {
-            out.incomplete_by_agent.entry(agent).or_default().push(why);
-        } else {
-            out.incomplete.push((Some(agent), why));
+    for d in &seen.dirs {
+        if let Err(why) = &d.fence {
+            report(Some(d.agent.clone()), format!("the fence of agent {} cannot be read: {why}", d.agent));
         }
     }
     let entry = |id: &workriver_sidecar::process::Identity, agent: &AgentId, found: Found, listed: ListedAs, command: &str| {
