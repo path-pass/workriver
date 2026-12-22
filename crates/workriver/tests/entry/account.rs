@@ -117,6 +117,15 @@ fn terminal(mut command: Command, input: &[&str]) -> std::process::Output {
     use std::process::Stdio;
     use std::ptr::null_mut;
 
+    fn echo(tty: &File) -> bool {
+        // SAFETY: tcgetattr initializes the value on success.
+        unsafe {
+            let mut state = std::mem::MaybeUninit::uninit();
+            assert_eq!(libc::tcgetattr(tty.as_raw_fd(), state.as_mut_ptr()), 0);
+            state.assume_init().c_lflag & libc::ECHO != 0
+        }
+    }
+
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: openpty supplies two new descriptors on success. Do not
     // inherit either one beyond the child's copy of stdin.
@@ -144,14 +153,7 @@ fn terminal(mut command: Command, input: &[&str]) -> std::process::Output {
             tty.read_exact(&mut byte).expect("terminal ended before the password prompt");
             seen.push(byte[0]);
         }
-        loop {
-            // SAFETY: tcgetattr initializes the value on success.
-            let flags = unsafe {
-                let mut state = std::mem::MaybeUninit::uninit();
-                assert_eq!(libc::tcgetattr(tty.as_raw_fd(), state.as_mut_ptr()), 0);
-                state.assume_init().c_lflag
-            };
-            if flags & libc::ECHO == 0 { break; }
+        while echo(&tty) {
             assert!(child.try_wait().unwrap().is_none());
             std::thread::yield_now();
         }
@@ -161,6 +163,7 @@ fn terminal(mut command: Command, input: &[&str]) -> std::process::Output {
     // macOS waits for its terminal output to drain.
     let _ = tty.read_to_end(&mut seen); // EOF on macOS, EIO on Linux.
     let out = child.wait_with_output().unwrap();
+    assert!(echo(&tty), "the command left terminal echo off");
     assert!(!String::from_utf8_lossy(&seen).contains(PASSWORD));
     assert_private(&out);
     out
