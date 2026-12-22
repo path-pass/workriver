@@ -734,7 +734,7 @@ async fn time_waiting_for_the_consumer_is_not_peer_silence() {
 #[tokio::test(start_paused = true)]
 async fn a_frame_keeps_arriving_past_thirty_seconds() {
     use tokio::io::AsyncWriteExt;
-    let (a, mut raw) = UnixStream::pair().unwrap();
+    let (a, mut raw) = tokio::io::duplex(1024);
     let mut link = Link::new(WebSocketStream::from_raw_socket(wire::Measured::new(a), Role::Client, Some(wire::config())).await);
     let slow = async {
         raw.write_all(&[0x81, 126, 160, 0]).await.unwrap();
@@ -756,9 +756,9 @@ async fn a_frame_keeps_arriving_past_thirty_seconds() {
 async fn only_one_complete_sidecar_answer_within_the_deadline_admits() {
     use axum::http::StatusCode;
     let check = async |answer: &[u8], close: bool| {
-        let (mut a, b) = UnixStream::pair().unwrap();
-        b.writable().await.unwrap();
-        assert_eq!(b.try_write(answer).unwrap(), answer.len());
+        use tokio::io::AsyncWriteExt;
+        let (mut a, mut b) = tokio::io::duplex(answer.len());
+        b.write_all(answer).await.unwrap();
         if close { drop(b); }
         tokio::time::timeout(crate::http::HEAD_WITHIN, client::answer(&mut a)).await.ok()
             .and_then(Result::ok).unwrap_or(StatusCode::SERVICE_UNAVAILABLE)

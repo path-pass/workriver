@@ -214,7 +214,7 @@ fn confirmation((status, body): (u16, Vec<u8>)) -> StatusCode {
 }
 
 #[cfg(test)]
-pub(super) async fn answer(stream: &mut UnixStream) -> anyhow::Result<StatusCode> {
+pub(super) async fn answer(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> anyhow::Result<StatusCode> {
     response(stream, SMALL, None).await.map(confirmation)
 }
 
