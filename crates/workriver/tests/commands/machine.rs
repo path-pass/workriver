@@ -628,6 +628,31 @@ fn stream_at(r: &Rig, now: std::time::SystemTime) -> (Secret, axum::body::BodyDa
 }
 
 #[test]
+fn reset_ends_a_stream_before_its_next_notice() {
+    use futures_util::{FutureExt, StreamExt};
+    let r = Rig::new();
+    let user = access::sign_in(r.w.n.b).unwrap();
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    // Freeze the stream's clock, leaving the socket's own deadline alone.
+    let clock = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+    let mut stream = clock.block_on(async {
+        let response = page.call(request("GET", "/api/changes", &user, "", "")).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let mut stream = response.into_body().into_data_stream();
+        assert!(stream.next().await.unwrap().unwrap().starts_with(b"event: stream"));
+        stream
+    });
+    r.rt.block_on(crate::link::client::password(&r.w.n.data.join("api.sock"), "case", "synthetic fixture phrase")).unwrap();
+    clock.block_on(async {
+        assert!(stream.next().now_or_never().is_none(), "reset woke the stream before its next check");
+        let before = tokio::time::Instant::now();
+        r.entry.changes.publish("work");
+        assert!(stream.next().await.is_none(), "a notice escaped after reset");
+        assert_eq!(tokio::time::Instant::now(), before, "needed a keepalive to end the stream");
+    });
+}
+
+#[test]
 fn idle_stream_ends_without_traffic() {
     use futures_util::StreamExt;
     use std::time::{Duration, SystemTime};

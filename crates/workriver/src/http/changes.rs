@@ -90,16 +90,8 @@ impl Changes {
 
     /// The session `token` ended (signed out): its streams end, idle or not.
     pub fn end_session(&self, token: &str) {
-        self.end(|s| s.session == token);
-    }
-
-    fn end_all(&self) {
-        self.end(|_| true);
-    }
-
-    fn end(&self, which: impl Fn(&Sub) -> bool) {
         let subs = self.subs.lock().unwrap_or_else(PoisonError::into_inner);
-        for s in subs.values().filter_map(Weak::upgrade).filter(|s| which(s)) {
+        for s in subs.values().filter_map(Weak::upgrade).filter(|s| s.session == token) {
             s.ended.store(true, Ordering::SeqCst);
             s.ready.notify_one();
         }
@@ -123,10 +115,9 @@ impl Changes {
     }
 
     /// A subscription of the session `token`, opened only if `live` (the read that finds the
-    /// session live and authorizes the stream) passes **after** it is registered. So the
-    /// subscription and its session's end cannot miss each other: an end committed before
-    /// `live` reads is seen by it and refuses; one committed after finds the subscription
-    /// registered and ends it ([`Changes::end_session`] runs after the token's end commits).
+    /// session live and authorizes the stream) passes **after** it is registered. A later
+    /// sign-out wakes the subscription. A password change or expiry is seen before the
+    /// next notice or at the next keepalive.
     fn open<T>(self: &Arc<Changes>, token: &str, live: impl FnOnce() -> Result<T, Refusal>) -> Result<(Held, T), Refusal> {
         let held = self.subscribe(token)?;
         let got = live()?;
@@ -140,12 +131,6 @@ impl Changes {
             let c = Arc::clone(self);
             move || c.publish(kind)
         };
-        // The account and all session ends committed together, even if the
-        // terminal disconnected while the password was being set.
-        let changes = self.clone();
-        access::watch(b, Box::new(move |change| {
-            if change.account { changes.end_all(); }
-        }));
         work::watch(b, Box::new(to("work")));
         merges::watch(b, Box::new(to("merges")));
         inputs::watch(b, Box::new(to("inputs")));
@@ -349,12 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn reset_between_subscribe_and_read() {
+    fn sign_out_between_subscribe_and_read() {
         let changes = Arc::new(Changes::default());
         // Even if the read still sees its earlier snapshot, the post-commit
         // wake must reach the subscription before the first event.
         let (held, ()) = changes.open("s", || {
-            changes.end_all();
+            changes.end_session("s");
             Ok(())
         }).unwrap();
         assert!(held.sub.ended.load(Ordering::SeqCst));

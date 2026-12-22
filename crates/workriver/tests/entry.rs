@@ -1764,17 +1764,17 @@ fn only_the_standing_token_issues_a_code() {
 
 // --- the change stream ---
 
-/// Whether the stream ends (its last chunk, or the connection) within `within`.
-fn ends(stream: &mut Stream, within: Duration) -> bool {
-    let until = Instant::now() + within;
-    stream.reader.get_ref().set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+/// Whether the stream ends (its last chunk, or the connection) by the deadline.
+fn ends(stream: &mut Stream, until: Instant) -> bool {
     loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() { return false }
+        stream.reader.get_ref().set_read_timeout(Some(left)).unwrap();
         let mut line = String::new();
         match stream.reader.read_line(&mut line) {
             Ok(0) => return true,
             Ok(_) if line == "0\r\n" => return true,
             Ok(_) => {}
-            Err(_) if Instant::now() < until => {}
             Err(_) => return false,
         }
     }
@@ -1789,7 +1789,7 @@ fn a_session_that_ends_ends_its_streams() {
     let mut sb = Stream::open(s.port, &b).ok().unwrap();
     sb.next();
     ok(post(s.port, "/api/sign-out", &a, &json!({})));
-    assert!(ends(&mut sa, Duration::from_secs(5)), "the signed-out session's stream goes on");
+    assert!(ends(&mut sa, Instant::now() + Duration::from_secs(5)), "the signed-out session's stream goes on");
     drain(&mut sb, Duration::from_millis(500));
     ok(post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &user, &json!({"title": "b"})));
     let got = drain(&mut sb, Duration::from_millis(1500));

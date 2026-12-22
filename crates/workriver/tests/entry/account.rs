@@ -70,8 +70,9 @@ fn reset_rollback_keeps_sessions() {
     for stream in &mut streams { stream.change("projects"); }
     assert_eq!(setup(&s, JSON, &body()).status, 200);
     assert!(hash() != before);
+    let deadline = Instant::now() + Duration::from_secs(16);
     for id in [&a, &b] { assert_eq!(get(s.port, "/api/session", id).status, 401); }
-    for stream in &mut streams { assert!(ends(stream, Duration::from_secs(16))); }
+    for stream in &mut streams { assert!(ends(stream, deadline), "still open after the next session check"); }
 }
 
 #[test]
