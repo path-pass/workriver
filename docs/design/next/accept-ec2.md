@@ -901,7 +901,7 @@ controls said.
 | `limit_429_plain` | Valid; every Messages request 429 `rate_limit_error` with `retry-after: 1`, no unified headers, until turn 1 has ended; turn 2 | The error, the requests (the CLI's retries). `INCONCLUSIVE` without a 429 carrying `MARK-1`; `in place (a new message after the limit)` when `MARK-2` is OK with `A` carrying it |
 | `limit_429_unified` | The same 429 with `anthropic-ratelimit-unified-status: rejected`, `-reset` (now + 30 s), `-representative-claim: five_hour`, no `retry-after`; the fixture lifts the limit itself at that reset, on its own clock; turn 2 after the reset | The error, `rate_limit_event` frames. `by itself after the reset (no new message)` when `MARK-1` itself ends OK (the CLI asked again); else, after a failure seen, `in place (a new message after the limit)` when `MARK-2` is OK |
 
-Five additional cases run after those eight. Each control request waits for its own reply
+Six additional cases run after those eight. Each control request waits for its own reply
 by id. Its form, the usage route and body, and the limit headers are guesses. An absent
 answer or a read that never reaches the fixture proves nothing about recovery.
 
@@ -909,6 +909,7 @@ answer or a read that never reaches the fixture proves nothing about recovery.
 |---|---|---|
 | `repeat_failed` | As `running_refused`, then two more writes of the same `MARK-2` with new UUIDs. After three authentication failures replace the login and write `MARK-3` | Copies of `MARK-2` in the successful request with `C`. A missing history marker or no successful request gives no count |
 | `rewind_failed` | The same, with `rewind_conversation` after each failure (`target_message_uuid`, `if_unanswered: true`). Try it on the answered `MARK-3` too, then send `MARK-2` once more | All four replies, the process's fate, copies before and after retry and whether the answered marker stayed |
+| `rewind_plain` | After each of the three failed results immediately send only `rewind_conversation` and that prompt’s `target_message_uuid`. Replace the login, send `MARK-3`, then `MARK-2` once | Same PID, each reply rewound just its target with the answer to `MARK-1` preceding it. No `MARK-2` on recovery, then one copy alongside `MARK-3` |
 | `usage_read` | Only `initialize` and three `get_usage` calls. Refuse the login, replace it with one at 100%, then answer 12% | Each reply beside the request and status actually seen, including a stale login or no request |
 | `limit_seven_day`, `limit_xyz_week` | Only the first turn of the unified case, changing the claim to `seven_day` or `xyz_week` | Type actually reported, attempts, retry events, duration and terminal result |
 

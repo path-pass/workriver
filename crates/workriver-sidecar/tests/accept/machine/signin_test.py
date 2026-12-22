@@ -167,7 +167,7 @@ def measurements(out, g):
         return [json.loads(row["line"]) for row in lines(name, file)]
 
     table = open(os.path.join(root, "summary.md")).read()
-    for name, copies in (("repeat_failed", 3), ("rewind_failed", 0)):
+    for name, copies in (("repeat_failed", 3), ("rewind_failed", 0), ("rewind_plain", 0)):
         sent = frames(name, "stdin")
         prompts = [v for v in sent if v["type"] == "user"]
         expected = ["MARK-1", "MARK-2", "MARK-2", "MARK-2", "MARK-3"] + ([] if copies else ["MARK-2"])
@@ -179,16 +179,24 @@ def measurements(out, g):
         if not restored or restored[0]["marks"] != {"MARK-1": 1, "MARK-3": 1, **({"MARK-2": copies} if copies else {})}:
             fail(f"{name}: wrong history in the successful request")
         controls = [v for v in sent if v.get("request", {}).get("subtype") == "rewind_conversation"]
+        conditional = name == "rewind_failed"
+        targets = prompts[1:5] if conditional else prompts[1:4] if name == "rewind_plain" else []
+        flags = {"if_unanswered": True} if conditional else {}
         if [v["request"] for v in controls] != [{"subtype": "rewind_conversation", "target_message_uuid": p["uuid"],
-                                                "if_unanswered": True} for p in (prompts[1:5] if not copies else [])]:
-            fail(f"{name}: rewind targeted the wrong prompt or missed the answered control")
+                                                **flags} for p in targets]:
+            fail(f"{name}: wrong rewind target or flag")
+        if any(sent[sent.index(p) + 1] != v for p, v in zip(targets, controls)):
+            fail(f"{name}: another write came before the rewind")
         replies = {v["response"]["request_id"]: v["response"] for v in frames(name, "stdout") if v["type"] == "control_response"}
-        if controls and [replies[v["request_id"]]["response"]["rewound"] for v in controls] != [True, True, True, False]:
+        expected_replies = [True, True, True] + ([False] if conditional else [])
+        if controls and [replies[v["request_id"]]["response"]["rewound"] for v in controls] != expected_replies:
             fail("rewind: missing replies or the answered prompt was removed")
+        if len(case(out, g, name)["procs"]) != 1:
+            fail(f"{name}: process replaced")
         if controls and (restored[-1]["marks"] != {"MARK-1": 1, "MARK-3": 1, "MARK-2": 1}
                          or f"| {g} | {name} | 0 | 1 | yes |" not in table):
             fail("rewind: retry must keep the answered prompt and carry exactly one copy")
-        if f"| {g} | {name} | {copies} |" not in table or (controls and '"rewound": false' not in table):
+        if f"| {g} | {name} | {copies} |" not in table or (conditional and '"rewound": false' not in table):
             fail(f"{name}: missing copies or answered control in the report")
     usage = frames("usage_read", "stdin")
     if [v["request"]["subtype"] for v in usage] != ["initialize", "get_usage", "get_usage", "get_usage"]:
@@ -210,7 +218,7 @@ def measurements(out, g):
             fail(f"the saved frames lost {claim}")
         if f"| {g} | {claim} | {claim} |" not in table:
             fail(f"the report lost the observed type for {claim}")
-    ok(f"{g}: failed copies, conditional rewind, prompt-free usage and named limits")
+    ok(f"{g}: failed copies, conditional and plain rewind, prompt-free usage and named limits")
 
 
 def main():
@@ -232,8 +240,8 @@ def main():
         if s["probe"] != {"platform.claude.com": "ok", "api.anthropic.com": "ok"}:
             fail(f"the probe: {s['probe']}")
         rw = rows(s)
-        if len(rw) != 32:
-            fail(f"{len(rw)} rows, 32 expected (16 a group)")
+        if len(rw) != 34:
+            fail(f"{len(rw)} rows, 34 expected (17 a group)")
         tv = case(out, "9.9.1-quiet", "control_valid")["turns"][0]
         if [(q["route"], q["after_start"]) for q in tv["requests"]] != [("messages", True)]:
             fail(f"a turn's requests are not its own window's, marked against its start: {tv['requests']}")
@@ -276,7 +284,7 @@ def main():
                 fail(f"{g} unified limit: {lu}")
         ok("each case's turns, refusals and next message, as the fake plays them")
 
-        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 17:  # 16 cases, the resume starting two processes
+        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 18:  # 17 cases, the resume starting two processes
             fail(f"the unexpected route: {s['unexpected_routes']} {s['unexpected']}")
         for c in ("control_valid", "return_resume"):
             quiet = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", "9.9.1-quiet", c, "fixture.jsonl"))]

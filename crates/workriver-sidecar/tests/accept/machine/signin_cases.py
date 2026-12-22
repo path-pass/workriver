@@ -74,7 +74,7 @@ CLOSE_S = 10
 HOUR_MS = 3600 * 1000
 CASES = ["refresh_refused_before", "api401_then_refused", "running_refused", "return_in_place",
          "return_no_replace", "return_resume", "limit_429_plain", "limit_429_unified",
-         "repeat_failed", "rewind_failed", "usage_read", "limit_seven_day", "limit_xyz_week"]
+         "repeat_failed", "rewind_failed", "rewind_plain", "usage_read", "limit_seven_day", "limit_xyz_week"]
 CONTROLS = ["control_valid", "control_refresh", "control_no_login"]
 
 
@@ -713,7 +713,7 @@ def return_resume(c):
     return out
 
 
-def copies(c, rewind):
+def copies(c, rewind=None):
     """Same failed text three times, distinct UUIDs. Count only in the next successful request."""
     p, first, failed, miss = running_start(c)
     out = {"turns": [first, failed], "failed_turn": failed, "rewinds": [], "inconclusive": miss}
@@ -721,7 +721,8 @@ def copies(c, rewind):
         return out
 
     def undo(turn):
-        reply = p.control("rewind_conversation", target_message_uuid=turn["uuid"], if_unanswered=True)
+        flags = {"if_unanswered": True} if rewind == "conditional" else {}
+        reply = p.control("rewind_conversation", target_message_uuid=turn["uuid"], **flags)
         out["rewinds"].append(reply)
         if reply["outcome"] != "reply" or not p.alive():
             miss.append(f"rewind: {reply['outcome']}, alive={p.alive()}")
@@ -752,7 +753,8 @@ def copies(c, rewind):
     out["copies"] = marks.get("MARK-2", 0)
     out["next"] = "in place"
     if rewind:
-        undo(restored)  # The contrast: this UUID has an answer.
+        if rewind == "conditional":
+            undo(restored)  # The contrast: this UUID has an answer.
         if not miss:
             retry = p.turn("MARK-2")
             out["turns"].append(retry)
@@ -767,11 +769,15 @@ def copies(c, rewind):
 
 
 def repeat_failed(c):
-    return copies(c, False)
+    return copies(c)
 
 
 def rewind_failed(c):
-    return copies(c, True)
+    return copies(c, "conditional")
+
+
+def rewind_plain(c):
+    return copies(c, "plain")
 
 
 def usage_read(c):
@@ -891,7 +897,7 @@ def alive_after(c, p):
 FUNCS = {f.__name__: f for f in (control_valid, control_refresh, control_no_login, refresh_refused_before,
                                   api401_then_refused, running_refused, return_in_place, return_no_replace,
                                   return_resume, limit_429_plain, limit_429_unified, repeat_failed, rewind_failed,
-                                  usage_read, limit_seven_day, limit_xyz_week)}
+                                  rewind_plain, usage_read, limit_seven_day, limit_xyz_week)}
 
 
 # --- the driver ------------------------------------------------------------------------------
@@ -1061,7 +1067,7 @@ def observation(r):
         body = json.dumps(reply.get("error", reply.get("response")), ensure_ascii=False)
         return f"{reply.get('subtype')} {body[:240]}" + ("…" if len(body) > 240 else "")
 
-    if name in ("repeat_failed", "rewind_failed"):
+    if name in ("repeat_failed", "rewind_failed", "rewind_plain"):
         rewinds = [answer(call) for call in r.get("rewinds", [])]
         kept = {True: "yes", False: "no", None: "—"}[r.get("kept_answered")]
         return [[group, name, r.get("copies", "?"), r.get("retry_copies", "—"), kept, " / ".join(rewinds[:3]) or "—",
@@ -1141,7 +1147,7 @@ def table(s):
     copy_cols = "group | case | failed copies in MARK-3 | copies on retry | kept MARK-3 | failed rewinds | answered rewind | recovery | missing evidence"
     compare("M1. Three failures", ["repeat_failed"], copy_cols,
             "Counts in the first successful MARK-3 request after replacement. The refusal is scripted. No model ran.")
-    compare("M2. Conditional rewind", ["rewind_failed"], copy_cols,
+    compare("M2. Conditional and plain rewind", ["rewind_failed", "rewind_plain"], copy_cols,
             "Same process and markers. Zero means no old copy before resending. Check replies and exits in case.json.")
     compare("M3. Usage without prompts", ["usage_read"],
             "group | step | usage requests (login, HTTP, %) | reply | missing evidence",

@@ -175,7 +175,7 @@ def main():
             req = v["request"]
             reply = {"subtype": "success", "request_id": v["request_id"], "response": {}}
             if req["subtype"] == "rewind_conversation":
-                removed = req["if_unanswered"] and unanswered == req["target_message_uuid"]
+                removed = unanswered == req["target_message_uuid"]
                 if removed:
                     transcript.pop()
                     unanswered = None
