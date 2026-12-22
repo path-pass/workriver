@@ -1,0 +1,17 @@
+Read the task, then start it. Record the check and its result. A note adds information. Deliver with a summary. For a review, name the commit and use one file per finding. Start each file with P1, P2 or P3. A blind review stays in its own thread after delivery.
+
+```sh
+workriver task show "$T" --full
+workriver task start "$T"
+workriver task evidence "$T" --command "$CHECK" --result "$RESULT"
+workriver task note "$T" --file "$NOTE"
+workriver task deliver "$T" --file "$SUMMARY"
+```
+
+For a review, replace the last command with this one.
+
+```sh
+workriver task deliver "$T" --file "$SUMMARY" --reviewed "$SHA" --finding-file - <<'END'
+P2 Empty input loses the header.
+END
+```

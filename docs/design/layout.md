@@ -610,19 +610,11 @@ beside what they test.
 ## Skills and documents
 
 ```text
-skills/
-├── workriver-manager/SKILL.md, references/worker.md
-├── workriver-backlog-import/SKILL.md
-└── workriver-howto/
-    ├── SKILL.md                      # The topic index; names topics, not paths.
-    ├── CHANGES.md                    # Kept whole, chronological.
-    └── references/                   # Grouped by work domain; topic = file basename.
-        ├── planning/        start-intent, units, units-other-machine, spike, templates, closing-units
-        ├── workers/         hand-off, closing-workers, stalled, branch-moved, commit-link
-        ├── decisions/       design-gate, ask-user, gates-chores, deciding-findings, deferred-batches, push-pr-merge
-        ├── reviews/         architecture-review, blind-review, contract, finding-additions
-        ├── communication/   ask, user-message, discussion, not-delivered, blocked, attachments
-        └── operations/      seat, machines, updating
+crates/workriver/guides/
+├── start.md                           # Shared by all three roles.
+├── manager.md, teamlead.md, worker.md # Each follows start.md at launch.
+└── chat.md, task.md, manager-work.md, plan.md, review.md, merge.md
+skills/workriver-recover/SKILL.md      # For an agent a person starts by hand.
 docs/
 ├── README.zh-CN.md, getting-started(.zh-CN).md, security(.zh-CN).md, images/
 ├── architecture.md / architecture.zh-CN.md   # A short code map for people.
@@ -635,7 +627,7 @@ docs/
     └── ui/ navigation, activity, code, conversations, operations, attachments, templates, presentation (.md)
 ```
 
-`workriver guide how <topic>` finds the embedded recipe whose basename is the topic
-(rust-embed's own iterator, no manifest), asserts basenames are unique, and keeps the
-unknown-topic fallback and the worker's one-line paragraph. DESIGN.md is the overview and
+The binary embeds the guides in `crates/workriver/src/guides.rs`.
+`workriver guide` lists them and `workriver guide NAME` prints one.
+DESIGN.md is the overview and
 reading map of `docs/design/ui/`.

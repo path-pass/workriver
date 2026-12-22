@@ -2,6 +2,8 @@
 mod team;
 mod plan;
 mod finish;
+mod guides;
+mod whole_path;
 use super::*;
 use std::process::Output;
 
@@ -36,7 +38,6 @@ const ENDED: &str = "refused (not_authenticated)\nyour token ended: stop.\n";
 
 #[test]
 fn guide_offline() {
-    assert_eq!(run(&mut cli(&["guide"]), 0), "manager\nteamlead\nworker\nchat\n");
     let manager = run(&mut cli(&["guide", "manager"]), 0);
     let chat = run(&mut cli(&["guide", "chat"]), 0);
     assert!(manager.starts_with("workriver started you."));
@@ -47,12 +48,6 @@ fn guide_offline() {
     }
     assert!(chat.contains("agent:ID") && chat.contains("--to human --file - <<'END'\nI received your message.\nEND"));
     assert!(chat.contains("Send files with the message.") && chat.contains("--attach \"$FILE\" --file -"));
-    for (text, limit) in [(&manager,240),(&chat,250)] {
-        assert!(text.split_whitespace().filter(|w| *w != "-").count() <= limit);
-        for word in include_str!("__fixtures__/guide-forbidden.txt").lines() {
-            assert!(!text.to_lowercase().contains(word), "{word}");
-        }
-    }
     run(&mut cli(&["guide", "../Cargo.toml"]), 2);
     assert_eq!(run(&mut cli(&["brief"]), 2), MISSING);
     assert_eq!(run(&mut agent(1, "invalid", &["guide","manager"]), 0), manager);

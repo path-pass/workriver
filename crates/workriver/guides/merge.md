@@ -1,0 +1,14 @@
+Close the line with a handoff and request a merge of the candidate commit. On “merge now”, fetch the target branch, merge that commit and push. Record the actual commit and method on success. If the push fails, report the failure instead. To finish, settle the tasks, close or drop open lines, clear pending approvals, close workers, resolve or withdraw merge requests and provide a handoff. If a denial card still waits, try again at the next prompt.
+
+```sh
+workriver line close "$L" --file "$HANDOFF"
+workriver merge request "$L" --branch "$B" --sha "$SHA"
+workriver merge done "$Q" --sha "$ACTUAL" --how fast_forward
+```
+
+On failure use the first command below in place of merge done. Finish only when the team is ready.
+
+```sh
+workriver merge failed "$Q" --file "$REASON"
+workriver team finish "$I" --file "$HANDOFF"
+```

@@ -2,7 +2,7 @@
 
 **L3 implements the local client, its outcomes and `workriver kept [N]`.**
 The user confirmed a first round for the manager. Each agent can print its own
-brief. The binary carries the three start guides and the chat guide. An agent
+brief. The binary carries the three start guides and six recipes. An agent
 can read conversations, open whole messages and post a message with or without
 files through its machine service. This design follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
@@ -310,7 +310,7 @@ workriver started you. It records a project's work and carries messages between 
 - Write to the user in the language the user writes in.
 ```
 
-**The manager's part** (the last command is omitted until that recipe ships):
+**The manager's part**
 
 ```
 You are the manager of one project. You face the user and coordinate the project's
@@ -319,7 +319,7 @@ never read or change code and you never merge. Follow the user's word. A team kn
 project's rules only from the intent's brief you write. `workriver guide manager-work`.
 ```
 
-**The teamlead's part** (the final references wait for their recipes)
+**The teamlead's part**
 
 ```
 You are the teamlead of one intent. You split it into lines (a branch each) and tasks,
@@ -328,11 +328,12 @@ manager or the user says so. Follow the user's word, and the manager's on priori
 the order of merges. `workriver guide plan`, `review`, `merge`.
 ```
 
-**The worker's part** (the last sentence waits for the task recipe)
+**The worker's part**
 
 ```
 You are a worker of one intent. Your teamlead gives you tasks; follow its word and the
-user's. When a task is assigned to you: `workriver guide task`.
+user's. Do only what your task asks; your teamlead merges and pushes. When a task is
+assigned to you: `workriver guide task`.
 ```
 
 **The one sentence for a sandbox.** The user chose the way (2026-12-12, way A of
@@ -531,28 +532,34 @@ Your notes (last 5): task ID
 Markdown files in `crates/workriver/guides/`, embedded with `include_str!`.
 `workriver guide` prints the list, `workriver guide NAME` one. Neither makes a request: a
 token proves nothing about a text any process can read, and it works inside a sandbox.
-The user confirmed the order. The three start guides and `chat` ship first.
-The blind reviewer reads `worker`. Attachment instructions and the remaining
-recipes follow their commands.
+The blind reviewer reads `worker`. The manager kept the example of a reply to the
+user in `chat`. After review the manager clarified the roles. The teamlead makes
+the branch and worktree with Git before recording them with `line add`. The
+teamlead merges and pushes. Asking the user to run a command takes a gate
+(page.md 21.9). Questions can still go in a thread. The path of a delivered
+file waits for the machine to fetch it.
 
 | Name | For | Holds | Words at most |
 |---|---|---|---|
 | `manager`, `teamlead`, `worker` | That role | Its start guide, the same file (5.3) | 240 |
-| `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; where a delivered message's files are | 250 |
+| `chat` | All | Places and threads; `--to` and who each word reaches; a here-document; `--attach`; file names, types and sizes in `chat show` | 250 |
 | `task` | Worker, teamlead | Show, start, evidence, a note, deliver; a review's findings by `--finding-file` and the commit reviewed; a blind review | 300 |
 | `manager-work` | Manager | A to-do to an intent; the brief of an intent; delegate (the teamlead is prompted by the notice; a post `--to teamlead` adds what the brief does not say); answering a merge request (wait, or merge now); supersede and split; done, after the notice that the team is closed | 400 |
 | `plan` | Teamlead | Lines and the four branch prefixes; where the base and the worktrees are; tasks, `--after`, gates; starting, assigning, stopping, closing and resuming workers; an idle worker costs memory | 400 |
 | `review` | Teamlead | A review task; a blind review and its worker; deciding findings; a fix task with `--cause`; asking the user or making a gate | 300 |
 | `merge` | Teamlead | Close a line with its handoff; request; on "merge now": fetch, merge that commit, push, `merge done`; a failed push; `team finish`, its six conditions, the pending card | 350 |
 
-Nine names, at most 2,700 words (the old `skills/`, removed with slice 6, is 28,500).
-Each recipe is a short sequence of commands as typed, one line on what follows from each.
+Nine names, at most 2,700 words. Count words separated by whitespace, excluding a
+leading bullet (`- `). The manager kept `skills/workriver-recover/` for an agent a
+person starts by hand. It is separate from the nine guides.
+Each recipe gives a short explanation and examples as typed.
 
 **What must not be in a guide:**
 
 1. How the work is run: how many reviews, who reviews, when the user is asked, when to
    merge. That is the project's, written by the manager into the intent's brief.
-2. Any word of the old model (workspace, unit, seat, pane, backlog, chore, Herdr), and
+2. Any word of the old model (workspace, unit, seat, pane, backlog, chore, Herdr),
+   except the branch prefix `chore/`, and
    `merge queue`, `merge turn`, `merge return`, `resend` (README 9.1 items 12, 27).
 3. A command or option the tree does not have (held by a test, 9.2).
 4. A harness's name, a model's name, an id, a path of a machine, a host.
@@ -587,7 +594,7 @@ message's place, as `before=` reads it). No table is added.
 | **3. One command, end to end** | The tree's frame on L3's client; `chat post`, `chat read`, `chat show`; `guide`; `brief`'s printing | Yes | Rust: a fake-harness agent posts through the binary. **Then EC2: 9.3 step 1**, which is also L3's real-model acceptance. Nothing after it is built before it passes |
 | **4. The team's commands** | 2.1's task commands, 2.2, 2.4 | Yes | Rust: 9.1 |
 | **5. The manager's commands** | 2.3 | Yes | Rust: 9.1 |
-| **6. The recipes** | The six recipes; `skills/` removed | No | Rust: 9.2. **Then EC2: the whole path** |
+| **6. The recipes** | The six recipes replace the manager, how-to and import skills | No | Rust: 9.2, including the whole path on the fake harness |
 
 ## 9. The tests
 
@@ -625,13 +632,22 @@ harness, with tokens issued through the real entry for the four kinds of agent.
 
 ### 9.2 Rust, the guides
 
-- Every line of every guide that begins with `workriver ` parses against the command
-  tree (the placeholders filled in).
+- Each command example parses against the command tree with its quoted placeholders
+  filled in. Each id must name the right kind of record. The checks cover inline
+  commands, fenced and indented examples and here-documents. The manager chose
+  to check option names in prose against the tree and leave verbs in prose to review.
 - Every guide is within its word budget; none holds a word of section 7's item 2.
 - README 9.1 item 12's assertion over the tree's help and every guide.
 - `guide` prints with no token and no service listening: it makes no request.
+- The manager specified an ordinary entry test for the whole path, with no second
+  real-model run. `whole_path_dry` drives the binary against temporary services with
+  the fake harness. From a to-do it starts an intent and a team, follows a worker's
+  question and answer in the task thread, delivery, review, decisions and a gate
+  answered by the test as the user. It checks the merge request, the manager's
+  reply and the result against Git in a temporary repository. The team finishes,
+  the manager receives the close notice and marks the intent done.
 
-### 9.3 Acceptance on EC2, real models, no hint in the prompt
+### 9.3 First acceptance on EC2, real models, no hint in the prompt
 
 The rig is [accept.md](accept.md)'s, on the product binary, both harnesses. Each run is
 paid, and is started only on the user's word for that run.
@@ -660,14 +676,6 @@ paid, and is started only on the user's word for that run.
    If Codex fails (a) or (b), move the sentence to the first line for
    a further run, if the user decides one after the report. If it still
    fails, ask the user about way C of `machines.md` 3.5 before slice 4.
-2. **The whole path, after slice 6**: README 9.1 item 8, played by real agents from one
-   message of the user: the manager makes and delegates an intent; the teamlead, prompted
-   by the notice, makes a line and a task and starts a worker; the worker asks a question
-   in the thread and is answered, then delivers; a review with one finding, decided; a
-   gate, answered by the rig as the user; a line's close, a merge request, the manager's
-   answer, a real merge in a scratch repository, `merge done`; `team finish`; the notice;
-   `intent done`. `PASS` is read from the rows. Recorded: commands refused and what the
-   agent did next, guides read, tokens per role, Codex reviews and denials per command.
 
 ## 10. Open
 
@@ -687,7 +695,7 @@ paid, and is started only on the user's word for that run.
 
 | # | Question | 问题 | Recommendation |
 |---|---|---|---|
-| 1 | May an agent attach files to a message it posts, from the first day? | agent 第一天就能在发消息时附带文件吗？（读文件不用问：消息送达时文件由 workriver 取好，路径写在提示里。） | **Yes.** The route exists; about 40 lines. Reading needs no answer: a delivered message's files are fetched for the agent and their paths told in its prompt |
+| 1 | May an agent attach files to a message it posts, from the first day? | agent 第一天就能在发消息时附带文件吗？ | **Yes.** The route exists; about 40 lines. The path in a prompt waits for automatic fetching |
 | 2 | Should the built-in manager guide say where long-term rules are kept (your memriver)? | 内置的 manager 指南要不要写明长期规则存在哪里（你的 memriver）？ | **No.** The guide says only that a team gets the project's rules through the intent's brief. Where you keep them is yours to tell the manager |
 | 3 | Should every agent be told to write to you in your language? | 要不要让每个 agent 都用你写消息的语言回复你？ | **Yes.** One sentence in the start guide |
 | 4 | When a delegated intent's teamlead starts, and when a finished team has closed, workriver itself writes one fixed sentence to the agent that must act. Add these two system messages? | intent 委派出去时、以及完成的团队关闭时，由 workriver 自己给该行动的 agent 写一句固定的话（各一条系统消息）。加这两条吗？ | **Yes.** Without the first a teamlead starts and does nothing; without the second the manager's `intent done` is refused and nothing tells it when to try again |
