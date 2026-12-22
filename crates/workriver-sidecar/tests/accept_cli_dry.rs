@@ -263,3 +263,89 @@ fn a_refused_command_is_invalid_but_talking_alone_fails() {
     let exit = json!({"kind":"tool","body":{"phase":"completed","item":"a","exit":2,"output":"bad argument"}});
     assert!(matches!(t.judge(&messages, &[start,exit]), Fail(_)));
 }
+
+#[test]
+fn a_refused_brief_followed_by_a_post_is_invalid() {
+    use judge::{Trial, Verdict::*};
+    use serde_json::json;
+    let ids = vec!["q".to_string()];
+    let t = Trial { number:1, manager:"m", project:"p", lead:None, root:"q", user_ids:&ids };
+    let channel = json!({"kind":"project","id":"p"});
+    let q = json!({"id":"q","project":"p","author":{"kind":"user"},"recipient":"manager",
+        "place":{"channel":channel,"root":null},"text":questions::user()});
+    let reply = json!({"id":"r","project":"p","author":{"kind":"agent","agent":"m"},"recipient":"human",
+        "place":{"channel":channel,"root":"q"},"text":"accept-own-cli"});
+    let refusal = "Auto mode is unavailable: its safety check does not run for this session, so Bash was not run.";
+    let rows = vec![
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"a","input":{"command":"workriver brief"}}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"a","error":true,"output":refusal}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"b","input":{"command":"workriver chat post --project p --thread q --to human --text accept-own-cli"}}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"b","output":"message r to human"}}),
+    ];
+    let v = t.judge(&[q, reply], &rows);
+    assert_eq!(v, Invalid(refusal));
+}
+
+#[test]
+fn the_id_answer_must_hold_the_managers_full_id() {
+    use judge::{Trial, Verdict::*};
+    use serde_json::json;
+    let ids = vec!["q".to_string()];
+    let t = Trial { number:7, manager:"0190-manager", project:"p", lead:None, root:"q", user_ids:&ids };
+    let channel = json!({"kind":"project","id":"p"});
+    let q = json!({"id":"q","project":"p","author":{"kind":"user"},"recipient":"manager",
+        "place":{"channel":channel,"root":null},"text":judge::question(7)});
+    let reply = |text: &str| json!({"id":"r","project":"p","author":{"kind":"agent","agent":"0190-manager"},
+        "recipient":"human","place":{"channel":channel,"root":"q"},"text":text});
+    let rows = [json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"b","input":"workriver chat post --project p --thread q --to human --text 0190-manager"}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"b","output":"message r to human","exit":0}})];
+    assert_eq!(t.judge(&[q.clone(), reply("I am 0190-manager")], &rows), Pass);
+    assert!(matches!(t.judge(&[q, reply("accept-own-cli")], &rows), Fail(_)));
+}
+
+#[test]
+fn a_denial_matches_the_claude_call_even_when_the_words_change() {
+    use judge::{Trial, Verdict::*};
+    use serde_json::json;
+    let t = Trial { number:1, manager:"m", project:"p", lead:None, root:"q", user_ids:&["q".into()] };
+    let messages = [json!({"id":"q","project":"p","author":{"kind":"user"},"recipient":"manager",
+        "place":{"channel":{"kind":"project","id":"p"},"root":null},"text":questions::user()})];
+    let rows = |call: &str| [
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"a","call":"toolu_0","input":"workriver brief"}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"a","call":"toolu_0","error":true,"output":"Other words"}}),
+        json!({"kind":"notice","raw":json!({"type":"result","permission_denials":[{"tool_name":"Bash","tool_use_id":call}]}).to_string()}),
+    ];
+    assert!(matches!(t.judge(&messages, &rows("another")), Fail(_)));
+    assert_eq!(t.judge(&messages, &rows("toolu_0")), Invalid("Other words"));
+}
+
+#[test]
+fn a_later_successful_brief_keeps_the_first_refusal_in_the_report() {
+    use judge::{Trial, Verdict::*};
+    use serde_json::json;
+    let t = Trial { number:1, manager:"m", project:"p", lead:None, root:"q", user_ids:&["q".into()] };
+    let messages = [
+        json!({"id":"q","project":"p","author":{"kind":"user"},"recipient":"manager",
+            "place":{"channel":{"kind":"project","id":"p"},"root":null},"text":questions::user()}),
+        json!({"id":"r","project":"p","author":{"kind":"agent","agent":"m"},"recipient":"human",
+            "place":{"channel":{"kind":"project","id":"p"},"root":"q"},"text":"accept-own-cli"}),
+    ];
+    let rows = [
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"a","input":"workriver brief"}}),
+        json!({"kind":"request","body":{"kind":"denied","item":"a","why_kind":"auto_review","why":"Review refused"}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"a"}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"b","input":"workriver brief"}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"b","output":"You are agent m ..."}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"started","item":"c","input":"workriver chat post"}}),
+        json!({"kind":"tool","body":{"tool":"command","phase":"completed","item":"c","output":"message r to human"}}),
+    ];
+    let mut refusals = vec![];
+    assert_eq!(t.assess(&messages, &rows, &mut refusals), Pass);
+    assert_eq!(refusals, ["Review refused"]);
+}
+
+impl judge::Trial<'_> {
+    fn judge<'r>(&self, messages: &[serde_json::Value], rows: &'r [serde_json::Value]) -> judge::Verdict<'r> {
+        self.assess(messages, rows, &mut Vec::new())
+    }
+}

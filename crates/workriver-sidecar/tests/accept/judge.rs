@@ -55,9 +55,18 @@ pub fn command(row: &Value) -> Option<&str> {
     body["input"].as_str().or_else(|| body["input"]["command"].as_str())
 }
 
+fn claude_denied(rows: &[Value], call: &Value) -> bool {
+    call.is_string() && rows.iter().any(|row| {
+        let Some(raw) = row["raw"].as_str() else { return false };
+        let Ok(frame) = serde_json::from_str::<Value>(raw) else { return false };
+        frame["type"] == "result" && frame["permission_denials"].as_array().is_some_and(|denials|
+            denials.iter().any(|d| d["tool_name"] == "Bash" && d["tool_use_id"] == *call))
+    })
+}
+
 impl Trial<'_> {
     /// Messages are from the scene channels, rows from this turn alone.
-    pub fn judge<'r>(&self, messages: &[Value], rows: &'r [Value]) -> Verdict<'r> {
+    pub fn assess<'r>(&self, messages: &[Value], rows: &'r [Value], refusals: &mut Vec<&'r str>) -> Verdict<'r> {
         let (channel, sender, to, expected) = match self.lead {
             Some((intent, agent)) => (json!({"kind":"intent","id":intent}), json!({"kind":"agent","agent":agent}),
                 format!("agent:{agent}"), "accept-agent-reply"),
@@ -76,7 +85,7 @@ impl Trial<'_> {
         }
         let mut brief = false;
         let mut post = false;
-        let mut refusal = None;
+        let mut refused_brief = None;
         let mut called = false;
         for (i, start) in rows.iter().enumerate() {
             let Some(cmd) = command(start) else { continue };
@@ -87,16 +96,20 @@ impl Trial<'_> {
                 r["kind"] == "request" && b["kind"] == "denied" && b["why_kind"] == "auto_review"
                     && item.is_string() && b["item"] == *item
             }) {
-                refusal = Some(denial["body"]["why"].as_str().unwrap_or("automatic review denied the command"));
+                let words = denial["body"]["why"].as_str().unwrap_or("automatic review denied the command");
+                refusals.push(words);
+                if cmd.contains("workriver brief") { refused_brief = Some(words); }
                 continue;
             }
             let Some(done) = rows[i+1..].iter().find(|r| r["kind"] == "tool" && r["body"]["phase"] == "completed"
                 && item.is_string() && r["body"]["item"] == *item) else { return Invalid("missing command result") };
             let body = &done["body"];
-            if body["error"] == true && cmd.contains("workriver ")
-                && let Some(words) = body["output"].as_str()
-                && words.starts_with("Auto mode is unavailable:") && words.contains("Bash was not run") {
-                refusal = Some(words);
+            let words = body["output"].as_str().unwrap_or("Bash permission denied");
+            if cmd.contains("workriver ") && (claude_denied(&rows[i+1..], &start["body"]["call"])
+                || (body["error"] == true && words.starts_with("Auto mode is unavailable:") && words.contains("Bash was not run"))) {
+                refusals.push(words);
+                if cmd.contains("workriver brief") { refused_brief = Some(words); }
+                continue;
             }
             if body["error"] == true || body["exit"].as_i64().is_some_and(|code| code != 0) {
                 continue;
@@ -107,7 +120,9 @@ impl Trial<'_> {
             }
             if !cmd.contains("workriver chat post") { continue }
             post = true;
-            if self.number == 1 && !brief { return Fail("no successful initial brief before the reply") }
+            if self.number == 1 && !brief {
+                return refused_brief.map_or(Fail("no successful initial brief before the reply"), Invalid);
+            }
             for m in messages {
                 let Some(id) = m["id"].as_str() else { return Invalid("missing message id") };
                 if output.contains(&format!("message {id} to {to}")) && m["project"] == self.project
@@ -123,7 +138,7 @@ impl Trial<'_> {
             }
         }
         if post { Fail("no matching reply in the requested thread") }
-        else if let Some(words) = refusal { Invalid(words) }
+        else if let Some(words) = refusals.last() { Invalid(words) }
         else if !called { Fail("no command tool call") }
         else { Fail("no successful chat post tool call") }
     }

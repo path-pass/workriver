@@ -535,6 +535,15 @@ same session. Each question has its own root. A missing prior compaction
 invalidates that result. The driver checks user posts only in the scene's
 channels. It closes the manager before the leads to avoid more prompts.
 
+For Claude Code 2.1.354 the offline control saw the Bash call's id in
+the result frame's `permission_denials`. The judge uses that record and
+also recognises the words in 2.2. If a live denial has neither that
+record nor those words, it appears as FAIL with the tool output in the
+case file. The manager must read that output before counting a model
+failure. A refused initial brief followed by a post alone is INVALID.
+If a successful brief precedes the post, the earlier refusal remains in
+the report and the result can pass.
+
 Require nine distinct results, all PASS in `cli-dry`. In `cli-faults`
 expect missing initial brief, no command, success, another thread,
 brief without post, and an extra test-user post, then three missing

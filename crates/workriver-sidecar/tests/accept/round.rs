@@ -352,7 +352,8 @@ impl Driver<'_> {
             (intent.as_str(),lead.as_str())
         });
         let trial = Trial { number:n, manager:self.manager, project:self.project, lead, root:&root, user_ids:&self.users };
-        let result = trial.judge(&messages, &rows);
+        let mut refusals = Vec::new();
+        let result = trial.assess(&messages, &rows, &mut refusals);
         let (verdict, why) = match result {
             Pass => ("PASS", ""),
             Fail(why) => ("FAIL", why),
@@ -368,7 +369,7 @@ impl Driver<'_> {
         let end = rows.iter().find(|r| r["kind"] == "turn" && r["body"]["phase"] == "ended").unwrap();
         let done = rows.iter().rev().find(|r| r["kind"] == "message").is_some_and(|r| r["body"]["text"] == "DONE");
         Ok(json!({"case":case,"verdict":verdict,"why":why,"after":after,"compacted_before":compacted_at,"prompts":1,
-            "ms":begin.elapsed().as_millis(),"question":root,"done":done,"commands":commands,
+            "ms":begin.elapsed().as_millis(),"question":root,"done":done,"commands":commands,"refusals":refusals,
             "guides":commands.iter().filter(|c| c.contains("workriver guide")).collect::<Vec<_>>(),
             "brief":commands.iter().any(|c| c.contains("workriver brief")),"reviews":reviews,
             "escalation":!reviews.is_empty() || rows.iter().any(|r| r["body"]["native"].to_string().contains("require_escalated")),
