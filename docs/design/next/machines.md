@@ -1178,7 +1178,11 @@ check old processes, exceptions and which agents can resume. The consumer,
 sidecar and store tests cover local transaction and file boundaries.
 Separate checks cover repeated orders and late reports. For `Start`, `End`
 and `Sweep`, `a_lost_confirmation_repeats_the_same_outcome_after_the_pause`
-checks the first retry and its delay against a test listener.
+checks that the first retry sends the same request to a test listener
+no earlier than one second after the lost confirmation.
+`the_report_retries_after_one_two_and_four_seconds_until_confirmed`
+checks the report loop's exact waits of one, two and four seconds after
+three 503 replies, then its stop on 200, with a paused clock and no I/O.
 A local check does not imply a kill of each service at that point.
 
 - `link/tests.rs` checks table ownership after removal, replacement of a binding
