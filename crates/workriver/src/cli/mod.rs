@@ -43,11 +43,15 @@ impl Command {
 }
 
 fn request(path: &str, body: Option<&[u8]>) -> Result<Value,client::Failure> {
+    request_with_type(path, "application/json", body)
+}
+
+fn request_with_type(path: &str, media: &str, body: Option<&[u8]>) -> Result<Value,client::Failure> {
     let missing = || (2, "this command is for an agent workriver started; the user acts on the page".to_string());
     let token = std::env::var("WORKRIVER_TOKEN").ok().filter(|t| !t.is_empty()).ok_or_else(missing)?;
     let token = Secret::read(token).ok_or_else(client::ended)?;
     let port = std::env::var("WORKRIVER_PORT").ok().and_then(|s| s.parse().ok()).ok_or_else(missing)?;
-    client::request(port, &token, path, body)
+    client::request(port, &token, path, media, body)
 }
 
 fn kept(n: Option<i64>, out: &mut impl Write) -> Result<(),client::Failure> {

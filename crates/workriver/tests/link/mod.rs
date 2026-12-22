@@ -9,6 +9,7 @@ use workriver::link::SILENCE;
 
 mod local;
 mod commands;
+pub use commands::post_files_reply;
 pub mod day;
 pub mod cost;
 mod output;

@@ -70,10 +70,10 @@ pub(super) fn failed() -> Failure { (5, "the machine service did not return an a
 
 /// Only failure to connect proves nothing was sent. Once connected the
 /// machine may have committed the write even if no answer comes back.
-pub(super) fn request(port: u16, token: &Secret, path: &str, body: Option<&[u8]>) -> Result<Value,Failure> {
+pub(super) fn request(port: u16, token: &Secret, path: &str, media: &str, body: Option<&[u8]>) -> Result<Value,Failure> {
     let mut connection = Direct::open(port).map_err(|_| (3, "not reached: nothing was sent. If your shell is sandboxed, run workriver commands outside the sandbox.".to_string()))?;
     let method = if body.is_some() { "POST" } else { "GET" };
-    let head = format!("{method} {path} HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nConnection: close",token.expose());
+    let head = format!("{method} {path} HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Type: {media}\r\nConnection: close",token.expose());
     let lost = || if body.is_some() { (5, "result unknown. Check workriver kept before sending another command.".into()) } else { failed() };
     // The machine has its own deadlines for the exchange with the data service.
     let (status, bytes) = connection.exchange(&head,port,body.unwrap_or_default(),RECEIPT_MOST,false)
@@ -127,7 +127,7 @@ mod tests {
                     write!(s,"HTTP/1.1 {status} reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
                 }
             });
-            request(port,&token,"/api/chat",write.then_some(b"{}"))
+            request(port,&token,"/api/chat","application/json",write.then_some(b"{}"))
         })
     }
 

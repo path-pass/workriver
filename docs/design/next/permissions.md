@@ -213,7 +213,7 @@ Agents here are managers.
 | W28 | stop a turn | agent.order_stop · the agent, start, turn | user | — | — (what the writing unit does: [inputs.md](inputs.md) section 2.4) |
 | W29 | close an agent | agent.order_close · the agent, start | user | — | Also while the agent is `starting`: the close waits as a delivery, is given when the start binds, and the sidecar closes at once; if the launch fails the machine service carries it out ([delivery.md](delivery.md) R8; the user's decision 86; no refusal, and the page does not disable Close) |
 | W30 | end leftover processes | process.order_sweep · the machine and the named processes | user | — | the list is not empty; carried out by O4 |
-| W32 | attach a file to a post | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
+| W32 | `chat post --attach` (a manager) or the page | attachment.add · the message being posted | user; manager | as W22, W23 | in the post's transaction |
 | W33 | "add harness" (replaces `harness detect`, "detect again": the user's design of 2026-12-13, [runtime.md](runtime.md) section 9) | harness.detect · a machine | user | — | the machine registered and connected. O5 checks the selection and checks it again at confirmation. Only the user may do either |
 | W34 | `harness check` (the behaviour test) | harness.check · a machine and a harness | user | — | that harness is installed there; carried out by O5 |
 
@@ -253,7 +253,7 @@ operation that adds work, agents or turns is fenced by it.**
 | T17 | `agent resume` | agent.resume · the agent | teamlead | a worker of its intent | **team working**; the agent `stopped` (known dead, never `lost`); no close written for it |
 | T18 | `chat post` | chat.post · the place; the one recipient | teamlead; worker | its intent's channel and its threads | the recipient is the user, the manager, the teamlead or an agent of that intent. The place is named, as W23 |
 | T19 | `chat post` | chat.post · the place; the one recipient | blind worker | **its thread only**, before its delivery and after | the recipient is the teamlead, or none |
-| T20 | attach a file to a post | attachment.add · the message being posted | teamlead; worker; blind worker | as T18, T19 | in the post's transaction |
+| T20 | `chat post --attach` | attachment.add · the message being posted | teamlead; worker; blind worker | as T18, T19 | in the post's transaction |
 
 ## 6. Reads
 

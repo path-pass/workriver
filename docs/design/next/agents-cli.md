@@ -2,8 +2,8 @@
 
 **L3 implements the local client, its outcomes and `workriver kept [N]`.**
 The user confirmed a first round for the manager. The manager can print its
-brief. The binary carries the manager and chat guides. An agent can post one plain
-message through its machine service. Other roles' briefs follow. This design follows
+brief. The binary carries the manager and chat guides. An agent can post a message
+with or without files through its machine service. Other roles' briefs follow. This design follows
 [permissions.md](permissions.md) row by row. The main document is [README.md](README.md).
 
 **Its place in the order** (the user, 2026-12-12: N5 is built before the cutover). Slice
@@ -126,7 +126,7 @@ model and its text. This replaces `--note` and `--handoff-file` of
 |---|---|
 | R2, R2a, R3 (a project and its model settings, its repositories, machines and harnesses) | Standing facts: the brief prints them for the role that needs them (rule 5) |
 | R10 (an approval's summary) | Only the user answers an approval. The brief lists the pending ones |
-| R16 (an attachment's bytes) | A delivered message's files are fetched by the sidecar (`machines.md` section 6, slice L6) and their paths told in the prompt. The command line writes no file |
+| R16 (an attachment's bytes) | Fetching files for the recipient and giving their paths in the prompt is planned for L6 (`machines.md` section 6). The command line writes no file |
 | R17 (a code diff), R19 as a list, R20 (load) | An agent reads code with git. A teamlead cannot sweep (W30 is the user's), and `agent show` prints what one agent's close left. No decision of a manager reads the load |
 
 **To be corrected in the other files** (unit D1): permissions.md rule 9 and runtime.md 11 say `agent status`, `evidence add`,
@@ -232,8 +232,19 @@ As built today (`workriver-sidecar/src/host/harness.rs`, `environment`), and L3 
   through its own ways, the API and this command line. It does not defend against an
   agent of the user's own account that reads workriver's files or another process's
   environment directly: that is the harness's sandbox's work. No token is hidden here.
-- The client opens a direct loopback connection for each request. The
-  later `--attach` option needs a multipart body.
+- The manager kept the direct loopback client for `chat post --attach PATH`.
+  The CLI reads only the paths named, with the caller's rights. It checks
+  for a regular file before opening it. Only the last name travels. It
+  must be UTF-8, nonblank and at most 255 bytes, without a double quote,
+  backslash, control character or Unicode line or paragraph separator.
+  Spaces and repeated names are allowed.
+- With files the CLI sends one multipart body, a `post` part with the
+  usual JSON and up to 20 `file` parts with the original bytes. It checks
+  the random boundary against the content. The 32 MiB limit includes the
+  headers of the parts and the delimiters. A local error sends nothing.
+  The machine keeps the names, media type and body together for replay.
+  A decision releases the body. The data service stores bytes before
+  posting. A refusal gives no message or right to read the files.
 - For Codex the five values are set through the thread's shell environment policy
   ([sidecar.md](sidecar.md) 5.1). A shell start-up file that replaces `PATH` or one of
   the names wins over it, and that agent's first command fails: a stated limit until the

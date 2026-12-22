@@ -396,6 +396,42 @@ fn order(run: &mut Run, root: &Path, x: Agent, lead: Agent, cut: bool) {
     assert_eq!(position(data),(3,0));
 }
 
+pub fn post_files_reply() {
+    scenario("KFiles", Some("D-KFiles"), false);
+}
+
+// The data service committed the attachment, but the machine has no
+// answer yet. Its next send must recover the very same message.
+fn files_reply(run: &mut Run, root: &Path, x: Agent, gate: UnixListener) {
+    let file = root.join("sample.txt");
+    fs::write(&file,"first version").unwrap();
+    let token: String = ro(x.data).query_row("SELECT secret FROM token WHERE agent_id=?1
+        AND kind='agent' AND ended_at IS NULL", [x.id.as_str()], |r| r.get(0)).unwrap();
+    gate.set_nonblocking(true).unwrap();
+    fs::write(root.join("data-end"),"").unwrap();
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_workriver")).env_clear()
+        .env("WORKRIVER_PORT",x.port.to_string()).env("WORKRIVER_TOKEN",token)
+        .args(["chat","post","--intent",x.intent.as_str(),"--to","teamlead","--text","example","--attach"])
+        .arg(&file).spawn().unwrap();
+    let _held = run.until("committed before reply",End::TestAction,|| {
+        assert!(cli.try_wait().unwrap().is_none(),"command ended before data commit");
+        incoming(&gate)
+    });
+    let attachment = || ro(x.data).query_row("SELECT count(*),message_id,sha256 FROM attachment
+        WHERE name='sample.txt'",[],|r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).unwrap();
+    let before = attachment();
+    assert_eq!(before.0,1);
+    assert_eq!(local(root),(1,0));
+    run.data.take().unwrap().kill();
+    assert_eq!(cli.wait().unwrap().code(),Some(4));
+    fs::write(&file,"second version").unwrap();
+    reopen(run,root,x.port,"KFiles");
+    output::reached(run,root,"saved 1\n");
+    assert_eq!(x.check_post(1,"example")["recorded"],before.1);
+    assert_eq!(attachment(),before);
+    assert_eq!(fs::read(workriver::files::dir(x.data).join(before.2)).unwrap(),b"first version");
+}
+
 pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate: UnixListener, point: &str, cut: Option<&str>) {
     println!("{point} ({})",if data.ends_with("machine") { "shared" } else { "separate" });
     let names = Names::read(data);
@@ -403,6 +439,7 @@ pub(super) fn interrupt(run: &mut Run, root: &Path, data: &Path, port: u16, gate
     assert_eq!(x.read(),200,"agent read through the machine");
     let lead = Agent { data, port, id: &names.lead, intent: &names.intent };
     match point {
+        "KFiles" => return files_reply(run,root,x,gate),
         "KPause" => return pause(run,root,x,cut.is_some()),
         "KMark" => return marks(run,root,x,lead,cut),
         "KHalf" => return half(run,root,x,cut.is_some()),

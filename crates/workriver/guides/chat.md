@@ -5,3 +5,11 @@ workriver chat post --project "$P" --thread "$ROOT" --to human --file - <<'END'
 I received your message.
 END
 ```
+
+Send files with the message.
+
+```sh
+workriver chat post --intent "$I" --thread "$ROOT" --to teamlead --attach "$FILE" --file - <<'END'
+The sample is attached.
+END
+```
