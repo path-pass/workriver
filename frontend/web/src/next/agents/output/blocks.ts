@@ -14,7 +14,7 @@ type Text = { kind: 'text' | 'thinking'; id: string; from: number; text: string;
 /** A start carries input, a result carries output. A result can arrive without a title. */
 type Tool = {
   kind: 'tool'; id: string; from: number; raw: number | null
-  row: Read | null; start: Read | null; text: string
+  row: Read | null; start: Read | null; text: string; diff: string
   state: 'started' | 'running' | 'noEnd' | 'completed' | 'input' | 'output'
 }
 
@@ -42,7 +42,7 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
   const live = new Map<string, Text | Tool>()
   const tool = (x: Read, key: string, part: 'input' | 'output'): Tool => ({
     kind: 'tool', id: `${part}:${key}`, from: x.seq, raw: null,
-    start: starts.get(key)?.row ?? null, row: null, text: '', state: part,
+    start: starts.get(key)?.row ?? null, row: null, text: '', diff: '', state: part,
   })
   for (const row of items) {
     const from = row.seq
@@ -110,10 +110,16 @@ export function blocks(items: OutputItem[], newest = true): Block[] {
         live.delete(b.id)
         b.row = x
         b.raw = from
+        b.diff = str(x.fields.diff)
         if (done) {
           b.state = 'completed'
           const start = starts.get(key)
-          if (start) start.state = 'started'
+          if (start) {
+            start.state = 'started'
+            // The result takes the patch even when only the start supplied it.
+            b.diff ||= start.diff
+            start.diff = ''
+          }
           starts.delete(key)
         } else {
           b.state = newest ? 'running' : 'started'

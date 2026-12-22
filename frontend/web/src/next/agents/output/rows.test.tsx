@@ -155,7 +155,7 @@ describe('the harness text drawn as text', () => {
     host.remove()
     vi.unstubAllGlobals()
   })
-  const draw = (items: OutputItem[]) => act(() => root.render(<>{blocks(items).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
+  const draw = (items: OutputItem[], newest = true) => act(() => root.render(<>{blocks(items, newest).map(b => <BlockRow key={b.from} b={b} agent="a1" onMessage={() => {}} />)}</>))
 
   it('shows each control character but tab and newline as its symbol, and each direction-format character as its code point', () => {
     expect(visible('a\u001b[31mred\u0007\tb\nc\u007f')).toBe('a␛[31mred␇\tb\nc␡')
@@ -266,6 +266,30 @@ describe('the harness text drawn as text', () => {
     expect(host.textContent!.length).toBeLessThan(FOLD_CHARS + 100)
     expect(host.querySelector('[data-plain]')!.textContent!.length).toBe(FOLD_CHARS)
     expect(host.textContent).toMatch(/show all \(1 MB\)/)
+  })
+
+  it('keeps the file diff on the start while awaiting approval, catching up or interrupted', () => {
+    const diff = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+pending\n'
+    const start = row('tool', { item: 'f', tool: 'file', phase: 'started', title: 'x', diff })
+    const request = row('request', { request: 1, kind: 'file', summary: 'change x' })
+    const patch = () => host.querySelector('[data-tool="file"] [data-line="insert"]')?.textContent
+    draw([start, request])
+    expect(patch()).toBe('+pending')
+    draw([start, request], false)
+    expect(patch()).toBe('+pending')
+    draw([start, request, row('turn', { phase: 'ended', how: 'interrupted' })])
+    expect(patch()).toBe('+pending')
+  })
+
+  it('moves the file diff to the result alone and prefers the final patch when supplied', () => {
+    const diff = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+pending\n'
+    const start = row('tool', { item: 'f', tool: 'file', phase: 'started', title: 'x', diff })
+    const result = { item: 'f', tool: 'file', phase: 'completed', title: 'x' }
+    const patches = () => [...host.querySelectorAll('[data-tool]')].map(tool => [...tool.querySelectorAll('[data-line="insert"]')].map(line => line.textContent))
+    draw([start, row('tool', result)])
+    expect(patches()).toEqual([[], ['+pending']])
+    draw([start, row('tool', { ...result, diff: diff.replace('pending', 'final') })])
+    expect(patches()).toEqual([[], ['+final']])
   })
 
   it("a moved file's hunks are under both its names; an added or a deleted one's under its one", async () => {

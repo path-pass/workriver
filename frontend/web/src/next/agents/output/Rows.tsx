@@ -191,7 +191,7 @@ function Thinking({ text }: { text: string }) {
 const shown = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : typeof v === 'string' ? v : JSON.stringify(v, null, 2))
 
 /** A tool's start and result, each with its own record and frame. */
-function Tool({ b: { row, start, text: streamed, state } }: { b: Extract<Block, { kind: 'tool' }> }) {
+function Tool({ b: { row, start, text: streamed, state, diff } }: { b: Extract<Block, { kind: 'tool' }> }) {
   const { t } = useAgentsText()
   const code = useCode()
   const b = row?.fields ?? {}
@@ -226,7 +226,7 @@ function Tool({ b: { row, start, text: streamed, state } }: { b: Extract<Block, 
           <Plain text={output} lines={OUTPUT_LINES} part="output" />
         </div>
       )}
-      {result && typeof b.diff === 'string' && b.diff && <Diff text={b.diff} />}
+      {diff && <Diff text={diff} />}
     </div>
   )
 }
