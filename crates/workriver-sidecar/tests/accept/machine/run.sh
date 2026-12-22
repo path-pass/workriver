@@ -43,7 +43,7 @@
 # - On every exit: the rig's user's processes ended, the runtime folder removed.
 #
 # Exit: the rig's (0 every case passed, 1 a FAIL, 2 broken, 3 STOPPED), 4 refused evidence, 5
-# the rule does not hold, 6 refused here.
+# the rule does not hold, 6 refused here, 7 CLI rig stopped with partial evidence.
 set -euo pipefail
 
 ROOT=/opt/accept
@@ -82,7 +82,6 @@ archive="accept-$harness-$mode-$run_id.tar.gz"
 
 RT=$(mktemp -d /run/accept.XXXXXX)
 chmod 0711 "$RT"
-control_pids=()
 # Every process of the rig's user, until none is left: one pass of pkill misses a process forked
 # while it runs. Only pgrep's status 1 says none is left; any other failure of it is not known.
 end_rig() {
@@ -99,7 +98,6 @@ end_rig() {
   return 1
 }
 cleanup() {
-  for p in "${control_pids[@]}"; do kill "$p" 2>/dev/null || true; done
   end_rig || true
   pkill -KILL -u wrbroker 2>/dev/null || true
   rm -rf "$RT"
@@ -122,41 +120,8 @@ fi
 [ ! -e /var/lib/systemd/linger/wrrig ] || left="$left linger"
 [ -z "$left" ] || { echo "run: the rig's user left something to run after its step:$left" >&2; exit 2; }
 
-echo "run: checking the rule as wrrig"
 fail_rule() { echo "run: the rule does not hold: $*" >&2; exit 5; }
-curl_code() { local c=0; "$@" >/dev/null 2>&1 || c=$?; echo "$c"; }
-# Controls: root's own listeners on a loopback port outside the rig's range, both families.
-mkdir -m 0700 "$RT/control"
-for addr in 127.0.0.1 ::1; do
-  (cd "$RT/control" && exec python3 -I -m http.server --bind "$addr" "$CONTROL_PORT" >/dev/null 2>&1) &
-  control_pids+=($!)
-done
-for _ in $(seq 50); do
-  [ "$(curl_code curl -s --max-time 2 --noproxy '*' "http://127.0.0.1:$CONTROL_PORT/")" = 0 ] && break
-  sleep 0.1
-done
-for url in "http://127.0.0.1:$CONTROL_PORT/" "http://[::1]:$CONTROL_PORT/"; do
-  [ "$(curl_code curl -s --max-time 5 --noproxy '*' "$url")" = 0 ] || fail_rule "root's control $url does not answer"
-  c=$(curl_code as_rig curl -s --max-time 5 --noproxy '*' "$url")
-  [ "$c" = 7 ] || fail_rule "wrrig reached root's listener $url (curl $c, 7 expected)"
-done
-for url in http://192.0.2.1/ "http://[2001:db8::1]/" http://169.254.169.254/latest/meta-data/ "http://[fd00:ec2::254]/latest/meta-data/"; do
-  c=$(curl_code as_rig curl -s --max-time 5 --noproxy '*' "$url")
-  [ "$c" = 7 ] || fail_rule "wrrig reached $url (curl $c, 7 expected)"
-done
-getent hosts "$MANTLE" >/dev/null || fail_rule "root's control lookup of $MANTLE failed"
-if as_rig getent hosts "$MANTLE" >/dev/null 2>&1; then fail_rule "wrrig looked $MANTLE up"; fi
-refusal=$(as_rig curl -sv -o /dev/null --max-time 10 --proxy "$PROXY" https://example.com/ 2>&1 || true)
-grep -q "403 Refused by the accept proxy" <<<"$refusal" || fail_rule "the proxy's own refusal was not seen for another host"
-tunnel=$(as_rig curl -s -o /dev/null -w '%{http_connect} %{http_code}' --max-time 20 --proxy "$PROXY" "https://$MANTLE/" || true)
-case "$tunnel" in "200 000"|"") fail_rule "no tunnel to $MANTLE through the proxy ($tunnel)" ;; "200 "*) ;; *) fail_rule "the tunnel to $MANTLE: $tunnel" ;; esac
-if [ "$mode/$harness" = live/claude ]; then
-  refusal=$(as_rig curl -sv -o /dev/null --max-time 10 --proxy "$PROXY" https://api.anthropic.com/ 2>&1 || true)
-  grep -q "403 Refused by the accept proxy" <<<"$refusal" || fail_rule "the proxy did not refuse api.anthropic.com"
-fi
-for p in "${control_pids[@]}"; do kill "$p" 2>/dev/null || true; done
-control_pids=()
-echo "run: the rule holds"
+bash "$ROOT/machine/check.sh" "$RT" "$mode" "$harness" "$MANTLE" "$CONTROL_PORT"
 
 # What root knows by value, for the evidence's scan: the machine's ids (IMDSv2, root only).
 imds() {
@@ -219,7 +184,11 @@ if [ "$mode/$harness" = live/claude ]; then
   # room for Claude Code's own retries of one rate-limited prompt (it retries ten times).
   prompts=0
   for c in ${cases//,/ }; do
-    case "$c" in queue|restart) prompts=$((prompts + 2)) ;; *) prompts=$((prompts + 1)) ;; esac
+    case "$c" in
+      cli_live) prompts=$(python3 -I "$ROOT/machine/machine_port.py" prompts) ;;
+      queue|restart) prompts=$((prompts + 2)) ;;
+      *) prompts=$((prompts + 1)) ;;
+    esac
   done
   limit=$((prompts * PER_PROMPT + RETRIES))
   # The key, read by root with the instance's role (its one secretsmanager grant: this secret),
@@ -268,6 +237,10 @@ fi
 
 echo "run: $mode $harness ${cases:-first batch}, model $model, run $run_id"
 set +e
+if [[ "$cases" == cli_* ]]; then
+  printf '%s\n' "$key" | python3 -I "$ROOT/machine/machine_port.py" "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "$MANTLE" "$PLACEHOLDER"
+  code=$?
+else
 printf '%s\n' "$key" | as_rig /bin/bash -c '
   IFS= read -r k
   if [ -n "$k" ]; then export AWS_BEARER_TOKEN_BEDROCK="$k" AWS_REGION=us-east-1; fi
@@ -281,7 +254,8 @@ printf '%s\n' "$key" | as_rig /bin/bash -c '
   if [ -n "$6" ]; then export ACCEPT_CASES="$6"; fi
   cd "$1/rig" && exec /opt/accept/bin/accept_real </dev/null
 ' accept-run "$RT" "$mode" "$harness" "$bin" "$model" "$cases" "$run_id" "$RIG_PORTS" "$BROKER_PORT" "$PLACEHOLDER"
-code=$?
+  code=$?
+fi
 set -e
 key="" anthropic=""
 end_rig || echo "run: the rig's user's processes do not end; the next step refuses to start" >&2

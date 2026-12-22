@@ -24,7 +24,9 @@ import stat
 import sys
 import tarfile
 
+LOCAL_IPV4 = r"\b(?:(?:127|10)\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168|169\.254)(?:\.\d{1,3}){2}\b"
 SHAPES = [re.compile(p) for p in (
+    LOCAL_IPV4.encode(),
     rb"(?<![0-9])[0-9]{12}(?![0-9])", rb"sk-ant-[A-Za-z0-9_\-]{6,}", rb"ABSK[A-Za-z0-9+/=]{16,}",
     rb"bedrock-api-key-[A-Za-z0-9+/=_\-]{8,}", rb"\b(AKIA|ASIA)[A-Z0-9]{16}\b",
     rb"\b(i|vol|eni|sg|subnet|vpc|snap|ami|r)-(?:[0-9a-f]{17}|[0-9a-f]{8})\b",

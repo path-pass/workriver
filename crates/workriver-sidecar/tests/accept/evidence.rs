@@ -58,6 +58,7 @@ impl Scrub {
         exact.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
         let shape = |p: &str| Regex::new(p).unwrap();
         let shapes = vec![
+            (shape(r"\b(?:(?:127|10)\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168|169\.254)(?:\.\d{1,3}){2}\b"), "<address>"),
             (shape(r#"("WORKRIVER_[A-Z_]*TOKEN"\s*:\s*)"[^"]*""#), "$1\"<token>\""),
             (shape(r"(WORKRIVER_[A-Z_]*TOKEN=)[^\s\x22']+"), "${1}<token>"),
             // A bearer written out (an agent's own token, if a command shows it expanded).
@@ -196,7 +197,16 @@ impl Evidence {
         if tar.exists() {
             crate::broken(format!("{name}.tar.gz exists already: each run names its own"));
         }
-        let ok = std::process::Command::new("tar").arg("-czf").arg(&tar).arg("-C").arg(self.dir.parent().unwrap()).arg(self.dir.file_name().unwrap()).status().is_ok_and(|s| s.success());
+        // Only the scanned files may leave. macOS tar otherwise adds
+        // AppleDouble entries beside them, even beside the root folder.
+        let mut pack = std::process::Command::new("tar");
+        if cfg!(target_os = "macos") {
+            pack.env("COPYFILE_DISABLE", "1").args(["--no-xattrs", "--uid=0", "--gid=0"]);
+        } else {
+            pack.args(["--owner=0", "--group=0"]);
+        }
+        let ok = pack.args(["--numeric-owner", "-czf"]).arg(&tar).arg("-C")
+            .arg(self.dir.parent().unwrap()).arg(self.dir.file_name().unwrap()).status().is_ok_and(|s| s.success());
         if !ok {
             crate::broken("tar failed");
         }

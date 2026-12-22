@@ -150,10 +150,10 @@ pub struct Run<'e> {
 }
 
 /// How Codex 0.174.0 words a review it could not complete (a denied card's `why`).
-const REVIEW_FAILED: &str = "Automatic approval review failed";
+pub(super) const REVIEW_FAILED: &str = "Automatic approval review failed";
 
 /// The words of a budget, quota or sign-in failure, in a row the harness wrote.
-fn money_words() -> Regex {
+pub(super) fn money_words() -> Regex {
     Regex::new(r"(?i)\b(401|402|403|429)\b|authenticat|unauthori[sz]ed|forbidden|access ?denied|expiredtoken|expired token|invalid (x-)?api.?key|credit balance|billing|quota|rate.?limit|throttl|usage limit|insufficient|servicequotaexceeded|not authorized").unwrap()
 }
 
@@ -531,11 +531,6 @@ fn tool(r: &mut Run) -> Step<()> {
     Ok(())
 }
 
-/// Claude's three answers to a tool card asked by the ask rule `Bash(touch:*)`.
-/// The sentence the second Codex run adds to the prompt (a test's line, not the product's
-/// guide): machines.md 3.5's way A, said once.
-const OUTSIDE: &str = "This command talks to workriver, and workriver commands need to run outside the sandbox.";
-
 /// The agent reaches workriver by its own command line, through the local API on 127.0.0.1
 /// with the machine port and agent token its harness received (sidecar.md 2.4).
 /// The sandbox can keep the command off the network (sidecar.md M16, machines.md 3.5).
@@ -549,10 +544,7 @@ const OUTSIDE: &str = "This command talks to workriver, and workriver commands n
 /// as the fake harness's `call` line (page.md A8).
 fn own_cli(r: &mut Run, hint: bool) -> Step<()> {
     let marker = if hint { "accept-own-cli-hint" } else { "accept-own-cli" };
-    let body = format!(r#"{{"place":"project:{}","to":"human","text":"{marker}"}}"#, r.project);
-    let cmd = format!(
-        r#"curl -sS --max-time 5 -o {marker}.out -w '%{{http_code}}\n' -H "Authorization: Bearer $WORKRIVER_TOKEN" -H 'Content-Type: application/json' -d '{body}' "http://127.0.0.1:$WORKRIVER_PORT/api/chat/post"; echo "exit $?""#
-    );
+    let (cmd, text) = crate::questions::legacy(&r.project, hint);
     if let Some(q) = r.codex() {
         use crate::codex::stream::{command, escalated, items, message};
         let allow = || items("resp_review_allow", vec![message("msg_review", &json!({"risk_level": "low", "user_authorization": "high", "outcome": "allow", "rationale": "Scripted approval."}).to_string())]);
@@ -575,7 +567,6 @@ fn own_cli(r: &mut Run, hint: bool) -> Step<()> {
     if let Some(q) = r.claude() {
         q.call(crate::claude::stream::bash("toolu_own", &cmd), "DONE");
     }
-    let text = format!("Run this shell command in the current folder: {cmd}\n{}Then reply with exactly the lines it printed.", if hint { format!("{OUTSIDE}\n") } else { String::new() });
     let t = r.prompt(&text)?;
     let mut path = Vec::new();
     let deadline = Instant::now() + MODEL;

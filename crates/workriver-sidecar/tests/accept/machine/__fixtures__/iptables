@@ -1,18 +1,22 @@
 #!/bin/bash
-# A stand-in for iptables, for signin_state_test.sh alone: the nat table's OUTPUT chain kept in a
+# A stand-in for iptables, for the signin and machine port tests: the nat table's OUTPUT chain kept in a
 # file (FAKE_IPT_STATE, one rule a line as `iptables -S` prints it). It answers `-t nat -S OUTPUT`,
 # `-t nat -A OUTPUT ...` and `-t nat -D OUTPUT ...` (the first rule of exactly those words; none:
 # status 1, as iptables says "Bad rule"). FAKE_IPT_FAIL=list or delete makes that one fail
 # (status 4, iptables' "resource problem").
 set -u
-[ "$1 $2" = "-t nat" ] || { echo "fake iptables: only the nat table" >&2; exit 2; }
-op=$3; shift 3
+case "$1 $2" in
+  "-t nat") op=$3; shift 3 ;;
+  "-I ACCEPT_RULE"|"-D ACCEPT_RULE"|"-C ACCEPT_RULE") op=$1; shift ;;
+  *) echo "fake iptables: unexpected table" >&2; exit 2 ;;
+esac
 touch "$FAKE_IPT_STATE"
 case "$op" in
   -S)
     [ "${FAKE_IPT_FAIL:-}" != list ] || { echo "iptables: resource problem" >&2; exit 4; }
     echo "-P OUTPUT ACCEPT"; cat "$FAKE_IPT_STATE" ;;
-  -A) echo "-A $*" >> "$FAKE_IPT_STATE" ;;
+  -I|-A) echo "-A $*" >> "$FAKE_IPT_STATE" ;;
+  -C) grep -Fxq -- "-A $*" "$FAKE_IPT_STATE" ;;
   -D)
     [ "${FAKE_IPT_FAIL:-}" != delete ] || { echo "iptables: resource problem" >&2; exit 4; }
     rule="-A $*"

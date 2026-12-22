@@ -46,6 +46,7 @@ fn every_planted_shape_is_masked_and_the_scan_finds_none_after() {
         "AKIAABCDEFGHIJKLMNOP",
         "arn:aws:iam::111122223333:role/x",
         "ip-10-1-2-3.ec2.internal",
+        "http://127.0.0.1:9000/", "10.4.9.2", "172.17.0.1", "192.168.0.1",
         KEY,
         &format!("{}/data", run.display()),
     ];
@@ -64,7 +65,7 @@ fn every_planted_shape_is_masked_and_the_scan_finds_none_after() {
 fn the_scan_finds_what_was_not_scrubbed() {
     let tmp = tempfile::tempdir().unwrap();
     let s = scrub(&tmp.path().join("acc-x"));
-    for raw in ["x 111122223333 y", "id:i-0123456789abcdef0", KEY, "Bearer abcdefghijklmnop0123"] {
+    for raw in ["10.4.9.2", "127.0.0.1", "x 111122223333 y", "id:i-0123456789abcdef0", KEY, "Bearer abcdefghijklmnop0123"] {
         assert!(s.left(raw).is_some(), "{raw:?} was not found");
     }
 }
@@ -87,6 +88,17 @@ fn an_archive_is_refused_for_a_planted_file_or_name_and_made_once() {
     ev.write("cases/tool.json", "account 111122223333 key planted-secret-value-0001");
     let tar = ev.pack(&out, "accept-codex-dry-c");
     assert!(tar.is_file());
+    // macOS tar hides its AppleDouble entries when listing an archive.
+    // Read the members as the machine's Python scanner sees them.
+    let members = std::process::Command::new("python3").args(["-I", "-c", r#"
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as t:
+    assert sorted(t.getnames()) == ["ev3", "ev3/cases", "ev3/cases/tool.json"], t.getnames()
+    for member in t:
+        assert not (member.uname or member.gname or member.uid or member.gid)
+        assert not any("xattr" in key for key in member.pax_headers)
+"#]).arg(&tar).output().unwrap();
+    assert!(members.status.success(), "{}", String::from_utf8_lossy(&members.stderr));
     let text = std::fs::read_to_string(ev.dir.join("cases/tool.json")).unwrap();
     assert!(text.contains("<twelve-digits>") && text.contains("<secret>"), "{text}");
     assert!(std::panic::catch_unwind(|| ev.pack(&out, "accept-codex-dry-c")).is_err(), "an archive was written over");
@@ -175,4 +187,67 @@ fn the_escalate_command_names_only_a_folder_made_in_the_runs_temp() {
     // Each run makes its own: a second is another folder.
     let again = shell::escalate_home(&tmp).unwrap();
     assert_ne!(again, home);
+}
+
+#[allow(dead_code)]
+#[path = "accept/api.rs"]
+mod api;
+#[allow(dead_code)]
+#[path = "accept/report.rs"]
+mod report;
+
+#[test]
+fn the_wait_returns_the_read_error_or_early_end_to_the_driver() {
+    use std::io::Cursor;
+    let stream = Cursor::new("data: change\n");
+    let stopped = api::events::<()>(stream, "reply", || Err("read failed".into()));
+    assert_eq!(stopped.unwrap_err(), "read failed");
+    let stream = Cursor::new("data: change\n");
+    let stopped = api::events::<()>(stream, "reply", || Ok(None));
+    assert!(stopped.unwrap_err().contains("subscription ended before reply"));
+    let stream = Cursor::new("data: change\n");
+    assert_eq!(api::events(stream, "reply", || Ok(Some(42))).unwrap(), 42);
+}
+
+#[test]
+fn the_next_read_can_fail_without_losing_a_judged_case() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("round");
+    let ev = Evidence::new(dir.clone(), scrub(tmp.path()));
+    let mut report = report::Report::new(ev, json!({"prompt_limit":9}));
+    report.record(json!({"case":"cli_1","verdict":"PASS","rows":[1]}));
+    assert!(dir.join("cases/cli_1.json").is_file(), "nothing saved at judgement");
+    report.pending = Some(2);
+    let code = report.finish(Err(report::Stop::Rig(format!("read failed {KEY}"))), tmp.path(), "partial");
+    assert_eq!(code, 7);
+    assert!(dir.join("cases/cli_2.json").is_file());
+    assert!(!dir.join("cases/cli_3.json").exists());
+    let archive = std::process::Command::new("tar").arg("-xOzf").arg(tmp.path().join("partial.tar.gz"))
+        .arg("round/summary.json").output().unwrap();
+    assert!(archive.status.success());
+    let s: serde_json::Value = serde_json::from_slice(&archive.stdout).unwrap();
+    assert_eq!(s["cases"][0]["verdict"], "PASS");
+    assert_eq!(s["cases"][1]["verdict"], "STOPPED");
+    assert_eq!(s["stopped"], "read failed <secret>");
+    assert!(!s.to_string().contains(KEY));
+}
+
+#[test]
+fn excess_prompts_stop_the_round_even_when_all_answers_passed() {
+    use serde_json::json;
+    for (limit, count, expected) in [(1, 2, 7), (12, 13, 7), (12, 12, 0)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let ev = Evidence::new(tmp.path().join("round"), scrub(tmp.path()));
+        let report = report::Report::new(ev, json!({"prompt_limit":limit,"prompt_count":count}));
+        assert_eq!(report.finish(Ok(()), tmp.path(), "trial"), expected);
+    }
+}
+
+#[test]
+fn a_broken_read_is_never_a_successful_inspection() {
+    use serde_json::json;
+    assert!(api::checked("agent", 200, json!("broken response")).is_err());
+    assert!(api::checked("agent", 500, json!({})).is_err());
+    assert!(api::checked("agent", 200, json!({"agent":{}})).is_ok());
 }

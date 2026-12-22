@@ -249,7 +249,7 @@ def main():
                 "no-length: 2, not-json: 6, path: 4, timeout: 1); upstream errors 0; other lines 0\n" % (LIMIT, LIMIT))
         if r.returncode != 0 or r.stdout != want:
             fail("root's scan of a clean log: %d %r %r" % (r.returncode, r.stdout, r.stderr))
-        for planted in (KEY.encode(), b"sk-ant-api03-" + b"x" * 20):
+        for planted in (KEY.encode(), b"sk-ant-api03-" + b"x" * 20, b"127.0.0.1"):
             bad = os.path.join(d, "planted.log")
             with open(bad, "wb") as f:
                 f.write(text + b"12:00:00 refused " + planted + b"\n")
