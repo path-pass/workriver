@@ -165,6 +165,12 @@ describe('the harness text drawn as text', () => {
     for (const code of ['nope', 'zzz', 'odd', 'other']) expect(host.textContent).toContain(code)
   })
 
+  it('shows a compaction as one quiet line and hides the surrounding frames', () => {
+    draw([row('frame', {}), row('compacted', {}), row('frame', {})])
+    expect(host.querySelectorAll('[data-block]')).toHaveLength(1)
+    expect(host.querySelector('[data-kind="compacted"] p')?.textContent).toBe('the harness compacted its context')
+  })
+
   it('a row of a kind the page does not know is drawn as itself: its kind, its body as the JSON it is (wire.md 3)', () => {
     draw([{ ...row('notice', {}), kind: 'hologram', body: { beam: '<b>x</b>', n: 2 } }, row('usable', {})])
     expect([...host.querySelectorAll('[data-block]')].map(b => b.getAttribute('data-kind'))).toEqual(['hologram', 'usable'])

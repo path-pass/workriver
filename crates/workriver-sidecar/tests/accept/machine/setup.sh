@@ -32,8 +32,8 @@
 set -euo pipefail
 
 NODE_VERSION=24.16.0
-CODEX_VERSION=0.174.0
-CLAUDE_VERSION=2.1.340
+CODEX_VERSION=0.179.0
+CLAUDE_VERSION=2.1.354
 PROXY_PORT=8899
 # The key broker's port on loopback (run.sh starts it there for a live Claude run).
 BROKER_PORT=8898

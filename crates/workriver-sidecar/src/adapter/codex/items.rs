@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Codex, other};
+use super::{Codex, other, turns::Compaction};
 use crate::adapter::{Fact, row};
 
 /// The item kinds the model begins: each that starts is `ModelOutput` of its harness turn; the
@@ -87,6 +87,7 @@ impl Codex {
             row("tool", body)
         };
         let made = match (kind, started) {
+            ("contextCompaction", false) => self.turns.compacted(params, Compaction::Item),
             ("agentMessage", false) => Some(row("message", json!({"item": id, "text": item.get("text"), "phase": item.get("phase")}))),
             ("plan", false) => Some(row("message", json!({"item": id, "text": item.get("text"), "phase": "plan"}))),
             ("reasoning", false) => {
