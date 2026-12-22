@@ -62,7 +62,7 @@ fn run(command: Command) -> anyhow::Result<()> {
         }
         Command::Serve { data } => {
             let data = std::path::absolute(data)?;
-            let mut service = node::Node::data(&data, node::serve_lock(&data)?, None, None)?.start()?;
+            let mut service = node::Node::data(&data, node::serve_lock(&data)?, None)?.start()?;
             println!("serving on {}", service.addr());
             service.run().map_err(anyhow::Error::msg)
         }

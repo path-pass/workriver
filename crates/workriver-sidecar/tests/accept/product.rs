@@ -17,18 +17,21 @@ pub fn check(bin: &Path, path: &Path, commit: &str) -> Result<String, &'static s
     Ok(digest)
 }
 
-/// Only this stage sees the helper's output or the file. Its own stdout is
-/// the write end of the anonymous pipe to the driver.
+/// The anonymous pipe to the driver is the only place the setup password goes.
+pub fn password() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
 pub fn handoff(mut helper: std::process::Command, data: &Path, harness: &str, pipe: &mut impl std::io::Write) -> Result<(), &'static str> {
     let out = helper.output().map_err(|_| "could not run preparation")?;
-    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead, page session");
+    let inventory = format!("prepared by the rig, not through the product's page: settings, local machine, {harness} program, test teamlead");
     if !out.status.success() || !String::from_utf8_lossy(&out.stdout).lines().any(|line| line == inventory) {
         return Err("missing starting records");
     }
-    let file = data.join("driver");
-    let user = fs::read(&file).map_err(|_| "missing prepared user")?;
-    fs::remove_file(file).map_err(|_| "cannot remove driver file")?;
-    pipe.write_all(&user).map_err(|_| "cannot hand the user to the driver")
+    if !matches!(data.join("driver").try_exists(), Ok(false)) {
+        return Err("unexpected driver file");
+    }
+    pipe.write_all(password().as_bytes()).map_err(|_| "cannot hand the password to the driver")
 }
 
 /// Only the machine writes the settings. The driver needs just the summary.

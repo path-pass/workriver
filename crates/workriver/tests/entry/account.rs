@@ -1,14 +1,17 @@
-//! Account setup goes only to the data service. Until the switch the page still
-//! exchanges a code, even after the account has a password.
+//! The account belongs to the data service. The page signs in over HTTP.
 use super::*;
 use std::os::unix::net::UnixStream;
 use workriver::store::rusqlite::Connection;
 
 const PATH: &str = "/api/v1/account/password";
-const PASSWORD: &str = "synthetic fixture phrase";
+pub(super) const PASSWORD: &str = "synthetic fixture phrase";
 
-fn body() -> String {
+pub(super) fn body() -> String {
     json!({"name": "case", "password": PASSWORD}).to_string()
+}
+
+pub(super) fn prepare(s: &Serve) {
+    assert_eq!(setup(s, JSON, &body()).status, 200);
 }
 
 fn setup(s: &Serve, content: &str, body: &str) -> Answer {
@@ -42,10 +45,8 @@ fn password_only_on_data_socket() {
     assert_eq!(get(s.port, "/api/session", &token).status, 200);
     let answer = setup(&s, JSON, &body());
     assert_eq!(answer.status, 200);
-    // The copied world's user and the page session opened by served().
-    assert_eq!(ok(answer), json!({"created":true, "ended":2}));
+    assert_eq!(ok(answer), json!({"created":false, "ended":1}));
     assert_eq!(get(s.port, "/api/session", &token).status, 401);
-    assert_ne!(request(s.port, "POST", "/api/sign-in", &[], Some(&body())).status, 200);
     assert_eq!(get(s.port, "/api/session", &session(&s)).status, 200);
 }
 
@@ -92,9 +93,12 @@ fn trace_contains_no_login_secrets() {
     assert_eq!(short.status, 422);
     assert_eq!(setup(&s, JSON, &body()).status, 200);
     assert_eq!(setup(&s, JSON, &body()).status, 200);
+    let wrong = json!({"name":"case", "password":"sensitive"}).to_string();
+    let refused = request(s.port, "POST", "/api/sign-in", &[], Some(&wrong));
+    assert_eq!(refused.status, 401);
     let log = s.log();
     assert!(log.contains("a request ended on a fault"));
-    for text in [log, failed.body, bad.body, short.body] {
+    for text in [log, failed.body, bad.body, short.body, refused.body] {
         for value in [PASSWORD, "sensitive", "$argon2", &token, &other, "Bearer "] {
             assert!(!text.contains(value), "login secret exposed");
         }
@@ -110,7 +114,7 @@ fn command(exe: &str, s: &Serve, name: &str) -> Command {
 
 /// Only the child has this controlling terminal. Wait for each prompt and
 /// for the terminal driver to disable echo before typing.
-fn terminal(mut command: Command, input: &[&str]) -> std::process::Output {
+pub(super) fn terminal(mut command: Command, input: &[&str]) -> std::process::Output {
     use std::fs::File;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::process::CommandExt;
@@ -210,12 +214,14 @@ fn password_requires_a_tty() {
 fn password_command_on_both_builds() {
     let line = format!("{PASSWORD}\n");
     for exe in BUILDS {
-        let (_fx, s, token) = served();
+        let (_dir, s) = fresh();
         let out = terminal(command(exe, &s, " 客户 "), &[&line, &line]);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "Account « 客户 » created.\n");
-        assert_eq!(get(s.port, "/api/session", &token).status, 401);
-        let sessions = [session(&s), session(&s)];
+        let sessions = [(); 2].map(|_| {
+            let body = json!({"name":" 客户 ", "password":PASSWORD}).to_string();
+            ok(request(s.port, "POST", "/api/sign-in", &[], Some(&body)))["token"].as_str().unwrap().to_string()
+        });
         let refused = terminal(command(exe, &s, "客户"), &[&line, &line]);
         assert!(!refused.status.success());
         assert!(String::from_utf8_lossy(&refused.stderr).contains("the account is named « 客户 »; run the command with that name"));
@@ -239,4 +245,67 @@ fn session_cannot_be_an_agent() {
     let mut status = String::new();
     std::io::BufReader::new(socket).read_line(&mut status).unwrap();
     assert!(status.starts_with("HTTP/1.1 401 "));
+}
+
+fn fresh() -> (TempDir, Serve) {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("data");
+    empty(&data);
+    let s = Serve::with_log(&data, &[], None).unwrap();
+    (dir, s)
+}
+
+#[test]
+fn no_legacy_entry() {
+    let (_dir, s) = fresh();
+    for exe in BUILDS {
+        let out = Command::new(exe).args(["open", "--data"]).arg(&s.data).arg("--print")
+            .env("WORKRIVER_USER", "1").output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+    for path in ["user/token", "user/instance"] { assert!(!s.data.join(path).exists()); }
+    let old = "b".repeat(64);
+    let db = Connection::open(s.data.join("workriver.sqlite")).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM token WHERE kind='user'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert_eq!(get(s.port, "/api/session", &old).status, 401);
+    assert_eq!(get(s.port, &format!("/api/instance?nonce={old}"), &old).status, 404);
+    assert_eq!(post(s.port, "/api/codes", &old, &json!({})).status, 404);
+    assert_eq!(post(s.port, "/api/sign-in", &old, &json!({"code":old})).status, 422);
+}
+
+#[test]
+fn wrong_credentials_never_issue() {
+    let (_dir, s) = fresh();
+    let login = |body: &str| request(s.port, "POST", "/api/sign-in", &[], Some(body));
+    let missing = login(&body());
+    assert_eq!(missing.status, 401);
+    assert_eq!(missing.header("cache-control"), Some("no-store"));
+    assert_eq!(setup(&s, JSON, &body()).status, 200);
+    for input in [json!({"name":"Case","password":PASSWORD}), json!({"name":"case","password":"wrong"})] {
+        let refused = login(&input.to_string());
+        assert_eq!(refused.status, 401);
+        assert_eq!(refused.body, missing.body);
+    }
+    let db = Connection::open(s.data.join("workriver.sqlite")).unwrap();
+    let count = || db.query_row("SELECT count(*) FROM session", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count(), 0);
+    assert_eq!(login(&body()).status, 200);
+    assert_eq!(count(), 1);
+}
+
+#[test]
+fn password_works_on_both_builds() {
+    let line = format!("{PASSWORD}\n");
+    for exe in BUILDS {
+        let (_dir, s) = fresh();
+        let out = terminal(command(exe, &s, "case"), &[&line, &line]);
+        assert!(out.status.success());
+        let login = request(s.port, "POST", "/api/sign-in", &[], Some(&body()));
+        assert_eq!(login.status, 200);
+        assert_eq!(keys(&login.json()), BTreeSet::from(["token".to_owned()]));
+        let me = ok(get(s.port, "/api/session", login.json()["token"].as_str().unwrap()));
+        assert_eq!(me["name"], "case");
+        assert_eq!(me["user"], true);
+        assert!(me["machine"]["id"].is_string() && me["version"].is_string());
+    }
 }

@@ -14,10 +14,7 @@ pub struct Own(pub(in crate::access) ());
 /// What a token is bound to (runtime.md 4.1). The token itself is only its secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Bound {
-    /// The user's command line: made at the daemon's first start, kept in the data directory.
-    User,
-    /// The user's page: a session, made at a sign-in, ended by signing out (page.md 21.2
-    /// rule 2 point 4). Its principal is the user.
+    /// A live page session represents the user (page.md 21.2 rule 2).
     Session,
     /// An agent, for one generation: in its environment.
     Agent { agent: AgentId, generation: u32 },
@@ -32,12 +29,6 @@ pub struct Token {
     /// Why it ended; none while it is good.
     pub ended: Option<String>,
     pub(crate) used_at: Option<String>,
-}
-
-/// A standing token: one per machine, made once, good until it is ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    User,
 }
 
 /// What changed of `access`'s records. A notice may say more than changed, never less.
@@ -81,10 +72,6 @@ pub trait Port: Backend {
 
     /// X25's original pair. A partial or revoked pair cannot authorize a start.
     fn launch_tokens(&self, own: Own, view: &Self::View<'_>, agent: &AgentId, generation: u32) -> Result<Option<(super::Secret, super::Secret)>, Fault>;
-
-    /// The secret of the oldest live standing token of `kind`, if there is one.
-    /// Needs: when read in a unit, no other unit adds one of that kind before it commits.
-    fn standing(&self, own: Own, view: &Self::View<'_>, kind: Standing) -> Result<Option<String>, Fault>;
 
     /// Ends the live tokens selected by the reason and returns how many ended.
     fn end_tokens(&self, own: Own, unit: &mut Self::Unit<'_>, agent: &AgentId, why: super::End) -> Result<usize, Fault>;

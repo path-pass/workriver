@@ -24,7 +24,7 @@ export const smallest = {
   repositoryLocal: { name: 'n', source: { kind: 'local', path: '/p', machine: 'm' } } satisfies W.RepositoryIn,
   repositoryEdit: { source: { kind: 'remote', url: 'u' } } satisfies W.RepositoryEditIn,
   machine: { id: 'i', name: 'n' } satisfies W.MachineIn,
-  exchange: { code: 'c' } satisfies W.Exchange,
+  signIn: { name: 'n', password: 'p' } satisfies W.PasswordLogin,
   handoff: { handoff: 'h' } satisfies W.HandoffIn,
   line: { title: 't' } satisfies W.LineIn,
   lineEdit: {} satisfies W.LineEditIn,

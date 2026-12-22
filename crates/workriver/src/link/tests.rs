@@ -1,4 +1,4 @@
-use crate::access::{self, Caller, Connection, Standing};
+use crate::access::{self, Caller, Connection};
 use crate::agents::{AccessFacts, ActionId};
 use crate::ids::{AgentId, MachineId};
 use crate::node::take_lock;
@@ -104,7 +104,7 @@ fn machine() -> MachineId {
 }
 
 pub(super) fn user<'a>(facts: &'a AccessFacts<'_, Sqlite>) -> Caller<'a, Sqlite> {
-    let secret = access::standing(facts.b, Standing::User).unwrap();
+    let secret = access::sign_in(facts.b).unwrap();
     Caller::new(access::authenticate(facts.b, secret.expose()).unwrap(), Connection::default(), facts)
 }
 

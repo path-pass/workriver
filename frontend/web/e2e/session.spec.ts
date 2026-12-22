@@ -3,14 +3,14 @@
 import { createServer, type Server } from 'node:http'
 import type { Request, Response } from '@playwright/test'
 import { daemon, forward, freePort, project, signIn } from './daemon'
-import { enter, expect, fixedTest, test } from './fixtures'
+import { publicLog, enter, expect, fixedTest, test } from './fixtures'
 
 test('with_no_session_the_shell_shows_sign_in_and_no_data', async ({ page, d }) => {
   const api: string[] = []
   page.on('request', r => new URL(r.url()).pathname.startsWith('/api/') && api.push(r.url()))
   await page.goto(`${d.origin}/p/anything`)
   await expect(page).toHaveURL(`${d.origin}/sign-in`)
-  await expect(page.getByText('workriver open', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Account name')).toBeVisible()
   await expect(page.locator('[data-level]')).toHaveCount(0)
   expect(api).toEqual([])
 })
@@ -55,7 +55,7 @@ test('another_loopback_port_gets_nothing_of_the_session', async ({ page, context
     await expect(p2.locator('[data-level="one"] [data-project]').first()).toBeVisible()
     const tokenE = await p2.evaluate(() => localStorage.getItem('workriver.session'))
     expect(tokenE).toBeTruthy()
-    expect(tokenE).not.toBe(tokenD)
+    expect(tokenE !== tokenD).toBe(true)
 
     // The first is still signed in with its own.
     await page.reload()
@@ -94,9 +94,7 @@ test('a refused token goes to the one sign-in path', async ({ page, d }) => {
   expect(await page.evaluate(() => localStorage.getItem('workriver.session'))).toBeNull()
 })
 
-// The tests' own sign-in (daemon.ts) is done only when the page keeps the session: the page
-// takes the code out of the address before it posts it, so a test that went on at that point
-// could leave the page while the exchange is in flight and find itself signed out.
+// Navigate only once the page has stored the session.
 test('fixture_waits_for_stored_session', async ({ page, d }) => {
   await signIn(page, d, { path: '/?perf=1' })
   expect(await page.evaluate(() => localStorage.getItem('workriver.session') !== null)).toBe(true)
@@ -136,5 +134,23 @@ fixedTest('restart_keeps_login_and_refreshes_positions', async ({ page, d }) => 
     await expect(page.locator('[data-connection="lost"]')).toHaveCount(0)
   } finally {
     await net.close()
+  }
+})
+
+test('failed_browser_run_keeps_no_secrets', async ({ page }) => {
+  const password = crypto.randomUUID()
+  const token = 'a'.repeat(64)
+  const hash = '$argon2id$example'
+  await page.goto('data:text/html,<input type="password">')
+  const exposed = await page.evaluate(value => {
+    const input = document.querySelector('input')!
+    input.value = value
+    const state = JSON.stringify(window.inputState())
+    input.value = ''
+    return state.includes(value)
+  }, password)
+  expect(exposed).toBe(false)
+  for (const value of [password, token, hash]) {
+    expect(publicLog('control\n' + value, '/test', password) === 'control\n[redacted]').toBe(true)
   }
 })

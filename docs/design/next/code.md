@@ -521,10 +521,10 @@ After the page and development build, `bash crates/workriver/tests/product.sh`
 checks the development symbols as a control, checks the product's dependency tree
 and builds `workriver` in its own empty target with no default features. It checks
 the unstripped file's symbols and strings and runs that file by absolute path.
-The internal restart case prepares a user, a scripted Claude program and a worker
-claim through the owners' functions. It uses the page API for project creation,
-delegation and the agents' states. The full browser case in product-path.md
-still needs the password form from C3.
+The internal restart case supplies a scripted Claude program and a worker
+claim through the owners' functions. It sets the password on a pseudo-terminal
+and uses the page API for sign-in, project creation, delegation and the agents'
+states. See product-path.md section 7 for the separate browser case.
 
 Reading a run with `gh`:
 

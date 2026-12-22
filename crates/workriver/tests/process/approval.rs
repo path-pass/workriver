@@ -37,7 +37,7 @@ pub fn run() -> anyhow::Result<()> {
     let data = PathBuf::from(&args[3]);
     let dir = DIR.get_or_init(|| data.join("measure"));
     // SAFETY: called directly at entry before starting any thread.
-    unsafe { dev::serve::the_users_marker_consumed()? };
+    unsafe { workriver::node::clear_environment() };
     dev::where_seeded(&data)?;
     let timing = dir.join("timing").exists();
     let control = dir.join("control").exists();
@@ -64,8 +64,7 @@ pub fn run() -> anyhow::Result<()> {
     let held = fs::File::open(&data)?;
     held.lock()?;
     dev::user::forget_earlier_start(&data)?;
-    let before = dev::user::before_listening(data.clone());
-    let opened = node::Node::data(&data, lock, Some(args[5].parse()?), Some(before))?;
+    let opened = node::Node::data(&data, lock, Some(args[5].parse()?))?;
     if dir.join("resend").exists() {
         let p = opened.parts();
         p.b.on_commit(move |_, raised| {

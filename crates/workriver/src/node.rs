@@ -3,11 +3,7 @@
 //! The single-process controls put the two together in this order
 //! (sidecar.md 14.1.1): `<data>/lock` (2.1: a second daemon on that directory says so and
 //! stops), and the daemon's identity written into it (2.1, 6.0 A2); the store; the
-//! attachments no row names removed (`files`); this start's
-//! instance secret; what its caller does before the port is listened on
-//! ([`Settings::before_listening`]: the user's token file, the end of an earlier start's
-//! sessions);
-//! the listener, bound once (port 0 too: nothing listens before the credential exists, and a
+//! attachments no row names removed; the listener bound once (port 0 too, and a
 //! daemon that cannot have its port starts nothing that could act); the queue's handle; the
 //! runtime, made by its caller's function from that handle and the port bound (`node` has no
 //! default runtime); the store's change notice into the handle; the
@@ -49,32 +45,6 @@ pub struct Settings {
     pub port: u16,
     pub me: MachineId,
     pub timings: Timings,
-    /// Called with the store once it is open and before the port is listened on, with this
-    /// start's instance secret: an error ends the open having listened on nothing (page.md
-    /// 21.2 rule 2, point 3).
-    pub before_listening: Option<BeforeListening>,
-}
-
-/// What [`Settings::before_listening`] holds.
-pub type BeforeListening = Box<dyn FnOnce(&'static Sqlite, &Instance) -> anyhow::Result<()>>;
-
-/// This start of the daemon (page.md 21.2 rule 2, who receives the user's credential): a
-/// secret made under the data directory's lock at each start, 64 hex digits. The entry proves
-/// it to the command line ([`crate::http::session::proof`]); it is never sent.
-#[derive(Clone)]
-pub struct Instance(String);
-
-impl Instance {
-    fn new() -> Instance {
-        let mut b = [0u8; 32];
-        crate::ids::random(&mut b);
-        Instance(crate::ids::hex(&b))
-    }
-
-    /// The secret, for the private file the command line reads.
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
 }
 
 /// What `node` put together, for its caller and for the entry (`http`), whose handlers call
@@ -109,7 +79,6 @@ pub struct Opened {
     service: Service,
     /// Bound at the open, served at the start.
     listener: std::net::TcpListener,
-    instance: Instance,
     timings: Timings,
     lock: File,
 }
@@ -234,7 +203,7 @@ impl Node {
 
     /// The data service. The caller has taken serve.lock before reading
     /// anything of the directory or publishing its status.
-    pub fn data(data: &Path, lock: File, port: Option<u16>, before_listening: Option<BeforeListening>) -> anyhow::Result<Opened> {
+    pub fn data(data: &Path, lock: File, port: Option<u16>) -> anyhow::Result<Opened> {
         let file = crate::settings::for_serve(data)?;
         let db = Self::store(data)?;
         let output = Output::open(data).context("the output store cannot be opened")?;
@@ -242,7 +211,7 @@ impl Node {
             .with_context(|| data.join(crate::settings::FILE).display().to_string())?;
         let s = Settings {
             data: data.to_owned(), port: port.unwrap_or(file.page_port), me: file.machine_id,
-            timings: Timings::default(), before_listening,
+            timings: Timings::default(),
         };
         Self::assemble(s, lock, db, output, |_, _, db| Service::Data(Arc::new(Server::new(db))))
     }
@@ -257,10 +226,6 @@ impl Node {
         let writers = Writers { main: b, output: Some(output) };
         // Before anything could post: the bytes of a post refused or lost (page.md 21.2).
         crate::files::remove_unnamed(b, &crate::files::dir(&s.data)).context("the attachments no row names cannot be removed")?;
-        let instance = Instance::new();
-        if let Some(before) = s.before_listening {
-            before(b, &instance)?;
-        }
         // Before anything that could act: a daemon that cannot have its port stops here. Bound
         // once: the port the runtime is told is the one bound here.
         let listener = std::net::TcpListener::bind(("127.0.0.1", s.port)).with_context(|| format!("127.0.0.1:{} cannot be listened on", s.port))?;
@@ -297,7 +262,7 @@ impl Node {
             #[cfg(feature = "stand-in")]
             Service::Local(_) => {}
         }
-        Ok(Opened { writers, parts, handle, service, listener, instance, timings: s.timings, lock })
+        Ok(Opened { writers, parts, handle, service, listener, timings: s.timings, lock })
     }
 
 }
@@ -342,7 +307,7 @@ impl Opened {
         if matches!(&self.service, Service::Data(_)) { self.listen(&server)?; }
         // writers last: bindings drop in reverse, so on an error return below the writers
         // close before the lock goes.
-        let Opened { parts, handle, service, listener, instance, timings, lock, writers } = self;
+        let Opened { parts, handle, service, listener, timings, lock, writers } = self;
         let listener = {
             let _in = server.enter();
             tokio::net::TcpListener::from_std(listener).context("the listener cannot be served")?
@@ -351,7 +316,7 @@ impl Opened {
         let daemon = Daemon::start_on(handle.clone(), parts.agents, timings);
         let load = Arc::new(crate::metrics::Load::default());
         server.spawn(crate::metrics::sample(Arc::clone(&load)));
-        let entry = Arc::new(crate::http::Entry::new(parts, instance.0, addr.port(), load));
+        let entry = Arc::new(crate::http::Entry::new(parts, load));
         entry.changes.on_consumer(&handle);
         #[cfg(feature = "stand-in")]
         let output_notice = entry.changes.output_notice.clone();

@@ -5,13 +5,8 @@
 //!   The fake harness or the program for each adapter is chosen at seed time.
 //! - `seed --data <dir> --profile empty|small|year|demo --seed <n>`: a new data directory with that
 //!   profile of made-up records; prints what it wrote, with its time and size, as JSON.
-//! - `open --data <dir> [--print] [--port N]`: the page's address with a one-time code, as the
-//!   user (page.md 21.2 rule 2); `--port` names a forward's local port.
-//! - `status --data <dir>`: what the sign-in page shows: whether the daemon serves, where.
+//! - `status --data <dir>`: whether the daemon serves, and where.
 //! - `host <dir>` and `--fake-harness`: the roles its sidecars and their harness play.
-//!
-//! `serve`, `machine` and `open` act as the user: only in a shell with `WORKRIVER_USER=1` and no
-//! `WORKRIVER_TOKEN`; anything else is refused before anything is touched.
 #![deny(unused_must_use, unused_variables)]
 
 use std::path::PathBuf;
@@ -62,18 +57,7 @@ enum Cmd {
         #[arg(long = "harness", value_name = "NAME=PATH")]
         harness: Vec<String>,
     },
-    /// The page's address with a one-time code in it, as the user.
-    Open {
-        #[arg(long)]
-        data: PathBuf,
-        /// Print the address; without it the browser is opened on it.
-        #[arg(long)]
-        print: bool,
-        /// The local port of a forward to name instead of the daemon's own.
-        #[arg(long)]
-        port: Option<u16>,
-    },
-    /// Whether the daemon serves the directory, and where: what the sign-in page shows.
+    /// Whether the daemon serves the directory, and where.
     Status {
         #[arg(long)]
         data: PathBuf,
@@ -89,7 +73,7 @@ enum Cmd {
 }
 
 /// The log, as `RUST_LOG` asks, without HTTP or WebSocket traces. A
-/// request, answer or launch frame can carry a code or tokens (rule 2).
+/// request, answer or launch frame can carry passwords or tokens (rule 2).
 fn show(target: &str) -> bool {
     !["ureq", "hyper", "httparse", "tungstenite", "tokio_tungstenite"].iter().any(|prefix| target.starts_with(prefix))
 }
@@ -118,7 +102,8 @@ fn main() {
         },
         Cmd::Machine { data, port } => {
             // SAFETY: as for serve, before any thread starts.
-            let start = unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| {
+            unsafe { workriver::node::clear_environment() };
+            let start = (|| -> anyhow::Result<()> {
                 let data = std::path::absolute(data)?;
                 dev::where_seeded(&data)?;
                 let machine = workriver::machine::Machine::open(&data, port)?;
@@ -133,7 +118,7 @@ fn main() {
                     });
                 }
                 machine.run()
-            });
+            })();
             match start {
                 Ok(()) => 0,
                 Err(e) => {
@@ -143,9 +128,11 @@ fn main() {
             }
         }
         Cmd::Host { lock_fd, dir } => dev::host(&dir, lock_fd),
-        // SAFETY: no other thread runs yet (the log starts none): the marker is checked and
-        // removed before anything is started (rule 2 point 3).
-        Cmd::Serve { data, port, seed_older } => match unsafe { dev::serve::the_users_marker_consumed() }.and_then(|()| dev::serve::start(&data, port, seed_older.as_deref())) {
+        Cmd::Serve { data, port, seed_older } => match {
+            // SAFETY: no other thread runs yet.
+            unsafe { workriver::node::clear_environment() };
+            dev::serve::start(&data, port, seed_older.as_deref())
+        } {
             Ok(mut served) => {
                 if !data.join("measure").is_dir() && tracing::enabled!(tracing::Level::DEBUG) {
                     let parts = served.node.parts();
@@ -160,35 +147,6 @@ fn main() {
                     Ok(()) => 0,
                     Err(e) => {
                         eprintln!("the daemon ended: {e}");
-                        1
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("{e:#}");
-                1
-            }
-        },
-        Cmd::Open { data, print, port } => match dev::user::open(&data, port) {
-            Ok(opened) if print => {
-                println!("{}", opened.address);
-                0
-            }
-            // The browser opens a page of the private directory that sends it on to the
-            // address: the code is never an argument of a process (rule 2).
-            Ok(opened) => {
-                let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                let page = match dev::user::opener_page(&data, &opened.address, &opened.code) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        eprintln!("{e:#}");
-                        std::process::exit(1);
-                    }
-                };
-                match std::process::Command::new(opener).arg(&page).status() {
-                    Ok(s) if s.success() => 0,
-                    _ => {
-                        eprintln!("the browser could not be opened; run again with --print and open the address yourself");
                         1
                     }
                 }

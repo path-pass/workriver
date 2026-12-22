@@ -6,7 +6,7 @@ use crate::store::{NOW, Sqlite, Table, Unit, View, fault};
 use workriver_unit::{Fault, FaultKind};
 
 use crate::access::{Secret, Why};
-use crate::access::store::{AccessChanged, Bound, Change, Own, Port, Restart, Standing, Token};
+use crate::access::store::{AccessChanged, Bound, Change, Own, Port, Restart, Token};
 use crate::ids::{AgentId, MachineId};
 
 /// The tables `access` registers at schema version 1.
@@ -43,7 +43,6 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
 
 fn kind(bound: &Bound) -> (&'static str, Option<&str>, Option<u32>) {
     match bound {
-        Bound::User => ("user", None, None),
         Bound::Session => unreachable!("sessions have their own rows"),
         Bound::Agent { agent, generation } => ("agent", Some(agent.as_str()), Some(*generation)),
         Bound::Sidecar { agent, generation } => ("sidecar", Some(agent.as_str()), Some(*generation)),
@@ -139,7 +138,7 @@ impl Port for Sqlite {
         let row = view
             .conn()
             .query_row("SELECT 'session', NULL, NULL, end_reason, ended_at, used_at FROM session WHERE id=?1 AND used_at > ?2
-                        UNION ALL SELECT kind, agent_id, generation, end_reason, ended_at, NULL FROM token WHERE secret=?1", [secret, cutoff], |r| {
+                        UNION ALL SELECT kind, agent_id, generation, end_reason, ended_at, NULL FROM token WHERE secret=?1 AND kind IN ('agent','sidecar')", [secret, cutoff], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<u32>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?))
             })
             .optional()
@@ -149,7 +148,6 @@ impl Port for Sqlite {
         // A stored id that does not parse is damage, never an absent id.
         let agent = agent.map(|a| AgentId::parse(&a).map_err(|_| broken())).transpose()?;
         let bound = match (kind.as_str(), agent, generation) {
-            ("user", None, None) => Bound::User,
             ("session", None, None) => Bound::Session,
             ("agent", Some(agent), Some(generation)) => Bound::Agent { agent, generation },
             ("sidecar", Some(agent), Some(generation)) => Bound::Sidecar { agent, generation },
@@ -182,16 +180,6 @@ impl Port for Sqlite {
             (Some(a), Some(s)) => Ok(Some((a, s))),
             _ => Err(broken()),
         }
-    }
-
-    fn standing(&self, _: Own, view: &View<'_>, kind: Standing) -> Result<Option<String>, Fault> {
-        let kind = match kind {
-            Standing::User => "user",
-        };
-        view.conn()
-            .query_row("SELECT secret FROM token WHERE kind = ?1 AND ended_at IS NULL ORDER BY created_at, secret LIMIT 1", [kind], |r| r.get(0))
-            .optional()
-            .map_err(fault)
     }
 
     fn end_tokens(&self, _: Own, unit: &mut Unit<'_>, agent: &AgentId, why: crate::access::End) -> Result<usize, Fault> {

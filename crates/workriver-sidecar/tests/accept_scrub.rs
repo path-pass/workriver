@@ -251,3 +251,10 @@ fn a_broken_read_is_never_a_successful_inspection() {
     assert!(api::checked("agent", 500, json!({})).is_err());
     assert!(api::checked("agent", 200, json!({"agent":{}})).is_ok());
 }
+
+#[test]
+fn setup_password_and_both_sessions_are_scrubbed() {
+    let secrets = [uuid::Uuid::now_v7().to_string(), "a".repeat(64), "b".repeat(64)];
+    let clean = Scrub::new(Path::new("/test"), &secrets).apply(&secrets.join(" "));
+    for value in secrets { assert!(!clean.contains(&value)); }
+}

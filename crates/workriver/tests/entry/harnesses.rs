@@ -11,7 +11,7 @@ fn start(root: &Path) -> Serve {
     let data = root.join("data");
     node::here(&data, &data, 0);
     let shell = node::login_shell(root, &format!("export PATH='{}'", root.display()));
-    Serve::with(&data, &[("WORKRIVER_USER", "1"), ("SHELL", shell.to_str().unwrap()), ("WORKRIVER_TEST", "forbidden")]).unwrap()
+    Serve::with(&data, &[("SHELL", shell.to_str().unwrap()), ("WORKRIVER_TEST", "forbidden")]).unwrap()
 }
 
 fn route() -> String { format!("/api/machines/{A}/harnesses") }

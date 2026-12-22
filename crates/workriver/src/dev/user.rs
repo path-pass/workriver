@@ -1,55 +1,11 @@
-//! The user's standing on the development build's command line (page.md 21.2 rule 2):
-//! the marker an environment must carry, the file the daemon writes the standing token to,
-//! `open` (a one-time code for the page) and `status` (what the sign-in page shows).
-//!
-//! The file is `<data>/user/token`: a directory only this account may enter, a file only it
-//! may read, written at each start before the port is listened on. The command line reads it
-//! only with `WORKRIVER_USER=1` and no `WORKRIVER_TOKEN`; there is no fallback either way.
-
-use std::ffi::OsString;
+//! The development daemon's public address and start tag for status.
 use std::fs::OpenOptions;
 use std::io::Write;
-use crate::cli::client::Direct;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use anyhow::Context;
 
-
-use anyhow::{Context, anyhow, bail};
-use subtle::ConstantTimeEq;
-use crate::store::Sqlite;
-
-use crate::access::{self, Standing};
-use crate::http::session::{CODE_LIFE, opener_name, proof_bytes};
-use crate::node::{BeforeListening, Instance};
-
-/// The marker of the user's own shell.
-pub const MARKER: &str = "WORKRIVER_USER";
-/// An agent's token, which its shell carries.
-pub const AGENT_TOKEN: &str = "WORKRIVER_TOKEN";
-
-/// Whether an environment with `marker` and `agent_token` is the user's: the marker set to
-/// `1` and no agent's token. With an agent's token it is that agent's, marker or not, and
-/// nothing of the user's is tried.
-pub fn the_users(marker: Option<OsString>, agent_token: Option<OsString>) -> anyhow::Result<()> {
-    match (marker.as_deref().and_then(|m| m.to_str()), agent_token.is_some()) {
-        (Some("1"), false) => Ok(()),
-        (Some(_), true) => bail!("this shell is an agent's: it carries {AGENT_TOKEN}, and {MARKER} with it does not make it the user's"),
-        (None, true) => bail!("this shell is an agent's ({AGENT_TOKEN} is set): it is not the user's"),
-        (_, false) => bail!("this is not the user's shell: set {MARKER}=1 in your own terminal (never in an agent's)"),
-    }
-}
-
-/// [`the_users`] of this process's environment.
-pub fn here() -> anyhow::Result<()> {
-    the_users(std::env::var_os(MARKER), std::env::var_os(AGENT_TOKEN))
-}
-
-/// The standing token's file in `data`.
-pub fn token_file(data: &Path) -> PathBuf {
-    data.join("user").join("token")
-}
-
-/// The daemon's address, written once it listens: what `open` and `status` read. It holds no
+/// The daemon's address, written once it listens: what `status` reads. It holds no
 /// credential. A start removes the one an earlier start left before it does anything else
 /// under the directory's lock ([`forget_earlier_start`]), and writes its own whole, at once.
 pub fn serving_file(data: &Path) -> PathBuf {
@@ -80,46 +36,6 @@ pub fn write_serving(data: &Path, port: u16, tag: &str) -> anyhow::Result<()> {
     std::fs::rename(&part, &file).with_context(|| format!("{} cannot be put in place", file.display()))
 }
 
-/// The instance secret's file in `data`, beside the token's (rule 2: who receives the
-/// credential): written at each start under the directory's lock, before the port is
-/// listened on.
-pub fn instance_file(data: &Path) -> PathBuf {
-    data.join("user").join("instance")
-}
-
-/// Writes `secret` to `file` in `data`'s private directory: the directory private, the file
-/// the account's alone, replaced whole.
-fn write_private(file: &Path, secret: &str) -> anyhow::Result<()> {
-    let dir = file.parent().expect("a private file is in a directory");
-    workriver_sidecar::dir::private(dir, workriver_sidecar::dir::Policy::Repair).map_err(|r| anyhow!("{} {r}", dir.display()))?;
-    let part = file.with_extension("new");
-    let _ = std::fs::remove_file(&part);
-    let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&part).with_context(|| format!("{} cannot be written", part.display()))?;
-    f.write_all(secret.as_bytes())?;
-    f.sync_all()?;
-    std::fs::rename(&part, file).with_context(|| format!("{} cannot be put in place", file.display()))?;
-    Ok(())
-}
-
-/// What `serve` does after the store is open and before it listens (rule 2 point 3): the
-/// standing token made if needed, then its file and this start's instance secret written.
-/// Sessions belong to the account and survive restarts.
-pub fn before_listening(data: PathBuf) -> BeforeListening {
-    Box::new(move |b: &'static Sqlite, instance: &Instance| {
-        let secret = access::standing(b, Standing::User).map_err(|e| anyhow!("the user's standing token cannot be made: {e}"))?;
-        write_private(&token_file(&data), secret.expose())?;
-        write_private(&instance_file(&data), instance.expose())
-    })
-}
-
-/// The standing token, read from `data`'s file, for the user's shell alone.
-pub fn read_token(data: &Path) -> anyhow::Result<String> {
-    here()?;
-    let file = token_file(data);
-    let t = std::fs::read_to_string(&file).with_context(|| format!("{} cannot be read: has `serve` started on {}?", file.display(), data.display()))?;
-    Ok(t.trim().to_string())
-}
-
 /// What `data` says of its daemon.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Daemon {
@@ -133,7 +49,7 @@ pub enum Daemon {
 
 /// What `data` says of its daemon: the directory marked held (`super::Held`, probed with a
 /// shared lock on the directory itself: never the lock a start claims), and the address file
-/// its start wrote. Who listens there is not known by this: [`open`] has the listener prove it.
+/// its start wrote.
 pub fn daemon(data: &Path) -> anyhow::Result<Daemon> {
     let held = match std::fs::File::open(data) {
         Ok(f) => match f.try_lock_shared() {
@@ -159,83 +75,8 @@ pub fn daemon(data: &Path) -> anyhow::Result<Daemon> {
 }
 
 /// Whether `shown` (a listener's answer, hex) is this start's proof for `port` and `nonce`:
-/// decoded to its 32 bytes and compared in constant time.
-fn proved(shown: Option<&str>, secret: &str, port: u16, nonce: &str) -> bool {
-    let expected = proof_bytes(secret, port, nonce);
-    shown.and_then(crate::ids::unhex).is_some_and(|got| got.len() == expected.len() && bool::from(got.as_slice().ct_eq(&expected)))
-}
 
-/// A one-time code from the daemon on `data` at `port`, for the standing `token`: on one
-/// connection, the listener first proves it is this start (the instance secret the lock's
-/// present holder wrote, hashed with the port and a nonce of ours); only then is the token
-/// sent. An old address file, or another listener on that port, gets the nonce and nothing
-/// else.
-fn code(data: &Path, port: u16, token: &str) -> anyhow::Result<String> {
-    let secret = std::fs::read_to_string(instance_file(data)).with_context(|| format!("{} cannot be read", instance_file(data).display()))?;
-    let mut n = [0u8; 32];
-    crate::ids::random(&mut n);
-    let nonce = crate::ids::hex(&n);
-    let mut c = Direct::open(port)?;
-    let (status, body) = c.ask(&format!("GET /api/instance?nonce={nonce} HTTP/1.1"), port)?;
-    let shown: Option<String> = (status == 200).then(|| serde_json::from_slice::<serde_json::Value>(&body).ok()).flatten().and_then(|v| v["proof"].as_str().map(str::to_string));
-    if !proved(shown.as_deref(), secret.trim(), port, &nonce) {
-        bail!("the listener on 127.0.0.1:{port} is not the daemon that holds {}: the token was not sent", data.display());
-    }
-    let (status, body) = c.ask(&format!("POST /api/codes HTTP/1.1\r\nAuthorization: Bearer {token}\r\nConnection: close"), port)?;
-    if status != 200 {
-        bail!("the daemon gave no code (status {status})");
-    }
-    let body: serde_json::Value = serde_json::from_slice(&body).map_err(|e| anyhow!("the daemon's answer cannot be read: {e}"))?;
-    Ok(body["code"].as_str().ok_or_else(|| anyhow!("the daemon's answer has no code"))?.to_string())
-}
-
-/// What `open` got: the page's address with the code in its fragment, and the code.
-pub struct Opened {
-    pub address: String,
-    pub code: String,
-}
-
-/// `open --data <dir> [--print] [--port N]`: asks the daemon for a one-time code as the user
-/// and gives the page's address with the code in its fragment, which no request line and no
-/// log carries. `port` names a forward's local port instead of the daemon's own.
-pub fn open(data: &Path, port: Option<u16>) -> anyhow::Result<Opened> {
-    let token = read_token(data)?;
-    let own = match daemon(data)? {
-        Daemon::Serving { port, .. } => port,
-        Daemon::Starting => bail!("the daemon on {} is starting and does not serve yet: try again in a moment", data.display()),
-        Daemon::None => bail!("no daemon serves {}: start it with `serve`", data.display()),
-    };
-    let code = code(data, own, &token)?;
-    Ok(Opened { address: format!("http://127.0.0.1:{}/#code={code}", port.unwrap_or(own)), code })
-}
-
-/// Where the browser is sent to the address with the code (rule 2: the code is not an argument
-/// of a process): a page in the private directory, the account's alone, that sends the browser
-/// on to `address`. The opener's arguments name this file; its path holds no secret. Each
-/// `open` has its own page, named by its code ([`opener_name`]): the daemon removes it when
-/// its code is used, and each `open` removes the pages past their code's minute, never a
-/// younger one, which a browser may not have read yet.
-pub fn opener_page(data: &Path, address: &str, code: &str) -> anyhow::Result<PathBuf> {
-    let dir = data.join("user");
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for e in entries.flatten() {
-            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= CODE_LIFE);
-            if e.file_name().to_string_lossy().starts_with("open-") && old {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    let file = dir.join(format!("open-{}.html", opener_name(code)));
-    let page = format!("<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><meta http-equiv=\"refresh\" content=\"0;url={address}\"><title>workriver</title>");
-    write_private(&file, &page)?;
-    Ok(file)
-}
-
-/// `status --data <dir>`: what the sign-in page shows, and nothing more: whether the daemon
-/// serves, or holds the directory and does not serve yet (`starting`), its address, the tag of
-/// its start (public: it tells one start from another and proves nothing), and the command that
-/// signs the page in. No token, no code. A start that does not serve yet names no address and
-/// no tag: never an earlier start's.
+/// The address and public tag of the start that holds this directory.
 pub fn status(data: &Path) -> anyhow::Result<serde_json::Value> {
     let d = daemon(data)?;
     let (port, instance) = match &d {
@@ -247,118 +88,5 @@ pub fn status(data: &Path) -> anyhow::Result<serde_json::Value> {
         "starting": d == Daemon::Starting,
         "address": port.map(|p| format!("http://127.0.0.1:{p}/")),
         "instance": instance,
-        "sign_in": format!("workriver-next open --data {}", data.display()),
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{io::Read, net::TcpListener, time::{Duration,Instant}};
-
-    use super::*;
-
-    /// A listener on a free port that answers one request on one connection with `answer`,
-    /// a piece at a time with `gap` between pieces.
-    fn answering(answer: Vec<Vec<u8>>, gap: Duration) -> u16 {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let (mut c, _) = l.accept().unwrap();
-            let mut got = Vec::new();
-            let mut b = [0u8; 1024];
-            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
-                let n = c.read(&mut b).unwrap();
-                if n == 0 {
-                    return;
-                }
-                got.extend_from_slice(&b[..n]);
-            }
-            for piece in answer {
-                if c.write_all(&piece).is_err() {
-                    return;
-                }
-                std::thread::sleep(gap);
-            }
-            std::thread::sleep(Duration::from_millis(300));
-        });
-        port
-    }
-
-    fn ask(answer: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
-        let port = answering(vec![answer.to_vec()], Duration::ZERO);
-        Direct::with(port, Duration::from_secs(5))?.ask("GET / HTTP/1.1", port)
-    }
-
-    /// One answer, framed one way: a single `Content-Length`. Anything else is refused, so
-    /// that the command line and the sender never disagree where an answer ends.
-    #[test]
-    fn an_answer_framed_more_than_one_way_is_refused() {
-        assert_eq!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(), (200, b"ok".to_vec()));
-        for bad in [
-            &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nok"[..],
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok",
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\nok",
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
-            b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok",
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2, 2\r\n\r\nok",
-            b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok",
-            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
-        ] {
-            assert!(ask(bad).is_err(), "{}", String::from_utf8_lossy(bad));
-        }
-    }
-
-    #[test]
-    fn a_complete_head_over_the_limit_or_a_short_body_is_refused() {
-        let head = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX: ";
-        let limit = format!("{head}{}\r\n\r\n", "a".repeat(65536 - head.len() - 4));
-        assert_eq!(ask(limit.as_bytes()).unwrap(), (200, vec![]));
-        assert!(ask(limit.replacen("X: ", "X: b", 1).as_bytes()).is_err());
-        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n").is_err());
-        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no").is_err());
-        assert!(ask(b"HTTP/1.1 200 OK\nContent-Length: 0\n\n").is_err());
-    }
-
-    /// One deadline for the whole answer: an answer that keeps coming a byte at a time does
-    /// not hold the command line past it.
-    #[test]
-    fn a_slow_answer_ends_at_one_deadline() {
-        let mut pieces = vec![b"HTTP/1.1 200 OK\r\n".to_vec()];
-        pieces.extend((0..30).map(|_| b"X".to_vec()));
-        pieces.push(b": y\r\nContent-Length: 0\r\n\r\n".to_vec());
-        let port = answering(pieces, Duration::from_millis(100));
-        let t = Instant::now();
-        let got = Direct::with(port, Duration::from_secs(1)).unwrap().ask("GET / HTTP/1.1", port);
-        assert!(got.is_err(), "answered past its deadline: {got:?}");
-        assert!(t.elapsed() < Duration::from_millis(1800), "{:?}", t.elapsed());
-    }
-
-    /// The proof is taken only as its 32 bytes, this start's for this port and nonce.
-    #[test]
-    fn only_this_starts_proof_is_taken() {
-        let nonce = "ab".repeat(32);
-        let good = crate::http::session::proof("s", 7, &nonce);
-        assert!(proved(Some(&good), "s", 7, &nonce));
-        for bad in [crate::http::session::proof("s", 8, &nonce), crate::http::session::proof("t", 7, &nonce), good.to_uppercase(), good[..62].to_string(), format!("{good}00"), String::new()] {
-            assert!(!proved(Some(&bad), "s", 7, &nonce), "{bad}");
-        }
-        assert!(!proved(None, "s", 7, &nonce));
-    }
-
-    /// Each `open` has its own page, kept for its code's minute: a second `open` leaves the
-    /// first's page; a page older than a minute is removed at the next.
-    #[test]
-    fn each_open_keeps_its_own_page_for_its_minute() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let data = dir.path();
-        let first = opener_page(data, "http://127.0.0.1:1/#code=a", "a").unwrap();
-        let second = opener_page(data, "http://127.0.0.1:1/#code=b", "b").unwrap();
-        assert!(first.exists() && second.exists() && first != second);
-        let old = std::time::SystemTime::now() - Duration::from_secs(61);
-        std::fs::File::options().write(true).open(&first).unwrap().set_modified(old).unwrap();
-        let third = opener_page(data, "http://127.0.0.1:1/#code=c", "c").unwrap();
-        assert!(!first.exists(), "a page past its minute is removed");
-        assert!(second.exists() && third.exists());
-    }
 }

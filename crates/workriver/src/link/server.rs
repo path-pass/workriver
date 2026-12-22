@@ -81,19 +81,11 @@ impl Listener {
 /// an actor from the connection. Never include input in a parse error.
 async fn password(State(server): State<Arc<Server>>, req: Request) -> Result<axum::Json<access::password::PasswordSet>, crate::http::answer::Refusal> {
     use crate::http::answer::{BODY_MOST, BODY_WITHIN, Refusal};
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Set { name: String, password: String }
-
-    let mut types = req.headers().get_all(axum::http::header::CONTENT_TYPE).iter();
-    let media = types.next().and_then(|v| v.to_str().ok()).and_then(|v| v.split(';').next());
-    if !media.is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json")) || types.next().is_some() {
-        return Err(Refusal::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "invalid", "account.json", "expected application/json"));
-    }
+    crate::http::answer::require_json(req.headers())?;
     let invalid = || Refusal::invalid("account.invalid", "expected an account name and password");
     let bytes = tokio::time::timeout(BODY_WITHIN, axum::body::to_bytes(req.into_body(), BODY_MOST))
         .await.map_err(|_| invalid())?.map_err(|_| invalid())?;
-    let set: Set = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let set: crate::http::session::PasswordLogin = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     Ok(axum::Json(access::password::replace(&server.db, &set.name, set.password).await?))
 }
 

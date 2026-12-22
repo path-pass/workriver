@@ -61,16 +61,19 @@ pub(crate) fn page_request<B: AccessStore>(b: &B, given: &str) -> Result<Credent
     credential(b, given, true)
 }
 
-/// Issue a fresh session for one browser at sign-in.
+/// In-process fixtures without a password or a running page.
+#[cfg(feature = "stand-in")]
 pub fn sign_in<B: AccessStore>(b: &B) -> Result<Secret, Error> {
-    reaching(b, |unit| {
-        let secret = Secret::new();
-        b.new_session(O, unit, secret.expose(), &stamp(ids::now()))?;
-        Ok(secret)
-    })
+    reaching(b, |unit| issue_session(b, unit))
 }
 
-/// Sign out only this session, never the standing token.
+pub(super) fn issue_session<B: AccessStore>(b: &B, unit: &mut B::Unit<'_>) -> Result<Secret, Error> {
+    let secret = Secret::new();
+    b.new_session(O, unit, secret.expose(), &stamp(ids::now()))?;
+    Ok(secret)
+}
+
+/// Sign out only this session.
 pub fn sign_out<B: AccessStore>(b: &B, secret: &str) -> Result<bool, Error> {
     reaching(b, |unit| {
         let Some(t) = token::<B>(B::view(unit), secret, ids::now())? else { return Ok(false) };

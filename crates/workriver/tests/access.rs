@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use node::*;
 use workriver::access::chat::{self, Addressee, Channel, Place, PlaceFacts, Places, Quiet, Recipient, Routed, Scope};
-use workriver::access::{self, AccessChanged, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Standing, Thing, Who};
+use workriver::access::{self, AccessChanged, AgentRow, BlindTask, Bound, Caller, Connection, End, Error, Principal, Role, Sight, Thing, Who};
 use workriver::ids::{AgentId, Fresh, IntentId, ProjectId, TaskId};
 use workriver_unit::Backend;
 
@@ -20,26 +20,12 @@ fn not_authenticated<T: std::fmt::Debug>(r: Result<T, Error>, says: &str) {
 }
 
 #[test]
-fn the_user_s_standing_token_is_made_once_and_gives_the_user() {
-    let n = Node::new(A);
-    let first = access::standing(n.b, Standing::User).unwrap();
-    let again = access::standing(n.b, Standing::User).unwrap();
-    assert_eq!(first, again);
-    assert_eq!(first.expose().len(), 64);
-    // Never printed: its Debug shows nothing of it.
-    assert!(!format!("{first:?}").contains(first.expose()));
-    let c = access::authenticate(n.b, first.expose()).unwrap();
-    assert_eq!(c.bound(), &Bound::User);
-    assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
-}
-
-#[test]
 fn tokens_are_local_records_and_are_noticed() {
     let n = Node::new(A);
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = Arc::clone(&seen);
     access::watch(n.b, Box::new(move |c: AccessChanged| s.lock().unwrap().push(c)));
-    access::standing(n.b, Standing::User).unwrap();
+    access::sign_in(n.b).unwrap();
     n.agent_token(&agent(Role::Worker, &ProjectId::new(), Some(&IntentId::new()), &n.me));
     assert_eq!(*seen.lock().unwrap(), vec![AccessChanged { tokens: true, account: false }; 2]);
 }
@@ -102,10 +88,8 @@ fn a_new_generation_or_a_close_ends_the_tokens_with_the_reason() {
 #[test]
 fn only_an_agent_s_or_a_sidecar_s_token_is_issued_per_generation() {
     let n = Node::new(A);
-    for bound in [Bound::User, Bound::Session] {
-        let r = n.b.write(|u| access::issue(n.b, u, &bound));
-        assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
-    }
+    let r = n.b.write(|u| access::issue(n.b, u, &Bound::Session));
+    assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
 }
 
 #[test]
@@ -385,28 +369,21 @@ fn ids_made_one_after_another_sort_in_that_order() {
     assert_eq!(ids, sorted);
 }
 
-/// The session row gives the user until sign-out. The standing token
-/// is independent of that session.
 #[test]
 fn a_session_is_the_user_until_it_is_signed_out() {
     let n = Node::new(A);
-    let standing = access::standing(n.b, Standing::User).unwrap();
     let session = access::sign_in(n.b).unwrap();
-    assert_ne!(session, standing);
-    assert_ne!(access::sign_in(n.b).unwrap(), session, "each sign-in is its own session");
+    assert_eq!(session.expose().len(), 64);
+    assert!(!format!("{session:?}").contains(session.expose()));
+    let other = access::sign_in(n.b).unwrap();
+    assert_ne!(other, session, "each sign-in is its own session");
     let c = access::authenticate(n.b, session.expose()).unwrap();
     assert_eq!(c.bound(), &Bound::Session);
     assert_eq!(n.bind(&Caller::new(c, Connection::default(), n.facts)), Ok(Who::User));
-    // The standing token stays the oldest standing one, whatever sessions there are.
-    assert_eq!(access::standing(n.b, Standing::User).unwrap(), standing);
     // Signing out ends that session and no other token.
     assert!(access::sign_out(n.b, session.expose()).unwrap());
     not_authenticated(access::authenticate(n.b, session.expose()), "signed out");
-    assert!(access::authenticate(n.b, standing.expose()).is_ok());
-    // The standing token is not a session: it is not signed out.
-    assert!(matches!(access::sign_out(n.b, standing.expose()), Err(Error::Invalid(_))));
-    assert!(access::authenticate(n.b, standing.expose()).is_ok());
-    // A session already ended, or none, ends nothing.
+    assert!(access::authenticate(n.b, other.expose()).is_ok());
     assert!(!access::sign_out(n.b, session.expose()).unwrap());
 }
 

@@ -2,8 +2,8 @@
 //! `workriver-next serve` process on a temporary data directory with made-up records, every
 //! request a plain HTTP/1.1 exchange on loopback, so that each header sent and answered is
 //! the test's own. The records are written before the daemon starts, through the owners'
-//! functions (tests/node/world.rs); the callers are the user (the standing token in the
-//! daemon's file, or a page's session), the project's manager, a worker of an intent and a
+//! functions (tests/node/world.rs); the callers are the user (a page's session),
+//! the project's manager, a worker of an intent and a
 //! blind reviewer, each by its own token.
 
 mod node;
@@ -88,20 +88,21 @@ impl Serve {
     fn command(data: &Path) -> Command {
         let mut cmd = Command::new(EXE);
         cmd.args(["serve", "--data"]).arg(data).args(["--port", "0"]);
-        cmd.env("RUST_LOG", "debug").env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN");
+        cmd.env("RUST_LOG", "debug").env_remove("WORKRIVER_TOKEN");
         cmd.env("SHELL", node::login_shell(data.parent().unwrap(), ""));
         cmd
     }
 
     /// `serve` on `data` as the user, once it says it serves.
     fn start(data: &Path) -> Serve {
-        Serve::with(data, &[("WORKRIVER_USER", "1")]).unwrap_or_else(|e| panic!("serve did not start: {e}"))
+        Serve::with(data, &[]).unwrap_or_else(|e| panic!("serve did not start: {e}"))
     }
 
-    /// `serve` on `data` with `env` (and none of this process's markers), or what it said
-    /// when it ended first.
+    /// Prepare the account after the service starts. Restarts use with_log directly.
     fn with(data: &Path, env: &[(&str, &str)]) -> Result<Serve, String> {
-        Self::with_log(data, env, None)
+        let s = Self::with_log(data, env, None)?;
+        account::prepare(&s);
+        Ok(s)
     }
 
     fn with_log(data: &Path, env: &[(&str, &str)], lines: Option<std::sync::mpsc::Sender<String>>) -> Result<Serve, String> {
@@ -114,11 +115,6 @@ impl Serve {
             Some(lines) => served::Pair::with_log(cmd, data, &log, deadline, None, data, false, Some(lines)),
         }?;
         Ok(Serve { pair, stopped: None })
-    }
-
-    /// The user's standing token, as the daemon wrote it.
-    fn standing(&self) -> String {
-        std::fs::read_to_string(self.data.join("user/token")).unwrap().trim().to_string()
     }
 }
 
@@ -139,7 +135,7 @@ impl Drop for Serve {
 /// `workriver-next <args>` with `env` and none of this process's markers: its exit, stdout
 /// and stderr.
 fn run(args: &[&str], env: &[(&str, &str)]) -> (bool, String, String) {
-    let out = Command::new(EXE).args(args).env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").envs(env.iter().copied()).output().unwrap();
+    let out = Command::new(EXE).args(args).env_remove("WORKRIVER_TOKEN").envs(env.iter().copied()).output().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
@@ -395,12 +391,8 @@ fn settled(s: &Serve, user: &str, id: &AgentId, recorded: u32) -> String {
     }
 }
 
-/// A page's session: a code from `open`, exchanged.
 fn session(s: &Serve) -> String {
-    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &[("WORKRIVER_USER", "1")]);
-    assert!(good, "{err}");
-    let code = out.trim().split("#code=").nth(1).unwrap().to_string();
-    let a = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
+    let a = request(s.port, "POST", "/api/sign-in", &[], Some(&account::body()));
     ok(a)["token"].as_str().unwrap().to_string()
 }
 
@@ -455,25 +447,6 @@ fn keys(v: &Value) -> BTreeSet<String> {
     v.as_object().unwrap().keys().cloned().collect()
 }
 
-// --- rule 2: the user's standing ---
-
-#[test]
-fn the_first_start_makes_the_users_token_and_its_file() {
-    let dir = TempDir::new().unwrap();
-    let data = dir.path().join("data");
-    empty(&data);
-    let s = Serve::start(&data);
-    let file = data.join("user/token");
-    let token = s.standing();
-    assert_eq!(token.len(), 64);
-    assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
-    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-    assert_eq!(std::fs::metadata(data.join("user")).unwrap().permissions().mode() & 0o777, 0o700);
-    // It is the table's: it is the user.
-    let me = ok(get(s.port, "/api/session", &token));
-    assert_eq!(me["user"], json!(true));
-}
-
 #[test]
 fn a_token_not_in_the_table_is_nobody() {
     let (_fx, s, _) = served();
@@ -490,129 +463,6 @@ fn a_token_not_in_the_table_is_nobody() {
     }
 }
 
-#[test]
-fn the_command_line_reads_it_only_with_the_marker() {
-    let (_fx, s, _) = served();
-    let data = s.data.to_str().unwrap();
-    let open = |env: &[(&str, &str)]| run(&["open", "--data", data, "--print"], env);
-    let (good, out, _) = open(&[("WORKRIVER_USER", "1")]);
-    assert!(good);
-    assert!(out.trim().starts_with(&format!("http://127.0.0.1:{}/#code=", s.port)), "{out}");
-    for env in [&[][..], &[("WORKRIVER_USER", "0")][..], &[("WORKRIVER_USER", "yes")][..]] {
-        let (good, out, err) = open(env);
-        assert!(!good && out.is_empty(), "{env:?}: {out}");
-        assert!(err.contains("not the user's shell"), "{env:?}: {err}");
-    }
-}
-
-#[test]
-fn with_an_agents_token_nothing_of_the_users_is_tried() {
-    let (fx, s, _) = served();
-    let data = s.data.to_str().unwrap();
-    // Unreadable, the file would say so if it were tried.
-    let file = fx.data.join("user/token");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-    for env in [&[("WORKRIVER_TOKEN", fx.worker.as_str())][..], &[("WORKRIVER_TOKEN", fx.worker.as_str()), ("WORKRIVER_USER", "1")][..]] {
-        let (good, out, err) = run(&["open", "--data", data, "--print"], env);
-        assert!(!good && out.is_empty());
-        assert!(err.contains("agent's") && !err.contains("cannot be read"), "{err}");
-    }
-    let (_, _, err) = run(&["open", "--data", data, "--print"], &[("WORKRIVER_TOKEN", "x"), ("WORKRIVER_USER", "1")]);
-    assert!(err.contains("this shell is an agent's"), "both set: {err}");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-}
-
-#[test]
-fn a_code_is_used_once_and_ends_in_a_minute() {
-    // The minute is the unit test's (`http::session`, a code past 60 s on a set clock); here,
-    // once, through the daemon.
-    let (_fx, s, _) = served();
-    let user = s.standing();
-    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
-    let exchange = || request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
-    assert_eq!(exchange().status, 200);
-    let again = exchange();
-    assert_eq!((again.status, again.code().as_str()), (401, "http.bad_code"));
-}
-
-#[test]
-fn the_code_is_in_no_request_line_and_no_log() {
-    let (_fx, s, _) = served();
-    let (_, out, _) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &[("WORKRIVER_USER", "1")]);
-    let address = out.trim();
-    let (before, code) = address.split_once("#code=").unwrap();
-    // Only in the fragment, which a browser never sends: the request line is the path.
-    assert_eq!(before, format!("http://127.0.0.1:{}/", s.port));
-    let token = ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())))["token"].as_str().unwrap().to_string();
-    ok(get(s.port, "/api/session", &token));
-    // The sidecar's route belongs to the machine listener alone.
-    let refused = get(s.port, "/api/sidecar", &token);
-    assert_eq!(refused.status, 404, "{}", refused.body);
-    let log = s.log();
-    assert!(!log.is_empty(), "the daemon logs at debug");
-    for secret in [code, token.as_str(), s.standing().as_str()] {
-        assert!(!log.contains(secret), "a secret in the log");
-    }
-}
-
-#[test]
-fn a_first_serve_on_a_new_directory_makes_the_token_then_serves() {
-    let dir = TempDir::new().unwrap();
-    let data = dir.path().join("new");
-    empty(&data);
-    let s = Serve::start(&data);
-    // Made, written, and the daemon listens with it.
-    let token = s.standing();
-    let me = ok(get(s.port, "/api/session", &token));
-    assert_eq!(me["user"], json!(true));
-    // The user, this machine and the version: nothing names a machine that serves the page.
-    assert_eq!(keys(&me), BTreeSet::from(["machine".to_string(), "user".to_string(), "version".to_string()]));
-    assert_eq!(keys(&me["machine"]), BTreeSet::from(["id".to_string(), "name".to_string()]));
-    assert!(s.log().contains("serving") || s.port != 0);
-}
-
-#[test]
-fn on_an_old_one_the_same() {
-    let dir = TempDir::new().unwrap();
-    let data = dir.path().join("old");
-    empty(&data);
-    let first = Serve::start(&data);
-    let token = first.standing();
-    drop(first);
-    let again = Serve::start(&data);
-    assert_eq!(again.standing(), token, "the table's standing token, written again");
-    assert_eq!(ok(get(again.port, "/api/session", &token))["user"], json!(true));
-}
-
-#[test]
-fn in_an_agents_environment_it_touches_nothing() {
-    let dir = TempDir::new().unwrap();
-    for (n, env) in [&[("WORKRIVER_TOKEN", "x"), ("WORKRIVER_USER", "1")][..], &[("WORKRIVER_TOKEN", "x")][..], &[][..]].into_iter().enumerate() {
-        let data = dir.path().join(format!("d{n}"));
-        let err = Serve::with(&data, env).err().expect("refused");
-        assert!(err.contains("agent's") || err.contains("not the user's shell"), "{err}");
-        assert!(!data.exists(), "{env:?}: the directory was touched");
-    }
-}
-
-#[test]
-fn the_exchange_answers_the_sessions_token_once() {
-    let (_fx, s, _) = served();
-    let user = s.standing();
-    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
-    let first = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
-    let body = ok(first);
-    assert_eq!(keys(&body), BTreeSet::from(["token".to_string()]));
-    let token = body["token"].as_str().unwrap();
-    assert_ne!(token, user, "a session is its own token");
-    assert_eq!(ok(get(s.port, "/api/session", token))["user"], json!(true));
-    let second = request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string()));
-    assert_eq!(second.status, 401);
-    assert!(second.json().get("token").is_none());
-    // A body that is not one code is refused as not valid.
-    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some("{\"code\": 1}")).status, 422);
-}
-
 /// Every protected page route, as a request with no session.
 fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
     let (p, i, t, m, a) = (fx.w.project.as_str(), fx.team.intent.as_str(), fx.implement.as_str(), fx.w.n.me.as_str(), fx.w.manager.id.as_str());
@@ -622,7 +472,6 @@ fn every_route(fx: &Fx) -> Vec<(&'static str, String)> {
     vec![
         ("GET", "/api/session".into()),
         ("GET", "/api/brief".into()),
-        ("POST", "/api/codes".into()),
         ("POST", "/api/sign-out".into()),
         ("GET", "/api/projects".into()),
         ("POST", "/api/projects".into()),
@@ -726,26 +575,24 @@ fn no_session_no_answer() {
         assert_eq!(a.status, 401, "{method} {path}: {}", a.body);
         assert_eq!(a.json()["refused"]["kind"], json!("not_authenticated"), "{method} {path}");
     }
-    // Public: the shell and the exchange (which refuses a code it did not give, not the caller).
     assert_eq!(request(s.port, "GET", "/", &[], None).status, 200);
-    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": "0".repeat(64)}).to_string())).code(), "http.bad_code");
+    assert_eq!(request(s.port, "POST", "/api/sign-in", &[], Some(&account::body())).status, 200);
 }
 
 #[test]
 fn no_answer_sets_a_cookie_and_none_is_read() {
     let (fx, s, token) = served();
-    let user = s.standing();
+    let user = session(&s);
     // A cookie carrying a good token is nobody: only the header is read.
     for cookie in [format!("session={token}"), format!("workriver={user}"), token.clone()] {
         let a = request(s.port, "GET", "/api/session", &[("Cookie", &cookie)], None);
         assert_eq!(a.status, 401, "{cookie}");
     }
-    let mut answers = vec![request(s.port, "GET", "/", &[], None), request(s.port, "POST", "/api/sign-in", &[], Some("{\"code\":\"x\"}"))];
+    let mut answers = vec![request(s.port, "GET", "/", &[], None), request(s.port, "POST", "/api/sign-in", &[], Some("{\"name\":\"case\",\"password\":\"wrong\"}"))];
     for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
         answers.push(request(s.port, method, &path, &[("Authorization", &format!("Bearer {token}"))], None));
     }
-    let code = ok(post(s.port, "/api/codes", &user, &json!({})))["code"].as_str().unwrap().to_string();
-    answers.push(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())));
+    answers.push(request(s.port, "POST", "/api/sign-in", &[], Some(&account::body())));
     for a in answers {
         assert!(a.header("set-cookie").is_none(), "{} {}", a.status, a.body);
     }
@@ -758,22 +605,16 @@ fn a_signed_out_token_is_nobody() {
     assert_eq!(out["signed_out"], json!(true));
     let a = get(s.port, "/api/session", &token);
     assert_eq!(a.status, 401);
-    // The user's standing token is not a session and stays.
-    assert_eq!(ok(get(s.port, "/api/session", &s.standing()))["user"], json!(true));
 }
 
 #[test]
-fn a_forwarded_port_signs_in_by_its_own_code() {
+fn a_forwarded_port_signs_in_by_password() {
     let (_fx, s, _) = served();
     let forward = 50_123u16;
-    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print", "--port", &forward.to_string()], &[("WORKRIVER_USER", "1")]);
-    assert!(good, "{err}");
-    let (address, code) = out.trim().split_once("#code=").unwrap();
-    assert_eq!(address, format!("http://127.0.0.1:{forward}/"));
     // Through the forward the browser names its local port: the daemon answers any loopback
     // port in `Host`.
     let host = format!("127.0.0.1:{forward}");
-    let a = request(s.port, "POST", "/api/sign-in", &[("Host", &host)], Some(&json!({"code": code}).to_string()));
+    let a = request(s.port, "POST", "/api/sign-in", &[("Host", &host)], Some(&account::body()));
     let token = ok(a)["token"].as_str().unwrap().to_string();
     assert_eq!(ok(request(s.port, "GET", "/api/session", &[("Host", &host), ("Authorization", &format!("Bearer {token}"))], None))["user"], json!(true));
 }
@@ -801,7 +642,7 @@ fn no_cross_origin_header_is_sent() {
     let mut answers = vec![
         request(s.port, "OPTIONS", "/api/session", &[("Origin", "http://evil.example"), ("Access-Control-Request-Method", "GET"), ("Access-Control-Request-Headers", "authorization")], None),
         request(s.port, "GET", "/", &origin, None),
-        request(s.port, "POST", "/api/sign-in", &origin, Some("{\"code\":\"x\"}")),
+        request(s.port, "POST", "/api/sign-in", &origin, Some("{\"name\":\"case\",\"password\":\"wrong\"}")),
     ];
     for (method, path) in every_route(&fx).into_iter().filter(|(m, p)| *m == "GET" && p != "/api/changes") {
         answers.push(request(s.port, method, &path, &origin, None));
@@ -837,16 +678,15 @@ fn every_api_answer_names_the_build_the_stream_names() {
 }
 
 #[test]
-fn status_says_only_what_the_sign_in_page_shows() {
+fn status_reports_the_address_and_start_tag() {
     let (_fx, s, _) = served();
-    let user = s.standing();
+    let user = session(&s);
     let data = s.data.to_str().unwrap().to_string();
     let data = data.as_str();
-    // No marker needed: it reads no credential.
     let (good, out, err) = run(&["status", "--data", data], &[]);
     assert!(good, "{err}");
     let v: Value = serde_json::from_str(out.trim()).unwrap();
-    assert_eq!(keys(&v), BTreeSet::from(["address".to_string(), "instance".to_string(), "serving".to_string(), "sign_in".to_string(), "starting".to_string()]));
+    assert_eq!(keys(&v), BTreeSet::from(["address".to_string(), "instance".to_string(), "serving".to_string(), "starting".to_string()]));
     assert_eq!((v["serving"].clone(), v["starting"].clone()), (json!(true), json!(false)));
     assert_eq!(v["address"], json!(format!("http://127.0.0.1:{}/", s.port)));
     // The tag of this start: 16 bytes, in hex.
@@ -1220,7 +1060,7 @@ fn posted_answer(port: u16, token: &str, intent: &str) -> Answer {
 fn nothing_is_written_into_the_html() {
     let (_fx, s, token) = served();
     let before = request(s.port, "GET", "/", &[], None).body;
-    let user = s.standing();
+    let user = session(&s);
     let with = request(s.port, "GET", "/", &[("Authorization", &format!("Bearer {token}"))], None).body;
     assert_eq!(before, with, "the same bytes to everyone");
     let built = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/web/dist/next.html"));
@@ -1574,133 +1414,6 @@ fn card_of(fx: &Fx, t: &TaskId) -> String {
     store(fx).query_row("SELECT id FROM message WHERE record_kind = 'task' AND record_id = ?1 ORDER BY created_at LIMIT 1", [t.as_str()], |r| r.get(0)).unwrap_or_else(|e| panic!("no card of task {}: {e}", t.as_str()))
 }
 
-// --- rule 2: the user's credential ---
-
-#[test]
-fn the_command_line_goes_to_the_daemon_directly_and_logs_nothing_of_it() {
-    let (_fx, s, _) = served();
-    let proxy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    proxy.set_nonblocking(true).unwrap();
-    let url = format!("http://127.0.0.1:{}", proxy.local_addr().unwrap().port());
-    let mut env: Vec<(&str, &str)> = vec![("WORKRIVER_USER", "1"), ("RUST_LOG", "trace"), ("NO_PROXY", ""), ("no_proxy", "")];
-    for k in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
-        env.push((k, url.as_str()));
-    }
-    let (good, out, err) = run(&["open", "--data", s.data.to_str().unwrap(), "--print"], &env);
-    assert!(good, "{err}");
-    assert!(matches!(proxy.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "the proxy the environment names was asked");
-    let code = out.trim().split("#code=").nth(1).unwrap();
-    for secret in [code, s.standing().as_str()] {
-        assert!(!err.contains(secret), "a secret on the command line's log: {err}");
-    }
-}
-
-/// A listener on its own port that keeps every byte a client sent it; `answer` is given each
-/// read and may write back.
-fn listener(answer: impl Fn(&[u8], &mut TcpStream) + Send + Sync + 'static) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
-    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = l.local_addr().unwrap().port();
-    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let kept = std::sync::Arc::clone(&heard);
-    let answer = std::sync::Arc::new(answer);
-    std::thread::spawn(move || {
-        for c in l.incoming().map_while(Result::ok) {
-            let (kept, answer) = (std::sync::Arc::clone(&kept), std::sync::Arc::clone(&answer));
-            std::thread::spawn(move || {
-                let mut c = c;
-                c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-                let mut b = [0u8; 4096];
-                while let Ok(n) = c.read(&mut b) {
-                    if n == 0 {
-                        break;
-                    }
-                    kept.lock().unwrap().extend_from_slice(&b[..n]);
-                    answer(&b[..n], &mut c);
-                }
-            });
-        }
-    });
-    (port, heard)
-}
-
-#[test]
-fn the_token_goes_only_to_the_listener_that_proved_this_start() {
-    let (_fx, s, _) = served();
-    let token = s.standing();
-    let data = s.data.to_str().unwrap().to_string();
-    let file = workriver::dev::user::serving_file(&s.data);
-    let open = || run(&["open", "--data", &data, "--print"], &[("WORKRIVER_USER", "1")]);
-    let heard_nothing = |heard: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>| {
-        let text = String::from_utf8_lossy(&heard.lock().unwrap()).into_owned();
-        assert!(text.contains("/api/instance"), "the listener was asked to prove itself: {text}");
-        assert!(!text.contains(&token) && !text.contains("Authorization") && !text.contains("/api/codes"), "{text}");
-    };
-    // A relay to the daemon, on another port: what it passes on proves the daemon's port, not
-    // its own.
-    let daemon = s.port;
-    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    // A plain forward: one upstream per client connection.
-    let relay = {
-        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
-        let kept = std::sync::Arc::clone(&heard);
-        std::thread::spawn(move || {
-            for c in l.incoming().map_while(Result::ok) {
-                let kept = std::sync::Arc::clone(&kept);
-                let up = TcpStream::connect(("127.0.0.1", daemon)).unwrap();
-                let (mut down_w, mut up_r) = (c.try_clone().unwrap(), up.try_clone().unwrap());
-                std::thread::spawn(move || {
-                    let _ = std::io::copy(&mut up_r, &mut down_w);
-                });
-                std::thread::spawn(move || {
-                    let (mut c, mut up) = (c, up);
-                    let mut b = [0u8; 4096];
-                    while let Ok(n) = c.read(&mut b) {
-                        if n == 0 {
-                            break;
-                        }
-                        // The other thread can return the reply as soon as we forward the request.
-                        kept.lock().unwrap().extend_from_slice(&b[..n]);
-                        if up.write_all(&b[..n]).is_err() {
-                            break;
-                        }
-                    }
-                });
-            }
-        });
-        port
-    };
-    std::fs::write(&file, relay.to_string()).unwrap();
-    let (good, out, err) = open();
-    assert!(!good && out.is_empty(), "{out}");
-    assert!(err.contains("not the daemon"), "{err}");
-    heard_nothing(&heard);
-    // A listener that answers a proof of its own making.
-    let (fake, heard) = listener(|got, c| {
-        if got.windows(4).any(|w| w == b"\r\n\r\n") {
-            let body = json!({"proof": "0".repeat(64)}).to_string();
-            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
-        }
-    });
-    std::fs::write(&file, fake.to_string()).unwrap();
-    let (good, _, err) = open();
-    assert!(!good && err.contains("not the daemon"), "{err}");
-    heard_nothing(&heard);
-    // The daemon's own port: it proves this start, and gives a code.
-    std::fs::write(&file, s.port.to_string()).unwrap();
-    let (good, out, err) = open();
-    assert!(good && out.contains("#code="), "{err}");
-    // Once the daemon ended, its address file names nobody: a listener on that port hears
-    // nothing.
-    let port = s.port;
-    drop(s);
-    let after = TcpListener::bind(("127.0.0.1", port)).unwrap();
-    after.set_nonblocking(true).unwrap();
-    let (good, _, err) = open();
-    assert!(!good && err.contains("no daemon serves"), "{err}");
-    assert!(matches!(after.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "the old port was asked");
-}
-
 #[test]
 fn a_session_survives_a_restart() {
     let dir = TempDir::new().unwrap();
@@ -1709,54 +1422,15 @@ fn a_session_survives_a_restart() {
     let first = Serve::start(&data);
     let page = session(&first);
     ok(get(first.port, "/api/session", &page));
-    let standing = first.standing();
     drop(first);
-    let again = Serve::start(&data);
+    let again = Serve::with_log(&data, &[], None).unwrap();
     assert_eq!(ok(get(again.port, "/api/session", &page))["user"], json!(true));
-    assert_eq!(ok(get(again.port, "/api/session", &standing))["user"], json!(true));
-    // Another browser still signs in by its own code.
     ok(get(again.port, "/api/session", &session(&again)));
 }
 
-/// Each `open` has its own page, kept until its code is used: a second `open` leaves the
-/// first's page for a browser that has not read it yet; the exchange of a code removes its
-/// page, and only its.
 #[test]
-fn each_open_has_its_own_page_until_its_code_is_used() {
-    let (_fx, s, _) = served();
-    let bin = TempDir::new().unwrap();
-    let log = bin.path().join("opened");
-    for name in ["open", "xdg-open"] {
-        let f = bin.path().join(name);
-        std::fs::write(&f, format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", log.display())).unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap());
-    for _ in 0..2 {
-        let (good, _, err) = run(&["open", "--data", s.data.to_str().unwrap()], &[("WORKRIVER_USER", "1"), ("PATH", &path)]);
-        assert!(good, "{err}");
-    }
-    let pages: Vec<PathBuf> = std::fs::read_to_string(&log).unwrap().lines().map(PathBuf::from).collect();
-    assert_eq!(pages.len(), 2);
-    assert!(pages[0] != pages[1] && pages.iter().all(|p| p.exists()), "an open removed another's page: {pages:?}");
-    let text = std::fs::read_to_string(&pages[0]).unwrap();
-    let code = text.split("#code=").nth(1).and_then(|c| c.split('"').next()).unwrap().to_string();
-    ok(request(s.port, "POST", "/api/sign-in", &[], Some(&json!({"code": code}).to_string())));
-    assert!(!pages[0].exists(), "the used code's page stays");
-    assert!(pages[1].exists(), "another code's page went with it");
-}
-
-#[test]
-fn only_the_standing_token_issues_a_code() {
+fn logout_before_write_refuses() {
     let (fx, s, page) = served();
-    let user = s.standing();
-    let a = post(s.port, "/api/codes", &page, &json!({}));
-    assert_eq!((a.status, a.code().as_str()), (403, "http.only_the_standing_token"));
-    for agent in [&fx.manager, &fx.worker] {
-        assert_eq!(post(s.port, "/api/codes", agent, &json!({})).status, 403);
-    }
-    assert!(ok(post(s.port, "/api/codes", &user, &json!({})))["code"].is_string());
-    // Signed out, a session's write is refused too.
     ok(post(s.port, "/api/sign-out", &page, &json!({})));
     let a = post(s.port, &format!("/api/projects/{}/edit", fx.w.project.as_str()), &page, &json!({"title": "late"}));
     assert_eq!(a.status, 401, "{}", a.body);
@@ -2978,7 +2652,7 @@ fn check_old_git(version: &str, unknown: &str) {
     let r = repo(&fx);
     let home = TempDir::new().unwrap();
     let path = format!("{}:{}", home.path().display(), std::env::var("PATH").unwrap());
-    let s = Serve::with(&fx.data, &[("WORKRIVER_USER", "1"), ("HOME", home.path().to_str().unwrap()), ("PATH", &path), ("LC_ALL", "zh_CN.UTF-8")]).unwrap();
+    let s = Serve::with(&fx.data, &[("HOME", home.path().to_str().unwrap()), ("PATH", &path), ("LC_ALL", "zh_CN.UTF-8")]).unwrap();
     let user = session(&s);
     let line = format!("/api/lines/{}", fx.line.as_str());
     let first = ok(get(s.port, &format!("{line}/diff?limit=1"), &user));
@@ -3461,7 +3135,7 @@ fn kept_needs_its_own_credential_and_distinguishes_a_failed_connection() {
     assert!(kept(port,&fx.teamlead,&["1"],1).contains("refused"));
     kept(port,&fx.teamlead,&["0"],2);
     let out = Command::new(env!("CARGO_BIN_EXE_workriver")).arg("kept")
-        .env_remove("WORKRIVER_TOKEN").env("WORKRIVER_USER","1").env("WORKRIVER_HOME",&fx.data)
+        .env_remove("WORKRIVER_TOKEN").env("WORKRIVER_HOME",&fx.data)
         .env("WORKRIVER_PORT",s.port.to_string()).output().unwrap();
     assert_eq!(out.status.code(),Some(2));
     assert!(String::from_utf8(out.stderr).unwrap().contains("this command is for an agent workriver started; the user acts on the page"));
@@ -4624,7 +4298,8 @@ fn an_agents_output_is_r13s_the_user_and_its_intents_teamlead() {
 fn observed() -> (Fx, Serve, String, std::sync::mpsc::Receiver<String>) {
     let fx = with_dirs();
     let (tx, rx) = std::sync::mpsc::channel();
-    let s = Serve::with_log(&fx.data, &[("WORKRIVER_USER", "1")], Some(tx)).unwrap();
+    let s = Serve::with_log(&fx.data, &[], Some(tx)).unwrap();
+    account::prepare(&s);
     let (fx, s, user) = settled_fx(fx, s);
     rx.try_iter().for_each(drop);
     (fx, s, user, rx)

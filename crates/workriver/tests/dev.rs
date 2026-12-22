@@ -59,7 +59,7 @@ impl Serve {
     fn command(data: &Path, port: u16) -> Command {
         let mut cmd = Command::new(EXE);
         cmd.args(["serve", "--data"]).arg(data).args(["--port", &port.to_string()]);
-        cmd.env("RUST_LOG", "info").env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN");
+        cmd.env("RUST_LOG", "info").env_remove("WORKRIVER_TOKEN");
         cmd.env("SHELL", node::login_shell(data.parent().unwrap(), ""));
         cmd
     }
@@ -167,7 +167,7 @@ fn both_entries_report_the_file_and_the_bad_field_without_rewriting_it() {
     let path = data.join("workriver.json");
     let reject = |role: &str, field: &str| {
         let mut child = Command::new(EXE).args([role, "--data"]).arg(&data)
-            .env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
+            .env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""))
             .stderr(std::process::Stdio::piped()).spawn().unwrap();
         let by = Instant::now() + Duration::from_secs(10);
         while child.try_wait().unwrap().is_none() {
@@ -235,7 +235,7 @@ fn the_first_start_in_either_order_and_reopening_use_one_local_row() {
             if separate { configure(&machine, &file); }
             for start in 1..=2 {
                 let mut cmd = Command::new(EXE);
-                cmd.args(["serve", "--data"]).arg(&data).env("WORKRIVER_USER", "1").env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
+                cmd.args(["serve", "--data"]).arg(&data).env_remove("WORKRIVER_TOKEN").env("SHELL", node::login_shell(tmp.path(), ""));
                 let s = Serve::start_pair(cmd, &data, &tmp.path().join("log"), Duration::from_secs(10), None, &machine, first && start == 1).unwrap();
                 assert_eq!(s.port, port);
                 assert!(data.join("output.sqlite").is_file());
@@ -1976,18 +1976,10 @@ fn long_threads_beside(data: &Path, root: &str, roots: u32, each: u32) {
 
 /// The machine entry is for the user's own launch. It owns no public command yet.
 #[test]
-fn the_hidden_machine_entry_checks_the_user_before_touching_the_directory() {
-    let root = TempDir::new().unwrap();
-    let data = root.path().join("machine");
+fn the_machine_entry_is_hidden() {
     let help = Command::new(EXE).arg("--help").output().unwrap();
     assert!(help.status.success());
     assert!(!String::from_utf8(help.stdout).unwrap().lines().any(|l| l.trim_start().starts_with("machine ")));
-    let denied = Command::new(EXE).args(["machine", "--data"]).arg(&data)
-        .args(["--port", "0"])
-        .env_remove("WORKRIVER_USER").env_remove("WORKRIVER_TOKEN").output().unwrap();
-    assert!(!denied.status.success());
-    assert!(String::from_utf8(denied.stderr).unwrap().contains("WORKRIVER_USER"));
-    assert!(!data.exists());
 }
 #[test]
 fn seeded_output_matches_each_local_file_except_one_unsent_history() {

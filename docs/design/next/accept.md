@@ -130,11 +130,13 @@ tarball, scrubbed), `shim.rs`; it reuses the sidecar tests' stand-ins (`tests/co
   live round on the acceptance machine allows them too. The refusal control has
   neither. The live round therefore leaves open whether Claude Code's safety
   check would allow those commands under a real sign-in.
-- It signs in through the page's own sign-in (`workriver-next open --print`, then
-  `POST /api/sign-in`), makes the project, and runs the cases through the API only.
+- The rig sets a disposable password over the data socket after the first start.
+  It signs in through the page's own POST /api/sign-in, makes the project and
+  signs in again after restart. Neither password call enters the API log. The
+  scrubber knows the password and both session tokens.
 - It writes one tarball per run, named `accept-<harness>-<mode>-<run id>.tar.gz` (the run id is
   `ACCEPT_RUN_ID`, lower-case letters, digits and `-`, else the run folder's own suffix), made
-  once: a tarball of that name already there breaks the run. In it: every API exchange (the bearer never written), the output rows with
+  once: a tarball of that name already there breaks the run. In it: every subsequent API exchange (the bearer never written), the output rows with
   `raw`, the daemon's log, a summary, each case's verdict with its calls. Before packing, every
   file is scrubbed and scanned again: the key, any token or bearer, account ids (a run of
   exactly twelve digits, whatever is around it), EC2 ids (`i-`, `vol-`, `eni-`, `sg-` and the

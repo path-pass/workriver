@@ -8,14 +8,14 @@ import { BINARY, daemon, freePort, pageClient, served, type Daemon } from '../e2
 export const OUT = resolve(import.meta.dirname, '../../../.local/perf')
 
 /** The daemon to measure: `data` (PERF_DATA) served as it is, or a copy of `small`; `stop` ends all it started. */
-export async function target(data = process.env.PERF_DATA, port?: number): Promise<{ d: Pick<Daemon, 'origin' | 'code' | 'api'>; stop: () => Promise<void>; data: string; dir: string; pids?: number[]; exited?: Promise<never> }> {
+export async function target(data = process.env.PERF_DATA, port?: number): Promise<{ d: Pick<Daemon, 'origin' | 'account' | 'api'>; stop: () => Promise<void>; data: string; dir: string; pids?: number[]; exited?: Promise<never> }> {
   if (!data) {
     const d = await daemon('small')
     return { d, stop: d.stop, data: 'small (seed 1)', dir: d.data }
   }
   const binary = process.env.PERF_BINARY ?? BINARY
   const home = join(resolve(data, '..'), 'home')
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, WORKRIVER_USER: '1' }
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home }
   delete env.WORKRIVER_TOKEN
   if (port === undefined) {
     port = await freePort()
@@ -26,8 +26,12 @@ export async function target(data = process.env.PERF_DATA, port?: number): Promi
   // The run owns `data` from before its daemon starts until its stop has ended every host
   // there; a start that fails or is refused ends its own process alone (`served`).
   const run = await served(binary, data, port, env, openSync(join(OUT, 'serve.log'), 'a'), 120_000)
+  const d = await pageClient(data, origin).catch(async error => {
+    await run.stop()
+    throw error
+  })
   return {
-    d: pageClient(binary, data, home, origin),
+    d,
     data,
     dir: data,
     stop: run.stop, exited: run.exited, pids: [run.child.pid!, run.machine.pid!],

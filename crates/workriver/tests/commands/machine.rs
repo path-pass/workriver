@@ -678,6 +678,7 @@ fn another_tab_extends_a_stream() {
     let r = Rig::new();
     let start = SystemTime::now();
     let day = Duration::from_secs(86400);
+    r.rt.block_on(crate::link::client::password(&r.w.n.data.join("api.sock"), "case", "synthetic fixture phrase")).unwrap();
     let (user, mut stream) = stream_at(&r, start);
     seeded::set(start + day * 29);
     let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
@@ -693,4 +694,43 @@ fn another_tab_extends_a_stream() {
     seeded::set(start + day * 59);
     assert!(r.rt.block_on(stream.next()).is_none());
     seeded::stop();
+}
+
+#[test]
+fn other_port_cannot_act() {
+    use crate::access::password::VERIFIES;
+    use std::sync::atomic::Ordering::Relaxed;
+    if crate::alone::in_parent() { return }
+    let r = Rig::new();
+    let secret = "synthetic fixture phrase";
+    r.rt.block_on(crate::link::client::password(&r.w.n.data.join("api.sock"), "case", secret)).unwrap();
+    let page = TowerToHyperService::new(http::data_router(r.entry.clone(), r.server.clone()));
+    let input = json!({"name":"case", "password":secret}).to_string();
+    let sessions = || r.w.n.b.read(|v| Ok::<_, Fault>(
+        v.conn().query_row("SELECT count(*) FROM session", [], |row| row.get::<_, i64>(0)).unwrap()
+    )).unwrap();
+    let before = sessions();
+    let send = |media: &[&str], body: Body| {
+        let mut req = Request::builder().method("POST").uri("/api/sign-in")
+            .header("host", "localhost").header("origin", "http://localhost:8123");
+        for &m in media { req = req.header("content-type", m); }
+        r.rt.block_on(page.call(req.body(body).unwrap())).unwrap().status()
+    };
+    for media in [&[][..], &["text/plain"], &["application/x-www-form-urlencoded"], &["application/jsonx"], &["application/json", "text/plain"]] {
+        assert_eq!(send(media, Body::from(input.clone())), 415);
+    }
+    let unread = Body::from_stream(futures_util::stream::poll_fn::<Result<String, std::io::Error>, _>(
+        |_| panic!("read a non-JSON body")
+    ));
+    assert_eq!(send(&["text/plain"], unread), 415);
+    assert_eq!(VERIFIES.load(Relaxed), 0);
+    let preflight = Request::builder().method("OPTIONS").uri("/api/sign-in").header("host", "localhost")
+        .header("origin", "http://localhost:8123").header("access-control-request-method", "POST")
+        .header("access-control-request-headers", "content-type").body(Body::empty()).unwrap();
+    let reply = r.rt.block_on(page.call(preflight)).unwrap();
+    assert!(!reply.headers().contains_key("access-control-allow-origin"));
+    assert_eq!(sessions(), before);
+    assert_eq!(send(&["application/json; charset=utf-8"], Body::from(input)), 200);
+    assert_eq!(sessions(), before + 1);
+    assert_eq!(VERIFIES.load(Relaxed), 1);
 }

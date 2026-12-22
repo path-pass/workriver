@@ -1,7 +1,8 @@
-//! Setting the one account's password through the data service (permissions.md A1).
+//! Setting the one account's password (permissions.md A1) and checking it at sign-in.
 use std::sync::Arc;
-use argon2::{Argon2, PasswordHasher};
-use super::{AccessStore, Error, Fault, FaultKind, O, Why, reaching};
+use argon2::{Argon2, PasswordHasher, PasswordVerifier, password_hash};
+use subtle::ConstantTimeEq;
+use super::{AccessStore, Error, Fault, FaultKind, O, Secret, Why, reaching};
 
 pub(crate) fn check_name(name: &str) -> Result<(), Error> {
     if name.trim().is_empty() || name.contains(char::is_control) {
@@ -12,6 +13,9 @@ pub(crate) fn check_name(name: &str) -> Result<(), Error> {
 
 // Hold the permit in the blocking task even if its requester goes away.
 static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+#[cfg(test)]
+pub(crate) static VERIFIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn failed() -> Error {
     Fault::new(FaultKind::Unavailable, "could not compute the password hash").into()
@@ -25,11 +29,7 @@ fn hash(password: &str, #[cfg(test)] hold: Option<tests::Hold>) -> Result<String
 }
 
 async fn job<T: Send + 'static>(f: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
-    let permit = SLOT.acquire().await.expect("the password semaphore stays open");
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        f()
-    }).await.map_err(|_| failed())?
+    tokio::task::spawn_blocking(f).await.map_err(|_| failed())?
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -48,7 +48,9 @@ pub(crate) async fn replace<B: AccessStore + 'static>(b: &Arc<B>, name: &str, pa
     let name = name.to_owned();
     #[cfg(test)]
     let hold = tests::take_hold();
+    let permit = SLOT.acquire().await.expect("the password semaphore stays open");
     job(move || {
+        let _permit = permit;
         let hash = hash(&password, #[cfg(test)] hold.take())?;
         reaching(&*b, |unit| {
             let account = b.account(O, B::view(unit))?;
@@ -63,12 +65,50 @@ pub(crate) async fn replace<B: AccessStore + 'static>(b: &Arc<B>, name: &str, pa
     }).await
 }
 
+fn refused() -> Error {
+    Error::NotAuthenticated(Why::new("account.credentials", "Check your account name and password."))
+}
+
+pub(crate) fn name<B: AccessStore>(b: &B, view: &B::View<'_>) -> Result<String, Error> {
+    b.account(O, view)?.map(|(name, _)| name).ok_or_else(refused)
+}
+
+pub(crate) async fn login<B: AccessStore>(b: &'static B, name: String, password: String) -> Result<Secret, Error> {
+    // Only the local password command may queue. Page traffic cannot get ahead of it.
+    let permit = SLOT.try_acquire().map_err(|_| Fault::unavailable(Why::new("account.busy", "Sign-in is busy. Try again.")))?;
+    #[cfg(test)]
+    let hold = tests::take_hold();
+    job(move || {
+        let (current, hash) = b.read(|v| b.account(O, v))?.ok_or_else(refused)?;
+        let same_name = current.as_bytes().ct_eq(name.as_bytes());
+        let result = Argon2::default().verify_password(password.as_bytes(), hash.as_str());
+        #[cfg(test)]
+        VERIFIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        drop(permit);
+        match result {
+            Ok(()) if bool::from(same_name) => {}
+            Ok(()) | Err(password_hash::Error::PasswordInvalid) => return Err(refused()),
+            Err(_) => return Err(failed()),
+        }
+        #[cfg(test)]
+        if let Some(hold) = hold.take() { hold.wait(); }
+        reaching(b, |unit| {
+            // A reset between verification and this write invalidates the result.
+            if !b.account(O, B::view(unit))?.is_some_and(|(_, stored)| stored == hash) {
+                return Err(refused());
+            }
+            super::session::issue_session(b, unit)
+        })
+    }).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::access::{authenticate, sign_in, store::{Change, Port}};
     use crate::store::Sqlite;
     use argon2::{Argon2, PasswordHash, PasswordVerifier};
+    use std::sync::atomic::Ordering::Relaxed;
     use workriver_unit::Backend;
 
     const FIFTEEN: &str = " 四五六七八九十 abcde ";
@@ -100,6 +140,79 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Sqlite::open_main(dir.path()).unwrap();
         (dir, Arc::new(db))
+    }
+
+    fn credentials() -> Error {
+        Error::NotAuthenticated(Why::new("account.credentials", "Check your account name and password."))
+    }
+
+    #[tokio::test]
+    async fn wrong_credentials_never_issue() {
+        if crate::alone::in_parent() { return }
+        let (_dir, db) = db();
+        let b: &'static Sqlite = Box::leak(Box::new(db.clone()));
+        let attempt = |name: &str, password: &str| login(b, name.into(), password.into());
+        assert_eq!(attempt("case", FIFTEEN).await.unwrap_err(), credentials());
+        assert_eq!(VERIFIES.load(Relaxed), 0);
+        replace(&db, "case", FIFTEEN.into()).await.unwrap();
+        let writes = db.writes.load(Relaxed);
+        assert_eq!(attempt("Case", FIFTEEN).await.unwrap_err(), credentials());
+        assert_eq!(VERIFIES.load(Relaxed), 1);
+        assert_eq!(attempt("case", FIFTEEN.trim()).await.unwrap_err(), credentials());
+        assert_eq!(VERIFIES.load(Relaxed), 2);
+        assert_eq!(db.writes.load(Relaxed), writes);
+        let session = attempt("case", FIFTEEN).await.unwrap();
+        assert_eq!(VERIFIES.load(Relaxed), 3);
+        assert!(authenticate(b, session.expose()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn busy_login_never_queues_ahead_of_reset() {
+        if crate::alone::in_parent() { return }
+        let (_dir, db) = db();
+        let b: &'static Sqlite = Box::leak(Box::new(db.clone()));
+        replace(&db, "case", FIFTEEN.into()).await.unwrap();
+        let slot = SLOT.try_acquire().unwrap();
+        tokio::select! {
+            biased;
+            answer = login(b, "case".into(), FIFTEEN.into()) => {
+                assert!(matches!(answer, Err(Error::Fault(f)) if f.kind == FaultKind::Unavailable
+                    && f.reason().is_some_and(|why| why.code() == "account.busy")));
+            }
+            _ = std::future::ready(()) => panic!("login waited for a password slot"),
+        }
+        assert_eq!(VERIFIES.load(Relaxed), 0);
+        let reset = replace(&db, "case", FIFTEEN.into());
+        tokio::pin!(reset);
+        tokio::select! {
+            biased;
+            _ = &mut reset => panic!("the local reset must wait for a slot"),
+            _ = std::future::ready(()) => drop(slot),
+        }
+        assert_eq!(reset.await.unwrap().ended, 0);
+    }
+
+    #[tokio::test]
+    async fn reset_wins_against_pending_login() {
+        if crate::alone::in_parent() { return }
+        let (_dir, db) = db();
+        let b: &'static Sqlite = Box::leak(Box::new(db.clone()));
+        replace(&db, "case", FIFTEEN.into()).await.unwrap();
+        let writes = db.writes.load(Relaxed);
+        let (reached, verified) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        let operation = AFTER_HASH.scope(Some(Hold { reached, resume }).into(), login(b, "case".into(), FIFTEEN.into()));
+        let (result, ()) = tokio::join!(operation, async {
+            assert_ne!(verified.await.expect("verification held"), std::thread::current().id());
+            assert_eq!(VERIFIES.load(Relaxed), 1);
+            assert_eq!(db.writes.load(Relaxed), writes, "verification inside writer");
+            assert_eq!(SLOT.available_permits(), 1);
+            // Even the same password has a new salt. Only the exact verified hash may issue.
+            assert_eq!(replace(&db, "case", FIFTEEN.into()).await.unwrap().ended, 0);
+            release.send(()).unwrap();
+        });
+        assert_eq!(result.unwrap_err(), credentials());
+        assert_eq!(replace(&db, "case", FIFTEEN.into()).await.unwrap().ended, 0);
     }
 
     #[tokio::test]

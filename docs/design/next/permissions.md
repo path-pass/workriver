@@ -124,8 +124,8 @@ the machine service starts again and names this start as one it could not end (M
 the reads below and the 41 writes listed here. The shared check requires a single loopback
 `Host`, one bearer and a request target without an authority. Reads take
 no body and writes take no query. The machine identifies the sender by
-the current child's agent token in memory. A sidecar token, a user token
-or a page session grants no agent request.
+the current child's agent token in memory. A sidecar token or a page session
+grants no agent request.
 
 **A read through the machine.** The machine answers `GET /api/kept`
 and `GET /api/kept/{seq}` itself ([R25](#6-reads)). For other reads
@@ -136,7 +136,7 @@ requires an agent credential and uses the same handlers and permissions
 as at the ordinary entry, including the blind worker's scope. The shared
 GET routes are one task, one intent, its tasks, a project's intents or
 to-dos, one to-do, agents, one agent, its output, chat, message beginnings
-and one whole message, and the caller's brief (R18). No session or user token works at this entry.
+and one whole message, and the caller's brief (R18). No page session works at this entry.
 
 **A kept command's apply is a binding of its own (L3)** ([services.md](services.md) section 7).
 M1 binds the table without exchanging command numbers. M6 checks the

@@ -13,7 +13,7 @@ const RECEIPT_MOST: usize = crate::link::client::COMMAND_ANSWER_MOST + crate::ht
 
 /// One plain HTTP/1.1 connection to 127.0.0.1:`port`, opened directly: no proxy, whatever the
 /// environment says, and nothing of it logged at any level (rule 2: no log carries the
-/// credential or the code). One request at a time, each answered within `within`, framed one
+/// credential). One request at a time, each answered within `within`, framed one
 /// way; any other answer ends the connection (it is dropped with the error).
 pub(crate) struct Direct {
     stream: TcpStream,
@@ -41,8 +41,8 @@ impl Direct {
     /// Sends `head` (the request line and its headers, without the blank line) and reads one
     /// answer: its status and its body. The answer is HTTP/1.1, final (not 1xx), framed by one
     /// `Content-Length` of digits alone and no `Transfer-Encoding`, and nothing follows it.
-    #[cfg(feature = "dev")]
-    pub(crate) fn ask(&mut self, head: &str, port: u16) -> anyhow::Result<(u16, Vec<u8>)> {
+    #[cfg(test)]
+    fn ask(&mut self, head: &str, port: u16) -> anyhow::Result<(u16, Vec<u8>)> {
         self.exchange(head, port, &[], crate::http::response::SMALL, true)
     }
 
@@ -154,4 +154,90 @@ mod tests {
         assert_eq!(send(503,"",false).unwrap_err().0,5);
         assert_eq!(send(500,r#"{"refused":{"message":"failed"}}"#,false).unwrap_err(),(5,"failed".into()));
     }
+}
+
+#[cfg(test)]
+mod framing {
+    use std::{io::Read, net::TcpListener, time::{Duration,Instant}};
+
+    use super::Direct;
+    use std::io::Write;
+
+    /// A listener on a free port that answers one request on one connection with `answer`,
+    /// a piece at a time with `gap` between pieces.
+    fn answering(answer: Vec<Vec<u8>>, gap: Duration) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut got = Vec::new();
+            let mut b = [0u8; 1024];
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = c.read(&mut b).unwrap();
+                if n == 0 {
+                    return;
+                }
+                got.extend_from_slice(&b[..n]);
+            }
+            for piece in answer {
+                if c.write_all(&piece).is_err() {
+                    return;
+                }
+                std::thread::sleep(gap);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        port
+    }
+
+    fn ask(answer: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
+        let port = answering(vec![answer.to_vec()], Duration::ZERO);
+        Direct::with(port, Duration::from_secs(5))?.ask("GET / HTTP/1.1", port)
+    }
+
+    /// One answer, framed one way: a single `Content-Length`. Anything else is refused, so
+    /// that the command line and the sender never disagree where an answer ends.
+    #[test]
+    fn an_answer_framed_more_than_one_way_is_refused() {
+        assert_eq!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(), (200, b"ok".to_vec()));
+        for bad in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nok"[..],
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2, 2\r\n\r\nok",
+            b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        ] {
+            assert!(ask(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn a_complete_head_over_the_limit_or_a_short_body_is_refused() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX: ";
+        let limit = format!("{head}{}\r\n\r\n", "a".repeat(65536 - head.len() - 4));
+        assert_eq!(ask(limit.as_bytes()).unwrap(), (200, vec![]));
+        assert!(ask(limit.replacen("X: ", "X: b", 1).as_bytes()).is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n").is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no").is_err());
+        assert!(ask(b"HTTP/1.1 200 OK\nContent-Length: 0\n\n").is_err());
+    }
+
+    /// One deadline for the whole answer: an answer that keeps coming a byte at a time does
+    /// not hold the command line past it.
+    #[test]
+    fn a_slow_answer_ends_at_one_deadline() {
+        let mut pieces = vec![b"HTTP/1.1 200 OK\r\n".to_vec()];
+        pieces.extend((0..30).map(|_| b"X".to_vec()));
+        pieces.push(b": y\r\nContent-Length: 0\r\n\r\n".to_vec());
+        let port = answering(pieces, Duration::from_millis(100));
+        let t = Instant::now();
+        let got = Direct::with(port, Duration::from_secs(1)).unwrap().ask("GET / HTTP/1.1", port);
+        assert!(got.is_err(), "answered past its deadline: {got:?}");
+        assert!(t.elapsed() < Duration::from_millis(1800), "{:?}", t.elapsed());
+    }
+
 }

@@ -238,10 +238,8 @@ password and no other way.** The user has no token.
 | The command line | Carries nothing of the user's, on any machine. Everything only the user may do is done on the page |
 | A password reset | For now the same command, which asks for the new password on that terminal. It ends every session. A reset as a feature is considered after the cutover to main |
 
-What goes: the user's standing token and its file, `workriver open` and its one-time
-code, the instance secret and its challenge, sessions that end with the process,
-`WORKRIVER_USER`, and everything of the client that found and ran the workriver
-executable or signed in by itself.
+The same rule holds in the development and product builds. The public start tag
+in development status identifies a start and grants no access.
 
 **Account setup (manager).** Run `workriver account password NAME --data DIR` on
 the always-on machine. Before asking for the password the command refuses an empty
@@ -270,9 +268,15 @@ The service computes the cutoff on its clock in Rust. Last use must be strictly
 later than that cutoff, including in the operation's own view or transaction.
 An expired or ended session gives no access, even to a cached answer.
 
-**Built before the cutover** (the user, 2026-12-12, «a»). During the change the
-command sets the password but the page still signs in by the one-time code alone.
-The switch to the password removes that exchange from both builds together.
+**Password sign-in** (the user, 2026-12-12, «a»). The page service accepts
+`POST /api/sign-in` with JSON `{name, password}`. It rejects any other media type
+before reading the body. A missing account, a different name and a wrong
+password give the same 401. Hashing and verification share one permit. Only
+the local password command waits for it. A busy sign-in returns 503 at once.
+The service reads the account and verifies the password on a blocking thread
+outside the writer. In one write transaction it checks that the hash is still
+the one verified and inserts a fresh session. A concurrent password change
+therefore either prevents the sign-in or ends the session it made.
 
 ### 4.3 Lists and change notices (U8, U21)
 

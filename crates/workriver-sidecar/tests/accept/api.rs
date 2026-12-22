@@ -1,7 +1,5 @@
-//! The page's API as the user, over HTTP on 127.0.0.1: the same routes the page calls (page.md
-//! 14), signed in as the page is (a one-time code from `workriver-next open --print`, posted to
-//! `/api/sign-in`). Every exchange is kept for the evidence (bounded: `evidence::keep`), its
-//! bearer never.
+//! Set a disposable password over the data socket and sign in like the page.
+//! Neither exchange goes into the log of subsequent page calls.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -19,26 +17,24 @@ pub struct Api {
 }
 
 impl Api {
-    /// Signs in to the daemon serving `data` on `port`, as the user: `open --print` gives the
-    /// address with its code, the code is posted.
-    pub fn sign_in(next: &Path, data: &Path, port: u16, env: &[(String, String)]) -> Api {
-        let out = std::process::Command::new(next).args(["open", "--data"]).arg(data).arg("--print").env_clear().envs(env.iter().map(|(k, v)| (k, v))).output().unwrap_or_else(|e| crate::broken(format!("open: {e}")));
-        if !out.status.success() {
-            crate::broken(format!("open --print: {}", String::from_utf8_lossy(&out.stderr)));
-        }
-        let address = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        let Some((_, code)) = address.split_once("#code=") else { crate::broken("open --print gave no code") };
+    pub fn setup(data: &Path, password: &str) {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+        let body = json!({"name":"driver","password":password}).to_string();
+        let mut socket = UnixStream::connect(data.join("api.sock")).unwrap();
+        write!(socket, "POST /api/v1/account/password HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut answer = String::new();
+        socket.read_to_string(&mut answer).unwrap();
+        if !answer.starts_with("HTTP/1.1 200 ") { crate::broken("account setup failed"); }
+    }
+
+    pub fn sign_in(port: u16, password: &str) -> Api {
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(30))).build().into();
         let origin = format!("http://127.0.0.1:{port}");
-        let mut r = agent.post(format!("{origin}/api/sign-in")).send_json(json!({"code": code})).unwrap_or_else(|e| crate::broken(format!("sign-in: {e}")));
+        let mut r = agent.post(format!("{origin}/api/sign-in")).send_json(json!({"name":"driver","password":password})).unwrap_or_else(|e| crate::broken(format!("sign-in: {e}")));
         let v: Value = r.body_mut().read_json().unwrap_or_else(|e| crate::broken(format!("sign-in's answer: {e}")));
         let Some(token) = v.get("token").and_then(Value::as_str) else { crate::broken(format!("sign-in answered {}", r.status())) };
         Api { origin, token: token.to_owned(), agent, log: Arc::default() }
-    }
-
-    pub fn prepared(port: u16, token: String) -> Api {
-        let agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(30))).build().into();
-        Api { origin: format!("http://127.0.0.1:{port}"), token, agent, log: Arc::default() }
     }
 
     /// The session's bearer: scrubbed from the evidence by value.
