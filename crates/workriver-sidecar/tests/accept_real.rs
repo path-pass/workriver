@@ -29,7 +29,8 @@
 //! Exit: 0 every case passed or was not triggered (the model did not do the action: said);
 //! 1 a case failed; 2 the rig could not run (nothing judged); **3 a budget, quota or sign-in
 //! failure was seen: the run stopped there, no prompt after it, nothing tried again**. Every
-//! prompt is sent once. Without `ACCEPT` it runs nothing and exits 0 (`cargo test --workspace`
+//! prompt is sent once. Exit 7 is a CLI rig stop with partial evidence.
+//! Without `ACCEPT` it runs nothing and exits 0 (`cargo test --workspace`
 //! builds and runs it so).
 
 #![allow(dead_code)]
@@ -46,6 +47,8 @@ mod product;
 mod daemon;
 #[path = "accept/evidence.rs"]
 mod evidence;
+#[path = "accept/report.rs"]
+mod report;
 #[path = "accept/shell.rs"]
 mod shell;
 #[path = "accept/shim.rs"]

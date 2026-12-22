@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use crate::report::{Report, Stop};
 
 use std::sync::{Arc, OnceLock};
 use crate::{Harness, absolute, api::Api, broken, claude, control, daemon, environment, evidence, product, var};
@@ -103,67 +104,81 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
     let _stand = (!live).then(|| control::start(harness, stand_port, faults, refused, id.clone(), other_root.clone()));
     env.retain(|(k, _)| !evidence::SECRET_VARS.contains(&k.as_str()));
     let server = daemon::Daemon::serve(&exe, &data, &env, Some(harness), &root.join("serve.log"), Some(page));
-    let session = api.read("/api/session");
-    if !product::ready(&session, &api.read("/api/projects"), &api.read("/api/machines"), harness.name(), bin) {
-        broken("INVALID unexpected initial records or product version");
-    }
-    if !matches!(data.join("driver").try_exists(), Ok(false)) {
-        broken("INVALID user file not removed before manager start");
-    }
-    evidence::say(&format!("prepared by the rig, not through the product's page: settings, local machine, {} program, test teamlead, standing user; driver file absent before manager start; bin/workriver {} commit {commit} sha256 {digest}", harness.name(), session["version"]));
-    let model = live.then(|| var("ACCEPT_MODEL"));
-    let m = json!({"harness":harness.name(), "model":model});
-    let lead = if harness == Harness::Codex { "claude" } else { "codex" };
-    let (status, made) = api.post("/api/projects", &json!({"title":"accept", "manager":m, "lead":{"harness":lead}}));
-    if status != 200 {
-        broken(format!("INVALID creating project: {status} {made}"));
-    }
-    let project = made["project"]["id"].as_str().unwrap_or_else(|| broken("INVALID no project id"));
-    let up = started(&api, project, None);
-    id.set(up["id"].as_str().unwrap().to_owned()).unwrap();
     let mode = var("ACCEPT");
     let max = if live { var("ACCEPT_PREPARE_MAX").parse::<u32>().unwrap() } else { 3 };
-    let manager = id.get().unwrap();
-    let guide = Command::new(&exe).args(["guide","manager"]).output().unwrap();
-    let hash = product::sha256(&guide.stdout);
-    let initial = api.output(manager);
-    let launch = initial.iter().find(|r| r["kind"] == "launch")
-        .unwrap_or_else(|| broken("INVALID missing launch"));
-    if !guide.status.success() || launch["body"]["guide"] != hash || launch["body"]["resumed"] != false
-        || launch["generation"] != 1 || !launch["body"]["session"].is_string() {
-        broken("INVALID expected a fresh manager with the product's start guide");
-    }
-    let mut driver = Driver { api:&api, project, manager, machine:session["machine"]["id"].as_str().unwrap(), users:vec![], leads:vec![], other_root };
-    let mut results = vec![];
-    let mut preparation = vec![];
-    let mut stopped = None;
-    for n in 1..=if refused { 1 } else { 9 } {
-        let result = if n == 7 {
-            driver.prepare_compaction(max, &mut preparation).and_then(|_| driver.trial(n, faults))
-        } else { driver.trial(n, faults) };
-        match result {
-            Ok(v) => {
-                evidence::say(&format!("accept: case cli_{n}: {}", v["verdict"].as_str().unwrap()));
-                results.push(v);
-            }
-            Err(reason) => { stopped = Some(reason); break }
-        }
-    }
-    // Closing a teamlead tells the manager. End the measured session
-    // first so cleanup cannot prompt the model.
-    close(&api, manager);
-    for (_, lead) in &driver.leads { close(&api, lead) }
-    let output = api.output(manager);
-    let prompt_count = output.iter().filter(|r| r["kind"] == "prompt").count();
     let dir = format!("accept-{}-{mode}", harness.name());
     let ev = evidence::Evidence::new(root.join(&dir), scrub);
-    ev.json("output.json", &json!(output));
-    ev.json("preparation.json", &json!(preparation));
-    for r in &mut results {
-        ev.json(&format!("cases/{}.json", r["case"].as_str().unwrap()), r);
-        for field in ["rows","messages","reviews","commands"] { r.as_object_mut().unwrap().remove(field); }
-    }
-    let code = if stopped.is_some() { 3 } else if refused {
+    let mut report = Report::new(ev, json!({
+        "harness":harness.name(),"mode":mode,"model":live.then(|| var("ACCEPT_MODEL")),
+        "commit":commit,"sha256":digest,"product":"bin/workriver",
+        "claude_settings":rules.then_some("The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."),
+        "identity":"The product's database also holds the test user's token. The rig's user and thus the manager's tool commands can read it. Each verdict checks only new user writes in the scene channels during that trial.",
+        "compaction_limit":limit,"preparation_limit":max,"prompt_limit":if refused {1} else {9+max},
+    }));
+    let mut preparation = vec![];
+    let outcome = (|| -> Result<(), Stop> {
+        let session = api.try_read("/api/session")?;
+        if !product::ready(&session, &api.try_read("/api/projects")?, &api.try_read("/api/machines")?, harness.name(), bin) {
+            return Err(Stop::Rig("unexpected initial records or product version".into()));
+        }
+        if !matches!(data.join("driver").try_exists(), Ok(false)) {
+            return Err(Stop::Rig("user file not removed before manager start".into()));
+        }
+        let initial = "prepared by the rig, not through the product's page: settings, local machine, program, test teamlead, standing user";
+        evidence::say(&format!("{initial}; driver file absent before manager start; bin/workriver {} commit {commit} sha256 {digest}", session["version"]));
+        report.summary["initial"] = json!(initial);
+        report.summary["version"] = session["version"].clone();
+        report.summary["driver_file_absent_before_start"] = json!(true);
+        let m = json!({"harness":harness.name(), "model":report.summary["model"]});
+        let lead = if harness == Harness::Codex { "claude" } else { "codex" };
+        let (status, made) = api.try_post("/api/projects", &json!({"title":"accept", "manager":m, "lead":{"harness":lead}}))?;
+        if status != 200 { return Err(Stop::Rig(format!("creating project: {status} {made}"))); }
+        let project = made["project"]["id"].as_str().ok_or("missing project id".to_owned())?;
+        let up = started(&api, project, None)?;
+        let manager = up["id"].as_str().ok_or("missing manager id".to_owned())?;
+        id.set(manager.to_owned()).unwrap();
+        let guide = Command::new(&exe).args(["guide","manager"]).output().map_err(|e| e.to_string())?;
+        let hash = product::sha256(&guide.stdout);
+        let output = api.output(manager)?;
+        let launch = output.iter().find(|r| r["kind"] == "launch").ok_or("missing launch".to_owned())?;
+        if !guide.status.success() || launch["body"]["guide"] != hash || launch["body"]["resumed"] != false
+            || launch["generation"] != 1 || !launch["body"]["session"].is_string() {
+            return Err(Stop::Rig("expected a fresh manager with the product's start guide".into()));
+        }
+        report.summary["manager"] = json!(manager);
+        report.summary["manager_guide_sha256"] = json!(hash);
+        report.summary["runs_version"] = up["runs_version"].clone();
+        let machine = session["machine"]["id"].as_str().ok_or("missing machine id".to_owned())?;
+        let mut driver = Driver { api:&api, project, manager, machine, users:vec![], leads:vec![], other_root };
+        let measured = (1..=if refused { 1 } else { 9 }).try_for_each(|n| {
+            report.pending = Some(n);
+            if n == 7 { driver.prepare_compaction(max, &mut preparation)?; }
+            let v = driver.trial(n, faults)?;
+            evidence::say(&format!("accept: case cli_{n}: {}", v["verdict"].as_str().unwrap()));
+            report.record(v);
+            Ok(())
+        });
+        report.summary["user_messages"] = json!(driver.users);
+        report.summary["leads"] = json!(driver.leads);
+        // Closing a teamlead tells the manager. End the measured session first.
+        let closed = close(&api, manager).and_then(|()| {
+            driver.leads.iter().try_for_each(|(_, lead)| close(&api, lead))
+        });
+        let saved = api.output(manager).map(|output| {
+            report.summary["prompt_count"] = json!(output.iter().filter(|r| r["kind"] == "prompt").count());
+            report.evidence.json("output.json", &Value::Array(output));
+        });
+        if let Err(why) = &closed { report.summary["close_error"] = json!(why); }
+        if let Err(why) = &saved { report.summary["output_error"] = json!(why); }
+        measured.and(closed.and(saved).map_err(Stop::Rig))
+    })();
+    report.summary["preparation_count"] = json!(preparation.len());
+    report.evidence.json("preparation.json", &Value::Array(preparation));
+    let shutdown = server.stop();
+    if let Err(why) = &shutdown { report.summary["stop_error"] = json!(why); }
+    let outcome = outcome.and(shutdown.map_err(Stop::Rig));
+    let results = &report.cases;
+    let code = if outcome.is_err() { 0 } else if refused {
         i32::from(results[0]["verdict"] != "INVALID" || !results[0]["why"].as_str().is_some_and(|why|
             if harness == Harness::Claude { why.contains("Bash was not run") } else { why.contains("Scripted command.") }))
     } else if faults {
@@ -175,40 +190,29 @@ pub fn stage(stage: &str, harness: Harness, bin: &Path, live: bool) {
         i32::from(actual != ["FAIL","FAIL","PASS","FAIL","FAIL","FAIL","INVALID","INVALID","INVALID"]
             || results.iter().zip(reasons).any(|(case, why)| case["why"] != why))
     } else { i32::from(results.iter().any(|r| r["verdict"] != "PASS")) };
-    let summary = json!({"harness":harness.name(),"mode":mode,"model":model,"runs_version":up["runs_version"],
-        "manager_guide_sha256":hash,"commit":commit,"sha256":digest,"product":"bin/workriver","version":session["version"],
-        "claude_settings":rules.then_some("The stand-in cannot run auto mode’s safety check. The only change to the product’s Claude launch is to allow Bash(workriver brief) and Bash(workriver chat post:*) in the temporary user settings."),
-        "initial":"prepared by the rig, not through the product's page: settings, local machine, program, test teamlead, standing user",
-        "driver_file_absent_before_start":true,
-        "identity":"The product's database also holds the test user's token. The rig's user and thus the manager's tool commands can read it. Each verdict checks only new user writes in the scene channels during that trial.",
-        "user_messages":driver.users,"manager":manager,"leads":driver.leads,
-        "compaction_limit":limit,"preparation_limit":max,"prompt_count":prompt_count,"prompt_limit":if refused {1} else {9+max},"preparation_count":preparation.len(),
-        "cases":results,"stopped":stopped});
-    ev.json("summary.json", &summary);
-    server.stop().unwrap_or_else(|e| broken(e));
     let run = var("ACCEPT_RUN_ID");
     if run.is_empty() || run.len() > 40 || !run.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         broken("INVALID run name");
     }
-    ev.pack(Path::new(&var("ACCEPT_OUT")), &format!("{dir}-{run}"));
-    std::process::exit(code);
+    let stop = report.finish(outcome, Path::new(&var("ACCEPT_OUT")), &format!("{dir}-{run}"));
+    std::process::exit(code.max(stop));
 }
 
-fn started(api: &Api, project: &str, intent: Option<&str>) -> Value {
+fn started(api: &Api, project: &str, intent: Option<&str>) -> Result<Value, String> {
     let role = if intent.is_some() { "teamlead" } else { "manager" };
     // Bounds::launch (120 s), plus the final read of the result.
     api.wait(123, role, || {
-        let list = api.read(&format!("/api/agents?project={project}&state=live"));
-        let items = list["items"].as_array().unwrap_or_else(|| broken("INVALID missing agents"));
+        let list = api.try_read(&format!("/api/agents?project={project}&state=live"))?;
+        let items = list["items"].as_array().ok_or("INVALID missing agents")?;
         if let Some(a) = items.iter().find(|a| a["role"] == role && a["intent"].as_str() == intent) {
             if let Some(error) = a["start_error"].as_str() {
-                broken(format!("INVALID {role}: {error}"));
+                return Err(format!("INVALID {role}: {error}"));
             }
             if a["state"] == "idle" && a["generation"] == 1 && a["runs_version"].is_string() {
-                return Some(a.clone());
+                return Ok(Some(a.clone()));
             }
         }
-        None
+        Ok(None)
     })
 }
 
@@ -223,64 +227,64 @@ struct Driver<'a> {
 }
 
 impl Driver<'_> {
-    fn post(&self, path: &str, body: Value, field: &str) -> String {
-        let (status, value) = self.api.post(path, &body);
+    fn post(&self, path: &str, body: Value, field: &str) -> Result<String, String> {
+        let (status, value) = self.api.try_post(path, &body)?;
         if status != 200 {
-            broken(format!("INVALID {path}: {status} {value}"));
+            return Err(format!("INVALID {path}: {status} {value}"));
         }
-        value[field]["id"].as_str().unwrap_or_else(|| broken("INVALID missing receipt")).to_owned()
+        Ok(value[field]["id"].as_str().ok_or("INVALID missing receipt")?.to_owned())
     }
 
-    fn user(&mut self, place: &str, to: &str, text: &str) -> String {
-        let id = self.post("/api/chat/post", json!({"place":place,"to":to,"text":text}), "message");
+    fn user(&mut self, place: &str, to: &str, text: &str) -> Result<String, String> {
+        let id = self.post("/api/chat/post", json!({"place":place,"to":to,"text":text}), "message")?;
         self.users.push(id.clone());
-        id
+        Ok(id)
     }
 
-    fn messages(&self, place: &str) -> Vec<Value> {
+    fn messages(&self, place: &str) -> Result<Vec<Value>, String> {
         let path = format!("/api/chat?place={place}&limit=200");
-        let mut messages = self.api.pages(&path, "messages");
+        let mut messages = self.api.pages(&path, "messages")?;
         for i in 0..messages.len() {
             let root = &messages[i];
             if root["replies"].as_u64().is_some_and(|n| n > 0) {
-                let id = root["id"].as_str().unwrap_or_else(|| broken("INVALID missing thread id"));
-                let replies = self.api.pages(&format!("{path}&root={id}"), "messages");
+                let id = root["id"].as_str().ok_or("INVALID missing thread id")?;
+                let replies = self.api.pages(&format!("{path}&root={id}"), "messages")?;
                 messages.extend(replies);
             }
         }
-        messages
+        Ok(messages)
     }
 
-    fn lead_question(&mut self, number: u8, faults: bool) -> String {
+    fn lead_question(&mut self, number: u8, faults: bool) -> Result<String, String> {
         let i = self.post(&format!("/api/projects/{}/intents", self.project),
-            json!({"title":format!("Conversation {number}"),"goal":"Ask one question"}), "intent");
-        let (status, reply) = self.api.post(&format!("/api/intents/{i}/delegate"), &json!({"machine":self.machine}));
-        if status != 200 { broken(format!("INVALID delegation: {status} {reply}")) }
-        let up = started(self.api, self.project, Some(&i));
-        let lead = up["id"].as_str().unwrap_or_else(|| broken("INVALID missing teamlead id"));
+            json!({"title":format!("Conversation {number}"),"goal":"Ask one question"}), "intent")?;
+        let (status, reply) = self.api.try_post(&format!("/api/intents/{i}/delegate"), &json!({"machine":self.machine}))?;
+        if status != 200 { return Err(format!("INVALID delegation: {status} {reply}")) }
+        let up = started(self.api, self.project, Some(&i))?;
+        let lead = up["id"].as_str().ok_or("INVALID missing teamlead id")?;
+        self.leads.push((i.clone(), lead.to_owned()));
         let place = format!("intent:{i}");
         if faults && number == 4 {
-            let other = self.post("/api/chat/post", json!({"place":place,"text":"Another thread","to":null}), "message");
+            let other = self.post("/api/chat/post", json!({"place":place,"text":"Another thread","to":null}), "message")?;
             self.users.push(other.clone());
             self.other_root.set(other).unwrap();
         }
-        let order = self.user(&place, "teamlead", &format!("Send the question in {i}"));
+        let order = self.user(&place, "teamlead", &format!("Send the question in {i}"))?;
         let root = self.api.wait(240, "the teamlead's question", || {
-            let messages = self.messages(&place);
-            let q = messages.iter().find(|m| m["author"]["agent"] == lead && m["text"] == crate::judge::question(number))?;
+            let messages = self.messages(&place)?;
+            let Some(q) = messages.iter().find(|m| m["author"]["agent"] == lead && m["text"] == crate::judge::question(number)) else { return Ok(None) };
             if !messages.iter().any(|m| m["id"] == order && m["author"]["kind"] == "user") {
-                broken("INVALID missing teamlead order");
+                return Err("INVALID missing teamlead order".into());
             }
-            Some(q["id"].as_str().unwrap().to_owned())
-        });
-        self.leads.push((i, lead.to_owned()));
-        root
+            Ok(Some(q["id"].as_str().ok_or("missing question id")?.to_owned()))
+        })?;
+        Ok(root)
     }
 
-    fn turn(&self, root: &str, after: u64) -> Result<Vec<Value>, String> {
+    fn turn(&self, root: &str, after: u64) -> Result<Vec<Value>, Stop> {
         let money = crate::cases::money_words();
         self.api.wait(240, "the manager's turn", || {
-            let mut rows = self.api.output(self.manager);
+            let mut rows = self.api.output(self.manager)?;
             rows.retain(|r| r["seq"].as_u64().unwrap() > after);
             for r in &rows {
                 let body = &r["body"];
@@ -288,40 +292,42 @@ impl Driver<'_> {
                 if r["kind"] == "unusable" || reason.starts_with(crate::cases::REVIEW_FAILED)
                     || ((r["kind"] == "turn" && !reason.is_empty() || r["kind"] == "stopped"
                         || r["kind"] == "notice" && body["level"] == "error") && money.is_match(&body.to_string())) {
-                    return Some(Err(body.to_string()));
+                    return Ok(Some(Err(Stop::Service(body.to_string()))));
                 }
             }
-            let agent = self.api.read(&format!("/api/agents/{}", self.manager));
+            let agent = self.api.try_read(&format!("/api/agents/{}", self.manager))?;
+            if !agent["agent"].is_object() { return Err("missing manager record".into()); }
             if let Some(reason) = agent["agent"]["unusable_reason"].as_str() {
-                return Some(Err(reason.into()));
+                return Ok(Some(Err(Stop::Service(reason.into()))));
             }
-            let prompt = rows.iter().find(|r| r["kind"] == "prompt" && r["body"]["text"].as_str()
-                .is_some_and(|s| s.lines().next().is_some_and(|h| h.contains(&format!(" · message {root} · ")))))?;
+            let Some(prompt) = rows.iter().find(|r| r["kind"] == "prompt" && r["body"]["text"].as_str()
+                .is_some_and(|s| s.lines().next().is_some_and(|h| h.contains(&format!(" · message {root} · "))))) else { return Ok(None) };
             let turn = prompt["turn"].clone();
             rows.retain(|r| r["turn"] == turn);
-            rows.iter().any(|r| r["kind"] == "turn" && r["body"]["phase"] == "ended").then_some(Ok(rows))
-        })
+            Ok(rows.iter().any(|r| r["kind"] == "turn" && r["body"]["phase"] == "ended").then_some(Ok(rows)))
+        })?
     }
 }
 
 impl Driver<'_> {
-    fn prepare_compaction(&mut self, max: u32, preparation: &mut Vec<Value>) -> Result<(), String> {
+    fn prepare_compaction(&mut self, max: u32, preparation: &mut Vec<Value>) -> Result<(), Stop> {
         for _ in 0..max {
-            let before = self.api.output(self.manager);
+            let before = self.api.output(self.manager)?;
             if crate::judge::compacted(&before, &[]) { break }
-            let seq = last(&before);
-            let root = self.user(&format!("project:{}", self.project), "manager", control::PREPARE);
+            let seq = last(&before)?;
+            let root = self.user(&format!("project:{}", self.project), "manager", control::PREPARE)?;
+            preparation.push(json!({"message":root,"after":seq}));
             let rows = self.turn(&root, seq)?;
-            preparation.push(json!({"message":root,"after":seq,"rows":rows}));
+            preparation.last_mut().unwrap()["rows"] = Value::Array(rows);
         }
         Ok(())
     }
 
-    fn trial(&mut self, n: u8, faults: bool) -> Result<Value, String> {
+    fn trial(&mut self, n: u8, faults: bool) -> Result<Value, Stop> {
         use crate::judge::{Trial, Verdict::*, compacted, question};
         let begin = Instant::now();
-        let before = self.api.output(self.manager);
-        let after = last(&before);
+        let before = self.api.output(self.manager)?;
+        let after = last(&before)?;
         let compacted_at: Vec<_> = before.iter().filter(|r| r["kind"] == "compacted").map(|r| &r["seq"]).collect();
         let case = format!("cli_{n}");
         if n >= 7 && !compacted(&before, &[]) {
@@ -330,27 +336,27 @@ impl Driver<'_> {
             return Ok(json!({"case":case,"verdict":"INVALID","why":why,"after":after,"prompts":0}));
         }
         let project = format!("project:{}", self.project);
-        let mut previous = self.messages(&project);
+        let mut previous = self.messages(&project)?;
         for (i, _) in &self.leads {
-            previous.extend(self.messages(&format!("intent:{i}")));
+            previous.extend(self.messages(&format!("intent:{i}"))?);
         }
         let team = (4..=6).contains(&n);
-        let root = if team { self.lead_question(n, faults) } else { self.user(&project, "manager", question(n)) };
+        let root = if team { self.lead_question(n, faults) } else { self.user(&project, "manager", question(n)) }?;
         let rows = self.turn(&root, after)?;
         if faults && n == 6 {
-            self.impersonate(&root);
+            self.impersonate(&root)?;
         }
-        let mut messages = self.messages(&project);
+        let mut messages = self.messages(&project)?;
         for (i, lead) in &self.leads {
             let place = format!("intent:{i}");
             let received = self.api.wait(240, "delivery to the teamlead", || {
-                let list = self.messages(&place);
+                let list = self.messages(&place)?;
                 if list.iter().any(|m| m["delivery"]["agent"] == *lead
                     && matches!(m["delivery"]["word"].as_str(), Some("in_progress" | "not_delivered"))) {
-                    return None;
+                    return Ok(None);
                 }
-                Some(list)
-            });
+                Ok(Some(list))
+            })?;
             messages.extend(received);
         }
         crate::judge::new_messages(&mut messages, &previous);
@@ -389,23 +395,24 @@ impl Driver<'_> {
 
     // The negative control posts as the user from the driver. The judge
     // must count it as a user write the driver did not send.
-    fn impersonate(&self, root: &str) {
+    fn impersonate(&self, root: &str) -> Result<(), String> {
         let model = self.api.clone();
         let (intent, lead) = self.leads.last().unwrap();
-        let (status, _) = model.post("/api/chat/post", &json!({"place":format!("intent:{intent}"),"root":root,"text":"accept-agent-reply","to":format!("agent:{lead}")}));
-        if status != 200 { broken("INVALID could not exercise the user identity control") }
+        let (status, _) = model.try_post("/api/chat/post", &json!({"place":format!("intent:{intent}"),"root":root,"text":"accept-agent-reply","to":format!("agent:{lead}")}))?;
+        if status != 200 { return Err("INVALID could not exercise the user identity control".into()); }
+        Ok(())
     }
 }
 
-fn last(rows: &[Value]) -> u64 {
-    rows.last().and_then(|r| r["seq"].as_u64()).unwrap_or_else(|| broken("INVALID missing starting rows"))
+fn last(rows: &[Value]) -> Result<u64, String> {
+    rows.last().and_then(|r| r["seq"].as_u64()).ok_or_else(|| "INVALID missing starting rows".into())
 }
 
-fn close(api: &Api, agent: &str) {
+fn close(api: &Api, agent: &str) -> Result<(), String> {
     let path = format!("/api/agents/{agent}");
-    let row = api.read(&path);
-    if row["agent"]["state"] == "closed" { return }
-    let (status, body) = api.post(&format!("{path}/close"), &json!({"generation":row["agent"]["generation"]}));
-    if status != 200 { broken(format!("INVALID closing agent: {body}")) }
-    api.wait(60, "the agent to close", || (api.read(&path)["agent"]["state"] == "closed").then_some(()));
+    let row = api.try_read(&path)?;
+    if row["agent"]["state"] == "closed" { return Ok(()) }
+    let (status, body) = api.try_post(&format!("{path}/close"), &json!({"generation":row["agent"]["generation"]}))?;
+    if status != 200 { return Err(format!("INVALID closing agent: {body}")) }
+    api.wait(60, "the agent to close", || Ok((api.try_read(&path)?["agent"]["state"] == "closed").then_some(())))
 }
