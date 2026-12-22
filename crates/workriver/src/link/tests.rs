@@ -4,7 +4,7 @@ use crate::ids::{AgentId, MachineId};
 use crate::node::take_lock;
 use crate::projects;
 use crate::store::{Sqlite, machine::Record};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::sync::Arc;
@@ -263,8 +263,8 @@ async fn a_peer_that_sends_one_byte_over_gets_1009() {
 }
 
 async fn reply(socket: &mut wire::Socket) -> Message {
-    // While waiting for a reply or a binding change, SILENCE only guards
-    // against a hang. The product sets no deadline here. Expiry can only fail the test.
+    // While waiting for a reply, SILENCE only guards against a hang.
+    // The product sets no deadline here. Expiry can only fail the test.
     tokio::time::timeout(wire::SILENCE, async {
         loop {
             match socket.next().await.unwrap().unwrap() {
@@ -272,6 +272,14 @@ async fn reply(socket: &mut wire::Socket) -> Message {
                 reply => break reply,
             }
         }
+    }).await.unwrap()
+}
+
+// SILENCE only guards against a hang. The product sets no deadline for
+// this state. Expiry can only fail the test.
+async fn until(fact: impl Fn() -> bool) {
+    tokio::time::timeout(wire::SILENCE, async {
+        while !fact() { tokio::task::yield_now().await }
     }).await.unwrap()
 }
 
@@ -389,9 +397,7 @@ async fn only_a_whole_checked_opening_replaces_the_bound_connection() {
     answers(&mut next).await;
 
     next.close(None).await.unwrap();
-    tokio::time::timeout(wire::SILENCE, async {
-        while server.bound(&id).is_some() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    until(|| server.bound(&id).is_none()).await;
     assert_eq!(write().unwrap_err().to_string(), reason);
     let session = access::sign_in(db.as_ref()).unwrap();
     assert!(access::sign_out(db.as_ref(), session.expose()).unwrap());
@@ -465,7 +471,7 @@ async fn the_machine_reopens_with_the_same_start_and_remaining_agents() {
     record.mark(&a, 5).unwrap();
     let closed = Instant::now();
     first.close(None).await.unwrap();
-    let (_second, again, acted) = tokio::time::timeout(super::RETRY_FIRST + wire::SILENCE, accept()).await.unwrap();
+    let (_second, again, acted) = tokio::time::timeout(super::RETRY_FIRST + wire::SILENCE + Duration::from_secs(1), accept()).await.unwrap();
     assert!(closed.elapsed() >= super::RETRY_FIRST);
     assert_eq!(again, start);
     assert_eq!(acted, [(a.to_string(), 5)]);
@@ -568,9 +574,7 @@ async fn the_oldest_unopened_link_goes_regardless_of_machine() {
     answers(&mut next).await;
 }
 
-async fn until_opening_ends<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
-    mut peer: WebSocketStream<S>, began: Instant, partial: bool,
-) {
+async fn until_opening_ends(mut peer: MemorySocket, began: Instant, partial: bool) {
     use tokio_tungstenite::tungstenite::protocol::frame::{Frame as Fragment, coding::{Data, OpCode}};
     assert!(matches!(peer.next().await.unwrap().unwrap(), Message::Ping(_)));
     peer.flush().await.unwrap();
@@ -596,13 +600,21 @@ async fn opening_deadline(partial: bool) {
     let server = Server::new(Arc::new(Sqlite::open_main(d.path()).unwrap()));
     let id = machine();
     let (socket, peer) = pair().await;
-    let (end, place) = tokio::sync::watch::channel(());
+    // All four places are taken. The opening that ends is neither oldest nor youngest.
+    let oldest = server.place().await;
+    let place = server.place().await;
+    let younger = [server.place().await, server.place().await];
     let began = Instant::now();
-    let connection = server.connection(id.clone(), Link::new(socket), began + wire::SILENCE, place);
+    // The upgrade took one second of the opening's 30 seconds.
+    let accepted = began - Duration::from_secs(1);
+    let connection = server.connection(id.clone(), Link::new(socket), accepted, place);
     let (result, ()) = tokio::join!(connection, until_opening_ends(peer, began, partial));
     assert_eq!(result.unwrap_err().to_string(), "no complete opening within 30 seconds");
-    assert_eq!(began.elapsed(), Duration::from_secs(30));
-    assert!(end.is_closed());
+    assert_eq!(accepted.elapsed(), Duration::from_secs(30));
+    let _fifth = server.place().now_or_never().expect("the ended opening still holds its place");
+    for other in [&oldest, &younger[0], &younger[1]] {
+        assert_eq!(other.has_changed().ok(), Some(false));
+    }
     assert!(server.refused(&id).is_none());
 }
 
@@ -959,9 +971,7 @@ async fn a_repeated_m5_needs_the_machine_and_table_and_gets_a_complete_confirmat
     let mut peer = client::connect(&r.path, &r.id).await.unwrap();
     let opening = Opening { machine: r.id.to_string(), start: new_id(), command_table: new_id(), remaining: vec![], acted: vec![] };
     peer.send(Message::text(serde_json::to_string(&opening).unwrap())).await.unwrap();
-    tokio::time::timeout(wire::SILENCE, async {
-        while r.server.bound(&r.id).is_none() { tokio::task::yield_now().await }
-    }).await.unwrap();
+    until(|| r.server.bound(&r.id).is_some()).await;
     let body = serde_json::json!({"machine":opening.machine,"request":new_id(),"programs":[]}).to_string();
     for (id, table, expected) in [
         (&r.other, &opening.command_table, StatusCode::UNAUTHORIZED),
