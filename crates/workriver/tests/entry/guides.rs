@@ -43,7 +43,8 @@ fn forbidden(text: &str) -> Option<&'static str> {
 #[test]
 fn guide_help_and_removed_commands() {
     let help = run(&mut cli(&["guide","--help"]),0);
-    for (name,_,_) in GUIDES { assert!(help.contains(name),"{name}: {help}"); }
+    let names = run(&mut cli(&["guide"]),0).lines().collect::<Vec<_>>().join(", ");
+    assert!(help.contains(&format!("[possible values: {names}]")),"{names}: {help}");
     let mut paths = vec![vec![],vec!["serve"],vec!["machine"]];
     let tree = tree();
     for cmd in tree.get_subcommands() {

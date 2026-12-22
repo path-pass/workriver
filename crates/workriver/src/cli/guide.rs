@@ -1,12 +1,14 @@
 //! Offline, including the exact text given to each new agent.
+use clap::ValueEnum;
 use crate::guides;
 
-#[derive(Clone, clap::ValueEnum)]
+#[derive(Clone, ValueEnum)]
 pub enum Name { Manager, Teamlead, Worker, Chat, Task, ManagerWork, Plan, Review, Merge }
 
-pub(super) fn text(name: Option<Name>) -> &'static str {
+pub(super) fn text(name: Option<Name>) -> String {
     match name {
-        None => "manager\nteamlead\nworker\nchat\ntask\nmanager-work\nplan\nreview\nmerge\n",
+        None => return Name::value_variants().iter()
+            .map(|n| format!("{}\n", n.to_possible_value().unwrap().get_name())).collect(),
         Some(Name::Manager) => guides::MANAGER,
         Some(Name::Teamlead) => guides::TEAMLEAD,
         Some(Name::Worker) => guides::WORKER,
@@ -16,5 +18,5 @@ pub(super) fn text(name: Option<Name>) -> &'static str {
         Some(Name::Plan) => guides::PLAN,
         Some(Name::Review) => guides::REVIEW,
         Some(Name::Merge) => guides::MERGE,
-    }
+    }.to_owned()
 }
