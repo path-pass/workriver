@@ -45,8 +45,7 @@ fn guide_offline() {
     assert!(chat.contains("agent:ID") && chat.contains("--to human --file - <<'END'\nI received your message.\nEND"));
     for (text, limit) in [(&manager,240),(&chat,250)] {
         assert!(text.split_whitespace().filter(|w| *w != "-").count() <= limit);
-        for word in ["manager-work", "--attach", "workspace", "unit", "seat", "pane", "backlog", "chore",
-            "herdr", "merge queue", "merge turn", "merge return", "resend", "codex", "claude"] {
+        for word in include_str!("__fixtures__/guide-forbidden.txt").lines() {
             assert!(!text.to_lowercase().contains(word), "{word}");
         }
     }

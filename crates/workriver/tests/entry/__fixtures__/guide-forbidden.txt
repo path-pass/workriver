@@ -1,0 +1,15 @@
+manager-work
+--attach
+workspace
+unit
+seat
+pane
+backlog
+chore
+herdr
+merge queue
+merge turn
+merge return
+resend
+codex
+claude
