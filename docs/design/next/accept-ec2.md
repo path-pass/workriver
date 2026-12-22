@@ -762,15 +762,15 @@ manager accepted it: a refused request costs nothing. Case `unauthorized` assert
 
 ## 9. The signin mode: Claude's subscription sign-in, offline
 
-The user decided on 2026-12-13 that before the cutover "needs you" says when Claude's sign-in
-has expired (or its limit is used up), and that the agents stopped by it go on once the sign-in
-is back; both rest on a measurement. Nothing of a subscription login was measured for Claude
-(sidecar.md 5A measured an API key only). This mode measures it on a throwaway machine, against
+The designer records that on 2026-12-13 the user wanted "needs you" to show when
+Claude's sign-in expires or its limit runs out, and stopped agents to go on when the
+sign-in is back. The earlier measurements in sidecar.md 5A used an API key only.
+This mode measures subscription sign-in on a throwaway machine, against
 a local fixture, with made-up logins: **no key, no secret, no real account, no model**. Its
 method is the unit's research (an offline Linux machine; the two names mapped to 127.0.0.1; a
 throwaway CA given by `NODE_EXTRA_CA_CERTS`; a made-up `.credentials.json` under a temporary
 `CLAUDE_CONFIG_DIR`; positive controls first; then the refusals and the return). What the CLI
-answers is the measurement; nothing of it becomes product code or an expected list here.
+answers is the measurement. The adapter's rules from it are in sidecar.md 5B.4.
 
 ### 9.1 What is made, and the secret
 

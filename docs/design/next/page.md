@@ -1153,7 +1153,7 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
 | An approval | An approval `pending` of any kind (command, file, permissions, question, denied): the agent, the task's name, since when; a denied card leaves by itself when the sidecar settles it at its limit ("not approved in time") | `approval` (the pending index) | Its thread at the card |
 | A message to you | A message that @s the user, unread: first line, author, place; "mark read". **This includes the notice that something you sent did not get through** (7.1): it is a message to you like any other | Chat's unread list (section 14.1) | Its place at the message |
 | A machine cut off | A machine cut off for more than 2 minutes with agents not closed: its name, "cut off since 14:02" (the time it was last heard), how many of its agents are not closed. workriver cannot know why and says nothing of it | The machines' connection and when each was last heard (section 14.1). Decided by the user 2026-12-09: nothing of a machine being cut off is built before N5; it is built with the connection record in N5. | The machine's card (6.2) |
-| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (a turn of it failed for an expired sign-in): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
+| A sign-in expired | One row per machine and harness while some agent there, not closed, carries `unusable_reason` `sign_in` (for Claude this includes a missing login before model output): the machine, the harness, since when (the earliest), how many agents carry it. **No control**: the user authenticates on that machine. The row leaves when no agent there carries the fact; each agent's is ended by its own sidecar ([runtime.md](runtime.md) section 6) | Agents not closed with `unusable_reason` `sign_in`, by machine and harness (section 14.1) | The machine's card (6.2) |
 
 - **Only the open projects' things are rows** (decided by the user 2026-12-09): a gate of an
   intent under way in an open project, an approval of a manager of an open project or of an
@@ -1171,8 +1171,10 @@ numbers are on the left's rows (section 4). Each group's head counts its rows in
   so after the user signs in again the agent goes on with that message by itself. With
   nothing waiting it goes on when a message reaches it; it gets no idle reminder while
   the fact is on its row. The row stays while an agent there carries the fact, so also for one with nothing
-  waiting, until a message reaches it and the model gives its first output for it. Whether a harness picks up the new authentication
-  without a restart has not been measured.
+  waiting, until a message reaches it and the model gives its first output for it. Claude sets this mark only before model output.
+  Both measured versions took a replacement login in place against a fixture
+  ([sidecar.md](sidecar.md) 5B.4). Quota keeps the message of [chat.md](chat.md)
+  section 7. A separate quota row awaits the user.
 - **Nothing else is a row.** What only the user can resolve and is none of the five is
   shown where its object is, by section 3.2: a manager stopped after a failed launch, on
   its project's line on the left and on its own line; an agent whose close cannot complete

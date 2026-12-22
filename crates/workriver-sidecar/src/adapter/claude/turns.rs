@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::Claude;
 use super::items::Items;
 use super::wire::Call;
-use crate::adapter::{Fact, HarnessEnd, Out, line, other};
+use crate::adapter::{Fact, HarnessEnd, Out, UnusableOf, line, other};
 use crate::launch::Guide;
 
 #[derive(Debug, Default)]
@@ -30,12 +30,15 @@ pub(super) struct Turns {
 }
 
 /// A turn of ours, from its `started` to its `result`.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Turn {
     pub(super) name: String,
     /// An interrupt was written while it ran.
     interrupted: bool,
     pub(super) items: Items,
+    pub(super) error: Option<String>,
+    pub(super) named_limit: bool,
+    pub(super) spoke: bool,
 }
 
 fn usage(frame: &Value) -> Option<Value> {
@@ -65,18 +68,18 @@ impl Claude {
     }
 
     /// `command_lifecycle`: `started` of a prompt of ours begins a turn and names it as the
-    /// entry's (`Echo`); it ends nothing. `queued` and `completed` say nothing, nor does a
+    /// entry's (`Echo`); it ends nothing. `queued`, `completed` and `cancelled` say nothing, nor does a
     /// `started` of a UUID not ours; any other state is the frame, whole.
     pub(super) fn lifecycle(&mut self, frame: &Value) -> Vec<Fact> {
         match frame.get("state").and_then(Value::as_str) {
             Some("started") => {}
-            Some("queued" | "completed") => return Vec::new(),
+            Some("queued" | "completed" | "cancelled") => return Vec::new(),
             _ => return vec![other(frame.clone())],
         }
         let Some(entry) = frame.get("command_uuid").and_then(Value::as_str).and_then(|u| self.turns.written.remove(u)) else { return Vec::new() };
         self.turns.last += 1;
         let name = format!("c{}", self.turns.last);
-        self.turns.open = Some(Turn { name: name.clone(), interrupted: false, items: Items::default() });
+        self.turns.open = Some(Turn { name: name.clone(), ..Turn::default() });
         vec![Fact::TurnStarted { turn: name.clone() }, Fact::Echo { entry, turn: name }]
     }
 
@@ -97,7 +100,8 @@ impl Claude {
 
     /// `result` ends the open turn: `Interrupted` when it ends `error_during_execution` after
     /// an interrupt of ours; else `Failed` when it is marked an error (`is_error`), its words a
-    /// shown notice (4.5); else `Completed`. The words are the result's alone: its `errors`, else its `result`. In
+    /// shown notice (4.5), with the mark of 5B.4 only before model output. Otherwise
+    /// `Completed`. The words are the result's alone, from `errors` or `result`. In
     /// every failed turn measured the result holds them: `s6`'s four errors and `p5` in
     /// `result`, the same text as the CLI's error frame before it; `sa` in `errors`. Its usage
     /// as it came. With no turn open it says nothing.
@@ -111,8 +115,17 @@ impl Claude {
             if words.trim().is_empty() {
                 words = frame["result"].as_str().unwrap_or_default().to_owned();
             }
-            if !words.trim().is_empty() {
-                facts.push(Fact::Notice { text: words, level: "error".into(), show: true });
+            let reason = match turn.error.as_deref() {
+                Some("authentication_failed") if !self.has_api_key => Some("sign_in"),
+                Some("rate_limit") if turn.named_limit => Some("quota"),
+                _ => None,
+            };
+            let text = (!words.trim().is_empty()).then_some(words);
+            if let Some(reason) = reason.filter(|_| !turn.spoke) {
+                facts.push(Fact::Unusable { reason: reason.into(), text: text.clone(), of: UnusableOf::Turn { turn: turn.name.clone() } });
+            }
+            if let Some(text) = text {
+                facts.push(Fact::Notice { text, level: "error".into(), show: true });
             }
             HarnessEnd::Failed
         } else {

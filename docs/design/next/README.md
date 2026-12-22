@@ -362,6 +362,7 @@ row above says otherwise, these hold.
 | 2026-12-12, «a» | The left column's twelve words for an intent's state are all built before the cutover, computed by the data service | section 5.2 |
 | 2026-12-12, «a», after asking what the rule adds | A role that is closed is not written the system's "an agent stopped" notices of that time; at its start its brief lists each of its agents' present state | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
 | 2026-12-13, «a» | A system message is a fixed sentence and carries no text an agent wrote; the message of an approval says only that one waits, and the page draws the command from the approval's row | [chat.md](chat.md) §7; [permissions.md](permissions.md) §1.1 |
+| 2026-12-13, «b» (the designer's account, original question missing) | Show Claude's expired sign-in or used-up limit and let the stopped agents go on after sign-in. The manager kept the existing sign-in row, quota message and decision 177 for unanswered work. A quota row of its own and the case after model output remain open | [sidecar.md](sidecar.md) §5B.4 |
 
 ## 4. Architecture
 

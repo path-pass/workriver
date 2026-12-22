@@ -1,0 +1,42 @@
+{
+  "api401_then_refused": [
+    {"claude_code_version": "2.1.354"},
+    {"type": "assistant", "error": "authentication_failed", "message": {"content": [{"type": "text", "text": "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"}]}},
+    {"terminal_reason": "api_error", "is_error": true, "subtype": "success", "result": "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs", "type": "result"},
+    {"type": "command_lifecycle", "state": "cancelled"}
+  ],
+  "control_no_login": [
+    {"claude_code_version": "2.1.346"},
+    {"type": "assistant", "error": "authentication_failed", "message": {"content": [{"type": "text", "text": "Not logged in · Please run /login"}]}},
+    {"terminal_reason": "api_error", "is_error": true, "subtype": "success", "result": "Not logged in · Please run /login", "type": "result"},
+    {"type": "command_lifecycle", "state": "cancelled"}
+  ],
+  "limit_429_plain": [
+    {"claude_code_version": "2.1.354"},
+    {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}},
+    {"type": "assistant", "error": "rate_limit", "message": {"content": [{"type": "text", "text": "API Error: Server is temporarily limiting requests (not your usage limit) · scripted limit"}]}},
+    {"terminal_reason": "api_error", "is_error": true, "subtype": "success", "result": "API Error: Server is temporarily limiting requests (not your usage limit) · scripted limit", "type": "result"},
+    {"type": "command_lifecycle", "state": "cancelled"}
+  ],
+  "limit_429_unified": [
+    {"claude_code_version": "2.1.354"},
+    {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour"}},
+    {"type": "assistant", "error": "rate_limit", "message": {"content": [{"type": "text", "text": "You've hit your 5-hour limit · resets 11:28am (UTC)"}]}},
+    {"terminal_reason": "api_error", "is_error": true, "subtype": "success", "result": "You've hit your 5-hour limit · resets 11:28am (UTC)", "type": "result"},
+    {"type": "command_lifecycle", "state": "cancelled"}
+  ],
+  "limit_seven_day": [
+    {"claude_code_version": "2.1.346"},
+    {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "seven_day"}},
+    {"type": "assistant", "error": "rate_limit", "message": {"content": [{"type": "text", "text": "You've hit your weekly limit · resets 9:12pm (UTC)"}]}},
+    {"terminal_reason": "api_error", "is_error": true, "subtype": "success", "result": "You've hit your weekly limit · resets 9:12pm (UTC)", "type": "result"},
+    {"type": "command_lifecycle", "state": "cancelled"}
+  ],
+  "limit_xyz_week": [
+    {"claude_code_version": "2.1.354"},
+    {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "xyz_week"}},
+    {"type": "assistant", "error": "rate_limit", "message": {"content": [{"type": "text", "text": "You've hit your usage limit · resets 8:59pm (UTC)"}]}},
+    {"terminal_reason": "api_error", "is_error": true, "subtype": "success", "result": "You've hit your usage limit · resets 8:59pm (UTC)", "type": "result"},
+    {"type": "command_lifecycle", "state": "cancelled"}
+  ]
+}

@@ -1,7 +1,7 @@
 //! The Claude adapter (sidecar.md 5B): Claude Code's direct CLI in print mode, stream-json both
 //! ways. The one place that knows Claude. Built only on what a checked point of
-//! `tests/claude_real.rs` showed of 2.1.340 (5A), or on the vendor's schema where a frame is
-//! named so; what neither showed gets no branch.
+//! `tests/claude_real.rs` showed of 2.1.340 (5A), the offline sign-in runs (5B.4)
+//! and the vendor's schema where a frame is named so.
 //!
 //! - [`wire`]: our two control requests and their responses.
 //! - [`session`]: the command line, the handshake, "up".
@@ -10,9 +10,8 @@
 //! - [`requests`]: the CLI's requests: a tool's use and a question opened, the rest refused at
 //!   once; `Resolved` at the frame that ends one; a denial as a shown notice (5B.7).
 //!
-//! No error is "cannot be used now" (the user's decision: a sign-in limit or an expired
-//! sign-in is an ordinary failed message; 5B.4). Nothing reads the version: it is recorded and
-//! shown.
+//! Before model output, a failed subscription sign-in or a named limit rejection
+//! puts the message back (5B.4). The version is recorded and shown, never tested.
 
 mod items;
 mod requests;
@@ -33,6 +32,7 @@ pub struct Claude {
     /// The session: for a start, the id this adapter gives the CLI; for a resume, the launch's.
     session: String,
     calls: wire::Calls,
+    has_api_key: bool,
     turns: turns::Turns,
     /// The requests reported, by the adapter's number (14.1.3, rule E).
     requests: Requests<requests::Kept>,
@@ -46,6 +46,7 @@ impl Claude {
             launch: launch.clone(),
             session: launch.resume.clone().unwrap_or_else(|| Uuid::now_v7().to_string()),
             calls: wire::Calls::default(),
+            has_api_key: false,
             turns: turns::Turns::default(),
             requests: Requests::default(),
         }
@@ -115,6 +116,13 @@ impl Adapter for Claude {
             Some("command_lifecycle") => self.lifecycle(&frame),
             Some("stream_event") => self.stream(&frame),
             Some("assistant") => self.assistant(&frame),
+            Some("rate_limit_event") => {
+                let info = &frame["rate_limit_info"];
+                if let Some(turn) = &mut self.turns.open {
+                    turn.named_limit |= info["status"] == "rejected" && info["rateLimitType"].as_str().is_some_and(|s| !s.is_empty());
+                }
+                vec![other(frame)]
+            }
             // Our prompt's echo: the turn was named at its start.
             Some("user") if frame.get("isReplay") == Some(&Value::Bool(true)) => Vec::new(),
             Some("user") => self.tool_results(&frame),
@@ -124,7 +132,7 @@ impl Adapter for Claude {
         }
     }
 
-    /// No error is "cannot be used now" for Claude, so no reason is ever asked of it.
+    /// Neither reason has a reliable read. The core tries the waiting message (8.2).
     fn ask(&mut self, _reason: &str, _out: &mut Out) -> bool {
         false
     }

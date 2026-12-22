@@ -277,7 +277,7 @@ fn an_error_answer_to_the_handshake_fails_the_launch_in_its_words() {
 }
 
 /// What the adapter does not know is an `other` row, whole; a line that is not JSON is one too,
-/// and so is a frame no case showed (`rate_limit_event`), a lifecycle of a state not shown, and
+/// and so is a limit event outside a turn, a lifecycle of a state not shown, and
 /// a frame of a turn when none of ours is open. A known frame read for nothing (`system/init`,
 /// `command_lifecycle` `started` of a UUID not ours) keeps its frame row and gives nothing.
 /// Red: a frame dropped; a known frame read for something.
@@ -542,9 +542,9 @@ fn a_tools_kind_is_read_from_its_name() {
 /// `error`, then a `result` marked an error whose `errors` is null and whose `result` holds the
 /// same words): the words are the result's, one shown notice; the error frame is the CLI's,
 /// never the model's output, and gives nothing; the turn ends failed and the message
-/// `no_output`; nothing is "cannot be used now" (the user's decision). Red: the error frame
+/// `no_output` without a named rejection. Red: the error frame
 /// taken for output (`effect`); the words said twice, or not at all when only the result
-/// has them; an `unusable` note for Claude.
+/// has them; an `unusable` note for plain throttling.
 #[test]
 fn a_failed_call_is_no_output_and_says_why() {
     let mut x = rig(launch(None, None, None));
@@ -566,6 +566,155 @@ fn a_failed_call_is_no_output_and_says_why() {
     x.begins();
     x.line(json!({"type": "result", "subtype": "success", "is_error": true, "errors": null, "result": "Invalid API key", "usage": {}, "modelUsage": {}, "total_cost_usd": 0}));
     assert_eq!(x.notices().last(), Some(&json!({"text": "Invalid API key", "level": "error", "show": true})));
+}
+
+/// Excerpts of the two sign-in runs (accept-ec2.md §9). The first object is the
+/// initialize reply body stripped of account data (none named a key). Use our own
+/// prompt UUID. Keep the error frames and the result's words in their original order.
+fn failure_frames(name: &str) -> Vec<Value> {
+    let mut cases: std::collections::HashMap<String, Vec<Value>> = serde_json::from_str(include_str!("__fixtures__/claude-failures.json")).unwrap();
+    cases.remove(name).unwrap()
+}
+
+fn recorded(name: &str) -> (Lines, Vec<Value>) {
+    let mut frames = failure_frames(name);
+    let mut x = rig(launch(None, None, None));
+    x.respond("initialize", frames.remove(0));
+    x.prompt("p1", "first");
+    x.begins();
+    (x, frames)
+}
+
+fn replay(x: &mut Lines, frames: &[Value]) {
+    for frame in frames {
+        x.line(frame.clone());
+    }
+}
+
+/// A new wording, a missing login and an expired login have the same evidence.
+/// Red if a phrase or HTTP status is needed, or the mark comes after the turn ended.
+#[test]
+fn subscription_authentication_failed_waits_whatever_its_words() {
+    for (name, words) in [
+        ("api401_then_refused", None),
+        ("control_no_login", None),
+        ("api401_then_refused", Some("Login reached its time limit · Please run /login")),
+        ("api401_then_refused", Some("different words")),
+    ] {
+        let (mut x, mut frames) = recorded(name);
+        if let Some(words) = words {
+            frames[0]["message"]["content"][0]["text"] = json!(words);
+            frames[1]["result"] = json!(words);
+        }
+        replay(&mut x, &frames);
+        assert_eq!(x.r.states("p1"), ["begun", "todo"]);
+        let marks = x.rows("unusable");
+        assert_eq!(marks[0].body, json!({"reason": "sign_in", "text": frames[1]["result"]}));
+        assert!(marks[0].seq < x.rows("turn").last().unwrap().seq);
+        assert_eq!(x.turn_rows()[0]["why"], "failed");
+        assert_eq!(x.notices(), [json!({"level": "error", "show": true, "text": frames[1]["result"]})]);
+    }
+}
+
+/// Red if the error class alone puts a refused API key back on the queue.
+#[test]
+fn api_key_authentication_failed_stays_an_ordinary_failure() {
+    let frames = failure_frames("api401_then_refused");
+    let mut x = rig(launch(None, None, None));
+    x.up();
+    x.prompt("p1", "first");
+    x.begins();
+    replay(&mut x, &frames[1..]);
+    assert_eq!(x.r.states("p1"), ["begun", "not_done:no_output"]);
+    assert!(x.rows("unusable").is_empty());
+}
+
+/// Red if a fixed list of limit names, an unnamed throttle, a warning, or a
+/// rejection outside this turn decides the mark.
+#[test]
+fn only_a_named_rejection_in_this_failed_turn_counts() {
+    for name in ["limit_429_unified", "limit_seven_day", "limit_xyz_week"] {
+        let (mut x, frames) = recorded(name);
+        replay(&mut x, &frames);
+        assert_eq!(x.r.states("p1"), ["begun", "todo"], "{name}");
+        assert_eq!(x.rows("unusable")[0].body, json!({"reason": "quota", "text": frames[2]["result"]}));
+        assert_eq!(x.notices(), [json!({"level": "error", "show": true, "text": frames[2]["result"]})]);
+    }
+    for change in ["plain", "warning", "empty", "wrong error", "success", "interrupt", "previous"] {
+        let (mut x, mut frames) = recorded(if change == "plain" { "limit_429_plain" } else { "limit_seven_day" });
+        match change {
+            "warning" => frames[0]["rate_limit_info"]["status"] = json!("allowed_warning"),
+            "empty" => frames[0]["rate_limit_info"]["rateLimitType"] = json!(""),
+            "wrong error" => frames[1]["error"] = json!("server_error"),
+            "success" => frames[2]["is_error"] = json!(false),
+            "interrupt" => {
+                x.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+                frames[2]["subtype"] = json!("error_during_execution");
+            }
+            "previous" => {
+                x.line(frames.remove(0));
+                x.line(result("success", false, json!([])));
+                x.prompt("p2", "again");
+                x.begins();
+            }
+            _ => {}
+        }
+        replay(&mut x, &frames);
+        assert!(x.rows("unusable").is_empty(), "{change}");
+        if change == "plain" {
+            assert_eq!(x.r.states("p1"), ["begun", "not_done:no_output"]);
+        }
+    }
+}
+
+/// Red if the lifecycle adds a second output row for the CLI's own failure.
+#[test]
+fn cancelled_after_result_is_silent() {
+    let (mut x, frames) = recorded("control_no_login");
+    replay(&mut x, &frames);
+    assert!(x.rows("other").is_empty());
+    assert!(x.rows("message").is_empty());
+    assert_eq!(x.notices().len(), 1);
+    assert!(x.frames().contains(frames.last().unwrap()));
+}
+
+/// Red if a failure marks an effective message and suppresses reminders.
+#[test]
+fn a_failure_after_output_sets_no_mark_yet() {
+    for name in ["api401_then_refused", "limit_seven_day"] {
+        let (mut x, frames) = recorded(name);
+        x.message_start("m");
+        x.text_block("m", 0, "started");
+        x.message_end();
+        replay(&mut x, &frames);
+        assert_eq!(x.r.states("p1"), ["begun", "effect"]);
+        assert_eq!(x.turn_rows()[0]["why"], "failed");
+        assert_eq!(x.notices().len(), 1);
+        assert!(x.rows("unusable").is_empty());
+    }
+}
+
+/// Red if the minute polls Claude, lets a later message pass the first, or
+/// clears the mark on the echo instead of the model's first block.
+#[test]
+fn only_unanswered_work_waits() {
+    for name in ["api401_then_refused", "limit_xyz_week"] {
+        let (mut x, frames) = recorded(name);
+        x.prompt("p2", "second");
+        replay(&mut x, &frames);
+        assert_eq!(x.r.states("p1"), ["begun", "todo"]);
+        assert_eq!(x.prompts().len(), 1);
+        x.r.step(Input::Timer(Timer::Minute));
+        assert_eq!(x.prompts()[1]["message"]["content"], "first");
+        x.begins();
+        assert!(x.rows("usable").is_empty());
+        x.message_start("m");
+        x.text_block("m", 0, "recovered");
+        assert_eq!(x.rows("usable").len(), 1);
+        x.line(result("success", false, json!([])));
+        assert_eq!(x.r.states("p1"), ["begun", "todo", "begun", "effect"]);
+        assert_eq!(x.prompts()[2]["message"]["content"], "second");
+    }
 }
 
 /// What a turn's items hold ends with the turn, and what cannot be named from what was shown
