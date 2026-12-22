@@ -1,6 +1,6 @@
 // The input box (page.md 7.1, 3.4 (b)): Enter sends and the box is free at once; the recipient
 // chip and its picker; the line under the box; names typed; "#"; the draft kept per place.
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@/i18n'
@@ -113,6 +113,39 @@ describe('the input box', () => {
       await act(async () => { await vi.dynamicImportSettled() })
       expect(host.querySelector('[data-unresolved="i99"]')).not.toBeNull()
       expect(host.querySelector('[data-under]')!.textContent).toContain('worker-3')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('selecting all and deleting clears hints on the first empty render and keeps them gone on retyping', async () => {
+    vi.useFakeTimers()
+    try {
+      const hints = () => host.querySelector<HTMLElement>('[data-unresolved]')?.dataset.unresolved ?? null
+      const empty: (string | null)[] = []
+      await act(async () => root.render(
+        <LiveContext.Provider value={live}>
+          <Profiler id="box" onRender={() => { if (box().value === '') empty.push(hints()) }}>
+            <Composer place={place} agents={{ byId, error: undefined, retry: () => {} }} outbox={outbox} />
+          </Profiler>
+        </LiveContext.Provider>,
+      ))
+      await type('ask @worker-3 about i99')
+      act(() => { vi.advanceTimersByTime(250) })
+      await act(async () => { await vi.dynamicImportSettled() })
+      expect(hints()).toBe('i99')
+      empty.length = 0
+      box().select()
+      await typeAtCaret('')
+      expect(empty[0]).toBeNull()
+      expect(host.querySelector('[data-under]')!.textContent).not.toContain('worker-3')
+      await typeAtCaret('i')
+      expect(hints()).toBeNull()
+      await typeAtCaret('88')
+      expect(hints()).toBeNull()
+      act(() => { vi.advanceTimersByTime(250) })
+      await act(async () => { await vi.dynamicImportSettled() })
+      expect(hints()).toBe('i88')
     } finally {
       vi.useRealTimers()
     }

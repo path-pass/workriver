@@ -1069,8 +1069,9 @@ conversation stays the one that was open.
   «ok».) The draft is kept per
   place across a reload. **Enter hands the text over and the box is empty at once**.
   The hint for a name the page could not find goes with the text, so the list gets
-  that space back in the same step (the user, 2026-12-21). The
-  message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
+  that space back in the same step (the user, 2026-12-21). Whenever the box is empty
+  its name hints are gone, even if typing starts again at once (the manager, 2026-12-22).
+  The message is drawn at once as "not delivered" (perf.md item 6), and its names are resolved
   before it is posted (the agents too, when the box has not read them: a list not read is
   not an empty one, and a post whose names cannot be read is not posted with them as typed,
   but held, and made again when sent again; a text with no "@" waits on no list); a second Enter finds only what was typed since, and nothing clears
