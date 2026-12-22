@@ -129,7 +129,7 @@ def turn(session, transcript, held):
                            for line in p.decode().splitlines() if line.startswith("data: "))
             out({"type": "assistant", "session_id": session, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
             out({"type": "result", "subtype": "success", "is_error": False, "result": text, "session_id": session})
-            return
+            return True
         if st == 401 and tries == 0:
             tries += 1
             if refresh(o):
@@ -141,7 +141,8 @@ def turn(session, transcript, held):
             continue
         if st == 429 and "anthropic-ratelimit-unified-status" in h:
             out({"type": "rate_limit_event", "session_id": session,
-                 "rate_limit_info": {"status": h["anthropic-ratelimit-unified-status"], "resetsAt": int(h["anthropic-ratelimit-unified-reset"])}})
+                 "rate_limit_info": {"status": h["anthropic-ratelimit-unified-status"], "resetsAt": int(h["anthropic-ratelimit-unified-reset"]),
+                                     "rateLimitType": h["anthropic-ratelimit-unified-representative-claim"]}})
             return fail(session, "rate_limit", "You've hit your limit")
         if st == 429 and tries < 3:
             tries += 1
@@ -167,10 +168,23 @@ def main():
             call(API, "GET", "/api/hello")
         except OSError:
             pass
+    unanswered = None
     for line in sys.stdin:
         v = json.loads(line)
         if v.get("type") == "control_request":
-            out({"type": "control_response", "response": {"subtype": "success", "request_id": v["request_id"], "response": {}}})
+            req = v["request"]
+            reply = {"subtype": "success", "request_id": v["request_id"], "response": {}}
+            if req["subtype"] == "rewind_conversation":
+                removed = req["if_unanswered"] and unanswered == req["target_message_uuid"]
+                if removed:
+                    transcript.pop()
+                    unanswered = None
+                reply["response"] = {"rewound": removed}
+            elif req["subtype"] == "get_usage":
+                o = held if STICKY else load()
+                status, _, body = call(API, "GET", "/api/oauth/usage", headers={"authorization": "Bearer " + o["accessToken"]})
+                reply.update(subtype="success" if status == 200 else "error", response=json.loads(body))
+            out({"type": "control_response", "response": reply})
         elif v.get("type") == "user":
             transcript.append(v["message"]["content"])
             with open(store, "w") as f:
@@ -187,7 +201,7 @@ def main():
             if STRAY:
                 out({"type": "result", "subtype": "success", "is_error": False, "result": "OK", "session_id": session})
             out({"type": "command_lifecycle", "state": "started", "command_uuid": v["uuid"]})
-            turn(session, transcript, held)
+            unanswered = None if turn(session, transcript, held) else v["uuid"]
             out({"type": "command_lifecycle", "state": "completed", "command_uuid": v["uuid"]})
 
 

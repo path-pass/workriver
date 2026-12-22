@@ -13,6 +13,7 @@ Routes, by the request's Host and path (any query allowed):
                                                           streamed when asked) or 401; or 429
                                                           for every token while a limit is set
     api.anthropic.com    POST /v1/messages/count_tokens  per access token, a count or 401
+    api.anthropic.com    GET  /api/oauth/usage           usage_read alone: a scripted limit or 401
 
 Anything else (any method, any path) is refused, 404 with a body of the fixture's own, and
 counted as unexpected. A unified limit ends at the reset its headers name. Every
@@ -22,8 +23,8 @@ body, and for the refresh its grant type and refresh token's label.
 
 The answers' shapes are GUESSED (the method of the unit: Anthropic's documented error shape for
 401 and 429, the token response's fields from the OAuth standard, the stream of events as
-tests/claude/stream.rs plays it). A positive control of signin_cases.py checks them before any
-case is read.
+tests/claude/stream.rs plays it). The controls check sign-in and Messages. The usage route,
+its response and the unified claims are experiment inputs, not verified service contracts.
 """
 
 import http.server
@@ -54,8 +55,9 @@ class Policy:
         # Refresh token value -> ("ok", access, refresh, expires_in) or "refuse".
         self.refresh = {}
         # None, or a limit every Messages request meets: ("plain",), until the driver lifts it, or
-        # ("unified", reset_epoch_s), which the fixture lifts itself at its reset (its own clock).
+        # ("unified", reset_epoch_s, claim), lifted at its reset on the fixture's clock.
         self.limit = None
+        self.usage = None  # Only the usage experiment serves this guessed route and body.
 
 
 class Fixture:
@@ -180,6 +182,18 @@ class Fixture:
             self.answer(h, 200, {"fixture": host}, entry)
         elif route == (SIGNIN, "POST", "/v1/oauth/token"):
             self.token(h, body, entry)
+        elif route == (API, "GET", "/api/oauth/usage") and self.policy.usage is not None:
+            auth = h.headers.get("authorization", "")
+            with self.lock:
+                allowed = auth.lower().startswith("bearer ") and self.policy.access.get(auth[7:].strip()) == "ok"
+                usage = self.policy.usage
+            entry.update(route="usage", token=self.bearer_label(h), status=200 if allowed else 401)
+            if allowed:
+                entry["utilization"] = usage
+                reset = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+                self.answer(h, 200, {"five_hour": {"utilization": usage, "resets_at": reset}, "seven_day": None}, entry)
+            else:
+                self.answer(h, 401, error("authentication_error", "OAuth access token has expired"), entry)
         elif route in ((API, "POST", "/v1/messages"), (API, "POST", "/v1/messages/count_tokens")):
             self.messages(h, body, entry, count=path.endswith("count_tokens"))
         else:
@@ -254,7 +268,8 @@ class Fixture:
             else:
                 extra.update({"anthropic-ratelimit-unified-status": "rejected",
                               "anthropic-ratelimit-unified-reset": str(limit[1]),
-                              "anthropic-ratelimit-unified-representative-claim": "five_hour"})
+                              "anthropic-ratelimit-unified-representative-claim": limit[2]})
+                entry["claim"] = limit[2]
             entry["limit"] = limit[0]
             self.answer(h, 429, error("rate_limit_error", "scripted limit"), entry, extra)
             return
