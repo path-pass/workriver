@@ -1825,13 +1825,14 @@ pub fn take_tried_up<B: WorkStore>(b: &B, unit: &mut B::Unit<'_>, intent: &Inten
     Ok(())
 }
 
-/// The tasks `agent` holds that are `doing` (`agents`' idle reminders).
+/// The tasks `agent` holds that are `doing`, by number (the first one's thread
+/// gets system messages about the agent).
 pub fn doing_of<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
     b.doing_of(O, view, agent)
 }
 
-/// The tasks these agents hold that are `doing`, by id ("needs you": each request's agent's
-/// task, read together).
+/// The tasks these agents hold that are `doing`, by number then id. "Needs you"
+/// takes the first task of each agent.
 pub fn doing_in<B: WorkStore>(b: &B, view: &B::View<'_>, agents: &[AgentId]) -> Result<Vec<Task>, Fault> {
     b.doing_in(O, view, agents)
 }
@@ -1857,8 +1858,8 @@ pub fn gate_target<B: WorkStore>(b: &B, view: &B::View<'_>, id: &TaskId) -> Resu
     Ok(task_target(&intent, &task))
 }
 
-/// `agents`' read for the idle reminders (runtime.md 6): the tasks `agent` holds that are
-/// `todo` or `doing`, by id.
+/// The tasks `agent` holds that are `todo` or `doing`, by number, for idle
+/// reminders (runtime.md 6) and the restart notice (sidecar.md 9).
 pub fn held_by<B: WorkStore>(b: &B, view: &B::View<'_>, agent: &AgentId) -> Result<Vec<Task>, Fault> {
     b.held_by(O, view, agent)
 }

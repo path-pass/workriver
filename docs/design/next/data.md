@@ -74,8 +74,13 @@ names it. **[one-way]**
   **Held, the user's decision of 2026-12-13 («a»).** Even with one writer, an id
   or a clock must never decide which row to use. Display orders stand.
   `gate_answer.no` and `sweep.no` stay.
+  The manager reads “display orders stand” as including the five latest task
+  notes in a teamlead's brief, since nothing acts on which five appear.
 
-  Of the six reads that used to pick a row by id or time:
+  The three lists used to pick an agent's task for system messages, restart
+  notices and “needs you” are ordered by `task.no`.
+
+  Of the six `LIMIT 1` reads that picked a row by id or time:
 
   - A waiting gate names its card by `task.card_message_id`.
   - A worker claim asks only whether the name is taken in the intent. The check

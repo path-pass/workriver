@@ -3348,8 +3348,8 @@ section 5). What is Codex's of it:
 
   The manager gets it in the project channel and the teamlead in the intent
   channel. A blind worker gets it in its review thread. For another worker
-  take its first doing task by id, else its first assigned task still to do
-  by id. Use that thread, or the intent channel if neither exists.
+  take its first doing task by number, else its first assigned task still to do
+  by number. Use that thread, or the intent channel if neither exists.
   The ordinary order (1000) puts an earlier user message before it and a
   waiting agent message after it. The manager chose one text for a resumed
   session and a new one alike.

@@ -188,7 +188,7 @@ pub(super) fn waiting(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -
 }
 
 /// The approvals pending in the open projects (`open`), oldest first, each with its agent's
-/// name and the task its agent is doing (its first by id), read together by their agents'
+/// name and the task its agent is doing (its first by number), read together by their agents'
 /// distinct ids.
 fn approvals(b: &Sqlite, view: &View<'_>, open: &BTreeSet<ProjectId>) -> Result<Vec<Pending>, Error> {
     let waiting = waiting(b, view, open)?;
