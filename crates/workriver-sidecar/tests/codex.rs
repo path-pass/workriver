@@ -500,8 +500,8 @@ fn t6_the_end_has_the_last_usage_and_diff() {
     }
 }
 
-// Compaction (Lines). The item as 0.179.0 reported automatic compaction on a scripted
-// stream. The deprecated notification is from its schema. The mixed orders are our cases.
+// Compaction (Lines). The item is from codex_real's compaction_at_the_automatic_limit
+// on 0.179.0. The deprecated notification is from its schema. The mixed orders are ours.
 fn compaction(stage: &str, turn: &str, id: &str) -> Value {
     let mut line = item(stage, turn, json!({"type": "contextCompaction", "id": id}));
     line["params"][format!("{stage}AtMs")] = json!(if stage == "started" { 10 } else { 20 });
@@ -528,6 +528,7 @@ fn check_compactions(l: &mut Lines, count: usize) {
     assert_eq!(l.r.sent.iter().filter(|f| matches!(f, ToDaemon::Compacted { .. })).count(), count);
 }
 
+/// Red if the item counts at its start, becomes other, or marks the message as having an effect.
 #[test]
 fn compaction_item_counts_at_completion_without_changing_the_turn() {
     let mut l = compacting();
@@ -544,6 +545,7 @@ fn compaction_item_counts_at_completion_without_changing_the_turn() {
     check_compactions(&mut l, 1);
 }
 
+/// Control. Red if the adapter drops the legacy notification or combines two of them.
 #[test]
 fn compaction_notification_alone_still_counts() {
     let mut l = compacting();
@@ -553,6 +555,7 @@ fn compaction_notification_alone_still_counts() {
     check_compactions(&mut l, 2);
 }
 
+/// Red if the legacy notification counts again after the completed item.
 #[test]
 fn compaction_item_then_notification_counts_once() {
     let mut l = compacting();
@@ -561,6 +564,7 @@ fn compaction_item_then_notification_counts_once() {
     check_compactions(&mut l, 1);
 }
 
+/// Red if the completed item counts again after the legacy notification.
 #[test]
 fn compaction_notification_then_item_counts_once() {
     let mut l = compacting();
@@ -571,6 +575,7 @@ fn compaction_notification_then_item_counts_once() {
     check_compactions(&mut l, 1);
 }
 
+/// Control. Red if the adapter counts the start of an item that never completes.
 #[test]
 fn compaction_left_unfinished_when_the_turn_fails_does_not_count() {
     let mut l = compacting();
@@ -579,6 +584,7 @@ fn compaction_left_unfinished_when_the_turn_fails_does_not_count() {
     check_compactions(&mut l, 0);
 }
 
+/// Red if a report in one turn cancels a report in the next.
 #[test]
 fn compactions_in_different_turns_count_even_when_the_form_changes() {
     let mut l = compacting();
@@ -589,6 +595,7 @@ fn compactions_in_different_turns_count_even_when_the_form_changes() {
     check_compactions(&mut l, 2);
 }
 
+/// Red if the adapter pairs by turn id alone.
 #[test]
 fn compactions_in_distinct_threads_do_not_pair_on_turn_id_alone() {
     let mut l = compacting();
@@ -597,6 +604,7 @@ fn compactions_in_distinct_threads_do_not_pair_on_turn_id_alone() {
     check_compactions(&mut l, 2);
 }
 
+/// Red if a flag per turn loses the second item or the notification counts a third time.
 #[test]
 fn compaction_items_in_one_turn_count_separately_despite_a_legacy_report() {
     let mut l = compacting();

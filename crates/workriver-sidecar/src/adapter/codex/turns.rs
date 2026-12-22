@@ -142,6 +142,7 @@ impl Codex {
                 // An end names its turn too: a reply read after it runs nothing again.
                 self.turns.named(&turn);
                 let (usage, diff) = (self.turns.usage.remove(&turn), self.turns.diff.remove(&turn));
+                // This bounds memory. Turn ids are not reused, so no later frame can observe the removal.
                 self.turns.compactions.remove(&(of("/threadId"), turn.clone()));
                 let how = match params.pointer("/turn/status").and_then(Value::as_str) {
                     Some("interrupted") => HarnessEnd::Interrupted,

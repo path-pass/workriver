@@ -12,7 +12,8 @@ through the key broker of section 2.2: built, not yet run), or **signin** (what 
 does when its subscription sign-in expires and comes back, measured offline against a local
 fixture with made-up logins: no key, no secret, no model; section 9: built, not yet run).
 Section 4 is the Codex half's run, 4.1 the Claude half's, 9.2 signin's.
-`setup.sh` pins Codex 0.179.0 and Claude Code 2.1.354 (accept.md section 4).
+`setup.sh` pins Codex 0.179.0 and Claude Code 2.1.354. First follow
+[Before the next cloud run on these pins](accept.md#before-the-next-cloud-run-on-these-pins).
 **Build** (section 10) runs a local commit without a bundle. Its instance, disk, lifetime,
 role, commands and results differ from the bundle modes described below.
 

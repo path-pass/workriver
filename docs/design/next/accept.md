@@ -260,3 +260,17 @@ started the run. This table is what the repository keeps of them.
 ran (`runs_version`) alongside the version the cases were written against (`written_against`),
 Codex 0.174.0 or Claude Code 2.1.340. Before using a version that differs from
 `written_against` for acceptance, run the adapter's own cases on that version.
+
+### Before the next cloud run on these pins
+
+1. Collect all of `codex_real` on 0.179.0 and `claude_real` on 2.1.354 and check
+   their verdicts into the respective `expected.rs` files. Until both lists are
+   complete, use neither pin for acceptance.
+2. Recheck the readings of Codex 0.174.0 at `rust-v0.179.0`. Check the automatic
+   review model against `ec2.sh`'s `REVIEW_MODEL_ID` and the two models allowed by
+   the policy (accept-ec2.md section 2.1). Check the Bedrock
+   overrides and retry defaults against section 3 (Retries), `run.sh` and
+   `CODEX_STREAM_RETRIES` in `cases.rs`, and the review failure wording against
+   `REVIEW_FAILED` there.
+3. Measure signin again with 2.1.354 and 2.1.346 (accept-ec2.md section 9.2).
+   Keep the version of each past measurement with its result.
