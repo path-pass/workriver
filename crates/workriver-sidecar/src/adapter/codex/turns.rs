@@ -36,8 +36,8 @@ pub(super) struct Turns {
     /// The last usage and diff each running turn reported (5.4).
     usage: HashMap<String, Value>,
     diff: HashMap<String, Value>,
-    /// Completed items and legacy notifications per running (thread, turn) (5.4).
-    compactions: HashMap<(String, String), (usize, usize)>,
+    /// Completed items minus legacy notifications per running (thread, turn) (5.4).
+    compactions: HashMap<(String, String), i64>,
 }
 
 impl Turns {
@@ -46,16 +46,14 @@ impl Turns {
     /// in each form. The manager accepted counting those two as one: an undercount in
     /// a case nobody has seen is preferable to a double count.
     pub(super) fn compacted(&mut self, params: &Value, form: Compaction) -> Option<Fact> {
-        let (Some(thread), Some(turn)) = (params["threadId"].as_str(), params["turnId"].as_str()) else {
-            return Some(Fact::Compacted);
+        let of = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let step = match form {
+            Compaction::Item => 1,
+            Compaction::Legacy => -1,
         };
-        let (items, legacy) = self.compactions.entry((thread.to_owned(), turn.to_owned())).or_default();
-        let (this, other) = match form {
-            Compaction::Item => (items, legacy),
-            Compaction::Legacy => (legacy, items),
-        };
-        *this += 1;
-        (*this > *other).then_some(Fact::Compacted)
+        let balance = self.compactions.entry((of("threadId"), of("turnId"))).or_default();
+        *balance += step;
+        (*balance * step > 0).then_some(Fact::Compacted)
     }
 
     /// Whether `turn` is named now for the first time; it is then the tip.
