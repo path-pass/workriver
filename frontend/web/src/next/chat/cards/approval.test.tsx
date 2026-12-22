@@ -480,6 +480,25 @@ describe('an approval (8.3)', () => {
     expect(svc.answers).toEqual([[approvalOf(cardOf('command')).id, { option: 'cancel' }]])
   })
 
+  it.each([null, 'Read the directory'])('marks permission paths in the summary and both grants with one note (reason %s)', async why => {
+    const m = cardOf('permissions')
+    const permissions = { file_system: { read: ['/work/\u0430\u200b'] } }
+    const summary = why ?? JSON.stringify(permissions)
+    const whole = f.asks.permissions.request
+    const options = ['turn', 'session'].map(scope => ({ id: `grant_${scope}`, payload: { permissions, scope } }))
+    svc.request = () => ({ ...whole, request: { ...whole.request, body: { options } } })
+    await draw(withApproval(m, { ...approvalOf(m), why, summary }))
+    await vi.waitFor(() => expect(card().querySelectorAll('[data-terms] pre')).toHaveLength(2))
+    if (!why) expect(card().querySelector('pre')!.textContent).toBe(summary.replace('\u200b', '[U+200B]'))
+    const grants = [...card().querySelectorAll('[data-terms] pre')]
+    expect(grants.map(g => g.querySelector('mark')?.textContent)).toEqual(['\u0430', '\u0430'])
+    expect(grants.map(g => g.textContent)).toEqual(options.map(o => JSON.stringify(o.payload, null, 2).replace('\u200b', '[U+200B]')))
+    expect(text().match(/Non-ASCII/g)).toHaveLength(1)
+    await press('show the whole request')
+    expect(card().querySelectorAll('mark')).toHaveLength(why ? 2 : 3)
+    expect(enabled('grant for this turn')).toBe(true)
+  })
+
   it("Codex's permissions and Claude's tool: their summary and exactly their options (Claude's has no \"always allow\")", async () => {
     await draw(cardOf('permissions'))
     expect(text()).toContain('asks for permissions')

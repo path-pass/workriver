@@ -166,6 +166,8 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
   const request = useRequest(a.id, kind === 'file' || kind === 'tool' || kind === null || terms || open)
   const answering = a.answers.some(x => OPEN.includes(x.delivery.state))
   const whole = shownWhole(a, request)
+  const details = !answering && terms && request.data ? optionTerms(a, request.data) : []
+  const summary = kind === 'command' || kind === 'denied' || kind === 'tool' || kind === 'permissions'
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs text-ink-2" data-ask={a.kind}>
@@ -176,7 +178,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
         <span className={TONE.you}>· {t('head.states.waiting')}</span>
       </div>
       <Body a={a} kind={kind} request={request} />
-      <MarkNote texts={[a.cwd ?? '', kind === 'command' || kind === 'denied' || kind === 'tool' ? a.summary : '']} />
+      <MarkNote texts={[a.cwd ?? '', summary ? a.summary : '', ...details.filter(d => d.grant).map(d => d.text)]} />
       {a.why !== null && kind !== 'denied' && <p className="text-xs whitespace-pre-wrap text-ink-2">{t('ask.why', { why: visible(a.why) })}</p>}
       {kind === 'question' && <p className="text-xs text-ink-2">{t('ask.stored')}</p>}
       {kind !== null && (
@@ -191,7 +193,7 @@ function Pending({ m, a, w }: { m: Carded; a: Approval; w: Written<Approval> }) 
       {a.answers.length > 0 && <Answers m={m} a={a} />}
       {!answering && <Controls id={m.id} a={a} w={w} whole={whole} />}
       {!answering && !whole && request.data !== undefined && <p className="text-xs text-ink-2" data-not-whole="">{t('ask.notWhole')}</p>}
-      {!answering && terms && <Terms a={a} read={request} />}
+      {details.length > 0 && <Terms details={details} />}
     </>
   )
 }
@@ -200,6 +202,7 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
   const { t } = useChatText()
   switch (kind) {
     case 'command':
+    case 'permissions':
       return (
         <>
           <Code text={a.summary} mark />
@@ -219,13 +222,6 @@ function Body({ a, kind, request }: { a: Approval; kind: ApprovalKind | null; re
         <>
           <p className="text-sm">{visible(a.summary)}</p>
           <Change read={request} />
-        </>
-      )
-    case 'permissions':
-      return (
-        <>
-          <p className="text-sm">{visible(a.summary)}</p>
-          <Where a={a} />
         </>
       )
     case 'question':
@@ -319,25 +315,27 @@ function Tool({ read }: { read: LiveRead<RequestWhole> }) {
 }
 
 /** The terms of each option that has them, as the harness offered them (R11's request row), under the options. */
-function Terms({ a, read }: { a: Approval; read: LiveRead<RequestWhole> }) {
+function optionTerms(a: Approval, r: RequestWhole) {
+  return (a.options ?? []).filter(withTerms).flatMap(option => {
+    const terms = termsOf(r, option.id)
+    if (!terms) return []
+    const grant = a.kind === 'permissions' && option.id.startsWith('grant_')
+    return [{ option, grant, text: JSON.stringify(terms.payload, null, 2) ?? String(terms.payload) }]
+  })
+}
+
+function Terms({ details }: { details: ReturnType<typeof optionTerms> }) {
   const words = useOptionWords()
-  if (read.data === undefined) return null
-  const r = read.data
   return (
     <dl className="flex flex-col gap-1 text-xs" data-terms="">
-      {(a.options ?? []).filter(withTerms).map(o => {
-        const terms = termsOf(r, o.id)
-        return (
-          terms && (
-            <div key={o.id}>
-              <dt className="text-ink-2">{words(o)}</dt>
-              <dd>
-                <Code text={JSON.stringify(terms.payload, null, 2) ?? String(terms.payload)} />
-              </dd>
-            </div>
-          )
-        )
-      })}
+      {details.map(({ option, grant, text }) => (
+        <div key={option.id}>
+          <dt className="text-ink-2">{words(option)}</dt>
+          <dd>
+            <Code text={text} mark={grant} />
+          </dd>
+        </div>
+      ))}
     </dl>
   )
 }
