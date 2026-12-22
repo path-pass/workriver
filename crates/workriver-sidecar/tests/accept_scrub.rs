@@ -88,6 +88,17 @@ fn an_archive_is_refused_for_a_planted_file_or_name_and_made_once() {
     ev.write("cases/tool.json", "account 111122223333 key planted-secret-value-0001");
     let tar = ev.pack(&out, "accept-codex-dry-c");
     assert!(tar.is_file());
+    // macOS tar hides its AppleDouble entries when listing an archive.
+    // Read the members as the machine's Python scanner sees them.
+    let members = std::process::Command::new("python3").args(["-I", "-c", r#"
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as t:
+    assert sorted(t.getnames()) == ["ev3", "ev3/cases", "ev3/cases/tool.json"], t.getnames()
+    for member in t:
+        assert not (member.uname or member.gname or member.uid or member.gid)
+        assert not any("xattr" in key for key in member.pax_headers)
+"#]).arg(&tar).output().unwrap();
+    assert!(members.status.success(), "{}", String::from_utf8_lossy(&members.stderr));
     let text = std::fs::read_to_string(ev.dir.join("cases/tool.json")).unwrap();
     assert!(text.contains("<twelve-digits>") && text.contains("<secret>"), "{text}");
     assert!(std::panic::catch_unwind(|| ev.pack(&out, "accept-codex-dry-c")).is_err(), "an archive was written over");

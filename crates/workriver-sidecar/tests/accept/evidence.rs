@@ -197,7 +197,16 @@ impl Evidence {
         if tar.exists() {
             crate::broken(format!("{name}.tar.gz exists already: each run names its own"));
         }
-        let ok = std::process::Command::new("tar").arg("-czf").arg(&tar).arg("-C").arg(self.dir.parent().unwrap()).arg(self.dir.file_name().unwrap()).status().is_ok_and(|s| s.success());
+        // Only the scanned files may leave. macOS tar otherwise adds
+        // AppleDouble entries beside them, even beside the root folder.
+        let mut pack = std::process::Command::new("tar");
+        if cfg!(target_os = "macos") {
+            pack.env("COPYFILE_DISABLE", "1").args(["--no-xattrs", "--uid=0", "--gid=0"]);
+        } else {
+            pack.args(["--owner=0", "--group=0"]);
+        }
+        let ok = pack.args(["--numeric-owner", "-czf"]).arg(&tar).arg("-C")
+            .arg(self.dir.parent().unwrap()).arg(self.dir.file_name().unwrap()).status().is_ok_and(|s| s.success());
         if !ok {
             crate::broken("tar failed");
         }
