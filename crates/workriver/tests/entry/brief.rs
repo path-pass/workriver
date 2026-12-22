@@ -84,23 +84,68 @@ fn manager_scope() {
 }
 
 #[test]
+fn another_manager_sees_only_its_project_and_only_while_current() {
+    let mut second = None;
+    let (fx, s, user) = serve_fx(Fx::with(|w, _, _| {
+        let new = NewProject { title: "second".into(), manager: model("claude", None), lead: model("codex", None) };
+        let project = projects::add_project(w.n.b, &w.here, &w.user, &workriver::agents::RoleRows(w.n.b), &new).unwrap();
+        let manager = w.n.put_agent(Role::Manager, &project, None, &w.n.me, &new.manager);
+        second = Some((w.n.agent_token(&manager), manager));
+    }));
+    let (old, manager) = second.unwrap();
+    let token = settled(&s, &user, &manager.id, manager.generation);
+    let read = |t: &str| get(s.port, "/api/brief", t);
+    let first = ok(read(&fx.manager));
+    let brief = ok(read(&token));
+    assert_eq!(brief["project"]["id"], manager.project.as_str());
+    assert_eq!(brief["agent"]["id"], manager.id.as_str());
+    assert!(brief["agent"]["generation"].as_u64().unwrap() > u64::from(manager.generation));
+    assert_eq!(read(&old).status, 401);
+    let raw = brief.to_string();
+    for key in ["agent", "project"] {
+        assert!(!raw.contains(first[key]["id"].as_str().unwrap()), "foreign {key}");
+    }
+    for key in ["repositories", "intents", "merges", "todos", "gates", "approvals", "waiting"] {
+        for id in ids(first[key]["items"].as_array().unwrap()) {
+            assert!(!raw.contains(&id), "foreign {key} id {id}");
+        }
+    }
+    let id = manager.id.as_str();
+    ok(post(s.port, &format!("/api/agents/{id}/close"), &user, &json!({"generation": brief["agent"]["generation"]})));
+    let until = Instant::now() + workriver_sidecar::host::CLOSE_ALL + Duration::from_secs(3);
+    loop {
+        let row = agent_row(&s, &user, id);
+        if row["state"] == "closed" { break }
+        assert!(row["state"] != "stopped" && Instant::now() < until, "manager did not close: {row}");
+    }
+    assert_eq!(read(&token).status, 401);
+}
+
+#[test]
 fn manager_scope_messages() {
     let (fx, s, user) = served_up();
     let p = &fx.w.project;
     let send = |text: &str| ok(post(s.port, "/api/chat/post", &user,
         &json!({"place":format!("project:{p}"),"text":text,"draft":workriver::ids::DraftId::new().as_str()})))["message"]["id"].clone();
-    // The fake harness leaves a silent prompt unconfirmed. Both that delivery and the
-    // one behind it belong in the brief. Neither is among the ten most recent posts.
+    // Wait for the fake harness's silent prompt to hold up the queue.
     let a = send("say nothing silent");
-    let b = send("second\nnot a preview");
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let row = agent_row(&s, &user, fx.w.manager.id.as_str());
+        assert!(row["start_error"].is_null() && row["state"] != "stopped" && row["state"] != "closed", "{row}");
+        if row["waits"]["held"]["message"] == a { break }
+        assert!(Instant::now() < until, "manager never held the silent prompt: {row}");
+    }
+    let mut queued = vec![a, send("second\nnot a preview")];
+    queued.extend((3..=31).map(|i| send(&format!("waiting {i}"))));
     let posts: Vec<_> = (0..11).map(|i| {
         ok(post(s.port, "/api/chat/post", &fx.manager, &json!({"place":format!("project:{p}"),"text":format!("post {i}\nprivate second line")})))["message"]["id"].clone()
     }).collect();
     let brief = ok(get(s.port, "/api/brief", &fx.manager));
     let waiting = &brief["waiting"]["items"];
-    assert_eq!(waiting.as_array().unwrap().len(), 2);
-    assert_eq!(waiting[0]["id"], a);
-    assert_eq!(waiting[1]["id"], b);
+    let got: Vec<_> = waiting.as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
+    assert_eq!(got, queued[..30]);
+    assert_eq!(brief["waiting"]["more"], 1);
     assert_eq!(waiting[1]["author"]["kind"], "user");
     assert_eq!(waiting[1]["recipient"], "manager");
     assert_eq!(waiting[1]["text"], "second[cut]");
