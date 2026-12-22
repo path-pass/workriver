@@ -299,5 +299,17 @@ Codex 0.174.0 or Claude Code 2.1.340. Before using a version that differs from
    still open: which model Mantle bills for a review, the counts of `rate_limit` and
    `unauthorized` against the stand-ins, and the first compaction at the limit the
    live round sets.
-3. Measure signin again with 2.1.354 and 2.1.346 (accept-ec2.md section 9.2).
+3. Done on 2026-12-22: signin measured again with 2.1.354 and 2.1.346
+   (accept-ec2.md section 9.2), each started as the product starts it and with the
+   quiet switches: the controls passed, 44 cases, no unexpected stop. Both versions
+   gave the same: a login that cannot be renewed ends the turn with
+   `assistant.error=authentication_failed` and the words "Failed to authenticate:
+   this login reached its time limit and cannot be renewed."; a usage limit with
+   the unified headers gives `assistant.error=rate_limit`, status 429, one
+   `rate_limit_event` and "You've hit your 5-hour limit", the process stays and a
+   new message after the limit works in place. Not measured: `limit_429_plain`
+   (a 429 without the unified headers) was `INCONCLUSIVE` in two of the four
+   groups (2.1.354 as the product starts it, 2.1.346 quiet: neither an OK nor a
+   failure within the case's bound) and gave the rate limit error in the other
+   two. Measure it again before the sign-in notices are built on it.
    Keep the version of each past measurement with its result.
