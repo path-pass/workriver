@@ -452,7 +452,7 @@ request). A review's delivery is one notice and as many cards as it has findings
 | An approval waiting | A blind worker: always its review's thread, including after delivery. Otherwise the agent's current task's thread; with no task, its intent channel; a manager's, the project channel. **Its text says only that an approval waits** (below) | The user |
 | An approval settled; a classifier's refusal (**the refusal's is not built**: [permissions.md](permissions.md) S8) | The same place | None |
 | An agent stopped, closed, recovered, waiting for quota (its harness cannot be used, reason `quota`) | Its task's thread, or its intent channel; a manager's, the project channel. For a blind worker's quota notice, always its review's thread | The teamlead; for a teamlead, the manager; for a manager, the user. **"An agent stopped" is not written while that teamlead or manager is closed**; the others are (below) |
-| An expired sign-in (its harness cannot be used, reason `sign_in`) | No message: a fact on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6) | — |
+| An expired sign-in (its harness cannot be used, reason `sign_in`) | No message. The fact is on the agent's row and in "needs you" ([runtime.md](runtime.md) section 6). For both reasons above, Claude sets the fact only before model output. The CLI's words stay in the agent's output | — |
 | An idle reminder | [runtime.md](runtime.md) section 6 | As said there |
 | An intent abandoned or superseded | The intent channel | The teamlead |
 | A to-do started, by the user or the manager (decision 134) | The project channel | None |

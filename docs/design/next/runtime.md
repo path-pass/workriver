@@ -326,8 +326,9 @@ The product records and shows:
   or tried at once (decisions 181, 182); it gets no idle reminder
   meanwhile. When the fact is cleared its reminders are as before (an idle one's counted
   from the clearing, above).
-- Not measured: whether a harness picks up a new authentication without a restart. What is to be measured before
-  this is built is [delivery.md](delivery.md) section 10.
+- Claude sets the fact only before model output. Its two measured versions took
+  a replaced login without a restart against the Linux fixture. This has not been
+  checked with the user's authentication ([sidecar.md](sidecar.md) 5B.4).
 
 ## 7. Recovery (direction, N2)
 

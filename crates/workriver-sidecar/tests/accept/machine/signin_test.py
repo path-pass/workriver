@@ -155,6 +155,72 @@ def refresh_order(d, sc):
     ok("a refresh and an answer one microsecond apart are ordered both ways")
 
 
+def measurements(out, g):
+    """Check the experiment against the raw input, output and HTTPS requests independently."""
+    root = os.path.join(out, "accept-claude-signin")
+
+    def lines(name, file):
+        with open(os.path.join(root, "cases", g, name, file + ".jsonl")) as f:
+            return [json.loads(line) for line in f]
+
+    def frames(name, file):
+        return [json.loads(row["line"]) for row in lines(name, file)]
+
+    table = open(os.path.join(root, "summary.md")).read()
+    for name, copies in (("repeat_failed", 3), ("rewind_failed", 0), ("rewind_plain", 0)):
+        sent = frames(name, "stdin")
+        prompts = [v for v in sent if v["type"] == "user"]
+        expected = ["MARK-1", "MARK-2", "MARK-2", "MARK-2", "MARK-3"] + ([] if copies else ["MARK-2"])
+        if [v["message"]["content"].split()[0] for v in prompts] != expected:
+            fail(f"{name}: different text, missing attempt or wrong recovery prompt")
+        if len({v["uuid"] for v in prompts}) != len(expected) or len({v["message"]["content"] for v in prompts[1:4]}) != 1:
+            fail(f"{name}: each attempt needs its own UUID and the same body")
+        restored = [r for r in lines(name, "fixture") if r["route"] == "messages" and r["token"] == "C" and r["status"] == 200]
+        if not restored or restored[0]["marks"] != {"MARK-1": 1, "MARK-3": 1, **({"MARK-2": copies} if copies else {})}:
+            fail(f"{name}: wrong history in the successful request")
+        controls = [v for v in sent if v.get("request", {}).get("subtype") == "rewind_conversation"]
+        conditional = name == "rewind_failed"
+        targets = prompts[1:5] if conditional else prompts[1:4] if name == "rewind_plain" else []
+        flags = {"if_unanswered": True} if conditional else {}
+        if [v["request"] for v in controls] != [{"subtype": "rewind_conversation", "target_message_uuid": p["uuid"],
+                                                **flags} for p in targets]:
+            fail(f"{name}: wrong rewind target or flag")
+        if any(sent[sent.index(p) + 1] != v for p, v in zip(targets, controls)):
+            fail(f"{name}: another write came before the rewind")
+        replies = {v["response"]["request_id"]: v["response"] for v in frames(name, "stdout") if v["type"] == "control_response"}
+        expected_replies = [True, True, True] + ([False] if conditional else [])
+        if controls and [replies[v["request_id"]]["response"]["rewound"] for v in controls] != expected_replies:
+            fail("rewind: missing replies or the answered prompt was removed")
+        if len(case(out, g, name)["procs"]) != 1:
+            fail(f"{name}: process replaced")
+        if controls and (restored[-1]["marks"] != {"MARK-1": 1, "MARK-3": 1, "MARK-2": 1}
+                         or f"| {g} | {name} | 0 | 1 | yes |" not in table):
+            fail("rewind: retry must keep the answered prompt and carry exactly one copy")
+        if f"| {g} | {name} | {copies} |" not in table or (conditional and '"rewound": false' not in table):
+            fail(f"{name}: missing copies or answered control in the report")
+    usage = frames("usage_read", "stdin")
+    if [v["request"]["subtype"] for v in usage] != ["initialize", "get_usage", "get_usage", "get_usage"]:
+        fail("usage: a prompt was sent or a read omitted")
+    seen = [(r["token"], r["status"], r.get("utilization")) for r in lines("usage_read", "fixture") if r["route"] == "usage"]
+    if seen != [("A", 401, None), ("C", 200, 100), ("C", 200, 12)]:
+        fail(f"usage: no refusal, replacement or lifted limit: {seen}")
+    if any(f"| {g} | {label} |" not in table for label in ("expired", "at limit", "available")):
+        fail("usage: the report lost a read")
+    replies = [v["response"] for v in frames("usage_read", "stdout") if v["type"] == "control_response"]
+    if [r["request_id"] for r in replies] != [v["request_id"] for v in usage] or replies[1]["subtype"] != "error" \
+            or [r["response"]["five_hour"]["utilization"] for r in replies[2:]] != [100, 12]:
+        fail("usage: mismatched control replies or no change in quota")
+    for claim in ("seven_day", "xyz_week"):
+        name = "limit_" + claim
+        if not any(r.get("claim") == claim and r["status"] == 429 for r in lines(name, "fixture")):
+            fail(f"the fixture did not send {claim}")
+        if not any(v.get("rate_limit_info", {}).get("rateLimitType") == claim for v in frames(name, "stdout")):
+            fail(f"the saved frames lost {claim}")
+        if f"| {g} | {claim} | {claim} |" not in table:
+            fail(f"the report lost the observed type for {claim}")
+    ok(f"{g}: failed copies, conditional and plain rewind, prompt-free usage and named limits")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="signin_test-") as d:
         d = os.path.realpath(d)
@@ -174,14 +240,15 @@ def main():
         if s["probe"] != {"platform.claude.com": "ok", "api.anthropic.com": "ok"}:
             fail(f"the probe: {s['probe']}")
         rw = rows(s)
-        if len(rw) != 22:
-            fail(f"{len(rw)} rows, 22 expected (11 a group)")
+        if len(rw) != 34:
+            fail(f"{len(rw)} rows, 34 expected (17 a group)")
         tv = case(out, "9.9.1-quiet", "control_valid")["turns"][0]
         if [(q["route"], q["after_start"]) for q in tv["requests"]] != [("messages", True)]:
             fail(f"a turn's requests are not its own window's, marked against its start: {tv['requests']}")
         ok("the probe, the controls first, every case of both groups; a turn's requests within its own window")
 
         for g in ("9.9.1-product", "9.9.1-quiet"):
+            measurements(out, g)
             for c in ("control_valid", "control_refresh", "control_no_login"):
                 if rw[(g, c)]["class"] != "passed":
                     fail(f"{g} {c}: {rw[(g, c)]}")
@@ -217,7 +284,7 @@ def main():
                 fail(f"{g} unified limit: {lu}")
         ok("each case's turns, refusals and next message, as the fake plays them")
 
-        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 12:  # 11 cases, the resume starting two processes
+        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 18:  # 17 cases, the resume starting two processes
             fail(f"the unexpected route: {s['unexpected_routes']} {s['unexpected']}")
         for c in ("control_valid", "return_resume"):
             quiet = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", "9.9.1-quiet", c, "fixture.jsonl"))]
@@ -252,12 +319,16 @@ def main():
         ok("the report: a case's files, every frame timed, the table, nothing of a token or a path, root's scan passes")
 
         # 2. A CLI that reads its login once, at its start: not in place, after a resume.
-        r, s, out, _ = drive(d, "sticky", fb, ["FAKE_CLAUDE_STICKY=1"], ["--envs", "quiet", "--cases", "return_in_place,return_resume"])
+        r, s, out, _ = drive(d, "sticky", fb, ["FAKE_CLAUDE_STICKY=1"],
+                             ["--envs", "quiet", "--cases", "return_in_place,return_resume,repeat_failed,usage_read"])
         rw = rows(s) if s else {}
         if r.returncode != 0 or rw.get(("9.9.1-quiet", "return_in_place"), {}).get("next") != "not in place" \
                 or rw.get(("9.9.1-quiet", "return_resume"), {}).get("next") != "after resume":
             fail(f"a login read once: exit {r.returncode}, {rw}\n{r.stdout}\n{r.stderr}")
         ok("a CLI that reads its login once: not in place, after a resume (the classification follows the CLI)")
+        sticky = open(os.path.join(out, "accept-claude-signin", "summary.md")).read()
+        if "| 9.9.1-quiet | repeat_failed | ? |" not in sticky or "| 9.9.1-quiet | available | A 401" not in sticky:
+            fail("a stale login must not yield a zero copy count or an apparent recovery")
 
         # 3. A fake that never sends its token: no control passes, nothing else runs, exit 3.
         r, s, out, _ = drive(d, "broken", fb, ["FAKE_CLAUDE_BROKEN=1"], ["--envs", "quiet"])

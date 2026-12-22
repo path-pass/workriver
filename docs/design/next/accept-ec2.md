@@ -762,15 +762,15 @@ manager accepted it: a refused request costs nothing. Case `unauthorized` assert
 
 ## 9. The signin mode: Claude's subscription sign-in, offline
 
-The user decided on 2026-12-13 that before the cutover "needs you" says when Claude's sign-in
-has expired (or its limit is used up), and that the agents stopped by it go on once the sign-in
-is back; both rest on a measurement. Nothing of a subscription login was measured for Claude
-(sidecar.md 5A measured an API key only). This mode measures it on a throwaway machine, against
+The designer records that on 2026-12-13 the user wanted "needs you" to show when
+Claude's sign-in expires or its limit runs out, and stopped agents to go on when the
+sign-in is back. The earlier measurements in sidecar.md 5A used an API key only.
+This mode measures subscription sign-in on a throwaway machine, against
 a local fixture, with made-up logins: **no key, no secret, no real account, no model**. Its
 method is the unit's research (an offline Linux machine; the two names mapped to 127.0.0.1; a
 throwaway CA given by `NODE_EXTRA_CA_CERTS`; a made-up `.credentials.json` under a temporary
 `CLAUDE_CONFIG_DIR`; positive controls first; then the refusals and the return). What the CLI
-answers is the measurement; nothing of it becomes product code or an expected list here.
+answers is the measurement. The adapter's rules from it are in sidecar.md 5B.4.
 
 ### 9.1 What is made, and the secret
 
@@ -837,7 +837,8 @@ controls said.
   pair, 200, or `invalid_grant`, 400); `POST /v1/messages` (any query) and
   `POST /v1/messages/count_tokens` at `api.anthropic.com` (per access token: an "OK" message,
   streamed when asked, or 401 `authentication_error`; or 429 `rate_limit_error` while a limit is
-  set). Anything else is refused 404 and counted as unexpected. Every request is logged: time,
+  set). Only during `usage_read`, `GET /api/oauth/usage` there answers 401 or a scripted
+  five-hour utilization. Anything else is refused 404 and counted as unexpected. Every request is logged: time,
   host, method, path, route, status, which made-up token by label (never by value), how often
   each turn's mark stands in a Messages body, and the refresh's grant type and token label.
 - **The driver** (`signin_cases.py`, as `wrrig`, its environment built from nothing). First its
@@ -845,8 +846,8 @@ controls said.
   checked against the CA, the fixture's answer seen (failed: exit 5). Then four groups, each a
   CLI version in an environment (`product`: the product's; `quiet`: with the rig's three
   switches of tests/claude/home.rs). The original pair was 2.1.340, then pinned, and 2.1.346,
-  npm's latest on 2026-12-13. The next run pairs 2.1.354 with 2.1.346. The controls and cases
-  in both environments have yet to be measured on this pair.
+  npm's latest on 2026-12-13. The run of 2026-12-22 paired 2.1.354 with 2.1.346
+  ([accept.md](accept.md), item 3 on the pins). The additional cases below use that pair.
   Every case runs in a fresh `HOME`, `CLAUDE_CONFIG_DIR`, `TMPDIR`, XDG folders and project,
   with the product's line (sidecar.md 5B.1: `-p --input-format stream-json --output-format
   stream-json --verbose --include-partial-messages --replay-user-messages
@@ -899,6 +900,18 @@ controls said.
 | `return_resume` | As `running_refused`; the new login renamed in; the process closed; a new one with `--resume <uuid>` alone; `initialize`; turn 3 | `next`: `after resume` when the new process's `initialize` succeeded and `MARK-3` is OK with `C` carrying it; `not after resume` when it failed; else `inconclusive`. How often each earlier mark stands in what the resumed process sent |
 | `limit_429_plain` | Valid; every Messages request 429 `rate_limit_error` with `retry-after: 1`, no unified headers, until turn 1 has ended; turn 2 | The error, the requests (the CLI's retries). `INCONCLUSIVE` without a 429 carrying `MARK-1`; `in place (a new message after the limit)` when `MARK-2` is OK with `A` carrying it |
 | `limit_429_unified` | The same 429 with `anthropic-ratelimit-unified-status: rejected`, `-reset` (now + 30 s), `-representative-claim: five_hour`, no `retry-after`; the fixture lifts the limit itself at that reset, on its own clock; turn 2 after the reset | The error, `rate_limit_event` frames. `by itself after the reset (no new message)` when `MARK-1` itself ends OK (the CLI asked again); else, after a failure seen, `in place (a new message after the limit)` when `MARK-2` is OK |
+
+Six additional cases run after those eight. Each control request waits for its own reply
+by id. Its form, the usage route and body, and the limit headers are guesses. An absent
+answer or a read that never reaches the fixture proves nothing about recovery.
+
+| Case | What the driver does | What to compare |
+|---|---|---|
+| `repeat_failed` | As `running_refused`, then two more writes of the same `MARK-2` with new UUIDs. After three authentication failures replace the login and write `MARK-3` | Copies of `MARK-2` in the successful request with `C`. A missing history marker or no successful request gives no count |
+| `rewind_failed` | The same, with `rewind_conversation` after each failure (`target_message_uuid`, `if_unanswered: true`). Try it on the answered `MARK-3` too, then send `MARK-2` once more | All four replies, the process's fate, copies before and after retry and whether the answered marker stayed |
+| `rewind_plain` | After each of the three failed results immediately send only `rewind_conversation` and that prompt’s `target_message_uuid`. Replace the login, send `MARK-3`, then `MARK-2` once | Same PID, each reply rewound just its target with the answer to `MARK-1` preceding it. No `MARK-2` on recovery, then one copy alongside `MARK-3` |
+| `usage_read` | Only `initialize` and three `get_usage` calls. Refuse the login, replace it with one at 100%, then answer 12% | Each reply beside the request and status actually seen, including a stale login or no request |
+| `limit_seven_day`, `limit_xyz_week` | Only the first turn of the unified case, changing the claim to `seven_day` or `xyz_week` | Type actually reported, attempts, retry events, duration and terminal result |
 
 - **The report** (`accept-claude-signin/`, in the archive `accept-claude-signin-<run>-measure.tar.gz`):
   per case (`cases/<version>-<env>/<case>/`) every stdout frame verbatim with its time and its

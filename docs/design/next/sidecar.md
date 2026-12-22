@@ -1983,11 +1983,11 @@ rule's `ask`, an MCP server's form and a question (5A.3 rows 8 and 9).
 | The session id | At a start a new UUID (`uuid::Uuid::now_v7`, the crate and feature already in the lock), made once with the adapter; at a resume `launch.resume`. The CLI refuses an id that is no UUID (f2) | 5A.3 row 2 |
 | `begin`, "up" | `begin` writes `initialize` (`control_request`, the id `wr-<n>` of ours). Its success answer is "up", before any input (f1): the session given, the version `claude_code_version`, the guide's hash at a start (none at a resume), and the model: the `resolvedModel` of the handshake's `models` entry whose `value` is the launch's model; with no model in the launch, `default`'s; a model no entry names (a full name) as the launch gives it. `system/init` is read for nothing: it comes only with an input. **An error answer** (`ControlErrorResponse {subtype: "error", request_id, error}` of the vendor's schema, `@anthropic-ai/claude-agent-sdk` 0.3.337, quoted in `wire.rs`; never seen) is `Failed` with its `error` as the reason | 5A.3 row 2; 5A.4 item 4 |
 | A prompt | One `user` frame `{type: "user", uuid, session_id: "", parent_tool_use_id: null, message: {role: "user", content}, priority: "later"}`: a new UUID for each write, kept with its entry until its turn starts; when the core asks (5.1's table, third row), the guide's text, a blank line, then the text. `later` gives it a turn of its own when one runs (s7: never into a running turn, 5.3) | 5A.3 rows 3, 17 |
-| The turn begun | At `command_lifecycle` `state: "started"` whose `command_uuid` is a write of ours: `TurnStarted` of a name of the adapter's own (`c1`, `c2`, ... for the adapter's life) and the message's `Echo` with it. Not at the replay echo (`user` with `isReplay`), which gives nothing: the turn starts before the model is asked (f6), and a stop then ends it before the model replies, with no echo ever (s5). `queued` and `completed`, and `started` of a UUID not ours, give nothing; a lifecycle of any other state is an `other` row | 5A.3 rows 3, 4, 11 |
+| The turn begun | At `command_lifecycle` `state: "started"` whose `command_uuid` is a write of ours: `TurnStarted` of a name of the adapter's own (`c1`, `c2`, ... for the adapter's life) and the message's `Echo` with it. Not at the replay echo (`user` with `isReplay`), which gives nothing: the turn starts before the model is asked (f6), and a stop then ends it before the model replies, with no echo ever (s5). `queued`, `completed`, `cancelled` (5B.4), and `started` of a UUID not ours, give nothing; a lifecycle of any other state is an `other` row | 5A.3 rows 3, 4, 11 |
 | A turn the CLI starts by itself (s9: a background command ending after the answer) | Opens nothing: no prompt of ours names it, and its first frame is not pinned. Its `result` finds no turn of ours open and gives nothing; its frames are `other` rows (no turn of ours is open to name them, 5B.3). **The manager's decision (N3.1)**: accepted as it is; the agent shows idle while that turn runs, what it writes is in the agent's output, no message counts it as its effect. **It cannot be stopped**: no span names it, and an interrupt meeting it is not shown (5A.3 row 11). A span for it waits for a case that pins its first frame | 5A.3 rows 4, 11 |
 | The model's first output | `ModelOutput` at a `content_block_start` while a turn of ours is open: the message's evidence (5.2). Every block's start comes before its `assistant` frame (s1), and the line always has `--include-partial-messages`: one source. An `assistant` frame with `error` is never output (5B.3) | 5A.3 rows 4, 5 |
 | A stop | `interrupt` (`control_request`), marked on the open turn; its receipt (`{still_queued: []}`) gives nothing. The turn's end is its `result` (5.2). An interrupt that meets a turn's end stops neither that turn nor the next (s14: both end `success`), so the mark ends with the turn it was written in and nothing carries it to the next. **No prompt of ours is in the CLI's queue when an interrupt is written**, so s14's order (the next prompt written after the turn's `result`) is the only one: the core writes a prompt only when the agent is free (`core/entries.rs`, the first message begun under `free()`), and free needs no harness turn running and no message begun (`core/mod.rs`, `under_way`); the turn runs from its `TurnStarted` to its `TurnEnded` (`core/facts.rs`), that is, from `started` to the `result` here, and the interrupt is written only while it runs (`core/entries.rs`, `stop`). A prompt written while a turn the CLI started by itself runs waits in the CLI's queue (`later`), but no turn of ours runs then and no interrupt is written: its stop waits for its `started` | 5A.3 row 11 |
-| The turn's end | Every frame with `type: "result"` ends the open turn, including a bare result or one with an unknown subtype. With no turn of ours open it gives nothing. The end is `Interrupted` for `subtype: "error_during_execution"` after our interrupt in that turn (s5) or our deny with `interrupt` (s4, 5B.7). Otherwise it is `Failed` when `is_error` is the boolean `true`, and `Completed` in all other cases. A failed turn shows an error notice with the strings in its `errors` array, one per line, falling back to its `result` string. With no words there is no notice. Usage keeps each object-valued `usage` and `modelUsage` and the numeric `total_cost_usd` as received. With none of these, usage is absent. | 5A.3 rows 4, 6, 12 for the measured frames. Accepting any result is the adapter's rule. |
+| The turn's end | Every frame with `type: "result"` ends the open turn, including a bare result or one with an unknown subtype. With no turn of ours open it gives nothing. The end is `Interrupted` for `subtype: "error_during_execution"` after our interrupt in that turn (s5) or our deny with `interrupt` (s4, 5B.7). Otherwise it is `Failed` when `is_error` is the boolean `true`, and `Completed` in all other cases. Except for a repeated mark (5B.4), a failed turn shows an error notice with the strings in its `errors` array, one per line, falling back to its `result` string. With no words there is no notice. Usage keeps each object-valued `usage` and `modelUsage` and the numeric `total_cost_usd` as received. With none of these, usage is absent. | 5A.3 rows 4, 6, 12 for the measured frames. Accepting any result is the adapter's rule. |
 | Compaction | `system` `compact_boundary`: `Compacted` | 5A.3 row 15 |
 | `leave` | The trait's default: nothing written; the closed input, then the host's TERM and KILL (6.1). A command Claude runs is in a session of its own and can outlive the CLI: the close follows the host's rule as it stands (the user's decision); nothing is added | 5A.3 row 16 |
 
@@ -2049,7 +2049,7 @@ with it at its `result`.
   its `tool_use_id`, of a tool use of the turn.
 - **A failed call** (s6, P5): an `assistant` frame with `error` is the CLI's message, not
   the model's: never `ModelOutput`, no `message` row, and no notice. Its words are the
-  turn's `result`'s, which says them (5B.1). Where the words were, in every failed turn
+  turn's `result`'s, which says them (5B.1). Its error class belongs to this turn alone (5B.4). Where the words were, in every failed turn
   measured on 2.1.340:
 
   | Case | The error frame (`error`: its text) | The `result` |
@@ -2070,20 +2070,52 @@ with it at its `result`.
   turn's `result`), an `assistant` frame or a delta with no block open, a tool's result of a
   tool use not reported started. Every top-level `result` follows 5B.1's turn-end rule.
 
-### 5B.4 No "cannot be used now"
+### 5B.4 When Claude cannot be used now
 
-The adapter never gives `Unusable` and `ask` is `false` for every reason. A subscription's
-limit and an expired sign-in are an ordinary failed message (the user's decision). **The
-manager's decision (N3.1)** applies the same to the errors under an API key (s6: a rate
-limit, a refused key, overloaded): the message ends not done with Claude's words, its
-sender is told once, nothing is tried again by itself, and no wait for quota is shown for
-Claude. 8.2's note, the minute's look and `hello.unusable` stay Codex's.
+The designer records the user's answer of 2026-12-13 («b») as showing the failed
+sign-in or exhausted quota and letting the agents go on after sign-in. This changes
+N3.1's rule that every such failure ends the message. The manager kept the five
+kinds in "needs you" and the quota message (runtime.md section 6). A separate quota
+row and what to do after model output await the user.
 
-This is what is built. **Changed for Claude by the user on 2026-12-13** («b», to the
-question asked again after the user's correction that a sign-in's expiry starts nothing
-again): before the cutover, after a real measurement, "needs you" says that the sign-in
-expired or the quota is used up, and after the sign-in is back the stopped agents go on.
-How (by themselves or by one "continue all" act) waits for the measurement. **Not built yet.**
+**Only before the first `ModelOutput` of this turn and without an interrupt.**
+A failed `result` (5B.1) gives `Unusable` of that turn before `TurnEnded` in two cases.
+Once the adapter has written an interrupt for the turn, even a plain failure
+sets no mark and leaves no message to retry for that turn.
+
+The words, if any, go with the fact and decide neither case. The manager chose
+one error notice per mark. A repeat of the same reason adds no notice row.
+The raw result stays in the agent's file. A changed reason or a new failure
+after the model gives output on a retry gets its own notice.
+
+- `sign_in` for `assistant.error` equal to `authentication_failed` when the
+  `initialize` reply named `firstParty` in `account.apiProvider` and no key source
+  in `account.apiKeySource`. This includes a missing login. A refused key stays
+  an ordinary failure. Bearer tokens and cloud providers were not measured.
+  A missing or different provider leaves an ordinary failure.
+- `quota` for `assistant.error` equal to `rate_limit` with a `rate_limit_event` in
+  the same open turn whose `rate_limit_info` has `status: "rejected"` and any
+  nonempty string `rateLimitType`. The event keeps its `other` row. An unnamed
+  rejection, a warning or a retry alone gives no mark.
+
+The turn's end discards both the class and the rejection. After model output
+the message has taken effect. A failure still shows the notice and sets no mark.
+A lifecycle `cancelled` after the result gives nothing.
+
+**Recovery** follows decisions 177 and 182 (8.2). For both reasons `ask` is false.
+At the minute or a message's arrival the sidecar tries the oldest waiting message.
+Its first model output clears this agent's mark alone. With no message it tries
+nothing. While Claude retries internally there is no failed result yet and no mark.
+
+**Measured** with Claude Code 2.1.346 and 2.1.354 in both launch modes against the
+Linux fixture ([accept-ec2.md](accept-ec2.md) section 9). A replacement login worked
+in the same process. Three failed writes left three copies in the next request.
+The stand-in supplied `five_hour`, `seven_day` and an invented `xyz_week`, the
+reset times and "scripted limit". Each name came through as supplied. The real
+server's names and words were not seen. Plain 429s gave the same error class
+without a name. Consecutive `get_usage` calls could return
+stale usage or nothing. Freshness after a minute and the user's own login were
+not measured.
 
 ### 5B.5 What N3.1 and N3.2 changed in what the user sees
 
@@ -2091,7 +2123,7 @@ How (by themselves or by one "continue all" act) waits for the measurement. **No
    turn begun).
 2. A message never joins a turn already running (`later`).
 3. A turn Claude starts by itself shows the agent idle (5B.1; the manager's decision).
-4. Claude's errors are never "cannot be used now" (5B.4; the manager's decision).
+4. The manager's original rule on errors changed for sign-in and quota before model output (5B.4).
 5. An agent that never got a message, started again, gets a new conversation; one whose
    conversation is not on this machine is resumed as before (5B.2).
 6. A turn Claude marks as an error is a failed turn with Claude's words, also when the model
@@ -3280,7 +3312,7 @@ The table and its conditions are runtime.md section 6. N2 builds the timer:
 
 One rule for every error of a harness that means it cannot be used now, the quota used
 up and an expired sign-in alike (the user's decision 177; [delivery.md](delivery.md)
-section 5). What is Codex's of it:
+section 5). Claude's evidence and lack of a read are in 5B.4. What is Codex's of it:
 
 - **The adapter names the reason**, whether the error came as a turn's failure or as
   the reply to the write itself ([delivery.md](delivery.md) section 5). Codex's list has
@@ -3547,7 +3579,7 @@ nothing else:
 | The user's login-shell PATH decides whether hooks and MCP servers work | 2.1, 2.4. The probe ahead of N3 saw four hooks find an executable on the login shell's PATH (10.1, row 11); its MCP servers were started by an absolute path, so it shows nothing of the PATH for them |
 | Resume is an argument (`--resume`) | `command` sees `launch.resume` |
 | The handshake cannot show that approvals, stop or resume work | Nothing is refused at the handshake; the behaviour test is N3's |
-| `rate_limit_event` | `Unusable`, where it says the limit is met. It gives no `Usable`: the note ends by a read or by the model's first output (8.2). **Superseded (5B.4)**: Claude gives no `Unusable`; `rate_limit_event` is read for nothing (never measured, 5A.5) |
+| `rate_limit_event` | A named rejection is evidence for `quota` only with the error and failed result of 5B.4. No event gives `Usable` |
 | A sub-agent's frames carry `agent_id` | `source` on any event |
 
 N3 must give 5.6's three answers for Claude. Whether a harness deduplicates prompts by
@@ -3565,7 +3597,7 @@ probe ahead of N3 measured something of a question, the row says so and 10.1 has
 | A new Claude session's id may not be known before its first turn. How is `session` given at "up"? (Claude takes a `--session-id` of the caller's choosing.) **Measured (10.1, row 7): in two starts left 2 s without an input, the id the caller chose was in no frame. Open, with what shows that a resume took. Answered (5B.1): `--session-id` of ours, and "up" is the handshake's answer** | X11 completes a launch on the first `state` with the session; "up" must not have to wait for a turn |
 | What completes an answer's exchange, what says that a request is over, and what refuses an answer's write (5.5, for Claude). **Measured (10.1, row 5): a tool result that names the tool use came for a command that was not allowed; a cancellation carried the request's id. Answered (5B.7)**: the answer is a reply, complete at its write; `control_cancel_request` and the CLI's echo of our answer say that the request is over; nothing refuses a reply | The same rule: the harness's own word that the request is over, and nothing concluded about what it did with an answer (the decision of 2026-12-06 on answers) |
 | How the guide reaches a resumed session (5.1's table, for Claude). **Measured (10.1, row 8): in three resumes the answers did not follow a guide given with the resume. Open** | A resumed session may hold an old guide |
-| Which of Claude's errors mean that it cannot be used now, and whether it has a read for any of them (8.2). **Not tested** (10.1) | The note, the once-a-minute look and `hello.unusable` are the core's; the reason and the read are the adapter's |
+| Which of Claude's errors mean that it cannot be used now, and whether it has a read for any of them (8.2). **Answered in 5B.4** | The note, the once-a-minute look and `hello.unusable` are the core's; the reason and the read are the adapter's |
 | What names Claude's turn, so that a stop can be carried out (4.5)? Can Claude end a span that holds requests only, with no turn of its own running? | When a stop is begun is the core's, from the fact "the harness's turn, by its id", which is the adapter's. Until the adapter gives it a stop stays to do. If Claude can end a span with no turn of its own, the adapter says so by one more fact; nothing of N2 needs it. **Measured (10.1, row 4): no field naming a turn at the top level of three requests; the main `result`'s top-level fields whose name holds "turn" were counts; the fields were picked by name, and nothing else was looked at. Open** |
 | How Claude is asked to exit, and what its normal exit leaves (6.1 step 4, for Codex: the closed input, and the exit probe). **Measured (10.1, row 10): a closed input alone ended it with status 0 in seven runs, within 0.13 s when idle and after 2.6 to 3.9 s with a command running or an approval pending. Open** | `leave` is the adapter's. The close ends what is tied whatever the answer; the answer says what the page should expect to see `alive` |
 
