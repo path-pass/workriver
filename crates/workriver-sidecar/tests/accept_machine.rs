@@ -18,7 +18,7 @@ fn machine() -> PathBuf {
 
 #[test]
 fn every_shell_script_parses() {
-    for s in ["bundle.sh", "container.sh", "setup.sh", "check.sh", "run.sh", "ec2.sh", "ec2_test.sh", "signin.sh", "signin_state.sh", "signin_state_test.sh", "__fixtures__/iptables"] {
+    for s in ["bundle.sh", "container.sh", "setup.sh", "check.sh", "run.sh", "ec2.sh", "ec2_test.sh", "signin.sh", "signin_state.sh", "signin_state_test.sh", "__fixtures__/iptables", "__fixtures__/docker"] {
         let ok = Command::new("bash").arg("-n").arg(machine().join(s)).status().unwrap().success();
         assert!(ok, "{s} does not parse");
     }

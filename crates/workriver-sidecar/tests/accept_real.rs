@@ -38,6 +38,10 @@
 mod api;
 #[path = "accept/cases.rs"]
 mod cases;
+#[path = "accept/questions.rs"]
+mod questions;
+#[path = "accept/product.rs"]
+mod product;
 #[path = "accept/daemon.rs"]
 mod daemon;
 #[path = "accept/evidence.rs"]

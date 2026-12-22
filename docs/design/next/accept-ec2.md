@@ -529,6 +529,13 @@ region, account or name, under a KMS key of its own, or missing.
 
 ## 7. The bundle's proof, before any machine
 
+For the CLI round the manager chose a separate release build of `workriver`
+with no default features. `bundle.sh` takes Cargo's workspace files and
+the crates from one local commit (HEAD), including the scripts, without
+an ignored page build. It gives the commit to the rig at compile time.
+The bundle carries that commit and the SHA-256 of `bin/workriver` beside
+it. Setup checks the digest. The development cases keep `workriver-next`.
+
 `bundle.sh` builds in a container pinned by digest (`rust:1-bookworm` as it was with rustc
 1.100.0), with 4 cargo jobs, and prints its time and the container's peak memory.
 `container.sh BUNDLE_DIR arm64` then unpacks the bundle in a fresh Ubuntu 24.04 container (pinned

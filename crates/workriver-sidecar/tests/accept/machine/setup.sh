@@ -53,8 +53,9 @@ ROOT=/opt/accept
 
 step() { echo "setup: $*"; }
 [ "$(id -u)" = 0 ] || { echo "setup: run as root" >&2; exit 2; }
-[ -x "$ROOT/bin/workriver-next" ] && [ -x "$ROOT/bin/accept_real" ] || { echo "setup: the bundle is not unpacked at $ROOT" >&2; exit 2; }
+[ -x "$ROOT/bin/workriver" ] && [ -x "$ROOT/bin/workriver-next" ] && [ -x "$ROOT/bin/accept_real" ] || { echo "setup: the bundle is not unpacked at $ROOT" >&2; exit 2; }
 
+(cd "$ROOT/bin" && sha256sum -c workriver.sha256)
 case "$(uname -m)" in
   aarch64) NODE_ARCH=arm64 ;;
   x86_64) NODE_ARCH=x64 ;;
