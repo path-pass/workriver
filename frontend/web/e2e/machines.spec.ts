@@ -239,3 +239,49 @@ test.describe('W33', () => {
     await expect(card.locator('[data-harness="codex"] [title]')).toHaveAttribute('title', other)
   })
 })
+
+fixedTest('the open settings menu follows its machine card', async ({ page, d }) => {
+  // Leave room below the second card for the menu even after both reads above it arrive.
+  await page.setViewportSize({ width: 1680, height: 1800 })
+  const m = await machines(d)
+  const holdRead = async (part: string) => {
+    let release!: () => void
+    const held = new Promise<void>(resolve => (release = resolve))
+    await page.route(`**/api/machines/${m.this}/${part}`, async route => {
+      await held
+      await route.continue()
+    })
+    return release
+  }
+  const load = await holdRead('load')
+  const processes = await holdRead('processes')
+  await open(page, d)
+  const next = page.locator(`[data-machine-card="${m.this}"] + [data-machine-card]`)
+  await next.getByRole('button', { name: /^Settings of / }).click()
+  const menu = page.getByRole('dialog')
+  await expect(menu).toBeInViewport()
+  await menu.evaluate(async el => {
+    await document.fonts.ready
+    await Promise.all(el.getAnimations().map(a => a.finished))
+  })
+  const position = () => menu.evaluate(el => {
+    const b = document.querySelector(`[aria-controls="${el.id}"]`)!.getBoundingClientRect()
+    const p = el.getBoundingClientRect()
+    return { x: b.x, y: b.y, gap: [p.top - b.bottom, p.right - b.right] }
+  })
+  const start = await position()
+  const follows = () => expect.poll(async () => (await position()).gap).toEqual(start.gap)
+  load()
+  await expect(page.locator('[data-load-chart]')).toBeVisible()
+  const loaded = await position()
+  expect(loaded.y).toBeGreaterThan(start.y)
+  await follows()
+  processes()
+  await expect(page.locator('[data-files] h3')).toContainText('in all')
+  const both = await position()
+  expect(both.y).toBeGreaterThan(loaded.y)
+  await follows()
+  await page.setViewportSize({ width: 1280, height: 1800 })
+  await expect.poll(async () => (await position()).x).toBeLessThan(both.x)
+  await follows()
+})
