@@ -2169,11 +2169,12 @@ fn a_scan_cut_in_its_rows_says_what_it_did_not_read() {
 /// latest). Wherever the cut fell: the rows read of the 40 are a prefix of them, and so are
 /// those asked for their marker, 410 at most, asked only once every row was read; what was
 /// asked has its entry by its marker and nothing else of the 40 has one; the count not asked
-/// is the rows read less those asked; the listing is read once.
+/// is the rows read less those asked; the listing is read once. A complete rescan
+/// finds every missing marker and keeps the earlier record of the cut.
 #[test]
 fn a_scan_cut_in_its_marker_search_says_what_it_did_not_ask() {
     let t = crowded();
-    let Some(set) = snapshot_cut_at(&t, "env 410") else { return };
+    let Some(mut set) = snapshot_cut_at(&t, "env 410") else { return };
     let (rows, envs) = (of_the_crowd(&t, "row"), of_the_crowd(&t, "env"));
     let (kr, ke) = (rows.len() as u32, envs.len() as u32);
     assert!(rows.iter().copied().eq(400..400 + kr), "{rows:?}");
@@ -2185,6 +2186,14 @@ fn a_scan_cut_in_its_marker_search_says_what_it_did_not_ask() {
     }
     let taken: Vec<u32> = set.entries().iter().map(|e| e.id().pid).filter(|p| (400..440).contains(p)).collect();
     assert_eq!(taken, envs);
+
+    let cut = set.incomplete.clone();
+    assert!(!cut.is_empty());
+    t.clear_trace();
+    set.rescan(&t);
+    assert!(of_the_crowd(&t, "env").into_iter().eq(400 + ke..440), "{:?}", t.trace());
+    assert!(set.entries().iter().map(|e| e.id().pid).filter(|p| (400..440).contains(p)).eq(400..440));
+    assert_eq!(set.outcome(&t).incomplete, cut);
 }
 
 // ---- the daemon a set named, kept as one value (code review P1-2) -----------------------
