@@ -19,6 +19,12 @@ impl Core {
         match f {
             Fact::Log(text) => self.log(text),
             Fact::Up { session, model, version, guide } => self.up(session, model, version, guide),
+            Fact::Model(model) => {
+                if let Some(state) = self.state && self.model.as_ref() != Some(&model) {
+                    self.model = Some(model);
+                    self.row("state", json!({"state": state, "runs_model": self.model}));
+                }
+            }
             Fact::Failed { reason } => {
                 self.row("notice", json!({"text": reason, "level": "error"}));
                 self.stop_reason.get_or_insert(reason);
@@ -91,7 +97,7 @@ impl Core {
         self.session = Some(session.clone());
         self.model = model.clone();
         self.version = version.clone();
-        // The first `state` after "up" carries the three (X11).
+        // The first `state` completes the launch even when the model is still unknown (X11).
         self.state = Some(Live::Idle);
         self.row("state", json!({"state": Live::Idle, "session": session, "runs_model": model, "runs_version": version}));
         self.commit();

@@ -1065,7 +1065,7 @@ const V2_1_340: &[Entry] = &[
         Found,
     ),
     // The product (sidecar.md 5B): the Claude adapter and the real core on the binary.
-    ("p1_message", "P1 up at the handshake: the session of the command line, the version and the model the handshake gives, the guide", Found),
+    ("p1_message", "P1 up with the session, version and guide, then the configured model at system/init", Found),
     ("p1_message", "P1 the prompt's turn, started at command_lifecycle of its UUID, ends at its result, finished, with the usage", Found),
     ("p1_message", "P1 the message takes effect once", Found),
     ("p1_message", "P1 each block is one item row with its text, and the tool's result completes its row", Found),
