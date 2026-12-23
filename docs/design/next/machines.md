@@ -200,8 +200,8 @@ While a machine is connected, another start under its id is refused and
 the working binding stays. After a cut the first opening that passes
 the checks binds (services.md 5.3 and section 8). In L4 the opening also
 carries the machine service version for display. An older service can
-omit it. If supplied, it must fit in 64 UTF-8 bytes and contain no Unicode
-control or format characters (Cc or Cf). Otherwise the opening is an
+omit it. If supplied, it must contain at most 64 printable ASCII characters,
+excluding spaces. Otherwise the opening is an
 invalid frame (`link.invalid_frame`). The version never proves identity.
 
 **At each command (M6).** On 2026-12-14 the user answered «加» to Q9

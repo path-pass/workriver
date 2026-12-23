@@ -68,8 +68,6 @@ rpassword = "7.5.5"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 humantime = "2"
-# Unicode control and format classes in the opening. Already used by the sidecar.
-regex = "1.13.1"
 tempfile = "3"
 # The sidecars' files and processes (agents/sidecars/: O_NOFOLLOW, fcntl, signals); already
 # in the lock file, built for tokio.

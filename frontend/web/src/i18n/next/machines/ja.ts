@@ -13,7 +13,7 @@ const ja: OneForm<typeof en> = {
   service: 'マシンサービス {{version}}',
   connected: '接続中',
   down: '未接続',
-  never: '未接続',
+  never: 'まだ接続されていません',
   added: '追加日時 {{time}}',
   cut: '{{time}} から切断中',
   duration: '切断から {{duration}}',

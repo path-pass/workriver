@@ -79,6 +79,21 @@ impl Rig {
 }
 
 #[test]
+fn last_opening_notice_sees_the_binding() {
+    let r = Rig::unbound();
+    let (tx, notices) = mpsc::channel();
+    let server = Arc::downgrade(&r.server);
+    let observe = move || { let _ = tx.send(server.upgrade().unwrap().connected().contains(&mid(A))); };
+    // The page hears both the commit and the later publication of the binding.
+    projects::watch(r.w.n.b, Box::new(observe.clone()));
+    r._open.handle().on_notice(Box::new(move |kind| {
+        if kind == "projects" { observe() }
+    }));
+    let _peer = r.opened(&r.opening());
+    assert_eq!(notices.try_iter().last(), Some(true));
+}
+
+#[test]
 fn heard_lifecycle() {
     for paused in [false, true] {
         let r = Rig::unbound();
@@ -196,12 +211,14 @@ fn refusals_are_independent() {
 fn refusals_are_independent_opening_reasons() {
     let r = Rig::unbound();
     let mut opening = r.opening();
-    opening["version"] = json!("é".repeat(32));
+    opening["version"] = json!("9".repeat(64));
     let _live = r.opened(&opening);
     let a = new_id();
     for (key, value, code) in [
         ("version",json!("9".repeat(65)),"link.invalid_frame"),
-        ("version",json!("界".repeat(22)),"link.invalid_frame"),
+        ("version",json!("é".repeat(32)),"link.invalid_frame"),
+        ("version",json!("1 2"),"link.invalid_frame"),
+        ("version",json!("1\u{2028}"),"link.invalid_frame"),
         ("version",json!("1\u{07}"),"link.invalid_frame"),
         ("version",json!("1\u{202e}"),"link.invalid_frame"),
         ("machine",json!(B),"link.different_machine"),

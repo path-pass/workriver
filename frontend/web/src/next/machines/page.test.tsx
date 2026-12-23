@@ -280,10 +280,19 @@ it('shows a live connection even with a recorded time', async () => {
   expect(card('far').querySelector('p')!.textContent).toBe('connected')
 })
 
-it('shows a machine awaiting its first connection even without an added time', async () => {
-  svc.details = { heard_at_ms: null }
-  await show()
-  expect(card('far').querySelector('p')!.textContent).toBe('not connected yet')
+it.each([
+  ['en', 'not connected yet'],
+  ['ja', 'まだ接続されていません'],
+])('shows a machine awaiting its first connection even without an added time (%s)', async (lang, awaiting) => {
+  const previous = i18n.language
+  try {
+    await i18n.changeLanguage(lang)
+    svc.details = { heard_at_ms: null }
+    await show()
+    expect(card('far').querySelector('p')!.textContent).toBe(awaiting)
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
 })
 
 it('heard_lifecycle distinguishes first contact from a cut and removal', async () => {
