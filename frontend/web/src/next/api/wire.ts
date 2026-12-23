@@ -19,7 +19,7 @@ unusable_reason: string | null, unusable_since_ms: number | null,
 /**
  * None for a role's row never started (data.md 6.1).
  */
-started_by: By | null, closed_generation: number | null, start_error: string | null, blind: string | null, };
+started_by: By | null, closed_generation: number | null, start_error: string | null, harness_error?: HarnessError, blind: string | null, };
 
 /**
  * An agent after a write (R12, with R19's part as the caller may read it).
@@ -371,6 +371,8 @@ export type Harness = { harness: string, installed: boolean, path: string | null
 models: string | null, seen_at_ms: number, passed_version: string | null, check_result: string | null, check_summary: string | null, checked_at_ms: number | null, quota_seen_at_ms: number | null, };
 
 export type HarnessAnswer = "added" | Inspection;
+
+export type HarnessError = "not_added" | "cannot_run";
 
 export type HarnessRequest = { "programs": Array<Program> } | { "confirm": string };
 

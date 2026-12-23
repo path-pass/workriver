@@ -415,7 +415,7 @@ fn a_failed_read_of_the_pass_s_rows_after_its_reactions_runs_the_pass_again() {
         "CREATE TRIGGER unreadable AFTER UPDATE ON agent WHEN NEW.id = '{m}' AND NEW.generation = 2 BEGIN
             INSERT OR IGNORE INTO agent SELECT 'not an id', created_at, updated_at, project_id, intent_id, 'worker', machine_id, name, harness, model, dir,
                 runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by,
-                closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn FROM agent WHERE id = NEW.id;
+                closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn, harness_error FROM agent WHERE id = NEW.id;
          END"
     ))
     .unwrap();
@@ -3544,4 +3544,24 @@ fn restart_once_keeps_a_delivered_blind_reviewer_in_its_thread() {
     let root = w.n.posted("task_made").into_iter().find(|m| m.record.as_deref() == Some(review.as_str())).unwrap().id;
     assert_eq!(t.k.w.n.restarts(&blind.id)[0].root.as_ref(), Some(&root));
     t.no_failures();
+}
+
+#[test]
+fn missing_program_report_after_reconfirmation_keeps_the_new_path() {
+    let (t, x, _) = resuming();
+    *t.m.spawn_error.lock().unwrap() = Some(agents::Fail::Harness(agents::HarnessError::CannotRun));
+    let failed = t.run_to(|e| matches!(e, Event::Report { report: agents::Report::Spawned(Err(_), _), .. }));
+    let launch = t.m.last_launch.lock().unwrap().take().unwrap();
+    assert_eq!(launch.agent, x);
+    assert_eq!(launch.harness_path.as_deref(), Some("/bin/echo"));
+    let w = &t.k.w;
+    let (db, me) = (w.n.b, &w.n.me);
+    let rows = || db.read(|v| agents::harnesses(db, v, &w.user, me)).unwrap();
+    let new = agents::Detected { harness: launch.harness, path: "/bin/sh".into(), version: Some("2.0".into()), models: None };
+    agents::record_harnesses(db, me, &[new]).unwrap();
+    let confirmed = rows();
+    t.handle(failed);
+    t.no_failures();
+    assert_eq!(t.agent(&x).state, AgentState::Stopped);
+    assert_eq!(rows(), confirmed);
 }

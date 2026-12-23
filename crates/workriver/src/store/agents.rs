@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Result as SqlResult, Row, params, 
 use crate::store::{NOW, Sqlite, Table, Unit, View, broken, fault, id, one};
 use workriver_unit::{Fault, FaultKind};
 
-use crate::agents::store::{Agent, AgentState, By, Harness, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
+use crate::agents::store::{Agent, AgentState, By, Harness, HarnessError, Own, Port, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 use crate::access::Role;
 use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 
@@ -18,7 +18,7 @@ const AGENT: Table = Table {
     columns: &[
         "id", "created_at", "updated_at", "project_id", "intent_id", "role", "machine_id", "name", "harness", "model", "dir", "runs_model", "runs_version", "session",
         "generation", "turn", "state", "state_since", "unusable_reason", "unusable_since", "started_by", "closed_generation", "close_outcome", "start_error",
-        "launch_try", "blind_task_id", "ended_turn",
+        "launch_try", "blind_task_id", "ended_turn", "harness_error",
     ],
     key: &["id"],
 };
@@ -43,7 +43,7 @@ pub fn v1(conn: &Connection) -> SqlResult<()> {
             project_id TEXT NOT NULL, intent_id TEXT, role TEXT NOT NULL, machine_id TEXT, name TEXT NOT NULL, harness TEXT, model TEXT,
             dir TEXT, runs_model TEXT, runs_version TEXT, session TEXT, generation INTEGER NOT NULL, turn INTEGER NOT NULL,
             state TEXT NOT NULL, state_since TEXT NOT NULL, unusable_reason TEXT, unusable_since TEXT, started_by TEXT,
-            closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER);
+            closed_generation INTEGER, close_outcome TEXT, start_error TEXT, launch_try INTEGER, blind_task_id TEXT, ended_turn INTEGER, harness_error TEXT);
          CREATE INDEX agent_intent ON agent(intent_id, created_at, id);
          CREATE INDEX agent_project ON agent(project_id, created_at, id);
          CREATE INDEX agent_state ON agent(machine_id, state);
@@ -141,12 +141,12 @@ fn by(table: &str, s: &str) -> Result<By, Fault> {
 
 const NAME_TAKEN: &str = "SELECT EXISTS(SELECT 1 FROM agent WHERE intent_id = ?1 AND name = ?2)";
 
-const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn";
+const AGENT_COLUMNS: &str = "id, machine_id, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session, generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try, blind_task_id, ended_turn, harness_error";
 
 struct AgentRow(Vec<Value>);
 
 fn agent_row(r: &Row<'_>) -> SqlResult<AgentRow> {
-    (0..25).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
+    (0..26).map(|i| r.get::<_, Value>(i)).collect::<SqlResult<Vec<_>>>().map(AgentRow)
 }
 
 fn text(table: &str, v: &Value) -> Result<String, Fault> {
@@ -234,6 +234,12 @@ fn agent(r: AgentRow) -> Result<Agent, Fault> {
         closed_generation: opt_int(T, &v[19])?.map(|g| u32_of(T, g)).transpose()?,
         close_outcome: opt_text(T, &v[20])?,
         start_error: opt_text(T, &v[21])?,
+        harness_error: match opt_text(T, &v[25])?.as_deref() {
+            None => None,
+            Some("not_added") => Some(HarnessError::NotAdded),
+            Some("cannot_run") => Some(HarnessError::CannotRun),
+            _ => return Err(broken(T, "unknown harness error")),
+        },
         launch_try: opt_int(T, &v[22])?,
         blind: opt_text(T, &v[23])?.map(|t| id(T, &t, TaskId::parse)).transpose()?,
         ended_turn: opt_int(T, &v[24])?.map(|t| u32_of(T, t)).transpose()?,
@@ -280,6 +286,13 @@ fn marks(from: usize, n: usize) -> String {
     (from..from + n).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ")
 }
 
+fn harness_error(e: HarnessError) -> &'static str {
+    match e {
+        HarnessError::NotAdded => "not_added",
+        HarnessError::CannotRun => "cannot_run",
+    }
+}
+
 impl Port for Sqlite {
     fn insert_agent(&self, _: Own, unit: &mut Unit<'_>, a: &Agent) -> Result<(), Fault> {
         unit.conn()
@@ -287,8 +300,8 @@ impl Port for Sqlite {
                 &format!(
                     "INSERT INTO agent(id, created_at, updated_at, project_id, intent_id, role, name, harness, model, dir, runs_model, runs_version, session,
                         generation, turn, state, state_since, unusable_reason, unusable_since, started_by, closed_generation, close_outcome, start_error, launch_try,
-                        blind_task_id, ended_turn, machine_id)
-                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                        blind_task_id, ended_turn, machine_id, harness_error)
+                     VALUES (?1, {NOW}, {NOW}, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
                 ),
                 params![
                     a.id.as_str(),
@@ -316,6 +329,7 @@ impl Port for Sqlite {
                     a.blind.as_ref().map(|t| t.as_str()),
                     a.ended_turn,
                     a.machine.as_ref().map(|m| m.as_str()),
+                    a.harness_error.map(harness_error),
                 ],
             )
             .map_err(fault)?;
@@ -330,7 +344,7 @@ impl Port for Sqlite {
                     "UPDATE agent SET updated_at = {NOW}, name = ?2, harness = ?3, model = ?4, dir = ?5, runs_model = ?6, runs_version = ?7, session = ?8,
                         generation = ?9, turn = ?10, state = ?11, state_since = ?12, unusable_reason = ?13, unusable_since = ?14, started_by = ?15,
                         closed_generation = ?16, close_outcome = ?17, start_error = ?18, launch_try = ?19, ended_turn = ?20,
-                        machine_id = coalesce(machine_id, ?21)
+                        machine_id = coalesce(machine_id, ?21), harness_error = ?22
                      WHERE id = ?1"
                 ),
                 params![
@@ -355,6 +369,7 @@ impl Port for Sqlite {
                     a.launch_try,
                     a.ended_turn,
                     a.machine.as_ref().map(|m| m.as_str()),
+                    a.harness_error.map(harness_error),
                 ],
             )
             .map_err(fault)?;

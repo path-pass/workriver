@@ -60,7 +60,7 @@ pub use consumer::{Consumer, Handled, PASS_AGAIN};
 pub use daemon::MOST_PAUSE;
 pub use daemon::{Daemon, Handle, Queue, SHARE, Timings};
 pub use runtime::{ActionId, ChildId, CloseOutcome, Conn, DirSeen, Entry, Event, Fail, Found, Killed, Launch, Local, ListedAs, Listed, ListedForm, Listing, MachineOrder, Observed, Process, ProcessOutcome, Report, Runtime, Seen, SeenBy, SweepTarget, Swept, Unknown};
-pub use store::{Agent, AgentState, By, Harness, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
+pub use store::{Agent, AgentState, By, Harness, HarnessError, Position, Reminder, ReminderKind, RoleScope, Stage, Start};
 
 use store::{Own, Port};
 use workriver_chat::{Chat, ChatStore};
@@ -400,6 +400,7 @@ fn new_worker(machine: &MachineId, project: &ProjectId, intent: &IntentId, name:
         closed_generation: None,
         close_outcome: None,
         start_error: None,
+        harness_error: None,
         launch_try: None,
         blind: None,
     }
@@ -421,6 +422,7 @@ fn new_generation<B: AgentsStore + InputsStore + AccessStore + DeliveryStore>(b:
     a.state = AgentState::Starting;
     a.state_since = crate::ids::now();
     a.start_error = None;
+    a.harness_error = None;
     a.runs_model = None;
     a.runs_version = None;
     a.unusable_reason = None;
@@ -618,6 +620,7 @@ pub fn make_role<B: AgentsStore>(b: &B, unit: &mut B::Unit<'_>, project: &Projec
         closed_generation: None,
         close_outcome: None,
         start_error: None,
+        harness_error: None,
         launch_try: None,
         blind: None,
     };

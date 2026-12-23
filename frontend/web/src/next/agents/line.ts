@@ -94,7 +94,9 @@ export function line(a: Agent, team: TeamState | null | undefined, nameOf: NameO
     case 'stopped':
       return {
         ...base,
-        says: a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
+        says: a.harness_error
+          ? { key: `row.${a.harness_error}`, values: { agent: a.name, machine: a.machine!, harness: a.harness! } }
+          : a.start_error ? { key: 'row.stoppedWhy', values: { why: a.start_error } } : { key: 'row.stopped' },
         tone: 'neutral',
         acts: [...(a.role === 'worker' ? [] : startAgain()), 'close'],
         note: a.role === 'worker' ? { key: 'note.leadCanResume' } : null,

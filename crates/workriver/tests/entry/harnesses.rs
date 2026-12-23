@@ -318,3 +318,63 @@ fn w33_the_other_programs_version_is_not_a_match() {
     }
     assert_eq!(post(s.port, &route(), &user, &json!({"confirm":answer["request"]})).status, 422);
 }
+
+fn confirm(s: &Serve, user: &str, programs: Value) {
+    let found = ok(post(s.port, &route(), user, &json!({"programs":programs})));
+    assert_eq!(ok(post(s.port, &route(), user, &json!({"confirm":found["request"]}))), "added");
+}
+
+fn failed_manager(s: &Serve, user: &str, harness: &str) -> Value {
+    let model = json!({"harness":harness});
+    let made = ok(post(s.port, "/api/projects", user, &json!({"title":"notes","manager":model,"lead":model})));
+    let project = made["project"]["id"].as_str().unwrap();
+    let until = Instant::now() + workriver::agents::sidecars::Bounds::default().launch + Duration::from_secs(3);
+    loop {
+        let row = ok(get(s.port, &format!("/api/projects/{project}"), user))["manager"].take();
+        assert_eq!(row["machine"], A);
+        if row["state"] == "stopped" {
+            assert_eq!(row["harness"], harness);
+            return row;
+        }
+        assert!(row["generation"] == 0 || row["state"] == "starting", "{row}");
+        assert!(Instant::now() < until, "no launch result: {row}");
+    }
+}
+
+#[test]
+fn missing_program_keeps_registration() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let codex = root.join("codex");
+    program(&codex, "echo 'codex-cli 0.174.0'");
+    program(&root.join("claude"), "echo 2.1.340");
+    let s = start(root);
+    let user = session(&s);
+    confirm(&s, &user, json!([{"harness":"codex"},{"harness":"claude"}]));
+    let machines = || ok(get(s.port, "/api/machines", &user));
+    let before = machines();
+    assert_eq!(before["items"][0]["harnesses"][1]["path"], json!(codex));
+    fs::rename(&codex, root.join("moved")).unwrap();
+    let row = failed_manager(&s, &user, "codex");
+    assert_eq!(machines(), before);
+    assert_start_error(&row, "cannot_run", "was not found or cannot be run");
+}
+
+fn assert_start_error(row: &Value, code: &str, why: &str) {
+    let reason = row["start_error"].as_str().unwrap();
+    for word in [row["name"].as_str().unwrap(), A, "codex", why] {
+        assert!(reason.contains(word), "{word} missing in {reason}");
+    }
+    assert_eq!(row["harness_error"], code);
+}
+
+#[test]
+fn missing_program_without_registration_says_to_add_it() {
+    let tmp = TempDir::new().unwrap();
+    program(&tmp.path().join("codex"), "echo 'codex-cli 0.174.0'");
+    let s = start(tmp.path());
+    let user = session(&s);
+    let row = failed_manager(&s, &user, "codex");
+    assert_start_error(&row, "not_added", "has not been added");
+    assert_eq!(ok(get(s.port, "/api/machines", &user))["items"][0]["harnesses"], json!([]));
+}

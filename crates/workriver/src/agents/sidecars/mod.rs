@@ -663,7 +663,8 @@ impl Sidecars {
     /// one).
     fn spawn_held(&self, l: &Launch, held: Option<lock::Lock>) -> Result<ChildId, Fail> {
         reaps_its_children().map_err(Fail::Failed)?;
-        let harness_path = l.harness_path.as_deref().map(PathBuf::from).filter(|p| executable(p)).ok_or(Fail::HarnessMissing)?;
+        let harness_path = l.harness_path.as_deref().map(PathBuf::from).ok_or(Fail::Harness(super::HarnessError::NotAdded))?;
+        if !executable(&harness_path) { return Err(Fail::Harness(super::HarnessError::CannotRun)) }
         let path = self.dir(&l.agent);
         let repair = |p: &Path| dir::private(p, Policy::Repair).map_err(|r| r.to_string()).and_then(|d| d.ok_or_else(|| format!("{} was not opened", p.display())));
         let dir = repair(&self.s.data.join("agents")).and_then(|_| repair(&path)).map_err(|e| Fail::Failed(format!("the instance directory: {e}")))?;

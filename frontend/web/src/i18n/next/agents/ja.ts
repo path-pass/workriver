@@ -26,6 +26,8 @@ const ja: OneForm<typeof en> = {
     harnessRuns: 'サイドカーがなくなりました。ハーネスのプロセスはまだ動いています',
     lost: '{{since}} から応答がありません',
     stopped: '停止',
+    not_added: '{{machine}} で {{agent}} を起動できません。{{harness}} が追加されていません。',
+    cannot_run: '{{machine}} で {{agent}} を起動できません。{{harness}} が見つからないか、実行できません。',
     stoppedWhy: '停止：{{why}}',
     blocked: 'あなたを待っています',
     workingTurn: '作業中、ターン {{turn}}',

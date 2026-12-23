@@ -16,6 +16,14 @@ use crate::ids::{AgentId, IntentId, MachineId, ProjectId, TaskId};
 #[derive(Clone, Copy)]
 pub struct Own(pub(in crate::agents) ());
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "wire.ts")]
+pub enum HarnessError {
+    NotAdded,
+    CannotRun,
+}
+
 /// Where an agent is (runtime.md 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
@@ -102,6 +110,8 @@ pub struct Agent {
     /// Why the last launch failed, as the harness said it; emptied when a new generation is
     /// claimed (data.md 6.2).
     pub start_error: Option<String>,
+    /// A reason the page can translate independently of the text the CLI reads.
+    pub harness_error: Option<HarnessError>,
     /// A manager's: the project's `start_try` its present generation was claimed at, so that
     /// a failed launch waits for a newer `project start-again` (runtime.md 7). DEVIATION:
     /// data.md 6.2 has no column for "its row keeps the project's start try for that launch".

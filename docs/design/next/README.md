@@ -933,7 +933,8 @@ each port method takes its owner's witness and, where it leans on the backend, h
     model is returned as it is. A machine's harness rows are written only when the user
     confirms "add harness" on the machine's page, never at a service's start (the user's
     design of 2026-12-13, runtime.md section 9, L1);
-    a start that failed for a missing harness updates the row.
+    a missing executable fails that start and leaves the registration intact, including a
+    path confirmed while the failure was on its way (the user, 2026-12-17).
 13a. A blind review's worker. `task assign --new` on a blind review: one transaction holds the
     agent's row (`starting`, `blind_task_id` the task), the task's agent and the "assigned
     to you" message; the stand-in counts one spawn; the message waits and is given at the

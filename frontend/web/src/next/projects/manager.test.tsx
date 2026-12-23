@@ -4,6 +4,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import i18n from 'i18next'
 import '@/i18n'
 import '@/i18n/next'
 import { TooltipProvider } from '@/ui/primitives/tooltip'
@@ -72,4 +73,25 @@ it("the line where the manager is referred to draws its name as text", async () 
 it('keeps the file refusal on the manager’s line in the rail', async () => {
   await draw(<ManagerLine project="p" manager={{ ...manager, file_refusal: 'older' }} />)
   expect(host.querySelector('[data-manager-line]')!.textContent).toContain("this agent's file is older than what was stored from it")
+})
+
+it.each([
+  ['en', 'claude has not been added.', 'claude was not found or cannot be run.'],
+  ['zh-CN', '还没添加 claude。', '找不到 claude 或无法执行。'],
+  ['ja', 'claude が追加されていません。', 'claude が見つからないか、実行できません。'],
+])('missing_program distinguishes the registration from the executable (%s)', async (lang, absent, missing) => {
+  const previous = i18n.language
+  try {
+    await i18n.changeLanguage(lang)
+    for (const [code, expected] of [['not_added', absent], ['cannot_run', missing]] as const) {
+      const stopped: Agent = { ...manager, machine: 'north', state: 'stopped', situation: { row: 'stopped' }, harness_error: code, start_error: 'fallback' }
+      await draw(<ManagerLine project="p" manager={stopped} />)
+      const words = host.querySelector('[data-manager-line] span.truncate')!.textContent
+      expect(words).toContain(expected)
+      expect(words).toContain('mgr ⟨U+202E⟩one')
+      expect(words).toContain('north')
+    }
+  } finally {
+    await act(async () => void (await i18n.changeLanguage(previous)))
+  }
 })

@@ -64,6 +64,9 @@ pub struct AgentRow {
     pub started_by: Option<By>,
     pub closed_generation: Option<u32>,
     pub start_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub harness_error: Option<agents::HarnessError>,
     pub blind: Option<String>,
 }
 
@@ -89,6 +92,7 @@ impl From<&agents::Agent> for AgentRow {
             started_by: a.start.as_ref().map(|s| s.started_by.clone()),
             closed_generation: a.closed_generation,
             start_error: a.start_error.clone(),
+            harness_error: a.harness_error,
             blind: a.blind.as_ref().map(ToString::to_string),
         }
     }
