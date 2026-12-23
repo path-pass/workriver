@@ -15,6 +15,7 @@ it.
 """
 
 import http.client
+import io
 import json
 import os
 import signal
@@ -255,9 +256,32 @@ def measurements(out, g):
     ok(f"{g}: failed copies, conditional and plain rewind, prompt-free usage and named limits")
 
 
+def report_tail(d):
+    """Replay only the reporting end of signin.sh, after the archive's digest.
+    ec2.sh returns the last 80 run lines. Four groups of 19 produce 81 lines."""
+    archive = "accept-claude-signin-test-report.tar.gz"
+    row = {"case": "rewind_fresh", "group": "test", "alive": "yes", "next": "in place"}
+    summary = {"cases": [{"case": "controls", "verdict": "PASS"}], "rows": [row] * 76, "unexpected_routes": 0}
+    data = json.dumps(summary).encode()
+    with tarfile.open(os.path.join(d, archive), "w:gz") as t:
+        info = tarfile.TarInfo("accept-claude-signin/summary.json")
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+    script = open(os.path.join(HERE, "signin.sh")).read().split("\n# --- report ", 1)[1].split("\n", 1)[1]
+    digest = "a" * 64
+    output = subprocess.check_output(["bash", "-eu", "-c", script], text=True,
+                                     env=dict(PATH=os.environ["PATH"], EVIDENCE=d, archive=archive, sha=digest, code="0"))
+    lines = [line for line in output.splitlines() if line.startswith("run: ")]
+    tail = lines[-80:]
+    if len(lines) != 81 or tail[-1] != "run: verdict controls PASS" or f"run: evidence {archive} sha256 {digest}" not in tail:
+        fail(f"last 80 of {len(lines)} lines must end in the verdict and retain the evidence, got {lines[-3:]}")
+    ok("the evidence and final control verdict survive the 80-line tail")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="signin_test-") as d:
         d = os.path.realpath(d)
+        report_tail(d)
         sys.path.insert(0, HERE)
         sys.dont_write_bytecode = True
         import signin_cases as sc
