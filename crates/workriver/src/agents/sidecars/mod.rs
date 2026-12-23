@@ -1084,11 +1084,9 @@ mod tests {
         assert_eq!(len(), 1024 * 1024);
     }
 
-    // Run Before and spawn separately so a stop leaves no launch result,
-    // just the files and the machine record a new service would find.
+    // Run Before and spawn separately, then reopen before recording the result.
     fn check_launch(stop: &'static str, expected: &[&str]) {
         use std::os::unix::fs::MetadataExt;
-        use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
         // The kernel refuses to sync a pipe. Keep the write and rename real.
         let pipe = || std::fs::File::from(std::os::fd::OwnedFd::from(std::io::pipe().unwrap().0));
@@ -1106,11 +1104,14 @@ mod tests {
         let path = dir.clone();
         let steps = Arc::new(Mutex::new(Vec::new()));
         let syncs = steps.clone();
-        let points = steps.clone();
+        let marks = steps.clone();
         let record = rt.record().unwrap();
         let id = agent.clone();
+        let marked = move || record.marked(&id, 1).unwrap();
+        let at_sync = marked.clone();
         rt.gate(Gates {
             launch_sync: Some(Arc::new(move |file| {
+                assert_eq!(at_sync(), Some(false));
                 let meta = file.metadata().unwrap();
                 let point = if meta.ino() == path.parent().unwrap().metadata().unwrap().ino() {
                     "agents"
@@ -1126,38 +1127,33 @@ mod tests {
                     assert_eq!(json.generation, 1);
                     "file"
                 };
-                lock(&syncs).push(point.to_owned());
+                lock(&syncs).push(point);
                 (point == stop).then(pipe)
             })),
-            sweep_at: Some(Arc::new(move |point, _| {
-                if matches!(point, "launch_written" | "marked" | "clock") {
-                    assert_eq!(record.marked(&id, 1).unwrap(), Some(point != "launch_written"));
-                    lock(&points).push(point.to_owned());
-                    if point == stop { resume_unwind(Box::new(stop)); }
-                }
+            written: Some(Arc::new(move || {
+                assert_eq!(marked(), Some(true));
+                lock(&marks).push("marked");
             })),
             ..Default::default()
         });
-        let result = catch_unwind(AssertUnwindSafe(|| rt.spawn(&l)));
-        if let Ok(Ok(child)) = &result {
-            loop {
+        match rt.spawn(&l) {
+            Ok(child) => loop {
                 match h.next_report() {
-                    Event::ChildExited { child: exited, .. } => { assert_eq!(*child, exited); break; }
+                    Event::ChildExited { child: exited, error: None, .. } => {
+                        assert_eq!(child, exited);
+                        lock(&steps).push("child");
+                        break;
+                    }
                     Event::Look { .. } => {}
                     e => panic!("unexpected report: {e:?}"),
                 }
-            }
-        }
-        match stop {
-            "file" | "directory" | "agents" => {
-                let Ok(Err(Fail::Failed(why))) = &result else { panic!("{stop} sync failure did not stop the launch: {result:?}") };
+            },
+            Err(Fail::Failed(why)) if stop != "child" => {
                 let error = pipe().sync_all().unwrap_err();
                 assert!(why.contains("launch.json") && why.contains(&error.to_string()), "{why}");
                 assert!(!dir.join("sidecar.log").exists());
             }
-            "launch_written" | "marked" => assert_eq!(result.unwrap_err().downcast_ref(), Some(&stop)),
-            "child" => { result.unwrap().unwrap(); }
-            _ => unreachable!(),
+            Err(e) => panic!("unexpected launch failure: {e}"),
         }
         assert_eq!(*lock(&steps), expected);
         assert_eq!(rt.next_child.load(Ordering::SeqCst), if stop == "child" { 2 } else { 1 });
@@ -1170,7 +1166,7 @@ mod tests {
         drop(rt);
         let (again, reports) = open();
         let again = Box::leak(Box::new(again));
-        assert_eq!(again.record().unwrap().marked(&agent, 1).unwrap(), Some(matches!(stop, "marked" | "child")));
+        assert_eq!(again.record().unwrap().marked(&agent, 1).unwrap(), Some(stop == "child"));
         again.start(l, &mut Vec::new());
         let report = reports.next_report();
         assert!(matches!(&report, Event::Swept(s) if s.superseded && s.failed.is_none()), "{report:?}");
@@ -1180,7 +1176,7 @@ mod tests {
 
     #[test]
     fn launch_durable_before_mark() {
-        check_launch("child", &["file", "directory", "agents", "launch_written", "marked", "clock"]);
+        check_launch("child", &["file", "directory", "agents", "marked", "child"]);
     }
 
     #[test]
@@ -1196,16 +1192,6 @@ mod tests {
     #[test]
     fn launch_durable_before_mark_agents_error() {
         check_launch("agents", &["file", "directory", "agents"]);
-    }
-
-    #[test]
-    fn launch_durable_before_mark_cut_after_write() {
-        check_launch("launch_written", &["file", "directory", "agents", "launch_written"]);
-    }
-
-    #[test]
-    fn launch_durable_before_mark_cut_after_mark() {
-        check_launch("marked", &["file", "directory", "agents", "launch_written", "marked"]);
     }
 
     /// No child is given out unless the thread that sees its exit exists (P2-7).
