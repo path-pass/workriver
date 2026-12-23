@@ -232,14 +232,12 @@ fn events(
             }
         };
         let checking = sub.clone();
-        // The response is already open. Turning a fault into a refusal here would log
-        // the store's detail as well as the reason the stream ended.
-        let current = tokio::task::spawn_blocking(move || live(&checking.session)).await;
-        if !matches!(current, Ok(Ok(true))) && sub.end() {
-            match current {
-                Ok(Ok(false)) => tracing::info!(why = "session no longer valid", "a change stream ended"),
-                _ => tracing::warn!(why = "session read failed", "a change stream ended"),
-            }
+        // Keep the usual fault diagnostic even if shutdown already ended the stream.
+        let current = blocking(move || Ok(live(&checking.session))).await
+            .and_then(|read| read.map_err(Refusal::from));
+        if !matches!(current, Ok(true)) && sub.end() {
+            let why = if current.is_err() { "session read failed" } else { "session no longer valid" };
+            tracing::info!(why, "a change stream ended");
         }
         if sub.ended.load(Ordering::SeqCst) { return None }
         Some((Ok(event), (held, None, ticks)))
@@ -346,7 +344,7 @@ mod tests {
         for failed in [false, true] {
             let held = changes.subscribe("private-token").unwrap();
             let mut stream = Box::pin(events(held, "{}".into(), move |_| {
-                if failed { Err(workriver_unit::Fault::new(workriver_unit::FaultKind::Unavailable, "private detail")) }
+                if failed { Err(workriver_unit::Fault::new(workriver_unit::FaultKind::Unavailable, "database busy")) }
                 else { Ok(false) }
             }));
             assert!(stream.next().await.is_some());
@@ -363,6 +361,7 @@ mod tests {
         let mut text = String::new();
         log.read_to_string(&mut text).unwrap();
         assert!(!text.contains("private"));
+        assert_eq!(text.lines().filter(|line| line.contains("WARN") && line.contains("unavailable: database busy")).count(), 1, "{text}");
         let lines: Vec<_> = text.lines().filter(|line| line.contains("change stream")).collect();
         assert_eq!(lines.len(), 7, "{text}");
         for (line, why) in lines.iter().zip([
@@ -370,7 +369,7 @@ mod tests {
             "session stream limit", "service stream limit", "service shutdown", "service shutdown",
         ]) {
             assert!(line.contains(why), "{line}");
-            assert!(line.contains(if why == "session read failed" { "WARN" } else { "INFO" }), "{line}");
+            assert!(line.contains("INFO"), "{line}");
         }
     }
 
