@@ -21,7 +21,7 @@ type IntentAddress = Extract<Address, { kind: 'intent' }>
 export function AgentsView({ address, parts, machines }: { address: IntentAddress; parts: IntentOne; machines?: Machine[] }) {
   const { t } = useAgentsText()
   // Each read on the kinds of what it draws (page.md 14.3): the agents and what waits for them; the tasks on work.
-  const agents = useLive(`agents:${address.intent}`, ['agents', 'deliveries'], () => calls.liveAgents(address.project, address.intent))
+  const agents = useLive(`agents:${address.intent}`, ['agents', 'deliveries', 'work'], () => calls.liveAgents(address.project, address.intent))
   const tasks = useLive(`agents-tasks:${address.intent}`, ['work'], () => calls.tasks(address.intent))
   const [open, setOpen] = useState(false)
   // The agent whose waiting list is open: "N waiting" on its line opens it, its own fold folds it (one owner).
@@ -42,7 +42,7 @@ export function AgentsView({ address, parts, machines }: { address: IntentAddres
   const toMessage = (m: string) => go({ ...address, right: 'conversation', message: m })
   const lines = (agents: Agent[], tasks: TaskRow[]) =>
     listed(agents).map(a => (
-      <AgentLine key={a.id} agent={a} machines={machines} team={parts.team?.state} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)} onMessage={toMessage}
+      <AgentLine key={a.id} agent={a} machines={machines} intentNo={parts.intent.no} tasks={tasks} nameOf={nameOf} picked={address.agent === a.id} onPick={() => pick(a)} onMessage={toMessage}
         onWaiting={() => {
           setWaitingOf(a.id)
           pick(a)

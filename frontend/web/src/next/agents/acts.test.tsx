@@ -21,7 +21,7 @@ vi.mock('../api/calls', () => ({
 const agent = (generation: number): Agent => ({
   id: 'a1', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker-3', harness: 'codex', model: null, generation, turn: 7,
   state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' },
 })
 
 let root: Root, host: HTMLDivElement

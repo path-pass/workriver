@@ -1,61 +1,52 @@
-// What a line says of an intent, from its row (README 5.2's table), as a key of the projects'
-// dictionary and its values: the words are the dictionaries'. An agent's line is
-// agents/line.ts's (page.md 5.3).
-import type { Agent, Intent, Team } from '../api/wire'
+// Presentation of the state the service chose (page.md 4).
+import type { Intent, IntentAct, Shown } from '../api/wire'
+import type en from '@/i18n/next/projects/en'
+import { shortTime } from '../agents/line'
 
-/** The colour role of a line's state: a state's colour, or none. Violet only where the user acts. */
 export type Tone = 'neutral' | 'amber' | 'hold' | 'you' | 'water'
+export type Act = IntentAct
 
-export interface Said {
-  key: string
-  values?: Record<string, string | number>
+interface Said {
+  key: keyof typeof en.intent
+  values?: Record<string, string>
   tone: Tone
+  button?: Act
 }
 
-/** Whether a manager's line offers "start again" (W6): it is closed or stopped. */
-export function managerStartable(a: Agent): boolean {
-  return a.state === 'closed' || a.state === 'stopped'
-}
-
-/** An intent row's state, from the row alone (README 5.1's state; 5.2's words are absent). */
-export function intentLine(i: Intent): Said {
-  switch (i.state) {
-    case 'draft':
-      return { key: 'intent.draft', tone: 'neutral' }
-    case 'delegated':
-      return { key: 'intent.delegated', tone: 'neutral' }
-    case 'done':
-      return { key: 'intent.done', tone: 'water' }
+export function words(s: Shown, lang: string): Said {
+  switch (s.word) {
     case 'abandoned':
-      return { key: 'intent.abandoned', tone: 'neutral' }
+    case 'draft':
+    case 'waiting_to_start':
+    case 'under_way':
+      return { key: s.word, tone: 'neutral' }
+    case 'done':
+      return { key: s.word, tone: 'water' }
+    case 'close_in_progress':
+      return { key: s.word, tone: 'amber' }
+    case 'start_failed':
+      return { key: s.word, values: { reason: s.reason }, tone: 'hold', button: 'start_again' }
+    case 'needs_you':
+      return { key: s.word, tone: 'you' }
+    case 'teamlead_closed':
+      return {
+        key: s.by.kind === 'user' ? 'closedByYou' : s.by.kind === 'workriver' ? 'closedByWorkriver' : 'closedBy',
+        values: s.by.kind === 'agent' ? { who: s.by.agent } : undefined,
+        tone: 'neutral', button: 'start_again',
+      }
+    case 'stuck':
+      return {
+        key: s.reason === null ? 'stuck' : 'stuckWhy',
+        values: s.reason === null ? undefined : { reason: s.reason },
+        tone: 'hold', button: s.lead === 'stopped' ? 'start_again' : undefined,
+      }
+    case 'waiting_for_quota':
+      return { key: s.word, values: { since: shortTime(s.since_ms, lang) }, tone: 'hold' }
+    case 'finished':
+      return { key: s.word, tone: 'water', button: 'done' }
     default:
-      throw new Error(`an intent state the service does not send: ${i.state satisfies never}`)
+      throw new Error(`an intent word the service does not send: ${(s satisfies never as Shown).word}`)
   }
-}
-
-/** The actions of a picked intent's menu (section 10), each only in the state its row allows. */
-export type Act = 'edit' | 'lead' | 'delegate' | 'startAgain' | 'abandon' | 'supersede' | 'split' | 'done'
-
-export function actsOf(i: Intent, team: Team | null | undefined, lead: Agent | null): Act[] {
-  if (i.state === 'draft') return ['edit', 'lead', 'delegate', 'abandon', 'supersede']
-  if (i.state !== 'delegated') return []
-  const acts: Act[] = ['edit']
-  // W13: a team neither finished nor stopped whose start failed, or whose teamlead is down.
-  const ended = team?.state === 'finished' || team?.state === 'stopped'
-  if (!ended && (team?.state === 'failed' || (lead !== null && (lead.state === 'stopped' || lead.state === 'closed' || lead.state === 'lost')))) acts.push('startAgain')
-  acts.push('abandon', 'supersede', 'split')
-  // W17: finished, with the manager.
-  if (team?.state === 'finished') acts.push('done')
-  return acts
-}
-
-/** The one action the state line itself offers (page.md 4), when the state calls for it. */
-export function stateAct(i: Intent, team: Team | null | undefined, lead: Agent | null): Act | null {
-  if (i.state === 'draft') return 'delegate'
-  const acts = actsOf(i, team, lead)
-  if (acts.includes('done')) return 'done'
-  if (acts.includes('startAgain')) return 'startAgain'
-  return null
 }
 
 /**

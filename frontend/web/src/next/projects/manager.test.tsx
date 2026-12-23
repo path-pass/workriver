@@ -20,7 +20,7 @@ const RLO = '‮'
 const manager: Agent = {
   id: 'mgr-id', machine: 'm', project: 'p', intent: null, role: 'manager', name: `mgr ${RLO}one`, harness: 'claude', model: null, generation: 1, turn: 1,
   state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: `opus ${RLO}x`, runs_version: `2.1 ${RLO}beta`, closed_generation: null, blind: null, situation: { row: 'idle' },
+  runs_model: `opus ${RLO}x`, runs_version: `2.1 ${RLO}beta`, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' },
 }
 
 const machines: Machine[] = [
@@ -91,7 +91,7 @@ it.each([
   try {
     await i18n.changeLanguage(lang)
     for (const [code, expected] of [['not_added', absent], ['cannot_run', missing]] as const) {
-      const stopped: Agent = { ...manager, machine: 'north', state: 'stopped', situation: { row: 'stopped' }, harness_error: code, start_error: 'fallback' }
+      const stopped: Agent = { ...manager, machine: 'north', state: 'stopped', start_again: true, situation: { row: 'stopped' }, harness_error: code, start_error: 'fallback' }
       await draw(<ManagerLine project="p" manager={stopped} machines={machines} />)
       const words = host.querySelector('[data-manager-line] span.truncate')!.textContent
       expect(words).toContain(expected)
@@ -105,7 +105,7 @@ it.each([
 })
 
 it('names the failed machine in the manager view as well as the rail', async () => {
-  current = { ...manager, machine: 'north', state: 'stopped', situation: { row: 'stopped' }, harness_error: 'cannot_run' }
+  current = { ...manager, machine: 'north', state: 'stopped', start_again: true, situation: { row: 'stopped' }, harness_error: 'cannot_run' }
   await draw(<Manager project="p" />)
   expect(host.querySelector('[data-says]')!.textContent).toContain('Studio')
 })

@@ -43,7 +43,7 @@ vi.mock('../api/calls', async () => ({
 
 const agent = (id: string, name: string, o: Partial<Agent> = {}): Agent => ({
   id, machine: 'm', project: 'p', intent: 'i1', role: 'worker', name, harness: 'codex', model: null, generation: 1, turn: 0, state: 'idle', state_since_ms: 0,
-  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' }, ...o,
+  unusable_reason: null, unusable_since_ms: null, started_by: null, start_error: null, runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' }, ...o,
 })
 const byId = new Map([
   ['w3', agent('w3', 'worker-3')],

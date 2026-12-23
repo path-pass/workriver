@@ -139,7 +139,7 @@ export function IntentAct({ act, onClose, intent, machines, here }: { here: stri
         </ActDialog>
       )
     }
-    case 'startAgain':
+    case 'start_again':
       // W13 asks nothing: the row's own button (IntentRow), in place.
       return null
     case 'abandon':

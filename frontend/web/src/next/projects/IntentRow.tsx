@@ -12,7 +12,7 @@ import { contentLang } from '@/i18n'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/primitives/popover'
 import { useAct } from '../api/act'
 import * as calls from '../api/calls'
-import type { Intent, Machine, SidebarIntent, Size } from '../api/wire'
+import type { IntentLine, Machine, Size } from '../api/wire'
 import { useLive } from '../api/useLive'
 import { FailedRead, RefusalLine } from '../app/frames'
 import { NeedNumber } from '../app/NeedNumber'
@@ -21,7 +21,7 @@ import { go } from '../app/route'
 import { IntentAct } from './acts'
 import { pickedIntent } from './sources'
 import { useProjectsText } from './text'
-import { actsOf, intentLine, stateAct, type Act } from './words'
+import { words, type Act } from './words'
 
 /** Moves the keyboard focus to the previous or next row of the list `from` is in. */
 export function focusRow(from: HTMLElement, by: -1 | 1) {
@@ -34,7 +34,7 @@ export function focusRow(from: HTMLElement, by: -1 | 1) {
 
 export interface RowProps {
   /** A row of the sidebar (with its needs-you number) or of the ended list (none). */
-  intent: Intent & { needs?: SidebarIntent['needs'] }
+  intent: IntentLine
   machine: Machine | undefined
   machines: Machine[]
   here: string
@@ -51,9 +51,20 @@ export interface RowProps {
 }
 
 export function IntentRow({ intent, machine, machines, here, picked, draggable = false, dragOver = false, onDragStart, onDragEnd, onDrop, move, note }: RowProps) {
-  const { t } = useProjectsText()
-  const said = intentLine(intent)
+  const { t, lang } = useProjectsText()
+  const said = words(intent.shown, lang)
+  const state = visible(t(`intent.${said.key}`, said.values))
   const name = `i${intent.no}`
+  const line = (action?: ReactNode) => (
+    <span className="flex w-full min-w-0 items-center gap-1.5 text-xs">
+      <span className={cn('min-w-0 truncate', RAIL_TONE[said.tone])} title={state}>{state}</span>
+      {action}
+      <span className={cn('ml-auto inline-flex flex-none items-center gap-1 font-mono text-[11px] text-rail-ink-2', !intent.machine && 'font-sans italic')} data-machine="">
+        <Monitor aria-hidden size={11} strokeWidth={1.5} />
+        {intent.machine ? (machine ? visible(machine.name) : intent.machine.slice(0, 8)) : t('noMachine')}
+      </span>
+    </span>
+  )
   return (
     <div
       className={cn('row relative mx-2 my-px rounded-sm', picked && PICKED, dragOver && 'shadow-[inset_0_2px_0_var(--rail-ink-2)]')}
@@ -92,19 +103,12 @@ export function IntentRow({ intent, machine, machines, here, picked, draggable =
             {visible(intent.title)}
           </span>
           <SizeMark size={intent.size} />
-          {/* absent-part: the intent's needs-you number (GET /api/projects/{id}/sidebar, R1; A3b) */}
           <NeedNumber count={intent.needs} className="ml-auto" />
         </span>
-        <span className="flex min-w-0 items-center justify-between gap-1.5 text-xs">
-          <span className={cn('min-w-0 truncate', RAIL_TONE[said.tone])}>{t(said.key as never)}</span>
-          <span className={cn('inline-flex flex-none items-center gap-1 font-mono text-[11px] text-rail-ink-2', !intent.machine && 'font-sans italic')} data-machine="">
-            <Monitor aria-hidden size={11} strokeWidth={1.5} />
-            {intent.machine ? (machine ? visible(machine.name) : intent.machine.slice(0, 8)) : t('noMachine')}
-          </span>
-        </span>
+        {!picked && line()}
       </button>
       {note}
-      {picked && <PickedLines here={here} intent={intent} machines={machines} />}
+      {picked && <PickedLines line={line} button={said.button} here={here} intent={intent} machines={machines} />}
     </div>
   )
 }
@@ -122,13 +126,12 @@ export function SizeMark({ size }: { size: Size | null }) {
   )
 }
 
-
 /**
  * What the picked row opens to: its teamlead, its state's own action, its menu. Its read
  * failed: the frame with "try again", and no action that its state would decide. W13 from the
  * state line and from the menu is one action, one at a time.
  */
-function PickedLines({ intent, machines, here }: { here: string; intent: Intent; machines: Machine[] }) {
+function PickedLines({ intent, machines, here, button, line }: { line: (action?: ReactNode) => ReactNode; button?: Act; here: string; intent: IntentLine; machines: Machine[] }) {
   const { t } = useProjectsText()
   const live = useLive(`picked:${intent.id}`, ['work', 'agents'], life => pickedIntent(intent.id, life))
   const [act, setAct] = useState<Act | null>(null)
@@ -137,22 +140,27 @@ function PickedLines({ intent, machines, here }: { here: string; intent: Intent;
   if (live.error !== undefined && live.data === undefined) {
     return (
       <div className="px-2 pb-1.5">
+        {line()}
         <FailedRead error={live.error} retry={live.retry} dark />
       </div>
     )
   }
-  const team = live.data?.parts.team
-  const lead = live.data?.lead ?? null
-  const acts = live.data ? actsOf(intent, team, lead) : intent.state === 'draft' ? actsOf(intent, undefined, null) : []
-  const own = live.data ? stateAct(intent, team, lead) : intent.state === 'draft' ? 'delegate' : null
+  const lead = live.data
+  const { acts } = intent
+  const own = button && acts.includes(button) ? button : null
   const run = (a: Act) => {
     setMenu(false)
-    if (a !== 'startAgain') return setAct(a)
+    if (a !== 'start_again') return setAct(a)
     // W13 asks nothing: in place, one at a time.
     void again.run(() => calls.startTeamAgain(intent.id))
   }
   return (
     <div className="flex flex-col gap-1 px-2 pb-1.5">
+      {line(own && (
+        <button type="button" className={cn(RAIL_ACT, 'flex-none text-[11px]')} data-act={own === 'start_again' ? 'startAgain' : own} disabled={own === 'start_again' && again.busy} onClick={() => run(own)}>
+          {t(`acts.${own}`)}
+        </button>
+      ))}
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-rail-ink-2">
         {lead && (
           <button
@@ -164,11 +172,6 @@ function PickedLines({ intent, machines, here }: { here: string; intent: Intent;
             <span className="text-rail-ink-2">· {t('teamlead')}</span>
           </button>
         )}
-        {own && (
-          <button type="button" className={RAIL_ACT} data-act={own} disabled={own === 'startAgain' && again.busy} onClick={() => run(own)}>
-            {t(`acts.${own}`)}
-          </button>
-        )}
         {acts.length > 0 && (
           <Popover open={menu} onOpenChange={setMenu}>
             <PopoverTrigger asChild>
@@ -178,7 +181,7 @@ function PickedLines({ intent, machines, here }: { here: string; intent: Intent;
             </PopoverTrigger>
             <PopoverContent align="start" className="flex w-48 flex-col p-1">
               {acts.map(a => (
-                <button key={a} type="button" disabled={a === 'startAgain' && again.busy} className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken disabled:opacity-50" onClick={() => run(a)}>
+                <button key={a} type="button" disabled={a === 'start_again' && again.busy} className="rounded-sm px-2 py-1.5 text-left text-sm hover:bg-sunken disabled:opacity-50" onClick={() => run(a)}>
                   {t(`acts.${a}`)}
                 </button>
               ))}

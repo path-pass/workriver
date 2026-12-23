@@ -12,14 +12,13 @@ import { RAIL_ACT, RAIL_TONE } from '../app/roles'
 import { line, timed, unusable, type Words } from '../agents/line'
 import { useAgentsText } from '../agents/text'
 import { useProjectsText } from './text'
-import { managerStartable } from './words'
 
 export function ManagerLine({ project, manager, machines }: { project: string; manager: Agent; machines?: Machine[] }) {
   const { t, lang } = useProjectsText()
   const { t: say } = useAgentsText()
   const w = useAct()
   const words = (x: Words) => visible(say(x.key as never, timed(x.values, lang)))
-  const l = line(manager, undefined, id => id.slice(0, 8), machines)
+  const l = line(manager, id => id.slice(0, 8), machines)
   const fact = unusable(manager)
   return (
     <div className="flex flex-col gap-1" data-manager-line="">
@@ -33,7 +32,7 @@ export function ManagerLine({ project, manager, machines }: { project: string; m
           <span className="min-w-0 truncate text-rail-ink-2">{say('start', { n: manager.generation })}</span>
         )}
         {fact && <span className={cn('min-w-0 truncate', RAIL_TONE[fact.tone])}>{t('agent.beside', { fact: words(fact) })}</span>}
-        {managerStartable(manager) && (
+        {manager.start_again && (
           <button
             type="button"
             disabled={w.busy}

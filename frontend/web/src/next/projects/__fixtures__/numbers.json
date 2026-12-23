@@ -71,6 +71,7 @@
    "situation": {
     "row": "idle"
    },
+   "start_again": false,
    "start_error": null,
    "started_by": {
     "kind": "workriver"
@@ -166,6 +167,7 @@
      "situation": {
       "row": "idle"
      },
+     "start_again": false,
      "start_error": null,
      "started_by": {
       "kind": "workriver"
@@ -180,7 +182,7 @@
       "waiting": 0
      }
     },
-    "needs": 7,
+    "needs": 6,
     "state": "open",
     "title": "one",
     "under_way": 3
@@ -234,6 +236,7 @@
       },
       "row": "closed"
      },
+     "start_again": true,
      "start_error": null,
      "started_by": {
       "kind": "workriver"
@@ -260,6 +263,12 @@
   "ended": 0,
   "items": [
    {
+    "acts": [
+     "edit",
+     "abandon",
+     "supersede",
+     "split"
+    ],
     "brief": null,
     "close_note": null,
     "goal": "the goal of first",
@@ -269,10 +278,13 @@
      "model": "gpt-lead"
     },
     "machine": "0193a000-0000-7000-8000-00000000000a",
-    "needs": 5,
+    "needs": 4,
     "no": 1,
     "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
     "rank": 1,
+    "shown": {
+     "word": "needs_you"
+    },
     "size": null,
     "split_from": null,
     "state": "delegated",
@@ -280,6 +292,12 @@
     "title": "first"
    },
    {
+    "acts": [
+     "edit",
+     "abandon",
+     "supersede",
+     "split"
+    ],
     "brief": null,
     "close_note": null,
     "goal": "the goal of second",
@@ -293,6 +311,9 @@
     "no": 2,
     "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
     "rank": 2,
+    "shown": {
+     "word": "under_way"
+    },
     "size": null,
     "split_from": null,
     "state": "delegated",
@@ -300,6 +321,12 @@
     "title": "second"
    },
    {
+    "acts": [
+     "edit",
+     "abandon",
+     "supersede",
+     "split"
+    ],
     "brief": null,
     "close_note": null,
     "goal": "the goal of finished",
@@ -313,6 +340,9 @@
     "no": 3,
     "project": "01a263f0-9246-7574-b5d0-7b144c0e97d2",
     "rank": 3,
+    "shown": {
+     "word": "finished"
+    },
     "size": null,
     "split_from": null,
     "state": "delegated",

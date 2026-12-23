@@ -15,7 +15,7 @@ import { Output } from './Output'
 const agent: Agent = {
   id: 'a', machine: 'm', project: 'p', intent: 'i', role: 'worker', name: 'worker', harness: 'codex', model: null, generation: 1, turn: 1,
   state: 'idle', state_since_ms: 1000, unusable_reason: null, unusable_since_ms: null, started_by: { kind: 'user' }, start_error: null,
-  runs_model: null, runs_version: null, closed_generation: null, blind: null, situation: { row: 'idle' },
+  runs_model: null, runs_version: null, closed_generation: null, blind: null, start_again: false, situation: { row: 'idle' },
 }
 const row = (seq: number, kind: string, body: unknown) => ({ seq, generation: 1, turn: 1, kind, at: '2026-12-10T00:00:00Z', body })
 const pages: (OutputPage | Promise<OutputPage>)[] = []
