@@ -258,3 +258,16 @@ fn setup_password_and_both_sessions_are_scrubbed() {
     let clean = Scrub::new(Path::new("/test"), &secrets).apply(&secrets.join(" "));
     for value in secrets { assert!(!clean.contains(&value)); }
 }
+
+#[test]
+fn the_thread_restates_its_root_but_another_user_post_still_counts() {
+    use serde_json::json;
+    let post = json!({"id":"post","replies":2,"author":{"kind":"user"}});
+    let reply = json!({"id":"reply","author":{"kind":"agent"}});
+    let extra = json!({"id":"other","author":{"kind":"user"}});
+    let all = api::with_threads(vec![post.clone()], |id| {
+        assert_eq!(id,"post");
+        Ok(vec![post.clone(),reply.clone(),extra.clone()])
+    }).unwrap();
+    assert_eq!(all, [post,reply,extra]);
+}

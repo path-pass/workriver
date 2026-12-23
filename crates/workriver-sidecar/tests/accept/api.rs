@@ -172,3 +172,17 @@ pub fn checked(path: &str, status: u16, v: Value) -> Result<Value, String> {
     }
     Ok(v)
 }
+
+pub fn with_threads(mut messages: Vec<Value>, mut thread: impl FnMut(&str) -> Result<Vec<Value>,String>) -> Result<Vec<Value>,String> {
+    for i in 0..messages.len() {
+        let root = &messages[i];
+        if root["replies"].as_u64().is_some_and(|n| n > 0) {
+            let id = root["id"].as_str().ok_or("INVALID missing thread id")?;
+            // The thread includes the same root already listed in its channel.
+            let mut replies = thread(id)?;
+            replies.retain(|m| m["id"] != id);
+            messages.extend(replies);
+        }
+    }
+    Ok(messages)
+}

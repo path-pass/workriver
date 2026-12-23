@@ -254,16 +254,9 @@ impl Driver<'_> {
 
     fn messages(&self, place: &str) -> Result<Vec<Value>, String> {
         let path = format!("/api/chat?place={place}&limit=200");
-        let mut messages = self.api.pages(&path, "messages")?;
-        for i in 0..messages.len() {
-            let root = &messages[i];
-            if root["replies"].as_u64().is_some_and(|n| n > 0) {
-                let id = root["id"].as_str().ok_or("INVALID missing thread id")?;
-                let replies = self.api.pages(&format!("{path}&root={id}"), "messages")?;
-                messages.extend(replies);
-            }
-        }
-        Ok(messages)
+        crate::api::with_threads(self.api.pages(&path, "messages")?, |id| {
+            self.api.pages(&format!("{path}&root={id}"), "messages")
+        })
     }
 
     fn lead_question(&mut self, number: u8, faults: bool) -> Result<String, String> {
