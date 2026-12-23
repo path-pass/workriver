@@ -2,6 +2,35 @@
 
 [English](getting-started.md)
 
+## 首次使用双服务版
+
+1. 下载发行版，把 `workriver` 放到 `PATH` 中。从旧版切换时，先停掉旧服务，把旧文件移到别处备份。
+   选一个新的数据目录，父目录必须已存在。下面的命令只需运行一次。
+
+   ```sh
+   workriver init --data "$HOME/river" --name desk
+   ```
+
+   核对打印的 `workriver.json` 位置。下一行给出第一个终端要运行的命令。即使父目录是符号链接，
+   也要保持目录写法一致。要用其他页面端口，在初始化时加上 `--page-port N`。
+2. 在第一个终端运行 `workriver serve --data "$HOME/river"`，等它打印监听地址。
+   如果端口被占用，释放端口后重新运行这条命令。
+3. 在第二个终端运行 `workriver machine --data "$HOME/river"`，保持这两个终端打开。
+   在第三个终端运行 `workriver account password case --data "$HOME/river"`，
+   输入两遍至少 15 个字符的密码。同名重设会结束所有页面会话。
+4. 打开 <http://127.0.0.1:47820/>，以 `case` 登录。如果在另一台电脑上浏览，先在那里运行
+   `ssh -N -L 47820:127.0.0.1:47820 desk-host`，把 `desk-host` 换成服务器的 SSH 名称。
+   如果指定了其他端口，以上各处都用指定值。
+5. 在 `desk` 上安装并登录 Claude Code 或 Codex。打开「机器」，在「desk」卡片上点「添加 Harness」。
+   勾选可信程序，例如 Claude Code。勾选会运行 `--version`。找不到就填绝对路径，点「检查路径」。
+   核对路径和版本后点「确认」。如有变化，重新核对。
+6. 点「项目」旁的「＋」，标题填「笔记」。如果已添加 Claude Code，Manager 和 Teamlead 都选
+   `claude`，模型可留空。点「添加」后进入项目页，manager 开始启动。稍后可在项目设置里添加仓库。
+
+## 使用 Herdr 的旧版
+
+以下内容只适用于旧版。
+
 在一台装好 [mise](https://mise.jdx.dev)、git 和 agent 运行时（[Herdr](https://herdr.dev)；它需要什么：
 [runtimes/herdr.zh-CN.md](runtimes/herdr.zh-CN.md)）的 Mac 上，把 workriver 跑起来，并给每个工作区
 指定一个管理者 agent。
