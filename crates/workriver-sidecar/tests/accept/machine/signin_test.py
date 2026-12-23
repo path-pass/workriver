@@ -15,6 +15,7 @@ it.
 """
 
 import http.client
+import io
 import json
 import os
 import signal
@@ -167,6 +168,60 @@ def measurements(out, g):
         return [json.loads(row["line"]) for row in lines(name, file)]
 
     table = open(os.path.join(root, "summary.md")).read()
+    for name, resumed in (("rewind_fresh", False), ("rewind_resume", True)):
+        c = case(out, g, name)
+        inputs = lines(name, "stdin")
+        sent = frames(name, "stdin")
+        procs = ["p1", "p1"] if resumed else []
+        if [i["proc"] for i in inputs] != procs + ["p2" if resumed else "p1"] * 4 or len(c["procs"]) != 1 + resumed:
+            fail(f"{name}: wrong process for the seed, failure, rewind or retry")
+        if resumed and (sent[1]["message"]["content"].split()[0] != "MARK-1"
+                        or c["procs"][0]["exit"]["how"] != "exited after its input closed"):
+            fail(f"{name}: seed not sent and closed")
+        init, failed, control, retry = sent[-4:]
+        if init["request"]["subtype"] != "initialize" or failed["message"]["content"].split()[0] != "MARK-2" \
+                or retry["message"] != failed["message"] or retry["uuid"] == failed["uuid"] \
+                or control["request"] != {"subtype": "rewind_conversation", "target_message_uuid": failed["uuid"]}:
+            fail(f"{name}: need a first-turn failure, immediate plain rewind and one identical retry with a new UUID")
+        history = {"MARK-1": 1} if resumed else {}
+        seen = [(q["route"], q["status"], q.get("token") or q.get("refresh"), q.get("marks"))
+                for q in lines(name, "fixture") if q["route"] in ("messages", "token")]
+        expected = [("messages", 200, "A", history)] if resumed else []
+        marks = {**history, "MARK-2": 1}
+        if seen != expected + [("messages", 401, "A", marks), ("token", 400, "R", None), ("messages", 200, "C", marks)]:
+            fail(f"{name}: wrong request order or history: {seen}")
+        output = frames(name, "stdout")
+        replies = [v["response"] for v in output if v["type"] == "control_response"
+                   and v["response"]["request_id"] == control["request_id"]]
+        preceding = next(v["uuid"] for v in output if v["type"] == "assistant") if resumed else None
+        if len(replies) != 1 or replies[0] != c["rewinds"][0]["response"] or replies[0]["response"] != {
+                "rewound": True, "removedUserMessageUuids": [failed["uuid"]], "precedingAssistantUuid": preceding}:
+            fail(f"{name}: wrong rewind evidence: {replies}")
+        if c["inconclusive"] or c["retry_copies"] != 1 or c["failed_turn"]["assistant_errors"] != ["authentication_failed"] \
+                or not c["failed_turn"]["result"]["is_error"] or not c["turns"][-1]["ok"] \
+                or f"| {g} | {name} | {preceding or 'null'} | {failed['uuid']} | true | 1 | {'1' if resumed else '—'} |" not in table \
+                or (resumed and c["turns"][0]["assistant_uuids"] != [preceding]):
+            fail(f"{name}: incomplete evidence of failure, rewind or retry")
+    name = "rewind_restart"
+    c = case(out, g, name)
+    exits = [p["exit"] for p in c["procs"]]
+    if exits != [{"how": "exited after its input closed", "code": code} for code in (1, 0)]:
+        fail(f"restart: expected exit 1 after the failed turn and rewind, then 0 after recovery: {exits}")
+    if [i["proc"] for i in lines(name, "stdin")] != ["p1"] * 4 + ["p2"] * 2:
+        fail("restart: close the first process after the rewind, then resume")
+    init, seed, failed, control, resume, restored = frames(name, "stdin")
+    if [v["message"]["content"].split()[0] for v in (seed, failed, restored)] != ["MARK-1", "MARK-2", "MARK-3"] \
+            or init["request"]["subtype"] != resume["request"]["subtype"] or resume["request"]["subtype"] != "initialize" \
+            or control["request"] != {"subtype": "rewind_conversation", "target_message_uuid": failed["uuid"]}:
+        fail("restart: wrong prompts, rewind target or flag")
+    seen = [(q["token"], q["status"], q["marks"]) for q in lines(name, "fixture") if q["route"] == "messages"]
+    if seen != [("A", 200, {"MARK-1": 1}), ("A", 401, {"MARK-1": 1, "MARK-2": 1}),
+                ("C", 200, {"MARK-1": 1, "MARK-3": 1})]:
+        fail(f"restart: wrong requests {seen}")
+    if c["inconclusive"] or c["next"] != "after resume" or not c["turns"][-1]["ok"] \
+            or c["copies"] != 0 or c["disk_before"] != ["MARK-1"] or c["disk_after"] != ["MARK-1", "MARK-3"] \
+            or f"| {g} | rewind_restart | 0 | MARK-1 | MARK-1, MARK-3 |" not in table:
+        fail("restart: missing recovery, wrong count or wrong transcript")
     for name, copies in (("repeat_failed", 3), ("rewind_failed", 0), ("rewind_plain", 0)):
         sent = frames(name, "stdin")
         prompts = [v for v in sent if v["type"] == "user"]
@@ -221,9 +276,32 @@ def measurements(out, g):
     ok(f"{g}: failed copies, conditional and plain rewind, prompt-free usage and named limits")
 
 
+def report_tail(d):
+    """Replay only the reporting end of signin.sh, after the archive's digest.
+    ec2.sh returns the last 80 run lines. Four groups of 19 produce 81 lines."""
+    archive = "accept-claude-signin-test-report.tar.gz"
+    row = {"case": "rewind_fresh", "group": "test", "alive": "yes", "next": "in place"}
+    summary = {"cases": [{"case": "controls", "verdict": "PASS"}], "rows": [row] * 76, "unexpected_routes": 0}
+    data = json.dumps(summary).encode()
+    with tarfile.open(os.path.join(d, archive), "w:gz") as t:
+        info = tarfile.TarInfo("accept-claude-signin/summary.json")
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+    script = open(os.path.join(HERE, "signin.sh")).read().split("\n# --- report ", 1)[1].split("\n", 1)[1]
+    digest = "a" * 64
+    output = subprocess.check_output(["bash", "-eu", "-c", script], text=True,
+                                     env=dict(PATH=os.environ["PATH"], EVIDENCE=d, archive=archive, sha=digest, code="0"))
+    lines = [line for line in output.splitlines() if line.startswith("run: ")]
+    tail = lines[-80:]
+    if len(lines) != 81 or tail[-1] != "run: verdict controls PASS" or f"run: evidence {archive} sha256 {digest}" not in tail:
+        fail(f"last 80 of {len(lines)} lines must end in the verdict and retain the evidence, got {lines[-3:]}")
+    ok("the evidence and final control verdict survive the 80-line tail")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="signin_test-") as d:
         d = os.path.realpath(d)
+        report_tail(d)
         sys.path.insert(0, HERE)
         sys.dont_write_bytecode = True
         import signin_cases as sc
@@ -240,8 +318,11 @@ def main():
         if s["probe"] != {"platform.claude.com": "ok", "api.anthropic.com": "ok"}:
             fail(f"the probe: {s['probe']}")
         rw = rows(s)
-        if len(rw) != 34:
-            fail(f"{len(rw)} rows, 34 expected (17 a group)")
+        missing = {name for name in ("rewind_fresh", "rewind_resume", "rewind_restart") if ("9.9.1-quiet", name) not in rw}
+        if missing:
+            fail(f"no rewind evidence for {sorted(missing)}")
+        if len(rw) != 40:
+            fail(f"{len(rw)} rows, 40 expected (20 a group)")
         tv = case(out, "9.9.1-quiet", "control_valid")["turns"][0]
         if [(q["route"], q["after_start"]) for q in tv["requests"]] != [("messages", True)]:
             fail(f"a turn's requests are not its own window's, marked against its start: {tv['requests']}")
@@ -284,7 +365,7 @@ def main():
                 fail(f"{g} unified limit: {lu}")
         ok("each case's turns, refusals and next message, as the fake plays them")
 
-        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 18:  # 17 cases, the resume starting two processes
+        if "api.anthropic.com GET /api/hello" not in s["unexpected"] or s["unexpected_routes"] != 23:  # 20 cases, three resumes
             fail(f"the unexpected route: {s['unexpected_routes']} {s['unexpected']}")
         for c in ("control_valid", "return_resume"):
             quiet = [json.loads(x) for x in open(os.path.join(out, "accept-claude-signin", "cases", "9.9.1-quiet", c, "fixture.jsonl"))]
@@ -319,8 +400,8 @@ def main():
         ok("the report: a case's files, every frame timed, the table, nothing of a token or a path, root's scan passes")
 
         # 2. A CLI that reads its login once, at its start: not in place, after a resume.
-        r, s, out, _ = drive(d, "sticky", fb, ["FAKE_CLAUDE_STICKY=1"],
-                             ["--envs", "quiet", "--cases", "return_in_place,return_resume,repeat_failed,usage_read"])
+        r, s, out, _ = drive(d, "sticky", fb, ["FAKE_CLAUDE_STICKY=1", "FAKE_CLAUDE_OMIT_PRECEDING=1", "FAKE_CLAUDE_STALE_DISK=1"],
+                             ["--envs", "quiet", "--cases", "return_in_place,return_resume,repeat_failed,usage_read,rewind_fresh,rewind_restart"])
         rw = rows(s) if s else {}
         if r.returncode != 0 or rw.get(("9.9.1-quiet", "return_in_place"), {}).get("next") != "not in place" \
                 or rw.get(("9.9.1-quiet", "return_resume"), {}).get("next") != "after resume":
@@ -329,6 +410,11 @@ def main():
         sticky = open(os.path.join(out, "accept-claude-signin", "summary.md")).read()
         if "| 9.9.1-quiet | repeat_failed | ? |" not in sticky or "| 9.9.1-quiet | available | A 401" not in sticky:
             fail("a stale login must not yield a zero copy count or an apparent recovery")
+        if "| 9.9.1-quiet | rewind_restart | 1 | MARK-1, MARK-2 | MARK-1, MARK-2, MARK-3 |" not in sticky:
+            fail("a rewind in memory alone must show the old copy on disk and after resume")
+        fresh = case(out, "9.9.1-quiet", "rewind_fresh")
+        if "| 9.9.1-quiet | rewind_fresh | missing |" not in sticky or "retry_copies" in fresh or not fresh["inconclusive"]:
+            fail("a missing predecessor field is not null, nor a failed retry evidence of a count")
 
         # 3. A fake that never sends its token: no control passes, nothing else runs, exit 3.
         r, s, out, _ = drive(d, "broken", fb, ["FAKE_CLAUDE_BROKEN=1"], ["--envs", "quiet"])

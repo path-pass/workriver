@@ -367,6 +367,12 @@ impl Core {
     pub(super) fn minute(&mut self) {
         self.minute_set = false;
         if self.unusable.is_some() {
+            let mut out = Out::default();
+            let facts = self.adapter.minute(&mut out);
+            self.out(out, None);
+            for fact in facts {
+                self.fact(fact);
+            }
             self.asking = true;
             self.set_minute();
         }

@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::Claude;
 use super::wire::Call;
@@ -51,7 +51,7 @@ impl Claude {
     }
 
     pub(super) fn handshake(&mut self, out: &mut Out) {
-        self.calls.call("initialize", Call::Initialize, out);
+        self.calls.call(json!({"subtype": "initialize"}), Call::Initialize, out);
     }
 
     /// The handshake's answer: "up", with the session of the command line, the version, the

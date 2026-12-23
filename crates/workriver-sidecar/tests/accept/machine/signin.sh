@@ -219,20 +219,24 @@ if ! KNOWN="$known_values" python3 -I "$ROOT/machine/scan.py" archive "$RT/rig/o
   exit 4
 fi
 sha=$(sha256sum "$EVIDENCE/$archive" | cut -d' ' -f1)
-# The verdict of the controls and one line a case, in fixed words alone, read by root from its own
-# copy (ec2.sh reads the verdict and the evidence lines; the rest is for the manager's eye).
-python3 -I - "$EVIDENCE/$archive" <<'PY' || true
+# --- report -----------------------------------------------------------------------------------
+# ec2.sh returns only the last 80 run lines. Keep evidence and verdicts after
+# the cases, and report the archive even if its summary cannot be read.
+python3 -I - "$EVIDENCE/$archive" "$sha" "$code" <<'PY' || true
 import json, re, sys, tarfile
-with tarfile.open(sys.argv[1]) as t:
-    s = json.load(t.extractfile("accept-claude-signin/summary.json"))
+path, sha, code = sys.argv[1:]
+word = lambda v: re.sub(r"[^a-z0-9_.:/-]+", "_", str(v).lower())[:40]
+try:
+    with tarfile.open(path) as t:
+        s = json.load(t.extractfile("accept-claude-signin/summary.json"))
+    for r in s["rows"]:
+        print("run: signin", word(r["group"]), word(r["case"]), "alive=" + word(r["alive"]), "next=" + word(r["next"]))
+    print("run: signin unexpected routes", int(s["unexpected_routes"]))
+    print("run: signin incomplete", len(s.get("incomplete") or []), "deadline_hit=" + word(s.get("deadline_hit")))
+finally:
+    print("run: evidence", path.rsplit("/", 1)[-1], "sha256", sha)
+    print("run: exit", code)
 for c in s["cases"]:
     print("run: verdict", c["case"], c["verdict"])
-word = lambda v: re.sub(r"[^a-z0-9_.:/-]+", "_", str(v).lower())[:40]
-for r in s["rows"]:
-    print("run: signin", word(r["group"]), word(r["case"]), "alive=" + word(r["alive"]), "next=" + word(r["next"]))
-print("run: signin unexpected routes", int(s["unexpected_routes"]))
-print("run: signin incomplete", len(s.get("incomplete") or []), "deadline_hit=" + word(s.get("deadline_hit")))
 PY
-echo "run: evidence $archive sha256 $sha"
-echo "run: exit $code"
 exit "$code"

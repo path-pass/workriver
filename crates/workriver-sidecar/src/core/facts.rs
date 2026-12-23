@@ -17,6 +17,7 @@ use crate::protocol::{Live, Settled};
 impl Core {
     pub(super) fn fact(&mut self, f: Fact) {
         match f {
+            Fact::Log(text) => self.log(text),
             Fact::Up { session, model, version, guide } => self.up(session, model, version, guide),
             Fact::Failed { reason } => {
                 self.row("notice", json!({"text": reason, "level": "error"}));

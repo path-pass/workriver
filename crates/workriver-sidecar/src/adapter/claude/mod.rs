@@ -3,7 +3,7 @@
 //! `tests/claude_real.rs` showed of 2.1.340 (5A), the offline sign-in runs (5B.4)
 //! and the vendor's schema where a frame is named so.
 //!
-//! - [`wire`]: our two control requests and their responses.
+//! - [`wire`]: our control requests and their responses.
 //! - [`session`]: the command line, the handshake, "up".
 //! - [`turns`]: prompts, the adapter's own turn names, the interrupt, the turn's end.
 //! - [`items`]: content blocks of a turn as event rows, their deltas, tool results.
@@ -59,11 +59,18 @@ impl Claude {
     /// (it proves the write and nothing more, 5.2). To no request of ours: the CLI's success
     /// echo of our answer to one of its requests (s4), which ends it ([`requests`]); else the
     /// frame, whole (an error naming a request of the CLI's was never measured, and ends none).
-    fn response(&mut self, frame: &Value) -> Vec<Fact> {
+    fn response(&mut self, frame: &Value, out: &mut Out) -> Vec<Fact> {
         let Some((id, result)) = wire::response(frame) else { return vec![other(frame.clone())] };
         match self.calls.answered(id) {
             Some(Call::Initialize) => self.initialized(result),
             Some(Call::Interrupt) => Vec::new(),
+            Some(Call::Rewind) if self.turns.rewind.is_none() => {
+                let reply = result.unwrap_or(&Value::Null);
+                let rewound = reply["rewound"].as_bool().map_or("unknown", |b| if b { "true" } else { "false" });
+                let removed = reply["removedUserMessageUuids"].as_array().map_or_else(|| "unknown".to_owned(), |ids| ids.len().to_string());
+                vec![Fact::Log(format!("late Claude rewind reply: rewound={rewound}, {removed} user message(s) removed"))]
+            }
+            Some(Call::Rewind) => self.rewound(result.ok(), out),
             None => match result.map(|_| self.ended(id)) {
                 Ok(facts) if !facts.is_empty() => facts,
                 _ => vec![other(frame.clone())],
@@ -110,7 +117,7 @@ impl Adapter for Claude {
             return vec![other(Value::String(String::from_utf8_lossy(line).into_owned()))];
         };
         match frame.get("type").and_then(Value::as_str) {
-            Some("control_response") => self.response(&frame),
+            Some("control_response") => self.response(&frame, out),
             Some("control_request") => self.request(&frame, out),
             Some("control_cancel_request") => match frame.get("request_id").and_then(Value::as_str) {
                 Some(id) => self.ended(id),
@@ -129,7 +136,7 @@ impl Adapter for Claude {
             // Our prompt's echo: the turn was named at its start.
             Some("user") if frame.get("isReplay") == Some(&Value::Bool(true)) => Vec::new(),
             Some("user") => self.tool_results(&frame),
-            Some("result") => self.result(&frame),
+            Some("result") => self.result(&frame, out),
             Some("system") => self.system(&frame),
             _ => vec![other(frame)],
         }
@@ -138,5 +145,14 @@ impl Adapter for Claude {
     /// Neither reason has a reliable read. The core tries the waiting message (8.2).
     fn ask(&mut self, _reason: &str, _out: &mut Out) -> bool {
         false
+    }
+
+    fn minute(&mut self, out: &mut Out) -> Vec<Fact> {
+        // The first tick can follow the request immediately.
+        if let Some(r) = self.turns.rewind.as_mut() && !r.ticked {
+            r.ticked = true;
+            return Vec::new();
+        }
+        self.rewound(None, out)
     }
 }

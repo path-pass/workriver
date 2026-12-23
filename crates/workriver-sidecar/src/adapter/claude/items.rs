@@ -96,6 +96,7 @@ impl Claude {
             turn.error = frame["error"].as_str().map(str::to_owned);
             return Vec::new();
         }
+        turn.spoke = true;
         let items = &mut turn.items;
         let (Some(item), Some([b])) = (items.open(), frame.pointer("/message/content").and_then(Value::as_array).map(Vec::as_slice)) else {
             return vec![other(frame.clone())];

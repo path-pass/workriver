@@ -1,5 +1,5 @@
-//! The wire (sidecar.md 5B.1): one JSON object a line on the CLI's stdin and stdout. Our two
-//! control requests (`initialize`, `interrupt`) carry ids of ours, `wr-1`, `wr-2`, ..., and
+//! The wire (sidecar.md 5B.1): one JSON object a line on the CLI's stdin and stdout. Our
+//! control requests carry ids of ours, `wr-1`, `wr-2`, ..., and
 //! each `control_response` is matched to the request it answers by that id and by nothing
 //! else. The CLI's own requests carry ids of its own, never of that form (s4); our reply to
 //! one, and the CLI's echo of it, carry the CLI's id.
@@ -15,6 +15,7 @@ use crate::adapter::{Out, line};
 pub(super) enum Call {
     Initialize,
     Interrupt,
+    Rewind,
 }
 
 #[derive(Debug, Default)]
@@ -24,11 +25,11 @@ pub(super) struct Calls {
 }
 
 impl Calls {
-    /// Writes a control request of `subtype` and keeps what it was under its id.
-    pub(super) fn call(&mut self, subtype: &str, what: Call, out: &mut Out) {
+    /// Writes a control request and keeps what it was under its id.
+    pub(super) fn call(&mut self, request: Value, what: Call, out: &mut Out) {
         self.last += 1;
         let id = format!("wr-{}", self.last);
-        out.write(line(&json!({"type": "control_request", "request_id": id, "request": {"subtype": subtype}})));
+        out.write(line(&json!({"type": "control_request", "request_id": id, "request": request})));
         self.pending.insert(id, what);
     }
 

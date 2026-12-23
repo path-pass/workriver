@@ -151,6 +151,8 @@ pub enum Fact {
     /// The harness removed that turn, which had ended (a revert it took, section 10): its id
     /// names nothing any more.
     Reverted { turn: String },
+    /// A diagnostic for the host log alone.
+    Log(String),
     /// A frame of the harness that names the turn of the prompt with entry id `entry`: its
     /// echo, the harness's own item that carries the id, or the harness's answer to the
     /// prompt's write that names a turn (for Codex the success reply to `turn/start`, 5.2).
@@ -213,6 +215,10 @@ pub trait Adapter {
     /// one for that reason; whether it has. Its answer comes back as `Usable`, or as
     /// nothing. With none, the core tries the first to-do message itself.
     fn ask(&mut self, reason: &str, out: &mut Out) -> bool;
+    /// The note's minute, before the core tries the waiting message (8.2).
+    fn minute(&mut self, _out: &mut Out) -> Vec<Fact> {
+        Vec::new()
+    }
     /// How the harness is asked to exit, when the core reads a close (6.1 step 4): the bytes
     /// go with the effect that ends the harness, and the host writes them within the close's
     /// one deadline. By default nothing: the input is closed at once.

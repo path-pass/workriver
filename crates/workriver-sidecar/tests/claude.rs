@@ -102,6 +102,11 @@ impl Lines {
         self.line(json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}}))
     }
 
+    fn minute_after_rewind(&mut self) {
+        self.respond(REWIND, json!({"rewound": true, "removedUserMessageUuids": [self.uuid()]}));
+        self.r.step(Input::Timer(Timer::Minute));
+    }
+
     fn up(&mut self) {
         self.respond("initialize", hello());
     }
@@ -699,6 +704,40 @@ fn authentication_failed_requires_the_measured_provider() {
     }
 }
 
+/// Red if a wordless first failure silences the first notice on retry.
+#[test]
+fn a_wordless_failure_keeps_the_retry_notice() {
+    let (mut x, frames) = recorded("api401_then_refused");
+    let mut first = frames.clone();
+    first[1]["result"] = json!("");
+    replay(&mut x, &first);
+    assert!(x.notices().is_empty());
+    x.minute_after_rewind();
+    x.begins();
+    replay(&mut x, &frames);
+    assert_eq!(x.notices(), [json!({"level": "error", "show": true, "text": frames[1]["result"]})]);
+    assert_eq!(x.rows("unusable").len(), 1);
+}
+
+/// Red if a wordless quota failure leaves the previous sign-in notice in force.
+#[test]
+fn a_wordless_change_of_reason_allows_the_previous_notice_again() {
+    let (mut x, sign_in) = recorded("api401_then_refused");
+    let mut quota = failure_frames("limit_seven_day");
+    quota.remove(0);
+    quota[2]["result"] = json!("");
+    replay(&mut x, &sign_in);
+    x.minute_after_rewind();
+    x.begins();
+    replay(&mut x, &quota);
+    let notice = json!({"level": "error", "show": true, "text": sign_in[1]["result"]});
+    assert_eq!(x.notices(), [notice.clone()]);
+    x.minute_after_rewind();
+    x.begins();
+    replay(&mut x, &sign_in);
+    assert_eq!(x.notices(), [notice.clone(), notice]);
+}
+
 /// Red if each minute repeats the words, or recovery silences the next failure.
 #[test]
 fn one_notice_per_mark_until_model_output() {
@@ -710,7 +749,7 @@ fn one_notice_per_mark_until_model_output() {
         result_frame["result"] = json!("different words on retry");
         let raw = result_frame.to_string().into_bytes();
         for _ in 0..3 {
-            x.r.step(Input::Timer(Timer::Minute));
+            x.minute_after_rewind();
             x.begins();
             replay(&mut x, &retry);
         }
@@ -719,7 +758,7 @@ fn one_notice_per_mark_until_model_output() {
         assert_eq!(x.rows("unusable").len(), 1);
         let first = x.notices();
         assert_eq!(first.len(), 1);
-        x.r.step(Input::Timer(Timer::Minute));
+        x.minute_after_rewind();
         x.begins();
         x.message_start("m");
         x.text_block("m", 0, "back");
@@ -730,6 +769,264 @@ fn one_notice_per_mark_until_model_output() {
         replay(&mut x, &frames);
         assert_eq!(x.notices(), [&first[..], &first[..]].concat());
     }
+}
+
+/// Reduced frames of the 2.1.354 plain rewind run and both versions' first
+/// prompt runs. The names stand for UUIDs.
+/// Substitute each new write's UUID where the CLI returned the target.
+fn rewind_frames(name: &str) -> Vec<Value> {
+    let mut frames: std::collections::HashMap<String, Vec<Value>> = serde_json::from_str(include_str!("__fixtures__/claude-rewind.json")).unwrap();
+    frames.remove(name).unwrap()
+}
+
+fn after_answer() -> Lines {
+    let (mut x, _) = recorded("api401_then_refused");
+    x.message_start("message");
+    x.line(ev(json!({"type":"content_block_start", "index":0})));
+    replay(&mut x, &rewind_frames("answer"));
+    x.r.give(vec![workriver_sidecar::testing::prompt("p2", 2, "second")]);
+    x.begins();
+    x
+}
+
+const REWIND: &str = "rewind_conversation";
+
+fn rewind_reply(x: &Lines, index: usize) -> Value {
+    targeted(x, index, rewind_frames("replies").remove(index))
+}
+
+fn targeted(x: &Lines, index: usize, mut reply: Value) -> Value {
+    let uuid = x.uuid();
+    assert_eq!(x.controls(REWIND).len(), index + 1, "expected a rewind of the unanswered prompt");
+    assert_eq!(x.controls(REWIND)[index]["request"], json!({"subtype": REWIND, "target_message_uuid": uuid}));
+    reply["targetMessageUuid"] = json!(uuid);
+    reply["removedUserMessageUuids"][0] = json!(uuid);
+    reply["firstRemovedUuids"][0] = json!(uuid);
+    reply
+}
+
+/// Red if a secondary ID counts as a user,
+/// a retry passes the rewind, or a reply for another request releases the write.
+#[test]
+fn a_failed_unanswered_prompt_is_rewound_and_checked() {
+    let mut x = after_answer();
+    for i in 0..2 {
+        let failure = rewind_frames("failure");
+        replay(&mut x, &failure[..2]);
+        assert_eq!(x.turn_rows().last().unwrap()["why"], "failed");
+        let reply = rewind_reply(&x, i);
+        x.line(failure[2].clone());
+        x.r.give(vec![workriver_sidecar::testing::prompt(&format!("later{i}"), 3 + i as i64, "later")]);
+        x.line(json!({"type":"control_response","response":{"subtype":"success","request_id":"unknown","response":reply}}));
+        assert_eq!(x.prompts().len(), 2 + i);
+        let effects = x.respond(REWIND, reply);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Log(_))));
+        assert_eq!(x.prompts().len(), 3 + i);
+        assert_eq!(x.prompts().last().unwrap()["message"]["content"], "second");
+        x.begins();
+    }
+    x.message_start("back");
+    x.line(ev(json!({"type":"content_block_start", "index":0})));
+    replay(&mut x, &rewind_frames("failure"));
+    assert_eq!(x.controls(REWIND).len(), 2);
+    assert_eq!(x.r.states("p2").last().unwrap(), "effect");
+}
+
+/// Even without a block start, a non-error assistant rules out a rewind.
+#[test]
+fn an_unplaced_assistant_blocks_rewind_of_its_own_turn() {
+    let (mut x, failure) = recorded("api401_then_refused");
+    x.line(rewind_frames("answer").remove(0));
+    replay(&mut x, &failure);
+    assert!(x.controls(REWIND).is_empty());
+    assert!(x.rows("unusable").is_empty());
+}
+
+/// An assistant in the previous turn has no bearing on this failure.
+#[test]
+fn an_unplaced_assistant_does_not_block_the_next_rewind() {
+    let (mut x, failure) = recorded("api401_then_refused");
+    x.message_start("message");
+    x.text_block("message", 0, "OK");
+    replay(&mut x, &rewind_frames("answer"));
+    x.prompt("p2", "second");
+    x.begins();
+    replay(&mut x, &failure);
+    rewind_reply(&x, 0);
+}
+
+/// Red if a refusal or an extra or different user lets
+/// another rewind through, adds a page notice or leaves a waiting retry stuck.
+#[test]
+fn a_bad_rewind_reply_disables_rewind_for_this_generation() {
+    for bad in ["refused", "other", "extra", "error"] {
+        let mut x = after_answer();
+        replay(&mut x, &rewind_frames("failure"));
+        let mut reply = rewind_reply(&x, 0);
+        match bad {
+            "refused" => reply["rewound"] = json!(false),
+            "other" => reply["removedUserMessageUuids"] = json!(["other"]),
+            "extra" => reply["removedUserMessageUuids"] = json!([x.uuid(), "other"]),
+            _ => {}
+        }
+        x.r.give(vec![workriver_sidecar::testing::prompt("later", 3, "later")]);
+        let effects = if bad == "error" {
+            x.line(json!({"type":"control_response","response":{"subtype":"error","request_id":x.controls(REWIND)[0]["request_id"],"error":"no"}}))
+        } else {
+            x.respond(REWIND, reply)
+        };
+        assert!(effects.iter().any(|e| matches!(e, Effect::Log(s) if s.contains("rewind"))), "{bad}");
+        assert_eq!(x.prompts().len(), 3);
+        x.begins();
+        x.message_start("message");
+        x.line(ev(json!({"type":"content_block_start", "index":0})));
+        replay(&mut x, &rewind_frames("answer"));
+        x.begins();
+        replay(&mut x, &rewind_frames("failure"));
+        assert_eq!(x.controls(REWIND).len(), 1, "{bad}");
+        assert_eq!(x.notices().len(), 2);
+    }
+}
+
+/// The first tick could follow the request immediately. A reply after
+/// that tick releases the write and still permits the next rewind.
+#[test]
+fn a_rewind_reply_between_ticks_still_counts() {
+    let mut x = after_answer();
+    replay(&mut x, &rewind_frames("failure"));
+    let reply = rewind_reply(&x, 0);
+    x.r.step(Input::Timer(Timer::Minute));
+    assert_eq!(x.prompts().len(), 2);
+    x.respond(REWIND, reply);
+    assert_eq!(x.prompts().len(), 3);
+    x.begins();
+    replay(&mut x, &rewind_frames("failure"));
+    rewind_reply(&x, 1);
+    x.r.step(Input::Timer(Timer::Minute));
+    assert_eq!(x.prompts().len(), 3);
+}
+
+/// Red if a silent CLI releases the write early or holds it past the second
+/// tick, whether a new message or the minute began the retry.
+#[test]
+fn the_minute_releases_a_retry_once_without_a_rewind_reply() {
+    for arrival in [false, true] {
+        let mut x = after_answer();
+        replay(&mut x, &rewind_frames("failure"));
+        rewind_reply(&x, 0);
+        if arrival {
+            x.r.give(vec![workriver_sidecar::testing::prompt("later", 3, "later")]);
+        }
+        assert_eq!(x.prompts().len(), 2);
+        let first = x.r.step(Input::Timer(Timer::Minute));
+        assert!(!first.iter().any(|e| matches!(e, Effect::Log(_))));
+        assert_eq!(x.prompts().len(), 2);
+        let effects = x.r.step(Input::Timer(Timer::Minute));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Log(s) if s.contains("rewind"))));
+        assert_eq!(x.prompts().len(), 3);
+        assert_eq!(x.prompts()[2]["message"]["content"], "second");
+        x.begins();
+        replay(&mut x, &rewind_frames("failure"));
+        assert_eq!(x.controls(REWIND).len(), 1);
+    }
+}
+
+/// A late reply can reveal an extra removal. Keep only the flag and count.
+#[test]
+fn a_late_rewind_reply_only_logs_the_count() {
+    let mut x = after_answer();
+    replay(&mut x, &rewind_frames("failure"));
+    let mut reply = rewind_reply(&x, 0);
+    reply["removedUserMessageUuids"] = json!([x.uuid(), "other"]);
+    x.r.step(Input::Timer(Timer::Minute));
+    x.r.step(Input::Timer(Timer::Minute));
+    assert_eq!(x.prompts().len(), 3);
+    let effects = x.respond(REWIND, reply);
+    let logs: Vec<_> = effects.iter().filter_map(|e| match e {
+        Effect::Log(s) => Some(s.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(logs, ["late Claude rewind reply: rewound=true, 2 user message(s) removed"]);
+    assert_eq!(x.prompts().len(), 3);
+    x.begins();
+    replay(&mut x, &rewind_frames("failure"));
+    assert_eq!(x.controls(REWIND).len(), 1);
+}
+
+/// Red if a stop of the held retry is lost, or the interrupted retry is put back.
+#[test]
+fn a_stop_of_the_retry_held_for_rewind_still_interrupts_it() {
+    let mut x = after_answer();
+    replay(&mut x, &failure_frames("limit_seven_day")[1..]);
+    let reply = rewind_reply(&x, 0);
+    x.r.give(vec![workriver_sidecar::testing::prompt("later", 3, "later")]);
+    x.r.give(vec![workriver_sidecar::testing::stop("stop", 1, 3)]);
+    x.respond(REWIND, reply);
+    assert!(x.controls("interrupt").is_empty());
+    x.begins();
+    assert_eq!(x.controls("interrupt").len(), 1);
+    replay(&mut x, &rewind_frames("failure"));
+    assert_eq!(x.r.states("p2"), ["begun", "todo", "begun", "not_done:no_output"]);
+    assert_eq!(x.controls(REWIND).len(), 1);
+}
+
+fn first_failure(mode: &str, frame: &Value) -> Lines {
+    let mut x = rig(launch((mode == "resume").then_some("session"), None, None));
+    x.respond("initialize", frame["hello"].clone());
+    x.prompt("p", "first");
+    x.begins();
+    replay(&mut x, &rewind_frames("failure"));
+    x
+}
+
+/// Both versions' first replies must remove only our prompt. Nothing
+/// reported about the history before it decides the next rewind.
+#[test]
+fn the_first_prompt_is_rewound_on_start_and_resume() {
+    for mode in ["fresh", "resume"] {
+        for frame in rewind_frames(mode) {
+            let mut x = first_failure(mode, &frame);
+            let reply = targeted(&x, 0, frame["reply"].clone());
+            assert!(!x.respond(REWIND, reply).iter().any(|e| matches!(e, Effect::Log(_))));
+            x.r.step(Input::Timer(Timer::Minute));
+            x.begins();
+            replay(&mut x, &rewind_frames("failure"));
+            let next = json!({"rewound": true, "removedUserMessageUuids": [x.uuid()]});
+            assert_eq!(x.controls(REWIND).len(), 2);
+            assert!(!x.respond(REWIND, next).iter().any(|e| matches!(e, Effect::Log(_))));
+        }
+    }
+}
+
+fn sign_in_failures_after(mut x: Lines, count: usize) {
+    assert!(x.controls(REWIND).is_empty());
+    x.r.give(vec![workriver_sidecar::testing::prompt("p2", 2, "second")]);
+    for i in 0..count {
+        assert_eq!(x.prompts().len(), 2 + i);
+        x.begins();
+        replay(&mut x, &rewind_frames("failure"));
+        let reply = targeted(&x, i, rewind_frames("replies").remove(0));
+        x.respond(REWIND, reply);
+        x.r.step(Input::Timer(Timer::Minute));
+    }
+}
+
+#[test]
+fn sign_in_failures_are_rewound_after_an_ordinary_error() {
+    let (mut x, _) = recorded("api401_then_refused");
+    x.line(result("success", true, json!(["connection failed"])));
+    assert_eq!(x.turn_rows()[0]["why"], "failed");
+    sign_in_failures_after(x, 4);
+}
+
+#[test]
+fn sign_in_failures_are_rewound_after_a_stop_before_output() {
+    let (mut x, _) = recorded("api401_then_refused");
+    x.r.give(vec![workriver_sidecar::testing::stop("s1", 1, 1)]);
+    x.respond("interrupt", json!({"still_queued": []}));
+    x.line(result("error_during_execution", true, json!([])));
+    assert_eq!(x.turn_rows()[0]["how"], "interrupted");
+    sign_in_failures_after(x, 2);
 }
 
 /// Red if the lifecycle adds a second output row for the CLI's own failure.
@@ -769,7 +1066,7 @@ fn only_unanswered_work_waits() {
         replay(&mut x, &frames);
         assert_eq!(x.r.states("p1"), ["begun", "todo"]);
         assert_eq!(x.prompts().len(), 1);
-        x.r.step(Input::Timer(Timer::Minute));
+        x.minute_after_rewind();
         assert_eq!(x.prompts()[1]["message"]["content"], "first");
         x.begins();
         assert!(x.rows("usable").is_empty());
