@@ -4190,11 +4190,13 @@ fn output_through_a_link_above_the_data_directory_reaches_the_page_and_its_frame
     node::here(&fx.data, &fx.data, 0);
     let (fx, s, user) = serve_fx(fx);
     let url = format!("/api/agents/{}/output", fx.team.lead.id);
+    let until = Instant::now() + workriver::agents::sidecars::Bounds::default().launch + Duration::from_secs(3);
     let first = loop {
         let page = ok(get(s.port, &url, &user));
         assert!(page["stopped"].is_null(), "{page}");
+        assert!(Instant::now() < until, "no row of the teamlead's output: {page}");
         if let Some(row) = page["items"].as_array().unwrap().first() { break row.clone() }
-        std::thread::yield_now();
+        std::thread::sleep(Duration::from_millis(100));
     };
     let raw = ok(get(s.port, &format!("{url}?raw=1"), &user));
     let row = ok(get(s.port, &format!("{url}?row={}", first["seq"]), &user));
