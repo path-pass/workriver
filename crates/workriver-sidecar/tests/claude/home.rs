@@ -16,13 +16,9 @@ pub const KEY: &str = "sk-ant-madeup-n30";
 /// Neutral words: what the model is sent names nothing of this project (the live list sends it).
 pub const GUIDE: &str = "GUIDE-MARK-N30: when asked for the guide word, answer RIVER.";
 
-/// The three variables the rig sets and the product does not: without the third the CLI calls
-/// `/api/hello` on the base URL and then tries to leave the machine (r8).
-pub const RIG: [(&str, &str); 3] = [
-    ("DISABLE_AUTOUPDATER", "1"),
-    ("DISABLE_TELEMETRY", "1"),
-    ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-];
+#[path = "traffic.rs"]
+pub mod traffic;
+pub use traffic::RIG;
 
 /// The four of workriver's own a tool's shell must see (sidecar.md 2.4), made-up values; with
 /// `PATH`, the five of S10's point "the five reach the tool's shell".

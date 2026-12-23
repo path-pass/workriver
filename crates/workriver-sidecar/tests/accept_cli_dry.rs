@@ -49,6 +49,24 @@ with tarfile.open(sys.argv[1]) as archive:
     assert_eq!(fs::read_to_string(bin.join("workriver.sha256")).unwrap().trim(), format!("{digest}  workriver"));
 }
 
+#[path = "claude/traffic.rs"]
+mod traffic;
+
+#[test]
+fn only_live_direct_claude_omits_the_three_traffic_overrides() {
+    let quiet = [
+        ("DISABLE_AUTOUPDATER", "1"),
+        ("DISABLE_TELEMETRY", "1"),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    ];
+    assert!(traffic::overrides(true, true, "claude").is_empty());
+    assert_eq!(traffic::overrides(true, false, "claude"), quiet);
+    for live in [true, false] {
+        assert_eq!(traffic::overrides(false, live, "claude"), quiet);
+        assert_eq!(traffic::overrides(true, live, "codex"), quiet);
+    }
+}
+
 #[path = "accept/product.rs"]
 mod product;
 
