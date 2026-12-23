@@ -200,7 +200,9 @@ While a machine is connected, another start under its id is refused and
 the working binding stays. After a cut the first opening that passes
 the checks binds (services.md 5.3 and section 8). In L4 the opening also
 carries the machine service version for display. An older service can
-omit it. No version proves identity or changes admission.
+omit it. If supplied, it must fit in 64 UTF-8 bytes and contain no Unicode
+control or format characters (Cc or Cf). Otherwise the opening is an
+invalid frame (`link.invalid_frame`). The version never proves identity.
 
 **At each command (M6).** On 2026-12-14 the user answered «加» to Q9
 about starting the always-on machine's record again. On 2026-12-16
@@ -738,19 +740,27 @@ not said.
 | **A machine is made** (`machine add`) | **The time of making.** It has never been heard; with the row's other fact, that no table is recorded for it (3.3), the page says "not connected yet" |
 | A connection is bound | Emptied, including on a reconnect of the same start |
 | The bound connection ends | The data service's time then |
-| The data service starts | Every active row where it is empty gets the time of the start: those machines were bound when the process ended, and when they were last heard is not known more closely |
+| The data service starts | Every active row with no recorded cut time gets the time of the start. The previous service may have ended while the machine was bound or missed recording the cut |
 
-So "connected" is "`heard_at` is empty", the page's "cut off since" reads the column, a
-change of it is an ordinary write that tells the page (kind `projects`), and no write is
-made per heartbeat. Opening and closing use the same order. A replaced connection
+R3 and the manager's brief each take one snapshot of the data service's
+bound machines. Membership alone gives `connected`. The page uses
+`heard_at` only for the time of registration or of a cut. No heartbeat
+writes it. Opening and closing use the same order. A replaced connection
 cannot record a cut for the new one. Finishing a restart deferred during a
-pause never changes the connection time. If recording a cut fails, the
-service tells the page to read again. R3 reports that fault while the
-machine remains active, until it binds again or the data service restarts.
+pause never changes the connection time.
 
-The manager limits delegation to the always-on machine until the service can
-send work to a second machine. On 2026-12-22 the user decided that once that
-opens, only connected machines can be picked. A machine can still disconnect
+A connection that ends, even by cancellation or panic, releases its own
+binding. After the exchange returns, the service tries to write the cut time if it released that binding.
+If that write fails, the service logs the error. A change of binding tells
+the page to read again (kind `projects`). All machines remain readable.
+Without a recorded cut time a previously connected machine now off the
+link shows "not connected" without a time.
+
+Until the service can start a team on a second machine, the picker offers
+only the always-on machine and the service refuses any other machine in
+the delegation write (`work.always_on_only`). The plan for this step set
+that limit. On 2026-12-22 the user decided that once delegation opens,
+only connected machines can be picked. A machine can still disconnect
 after it is picked. The reminder below comes later in L4. **"Needs you" is a read, not a remembered event**: a machine whose `heard_at` is older
 than 2 minutes and that has an agent not closed (a start intended there counts), however
 it came to be unbound. The one timer that tells the page when the 2 minutes are over is
