@@ -2142,9 +2142,17 @@ The first in each group listed an extra internal UUID in `firstRemovedUuids`.
 The next request had no old copy and the retry had one. In a further run
 all four fresh and four resumed first prompts passed the checks. Each retry
 carried one copy. Each resumed retry also carried the earlier prompt once,
-and the reply named the first process's answer. Rewind after a quota failure,
-after output, after an answer with several blocks or tools, and after an
-intervening turn started by the CLI was not measured.
+and the reply named the first process's answer.
+
+In all four groups a plain rewind followed by a restart left no copy of the
+failed prompt in the resumed request. Without rewind the same request carried
+one copy. Both requests kept the earlier answered prompt. The failed prompt
+was still on disk before and after resume.
+
+Whether a later resume could bring that copy back was not measured.
+Rewind after a quota failure, after output, after an answer with several
+blocks or tools, and after an intervening turn started by the CLI was not
+measured.
 
 The stand-in supplied `five_hour`, `seven_day` and an invented `xyz_week`, the
 reset times and "scripted limit". Each name came through as supplied. The real
