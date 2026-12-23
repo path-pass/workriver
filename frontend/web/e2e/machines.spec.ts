@@ -14,6 +14,8 @@ interface Machine {
   id: string
   name: string
   state: string
+  version: string | null
+  connected: boolean
   harnesses: { harness: string }[]
   sign_in: { harness: string; since_ms: number; agents: number }[]
 }
@@ -71,8 +73,10 @@ processTest("this machine's card opens first: its harnesses, an expired sign-in,
     'A process whose environment the system does not show is not listed here. Anything else an agent left running can be ended by hand or by restarting the machine.',
   )
   await expect(card.locator('[data-files] h3')).toContainText('in all')
-  // No version, no connection: neither is the service's to say yet.
-  await expect(card).not.toContainText('connected')
+  // The fixture waits for the local service to bind before returning.
+  expect(here.connected).toBe(true)
+  expect(here.version).toBeTruthy()
+  await expect(card.getByText(`Machine service ${here.version} · connected`, { exact: true })).toBeVisible()
 })
 
 test('the load is read again every 15 s while the card is open, and not once it is folded', async ({ page, d }) => {
