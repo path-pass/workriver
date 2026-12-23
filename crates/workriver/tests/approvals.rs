@@ -208,6 +208,88 @@ fn answers_written(t: &T) -> Vec<serde_json::Value> {
     t.rig(&t.x(), |r| r.written.iter().filter(|(v, _)| v["t"] == json!("answer")).map(|(v, _)| v["payload"].clone()).collect())
 }
 
+fn finishing() -> T {
+    let t = T::new();
+    let lead = &t.crew.team.lead.id;
+    for worker in [&t.crew.x.id, &t.crew.y.id] {
+        t.k.w.n.set_life(worker, "closed", true);
+    }
+    t.sidecar(lead, t.agent(lead).generation);
+    t.run();
+    t.cars.borrow_mut().get_mut(lead).unwrap().r.runs("h1");
+    t
+}
+
+fn ask_finish(t: &T) -> u64 {
+    let lead = &t.crew.team.lead.id;
+    t.line(lead, json!({"t": "request", "req": 7, "turn": "h1", "kind": "command", "summary": "team finish", "options": ["accept", "decline"]}));
+    t.request(lead)
+}
+
+fn refused_pending(t: &T) {
+    let team = &t.crew.team;
+    let result = t.work.finish_team(&team.tl, &team.intent, "done");
+    assert!(matches!(&result, Err(workriver::access::Error::Invalid(why)) if why.contains("pending")), "{result:?}");
+}
+
+#[test]
+fn t1_the_approved_finish_can_run_before_the_consumer_records_settlement() {
+    use workriver_sidecar::protocol::{Settled, ToDaemon};
+
+    let t = finishing();
+    let w = &t.k.w;
+    let team = &t.crew.team;
+    let lead = &team.lead.id;
+    let request = ask_finish(&t);
+    refused_pending(&t);
+    let answer = w.n.answer(lead, t.agent(lead).generation, request, "accept");
+    // Hold the consumer at the first return frame. The harness has its allowance,
+    // but even the entry's progress need not have reached the data service.
+    let first = t.run_to(|e| matches!(e, Event::Frame { .. }));
+    t.rig(lead, |r| {
+        assert!(r.written.iter().any(|(v, _)| v["t"] == "answer" && v["req"] == 7 && v["payload"] == "accept"));
+        assert!(r.sent.iter().any(|f| matches!(f, ToDaemon::PendingSettled { request: n, how: Settled::Answered, .. } if *n == request)));
+    });
+    assert_eq!(rows(&t)[0].2, "pending");
+    assert_eq!(t.state(&answer).0, workriver::delivery::State::Waiting);
+    let handoff = t.work.finish_team(&team.tl, &team.intent, "done").unwrap();
+    assert_eq!(w.n.posted("team_finished")[0].id, handoff);
+
+    t.handle(first);
+    t.run();
+    assert_eq!(rows(&t)[0].3.as_deref(), Some("answered"));
+    assert_eq!(t.state(&answer).0, workriver::delivery::State::Effect);
+    t.no_failures();
+}
+
+#[test]
+fn t1_another_unanswered_request_and_answers_that_cannot_be_delivered_still_hold_the_finish() {
+    use workriver::delivery::{State, reason};
+    let t = finishing();
+    let w = &t.k.w;
+    let lead = &t.crew.team.lead.id;
+    // Two requests with the same harness id: neither reply can name just one.
+    let first = ask_finish(&t);
+    let second = ask_finish(&t);
+    let answer = |request| w.n.answer(lead, t.agent(lead).generation, request, "accept");
+    let a = answer(first);
+    refused_pending(&t);
+    let b = answer(second);
+    t.run();
+    for id in [a, b] {
+        assert_eq!(t.state(&id), (State::NotDone, Some(reason::CANNOT_READ.into())));
+    }
+    refused_pending(&t);
+    let needs = w.n.b.read(|v| workriver::views::needs::needs(w.n.b, v, w.n.others, w.n.chat, &w.user, 50)).unwrap();
+    assert_eq!(needs.approvals.len(), 2);
+    for card in needs.approvals {
+        let shown = w.n.b.read(|v| inputs::show_approval(w.n.b, v, &w.user, &card.request.id)).unwrap();
+        assert_eq!(shown.approval.state, inputs::ApprovalState::Pending);
+        assert_eq!(shown.answers[0].1.reason.as_deref(), Some(reason::CANNOT_READ));
+    }
+    t.no_failures();
+}
+
 #[test]
 fn w27_a_form_s_answer_reaches_the_harness_whole_and_the_request_settles_by_the_sidecar_s_report_alone() {
     let t = up();
